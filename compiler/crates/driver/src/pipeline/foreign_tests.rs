@@ -1,5 +1,5 @@
 //! Compile callers separately: no inclusion of the generated implementation.
-use proverb_core::Linkage;
+use proverb_erase::Linkage;
 use proverb_erase::chapter13::{Erasure, Specialization};
 use proverb_erase::ir::Program;
 use proverb_target::Target;

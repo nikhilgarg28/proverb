@@ -1,14 +1,19 @@
 //! Models derived from actual runtime declarations. Nominal markers and phantom
 //! arguments are ordinary checked terms; no axiom or runtime storage is added.
-use crate::generics::substitute::{Substitution, index_variables};
-use crate::proof_kernel::{CheckedLogicEnv, Term};
-use crate::{ModelOrigin, Program, Ty};
+use crate::proof_kernel::Term;
 use num_bigint::BigUint;
-use std::collections::{BTreeSet, HashMap};
-pub mod enum_elimination;
+use serde::{Deserialize, Serialize};
+
+/// The declaration a model stands for, with its checked arguments: the
+/// nominal marker of a runtime type's model.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelOrigin {
+    pub name: String,
+    #[serde(default)]
+    pub arguments: Vec<Term>,
+}
 
 type Result<T> = std::result::Result<T, String>;
-pub type Models = HashMap<String, Term>;
 fn c(name: &str, levels: &[u32]) -> Term {
     Term::Constant {
         name: name.into(),
@@ -173,14 +178,6 @@ pub fn product_value_at(
     Ok(result)
 }
 
-pub(crate) fn suffix(fields: &[Term], tail: &Term, value: Term, count: usize) -> Result<Term> {
-    if count > fields.len() {
-        return Err("runtime model: unknown field suffix".into());
-    }
-    let families = families(fields, tail)?;
-    Ok(snds(fields, &families, value, count))
-}
-
 /// `count` second projections of `value`, through the pairs of `fields`.
 fn snds(fields: &[Term], families: &[Term], mut value: Term, count: usize) -> Term {
     for i in 0..count {
@@ -211,86 +208,6 @@ pub fn project_at(fields: &[Term], families: &[Term], value: Term, index: usize)
     ))
 }
 
-pub struct StructShape {
-    pub origin: ModelOrigin,
-    pub fields: Vec<(String, Ty)>,
-    snapshot_complete: bool,
-}
-pub struct EnumShape {
-    pub origin: ModelOrigin,
-    pub variants: Vec<(String, Vec<Ty>)>,
-    snapshot_complete: bool,
-}
-fn enum_shape(program: &Program, ty: &Ty) -> Result<(EnumShape, Vec<Ty>)> {
-    match ty {
-        Ty::Named(name) => {
-            let declaration = program
-                .enums
-                .iter()
-                .find(|d| &d.name == name)
-                .ok_or("runtime model: unknown enum")?;
-            Ok((
-                EnumShape {
-                    origin: declaration
-                        .model_origin
-                        .clone()
-                        .unwrap_or_else(|| ModelOrigin {
-                            name: name.clone(),
-                            arguments: vec![],
-                        }),
-                    variants: declaration.variants.clone(),
-                    snapshot_complete: declaration.model_origin.is_none(),
-                },
-                vec![],
-            ))
-        }
-        Ty::Apply(name, arguments, indices) if indices.is_empty() => {
-            let declaration = program
-                .generics
-                .enums
-                .iter()
-                .find(|d| &d.definition.name == name)
-                .ok_or("runtime model: this enum is not represented")?;
-            if !declaration.indices.is_empty()
-                || declaration.parameters.len() != arguments.len()
-                || declaration.definition.model_origin.is_some()
-            {
-                return Err("runtime model: indexed or malformed enum application".into());
-            }
-            let substitution = Substitution {
-                types: declaration
-                    .parameters
-                    .iter()
-                    .map(|p| p.name.clone())
-                    .zip(arguments.iter().cloned())
-                    .collect(),
-                ..Default::default()
-            };
-            Ok((
-                EnumShape {
-                    origin: ModelOrigin {
-                        name: name.clone(),
-                        arguments: vec![],
-                    },
-                    variants: declaration
-                        .definition
-                        .variants
-                        .iter()
-                        .map(|(name, fields)| {
-                            (
-                                name.clone(),
-                                fields.iter().map(|t| substitution.ty(t)).collect(),
-                            )
-                        })
-                        .collect(),
-                    snapshot_complete: true,
-                },
-                arguments.clone(),
-            ))
-        }
-        _ => Err("runtime model: this enum type is not represented".into()),
-    }
-}
 fn enum_family(first: &Term, rest: &Term) -> Result<Term> {
     Ok(lam(
         c("Bool", &[]),
@@ -438,135 +355,7 @@ pub fn enum_cases(
         _ => Err("enum cases: the arms and the variants differ in number".into()),
     }
 }
-fn shape(program: &Program, ty: &Ty) -> Result<(StructShape, Vec<Ty>)> {
-    match ty {
-        Ty::Named(name) => {
-            let declaration = program
-                .structs
-                .iter()
-                .find(|d| &d.name == name)
-                .ok_or("runtime model: unknown struct")?;
-            Ok((
-                StructShape {
-                    origin: declaration
-                        .model_origin
-                        .clone()
-                        .unwrap_or_else(|| ModelOrigin {
-                            name: name.clone(),
-                            arguments: vec![],
-                        }),
-                    fields: declaration.fields.clone(),
-                    snapshot_complete: declaration.model_origin.is_none()
-                        && declaration.representation
-                            == crate::syntax::StructRepresentation::Ordinary
-                        && declaration.invariants.is_empty(),
-                },
-                vec![],
-            ))
-        }
-        Ty::Apply(name, arguments, indices) => {
-            let declaration = program
-                .generics
-                .structs
-                .iter()
-                .find(|d| &d.definition.name == name)
-                .ok_or("runtime model: this aggregate is not represented")?;
-            if declaration.indices.len() != indices.len()
-                || declaration.parameters.len() != arguments.len()
-                || declaration.definition.model_origin.is_some()
-            {
-                return Err("runtime model: malformed struct application".into());
-            }
-            let complete = declaration.definition.representation
-                == crate::syntax::StructRepresentation::Ordinary
-                && declaration.definition.invariants.is_empty();
-            if !indices.is_empty() {
-                let mut field_indices = BTreeSet::new();
-                for (_, ty) in &declaration.definition.fields {
-                    index_variables(ty, &mut field_indices);
-                }
-                if !complete
-                    || declaration
-                        .indices
-                        .iter()
-                        .any(|key| field_indices.contains(key))
-                {
-                    return Err(
-                        "runtime model: this indexed field layout is not represented".into(),
-                    );
-                }
-            }
-            let substitution = Substitution {
-                types: declaration
-                    .parameters
-                    .iter()
-                    .map(|p| p.name.clone())
-                    .zip(arguments.iter().cloned())
-                    .collect(),
-                ..Default::default()
-            };
-            Ok((
-                StructShape {
-                    origin: ModelOrigin {
-                        name: name.clone(),
-                        arguments: vec![],
-                    },
-                    fields: declaration
-                        .definition
-                        .fields
-                        .iter()
-                        .map(|(name, ty)| (name.clone(), substitution.ty(ty)))
-                        .collect(),
-                    snapshot_complete: complete && indices.is_empty(),
-                },
-                arguments.clone(),
-            ))
-        }
-        _ => Err("runtime model: this struct type is not represented".into()),
-    }
-}
-pub fn model_type(program: Option<&Program>, models: &Models, ty: &Ty) -> Result<Term> {
-    derive::<false>(program, models, ty, &[], &[])
-}
 
-/// Enumerate concrete integer paths through structurally represented records.
-/// The certificate stores only paths. Its checker resolves them against the
-/// actual declaration again, including after specialization.
-pub fn record_integer_fields(program: &Program, ty: &Ty) -> Vec<Vec<u32>> {
-    fn visit(
-        program: &Program,
-        ty: &Ty,
-        active: &mut Vec<String>,
-        path: &mut Vec<u32>,
-        result: &mut Vec<Vec<u32>>,
-    ) {
-        match ty {
-            Ty::Int(_) | Ty::SInt(_) | Ty::TargetInt(..) if !path.is_empty() => {
-                result.push(path.clone());
-            }
-            Ty::Named(name) | Ty::Apply(name, ..) if !active.contains(name) => {
-                let Ok((record, _)) = shape(program, ty) else {
-                    return;
-                };
-                if !record.snapshot_complete {
-                    return;
-                }
-                active.push(name.clone());
-                for (i, (_, field)) in record.fields.iter().enumerate() {
-                    path.push(i as u32);
-                    visit(program, field, active, path, result);
-                    path.pop();
-                }
-                active.pop();
-            }
-            _ => {}
-        }
-    }
-
-    let mut result = vec![];
-    visit(program, ty, &mut vec![], &mut vec![], &mut result);
-    result
-}
 /// The scalar snapshot preserves the mathematical value and checked range.
 pub fn integer_snapshot(width: u32, signed: bool) -> Result<(Term, Term)> {
     if !matches!(width, 8 | 16 | 32 | 64 | 128) {
@@ -593,318 +382,16 @@ pub fn integer_snapshot(width: u32, signed: bool) -> Result<(Term, Term)> {
         (c("Nat", &[]), parameter)
     };
     let max = Term::Nat {
-        value: crate::IntegerValue::unsigned_max(width - u32::from(signed)).to_string(),
+        value: (u128::MAX >> (128 - (width - u32::from(signed)))).to_string(),
     };
     let range = lam(domain.clone(), apps(c("Nat.le", &[]), [magnitude, max]));
     Ok((domain, range))
 }
 
-pub fn snapshot_type(program: Option<&Program>, ty: &Ty) -> Result<Term> {
-    derive::<true>(program, &Models::new(), ty, &[], &[])
-}
-
-pub fn scalar_snapshot(ty: &Ty) -> Result<Term> {
-    let (width, signed) = match ty {
-        Ty::Bool => return Ok(c("Bool", &[])),
-        Ty::Unit => return Ok(c("PUnit", &[1])),
-        Ty::Int(width) => (*width, false),
-        Ty::SInt(width) => (*width, true),
-        Ty::TargetInt(width @ (32 | 64), signed) => (*width, *signed),
-        Ty::TargetInt(..) => return Err("invalid target snapshot width".into()),
-        _ => return Err("this runtime snapshot type is not represented".into()),
-    };
-    let (domain, range) = integer_snapshot(width, signed)?;
-    Ok(apps(c("PSigma", &[1, 0]), [domain, range]))
-}
-
-fn derive<const SNAPSHOT: bool>(
-    program: Option<&Program>,
-    models: &Models,
-    ty: &Ty,
-    active: &[String],
-    known: &[(Ty, Term)],
-) -> Result<Term> {
-    if let Some((_, model)) = known.iter().find(|(old, _)| old == ty) {
-        return Ok(model.clone());
-    }
-    match ty {
-        Ty::Named(name) | Ty::Apply(name, _, _) => {
-            if active.contains(name) {
-                return Err("runtime model: recursive aggregate models are not represented".into());
-            }
-            let p = program.ok_or("runtime model: missing declarations")?;
-            let is_enum = match ty {
-                Ty::Named(_) => p.enums.iter().any(|d| &d.name == name),
-                _ => p.generics.enums.iter().any(|d| &d.definition.name == name),
-            };
-            if is_enum {
-                let (mut shape, arguments) = enum_shape(p, ty)?;
-                if SNAPSHOT && !shape.snapshot_complete {
-                    return Err("an erased enum layout cannot determine its snapshot".into());
-                }
-                let args = arguments
-                    .iter()
-                    .map(|arg| derive::<SNAPSHOT>(program, models, arg, active, known))
-                    .collect::<Result<Vec<_>>>()?;
-                let known = arguments
-                    .into_iter()
-                    .zip(args.iter().cloned())
-                    .chain(known.iter().cloned())
-                    .collect::<Vec<_>>();
-                shape.origin.arguments.extend(args);
-                let active = std::iter::once(name.clone())
-                    .chain(active.iter().cloned())
-                    .collect::<Vec<_>>();
-                let variants = shape
-                    .variants
-                    .iter()
-                    .map(|(_, fields)| {
-                        fields
-                            .iter()
-                            .map(|ty| derive::<SNAPSHOT>(program, models, ty, &active, &known))
-                            .collect::<Result<Vec<_>>>()
-                    })
-                    .collect::<Result<Vec<_>>>()?;
-                return product_type(&[enum_payload_type(&variants)?], marker(&shape.origin)?.0);
-            }
-            let (mut shape, arguments) = shape(p, ty)?;
-            if SNAPSHOT && !shape.snapshot_complete {
-                return Err("this record declaration does not describe a complete snapshot".into());
-            }
-            let args = arguments
-                .iter()
-                .map(|arg| derive::<SNAPSHOT>(program, models, arg, active, known))
-                .collect::<Result<Vec<_>>>()?;
-            let known = arguments
-                .into_iter()
-                .zip(args.iter().cloned())
-                .chain(known.iter().cloned())
-                .collect::<Vec<_>>();
-            shape.origin.arguments.extend(args);
-            let active = std::iter::once(name.clone())
-                .chain(active.iter().cloned())
-                .collect::<Vec<_>>();
-            let fields = shape
-                .fields
-                .iter()
-                .map(|(_, ty)| derive::<SNAPSHOT>(program, models, ty, &active, &known))
-                .collect::<Result<Vec<_>>>()?;
-            product_type(&fields, marker(&shape.origin)?.0)
-        }
-        ty if SNAPSHOT => scalar_snapshot(ty),
-        Ty::Param(name) => models
-            .get(name)
-            .cloned()
-            .ok_or_else(|| "runtime model: missing abstract model".into()),
-        Ty::Int(_) | Ty::TargetInt(_, false) | Ty::Char => Ok(c("Nat", &[])),
-        Ty::SInt(_) | Ty::TargetInt(_, true) => Ok(c("Int", &[])),
-        Ty::Bool => Ok(c("Bool", &[])),
-        Ty::Unit => Ok(c("PUnit", &[1])),
-        _ => Err("runtime model: this runtime type is not represented".into()),
-    }
-}
-
-pub fn struct_snapshot(program: &Program, ty: &Ty) -> Result<(StructShape, Vec<Term>)> {
-    struct_representation::<true>(program, &Models::new(), ty)
-}
-
-fn struct_representation<const SNAPSHOT: bool>(
-    program: &Program,
-    models: &Models,
-    ty: &Ty,
-) -> Result<(StructShape, Vec<Term>)> {
-    let (mut shape, arguments) = shape(program, ty)?;
-    if SNAPSHOT && !shape.snapshot_complete {
-        return Err("this record declaration does not describe a complete snapshot".into());
-    }
-    for argument in &arguments {
-        shape.origin.arguments.push(derive::<SNAPSHOT>(
-            Some(program),
-            models,
-            argument,
-            &[],
-            &[],
-        )?);
-    }
-    let fields = shape
-        .fields
-        .iter()
-        .map(|(_, ty)| derive::<SNAPSHOT>(Some(program), models, ty, &[], &[]))
-        .collect::<Result<_>>()?;
-    Ok((shape, fields))
-}
-pub fn enum_model(
-    program: &Program,
-    models: &Models,
-    ty: &Ty,
-) -> Result<(EnumShape, Vec<Vec<Term>>)> {
-    enum_representation::<false>(program, models, ty)
-}
-
-pub fn enum_snapshot(program: &Program, ty: &Ty) -> Result<(EnumShape, Vec<Vec<Term>>)> {
-    enum_representation::<true>(program, &Models::new(), ty)
-}
-
-fn enum_representation<const SNAPSHOT: bool>(
-    program: &Program,
-    models: &Models,
-    ty: &Ty,
-) -> Result<(EnumShape, Vec<Vec<Term>>)> {
-    let (mut shape, arguments) = enum_shape(program, ty)?;
-    if SNAPSHOT && !shape.snapshot_complete {
-        return Err("an erased enum layout cannot determine its snapshot".into());
-    }
-    for argument in &arguments {
-        shape.origin.arguments.push(derive::<SNAPSHOT>(
-            Some(program),
-            models,
-            argument,
-            &[],
-            &[],
-        )?);
-    }
-    let variants = shape
-        .variants
-        .iter()
-        .map(|(_, fields)| {
-            fields
-                .iter()
-                .map(|ty| derive::<SNAPSHOT>(Some(program), models, ty, &[], &[]))
-                .collect::<Result<Vec<_>>>()
-        })
-        .collect::<Result<_>>()?;
-    Ok((shape, variants))
-}
-pub fn variant_value(
-    program: &Program,
-    models: &Models,
-    ty: &Ty,
-    name: &str,
-    values: &[Term],
-) -> Result<Term> {
-    let (shape, variants) = enum_model(program, models, ty)?;
-    let index = shape
-        .variants
-        .iter()
-        .position(|(tag, _)| tag == name)
-        .ok_or("runtime model: unknown enum variant")?;
-    let value = enum_payload_value(&variants, index, values)?;
-    let (tail, marker) = marker(&shape.origin)?;
-    product_value(&[enum_payload_type(&variants)?], tail, &[value], marker)
-}
-pub fn validate(env: &mut CheckedLogicEnv, program: &Program) -> Result<()> {
-    for declaration in &program.generics.structs {
-        if declaration.definition.model_origin.is_some() {
-            return Err(
-                "runtime model: generic templates cannot rename their model identity".into(),
-            );
-        }
-    }
-    for declaration in &program.structs {
-        if let Some(origin) = &declaration.model_origin {
-            for argument in &origin.arguments {
-                env.check(argument.clone(), Term::Sort { level: 1 })?;
-            }
-        }
-    }
-    for declaration in &program.generics.enums {
-        if declaration.definition.model_origin.is_some() {
-            return Err(
-                "runtime model: generic templates cannot rename their model identity".into(),
-            );
-        }
-    }
-    for declaration in &program.enums {
-        if let Some(origin) = &declaration.model_origin {
-            for argument in &origin.arguments {
-                env.check(argument.clone(), Term::Sort { level: 1 })?;
-            }
-        }
-    }
-    Ok(())
-}
-
-/// Infer a source-point aggregate model from its checked value and telescope.
-/// These are candidate-building data; final core admission derives the type
-/// again from actual runtime declarations. No model annotation grants a fact.
-pub fn captured(
-    env: &mut CheckedLogicEnv,
-    domains: &[Term],
-    models: &Models,
-    ty: &Ty,
-    value: Option<&Term>,
-) -> Result<Term> {
-    if let Ok(model) = model_type(None, models, ty) {
-        return Ok(model);
-    }
-    if !matches!(ty, Ty::Named(_) | Ty::Apply(..)) {
-        return Err("runtime model: this captured runtime type is not represented".into());
-    }
-    let value = value.ok_or("runtime model: captured aggregate has no value")?;
-    let closed = domains
-        .iter()
-        .rev()
-        .fold(value.clone(), |body, domain| lam(domain.clone(), body));
-    let mut model = env.infer(closed)?.type_().clone();
-    model = env.normalize_opaque(model)?;
-    for _ in domains {
-        let Term::Pi { body, .. } = model else {
-            return Err("runtime model: inferred capture telescope differs".into());
-        };
-        model = *body;
-    }
-    env.check(
-        domains
-            .iter()
-            .rev()
-            .fold(model.clone(), |body, domain| lam(domain.clone(), body)),
-        domains
-            .iter()
-            .rev()
-            .fold(Term::Sort { level: 1 }, |body, domain| {
-                pi(domain.clone(), body)
-            }),
-    )?;
-    Ok(model)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
-    #[test]
-    fn enum_models_distinguish_tags_with_identical_payloads() {
-        let p: Program = serde_json::from_value(json!({
-            "structs":[],"enums":[{"name":"Choice","variants":[["One",[{"Int":32}]],["Other",[{"Int":32}]]],
-            "copy":true,"plain":true}],"perms":[],"fns":[]
-        })).unwrap();
-        let ty = Ty::Named("Choice".into());
-        let models = Models::new();
-        let model = model_type(Some(&p), &models, &ty).unwrap();
-        let one =
-            variant_value(&p, &models, &ty, "One", &[Term::Nat { value: "7".into() }]).unwrap();
-        let other = variant_value(
-            &p,
-            &models,
-            &ty,
-            "Other",
-            &[Term::Nat { value: "7".into() }],
-        )
-        .unwrap();
-        let mut env = CheckedLogicEnv::new(vec![]).unwrap();
-        env.check(one.clone(), model.clone()).unwrap();
-        env.check(other.clone(), model.clone()).unwrap();
-        let proof = apps(c("Eq.refl", &[1]), [model.clone(), one.clone()]);
-        env.check(
-            proof.clone(),
-            apps(c("Eq", &[1]), [model.clone(), one.clone(), one.clone()]),
-        )
-        .unwrap();
-        assert!(
-            env.check(proof, apps(c("Eq", &[1]), [model, one, other]))
-                .is_err()
-        );
-    }
+    use crate::proof_kernel::CheckedLogicEnv;
     #[test]
     fn declaration_names_and_phantom_models_are_not_definitional_equalities() {
         let mut env = CheckedLogicEnv::new(vec![]).unwrap();
