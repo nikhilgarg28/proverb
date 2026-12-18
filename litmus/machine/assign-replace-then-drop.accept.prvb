@@ -1,0 +1,29 @@
+//~ question: Does one assignment through `&mut` work the same for a local's field and for a heap place?
+//~ spec: mach.assign
+//~ rfc: 0082
+
+use std::heap::{alloc, free, init, take, Grant, Heap, New};
+use std::perm::Abort;
+
+struct Res { n: u32 }
+impl Drop for Res {
+    fn drop(&mut self) { }                         // no run result shows the order; step 1i's elaboration test checks it
+}
+struct Holder { r: Res }
+
+fn update(x: &mut Holder, new: Res) {
+    x.r = new;                                     // same order whatever `x` points into
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    let mut local = Holder { r: Res { n: 1 } };
+    update(&mut local, Res { n: 2 });              // a local behind `&mut`
+    let New { a, ptr: p, at, grant: g, block: b, empty } = alloc<Holder>();
+    let mut g = init(p, g, Holder { r: Res { n: 3 } });
+    update(p.via_mut(&mut g), Res { n: 4 });       // a heap cell through `via_mut`
+    let (h, g) = take(p, g);
+    free(p, g, b);
+    local.r.n + h.r.n
+}
+
+//~ run: main() => 6

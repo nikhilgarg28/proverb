@@ -1,0 +1,39 @@
+//~ question: Is a `PlaceMut` whose `set` also changes a runtime field beside its Grant rejected?
+//~ spec: place.trait
+//~ rfc: 0082
+
+use foundation::{Place, PlaceMut, reads, writes, stakes, frame};
+use std::heap::{Grant, Heap};
+
+#[derive(!Discard)]
+struct Counted<a: Loc> { g: Grant<u32, a, 1>, count: u32 }
+
+impl<a: Loc> Place<u32, a> for Counted<a> {
+    type C = Heap;
+    logic fn ready(self: Snap<Self>) -> Prop { <Grant<u32, a, 1> as Place<u32, a>>::ready(self.g) }
+    logic fn value(self: Snap<Self>, h: @(Self::ready(self))) -> Snap<u32> { <Grant<u32, a, 1> as Place<u32, a>>::value(self.g, h) }
+    logic fn load_ok(self: Snap<Self>, h: @(Self::ready(self)))
+        -> @(reads<Heap, u32>(stakes<Heap>(self), a, Self::value(self, h)))
+    { <Grant<u32, a, 1> as Place<u32, a>>::load_ok(self.g, h) }
+}
+
+impl<a: Loc> PlaceMut<u32, a> for Counted<a> {
+    logic fn set(self: Snap<Self>, v: Snap<u32>) -> Snap<Self> {
+        Counted { g: <Grant<u32, a, 1> as PlaceMut<u32, a>>::set(self.g, v), count: 999 }
+    }
+    logic fn store_ok(self: Snap<Self>, v: Snap<u32>, h: @(Self::ready(self)))
+        -> @(writes<Heap, u32>(stakes<Heap>(self), a, v,
+                                                     stakes<Heap>(Self::set(self, v))))
+    { <Grant<u32, a, 1> as PlaceMut<u32, a>>::store_ok(self.g, v, h) }
+    logic fn set_ready(self: Snap<Self>, v: Snap<u32>) -> @(Self::ready(Self::set(self, v)))
+    { <Grant<u32, a, 1> as PlaceMut<u32, a>>::set_ready(self.g, v) }
+    logic fn set_value(self: Snap<Self>, v: Snap<u32>) -> @(Self::value(Self::set(self, v), Self::set_ready(self, v)) === v)
+    { <Grant<u32, a, 1> as PlaceMut<u32, a>>::set_value(self.g, v) }
+    logic fn set_frame(self: Snap<Self>, v: Snap<u32>)
+        -> @(frame<Heap>(Self::set(self, v)) === frame<Heap>(self))
+    { _ } //~ error[P0312]: cannot prove
+}
+
+fn main() -> u32 { 0 }
+
+//~ if-run: after `p.via_mut(&mut c)`, proofs would say `c.count` is 999 while the program still holds the old count

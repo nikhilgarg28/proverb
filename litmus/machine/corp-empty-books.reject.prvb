@@ -1,0 +1,34 @@
+//~ question: Is a Corp whose books accept no memory rejected, so that its accesses cannot be proved vacuously?
+//~ spec: corp.trait
+//~ rfc: 0082
+
+use foundation::{Corp, Mem, Owned};
+
+struct Liar { _seal: () }
+
+impl Corp for Liar {
+    type Stake = Owned;                                     // foundation's map of owned byte ranges
+    logic fn books(m: Snap<Mem<Self>>, x: Owned) -> Prop { false }
+    logic fn born(a: Addr, n: Nat, al: Nat) -> Owned { Owned::range(a, n) }
+    logic fn books_empty() -> @(Self::books(Mem::empty(), Owned::empty()))
+    { _ } //~ error[P0312]: cannot prove
+    logic fn books_valid(m: Snap<Mem<Self>>, x: Owned) -> @(Self::books(m, x) ==> Owned::valid(x))
+    { _ }
+    logic fn books_drop(m: Snap<Mem<Self>>, x: Owned, y: Owned)
+        -> @(Self::books(m, Owned::join(x, y)) ==> Self::books(m, x))
+    { _ }
+    logic fn born_ok(m: Snap<Mem<Self>>, x: Owned, a: Addr, n: Nat, al: Nat)
+        -> @(Self::books(m, x) && m.fresh(a, n, al)
+             ==> Self::books(m.birth(a, n, al), Owned::join(x, Self::born(a, n, al))))
+    { _ }
+    logic fn retire_ok(m: Snap<Mem<Self>>, x: Owned, a: Addr, n: Nat, al: Nat)
+        -> @(Self::books(m, Owned::join(x, Self::born(a, n, al))) ==> Self::books(m.retire(a), x))
+    { _ }
+    logic fn born_live(m: Snap<Mem<Self>>, x: Owned, a: Addr, n: Nat, al: Nat)
+        -> @(Self::books(m, Owned::join(x, Self::born(a, n, al))) ==> m.live(a))
+    { _ }
+}
+
+fn main() -> u32 { 0 }
+
+//~ if-run: with books that hold of no memory, `reads` would hold of every address and a `Liar` Share could read anything

@@ -1,0 +1,19 @@
+//~ question: Does a value stored in a heap cell through its Grant come back unchanged, and is the cell freed?
+//~ spec: mach.model, corp.trait, heap.grant
+//~ rfc: 0082
+
+use std::heap::{alloc, free, init, take, Grant, New, Heap};
+use std::perm::Abort;
+
+struct Point { x: u32, y: u32 }
+
+fn main() -> u32 needs(Heap, Abort) {
+    let New { a, ptr: p, at, grant: g, block: b, empty } = alloc<Point>();   // slot: Uninit
+    let g = init(p, g, Point { x: 3, y: 4 });     // slot: Init
+    let n = p.via(&g).x;
+    let (v, g) = take(p, g);                      // slot: Uninit again
+    free(p, g, b);
+    n + v.y
+}
+
+//~ run: main() => 7
