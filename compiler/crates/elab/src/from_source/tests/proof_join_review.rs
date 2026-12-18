@@ -205,3 +205,32 @@ fn a_search_cannot_supply_the_proposition_as_its_own_jump_proof() {
     assert_eq!(err.rule, c::error::Rule::CheckJoin);
     crate::from_typed::fill_holes(&mut st, &mut p).unwrap();
 }
+
+#[test]
+fn listed_place_reads_in_join_parameters_require_filling() {
+    use super::c;
+    let (mut st, mut p) = join_with_common_fact();
+    crate::from_typed::fill_holes(&mut st, &mut p).unwrap();
+    let valid = p.clone();
+    let last = p.bodies.len() - 1;
+    p.bodies[last].1.each_mut(&mut |stmt| {
+        if let c::Stmt::Join { listed, params, .. } = stmt {
+            for item in listed {
+                let now = c::terms::mk::now(&mut st, 0, &item.place);
+                for (_, ty) in &mut *params {
+                    let changed = ty.subst(&mut st, &[(item.var.clone(), now)]);
+                    if changed != *ty {
+                        *ty = changed;
+                        return;
+                    }
+                }
+            }
+        }
+    });
+    assert_ne!(p, valid);
+    let err = c::check::check_program(&mut st, &p).unwrap_err();
+    assert_eq!(err.rule, c::error::Rule::SyntaxTerms);
+    crate::from_typed::fill_holes(&mut st, &mut p).unwrap();
+    assert_eq!(p, valid);
+    c::check::check_program(&mut st, &p).unwrap();
+}

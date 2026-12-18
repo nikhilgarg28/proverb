@@ -51,4 +51,17 @@ accepted, the `callBoth []` guard fails. -/
 #guard verdict pickSig (callBoth ["pn"]) == "ok"
 #guard verdict pickSig (callBoth []) == "core.check.apart"
 
+-- Listed places bind their value at the join only during elaboration.
+private def listedRead (filling : Bool) : String :=
+  let reads := { oracle with
+    holesTy := fun _ => [(0, some "place")]
+    var := some }
+  match (paramsHere toy reads {} [("place", "joined")] [("h", .prop "p")]).run
+      { filling := filling } with
+  | .error e => e.rule
+  | .ok (_, g) => if g.fills == [(0, "joined")] then "filled" else "missing"
+
+#guard listedRead true == "filled"
+#guard listedRead false == "core.syntax.terms"
+
 end Proverb.CoreSpec.Examples

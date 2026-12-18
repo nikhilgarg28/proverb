@@ -584,8 +584,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         for (x, a) in ps {
             let (mine, rest): (Vec<_>, Vec<_>) =
                 a.holes(self.st).into_iter().partition(|(_, y)| {
-                    y.as_ref()
-                        .is_some_and(|y| listed.iter().any(|l| l.place == *y))
+                    // With search disabled even a listed read must reach
+                    // nows_here's rejection of unfilled Core.
+                    self.search.is_some()
+                        && y.as_ref()
+                            .is_some_and(|y| listed.iter().any(|l| l.place == *y))
                 });
             let mut vs: Vec<(u32, Tm)> = mine
                 .into_iter()
@@ -7295,10 +7298,9 @@ pub fn check_program(st: &mut Store, p: &Program) -> Chk<()> {
     check_program_with(st, p, None).map(|_| ())
 }
 
-/// `check_program`, filling each body's holes and current values in the
-/// same pass when elaboration's `search` is given (`elab.hole`): what each
-/// resolved to, by function and id, for elaboration to write in. The
-/// program with them written in is the one this pass checked.
+/// With elaboration's `search`, return term solutions by function and ID
+/// after validating each rewritten body without search. For a program
+/// needing join splices, use [`check_and_fill`] to publish those too.
 pub fn check_program_with(
     st: &mut Store,
     p: &Program,

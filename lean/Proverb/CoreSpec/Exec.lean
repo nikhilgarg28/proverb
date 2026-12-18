@@ -463,9 +463,10 @@ def paramsHere (S : State Tm LT) (listed : List (Listed Tm))
     (ps : List (String × LT)) : M Tm LT (List (String × LT)) :=
   ps.mapM fun (x, A) => do
     let hs := O.holesTy A
+    let filling := (← get).filling
     let isListed (h : Nat × Option String) : Bool :=
       match h.2 with
-      | some y => listed.any (·.place == y)
+      | some y => filling && listed.any (·.place == y)
       | none => false
     let mine := (hs.filter isListed).filterMap fun
       | (i, some y) => (listed.find? (·.place == y)).bind fun xv => (O.var xv.var).map ((i, ·))
