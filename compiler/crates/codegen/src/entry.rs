@@ -116,39 +116,20 @@ impl Entry<'_> {
 /// The same external root policy applies to main and checked test bridges.
 /// Calling either from a function still requires the ordinary evidence.
 pub fn validate_entry_roots(sig: &c::FnSig, entry: &str) -> Result<()> {
+    // The roots are std's (RFC 0080 D7): std's entry builds them and
+    // passes them to main as ordinary arguments, so the host passes none.
     if !sig.type_params.is_empty()
         || !sig.generic.is_empty()
         || !sig.params.is_empty()
+        || !sig.needs.is_empty()
         // A checked proof postcondition costs the host nothing. It may
-        // ignore it, but cannot receive a permission or a linear capture.
+        // ignore it, but cannot receive a linear value.
         || sig.results != 0
         || sig.gives.iter().any(|(_, ty)| !matches!(ty, c::LogicalTy::Ty { .. }))
     {
         return Err(format!(
-            "{entry} must have no arguments, logical requirements, or permission results"
+            "{entry} must have no arguments, logical requirements, or logical results"
         ));
-    }
-    // `fn.entry.roots`: the entry's `needs` holds root permissions by
-    // value, each at most once, and nothing else; one of each exists
-    // when the program starts. They are logical, so nothing is passed.
-    let mut roots = vec![];
-    for n in &sig.needs {
-        match (&n.mode, &n.ty) {
-            (c::Mode::Val, c::LogicalTy::Root { r }) if n.perm && n.after.is_none() => {
-                if roots.contains(r) {
-                    return Err(format!("{entry} may list each root once"));
-                }
-                roots.push(*r);
-            }
-            (_, c::LogicalTy::Root { .. }) => {
-                return Err(format!("{entry} takes its roots by value"));
-            }
-            _ => {
-                return Err(format!(
-                    "{entry} may need only root permissions (Abort, Heap, Globals)"
-                ));
-            }
-        }
     }
     Ok(())
 }
