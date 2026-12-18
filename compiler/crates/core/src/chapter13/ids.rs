@@ -106,7 +106,7 @@ impl Ty {
             | Ty::Never
             | Ty::Param { .. } => {}
             Ty::Ptr { target: t } | Ty::Array { elem: t, .. } | Ty::Slice { elem: t } => t.ids(m),
-            Ty::Tuple { elems } => types(elems, m),
+            Ty::Tuple { elems, .. } => types(elems, m),
             Ty::Named { args, indices, .. } | Ty::Assoc { args, indices, .. } => {
                 types(args, m);
                 terms(indices, m);

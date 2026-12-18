@@ -583,6 +583,37 @@ impl LogicalTy {
         }
     }
 
+    /// The type with each index free at binder depth `d` replaced by `f`
+    /// (`terms::map_free`).
+    pub fn map_free(
+        &self,
+        st: &mut Store,
+        d: u32,
+        f: &mut dyn FnMut(&mut Store, u32, u32) -> Tm,
+    ) -> LogicalTy {
+        use super::terms::{map_free, map_free_shape};
+        match self {
+            LogicalTy::Ty { r#type } => LogicalTy::Ty {
+                r#type: map_free(st, *r#type, d, f),
+            },
+            LogicalTy::Snap { s } => LogicalTy::Snap {
+                s: map_free_shape(st, *s, d, f),
+            },
+            LogicalTy::Perm { name, indices } => LogicalTy::Perm {
+                name: name.clone(),
+                indices: indices.iter().map(|t| map_free(st, *t, d, f)).collect(),
+            },
+            LogicalTy::Held { model } => LogicalTy::Held {
+                model: map_free(st, *model, d, f),
+            },
+            LogicalTy::Defined { r#type, value } => LogicalTy::Defined {
+                r#type: std::sync::Arc::new(r#type.map_free(st, d, f)),
+                value: map_free(st, *value, d, f),
+            },
+            LogicalTy::Root { .. } | LogicalTy::None => self.clone(),
+        }
+    }
+
     pub fn any_var(&self, st: &Store, p: &dyn Fn(&str) -> bool) -> bool {
         match self {
             LogicalTy::Ty { r#type } => r#type.any_var(st, p),
@@ -635,6 +666,130 @@ impl LogicalTy {
 }
 
 impl Ty {
+    /// The tuple of `elems`, none of them a proof.
+    pub fn tuple(elems: Vec<Ty>) -> Ty {
+        Ty::Tuple {
+            elems,
+            proofs: vec![],
+        }
+    }
+
+    /// The unit type `()`.
+    pub fn unit() -> Ty {
+        Ty::tuple(vec![])
+    }
+
+    /// The type with each index free at binder depth `d` in its terms
+    /// replaced by `f` (`terms::map_free`). Element `i` of a tuple is under
+    /// the binders of the `i` elements before it.
+    pub fn map_free(
+        &self,
+        st: &mut Store,
+        d: u32,
+        f: &mut dyn FnMut(&mut Store, u32, u32) -> Tm,
+    ) -> Ty {
+        let one = |st: &mut Store, t: &Ty, f: &mut dyn FnMut(&mut Store, u32, u32) -> Tm| {
+            Box::new(t.map_free(st, d, f))
+        };
+        match self {
+            Ty::Ptr { target } => Ty::Ptr {
+                target: one(st, target, f),
+            },
+            Ty::Array { elem, len } => Ty::Array {
+                elem: one(st, elem, f),
+                len: len.clone(),
+            },
+            Ty::Slice { elem } => Ty::Slice {
+                elem: one(st, elem, f),
+            },
+            Ty::Tuple { elems, proofs } => Ty::Tuple {
+                elems: elems
+                    .iter()
+                    .enumerate()
+                    .map(|(i, u)| u.map_free(st, d + i as u32, f))
+                    .collect(),
+                proofs: proofs.clone(),
+            },
+            Ty::Named {
+                name,
+                args,
+                indices,
+            } => Ty::Named {
+                name: name.clone(),
+                args: args.iter().map(|u| u.map_free(st, d, f)).collect(),
+                indices: indices
+                    .iter()
+                    .map(|t| super::terms::map_free(st, *t, d, f))
+                    .collect(),
+            },
+            Ty::FnPtr { modes, params, ret } => Ty::FnPtr {
+                modes: modes.clone(),
+                params: params.iter().map(|u| u.map_free(st, d, f)).collect(),
+                ret: one(st, ret, f),
+            },
+            Ty::ExternFn { params, ret } => Ty::ExternFn {
+                params: params.iter().map(|u| u.map_free(st, d, f)).collect(),
+                ret: one(st, ret, f),
+            },
+            Ty::Assoc {
+                r#trait,
+                name,
+                args,
+                indices,
+            } => Ty::Assoc {
+                r#trait: r#trait.clone(),
+                name: name.clone(),
+                args: args.iter().map(|u| u.map_free(st, d, f)).collect(),
+                indices: indices
+                    .iter()
+                    .map(|t| super::terms::map_free(st, *t, d, f))
+                    .collect(),
+            },
+            Ty::Logical { ty } => Ty::Logical {
+                ty: ty.map_free(st, d, f),
+            },
+            Ty::Any {
+                binders,
+                logicals,
+                body,
+            } => Ty::Any {
+                binders: binders
+                    .iter()
+                    .map(|(bounds, b)| {
+                        let bounds = bounds
+                            .iter()
+                            .map(|(i, args)| {
+                                (
+                                    i.clone(),
+                                    args.iter().map(|u| u.map_free(st, d, f)).collect(),
+                                )
+                            })
+                            .collect();
+                        (bounds, *b)
+                    })
+                    .collect(),
+                logicals: logicals.iter().map(|a| a.map_free(st, d, f)).collect(),
+                body: one(st, body, f),
+            },
+            _ => self.clone(),
+        }
+    }
+
+    /// Element `i` of the tuple `elems`, outside the tuple: each element
+    /// before it that it mentions as a bound variable named by its
+    /// position, as a struct's field names an earlier one
+    /// (`types.tuple.dependent`).
+    pub fn tuple_element(st: &mut Store, elems: &[Ty], i: usize) -> Ty {
+        let n = i as u32;
+        elems[i].map_free(st, 0, &mut |st, j, d| {
+            if j < n {
+                mk::var(st, &(i - 1 - j as usize).to_string())
+            } else {
+                mk::bound(st, j - n + d)
+            }
+        })
+    }
+
     /// The type with type parameters replaced and the terms in it substituted.
     /// The type with type parameters replaced, its terms as they are.
     pub fn subst_types(&self, types: &[(String, Ty)]) -> Ty {
@@ -652,7 +807,10 @@ impl Ty {
                 len: len.clone(),
             },
             Ty::Slice { elem } => Ty::Slice { elem: one(elem) },
-            Ty::Tuple { elems } => Ty::Tuple { elems: all(elems) },
+            Ty::Tuple { elems, proofs } => Ty::Tuple {
+                elems: all(elems),
+                proofs: proofs.clone(),
+            },
             Ty::Named {
                 name,
                 args,
@@ -725,8 +883,9 @@ impl Ty {
             Ty::Slice { elem } => Ty::Slice {
                 elem: one(st, elem),
             },
-            Ty::Tuple { elems } => Ty::Tuple {
+            Ty::Tuple { elems, proofs } => Ty::Tuple {
                 elems: all(st, elems),
+                proofs: proofs.clone(),
             },
             Ty::Named {
                 name,
@@ -1129,7 +1288,7 @@ fn copy_fuel(c: &Classes, fuel: u32, t: &Ty) -> bool {
         | Ty::Ptr { .. }
         | Ty::FnPtr { .. }
         | Ty::ExternFn { .. } => true,
-        Ty::Tuple { elems } => elems.iter().all(copy),
+        Ty::Tuple { elems, .. } => elems.iter().all(copy),
         Ty::Array { elem, .. } => copy(&elem),
         // a proof or logical value holds nothing; a permission is not Copy
         Ty::Logical {
@@ -1164,7 +1323,7 @@ fn phantom_fuel(c: &Classes, fuel: u32, t: &Ty) -> bool {
     let phantom = |u: &Ty| phantom_fuel(c, n, u);
     match (c.norm)(t) {
         Ty::Never | Ty::Logical { .. } => true,
-        Ty::Tuple { elems } => elems.iter().all(phantom),
+        Ty::Tuple { elems, .. } => elems.iter().all(phantom),
         Ty::Array { elem, .. } => phantom(&elem),
         Ty::Param { name } => c.param_phantom(&name),
         Ty::Any { .. } => t.is_logical(),
@@ -1191,7 +1350,7 @@ fn plain_fuel(c: &Classes, fuel: u32, t: &Ty) -> bool {
         | Ty::FnPtr { .. }
         | Ty::ExternFn { .. }
         | Ty::Never => true,
-        Ty::Tuple { elems } => elems.iter().all(plain),
+        Ty::Tuple { elems, .. } => elems.iter().all(plain),
         Ty::Array { elem, .. } => plain(&elem),
         Ty::Logical {
             ty: LogicalTy::Perm { .. },
@@ -1233,7 +1392,7 @@ pub fn match_ty(vars: &[&str], s: &mut Vec<(String, Ty)>, p: &Ty, t: &Ty) -> Opt
         (Ty::Array { elem: p, len: n }, Ty::Array { elem: t, len: m }) if n == m => {
             match_ty(vars, s, p, t)
         }
-        (Ty::Tuple { elems: ps }, Ty::Tuple { elems: ts }) => match_tys(vars, s, ps, ts),
+        (Ty::Tuple { elems: ps, .. }, Ty::Tuple { elems: ts, .. }) => match_tys(vars, s, ps, ts),
         // indices are disregarded: an implementation is selected by types
         // alone (`gen.impl.coherence`), its index constraints checked after
         (
@@ -1284,7 +1443,7 @@ pub fn ty_params_of(t: &Ty, out: &mut Vec<String>) {
         Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => {
             ty_params_of(t, out)
         }
-        Ty::Tuple { elems: ts } | Ty::Named { args: ts, .. } | Ty::Assoc { args: ts, .. } => {
+        Ty::Tuple { elems: ts, .. } | Ty::Named { args: ts, .. } | Ty::Assoc { args: ts, .. } => {
             ts.iter().for_each(|t| ty_params_of(t, out))
         }
         Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
@@ -1331,7 +1490,7 @@ pub fn unify_ty(vars: &[String], s: &mut Vec<(String, Ty)>, a: &Ty, b: &Ty) -> O
         (Ty::Array { elem: p, len: n }, Ty::Array { elem: t, len: m }) if n == m => {
             unify_ty(vars, s, p, t)
         }
-        (Ty::Tuple { elems: ps }, Ty::Tuple { elems: ts }) => unify_tys(vars, s, ps, ts),
+        (Ty::Tuple { elems: ps, .. }, Ty::Tuple { elems: ts, .. }) => unify_tys(vars, s, ps, ts),
         // indices are disregarded: an implementation is selected by types
         // alone (`gen.impl.coherence`), its index constraints checked after
         (
@@ -1430,7 +1589,7 @@ pub fn index_pairs(p: &Ty, t: &Ty, out: &mut Vec<(Tm, Tm)>) {
         (Ty::Ptr { target: p }, Ty::Ptr { target: t })
         | (Ty::Slice { elem: p }, Ty::Slice { elem: t })
         | (Ty::Array { elem: p, .. }, Ty::Array { elem: t, .. }) => index_pairs(p, t, out),
-        (Ty::Tuple { elems: ps }, Ty::Tuple { elems: ts }) => {
+        (Ty::Tuple { elems: ps, .. }, Ty::Tuple { elems: ts, .. }) => {
             ps.iter().zip(ts).for_each(|(p, t)| index_pairs(p, t, out))
         }
         (
@@ -1888,8 +2047,9 @@ impl<'p> Impls<'p, '_> {
             Ty::Slice { elem } => Ty::Slice {
                 elem: Box::new(self.norm_in(st, elem, seen)),
             },
-            Ty::Tuple { elems } => Ty::Tuple {
+            Ty::Tuple { elems, proofs } => Ty::Tuple {
                 elems: all(st, elems),
+                proofs: proofs.clone(),
             },
             Ty::Named {
                 name,
@@ -2594,7 +2754,7 @@ impl<'p> Kernel<'p> {
                 let ty = super::tree::id(st, &super::tree::char_ty());
                 scalar(st, ty)
             }
-            Ty::Tuple { elems } if elems.is_empty() => {
+            Ty::Tuple { elems, .. } if elems.is_empty() => {
                 let u = unit_ty(st);
                 scalar(st, u)
             }
@@ -2622,12 +2782,22 @@ impl<'p> Kernel<'p> {
                 let t = app(st, ptr, inner);
                 scalar(st, t)
             }
-            Ty::Tuple { elems } if fuel > 0 => {
-                let shapes = elems
-                    .iter()
-                    .map(|u| self.shape_of_ty_fuel(st, fuel - 1, u))
-                    .collect::<Option<Vec<_>>>()?;
-                Some(positional(st, "()", shapes))
+            // the telescope of its elements: element `i`, already under the
+            // binders of the elements before it, is not moved; a proof's
+            // snapshot is the proof (`types.tuple.dependent`)
+            Ty::Tuple { elems, proofs } if fuel > 0 => {
+                let mut fields = Vec::with_capacity(elems.len());
+                for (i, u) in elems.iter().enumerate() {
+                    let s = self.shape_of_ty_fuel(st, fuel - 1, u)?;
+                    let s = match st.shape_view(s) {
+                        ShapeView::Scalar { r#type } if proofs.contains(&i) => {
+                            st.shape(ShapeView::Proof { prop: r#type })
+                        }
+                        _ => s,
+                    };
+                    fields.push((i.to_string(), s));
+                }
+                Some(mk::record_shape(st, "()", &fields))
             }
             Ty::Named {
                 name,
@@ -2748,7 +2918,7 @@ impl<'p> Kernel<'p> {
         match t {
             Ty::Char => Some(c(st, "Nat", &[])),
             Ty::Bool => Some(bool_ty(st)),
-            Ty::Tuple { elems } if elems.is_empty() => Some(unit_ty(st)),
+            Ty::Tuple { elems, .. } if elems.is_empty() => Some(unit_ty(st)),
             Ty::Int { signed, .. } => Some(c(st, if *signed { "Int" } else { "Nat" }, &[])),
             Ty::Logical {
                 ty: LogicalTy::Ty { r#type },
@@ -2814,29 +2984,43 @@ impl<'p> Kernel<'p> {
                 u => self.model_of_ty_fuel(st, fuel - 1, &u),
             },
             // a tuple's is the tuple of its components' models, each a
-            // component's snapshot type where it has no model of its own;
-            // none where no component has one, the tuple then being seen by
-            // its snapshot type
-            Ty::Tuple { elems } if fuel > 0 => {
-                let ms: Vec<Option<Tm>> = elems
+            // component's snapshot type where it has no model of its own,
+            // its proofs left out, each component named by its position;
+            // none where no component has one, or where one mentions a
+            // component before it, the tuple then being seen by its
+            // snapshot type (`types.tuple.dependent`)
+            Ty::Tuple { elems, proofs } if fuel > 0 => {
+                let kept: Vec<usize> = (0..elems.len()).filter(|i| !proofs.contains(i)).collect();
+                let ms: Vec<Option<Tm>> = kept
                     .iter()
-                    .map(|u| self.model_of_ty_fuel(st, fuel - 1, u))
+                    .map(|&i| self.model_of_ty_fuel(st, fuel - 1, &elems[i]))
                     .collect();
                 if ms.iter().all(Option::is_none) {
                     return None;
                 }
                 let mut parts = vec![];
-                for (u, m) in elems.iter().zip(ms) {
+                for (&i, m) in kept.iter().zip(ms) {
+                    let s = self.shape_of_ty_fuel(st, fuel - 1, &elems[i]);
+                    if s.is_some_and(|s| super::terms::shape_bound_below(st, s, i as u32, 0)) {
+                        return None;
+                    }
                     let r = match m {
                         Some(m) => m,
-                        None => {
-                            let s = self.shape_of_ty_fuel(st, fuel - 1, u);
-                            Shape::as_type(st, s)
-                        }
+                        None => Shape::as_type(st, s),
                     };
-                    parts.push(mk::scalar(st, r));
+                    if super::terms::bound_below(st, r, i as u32, 0) {
+                        return None;
+                    }
+                    let r = super::terms::unshift(st, r, i as u32)?;
+                    let r = mk::scalar(st, r);
+                    parts.push((i.to_string(), r));
                 }
-                let s = positional(st, "()", parts);
+                let parts: Vec<(String, Shape)> = parts
+                    .into_iter()
+                    .enumerate()
+                    .map(|(j, (f, r))| (f, super::terms::shift_shape(st, r, j as u32)))
+                    .collect();
+                let s = mk::record_shape(st, "()", &parts);
                 Some(mk::shape_ty(st, s))
             }
             // an array's or a slice's is the list of its elements' models
@@ -4149,7 +4333,7 @@ impl<'p> Kernel<'p> {
     fn erasable_record(&self, t: &Ty) -> bool {
         match t {
             Ty::Logical { .. } => true,
-            Ty::Tuple { elems } => elems.is_empty(),
+            Ty::Tuple { elems, .. } => elems.is_empty(),
             Ty::Named { name, .. } => self
                 .program
                 .structs
@@ -4232,7 +4416,7 @@ impl<'p> Kernel<'p> {
                 .is_some_and(|tr| {
                     tr.assocs.contains(&name) && !tr.maybe_linear_assocs.contains(&name)
                 }),
-            Ty::Tuple { elems } => elems.iter().all(discard),
+            Ty::Tuple { elems, .. } => elems.iter().all(discard),
             Ty::Array { elem, .. } => discard(&elem),
             Ty::Any { binders, body, .. } => self
                 .scoped(super::any::in_any(&self.scope, &binders))
@@ -4283,11 +4467,9 @@ impl<'p> Kernel<'p> {
     /// The fields of a struct type, or the components of a tuple by position.
     pub fn fields_of(&self, st: &mut Store, t: &Ty) -> Option<Vec<(String, Ty)>> {
         match t {
-            Ty::Tuple { elems } => Some(
-                elems
-                    .iter()
-                    .enumerate()
-                    .map(|(i, u)| (i.to_string(), u.clone()))
+            Ty::Tuple { elems, .. } => Some(
+                (0..elems.len())
+                    .map(|i| (i.to_string(), Ty::tuple_element(st, elems, i)))
                     .collect(),
             ),
             _ => self.fields_of_named(st, t),
@@ -4405,9 +4587,7 @@ fn erased_sig(
         generic,
         params: vec![],
         needs,
-        ret: super::FnResult::Owned {
-            ty: Ty::Tuple { elems: vec![] },
-        },
+        ret: super::FnResult::Owned { ty: Ty::unit() },
         result: "result".into(),
         gives,
         results: 0,
@@ -4975,12 +5155,15 @@ impl Lo<'_> {
                     let Some((_, sources)) = self.record(s) else {
                         return Err("the model of a tuple of a value that is not a tuple".into());
                     };
-                    if sources.len() != fields.len() {
-                        return Err("the model of a tuple with another number of components".into());
-                    }
                     let mut values = Vec::with_capacity(fields.len());
-                    for (j, ((f, r), (_, source))) in fields.iter().zip(&sources).enumerate() {
+                    // a proof component has no model: the model's components
+                    // are found in the value's by name (`types.tuple.dependent`)
+                    for (j, (f, r)) in fields.iter().enumerate() {
                         let j = j as u32;
+                        let Some(i) = sources.iter().position(|e| &e.0 == f) else {
+                            return Err("the model of a tuple with another component".into());
+                        };
+                        let (i, source) = (i as u32, &sources[i].1);
                         let ShapeView::Scalar { r#type } = st.shape_view(*r) else {
                             return Err("a tuple model component that is not a type".into());
                         };
@@ -4992,13 +5175,13 @@ impl Lo<'_> {
                             j,
                             0,
                         )?;
-                        values.push(if self.field_shape_at(bound, k, j, *source)? == model {
+                        values.push(if self.field_shape_at(bound, k, i, *source)? == model {
                             field
                         } else {
-                            let outer = Self::under_fields(&Self::context(bound, k)?, j);
+                            let outer = Self::under_fields(&Self::context(bound, k)?, i);
                             let x = self
                                 .lowered(&outer, *source)?
-                                .unshift(j)?
+                                .unshift(i)?
                                 .map(&|t| k.here(t, 0))?;
                             model_term(self.inds, &x, field, &model)?
                         });
@@ -5524,7 +5707,7 @@ fn ty_known(t: &Ty) -> bool {
     match t {
         Ty::Param { .. } | Ty::Assoc { .. } => false,
         Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => ty_known(t),
-        Ty::Tuple { elems: ts } | Ty::Named { args: ts, .. } => ts.iter().all(ty_known),
+        Ty::Tuple { elems: ts, .. } | Ty::Named { args: ts, .. } => ts.iter().all(ty_known),
         Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
             ty_known(ret) && params.iter().all(ty_known)
         }

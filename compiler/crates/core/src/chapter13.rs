@@ -248,8 +248,15 @@ pub enum Ty {
         elem: Box<Ty>,
     },
     Str,
+    /// A tuple. A dependent one (RFC 0081) names earlier elements in a
+    /// later one's type as bound variables: inside element `i`, `bound k`
+    /// is element `i - 1 - k`. `proofs` are the positions of the elements
+    /// whose types are propositions, ascending, which elaboration knows
+    /// from the source, as a struct's `proofs` (`types.tuple.dependent`).
     Tuple {
         elems: Vec<Ty>,
+        #[serde(default, skip_serializing_if = "terms::omit_empty")]
+        proofs: Vec<usize>,
     },
     Named {
         name: String,

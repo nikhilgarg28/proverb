@@ -431,7 +431,7 @@ impl Fx<'_, '_> {
             return Ok(l.clone());
         }
         let l = match t {
-            Ty::Tuple { elems } => self.tuple_layout(elems)?,
+            Ty::Tuple { elems, .. } => self.tuple_layout(elems)?,
             Ty::Named { name, .. } if self.cx.structs.contains_key(name.as_str()) => {
                 let fields: Vec<Ty> = self.cx.struct_fields(t)?.into_iter().map(|f| f.1).collect();
                 self.tuple_layout(&fields)?
@@ -535,7 +535,7 @@ impl Fx<'_, '_> {
     /// The place of field `f` of the dynamic place whose address is in `l`.
     pub(super) fn dyn_field(&mut self, l: LocalId, t: &Ty, f: &str) -> Result<PlaceL> {
         let (tys, i) = match t {
-            Ty::Tuple { elems } => (elems.clone(), tuple_index(f)?),
+            Ty::Tuple { elems, .. } => (elems.clone(), tuple_index(f)?),
             _ => {
                 let fields = self.cx.struct_fields(t)?;
                 let i = fields
@@ -691,7 +691,7 @@ impl Fx<'_, '_> {
                 }
             }
             c::RVal::Tuple { elems, .. } => {
-                let Ty::Tuple { elems: ts } = t else {
+                let Ty::Tuple { elems: ts, .. } = t else {
                     return Err(unsupported("a tuple value of another type"));
                 };
                 let layout = self.layout(t)?;
@@ -1044,9 +1044,7 @@ impl Fx<'_, '_> {
                 }
                 Bind::Split(
                     parts,
-                    Ty::Tuple {
-                        elems: components.iter().map(|c| c.1.clone()).collect(),
-                    },
+                    Ty::tuple(components.iter().map(|c| c.1.clone()).collect()),
                 )
             }
         };
@@ -1472,7 +1470,7 @@ impl Fx<'_, '_> {
             let (size, align) = self.witness(t)?;
             let args: Vec<Ty> = match t {
                 Ty::Named { args, .. } => args.clone(),
-                Ty::Tuple { elems } => elems.clone(),
+                Ty::Tuple { elems, .. } => elems.clone(),
                 _ => vec![],
             };
             let mut recs = vec![];
@@ -1702,7 +1700,7 @@ impl Fx<'_, '_> {
             Ok(out)
         };
         match t {
-            Ty::Tuple { elems } => {
+            Ty::Tuple { elems, .. } => {
                 let stmts = parts(self, elems, &layout.fields)?;
                 Ok(self.emit(Stmt::Block(stmts)))
             }
@@ -2331,13 +2329,14 @@ fn open_ctor(cx: &Cx<'_>, t: &Ty) -> Result<(String, Ty, InstanceKey)> {
                 InstanceKey::SharedNamedGlue(name.clone()),
             ))
         }
-        Ty::Tuple { elems } => {
+        Ty::Tuple { elems, .. } => {
             let open = Ty::Tuple {
                 elems: (0..elems.len())
                     .map(|i| Ty::Param {
                         name: format!("T{i}"),
                     })
                     .collect(),
+                proofs: vec![],
             };
             Ok((
                 format!("{}<tuple {}>", super::super::SHARED_GLUE, elems.len()),
@@ -2358,7 +2357,7 @@ pub(crate) fn lower_shared_glue(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered>
         return Err(unsupported("shared glue of other than one type"));
     };
     let names: Vec<String> = match t {
-        Ty::Named { args, .. } | Ty::Tuple { elems: args } => args
+        Ty::Named { args, .. } | Ty::Tuple { elems: args, .. } => args
             .iter()
             .map(|a| match a {
                 Ty::Param { name } => name.clone(),

@@ -16,7 +16,7 @@ type Chk<T> = Result<T, CoreError>;
 fn size(t: &Ty) -> usize {
     match t {
         Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => 1 + size(t),
-        Ty::Tuple { elems: ts } | Ty::Named { args: ts, .. } | Ty::Assoc { args: ts, .. } => {
+        Ty::Tuple { elems: ts, .. } | Ty::Named { args: ts, .. } | Ty::Assoc { args: ts, .. } => {
             1 + ts.iter().map(size).sum::<usize>()
         }
         Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
@@ -55,7 +55,7 @@ fn names_assoc(t: &Ty) -> bool {
     match t {
         Ty::Assoc { .. } => true,
         Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => names_assoc(t),
-        Ty::Tuple { elems: ts } | Ty::Named { args: ts, .. } => ts.iter().any(names_assoc),
+        Ty::Tuple { elems: ts, .. } | Ty::Named { args: ts, .. } => ts.iter().any(names_assoc),
         Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
             names_assoc(ret) || params.iter().any(names_assoc)
         }
@@ -70,7 +70,7 @@ fn assoc_goals<'t>(t: &'t Ty, out: &mut Vec<&'t [Ty]>) {
         Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => {
             assoc_goals(t, out)
         }
-        Ty::Tuple { elems: ts } | Ty::Named { args: ts, .. } => {
+        Ty::Tuple { elems: ts, .. } | Ty::Named { args: ts, .. } => {
             ts.iter().for_each(|t| assoc_goals(t, out))
         }
         Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
@@ -192,7 +192,7 @@ pub(super) type Held = HashMap<String, Vec<bool>>;
 fn holds_inline(held: &Held, t: &Ty, nodes: &mut Vec<String>, ps: &mut Vec<String>) {
     match t {
         Ty::Param { name } => ps.push(name.clone()),
-        Ty::Tuple { elems } => elems.iter().for_each(|t| holds_inline(held, t, nodes, ps)),
+        Ty::Tuple { elems, .. } => elems.iter().for_each(|t| holds_inline(held, t, nodes, ps)),
         Ty::Array { elem, .. } | Ty::Slice { elem } => holds_inline(held, elem, nodes, ps),
         Ty::Named { name, args, .. } => {
             let Some(hs) = held.get(name.as_str()) else {

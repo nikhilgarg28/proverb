@@ -453,9 +453,7 @@ pub fn drop_sig() -> c::FnSig {
             (c::Mode::Val, c::Ty::Param { name: "T".into() }),
         )],
         needs: vec![],
-        ret: c::FnResult::Owned {
-            ty: c::Ty::Tuple { elems: vec![] },
-        },
+        ret: c::FnResult::Owned { ty: c::Ty::unit() },
         result: "result".into(),
         gives: vec![],
         results: 0,
@@ -3775,9 +3773,7 @@ impl Types<'_> {
             t::Ty::Float { width } => c::Ty::Float { width: *width },
             t::Ty::Str => c::Ty::Str,
             t::Ty::Never => c::Ty::Never,
-            t::Ty::Tuple(es) => c::Ty::Tuple {
-                elems: self.tys(st, node, es)?,
-            },
+            t::Ty::Tuple(es) => c::Ty::tuple(self.tys(st, node, es)?),
             t::Ty::Array { elem, len } => c::Ty::Array {
                 elem: Box::new(self.ty(st, node, *elem)?),
                 len: match len {
@@ -4401,9 +4397,7 @@ impl Types<'_> {
                 generic: kept,
                 params: vec![],
                 needs,
-                ret: c::FnResult::Owned {
-                    ty: c::Ty::Tuple { elems: vec![] },
-                },
+                ret: c::FnResult::Owned { ty: c::Ty::unit() },
                 result: "result".into(),
                 gives,
                 results: 0,
@@ -7137,7 +7131,7 @@ impl<'a> Body<'a> {
     /// `drop<T>(move p)` (`core.ctx.drop`): the drop of a type parameter's
     /// class, or of a type's `Drop` implementation.
     fn drop_call(&mut self, p: c::Place, ty: &c::Ty) -> R<()> {
-        let u = self.temp(c::Ty::Tuple { elems: vec![] });
+        let u = self.temp(c::Ty::unit());
         let call = c::RVal::Call {
             f: c::Target {
                 callee: c::Callee::Fn { g: DROP.into() },
@@ -7251,7 +7245,7 @@ impl<'a> Body<'a> {
     /// The fields of a struct or tuple type, with their types.
     fn fields_of(&mut self, ty: &c::Ty) -> R<Vec<(String, c::Ty)>> {
         match ty {
-            c::Ty::Tuple { elems } => Ok(elems
+            c::Ty::Tuple { elems, .. } => Ok(elems
                 .iter()
                 .enumerate()
                 .map(|(i, u)| (i.to_string(), u.clone()))
@@ -8157,7 +8151,7 @@ impl<'a> Body<'a> {
     }
 
     fn exit_scope(&mut self, x: &str, exit: ScopeExit) {
-        let result = self.temp(c::Ty::Tuple { elems: vec![] });
+        let result = self.temp(c::Ty::unit());
         let dead = self.fresh("dead");
         self.write(
             c::Place::Loc { x: result },
@@ -12847,7 +12841,7 @@ impl<'a> Body<'a> {
                 c::Ty::Ptr { target: e }
                 | c::Ty::Array { elem: e, .. }
                 | c::Ty::Slice { elem: e } => indices(e, out),
-                c::Ty::Tuple { elems } => elems.iter().for_each(|e| indices(e, out)),
+                c::Ty::Tuple { elems, .. } => elems.iter().for_each(|e| indices(e, out)),
                 c::Ty::Named {
                     args, indices: is, ..
                 }

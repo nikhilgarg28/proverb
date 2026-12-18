@@ -21,7 +21,7 @@ fn pattern(t: &Ty, params: &[TyParam], side: usize) -> Option<Pattern> {
                 .map(|i| variable(i, side));
         }
         Ty::Named { name, args, .. } => (format!("named:{name}"), all(args)?),
-        Ty::Tuple { elems } => ("tuple".into(), all(elems)?),
+        Ty::Tuple { elems, .. } => ("tuple".into(), all(elems)?),
         Ty::Array { elem, len } => (format!("array:{len:?}"), vec![nested(elem)?]),
         Ty::Slice { elem } => ("slice".into(), vec![nested(elem)?]),
         Ty::Ptr { target } => ("ptr".into(), vec![nested(target)?]),

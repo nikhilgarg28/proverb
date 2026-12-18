@@ -20,7 +20,7 @@ impl Split {
     ) -> R<c::Ty> {
         match self.data {
             Some((_, ty)) => tys.ty(st, node, ty),
-            None => Ok(c::Ty::Tuple { elems: vec![] }),
+            None => Ok(c::Ty::unit()),
         }
     }
 
@@ -237,7 +237,7 @@ impl Body<'_> {
     pub(super) fn bind_output(&mut self, local: t::LocalId, e: &t::Expr) -> R<()> {
         let r = self.rval_with_result(e, Some(local))?;
         if !self.ended() {
-            let x = self.temp(c::Ty::Tuple { elems: vec![] });
+            let x = self.temp(c::Ty::unit());
             self.write_at(e.node, c::Place::Loc { x }, r);
             self.check_proof_binding(local)?;
         }

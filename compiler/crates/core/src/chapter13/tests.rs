@@ -380,9 +380,7 @@ fn a_wrapping_result_snapshot_checks() {
                 op,
                 mode: OpMode::Overflowing,
             };
-            let pair = Ty::Tuple {
-                elems: vec![t.clone(), Ty::Bool],
-            };
+            let pair = Ty::tuple(vec![t.clone(), Ty::Bool]);
             let v = prim_value(&mut st, i, &[("x", &t), ("y", &t)], &t, &[]).expect("a value");
             let pair = k.snap(&mut st, &pair);
             assert_eq!(
@@ -759,7 +757,7 @@ fn held_needs_survive_partial_member_substitution() {
     let mut st = super::new_store();
     let k = Kernel::new(&mut st, super::prelude());
     let param = |name: &str| Ty::Param { name: name.into() };
-    let unit = Ty::Tuple { elems: vec![] };
+    let unit = Ty::unit();
     let abort = LogicalTy::Root { r: RootPerm::Abort };
     let permission = |index| LogicalTy::Perm {
         name: "State".into(),
@@ -1358,4 +1356,157 @@ fn a_bound_field_moves_a_later_field_to_its_name() {
     let mut st = super::new_store();
     let p = bind_index_program(&mut st, vec![serde_json::json!("refl")]);
     assert_eq!(super::check::check_program(&mut st, &p), Ok(()));
+}
+
+// -- RFC 0081: dependent tuples ----------------------------------------------
+
+/// `(k: Nat, Tag<; k>)`, the tag's index the first component (`bound 0`
+/// inside the second), with `@(Eq Nat k k)` appended when `proof`.
+fn dep_tuple_json(proof: bool) -> serde_json::Value {
+    let k = serde_json::json!({"bound": {"i": 0}});
+    let tag = serde_json::json!({"named": {"name": "Tag", "args": [], "indices": [k]}});
+    let mut elems = vec![
+        serde_json::json!({"logical": {"ty": {"ty": {"type": nat_json()}}}}),
+        tag,
+    ];
+    let mut json = serde_json::json!({"tuple": {"elems": []}});
+    if proof {
+        // inside the third component, `bound 1` is the first
+        let k = serde_json::json!({"bound": {"i": 1}});
+        elems.push(serde_json::json!({"logical": {"ty": {"ty": {"type": eq_json(nat_json(), k.clone(), k)}}}}));
+        json["tuple"]["proofs"] = serde_json::json!([2]);
+    }
+    json["tuple"]["elems"] = serde_json::json!(elems);
+    json
+}
+
+/// `struct Tag<; i> { b: bool }`, `fn make<; a: Nat, c: Nat>(x: Tag<; a>)
+/// -> (k: Nat, Tag<; k>) { r := (given, move x) as ty; return move r }`
+/// and `fn take<; a>(p: ty) { destruct p; bind k := p.0; var t: Tag<;
+/// k>; t := move p.1 by (refl); clear t; return () }`.
+fn tuple_program(st: &mut Store, proof: bool, given: &str, ty: bool) -> Program {
+    tuple_program_with(st, proof, given, ty, "Tag")
+}
+
+/// [`tuple_program`], `take` moving the second component to `moved<; k>`.
+fn tuple_program_with(st: &mut Store, proof: bool, given: &str, ty: bool, moved: &str) -> Program {
+    let tup = dep_tuple_json(proof);
+    let tag_k = named_json(moved, "k");
+    let refl = |x: &str| {
+        serde_json::json!({"app": {"f": {"app": {"f": {"const": {"levels": [1], "name": "Eq.refl"}},
+                                  "a": nat_json()}}, "a": var_json(x)}})
+    };
+    let mut logical = vec![var_json(given)];
+    if proof {
+        logical.push(refl(given));
+    }
+    let mut lit = serde_json::json!({"tuple": {"elems": [{"move": {"p": {"loc": {"x": "x"}}}}],
+                                               "logical": logical}});
+    if ty {
+        lit["tuple"]["ty"] = tup.clone();
+    }
+    let unit = serde_json::json!({"tuple": {"elems": []}});
+    let sig = |params: serde_json::Value, ret: serde_json::Value| {
+        serde_json::json!({
+            "typeParams": [],
+            "generic": [["a", {"ty": {"type": nat_json()}}], ["c", {"ty": {"type": nat_json()}}]],
+            "params": params, "needs": [], "ret": {"owned": {"ty": ret}},
+            "result": "result", "gives": [], "scopeEnter": false, "scopeExit": false,
+            "cAbi": false, "dropDef": false, "erased": false,
+        })
+    };
+    let field = |f: &str| serde_json::json!({"field": {"p": {"loc": {"x": "p"}}, "f": f}});
+    let json = serde_json::json!({
+        "definitions": [], "enums": [], "traits": [], "impls": [], "perms": [],
+        "records": [], "trusted": [], "erasedFns": [],
+        "structs": [{"name": "Tag", "typeParams": [], "indices": ["i"], "fields": [["b", "bool"]],
+                     "plain": true},
+                    {"name": "Other", "typeParams": [], "indices": ["i"], "fields": [["b", "bool"]],
+                     "plain": true}],
+        "fns": [
+            ["make", sig(serde_json::json!([["x", ["val", named_json("Tag", "a")]]]), tup.clone())],
+            ["take", sig(serde_json::json!([["p", ["val", tup.clone()]]]), unit)],
+        ],
+        "bodies": [
+            ["make", {"var": {"x": "r", "ty": tup, "rest": {"assign": {
+                "p": {"loc": {"x": "r"}}, "r": lit,
+                "rest": {"ret": {"o": {"move": {"p": {"loc": {"x": "r"}}}}, "gives": []}}}}}}],
+            ["take", {"destruct": {"p": {"loc": {"x": "p"}}, "rest":
+                {"bind": {"x": "k", "p": field("0"), "rest":
+                {"var": {"x": "t", "ty": tag_k, "rest": {"assign": {"p": {"loc": {"x": "t"}},
+                    "r": {"transport": {"o": {"move": {"p": field("1")}}, "ty": tag_k,
+                                        "proofs": [refl("k")]}},
+                    "rest": {"clear": {"p": {"loc": {"x": "t"}}, "rest":
+                        {"ret": {"o": {"const": {"c": "unit"}}, "gives": []}}}}}}}}}}}}],
+        ],
+    });
+    from_json::<Program>(st, json).after(super::prelude())
+}
+
+#[test]
+fn a_dependent_tuple_is_built_and_opened() {
+    for proof in [false, true] {
+        let mut st = super::new_store();
+        let p = tuple_program(&mut st, proof, "a", true);
+        assert_eq!(
+            super::check::check_program(&mut st, &p),
+            Ok(()),
+            "proof {proof}"
+        );
+    }
+}
+
+#[test]
+fn a_dependent_tuple_literal_checks_its_components() {
+    use super::error::Rule;
+    // the tag's index is not the logical component given
+    let mut st = super::new_store();
+    let p = tuple_program(&mut st, false, "c", true);
+    let e = super::check::check_program(&mut st, &p).unwrap_err();
+    assert_eq!(e.rule, Rule::TypesTupleDependent, "{e:?}");
+    assert!(
+        format!("{e:?}").contains("operand has another type"),
+        "{e:?}"
+    );
+    // an opened component keeps its type
+    let mut st = super::new_store();
+    let p = tuple_program_with(&mut st, false, "a", true, "Other");
+    let e = super::check::check_program(&mut st, &p).unwrap_err();
+    assert_eq!(e.rule, Rule::LogicTransport, "{e:?}");
+    // logical components need the literal's type
+    let mut st = super::new_store();
+    let p = tuple_program(&mut st, false, "a", false);
+    let e = super::check::check_program(&mut st, &p).unwrap_err();
+    assert_eq!(e.rule, Rule::TypesTupleDependent, "{e:?}");
+}
+
+#[test]
+fn a_dependent_tuple_snapshot_leaves_out_proofs() {
+    let mut st = super::new_store();
+    let p = tuple_program(&mut st, true, "a", true);
+    let k = super::kernel::Kernel::new(&mut st, &p);
+    let t = from_json::<super::Ty>(&mut st, dep_tuple_json(true));
+    let shape = k.shape_of_ty(&mut st, &t).unwrap();
+    let printed = format!("{:?}", super::terms::unfold_shape(&st, shape));
+    assert!(printed.contains("Proof"), "{printed}");
+}
+
+#[test]
+fn a_dependent_tuple_model_leaves_out_proofs() {
+    let mut st = super::new_store();
+    let p = tuple_program(&mut st, true, "a", true);
+    let k = super::kernel::Kernel::new(&mut st, &p);
+    let one = serde_json::json!({"nat": {"n": "1"}});
+    let with = serde_json::json!({"tuple": {"elems": ["bool", {"logical": {"ty": {"ty": {
+        "type": eq_json(nat_json(), one.clone(), one)}}}}], "proofs": [1]}});
+    let with = from_json::<super::Ty>(&mut st, with);
+    let without =
+        from_json::<super::Ty>(&mut st, serde_json::json!({"tuple": {"elems": ["bool"]}}));
+    let a = k.model_of_ty(&mut st, &with);
+    let b = k.model_of_ty(&mut st, &without);
+    assert!(a.is_some());
+    assert_eq!(
+        a.map(|t| terms::unfold(&st, t)),
+        b.map(|t| terms::unfold(&st, t))
+    );
 }

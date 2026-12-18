@@ -305,8 +305,9 @@ impl Ty {
             Ty::Slice { elem } => Ty::Slice {
                 elem: one(st, elem),
             },
-            Ty::Tuple { elems } => Ty::Tuple {
+            Ty::Tuple { elems, proofs } => Ty::Tuple {
                 elems: all(st, elems),
+                proofs: proofs.clone(),
             },
             Ty::Named {
                 name,
@@ -383,7 +384,7 @@ impl Ty {
             Ty::Ptr { target: t } | Ty::Array { elem: t, .. } | Ty::Slice { elem: t } => {
                 t.mentions(st, a)
             }
-            Ty::Tuple { elems } => all(elems),
+            Ty::Tuple { elems, .. } => all(elems),
             Ty::Named { args, indices, .. } | Ty::Assoc { args, indices, .. } => {
                 all(args) || indices.iter().any(|t| t.any_var(st, &is))
             }
@@ -482,7 +483,7 @@ fn mentions_any_binder(k: usize, lvl: usize, t: &Ty) -> bool {
         Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => {
             mentions_any_binder(k, lvl, t)
         }
-        Ty::Tuple { elems: ts } | Ty::Named { args: ts, .. } | Ty::Assoc { args: ts, .. } => {
+        Ty::Tuple { elems: ts, .. } | Ty::Named { args: ts, .. } | Ty::Assoc { args: ts, .. } => {
             all(ts, lvl)
         }
         Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
@@ -524,7 +525,7 @@ fn any_skeleton_at(k: usize, t: &Ty, holes: &mut Vec<Ty>) -> Option<String> {
             elem,
             len: Len::Lit { n },
         } => Some(format!("[{}; {n}]", any_skeleton_at(k, elem, holes)?)),
-        Ty::Tuple { elems } => Some(format!("({})", list(elems, holes)?)),
+        Ty::Tuple { elems, .. } => Some(format!("({})", list(elems, holes)?)),
         Ty::Named {
             name,
             args,
@@ -760,7 +761,7 @@ fn any_nodes<'t>(t: &'t Ty, out: &mut Vec<&'t Ty>) {
         Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => {
             any_nodes(t, out)
         }
-        Ty::Tuple { elems: ts } | Ty::Named { args: ts, .. } | Ty::Assoc { args: ts, .. } => {
+        Ty::Tuple { elems: ts, .. } | Ty::Named { args: ts, .. } | Ty::Assoc { args: ts, .. } => {
             ts.iter().for_each(|t| any_nodes(t, out))
         }
         Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {

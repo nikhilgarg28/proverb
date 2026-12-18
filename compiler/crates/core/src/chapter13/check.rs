@@ -95,7 +95,7 @@ fn erase_dups(xs: Vec<String>) -> Vec<String> {
 }
 
 fn unit() -> Ty {
-    Ty::Tuple { elems: vec![] }
+    Ty::unit()
 }
 
 fn elem_ty(t: &Ty) -> Option<&Ty> {
@@ -1055,7 +1055,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 None => false,
             },
             RProj::Payload(v) => match self.payload_of(t, v) {
-                Some(us) => self.through(&Ty::Tuple { elems: us }, rest),
+                Some(us) => self.through(&Ty::tuple(us), rest),
                 None => false,
             },
             RProj::Any => false,
@@ -1074,7 +1074,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             RProj::Range(..) => elem_ty(t).map(|u| Ty::Slice {
                 elem: Box::new(u.clone()),
             }),
-            RProj::Payload(v) => self.payload_of(t, v).map(|us| Ty::Tuple { elems: us }),
+            RProj::Payload(v) => self.payload_of(t, v).map(|us| Ty::tuple(us)),
             RProj::Any => None,
         };
         found.unwrap_or_else(|| t.clone())
@@ -1445,7 +1445,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 };
                 let j = RProj::Payload(v.clone());
                 let part = k.part(self.st, s.payload_value(&rp, v).unwrap_or(&w), &j);
-                Ok((rp.push(j), Ty::Tuple { elems: us }, Content::Whole(part)))
+                Ok((rp.push(j), Ty::tuple(us), Content::Whole(part)))
             }
             Place::AnyPayload { p } => {
                 let (rp, _, c) = self.place(s, p)?;
@@ -1717,9 +1717,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 }
                 (Some(Arg::Shrs { ps: places }), Some((x, (Mode::Shr, p)))) => {
                     let parts = self.parts(&s, x, places, false)?;
-                    let t = Ty::Tuple {
-                        elems: parts.iter().map(|e| e.1.clone()).collect(),
-                    };
+                    let t = Ty::tuple(parts.iter().map(|e| e.1.clone()).collect());
                     let w = k.subst_ty(self.st, &inst, p);
                     self.require_type(&t, &w, Rule::CheckCall, || {
                         format!("the argument for {x} has another type")
@@ -1731,9 +1729,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 }
                 (Some(Arg::Muts { ps: places }), Some((x, (Mode::Mut, p)))) => {
                     let parts = self.parts(&s, x, places, true)?;
-                    let t = Ty::Tuple {
-                        elems: parts.iter().map(|e| e.1.clone()).collect(),
-                    };
+                    let t = Ty::tuple(parts.iter().map(|e| e.1.clone()).collect());
                     let w = k.subst_ty(self.st, &inst, p);
                     self.require_type(&t, &w, Rule::CheckCall, || {
                         format!("the argument for {x} has another type")
@@ -3176,15 +3172,68 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 ))
             }
             RVal::Tuple { elems, ty, logical } => {
-                need!(
-                    ty.is_none() && logical.is_empty(),
-                    Rule::SyntaxTerms,
-                    "a dependent tuple literal is not supported yet"
-                );
                 let (types, ts, s1) = self.operands(s, elems)?;
-                let t = Ty::Tuple { elems: types };
-                let v = k.tuple(self.st, &t, ts);
-                Ok((t, v, s1))
+                let Some(t) = ty else {
+                    need!(
+                        logical.is_empty(),
+                        Rule::TypesTupleDependent,
+                        "a tuple with logical components that does not give its type"
+                    );
+                    let t = Ty::tuple(types);
+                    let v = k.tuple(self.st, &t, ts);
+                    return Ok((t, v, s1));
+                };
+                // a dependent tuple (`types.tuple.dependent`): each component
+                // at its type with the components before it in place of
+                // their names, as a struct's fields
+                let Ty::Tuple { elems: us, .. } = t else {
+                    fail!(Rule::TypesTupleDependent, "the type given is not a tuple")
+                };
+                let runtime = us.iter().filter(|u| !u.is_logical()).count();
+                need!(
+                    types.len() == runtime && logical.len() == us.len() - runtime,
+                    Rule::TypesTupleDependent,
+                    "the components differ in number from the tuple's"
+                );
+                let Some(fs) = k.fields_of(self.st, t) else {
+                    fail!(Rule::TypesTupleDependent, "the type given is not a tuple")
+                };
+                // each component's type at the values before it; a hole in a
+                // logical component is found there (`elab.hole`)
+                let mut inst = Inst::default();
+                let (mut runtime, mut logic) = (types.iter().zip(ts), logical.iter());
+                for (f, u) in &fs {
+                    let w = k.subst_ty(self.st, &inst, u);
+                    let v = match &w {
+                        Ty::Logical { ty: a } => {
+                            let Some(e) = logic.next() else {
+                                fail!(Rule::TypesTupleDependent, "the component {f} is missing")
+                            };
+                            let e = self.term_here(&s1, e, a)?;
+                            need!(
+                                k.has_type(self.st, &s1.logic, &e, a),
+                                Rule::TypesTupleDependent,
+                                "the component {f}'s term does not check"
+                            );
+                            e
+                        }
+                        _ => {
+                            let Some((v, e)) = runtime.next() else {
+                                fail!(Rule::TypesTupleDependent, "the component {f} is missing")
+                            };
+                            need!(
+                                k.conv_ty(self.st, v, &w),
+                                Rule::TypesTupleDependent,
+                                "the component {f}'s operand has another type"
+                            );
+                            e
+                        }
+                    };
+                    inst.terms.push((f.clone(), v));
+                }
+                let values = inst.terms.into_iter().map(|e| e.1).collect();
+                let v = k.tuple(self.st, t, values);
+                Ok((t.clone(), v, s1))
             }
             RVal::Array { elem, elems } => {
                 let (types, ts, s1) = self.operands(s, elems)?;
@@ -4766,9 +4815,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     .zip(ts.iter().zip(&fvs))
                     .map(|(rp, (t, fv))| if rp.1 { var(self.st, fv) } else { *t })
                     .collect();
-                let tuple_ty = Ty::Tuple {
-                    elems: cs.iter().map(|c| c.1.clone()).collect(),
-                };
+                let tuple_ty = Ty::tuple(cs.iter().map(|c| c.1.clone()).collect());
                 let inst0 = Inst {
                     types: vec![],
                     terms: vec![
@@ -5111,9 +5158,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 content: Content::Whole(var(self.st, e)),
             },
             _ => Local {
-                ty: Ty::Tuple {
-                    elems: cs.iter().map(|c| k.subst_ty(self.st, inst, &c.1)).collect(),
-                },
+                ty: Ty::tuple(cs.iter().map(|c| k.subst_ty(self.st, inst, &c.1)).collect()),
                 access: Access::Yielded(cs.iter().map(|c| c.0).collect()),
                 content: Content::Opened(
                     cs.iter()
@@ -5748,7 +5793,7 @@ pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
                     && t.bounds.is_empty()
                     && sig.needs.is_empty()
                     && sig.gives.is_empty()
-                    && *r == Ty::Tuple { elems: vec![] }
+                    && *r == Ty::unit()
             }
             _ => false,
         };
@@ -5759,7 +5804,7 @@ pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
     let logicals = sig.needs.len();
     // An overflowing operation returns its wrapped result and a `bool`.
     let result = |m: OpMode, a: &Ty, r: &Ty| match (m, r) {
-        (OpMode::Overflowing, Ty::Tuple { elems }) => {
+        (OpMode::Overflowing, Ty::Tuple { elems, .. }) => {
             matches!(elems.as_slice(), [v, Ty::Bool] if same_scalar(v, a))
         }
         (OpMode::Overflowing, _) => false,
@@ -5842,7 +5887,7 @@ pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
         }
         (I::Convert { mode }, [a]) => {
             let v = match (mode, r) {
-                (OpMode::Overflowing, Ty::Tuple { elems }) => match elems.as_slice() {
+                (OpMode::Overflowing, Ty::Tuple { elems, .. }) => match elems.as_slice() {
                     [v, Ty::Bool] => Some(v),
                     _ => None,
                 },
@@ -7181,7 +7226,7 @@ fn copy_decls_ok(p: &Program) -> Chk<()> {
             indices: vec![],
         };
         let unit =
-            matches!(&sig.ret, FnResult::Owned { ty: Ty::Tuple { elems } } if elems.is_empty());
+            matches!(&sig.ret, FnResult::Owned { ty: Ty::Tuple { elems, .. } } if elems.is_empty());
         if &sig.type_params != ps {
             return bad(
                 "its drop does not take the type's own type parameters, with the bounds the type declares",
@@ -7843,7 +7888,7 @@ fn check_foreign(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()> {
         fail!(Rule::CheckForeign, "an extern result cannot be a place")
     };
     need!(
-        matches!(ty,Ty::Tuple {elems} if elems.is_empty())
+        matches!(ty,Ty::Tuple {elems, .. } if elems.is_empty())
             || foreign_value(k.program, ty, &mut known),
         Rule::CheckForeign,
         "an extern result is not a conservative value type"
@@ -8347,7 +8392,7 @@ fn collect_indices(t: &Ty, out: &mut Vec<Tm>) {
         Ty::Ptr { target: e } | Ty::Array { elem: e, .. } | Ty::Slice { elem: e } => {
             collect_indices(e, out)
         }
-        Ty::Tuple { elems } => elems.iter().for_each(|e| collect_indices(e, out)),
+        Ty::Tuple { elems, .. } => elems.iter().for_each(|e| collect_indices(e, out)),
         Ty::Named { args, indices, .. } | Ty::Assoc { args, indices, .. } => {
             args.iter().for_each(|e| collect_indices(e, out));
             out.extend(indices.iter().copied());
@@ -8382,8 +8427,9 @@ fn put_indices(t: &Ty, vs: &mut dyn Iterator<Item = Tm>) -> Ty {
         Ty::Slice { elem } => Ty::Slice {
             elem: Box::new(put_indices(elem, vs)),
         },
-        Ty::Tuple { elems } => Ty::Tuple {
+        Ty::Tuple { elems, proofs } => Ty::Tuple {
             elems: each(elems, vs),
+            proofs: proofs.clone(),
         },
         Ty::Named {
             name,

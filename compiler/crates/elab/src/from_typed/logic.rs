@@ -3927,7 +3927,7 @@ impl Types<'_> {
         };
         match u {
             c::Ty::Bool => scalar(t_::bool_ty()),
-            c::Ty::Tuple { elems } if elems.is_empty() => scalar(t_::unit_ty()),
+            c::Ty::Tuple { elems, .. } if elems.is_empty() => scalar(t_::unit_ty()),
             c::Ty::Int { width, signed, .. } => scalar(t_::int_ty(*width, *signed)),
             c::Ty::Logical {
                 ty: c::LogicalTy::Perm { .. },
@@ -3940,7 +3940,7 @@ impl Types<'_> {
                 let inner = self.core_shape(node, target, sub, active)?;
                 scalar(t_::app(t_::c("Ptr", &[]), shape_type(inner)))
             }
-            c::Ty::Tuple { elems } => {
+            c::Ty::Tuple { elems, .. } => {
                 let parts = elems
                     .iter()
                     .map(|e| self.core_shape(node, e, sub, active))
