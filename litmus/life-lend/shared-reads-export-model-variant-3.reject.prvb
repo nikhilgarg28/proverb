@@ -1,8 +1,12 @@
+//~ question: Do shared reference reads export the captured value's model, and is it rejected as the model of another loan (variant 3)?
+//~ spec: life.shared-model, logic.capture
+//~ rfc: 0080
+
 
         use std::lifetime::{Alive, Lifetime, Ref};
 
         fn read<k: Lifetime, T: Copy>(r: Ref<k, T>) -> (value: T)
-            needs(&Alive(k))
+            needs(&Alive<k>)
             gives(@(value === r))
         { r.get() }
 
@@ -16,7 +20,7 @@
                         let value = read(copy);
                         let view = &r.deref();
                         prove(value === view);
-                        prove(model!(wrapped) === model!(n));
+                        prove(model!(wrapped) === model!(unrelated)); //~ error[P0312]: cannot prove
                         prove(model!(value) === model!(r));
                         value
                     }
