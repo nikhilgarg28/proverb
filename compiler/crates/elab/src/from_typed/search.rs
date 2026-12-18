@@ -3574,9 +3574,12 @@ pub(super) fn abstract_term(t: &c::TmTree, target: &c::TmTree, depth: u32) -> Op
     })
 }
 
-/// [`abstract_term`] in a shape's types: a shape binds nothing.
+/// [`abstract_term`] in a shape's types: a record's field is under a
+/// binder for each field before it.
 fn abstract_shape(s: &c::ShapeTree, target: &c::TmTree, depth: u32) -> Option<c::ShapeTree> {
-    super::holes::map_shape(s, &mut |t: &c::TmTree| abstract_term(t, target, depth))
+    super::holes::map_shape(s, &mut |t: &c::TmTree, k| {
+        abstract_term(t, target, depth + k)
+    })
 }
 
 fn abstract_all(ts: &[c::TmTree], target: &c::TmTree, depth: u32) -> Option<Vec<c::TmTree>> {
