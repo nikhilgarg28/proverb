@@ -250,7 +250,7 @@ pub(super) fn deliver(
     // missing jobs receive dispatch positions. The reducer reuses these
     // keys for both retained and fresh entries.
     let mut keys = Vec::new();
-    let mut positions = FxMap::default();
+    let mut positions = proverb_core::intern::JobPositions::default();
     let mut slots = staged.filter(|s| s.slots.len() == decls.len());
     if let Some(old) = &mut previous {
         let same_snapshot = slots
@@ -343,12 +343,11 @@ pub(super) fn deliver(
     if count != 0 {
         let shared = Arc::new(std::mem::take(st));
         *st = Store::over_sealed(shared.clone());
-        // Duplicate identities retain the general multi-job picker.
-        let locate = |identity: &[u8; 32]| positions.get(identity).copied();
+        let locate = |identity: &[u8; 32], offset| positions.get(identity, offset);
         schedule.ordered_indexed(
             count,
             |j| key(index(j)),
-            (positions.len() == count).then_some(&locate),
+            Some(&locate),
             |j| {
                 let mut own = Store::over_sealed(shared.clone());
                 let reads = Reads::default();

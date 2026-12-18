@@ -786,7 +786,11 @@ fn run(
     };
     // Reuse the declaration indices needed for replay. Binary search
     // handles holes left by the prefix and filtered declarations.
-    let locate = |key: &identity::Identity| {
+    let locate = |key: &identity::Identity, offset: usize| {
+        // Each declaration exports exactly one typed job.
+        if offset != 0 {
+            return None;
+        }
         let at = identities.locate(key)?;
         let lookup = lookup.as_ref()?;
         let job = if let Some(id) = lookup.function_at(at) {

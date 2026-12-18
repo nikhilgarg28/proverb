@@ -6,7 +6,50 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::Mutex;
 
 type Key = [u8; 32];
-type Locate<'a> = &'a dyn Fn(&Key) -> Option<usize>;
+type Locate<'a> = &'a dyn Fn(&Key, usize) -> Option<usize>;
+
+/// Pending positions for a fixed pass. Keep one machine word in the
+/// main index. Only declarations with more than one job need a side list.
+#[derive(Default)]
+pub struct Positions<S> {
+    first: HashMap<Key, usize, S>,
+    siblings: HashMap<usize, Vec<usize>>,
+}
+
+impl<S: std::hash::BuildHasher> Positions<S> {
+    pub fn reserve(&mut self, count: usize) {
+        self.first.reserve(count);
+    }
+
+    #[inline]
+    pub fn insert(&mut self, key: Key, i: usize) {
+        use std::collections::hash_map::Entry;
+        match self.first.entry(key) {
+            Entry::Vacant(e) => {
+                e.insert(i);
+            }
+            Entry::Occupied(e) => Self::add(&mut self.siblings, *e.get(), i),
+        }
+    }
+
+    #[cold]
+    fn add(siblings: &mut HashMap<usize, Vec<usize>>, first: usize, i: usize) {
+        siblings.entry(first).or_default().push(i);
+    }
+
+    pub fn get(&self, key: &Key, offset: usize) -> Option<usize> {
+        if offset == 0 {
+            return self.first.get(key).copied();
+        }
+        if self.siblings.is_empty() {
+            return None;
+        }
+        self.siblings
+            .get(self.first.get(key)?)?
+            .get(offset - 1)
+            .copied()
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Priority {
@@ -111,9 +154,10 @@ impl Schedule<'_> {
         self.ordered_with(count, key, || || &work, publish)
     }
 
-    /// Use an existing reverse index for a fixed pass with unique keys.
-    /// Missing and ambiguous entries lose only the priority hint. Without
-    /// an index, use the same queue as [`Self::ordered`].
+    /// For a fixed pass, locate(key, n) returns the nth pending job for a
+    /// declaration in publication order, starting at zero. None ends that
+    /// list. A stale position can only lose the priority hint. Without an
+    /// index, use the same queue as [`Self::ordered`].
     pub fn ordered_indexed<T: Send, E>(
         self,
         count: usize,
@@ -235,6 +279,7 @@ struct Picker<'a> {
     pulled: BTreeSet<usize>,
     generation: u64,
     candidate: Option<(Priority, Key)>,
+    offset: usize,
 }
 
 impl Picker<'_> {
@@ -322,6 +367,7 @@ impl Picker<'_> {
             if self.generation != state.generation {
                 self.generation = state.generation;
                 self.candidate = state.active.keys().next_back().copied();
+                self.offset = 0;
             }
             let Some((priority, k)) = self.candidate else {
                 break;
@@ -330,19 +376,31 @@ impl Picker<'_> {
                 break;
             }
             drop(state);
-            let hit = locate(&k).filter(|&i| {
-                (self.front..count).contains(&i) && !self.pulled.contains(&i) && key(i) == k
-            });
+            let mut hit = None;
+            // Resume after the last dispatched sibling. On cancellation
+            // or renewal the generation changes and we revalidate from
+            // the beginning, skipping jobs which already left the queue.
+            while self.offset < count {
+                let Some(i) = locate(&k, self.offset) else {
+                    break;
+                };
+                self.offset += 1;
+                if (self.front..count).contains(&i) && !self.pulled.contains(&i) && key(i) == k {
+                    hit = Some(i);
+                    break;
+                }
+            }
             state = self.requests.state.lock().unwrap();
             if self.generation != state.generation {
                 continue;
             }
-            self.candidate = state.below((priority, k));
             if let Some(i) = hit {
                 self.pulled.insert(i);
                 state.dispatched += 1;
                 return (i, super::owner(&k));
             }
+            self.candidate = state.below((priority, k));
+            self.offset = 0;
         }
         drop(state);
         self.take_front(count, key)
@@ -485,6 +543,7 @@ where
         pulled: BTreeSet::new(),
         generation: 0,
         candidate: None,
+        offset: 0,
     };
 
     let mut waiting = BTreeMap::new();
@@ -545,7 +604,10 @@ mod tests {
                 reads.borrow_mut().push(i);
                 key(i)
             },
-            Some(&|k| {
+            Some(&|k, offset| {
+                if offset != 0 {
+                    return None;
+                }
                 let i = u64::from_be_bytes(k[..8].try_into().unwrap()) as usize;
                 probes.borrow_mut().push(i);
                 if i == 9000 {
@@ -581,6 +643,50 @@ mod tests {
         assert_eq!(&observed.into_inner().unwrap()[..4], [9999, 0, 7777, 1]);
         assert_eq!(probes.borrow().iter().filter(|&&i| i == 10_001).count(), 2);
         assert_eq!(*reads.borrow(), [9000, 9999, 8, 8, 7777]);
+    }
+
+    #[test]
+    fn indexed_siblings_skip_unrelated_jobs_and_survive_renewal() {
+        use std::cell::{Cell, RefCell};
+        let queue = Requests::default();
+        let wanted = key(9999);
+        let ticket = RefCell::new(Some(queue.request(wanted, Priority::Blocking)));
+        let mut group = Positions::<std::hash::RandomState>::default();
+        for i in 0..10_000 {
+            group.insert(if i >= 9997 { wanted } else { key(i) }, i);
+        }
+        let reads = Cell::new(0);
+        let observed = Mutex::new(Vec::new());
+        let mut published = 0;
+        let result: Result<(), ()> = Schedule {
+            threads: 1,
+            requests: Some(&queue),
+        }
+        .ordered_indexed(
+            10_000,
+            |i| {
+                reads.set(reads.get() + 1);
+                if i >= 9997 { wanted } else { key(i) }
+            },
+            Some(&|k, n| {
+                assert_eq!(*k, wanted);
+                if n == 1 && ticket.take().is_some() {
+                    queue.add(wanted, Priority::Launch);
+                }
+                group.get(k, n)
+            }),
+            |i| observed.lock().unwrap().push(i),
+            |i, _| {
+                assert_eq!(i, published);
+                published += 1;
+                Ok(())
+            },
+        );
+        result.unwrap();
+        assert_eq!(published, 10_000);
+        assert_eq!(queue.dispatched(), 3);
+        assert_eq!(reads.get(), 4);
+        assert_eq!(&observed.into_inner().unwrap()[..4], [9997, 9998, 0, 1]);
     }
 
     #[test]
