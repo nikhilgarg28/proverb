@@ -2959,7 +2959,8 @@ impl Types<'_> {
             K::Field { .. } => match entry_field(e, s) {
                 // as the checker types the place: the parameter's own
                 // variable, projected (`core.check.place`)
-                Some(t) => Ok(t),
+                Some(t) if self.logical_value(e.ty) => Ok(t),
+                Some(t) => self.model_of(e.node, e.ty, t),
                 None if self.logical_value(e.ty) => self.snapshot(e, s),
                 None => self.model(e, s),
             },
