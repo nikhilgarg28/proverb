@@ -5160,11 +5160,18 @@ fn check_recorded<'k>(
         erase::erased_body(k, st, body)?;
     }
     let entry = entry_state(k, st, sig);
+    let logic = entry.logic.clone();
     let mut c = Checker::new(k, st);
     c.module = sig.module.clone();
     c.search = search;
-    c.check_stmt(sig, Joins::Nil, entry, body)
-        .map_err(CoreError::here)?;
+    if let Err(mut e) = c.check_stmt(sig, Joins::Nil, entry, body) {
+        // every kernel check under an entry context the kernel cannot
+        // take fails; name the entry, so the error points at its cause
+        if let Some((x, why)) = k.context_error(c.st, &logic) {
+            e.detail = format!("{} (the context entry {x} does not check: {why})", e.detail);
+        }
+        return Err(e.here());
+    }
     Ok(BodyResult {
         fills: BodyFills {
             terms: c.fills,
