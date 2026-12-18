@@ -1412,10 +1412,7 @@ impl Fx<'_, '_> {
                     body
                 }
                 // a step: nothing at run time
-                c::Stmt::AnyHold { rest, .. }
-                | c::Stmt::LetE { rest, .. }
-                | c::Stmt::Take { rest, .. }
-                | c::Stmt::Put { rest, .. }
+                c::Stmt::LetE { rest, .. }
                 | c::Stmt::Unpack { rest, .. }
                 | c::Stmt::Destruct { rest, .. }
                 | c::Stmt::Pack { rest, .. }
@@ -1541,10 +1538,9 @@ impl Fx<'_, '_> {
                     self.return_places(ps, out)?;
                     return Ok(None);
                 }
-                // The permission an abort borrows is logical. An absurd
-                // statement is unreachable (its proof of `False`): it runs as
-                // an abort would, which no run reaches.
-                c::Stmt::Abort { .. } | c::Stmt::Absurd { .. } => {
+                // An absurd statement is unreachable (its proof of `False`):
+                // it runs as an abort would, which no run reaches.
+                c::Stmt::Absurd { .. } => {
                     let id = self.emit(Stmt::Abort);
                     out.push(id);
                     return Ok(None);
@@ -2141,37 +2137,45 @@ impl Fx<'_, '_> {
             }
             _ => return Err(invalid()),
         };
-        let ([(_, (mode, input))], [param], [t]) =
-            (sig.params.as_slice(), params, sig.type_params.as_slice())
-        else {
+        let ([param], [t]) = (params, sig.type_params.as_slice()) else {
             return Err(invalid());
         };
-        if sig.c_abi || sig.erased || sig.intrinsic.is_some() {
+        if sig.c_abi || sig.erased || sig.intrinsic.is_some() || !sig.needs.is_empty() {
             return Err(invalid());
         }
-        let alive = |ty: &c::LogicalTy| matches!(ty, c::LogicalTy::Perm { name, indices } if name == "std::lifetime::Alive" && indices.len() == 1);
-        let borrows = |expected| matches!(&sig.needs[..], [n] if n.perm && n.mode == expected && alive(&n.ty));
-        let (reference, pointee) = match name {
-            END if sig.scope_exit
-                && *mode == CMode::Shr
-                && borrows(CMode::Val)
-                && matches!(output, Ty::Tuple {elems, .. } if elems.is_empty()) =>
+        // The `Alive` a lifetime operation takes or gives is Phantom: only
+        // the place or the reference is a runtime parameter.
+        let alive = |ty: &Ty| {
+            matches!(ty, Ty::Named { name, indices, .. }
+                if name == "std::lifetime::Alive" && indices.len() == 1)
+        };
+        let ps: Vec<(CMode, &Ty)> = sig.params.iter().map(|q| (q.1.0, &q.1.1)).collect();
+        let (reference, pointee, entered) = match (name, ps.as_slice()) {
+            (END, [(CMode::Shr, _), (CMode::Val, a)])
+                if sig.scope_exit
+                    && alive(a)
+                    && matches!(output, Ty::Tuple { elems } if elems.is_empty()) =>
             {
                 return Ok(Some(self.emit(Stmt::Return(Operand::Unit))));
             }
-            BEGIN
-                if sig.scope_enter.as_deref() == Some(END)
-                    && *mode == CMode::Shr
-                    && sig.needs.is_empty()
-                    && sig.results == 1
-                    && matches!(&sig.gives[..], [_, (_, a), _] if alive(a)) =>
+            (BEGIN, [(CMode::Shr, input)])
+                if sig.scope_enter.as_deref() == Some(END) && sig.results == 1 =>
             {
-                (output, input)
+                let Ty::Tuple { elems } = output else {
+                    return Err(invalid());
+                };
+                let [reference, a] = elems.as_slice() else {
+                    return Err(invalid());
+                };
+                if !alive(a) {
+                    return Err(invalid());
+                }
+                (reference, *input, true)
             }
-            READ | DEREF
-                if (name == DEREF || t.copy) && *mode == CMode::Val && borrows(CMode::Shr) =>
+            (READ | DEREF, [(CMode::Val, input), (CMode::Shr, a)])
+                if (name == DEREF || t.copy) && alive(a) =>
             {
-                (input, output)
+                (*input, output, false)
             }
             _ => return Err(invalid()),
         };
@@ -2197,14 +2201,22 @@ impl Fx<'_, '_> {
             // Yield the held address. Loading the referent here would
             // copy a possibly linear value and break place identity.
             Operand::Read(arg.field(0))
-        } else if name == BEGIN {
+        } else if entered {
+            // `(Ref { pointer }, Alive)`: the pair keeps the reference alone.
             self.emit(Stmt::Assign(ptr.clone(), Value::Address(arg)));
-            let reference = Place::local(self.temp(self.rty(output)?));
+            let ref_rt = self.rty(reference)?;
+            let ref_id = self.type_id(ref_rt.clone());
+            let r = Place::local(self.temp(ref_rt));
             self.emit(Stmt::Assign(
-                reference.clone(),
-                Value::Struct(result.0, vec![Operand::Read(ptr)]),
+                r.clone(),
+                Value::Struct(ref_id.0, vec![Operand::Read(ptr)]),
             ));
-            Operand::Read(reference)
+            let pair = Place::local(self.temp(self.rty(output)?));
+            self.emit(Stmt::Assign(
+                pair.clone(),
+                Value::Struct(result.0, vec![Operand::Read(r)]),
+            ));
+            Operand::Read(pair)
         } else {
             self.emit(Stmt::Assign(
                 ptr.clone(),

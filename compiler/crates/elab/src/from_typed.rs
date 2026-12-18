@@ -1433,9 +1433,6 @@ pub enum Elaborated {
     /// written, for Core to check (`core.check.bound`): each prelude
     /// declaration's name with std's (a trait's comes with its interface).
     Bound(Vec<(String, c::BoundDecl)>),
-    /// An opaque permission type, with whether it is linear
-    /// (`perm.linear`).
-    Perm(String, bool),
     /// A declaration Core has nothing for: an inherent `impl` block, whose
     /// members are ordinary functions.
     Nothing,
@@ -1474,7 +1471,6 @@ impl Elaborated {
             Elaborated::Definitions(_)
             | Elaborated::Pending(_)
             | Elaborated::Inductive(_)
-            | Elaborated::Perm(..)
             | Elaborated::Nothing => {}
         }
     }
@@ -1655,7 +1651,6 @@ fn elaborate_with_reads(
                 Some(b) => {
                     let mut body = Body::new(st, tys, f, names, contract, &sig)?;
                     let (mut s, chain) = body.run(b)?;
-                    roots::thread(&sig, &mut s);
                     strings = body.strings;
                     let prims = body.prims;
                     (
@@ -1666,15 +1661,6 @@ fn elaborate_with_reads(
                         },
                         prims,
                     )
-                }
-                // The language item "abort" is Core's `abort &k`, `k` its
-                // one permission, `&Abort` (`core.check.abort`).
-                None if f.attrs.lang.as_deref() == Some(ABORT) => {
-                    let [k] = sig.needs.as_slice() else {
-                        return unsupported(d.node, "an `abort` item without one permission");
-                    };
-                    let body = c::Stmt::Abort { k: k.name.clone() };
-                    (Some(body), Origins::default(), BTreeMap::new())
                 }
                 // A primitive whose `gives` states its result: a body that
                 // calls the primitive, whose `gives` the search proves from
@@ -2052,11 +2038,6 @@ fn elaborate_with_reads(
         // `Π params. Prop` whose value is `True`, marked opaque so that
         // neither the kernel nor search unfolds it. Only trusted rules
         // give its proofs.
-        // An opaque permission, `perm Alive(k: Lifetime);`: a permission
-        // type of the program that only trusted rules give.
-        t::DeclKind::Perm(p) if p.fields.is_empty() && p.type_params.is_empty() => {
-            Ok(Elaborated::Perm(name, p.linear))
-        }
         t::DeclKind::Prop { params } => {
             let domains = params
                 .iter()
@@ -2498,7 +2479,6 @@ fn elaborate_program_over(
             Elaborated::Pending(def) => pending.push(*def),
             Elaborated::Inductive(i) => p.inductives.push(i),
             Elaborated::Bound(b) => p.bound.extend(b),
-            Elaborated::Perm(name, linear) => p.perms.push((name, linear)),
             Elaborated::Nothing => {}
         }
         Ok(())
@@ -2617,8 +2597,6 @@ fn fill_definitions(
         enums: p.enums.clone(),
         traits: p.traits.clone(),
         impls: p.impls.clone(),
-        perms: p.perms.clone(),
-        records: p.records.clone(),
         fns: Default::default(),
         trusted: p.trusted.clone(),
         erased_fns: p.erased_fns.clone(),
@@ -4450,9 +4428,10 @@ impl Types<'_> {
         // A function of `std` that is a primitive of the core carries its
         // language item and has no body (`core.check.intrinsic`).
         let intrinsic = match &f.attrs.lang {
-            // `abort` is Core's statement, not a primitive operation
             None => None,
-            Some(item) if item == ABORT || item == UNREACHABLE => None,
+            // std's `abort(&Abort) -> !` ends the run (RFC 0080 D7)
+            Some(item) if item == ABORT && f.body.is_none() => Some(c::Intrinsic::Abort),
+            Some(item) if item == UNREACHABLE => None,
             Some(item) if item == "ref.deref" && f.attrs.trusted && f.body.is_none() => None,
             Some(item) => match intrinsic_of_lang_item(item) {
                 Some((i, ty))
