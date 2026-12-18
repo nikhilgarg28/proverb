@@ -120,6 +120,44 @@ impl<'a> Emit<'a> {
         })
     }
 
+    /// The tuple type written at `syntax` with named components, which
+    /// checking found to have the parts `l`: one local per named
+    /// component, declared for the types after it, each part as written.
+    pub(super) fn dependent_tuple_ty(&mut self, syntax: Node<'a>, l: crate::ty::List) -> R<t::TyId> {
+        let parts = self.view.list(l).to_vec();
+        let written: Vec<(Option<Node<'a>>, Node<'a>)> = syntax
+            .children()
+            .filter_map(|c| match c.kind() {
+                K::Param => Some((
+                    c.child(K::Ident),
+                    c.children().find(|t| t.kind().is_type_node())?,
+                )),
+                k if k.is_type_node() => Some((None, c)),
+                _ => None,
+            })
+            .collect();
+        if written.len() != parts.len() {
+            return unsupported(syntax, "a tuple type with a part the compiler could not read");
+        }
+        self.components.push(Vec::new());
+        let lowered = (|| {
+            let mut tys = Vec::with_capacity(parts.len());
+            let mut names = Vec::with_capacity(parts.len());
+            for ((name, w), part) in written.into_iter().zip(parts) {
+                let ty = self.written_ty(w, part)?;
+                let local = name.map(|n| self.declare(n, n.text(self.text), ty, false));
+                if let Some(frame) = self.components.last_mut() {
+                    frame.push(name.map_or(u32::MAX, |n| n.index()));
+                }
+                tys.push(ty);
+                names.push(local);
+            }
+            Ok(self.intern(t::Ty::Dependent { parts: tys, names }))
+        })();
+        self.components.pop();
+        lowered
+    }
+
     /// The type written at `syntax`, which checking found to be `ty`: a
     /// proof type takes its proposition from what is written.
     pub(super) fn written_ty(&mut self, syntax: Node<'a>, ty: crate::ty::Ty) -> R<t::TyId> {
@@ -169,6 +207,13 @@ impl<'a> Emit<'a> {
                 return Ok(self.intern(t::Ty::Arrow { param, ret }));
             }
         }
+        // a tuple whose components have names: each name a local the
+        // later components' types read (`types.tuple.dependent`)
+        if dependent_tuple(syntax)
+            && let Kind::Tuple(l) = self.view.kind(ty)
+        {
+            return self.dependent_tuple_ty(syntax, l);
+        }
         // a tuple's parts, each as written
         if syntax.kind() == K::TupleType
             && let Kind::Tuple(l) = self.view.kind(ty)
@@ -185,6 +230,34 @@ impl<'a> Emit<'a> {
                     .map(|(w, p)| self.written_ty(w, p))
                     .collect::<R<Vec<_>>>()?;
                 return Ok(self.intern(t::Ty::Tuple(parts)));
+            }
+        }
+        // a generic type applied to a tuple with named components, such as
+        // `Option<(x: u32, @(x < n))>`: each argument as written
+        // (`types.tuple.dependent`)
+        if syntax.kind() == K::PathType
+            && let Kind::Adt(item, l) = self.view.kind(ty)
+            && self.sigs.adts.get(&item).is_some_and(|a| a.indices.is_empty())
+            && let Some(args) = crate::items::last_args(syntax)
+            && args.children().any(|a| names_components(a))
+        {
+            let parts = self.view.list(l).to_vec();
+            let written: Vec<Node<'a>> = args
+                .children()
+                .filter(|c| c.kind().is_type_node())
+                .collect();
+            if written.len() == parts.len() {
+                let args = written
+                    .into_iter()
+                    .zip(parts)
+                    .map(|(w, p)| self.written_ty(w, p))
+                    .collect::<R<Vec<_>>>()?;
+                let path = self.path(super::item_path(self.resolved, item));
+                return Ok(self.intern(t::Ty::Adt {
+                    path,
+                    args,
+                    indices: vec![],
+                }));
             }
         }
         if let Some(id) = self.written_logical_args(syntax, ty)? {
@@ -1856,4 +1929,24 @@ impl<'a> Emit<'a> {
             body: Box::new(body),
         })
     }
+}
+
+/// Whether a type node is, or holds, a tuple type with named components
+/// (`types.tuple.dependent`).
+fn names_components(n: Node<'_>) -> bool {
+    dependent_tuple(n) || n.children().filter(|c| !c.is_token()).any(names_components)
+}
+
+/// Whether `n` is a tuple type whose components may be claims about
+/// others or what is around it (`types.tuple.dependent`): one with a named
+/// component, or with a proof beside a run-time part. A tuple of proofs
+/// alone is evidence, their conjunction.
+pub(super) fn dependent_tuple(n: Node<'_>) -> bool {
+    if n.kind() != K::TupleType {
+        return false;
+    }
+    let parts = || n.children().filter(|c| c.kind().is_type_node());
+    n.child(K::Param).is_some()
+        || (parts().any(|c| c.kind() == K::ProofType)
+            && parts().any(|c| c.kind() != K::ProofType))
 }
