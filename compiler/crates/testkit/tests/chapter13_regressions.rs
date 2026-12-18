@@ -535,7 +535,12 @@ fn a_runtime_type_parameter_enters_a_logical_signature_through_its_model() {
         "trait Tr<A> { logic fn f(x: A) -> Nat; }",
     ] {
         let report = litmus::report(original);
-        let errors: Vec<_> = report.all().collect();
+        // a `_` for a `T` is a second error of its own: a hole stands only
+        // for a proof (`logic.hole`)
+        let errors: Vec<_> = report
+            .all()
+            .filter(|e| !(e.code == "P0200" && e.message == "a hole can only stand for a proof"))
+            .collect();
         assert_eq!(errors.len(), 1, "{original}");
         assert_eq!(errors[0].code, "P0225", "{}", errors[0].rendered);
         assert!(
