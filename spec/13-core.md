@@ -553,8 +553,10 @@ For a call `p0 := f(args; ts) -> (xs) apart (us)`:
 A function's first `gives` entries may be its *logical results*: logical
 values it gives ahead of its result, as `begin_shared` gives the fresh
 `key` of the reference it returns. A call binds them first, and the result's
-type and the later entries may name them. Only a trusted function, which
-has no body, has logical results.
+type and the later entries may name them. Any function may have them,
+trusted or with a body ([fn.result.logical](04-functions.md)). They come
+before every other `gives` entry, none is a permission, and an accessor
+has none.
 
 r[core.check.call.part]
 A part of a whole place `r` is a field `r.f`, an element `r[o; t]`, a range
@@ -827,6 +829,10 @@ requires every `&mut` parameter place to be whole, every local, including
 each parameter taken by value, to be moved-out or plain, every linear
 variable in `L` to be used, and no hold to be in force. Its `t..` check
 against `gives` with each `final x` replaced by the current content of `x`.
+When the function has logical results, the first of `t..` are terms for
+them, in order, which elaboration writes: each is checked at its type with
+the earlier ones in place, and the result's type and the later entries are
+checked with all of them in place.
 `return places (p..; t..)` is only for an accessor. It checks the declared
 component modes, origins and complete restoration by
 [core.check.accessor-def](#checking-statements) and

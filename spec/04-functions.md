@@ -27,6 +27,45 @@ A function may return a logical value beside runtime ones, as in
 block, may mention it. This is how a function hands its caller a witness:
 the value as a result, and the proof about it in `gives`.
 
+A *key* is a logical struct with no type parameters, at least one field
+not marked `pub`, and declared `Copy`, such as `Lifetime`
+([types.logical.opaque](02-types.md)). Whether a type is a key is a
+property of its declaration, the same wherever it is used, including in
+the file that defines it. A named result
+of a key type is a binder of the signature, not a part of the run-time
+result, in any function, trusted or with a body. A call gives the caller
+the other results, and the later results' types and the `gives` entries
+name the key that call gives. Two calls give two keys, and each is named
+only by the values and permissions of its own call. A tuple pattern does
+not bind a call's key.
+
+A body gives its keys back at each return, in one of two forms:
+
+- every result as a tuple, the keys first in the order written, then the
+  other results; each key is a logical generic parameter or an immutable
+  local of the key type: `(k, r)` for `-> (j: Lifetime, x: Ref<j, u32>)`;
+- the result alone, when the result's type names every key as an index
+  argument. The keys are then inferred from the value's type, once for the
+  whole value: the arms of an `if` or `match` that give different keys do
+  not agree, and each arm returns its own with `return`. A value whose type
+  does not fix a key, as `None` for `Option<Ref<j, u32>>`, is rejected.
+  A body that ends in a call, `m.mint()`, passes on the call's key this way.
+
+```
+trait Mint {
+    fn mint(&self) -> (key: Lifetime, r: Ref<key, u32>) gives(Alive(key));
+}
+
+fn pass<M: Mint>(m: &M) -> (k: Lifetime, r: Ref<k, u32>) gives(Alive(k)) {
+    m.mint()
+}
+```
+
+A result whose type does not name every key is returned with the keys, as
+a tuple. A named result of a logical type that is not a key is a part of
+the result and is returned in the tuple, as in `-> (value: u32, witness:
+Nat)`, whose body returns `(0u32, 0)`.
+
 ## Contracts
 
 r[fn.contract]
@@ -77,8 +116,8 @@ available for later calls to find.
 
 r[fn.contract.return]
 When a function returns, each proof in `gives` is discharged as a hole and
-each permission is found by exact type. An explicit proof is attached to the
-returned expression with `#`.
+each permission is found by exact type, with each key
+([fn.result.logical](#declarations)) replaced by the key the return gives. An explicit proof is attached to the returned expression with `#`.
 
 r[fn.contract.final]
 In a `gives` block, `final!(x)` names the value that the `&mut` parameter `x`

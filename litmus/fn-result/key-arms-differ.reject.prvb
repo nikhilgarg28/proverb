@@ -1,0 +1,15 @@
+//~ question: Must the arms of a value returned alone give the same key?
+//~ spec: fn.result.logical
+//~ rfc: 0077
+
+use std::lifetime::{Alive, Lifetime, Ref};
+
+trait Mint {
+    fn mint(&self) -> (key: Lifetime, r: Ref<key, u32>) gives(Alive(key));
+}
+
+fn pick<M: Mint>(m: &M, n: &M, c: bool) -> (k: Lifetime, r: Ref<k, u32>) gives(Alive(k)) {
+    if c { m.mint() } else { n.mint() } //~ error[P0200]: the arms give different keys
+}
+
+fn main() {}

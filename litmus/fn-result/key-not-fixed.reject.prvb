@@ -1,0 +1,11 @@
+//~ question: Is a value returned alone rejected when its type does not fix the key?
+//~ spec: fn.result.logical
+//~ rfc: 0077
+
+use std::lifetime::{Lifetime, Ref};
+
+fn none() -> (j: Lifetime, x: Option<Ref<j, u32>>) {
+    None //~ error[P0200]: the returned value does not fix the logical result `j`
+}
+
+fn main() {}
