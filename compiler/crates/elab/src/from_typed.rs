@@ -5968,6 +5968,17 @@ impl<'a> Body<'a> {
         Ok(self.id(&t))
     }
 
+    /// A logical part's term, as the body's types name it: a logical
+    /// local the body defines stands for its value (see `let_values`).
+    fn logic_part(&mut self, e: &t::Expr) -> R<c::Tm> {
+        let t = self.logic_id(e)?;
+        Ok(if self.let_values.is_empty() {
+            t
+        } else {
+            t.subst(self.st, &self.let_values)
+        })
+    }
+
     /// The body of `f`, whose Core signature is `sig`.
     fn new(
         st: &'a mut Store,
@@ -10799,7 +10810,7 @@ impl<'a> Body<'a> {
         let mut logical = vec![];
         for (i, (v, u)) in es.iter().zip(tys).enumerate() {
             if matches!(u, c::Ty::Logical { .. }) {
-                logical.push(self.logic_id(v)?);
+                logical.push(self.logic_part(v)?);
             } else {
                 elems.push(self.operand_before(v, i < last)?);
             }
@@ -10866,7 +10877,7 @@ impl<'a> Body<'a> {
                         return unsupported(e.node, "an unknown field");
                     };
                     if *is_logical {
-                        logical.push((index, (f.clone(), self.logic_id(v)?)));
+                        logical.push((index, (f.clone(), self.logic_part(v)?)));
                     } else {
                         runtime.push((index, (f.clone(), self.operand_before(v, i < last)?)));
                     }
