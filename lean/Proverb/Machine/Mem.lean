@@ -1,8 +1,14 @@
+import Proverb.Machine.Bytes
+
 /-
-The machine model of RFC 0082 (`mach.model`, `mach.value`): blocks of
-abstract bytes, each with a ghost record of the logical parts of the values
-stored in it, and the operations on them. Sequential: one thread, no
-atomics. No stakes, Corps or permissions here.
+Layer 1 of RFC 0082's machine model: typed memory (`mach.value`), in
+`foundation`. It sits on the raw bytes of layer 0 (`Machine/Bytes.lean`)
+and adds what the language needs to read them: types with their
+`encode`/`decode`, a ghost record per block of the logical parts of the
+values stored in it, and the Corp each block belongs to. Its typed
+operations are layer-0 steps plus ghost bookkeeping (`Step.lowers`).
+The ghost records are global, shared by every Corp, so a permission stored
+in memory is counted once wherever it is.
 
 Left for later steps of the plan: `move` (memmove, which carries ghost
 records; step 1h, with the range permission), field-level records (a
@@ -11,24 +17,11 @@ fields are projections of the whole value's place), and exact layout.
 -/
 namespace Proverb.Machine
 
-/-- An address: a block and a byte offset (`mem.model`). -/
-structure Addr where
-  blk : Nat
-  off : Nat
-  deriving DecidableEq, Repr
-
 /-- A location: an address and a cell identity (`Loc`, RFC 0082). Two
     zero-sized cells side by side have one address and two locations. -/
 structure Loc where
   addr : Addr
   cell : Nat
-  deriving DecidableEq, Repr
-
-/-- What one byte of memory holds. -/
-inductive AByte where
-  | uninit
-  | data (b : UInt8)
-  | ptr (to : Addr) (i : Nat)
   deriving DecidableEq, Repr
 
 /-- The program's values: their types, their runtime bytes and their
@@ -70,21 +63,17 @@ structure Rec (Vs : Values) where
 
 def Rec.key (r : Rec Vs) : Nat × Nat := (r.off, r.cell)
 
-structure Block (Vs : Values) where
+/-- A layer-0 block with what typed memory adds to it: its Corp and its
+    ghost record. -/
+structure Block (Vs : Values) extends Raw.Block where
   tag : Nat           -- the Corp the block belongs to
-  size : Nat
-  align : Nat
-  live : Bool
-  bytes : Nat → AByte
   recs : List (Rec Vs)
 
 namespace Block
 
-def read (b : Block Vs) (off n : Nat) : List AByte :=
-  (List.range n).map (fun k => b.bytes (off + k))
+def read (b : Block Vs) (off n : Nat) : List AByte := b.toBlock.read off n
 
-def write (b : Block Vs) (off : Nat) (bs : List AByte) : Nat → AByte :=
-  fun k => if off ≤ k ∧ k < off + bs.length then bs.getD (k - off) .uninit else b.bytes k
+def write (b : Block Vs) (off : Nat) (bs : List AByte) : Nat → AByte := b.toBlock.write off bs
 
 def isAt (off cell : Nat) (r : Rec Vs) : Bool := r.off == off && r.cell == cell
 
@@ -302,5 +291,84 @@ theorem Step.wf {m m' : Mem Vs} {op : Op Vs} {r : Reply Vs} (s : Step m op r m')
   | retire tag i b hl _ =>
     obtain ⟨hbl, _⟩ := Mem.live_some hl
     exact setOk _ _ _ hbl ⟨by simp, by simp⟩
+
+/-! ### Typed memory is built on the machine
+
+Forgetting tags and ghost records maps typed memory to layer 0, and each
+typed operation to the layer-0 operation it performs: a typed load or take
+reads the value's bytes, a typed store writes its encoding. -/
+
+def Mem.raw (m : Mem Vs) : Raw.Mem :=
+  { blocks := fun i => (m.blocks i).map Block.toBlock, next := m.next }
+
+def Op.lower : Op Vs → Raw.Op
+  | .load t a | .take t a => .read a.addr (Vs.size t) (Vs.align t)
+  | .store t a v => .write a.addr (Vs.encode v) (Vs.align t)
+  | .copy src dst n => .copy src dst n
+  | .writeBytes dst n byte => .writeBytes dst n byte
+  | .birth _ n al => .birth n al
+  | .retire _ i => .retire i
+
+theorem Mem.raw_live {m : Mem Vs} {i : Nat} {b : Block Vs} (h : m.live i = some b) :
+    m.raw.live i = some b.toBlock := by
+  obtain ⟨hb, lv⟩ := Mem.live_some h
+  simp [Mem.raw, Raw.Mem.live, hb, lv]
+
+theorem Mem.raw_set (m : Mem Vs) (i : Nat) (b : Block Vs) :
+    (m.set i b).raw = m.raw.set i b.toBlock := by
+  simp only [Mem.raw, Mem.set, Raw.Mem.set, Raw.Mem.mk.injEq, and_true]
+  funext j; split <;> rfl
+
+theorem Mem.raw_grow (m : Mem Vs) (b : Block Vs) :
+    (m.grow b).raw = m.raw.grow b.toBlock := by
+  simp only [Mem.raw, Mem.grow, Raw.Mem.grow, Raw.Mem.mk.injEq, and_true]
+  funext j; split <;> simp_all
+
+/-- Every typed step is a step of the machine on the raw memory. -/
+theorem Step.lowers {m m' : Mem Vs} {op : Op Vs} {r : Reply Vs} (s : Step m op r m') :
+    ∃ r₀, Raw.Step m.raw op.lower r₀ m'.raw := by
+  cases s with
+  | load t a v ho _ =>
+    simp only [observe, Option.bind_eq_some_iff] at ho
+    obtain ⟨b, hl, hb⟩ := ho
+    unfold Block.observe at hb
+    split at hb
+    · rename_i hf
+      exact ⟨_, .read _ _ _ _ _ (Mem.raw_live hl) ⟨hf.1, hf.2.1, hf.2.2⟩⟩
+    · cases hb
+  | take t a v b hl hb =>
+    unfold Block.observe at hb
+    split at hb
+    · rename_i hf
+      refine ⟨.bytes (b.read a.addr.off (Vs.size t)), ?_⟩
+      have e : (m.set a.addr.blk { b with recs := b.unrec a.addr.off a.cell }).raw = m.raw := by
+        rw [Mem.raw_set]
+        simp only [Raw.Mem.set, Mem.raw]
+        congr 1; funext j; split
+        · rename_i e; subst e; have := (Mem.live_some hl).1; simp [this]
+        · rfl
+      rw [e]; exact .read _ _ _ _ _ (Mem.raw_live hl) ⟨hf.1, hf.2.1, hf.2.2⟩
+    · cases hb
+  | store t a v b ht hl hf _ =>
+    refine ⟨.unit, ?_⟩
+    rw [Mem.raw_set]
+    exact .write _ _ _ _ _ (Mem.raw_live hl) ⟨by rw [Vs.encode_len v t ht]; exact hf.1, hf.2.1, hf.2.2⟩
+  | copy src dst n bs bd h1 h2 h3 h4 h5 =>
+    refine ⟨.unit, ?_⟩
+    rw [Mem.raw_set]
+    exact .copy _ _ _ _ _ _ (Mem.raw_live h1) h2 (Mem.raw_live h3) h4 h5
+  | writeBytes dst n byte bd h1 h2 =>
+    refine ⟨.unit, ?_⟩
+    rw [Mem.raw_set]
+    exact .writeBytes _ _ _ _ _ (Mem.raw_live h1) h2
+  | birth tag n al h =>
+    refine ⟨.born m.next, ?_⟩
+    rw [Mem.raw_grow]
+    exact .birth _ _ _ h
+  | birthFails => exact ⟨.failed, .birthFails _ _ _⟩
+  | retire tag i b hl _ =>
+    refine ⟨.unit, ?_⟩
+    rw [Mem.raw_set]
+    exact .retire _ _ _ (Mem.raw_live hl)
 
 end Proverb.Machine

@@ -62,9 +62,9 @@ theorem view_set {m : Mem Vs} {i : Nat} {b b2 : Block Vs} (hl : m.live i = some 
 theorem read_write {b b2 : Block Vs} {off : Nat} {bs : List AByte}
     (h : b2.bytes = b.write off bs) : b2.read off bs.length = bs := by
   apply List.ext_getElem
-  · simp [Block.read]
+  · simp [Block.read, Raw.Block.read]
   · intro k h1 h2
-    simp only [Block.read, List.getElem_map, List.getElem_range, h, Block.write]
+    simp only [Block.read, Raw.Block.read, Raw.Block.write, List.getElem_map, List.getElem_range, h, Block.write]
     rw [if_pos ⟨by omega, by omega⟩]
     simp [List.getD, h2]
 
