@@ -295,6 +295,20 @@ pub struct File {
     pub path: String,
     pub text: String,
     pub parsed: Parsed,
+    /// What derives generated after the written text, and where each
+    /// generated item comes from.
+    pub expansion: Option<proverb_syntax::Expansion>,
+    /// Source Bound nodes whose entire derive request generated items,
+    /// in syntax order. A neighboring expansion does not cover a request.
+    pub expanded_derives: Box<[u32]>,
+}
+
+impl File {
+    /// The file as diagnostics show it: the written text only, with
+    /// generated places shown where they come from.
+    pub fn source(&self) -> proverb_syntax::Source<'_> {
+        proverb_syntax::Source::expanded(&self.path, &self.text, self.expansion.as_ref())
+    }
 }
 
 #[derive(Clone)]
@@ -775,6 +789,8 @@ impl World {
                     path: shown,
                     text,
                     parsed: parsed.pop().expect("one parse per file"),
+                    expansion: None,
+                    expanded_derives: Box::default(),
                 });
                 world.declare(id);
             }
@@ -800,6 +816,17 @@ impl World {
     /// The declaration of `std` that is the language item `name`.
     pub fn lang_item(&self, name: &str) -> Option<ItemId> {
         self.lang.get(name).copied()
+    }
+
+    /// The logical comparison trait identified by a standard library declaration.
+    pub fn model_relation(&self, id: ItemId) -> Option<&'static str> {
+        ["logic.partial_equiv", "logic.equiv"]
+            .into_iter()
+            .find(|name| self.is_lang(id, name))
+    }
+
+    pub fn is_model_relation(&self, id: ItemId) -> bool {
+        self.model_relation(id).is_some()
     }
 
     /// Whether an item is the language item `name` (`mod.std.lang`).

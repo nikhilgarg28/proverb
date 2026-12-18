@@ -5,6 +5,16 @@ only the current rules; the history lives here.
 
 ## 2026-12-18
 
+### Dependent tuples (RFC 0081, accepted, not yet built)
+
+- A tuple type may name its components and let later components mention
+  earlier ones, `(r: u32, @(a <= r))`, anywhere a type is written, under the
+  rules for a struct's dependent fields (`types.tuple.dependent`). Types
+  that differ only in names are the same; proof components leave the model;
+  mentioning a `mut` local or `&mut` parameter is rejected (P0268).
+- Grammar: a tuple type's components may be written `name: type`
+  (`syntax.type.tuple.dependent`).
+
 ### Rules for the M1 owner decisions (RFC 0079, accepted)
 
 - A logical `if` takes a `bool`; a proposition is decided with `decide!`

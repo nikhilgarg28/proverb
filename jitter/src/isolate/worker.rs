@@ -1,6 +1,6 @@
 //! The template runs alone on one thread. It never calls guest code.
 //! Only fork here, after exec and outside Tokio and LLVM callbacks.
-use super::wire::{self, Call, Event, Header, Init};
+use super::wire::{self, Call, Event, Header, Init, Outcome};
 use crate::{
     Bytes, Timings,
     orc::{Resolver, Session},
@@ -23,10 +23,24 @@ use std::{
 
 struct Remote {
     socket: Mutex<UnixStream>,
+    gates: std::sync::OnceLock<crate::orc::Gates>,
     log: Option<Timings>,
     notify: AtomicBool,
 }
 impl Resolver for Remote {
+    fn data(&self, name: &str) -> Result<Option<crate::orc::Allocation>> {
+        let mut socket = self.socket.lock().unwrap();
+        wire::send(&mut *socket, &Event::Data(name.into()))?;
+        let (size, align, functions): (usize, usize, Vec<(u32, String)>) =
+            wire::recv(&mut *socket)?;
+        let mut allocation = crate::orc::Allocation::new(size, align)?;
+        socket.read_exact(allocation.contents())?;
+        allocation.relocate(
+            &functions,
+            self.gates.get().context("image gates unavailable")?,
+        )?;
+        Ok(Some(allocation))
+    }
     fn observe_links(&self) -> bool {
         self.notify.load(Ordering::Relaxed)
     }
@@ -40,7 +54,7 @@ impl Resolver for Remote {
         self.log.as_ref()
     }
     fn declared(&self, names: &[&str]) -> Result<Vec<bool>> {
-        // The host checks roots, entries and all object imports against
+        // The host checks roots, entries, data relocations and object imports against
         // the pinned revision before sending them. Need is checked again.
         Ok(vec![true; names.len()])
     }
@@ -61,7 +75,7 @@ impl Resolver for Remote {
     }
 }
 impl Remote {
-    fn done(&self, result: Result<u64>, loaded: Vec<String>) -> Result<()> {
+    fn done(&self, result: Result<Outcome>, loaded: Vec<String>) -> Result<()> {
         let events = self.log.as_ref().map(Timings::take).unwrap_or_default();
         wire::send(
             &mut *self.socket.lock().unwrap(),
@@ -93,6 +107,19 @@ extern "C" fn fatal(_: u64) -> u64 {
     unsafe { libc::_exit(1) }
 }
 
+// An explicit language-level abort carries the embedding compiler's
+// diagnostic payload. Report only from the disposable child, and never
+// turn a pending resolution error into an ordinary guest failure.
+extern "C" fn abort_guest(payload: u64) -> ! {
+    GUEST.with(|slot| {
+        if let Some((session, remote)) = slot.get() {
+            let result = session.check_error().map(|_| Outcome::Abort(payload));
+            let _ = remote.done(result, session.take_names());
+        }
+    });
+    std::process::abort()
+}
+
 fn identify(parent: process::Pid, socket: &UnixStream) -> Result<()> {
     process::set_parent_process_death_signal(Some(Signal::KILL))?;
     ensure!(process::getppid() == Some(parent), "template stopped");
@@ -116,7 +143,10 @@ fn guest(
     GUEST.with(|slot| {
         let (session, remote) = slot.get_or_init(|| (session, remote));
         match session.run(&call.entry, vec![call.arg]) {
-            Ok(execution) => remote.done(Ok(execution.results[0]), execution.materialized),
+            Ok(execution) => remote.done(
+                Ok(Outcome::Return(execution.results[0])),
+                execution.materialized,
+            ),
             Err(err) => remote.done(Err(err), session.take_names()),
         }
     })
@@ -154,10 +184,11 @@ pub unsafe fn worker_main() -> Result<()> {
     limit(Resource::As, init.memory_bytes)?;
     let remote = Arc::new(Remote {
         socket: Mutex::new(socket),
+        gates: Default::default(),
         log: init.timed.then(Timings::default),
         notify: AtomicBool::new(false),
     });
-    let session = Session::new(remote.clone(), fatal)?;
+    let session = Session::with_runtime(remote.clone(), fatal, Some(abort_guest))?;
     // No zombies. The host monitors each child directly through its pidfd.
     if unsafe { libc::signal(libc::SIGCHLD, libc::SIG_IGN) } == libc::SIG_ERR {
         return Err(io::Error::last_os_error().into());
@@ -209,13 +240,20 @@ fn receive(remote: &Remote) -> Result<Option<(u8, std::os::fd::OwnedFd)>> {
     }
 }
 
-fn image(session: Session, remote: Arc<Remote>, roots: Vec<String>) -> Result<()> {
+fn image(mut session: Session, remote: Arc<Remote>, roots: Vec<String>) -> Result<()> {
+    let (zeroed, names): (Vec<crate::Zeroed>, Vec<String>) =
+        wire::recv(&mut *remote.socket.lock().unwrap())?;
+    // Never reenter ORC from the data generator to look up a gate.
+    match session.prepare_data(&zeroed, names) {
+        Ok(gates) => ensure!(remote.gates.set(gates).is_ok(), "duplicate image setup"),
+        Err(error) => return remote.done(Err(error), session.take_names()),
+    }
     for symbol in roots {
         if let Err(e) = session.prelink(&symbol) {
             return remote.done(Err(e), session.take_names());
         }
     }
-    remote.done(Ok(0), session.take_names())?;
+    remote.done(Ok(Outcome::Return(0)), session.take_names())?;
     let parent = process::getpid();
     loop {
         let Some((tag, fd)) = receive(&remote)? else {
@@ -228,7 +266,7 @@ fn image(session: Session, remote: Arc<Remote>, roots: Vec<String>) -> Result<()
             let name: String = wire::recv(&mut stream)?;
             std::mem::swap(&mut *remote.socket.lock().unwrap(), &mut stream);
             let result = session.prelink(&name);
-            let reply = remote.done(result.map(|_| 0), session.take_names());
+            let reply = remote.done(result.map(|_| Outcome::Return(0)), session.take_names());
             std::mem::swap(&mut *remote.socket.lock().unwrap(), &mut stream);
             reply?;
             continue;

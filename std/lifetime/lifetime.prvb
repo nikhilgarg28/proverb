@@ -6,11 +6,13 @@ use std::mem::Ptr;
 use std::perm::{Asset, Charter, Deed};
 
 // The key's representation is private. Freshness belongs to the rule New.
+#[attr(Lang { item: "lifetime" })]
 #[derive(Logical, Copy)]
 pub struct Lifetime { asset: Asset<State> }
 
 // A shared reference: its address, and the referent's model when it was
 // made (`life.shared-model`), a logical field that holds nothing.
+#[attr(Lang { item: "ref" })]
 #[derive(Copy)]
 pub struct Ref<k: Lifetime, T: ?Discard> { pointer: Ptr<T>, captured: ModelOf<T> }
 
@@ -20,9 +22,12 @@ impl<k: Lifetime, T: ?Discard> Model for Ref<k, T> {
     logic fn model(s: Snap<Self>) -> ModelOf<T> { s.captured }
 }
 
+#[attr(Lang { item: "ref_mut" })]
 pub struct RefMut<k: Lifetime, T: ?Discard> { pointer: Ptr<T> }
 
 // A sealed view of the exclusive Deed stake for this lifetime.
+#[attr(Lang { item: "alive" })]
+#[derive(!Discard)]
 pub perm Alive(k: Lifetime);
 
 trusted "Read copies the referent while its lifetime is alive"
@@ -38,6 +43,7 @@ impl<k: Lifetime, T: Copy> Ref<k, T> {
 }
 
 impl<k: Lifetime, T: ?Discard> Ref<k, T> {
+    #[attr(Lang { item: "ref.deref" })]
     pub trusted "Read gives a shared place while the lifetime is alive"
     fn deref(self) -> (place: &T)
         needs(&Alive(k))

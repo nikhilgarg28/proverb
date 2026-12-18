@@ -15,7 +15,7 @@ fn to_json<T: serde::Serialize>(st: &mut Store, t: &T) -> serde_json::Value {
 
 /// Independently pin the number of programs exported by the Lean model
 /// so that deleting a fixture cannot make the comparisons pass.
-const CORPUS_SIZE: usize = 787;
+const CORPUS_SIZE: usize = 868;
 
 fn corpus() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13")
@@ -89,15 +89,14 @@ struct NewestFact;
 impl super::check::Search for NewestFact {
     fn solve(
         &self,
-        k: &super::kernel::Kernel<'_>,
+        context: super::check::SearchContext<'_, '_>,
         st: &mut Store,
         l: &[(String, super::LogicalTy)],
         a: &super::LogicalTy,
     ) -> Option<super::Tm> {
-        let (x, _) = l
-            .iter()
-            .rev()
-            .find(|(_, b)| matches!(b, super::LogicalTy::Ty { .. }) && k.conv(st, l, b, a))?;
+        let (x, _) = l.iter().rev().find(|(_, b)| {
+            matches!(b, super::LogicalTy::Ty { .. }) && context.kernel.conv(st, l, b, a)
+        })?;
         Some(terms::mk::var(st, x))
     }
 }
@@ -159,6 +158,12 @@ fn check_corpus(parallel: bool) {
                     );
                     if let Ok(reused) = outcome {
                         assert_eq!(reused > 0, threads == 1, "{}", fixture.name);
+                        assert_eq!(
+                            session.changes().is_some_and(|c| c.declarations_reused),
+                            threads == 1,
+                            "{}",
+                            fixture.name
+                        );
                     }
                     assert_eq!(live, expected, "{}", fixture.name);
                 }
@@ -180,6 +185,24 @@ fn check_corpus(parallel: bool) {
         } else {
             super::check::check_program(&mut st, &whole)
         };
+        if parallel && verdict.is_ok() {
+            // Replay all accepted ordinary cases as well as the hole
+            // fixtures above. Vary the worker count on the warm pass.
+            let mut session = super::check::Session::default();
+            assert_eq!(session.check(&mut st, &whole, 2), Ok(0), "{}", fixture.name);
+            let warm = session.check(&mut st, &whole, 1);
+            assert_eq!(
+                warm,
+                Ok(whole.bodies.len() + whole.erased_fns.len()),
+                "{}",
+                fixture.name
+            );
+            assert!(
+                session.changes().unwrap().declarations_reused,
+                "{}",
+                fixture.name
+            );
+        }
         if verdict.as_ref().err() != fixture.error.as_ref() {
             disagreements.push(format!(
                 "{}: model {:?}, compiler {:?}",
@@ -519,6 +542,17 @@ fn models_of_struct_and_enum_values_reduce() {
             r#type: pi(kc("Nat"), pi(opt_t(kc("Nat")), kc("Pair.model"))),
         }],
     });
+    // `Grid.model` with `mk(List Pair.model)`, the model of a struct with
+    // an array field.
+    p.inductives.push(Inductive {
+        name: "Grid.model".into(),
+        params: 0,
+        r#type: s1(),
+        ctors: vec![Ctor {
+            name: "Grid.model.mk".into(),
+            r#type: pi(kapp(kc("List"), kc("Pair.model")), kc("Grid.model")),
+        }],
+    });
     let mut st = super::new_store();
     let k = Kernel::new(&mut st, &p);
     let con = |n: &str, ls: &[u32]| Tm::Const {
@@ -580,14 +614,18 @@ fn models_of_struct_and_enum_values_reduce() {
         s: pair.clone(),
         values: vec![num("1"), some5],
     };
-    let want = app(app(con("Pair.model.mk", &[]), num("1")), some(num("5")));
+    let pair_want = app(app(con("Pair.model.mk", &[]), num("1")), some(num("5")));
     assert_eq!(
         check(
             &k,
             &mut st,
             &[],
-            &refl(pair_nat.clone(), want.clone()),
-            &eq(pair_nat.clone(), model(v, pair_nat.clone()), want)
+            &refl(pair_nat.clone(), pair_want.clone()),
+            &eq(
+                pair_nat.clone(),
+                model(v.clone(), pair_nat.clone()),
+                pair_want.clone()
+            )
         ),
         Ok(())
     );
@@ -608,6 +646,84 @@ fn models_of_struct_and_enum_values_reduce() {
     assert_eq!(check(&k, &mut st, &[], &under, &fun_ty), Ok(()));
     let wrong = model(Tm::Var { x: "o".into() }, opt_nat.clone());
     assert!(check(&k, &mut st, &l, &wrong, &opt_nat).is_err());
+    // An array field's model is the list of its elements' models
+    // (`types.logical.model.structural`):
+    // model Grid{rows: [pair]} === Grid.model.mk [Pair.model.mk 1 (Some 5)]
+    let pair_s = Tm::ShapeTy { s: pair.clone() };
+    let list = |e: Tm| app(con("List", &[]), e);
+    let range = Tm::Lam {
+        domain: Box::new(list(pair_s.clone())),
+        body: Box::new(eq(
+            nat.clone(),
+            app(
+                app(con("List.length", &[]), pair_s.clone()),
+                Tm::Bound { i: 0 },
+            ),
+            num("1"),
+        )),
+    };
+    let rows_ty = app(
+        app(con("PSigma", &[1, 0]), list(pair_s.clone())),
+        range.clone(),
+    );
+    let grid = record(
+        "Grid",
+        vec![(
+            "rows",
+            Shape::Scalar {
+                r#type: Box::new(rows_ty),
+            },
+        )],
+    );
+    let grid_m = con("Grid.model", &[]);
+    let one = app(
+        app(app(con("List.Cons", &[]), pair_s.clone()), v.clone()),
+        app(con("List.Nil", &[]), pair_s.clone()),
+    );
+    let rows = [
+        list(pair_s.clone()),
+        range,
+        one,
+        refl(nat.clone(), num("1")),
+    ]
+    .into_iter()
+    .fold(con("PSigma.mk", &[1, 0]), app);
+    let g = Tm::Record {
+        s: grid.clone(),
+        values: vec![rows],
+    };
+    let models = |xs: Vec<Tm>| {
+        xs.into_iter()
+            .rev()
+            .fold(app(con("List.Nil", &[]), pair_nat.clone()), |acc, x| {
+                app(app(app(con("List.Cons", &[]), pair_nat.clone()), x), acc)
+            })
+    };
+    let want = app(con("Grid.model.mk", &[]), models(vec![pair_want.clone()]));
+    assert_eq!(
+        check(
+            &k,
+            &mut st,
+            &[],
+            &refl(grid_m.clone(), want.clone()),
+            &eq(grid_m.clone(), model(g.clone(), grid_m.clone()), want)
+        ),
+        Ok(())
+    );
+    let empty = app(con("Grid.model.mk", &[]), models(vec![]));
+    assert!(
+        check(
+            &k,
+            &mut st,
+            &[],
+            &refl(grid_m.clone(), empty.clone()),
+            &eq(grid_m.clone(), model(g, grid_m.clone()), empty)
+        )
+        .is_err()
+    );
+    let l = vec![("g".to_string(), snap(&mut st, &grid))];
+    let on_var = model(Tm::Var { x: "g".into() }, grid_m.clone());
+    assert_eq!(check(&k, &mut st, &l, &on_var, &grid_m), Ok(()));
 }
 
 /// `L |- t : a`, the two trees interned first.
@@ -683,7 +799,7 @@ fn held_needs_survive_partial_member_substitution() {
         result: "result".into(),
         gives: vec![],
         results: 0,
-        scope_enter: false,
+        scope_enter: None,
         scope_exit: false,
         c_abi: false,
         drop_def: false,
@@ -773,4 +889,32 @@ fn moving_a_signature_preserves_associated_bindings_and_held_subjects() {
     let expected = to_json(&mut from, &sig);
     sig.ids(&mut Moved::new(&from, &mut into));
     assert_eq!(to_json(&mut into, &sig), expected);
+}
+
+/// The Lean byte round trips now copy the intermediate byte array. Keep
+/// the former move programs as independent negative controls.
+#[test]
+fn moving_a_copy_byte_array_is_still_rejected() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/byte-moves");
+    let mut count = 0;
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if !is_fixture(&path) {
+            continue;
+        }
+        let mut st = super::new_store();
+        let fixture: Fixture = from_json(&mut st, read(&path));
+        assert!(!fixture.accept);
+        let printed = super::print::program(&st, &fixture.program);
+        assert_eq!(
+            printed,
+            std::fs::read_to_string(path.with_extension("core")).unwrap()
+        );
+        let whole = fixture.program.after(super::prelude());
+        let error = super::check::check_program(&mut st, &whole).unwrap_err();
+        assert_eq!(error.rule, super::error::Rule::CheckMove);
+        assert_eq!(Some(error), fixture.error);
+        count += 1;
+    }
+    assert_eq!(count, 5);
 }

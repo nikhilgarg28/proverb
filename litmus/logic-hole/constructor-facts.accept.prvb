@@ -2,9 +2,10 @@
 //~ spec: logic.hole.fact
 //~ rfc: 0047
 
+#[model(derive(PartialEquiv))]
 enum Opt<T> { No, Yes(T) }
 
-impl<T: ?Discard + PartialEq> PartialEq for Opt<T> {
+impl<T: PartialEq> PartialEq for Opt<T> {
     fn eq(&self, other: &Self) -> (r: bool)
         gives(@(r <==> self == other))
     {

@@ -96,9 +96,8 @@ pub fn declaration_errors(
             }
         }
     }
-    // Literal constants (including aliases of literals) are substituted
-    // at their uses. Validate their definitions even when there are none.
-    // Other data needs an evaluator or storage in the exported program.
+    // Validate even unused initializers. Constants are substituted at
+    // uses. An immutable static gets a declaration and keeps its place.
     let mut values = checked
         .sigs
         .values
@@ -112,15 +111,15 @@ pub fn declaration_errors(
             let item = world.item(id);
             let diagnostics = crate::check::check_initializer(&cx, id, ty);
             if diagnostics.iter().all(|(_, d)| d.is_warning())
-                && crate::check::const_value(&cx.reader, id).is_none()
+                && crate::check::literal_initializer(&cx.reader, id).is_none()
             {
                 errors.push((
                     item.file,
                     Diagnostic::new(
                         Code(300),
-                        "Chapter 13 cannot yet emit this initializer",
+                        "the compiler cannot yet emit this initializer",
                         item.name_span,
-                        "only constants that resolve to literals are supported",
+                        "only constants and immutable statics initialized by literals or literal constants are supported",
                     ),
                 ));
             }

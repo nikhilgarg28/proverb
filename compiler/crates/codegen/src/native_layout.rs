@@ -188,10 +188,7 @@ mod tests {
         use proverb_target::{Endian, PointerWidth, Target};
         for (width, word) in [(PointerWidth::W32, 4), (PointerWidth::W64, 8)] {
             let p = Program {
-                target: Some(Target {
-                    pointer_width: width,
-                    endian: Endian::Little,
-                }),
+                target: Some(Target::new(width, Endian::Little)),
                 types: vec![Type::U32, Type::Pointer(TypeId(0)), Type::Slice(TypeId(0))],
                 ..Program::default()
             };

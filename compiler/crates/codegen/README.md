@@ -9,9 +9,14 @@ implementations of trusted declarations. Its immutable borrow lets header
 rendering reuse verification.
 Functions are verified independently in parallel, with deterministic errors.
 
+`Prepared::for_roots` checks every supplied binding in the selected closure
+before reporting a missing one. Corpus tests count `MissingBinding` separately
+for programs with proof-only declarations. An invalid root or incompatible
+binding always fails the check. Both cases prevent execution.
+
 This is a compiler invariant check, not a replacement for core checking. Erased
 IR has lost the evidence needed to check ownership, initialization, permissions,
-proofs and valid pointers. Only `Checked` core may enter erasure. Verifier errors
+proofs and valid pointers. Only `Checked13` core may enter erasure. Verifier errors
 are compiler bugs; they identify the function and statement arena entry to help
 reproduce them. The verifier adds no assumptions to checked source programs.
 
@@ -37,15 +42,14 @@ Names used by the runtime and bulk-copy libcalls (`memcpy`, `memmove`,
 `memset`) are reserved at publication. An exported definition must not
 interpose on a helper that generated code relies upon.
 
-Executable emission takes an `Entry` token. `EntrySource::new` selects it
-from `Checked` original core before any obligations can disappear. Erasure
+Executable emission takes an `Entry` token. `EntrySource13::new` selects it
+from `Checked13` before any obligations can disappear. Erasure
 returns an `Executable` owning immutable runtime IR and the selected index;
 its token cannot be constructed independently or reused with a clone of the
 IR. All backends check this association before generating a launcher.
 The original signature must be an ordinary definition returning unit or
-u32 without arguments, logical parameters or permission results. The legacy
-launcher requires an empty needs list. Chapter 13 grants only the requested
-root permissions, each once and by value, to main or a test entry. Both
+u32 without arguments, logical parameters or permission results. The launcher
+grants only the requested root permissions, each once and by value, to main or a test entry. Both
 use `validate_entry_roots` before erasure. Ordinary calls must still supply
 the evidence. Pure postconditions remain checked. Library emission needs no entry.
 
@@ -62,7 +66,80 @@ request pins the verified revision. Only first demand builds a local
 `UnitPlan` with root signature, locals, imported signatures, types and
 relocations. Instructions remain in the original arena until requested.
 
-Each packed record starts with the bytes `PVIR` and version byte `1`.
+The verified revision owns a sparse table of these plans. The first
+request for a function registers a slot and releases the table lock
+before localization. Concurrent requests share the slot. A plan owns
+only the immutable arena and its local information, so retaining the
+plan cannot retain the table. A fresh verified program has its own
+table even if its function numbers or bytes match an earlier program.
+Every new selection checks its own closure, bindings and entry ABI.
+
+A packed unit retains integer widths through 128 bits, including types
+used only by literals. For example, a comparison of two `i16` constants
+can return a Boolean without any `i16` local, argument or result.
+Bit counts, character conversion, overflow flags and primitive arithmetic
+use the same lowering as AOT, including division and signed shift checks.
+A conversion flag also checks and relocates the target type, even when
+only the Boolean is live. Assertions, explicit aborts and arithmetic failures
+call the isolated image's non-returning `jitter_abort` with an index into
+the backend's diagnostic table. The child reports the index before
+aborting. The driver reconstructs the same stderr message as AOT.
+
+A fixed-size array qualifies when its element qualifies and the shared
+native layout can represent its full size. The packed type records its
+length and the local ID of its element. Array literals and repetitions use
+the same operand and relocation checks as other constructors. A slice
+localizes its element type and uses the AOT address and length layout.
+Range bounds are literals or local indices. Only the source place can
+introduce a global reference in a range or length expression.
+
+A unit can read or borrow immutable scalar data, arrays and records. The closure
+checks each selected initializer once. A header includes only the data
+its own function references, in first-use order,
+with local type IDs. The reader depends on the symbol and layout. Only
+the image owns the initializer. Whole-program verification still checks
+every definition. Unit verification requires declaration-only imports.
+The same walk of instruction references drives reachability, erasure
+linking and the two directions of relocation. A single call can refer to
+a callee and several statics.
+
+An internal function address imports the name and signature of the
+callee, including the passing modes. The unit uses the same symbol as
+a direct call. A field read copies only the selected field at runtime.
+All fields must qualify and
+all function addresses are relocated when the image is prepared. Editing a
+callee body preserves both the reader and the dispatcher. Indirect calls
+use the same size and type checks as direct calls, including records
+that contain their own callback. The backend can use the image’s memory
+helpers for larger transfers.
+
+For a shared generic call, the image owns the slot stack and its top.
+The selected closure requests these two regions if any unit marks,
+allocates or releases slots. The Cranelift backend uses one layout for
+both AOT definitions and Jitter imports. An independently emitted unit
+loads the image addresses through relocations. The packed form stores
+the operations and their operands. It contains no process address or
+initial copy of the stack. Calls within one test see the same allocations,
+including a caller's still-live values across a nested call.
+
+A witness record may refer to a type solely for its size and alignment.
+The image computes these words from the selected layouts. Neither
+the measured type nor a callback used solely in the initializer enters
+the reader's header. Changing the table's own type changes the key.
+
+For each selected nonempty static the image defines a single aligned
+region. Source symbols use the declaration path. Witness symbols use the
+receiver and complete bound, including any unprinted logical indices.
+The Cranelift byte writer is shared with AOT. Each function entry becomes
+a relocation to a lazy gate in the image. Editing only the initializer
+rebuilds the image data without recompiling readers.
+
+Each packed record starts with the bytes `PVIR` and version byte `4`.
+The localized header carries the generated symbols for its own body and
+imports. Ordinary declarations use their qualified path. Specializations,
+adapters, glue and thunks use a separate digest of their structured key.
+Cranelift obtains its symbol map directly from this header. Display labels
+remain available for diagnostics.
 Postcard encodes the header, instruction count and instruction sequence.
 Indices are local. Signed and unsigned integer constants have distinct tags.
 The schema is private to one compiler build. Changing enum order or layout
@@ -77,7 +154,36 @@ skip this decoder. The current Cranelift adapter reconstructs one owned
 arena per object job, leaving unrelated records untouched.
 
 A live consumer can pass the previous `VerifiedProgram` to
-`VerifiedProgram::for_revision`. The interface check carries over only for
-the exact immutable program retained by the erasure session. A new link
-requires a complete interface check, even when the edit only renamed a
-proof. Each launch still checks its own requested bindings and entry ABI.
+`VerifiedProgram::for_revision`. To export test bridges, pass their
+function and struct names to `publish_revision`. It changes only linkage
+and keeps a weak reference to the original arena. Each new publication
+validates types, initializers and the foreign interface and starts with
+fresh native plans. Each launch checks its own bindings and entry ABI.
+
+The live driver hands the previous publication back to the compiler.
+With identical exports and an exact link patch, the compiler can reuse
+its storage. It drops cached unit plans before trying to take ownership.
+If any reader still owns the arena, publication copies the current linked
+program and leaves the old one intact. Otherwise it copies just the
+relocated functions and updated scalar statics. Both paths reapply the
+exports and check the foreign interface. The `published-function` counter
+reports function copies for publication only. A target without exports
+shares the linked program directly. Its `DirectPublication` keeps only a
+weak reference to the last successful link. Without a reader, the linker
+can update the same function array while changing its allocation identity.
+The patch carries the displaced functions for signature comparison. If a
+revision was skipped or the link was rebuilt, a weak reference alone gives
+no reusable checks. Native plans live only as long as the returned image
+and its readers.
+
+When the linker identifies the exact predecessor, check the local indices
+and signatures of the relocated functions. If the modes and types of their
+actual parameter locals and result types match, check only those bodies.
+Otherwise check every body. No caller supplies the change list.
+
+A full link, an unrelated predecessor or a plain `publish` request
+compares the target, ordered runtime types, aggregates, static types and
+function signatures after checking all local indices. If these inputs
+match, identical functions in the same slots keep their checks. Check
+the remaining functions in parallel and report errors in program order.
+The driver reports retained checks as `verified-ir-body`.

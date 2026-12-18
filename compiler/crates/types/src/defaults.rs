@@ -150,6 +150,9 @@ fn default_error(
         }
         GenericKind::Logical => None,
         GenericKind::Type => {
+            if let Some(error) = p.logical_argument_error(reader, d.file, default) {
+                return Some(error);
+            }
             let ty = *sigs.defaults.get(&(d.file, p.decl))?;
             // `Self` is known where the default is taken, and the default is
             // checked there (`gen.param.default.check`)

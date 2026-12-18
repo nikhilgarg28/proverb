@@ -7,10 +7,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use proverb_elab::{check_core, elaborate};
-use proverb_resolve::{PackageSource, resolve};
-use proverb_syntax::{Diagnostic, Source, render_text};
-use proverb_types::check_with_locals;
+use crate::checked::{Rejection, verify};
+use proverb_elab::diagnostics;
+use proverb_resolve::{PackageSource, parse_all, resolve_beside};
+use proverb_syntax::{Diagnostic, render_text};
 
 /// Each coded mark: its code and the line of the program it is about.
 pub fn marks(text: &str) -> Vec<(String, usize)> {
@@ -133,17 +133,30 @@ impl Report {
     }
 }
 
+/// Stop after name and type checking for frontend-only examples.
+pub fn front_end(text: &str) -> Vec<Error> {
+    collect(text, true).front_end
+}
+
 pub fn report(text: &str) -> Report {
+    collect(text, false)
+}
+
+fn collect(text: &str, front_only: bool) -> Report {
     let starts = file_starts(text);
-    let resolved = resolve(PackageSource::from_example(text));
+    let target = proverb_target::Target::host();
+    let prefix = proverb_sysroot::prefix(target);
+    let sources = PackageSource::from_example(text);
+    let parsed = parse_all(&sources, 1);
+    let resolved = resolve_beside(&prefix.resolved, sources, parsed, 1);
     let error = |file: usize, d: &Diagnostic| {
         let f = &resolved.world.files[file];
-        let source = Source::new(&f.path, &f.text);
+        let source = f.source();
         let line = starts
             .iter()
             .rev()
             .find(|(p, _)| *p == f.path)
-            .map(|(_, start)| start + source.line_col(d.primary.span.start).0);
+            .map(|(_, start)| start + source.line_col(source.shown(d.primary.span).start).0);
         Error {
             code: d.code.to_string(),
             line,
@@ -163,7 +176,7 @@ pub fn report(text: &str) -> Report {
                 .map(|d| error(i, d)),
         );
     }
-    let checked = check_with_locals(&resolved, 1);
+    let checked = proverb_types::check_with_prefix(&prefix.types, &resolved, 1, true, target);
     for (i, types) in checked.files.iter().enumerate() {
         out.front_end.extend(
             types
@@ -173,17 +186,62 @@ pub fn report(text: &str) -> Report {
                 .map(|d| error(i, d)),
         );
     }
-    if resolved.errors() + checked.errors() > 0 {
+    if front_only || resolved.errors() + checked.errors() > 0 {
         return out;
     }
-    let elaborated = elaborate(&resolved, &checked, 1);
-    out.elaboration = elaborated
-        .diags
-        .iter()
-        .map(|(file, d)| error(file.0 as usize, d))
-        .collect();
-    if out.elaboration.is_empty() {
-        out.core = check_core(&resolved, &elaborated).map(|(file, d)| error(file.0 as usize, &d));
+    for (file, d) in proverb_types::typed_out::declaration_errors(&resolved, &checked) {
+        out.elaboration.push(error(file.0 as usize, &d));
+    }
+    if !out.elaboration.is_empty() {
+        return out;
+    }
+    if let Err(problem) =
+        proverb_elab::from_source::foreign_declarations(&resolved, &checked.sigs, |_| {})
+    {
+        let (file, diagnostic) = *problem;
+        out.elaboration.push(error(file.0 as usize, &diagnostic));
+        return out;
+    }
+    // each import block against its header, as `proverb check` does it
+    // (`trust.import.check`); these sources are not on disk, so a quoted
+    // header is found only on the C compiler's include path
+    let (headers, problems) = proverb_c_headers::probes(&resolved, &checked.sigs, target.c);
+    let problems = if problems.is_empty() {
+        proverb_c_headers::check(&headers, |scratch, _| {
+            Ok(proverb_c_headers::host_compiler(scratch, None))
+        })
+        .expect("the C header probe runs")
+    } else {
+        problems
+    };
+    if !problems.is_empty() {
+        out.elaboration
+            .extend(problems.iter().map(|(file, d)| error(*file, d)));
+        return out;
+    }
+    let reported = |result: Result<(u32, Diagnostic), diagnostics::Failure>| match result {
+        Ok((file, d)) => error(file as usize, &d),
+        Err(failure) => Error {
+            code: proverb_syntax::Code(failure.code).to_string(),
+            line: None,
+            prose: format!("{}\n{}", failure.message, failure.help),
+            rendered: format!("{}\nhelp: {}", failure.message, failure.help),
+            message: failure.message,
+        },
+    };
+    match verify(&resolved, checked, target, 1, |_| ()) {
+        Ok(()) => {}
+        Err(Rejection::Growth(d)) => out.elaboration.push(reported(*d)),
+        Err(Rejection::Elaboration(stop)) => {
+            out.elaboration
+                .push(reported(diagnostics::elaboration(&stop, &resolved)));
+        }
+        Err(Rejection::Core(e, origins)) => {
+            out.core = Some(reported(diagnostics::rejection(&e, &origins, |file| {
+                let f = resolved.world.files.get(file as usize)?;
+                Some((&f.parsed.tree, &f.text))
+            })));
+        }
     }
     out
 }
@@ -199,8 +257,8 @@ pub enum Banned {
     /// A dotted rule identifier with this first part, such as `core.`
     /// followed by more parts.
     RulePrefix(String),
-    /// A sigil followed by a digit: a name the compiler invents, such as
-    /// `%3`.
+    /// A sigil followed by a letter, digit or `_`: a name the compiler
+    /// invents, such as `%3` or `$fact5`.
     Fresh(char),
 }
 
@@ -258,7 +316,7 @@ pub fn leaks<'b>(text: &str, banned: &'b [Banned]) -> Vec<&'b Banned> {
             }
             Banned::Fresh(c) => text
                 .match_indices(*c)
-                .any(|(at, m)| text[at + m.len()..].starts_with(|d: char| d.is_ascii_digit())),
+                .any(|(at, m)| text[at + m.len()..].starts_with(word_char)),
             Banned::RulePrefix(p) => text.match_indices(&format!("{p}.")).any(|(at, m)| {
                 let before = text[..at].chars().next_back();
                 let rest = &text[at + m.len()..];
@@ -286,6 +344,7 @@ mod tests {
         assert_eq!(hit("self.fn.call"), 0);
         assert_eq!(hit("cannot prove $1 > 0"), 1);
         assert_eq!(hit("costs $ x"), 0);
+        assert_eq!(hit("cannot prove `$fact5`"), 1);
     }
 
     #[test]

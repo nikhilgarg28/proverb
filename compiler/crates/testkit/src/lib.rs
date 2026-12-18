@@ -1,4 +1,5 @@
 //! Native execution harness for comparison with the Lean interpreter.
+pub mod checked;
 pub mod litmus;
 mod native;
 pub mod package_fixture;
@@ -259,7 +260,26 @@ pub fn run_c_with_objects(
 /// Compile erased runtime IR to C with the test harness around its `main`,
 /// run it, and return what the harness prints (`returns <value>`).
 pub fn run_ir_c(ir: &Program, optimized: bool, sanitize: bool) -> Result<String> {
-    let mut source = proverb_backend_c::emit(ir, &test_options())?;
+    run_ir_c_with_prefix(ir, optimized, sanitize, "")
+}
+
+pub fn run_ir_c_portable(ir: &Program, optimized: bool, sanitize: bool) -> Result<String> {
+    run_ir_c_with_prefix(
+        ir,
+        optimized,
+        sanitize,
+        "#define PROVERB_FORCE_PORTABLE_INT128 1\n",
+    )
+}
+
+fn run_ir_c_with_prefix(
+    ir: &Program,
+    optimized: bool,
+    sanitize: bool,
+    prefix: &str,
+) -> Result<String> {
+    let mut source = String::from(prefix);
+    source.push_str(&proverb_backend_c::emit(ir, &test_options())?);
     source.push_str(&proverb_backend_c::namespace_types(ir, &harness(ir)?));
     let output = run_c(&source, optimized, sanitize)?;
     // The harness prints a 128-bit result's bits; read them at main's type.

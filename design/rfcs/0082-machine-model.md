@@ -233,18 +233,16 @@ for its destructor; replacing a part that is all erased state moves no
 data, though its old value's destructor, if it has one, still runs
 (RFC 0080 lets a `Phantom` type implement `Drop`).
 
-**Assignment through a borrowed place.** A function that receives `x:
+**Order of assignment (`mach.assign`).** A function that receives `x:
 &mut Container` cannot tell whether `x` points into a local or into a heap
-cell through `via_mut`, so the order of assignment must follow the
-reference, not the memory. Proposed (question Q7): `e1 = e2` where `e1` is
-reached through a reference (`*r`, `r.f`, a place yielded by `via_mut`, or
-a field of one) installs the new value first and then drops the old one,
-as `values.element.move` already does for array elements; for memory this
-is a `replace` followed by the drop, so the Corp's books hold, with the new
-value, while the destructor runs arbitrary code. Assignment to a field of
-an owned local keeps chapter 14's order (drop, then store), since the
-checker tracks such a local as open (`values.open.assign`). Chapter 14's
-row for `p = e` gains the borrowed case beside its element case. If the old value is
+cell through `via_mut`, so the order of assignment cannot depend on where
+the place lives. The owner decided (2026-12-18, question Q7) one order for
+every assignment: `p = e` on an initialized place installs the new value
+first and then drops the old one. For memory this is a `replace` followed
+by the drop, so a Corp's books hold, with the new value, while the
+destructor runs arbitrary code. It replaces chapter 14's drop-then-store
+row and `values.open.assign`'s "drops the old value first", and makes
+array elements (`values.element.move`) no longer a special case. If the old value is
 linear, the assignment is an error, as for a field or an element.
 `replace(&mut place, new)` returns the old value instead of dropping it.
 
@@ -533,10 +531,11 @@ the weak-memory proofs of the spike (`Protocol.lean`, `Lend.lean`,
 | `place.trait` | `litmus/machine/place-own-wrapper.accept.prvb`, `litmus/machine/place-without-proof.reject.prvb`, `litmus/machine/place-snapshot-stake.reject.prvb`, `litmus/machine/place-set-frame.reject.prvb`, `litmus/machine/place-direct-share-frame.reject.prvb` |
 | `ptr.via` | `litmus/machine/via-read-write.accept.prvb`, `litmus/machine/star-on-ptr.reject.prvb`, `litmus/machine/via-mut-half.reject.prvb` |
 | `heap.grant` | `litmus/machine/heap-cycle.accept.prvb`, `litmus/machine/halves-read.accept.prvb`, `litmus/machine/nested-grant-halves.accept.prvb`, `litmus/machine/read-after-take.reject.prvb`, `litmus/machine/free-while-init.reject.prvb` |
+| `mach.assign` | `litmus/machine/assign-replace-then-drop.accept.prvb` |
 | `env.birth` | `litmus/machine/birth-own-permission.accept.prvb`, `litmus/machine/birth-foreign-grant.reject.prvb`, `litmus/machine/birth-wrapped-grant.reject.prvb`, `litmus/machine/birth-corp-binding.accept.prvb` |
 
-`mach.model` and `mach.value` describe meaning rather than draw a line
-between programs, so they have accepting examples only. One new code:
+`mach.model`, `mach.value` and `mach.assign` describe meaning rather than
+draw a line between programs, so they have accepting examples only. One new code:
 P0290 (a trusted declaration that gives or changes another module's sealed
 permission), planned. `*` on a `Ptr` uses the existing error for a type
 without `Deref` (P0225); an unprovable `Place` or `Corp` law uses P0312.
@@ -559,6 +558,9 @@ force until then):
 
 - retired: `mem.deeds`, `mem.frac` (moves to `heap.grant`), `mem.class`,
   `mem.vacate`, `mem.abandon`, and the cell items of `mem.trusted`;
+- outside chapter 9: `values.open.assign` and chapter 14's row for `p = e`
+  (assignment replaces, then drops: `mach.assign`); `values.element.move`
+  keeps its order, now the general one;
 - revised: `mem.cell.owns` (a Grant's value holds what it holds, as
   today); `mem.class.param` (kept: every type parameter above is
   `?Discard`); `mem.alloc.block`, `mem.alloc.sys` and `mem.alloc.trait`
@@ -625,7 +627,5 @@ The decision issue lists them with recommendations:
   be linear. Blocks 1c.
 - **Q6.** Whether the root permission `Heap` and the Heap Corp are one type
   (as above). Blocks 1f.
-- **Q7.** The order of assignment through a reference: replace then drop
-  for every borrowed place (as above), the same for every assignment, or
-  drop then store everywhere with books that tolerate an empty cell during
-  the destructor. Blocks 1b and 1f.
+- **Q7.** Decided 2026-12-18: every assignment installs the new value,
+  then drops the old one (`mach.assign`).

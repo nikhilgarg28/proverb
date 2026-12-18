@@ -2,7 +2,9 @@
 
 mod backend_bench;
 mod bench;
+mod chapter13_corpus;
 mod configuration_reference;
+mod core_input;
 mod lean_erase;
 mod messages;
 mod package_matrix;
@@ -55,6 +57,7 @@ fn main() -> ExitCode {
             Some(stage) if stage == "erase" => lean_erase::compare(
                 &root,
                 flag(&args, "--only").as_deref(),
+                args.iter().any(|a| a == "--units"),
                 args.iter().any(|a| a == "--verbose"),
             ),
             Some(stage) => reference::compare(
@@ -119,13 +122,11 @@ fn main() -> ExitCode {
                 .map(|d| root.join(d));
             runtime::compare_core(&root, corpus.as_deref())
         }
-        Some("package-matrix") if (2..=3).contains(&args.len()) => {
-            package_matrix::run(&root, &args[1], args.get(2).map(String::as_str)).unwrap_or_else(
-                |e| {
-                    eprintln!("package-matrix: {e}");
-                    false
-                },
-            )
+        Some("package-matrix") if args.len() >= 2 => {
+            package_matrix::run(&root, &args[1], &args[2..]).unwrap_or_else(|e| {
+                eprintln!("package-matrix: {e}");
+                false
+            })
         }
         Some("pipeline") => pipeline::pipeline(&root),
         Some("diff-run") => runtime::compare(
@@ -183,7 +184,7 @@ fn usage() -> bool {
          \x20 questions                 write QUESTIONS.md: every open question for the owner\n\
          \x20 rfcs                      list numbered RFCs and their decision status\n\
          \x20 std                       write std/prim's integer files from int.template\n\
-         \x20 package-matrix <compiler> [prefix]   compare manifest checks and errors\n\
+         \x20 package-matrix <compiler> [--loose|--test] [prefix]   compare checks and errors\n\
          \x20 pr-check [--base <ref>]   the guards on a pull request\n\
          \x20 diff-core [--fuzz <n>]    the compiler's core checker against the Lean checker\n\
          \x20 diff-proof [--fuzz <n>] explicit proofs against Lean kernel\n\
@@ -256,43 +257,6 @@ fn valid_code(code: &str) -> bool {
     code.len() == 5
         && (code.starts_with('P') || code.starts_with('W'))
         && code[1..].chars().all(|c| c.is_ascii_digit())
-}
-
-/// Diagnostics documented for the chapter 13 path are exercised with
-/// its declaration checks and elaborator. An unrelated stop must fail
-/// even a positive example, so include the reason in that case.
-fn chapter13_diagnostics(
-    resolved: &proverb_resolve::Resolved,
-    checked: &proverb_types::Checked,
-) -> Vec<String> {
-    use proverb_core::chapter13 as c;
-    use proverb_elab::{from_source::chapter13_program, from_typed::FactSearch};
-    let errors = proverb_types::typed_out::declaration_errors(resolved, checked);
-    if !errors.is_empty() {
-        return errors
-            .into_iter()
-            .map(|(_, d)| d.code.to_string())
-            .collect();
-    }
-    let mut st = c::new_store();
-    let (p, _) = match chapter13_program(&mut st, resolved, checked, 64) {
-        Ok(output) => output,
-        Err(stop) => {
-            return vec![match stop.diagnostic {
-                Some((error, _)) => proverb_syntax::Code(error.code).to_string(),
-                None => stop.why,
-            }];
-        }
-    };
-    let p = p.after(c::prelude());
-    if proverb_core::generics::chapter13::growing_call(&p).is_some() {
-        return vec![proverb_elab::codes::GROWING_RECURSION.to_string()];
-    }
-    c::check::check_program_with(&mut st, &p, Some(&FactSearch))
-        .err()
-        .map(|e| e.to_string())
-        .into_iter()
-        .collect()
 }
 
 fn check(root: &Path) -> bool {
@@ -561,15 +525,13 @@ fn check(root: &Path) -> bool {
         let number = page[1..].parse::<u16>().unwrap_or(u16::MAX);
         for (kind, code) in fenced_examples(&text, "```core ") {
             let result = (|| -> Result<(), &'static str> {
-                let p: proverb_core::Program = serde_json::from_str(code).map_err(|_| "P0900")?;
-                let checked = proverb_erase::Checked::new(&p).map_err(|e| {
-                    if e.kind == proverb_erase::ErrorKind::Rejected {
-                        "P0900"
-                    } else {
-                        "P0901"
-                    }
-                })?;
-                let ir = proverb_erase::erase(&checked, 1).map_err(|_| "P0901")?;
+                let p = core_input::PreludeProgram::parse(code).map_err(|_| "P0900")?;
+                let mut st = p.store();
+                let checked = proverb_erase::chapter13::Checked13::new(&mut st, &p.program)
+                    .map_err(|_| "P0900")?;
+                let ir =
+                    proverb_erase::chapter13::erase(&checked, proverb_target::Target::LITTLE_64, 1)
+                        .map_err(|_| "P0901")?;
                 proverb_backend_c::emit(&ir, &proverb_backend_c::Options::model_memory())
                     .map_err(|_| "P0901")?;
                 Ok(())
@@ -578,17 +540,6 @@ fn check(root: &Path) -> bool {
             if expected.is_some_and(|want| want != page) || result.err() != expected {
                 r.error(&at, format!("core example expected {kind}, got {result:?}"));
             }
-        }
-        let chapter13 = text
-            .lines()
-            .any(|line| line == "- **Pipeline:** Chapter 13");
-        if !chapter13
-            && proverb_types::codes::CHAPTER13_ONLY
-                .iter()
-                .chain(proverb_elab::codes::CHAPTER13_ONLY)
-                .any(|code| code.to_string() == *page)
-        {
-            r.error(&at, "this diagnostic requires Chapter 13 examples");
         }
         for (kind, code) in page_examples(&text) {
             let codes_of = |diags: &[proverb_syntax::Diagnostic]| {
@@ -607,39 +558,20 @@ fn check(root: &Path) -> bool {
                 };
                 codes_of(&select(proverb_syntax::parse(code), code, &configuration).diags)
             };
-            let resolved =
-                proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(code));
-            let checked = proverb_types::check_with_locals(&resolved, 1);
-            let mut all: Vec<proverb_syntax::Diagnostic> = resolved
-                .files
-                .iter()
-                .flat_map(|f| f.diags.iter().cloned())
-                .chain(checked.files.iter().flat_map(|f| f.diags.iter().cloned()))
-                // a warning changes nothing an example shows: the warning
-                // pages give theirs as `cli` examples
-                .filter(|d| !d.code.is_warning())
-                .collect();
-            // These examples go through checking and elaboration when all
-            // earlier stages accepted the source.
-            if !chapter13
-                && ((300..400).contains(&number)
-                    || proverb_elab::codes::ALL
-                        .iter()
-                        .any(|code| code.to_string() == *page))
-                && all.is_empty()
-            {
-                let elaborated = proverb_elab::elaborate(&resolved, &checked, 0);
-                all.extend(elaborated.diags.iter().map(|(_, d)| d.clone()));
-                if all.is_empty()
-                    && let Some((_, d)) = proverb_elab::check_core(&resolved, &elaborated)
+            let all = {
+                use proverb_testkit::litmus;
+                let mut errors: Vec<_> = if number >= 300 || matches!(number, 224 | 227 | 230 | 237)
                 {
-                    all.push(d);
-                }
-            }
-            let all = if chapter13 && all.is_empty() {
-                chapter13_diagnostics(&resolved, &checked)
-            } else {
-                codes_of(&all)
+                    litmus::report(code).all().map(|e| e.code.clone()).collect()
+                } else {
+                    litmus::front_end(code)
+                        .into_iter()
+                        .map(|e| e.code)
+                        .collect()
+                };
+                errors.sort();
+                errors.dedup();
+                errors
             };
             match kind.strip_prefix("reject ") {
                 Some(want) if want != page => r.error(
@@ -651,7 +583,7 @@ fn check(root: &Path) -> bool {
                     &at,
                     format!("its `reject` example is reported as {syntax:?}, not as {page} alone"),
                 ),
-                Some(_) if (100..400).contains(&number) && all != [page.as_str()] => r.error(
+                Some(_) if number >= 100 && all != [page.as_str()] => r.error(
                     &at,
                     format!("its `reject` example is reported as {all:?}, not as {page} alone"),
                 ),
@@ -677,6 +609,8 @@ fn check(root: &Path) -> bool {
                 proverb_syntax::Code(901),
                 proverb_syntax::Code(902),
                 proverb_syntax::Code(903),
+                proverb_c_headers::HEADER_UNAVAILABLE,
+                proverb_c_headers::HEADER_MISMATCH,
             ]
             .iter(),
         )

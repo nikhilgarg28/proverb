@@ -24,11 +24,17 @@ pub(super) struct Call {
     pub promote: bool,
 }
 #[derive(Serialize, Deserialize)]
+pub(super) enum Outcome {
+    Return(u64),
+    Abort(u64),
+}
+#[derive(Serialize, Deserialize)]
 pub(super) enum Event {
     Need(String),
+    Data(String),
     Ready,
     Done {
-        value: Result<u64, String>,
+        value: Result<Outcome, String>,
         loaded: Vec<String>,
         events: Vec<Timing>,
     },

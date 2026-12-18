@@ -53,9 +53,47 @@ local of every body. The output is a core `Program` with runtime and generic
 declarations and checked logical definitions/certificates where supported. `proverb elab
 --core <dir>` prints it as JSON.
 
-The standard library is read with every program and is not translated: its
-functions are declared with their bodies still to be written
-(`mod.std.pending`).
+The legacy path declares the standard library functions without their
+bodies (`mod.std.pending`). With the built-in library, the Chapter 13
+driver loads the checked program and its elaboration environment as a
+prefix. The type worker exports each client function before releasing
+its expression tables.
+
+The client environment indexes runtime structs and logical functions
+separately. Model lookup uses both namespaces. Trait member lookup and
+the dependency walk reuse the logical index. During a retry, only
+functions missing a type or definition need another visit.
+
+For a runtime function with proof parameters, the environment exports
+the logical binder names and proposition patterns used for argument
+inference and proof folding. The same routine builds the leading
+`needs` entries when the function elaborates. Only the owner interns
+its full signature and publishes its proof holes. Erased steps use
+their own parameter slots because permissions can precede proofs.
+
+In a live target with launch requests, that worker also compares the
+typed tree against the previous input and prepares the matching raw
+declaration. The result
+travels with that revision's immutable export. Each slot belongs to one
+snapshot. If the session advanced in the meantime or two functions used
+the same slot, the reducer compares the trees again. Non-functions take
+the same comparison path.
+
+Every hit requires the same term store ancestry and declaration environment,
+including built-in calls that substitute a prelude definition. Ordinary
+logical calls name a declaration. Only the declaration itself and explicit
+`unfold!` sites read its definition. These reads record the resolved path,
+including implementation selection. Changing a definition or the request
+for its unfolding equation invalidates the readers before the reducer
+takes any prepared result. Fresh declarations then elaborate against the
+current environment. The reducer
+publishes both kinds of results in declaration order. Linking, proof
+filling and admission still follow.
+
+An immutable scalar static elaborates to one Core declaration. The
+initializer and a literal in a runtime body share the same conversion.
+Core checks the initializer against the declared type and verifies the
+mode of each access to the static place.
 
 ## What is covered
 
@@ -266,11 +304,29 @@ that establishes an internal callee's precondition.
 Standalone pure `logic fn` definitions with represented logical
 parameters/results are lowered to typed terms: `Nat`, `Prop`, proof types,
 function calls and logical arrow types, decimal natural literals, natural `+`, `-`, `*`, `<`, `>`, `<=`, `>=`, typed
-sameness and propositional conjunction/disjunction. Known primitive logical
-`==` uses sameness; other equivalences need declared trait selection and are
-reported as unsupported. Bodies support explicit openings, immutable logical
+sameness and propositional conjunction/disjunction. Bodies support explicit openings, immutable logical
 lets, annotated nested value/proof blocks and a final expression. Its
 semicolon discards the value and cannot silently become a return.
+
+Logical `===` always denotes sameness. On the scalar carriers specified by
+`logic.eq.equiv`, `==` has the same meaning. For a non-scalar comparison
+the typed tree records a call to the selected `PartialEquiv::equiv` with
+its implementation evidence. A chain records each selection at its own
+operator. Logical `!=` negates that call. A generic caller can get the
+witness from the model bound of `PartialEq`, including through a supertrait.
+A proof of the resulting relation does not supply a constructor equation.
+
+For structural models, the Chapter 13 implementation head keeps the
+original carrier and its type arguments. The list relation uses the
+slice carrier, whose model is the list of element models. The kernel
+checks the dictionary against that model under the implementation's
+bounds. It needs the same bounds when instantiating a method contract
+that selects a conditional witness.
+
+Current law checks for user-written relations recognize a restricted set
+of expressions, including corresponding field comparisons. They do not
+generate general proofs of the laws. Core checks the supplied operation
+and its uses. It gains no axiom for converting equivalence to sameness.
 
 The current generic logical slice accepts explicit `Logical + Copy` type
 parameters and explicit type arguments, such as `Nat` and `Prop`. Type and
@@ -292,8 +348,17 @@ dropped. Recursive definitions and cyclic dependencies between logical files
 remain unsupported by this source slice; the accepted totality rules are not
 replaced by that limitation.
 
-The Chapter 13 path represents `prove!(p) by compute` explicitly in the
-typed tree. Computation can construct reflexive proofs on open terms,
+Chapter 13 preserves the named procedure on `prove!`, primitive operators
+and casts, as well as element reads and writes. The typed tree distinguishes a written proof term from a
+procedure and an ordinary hole. The latter two can require facts that
+only exist after the operands have been evaluated. Elaboration uses
+disjoint ranges of its opaque hole IDs for ordinary search, computation
+and linear arithmetic. A change of procedure changes the unfilled body
+used for live proof reuse. Core passes the ID back to search and checks
+the resulting term in the same way as an explicit proof.
+
+Named `linear` submits the obligation to the arithmetic prover alone.
+Computation can construct reflexive proofs on open terms,
 conjunctions, and certificates for closed comparisons with a prelude
 decider. The kernel checks the result in the original context. A failed
 computation cannot fall back to a local proof of the same proposition.

@@ -106,14 +106,14 @@ impl IntTy {
 
     pub fn min(self, target: proverb_target::Target) -> i128 {
         if self.signed() {
-            proverb_core::IntegerValue::signed_min(self.bits(target))
+            i128::MIN >> (128 - self.bits(target))
         } else {
             0
         }
     }
 
     pub fn max(self, target: proverb_target::Target) -> u128 {
-        proverb_core::IntegerValue::unsigned_max(self.bits(target) - u32::from(self.signed()))
+        u128::MAX >> (128 - self.bits(target) + u32::from(self.signed()))
     }
 
     pub fn fits_literal(

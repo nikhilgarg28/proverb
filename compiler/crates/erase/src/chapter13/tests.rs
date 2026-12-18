@@ -109,7 +109,7 @@ fn an_error_is_located_at_its_statement_in_every_chain() {
             let mut broken = program.clone();
             break_at(&mut broken.bodies[main].1, &path).unwrap();
             let cx = Cx::new(st, &broken, proverb_target::Target::LITTLE_64).unwrap();
-            let e = link::link(&cx, Specialization::AlwaysSpecialize, 1).unwrap_err();
+            let e = link::link(&cx, Specialization::AlwaysSpecialize, 1, None).unwrap_err();
             assert_eq!(e.path, path, "{name}: {e}");
             checked_paths += 1;
         }
@@ -133,14 +133,19 @@ fn a_request_can_follow_a_generic_edge_without_collecting_the_program() {
     .unwrap();
     assert!(plan.root("get_or").is_none());
     let main = plan.root("main").unwrap().lower().unwrap();
-    let callee = main.callees().find(|r| r.identity().0 == "get_or").unwrap();
-    assert!(!callee.identity().1.is_empty());
+    let callee = main.callees().find(|r| matches!(r.identity(), InstanceKey::Function { name, arguments } if name == "get_or" && !arguments.is_empty())).unwrap();
     let single = callee.lower().unwrap();
+    let projected = callee.collect(3).unwrap();
+    assert_eq!(projected, callee.collect(1).unwrap());
+    assert_eq!(projected.function_symbol(0), callee.identity().symbol());
+    assert!(!projected.functions.iter().any(|f| f.name == "main"));
     let linked = plan.collect(2).unwrap();
     let f = linked
         .functions
         .iter()
-        .find(|f| f.name == single.function().name)
+        .enumerate()
+        .find(|(id, _)| linked.function_symbol(*id) == callee.identity().symbol())
+        .map(|(_, f)| f)
         .unwrap();
     assert_eq!(f.statements.len(), single.function().statements.len());
     assert_eq!(f.body, single.function().body);
@@ -164,6 +169,8 @@ fn data_imports_can_be_requested_before_linking() {
     let main = plan.root("main").unwrap().lower().unwrap();
     let mut targets = Vec::new();
     let mut witnesses = std::collections::BTreeSet::new();
+    let mut identities = std::collections::HashSet::new();
+    let mut thunks = std::collections::HashSet::new();
     let mut records = 0;
     for request in main.callees().collect::<Vec<_>>().into_iter().rev() {
         let body = request.lower().unwrap();
@@ -174,10 +181,17 @@ fn data_imports_can_be_requested_before_linking() {
             let imports = local.imports().collect::<Vec<_>>();
             match data.reference() {
                 DataRef::Record(_) => {
+                    assert!(matches!(data.identity().unwrap(), DataKey::Record(_)));
                     records += 1;
                     assert_eq!(imports.len(), 1);
                 }
                 DataRef::Members(_, _) => {
+                    identities.insert(data.identity().unwrap());
+                    for import in &imports {
+                        if let key @ InstanceKey::Thunk { .. } = import.identity() {
+                            thunks.insert(key.clone());
+                        }
+                    }
                     witnesses.insert(item.name.clone());
                     assert!(!imports.is_empty());
                 }
@@ -187,7 +201,12 @@ fn data_imports_can_be_requested_before_linking() {
                 match value {
                     Operand::Function(i) => {
                         let function = imports[*i].lower().unwrap();
-                        targets.push((item.name.clone(), offset, function.function().name.clone()));
+                        targets.push((
+                            item.name.clone(),
+                            offset,
+                            function.function().name.clone(),
+                            imports[*i].identity().symbol(),
+                        ));
                     }
                     Operand::SizeOf(t) | Operand::AlignOf(t) => assert!(t.0 < local.types().len()),
                     _ => {}
@@ -196,25 +215,59 @@ fn data_imports_can_be_requested_before_linking() {
         }
     }
     assert_eq!(witnesses.len(), 2);
+    assert_eq!(identities.len(), 2);
+    assert!(thunks.len() >= 2);
     assert!(records > 0);
     let linked = plan.collect(3).unwrap();
     assert_eq!(linked, plan.collect(1).unwrap());
-    for (name, offset, target) in targets {
+    let projected = plan.root("main").unwrap().collect(3).unwrap();
+    // Pull a specific generated thunk by symbol before discovering its
+    // table. The sibling bound of the same trait must stay independent.
+    let queue = proverb_work::Requests::default();
+    let schedule = c::check::BodySchedule {
+        schedule: proverb_work::Schedule {
+            threads: 1,
+            requests: Some(&queue),
+        },
+        identity: &|_| None,
+    };
+    let mut thunks: Vec<_> = thunks.into_iter().map(|t| t.symbol()).collect();
+    thunks.sort_unstable();
+    let _ticket = queue.request(thunks[0], proverb_work::Priority::Blocking);
+    assert_eq!(
+        projected,
+        plan.root("main").unwrap().collect(schedule).unwrap()
+    );
+    assert_eq!(queue.dispatched(), 1);
+    for (name, offset, target, symbol) in targets {
+        let slot = projected
+            .statics
+            .iter()
+            .position(|s| s.name == name)
+            .unwrap();
+        let Operand::Function(j) = projected.statics[slot].init[offset] else {
+            panic!("missing projected address")
+        };
+        assert_eq!(projected.function_symbol(j), symbol);
         let item = linked.statics.iter().find(|s| s.name == name).unwrap();
         let Operand::Function(i) = item.init[offset] else {
             panic!("missing function address")
         };
         assert_eq!(linked.functions[i].name, target);
+        assert_eq!(linked.function_symbol(i), symbol);
     }
 }
 
 #[test]
 fn a_named_static_can_be_requested_without_any_table() {
     let mut st = c::new_store();
-    let p = corpus_program(
+    let mut p = corpus_program(
         &mut st,
         "statics-a-string-literal-s-static-held-shared.accept.json",
     );
+    let mut other = p.statics[0].clone();
+    other.name = "unrelated".into();
+    p.statics.make_mut().insert(0, other);
     let checked = Checked13::new(&mut st, &p).unwrap();
     let plan = Erasure::new(
         &checked,
@@ -223,7 +276,12 @@ fn a_named_static_can_be_requested_without_any_table() {
     )
     .unwrap();
     let main = plan.root("main").unwrap().lower().unwrap();
-    let data = main.data_requests().next().unwrap().lower().unwrap();
+    let projected = plan.root("main").unwrap().collect(2).unwrap();
+    assert_eq!(projected.statics.len(), 1);
+    assert_eq!(projected.statics[0].name, "%str0");
+    let request = main.data_requests().next().unwrap();
+    assert_eq!(request.identity().unwrap(), DataKey::Static("%str0".into()));
+    let data = request.lower().unwrap();
     let item = data.initializer();
     assert_eq!(item.name, "%str0");
     assert_eq!(item.init.len(), 5);
@@ -238,4 +296,86 @@ fn a_named_static_can_be_requested_without_any_table() {
             .init,
         item.init
     );
+}
+
+/// A shared body has member tables for its type parameters' bounds, not for
+/// the bound an associated type of one declares, so a body that calls a
+/// member at such a receiver is specialized (M1-606).
+#[test]
+fn a_member_call_at_a_projected_receiver_is_specialized() {
+    let mut st = c::new_store();
+    let p = corpus_program(
+        &mut st,
+        "drops-a-member-called-at-a-projected-type-carrying-its-bound.accept.json",
+    );
+    let checked = Checked13::new(&mut st, &p).unwrap();
+    let cx = Erasure::new(
+        &checked,
+        proverb_target::Target::LITTLE_64,
+        Specialization::AlwaysShare,
+    )
+    .unwrap()
+    .cx;
+    assert!(cx.constraints.contains("main"));
+}
+
+#[test]
+fn concrete_abi_requirements_propagate_and_retract_across_dynamic_edges() {
+    let mut st = c::new_store();
+    let p = corpus_program(
+        &mut st,
+        "trait-values-a-closed-type-parameter-given-for-a-closed-parameter.accept.json",
+    );
+    let checked = Checked13::new(&mut st, &p).unwrap();
+    let mut cx = Erasure::new(
+        &checked,
+        proverb_target::Target::LITTLE_64,
+        Specialization::AlwaysShare,
+    )
+    .unwrap()
+    .cx;
+    let mut constraints = std::mem::take(&mut cx.constraints);
+    assert!(constraints.contains("wrap"));
+    assert!(constraints.contains("outer"));
+    assert!(!constraints.contains("id"));
+    assert!(!constraints.contains("nest"));
+
+    // nest<T> calls id<GPair<T>>. Change only id's availability in the
+    // index, keeping the original caller summary across both transitions.
+    let body = cx.bodies.remove("id").unwrap();
+    assert_eq!(
+        constraints.update(&cx, std::iter::once("id")),
+        ["id".to_string(), "nest".to_string()].into()
+    );
+    assert!(constraints.contains("id"));
+    assert!(constraints.contains("nest"));
+    assert!(!constraints.contains("mk"));
+    assert!(constraints.update(&cx, std::iter::once("id")).is_empty());
+    cx.bodies.insert("id", body);
+    assert_eq!(
+        constraints.update(&cx, std::iter::once("id")),
+        ["id".to_string(), "nest".to_string()].into()
+    );
+    assert!(!constraints.contains("id"));
+    assert!(!constraints.contains("nest"));
+    assert!(constraints.contains("wrap"));
+}
+
+#[test]
+fn a_bodyless_generic_keeps_its_declared_abi_when_sharing() {
+    let mut st = c::new_store();
+    let p = corpus_program(
+        &mut st,
+        "trait-members-a-generic-implementation-s-witness-from-its-parameter-s-at-an-instance.accept.json",
+    );
+    let checked = Checked13::new(&mut st, &p).unwrap();
+    let target = proverb_target::Target::LITTLE_64;
+    let shared = erase_with(&checked, target, Specialization::AlwaysShare, 2).unwrap();
+    assert!(
+        shared
+            .functions
+            .iter()
+            .any(|f| f.name.starts_with("dict_of") && f.body.is_none())
+    );
+    assert_eq!(shared, erase(&checked, target, 1).unwrap());
 }

@@ -6,91 +6,123 @@
 use proverb_core::chapter13::{self as c, Ty};
 use proverb_core::intern::FxMap;
 
-use super::body::{Lowered, lower, thunk_abi};
+use super::body::{LocalSlots, Lowered, lower, thunk_abi};
 use super::data::{self, Recipe};
 use super::ty::RTy;
 use super::{
-    Compile, Cx, Instance, Kind, Specialization, Table, runtime_members, trait_decl, unsupported,
+    Compile, Cx, Instance, InstanceKey, Specialization, Table, runtime_members, trait_decl,
+    unsupported,
 };
 use crate::Result;
 use crate::ir::*;
 
+pub(super) fn shard(inst: &Instance) -> u8 {
+    use std::hash::{Hash, Hasher};
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    inst.key.hash(&mut hash);
+    hash.finish() as u8
+}
+
 pub(super) fn lower_one(cx: &Cx<'_>, policy: Specialization, inst: &Instance) -> Result<Lowered> {
     let shared = !inst.types.is_empty()
-        && inst.kind == Kind::Instance
+        && matches!(inst.key, InstanceKey::Function { .. })
         && policy.compile(cx, &inst.name) == Compile::Shared;
-    let item = lower(cx, inst, shared).map_err(|mut e| {
+    let mut item = lower(cx, inst, shared).map_err(|mut e| {
         e.function = Some(inst.name.clone());
         e
     })?;
     if item
+        .slots
         .callees
         .iter()
         .any(|callee| callee.types.iter().any(|t| ty_depth(t) > INSTANCE_DEPTH))
     {
         return Err(unbounded(&inst.name));
     }
+    if !matches!(&inst.key, InstanceKey::Function { arguments, .. } if arguments.is_empty()) {
+        item.slots.generated_symbol = Some(inst.key.symbol());
+    }
     Ok(item)
 }
 
-pub(crate) fn link(cx: &Cx<'_>, policy: Specialization, threads: usize) -> Result<Program> {
+pub(crate) fn link(
+    cx: &Cx<'_>,
+    policy: Specialization,
+    threads: usize,
+    foreign: Option<&super::Foreign>,
+) -> Result<Program> {
     link_with(
         cx,
-        threads,
-        |inst| lower_one(cx, policy, &inst).map(|l| (l, ())),
-        |_| {},
+        Roots::All(foreign),
+        threads.into(),
+        |inst| lower_one(cx, policy, &inst).map(Lowered::into_parts),
+        |slots| slots,
+        |_, _| {},
     )
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Roots<'a> {
+    All(Option<&'a super::Foreign>),
+    One(&'a Instance),
+}
+
+enum DataSlot {
+    Source(usize),
+    Table(Recipe),
+}
+
 /// The collector determines discovery, relocation and diagnostic order.
-/// A live producer may retain a private copy before local slots are patched.
+/// One-shot producers move their function and slots here. Live producers
+/// copy the function on a worker and lend the slots from the retained entry.
 pub(super) fn link_with<M: Send>(
     cx: &Cx<'_>,
-    threads: usize,
-    produce: impl Fn(Instance) -> Result<(Lowered, M)> + Sync,
-    mut retain: impl FnMut(M),
+    roots: Roots<'_>,
+    plan: c::check::BodySchedule<'_>,
+    produce: impl Fn(Instance) -> Result<(Function, M)> + Sync,
+    slots_of: impl Fn(&M) -> &LocalSlots,
+    mut retain: impl FnMut(M, Relocations),
 ) -> Result<Program> {
     let mut instances: Vec<Instance> = vec![];
-    let mut ids: FxMap<(String, Vec<RTy>), usize> = FxMap::default();
-    for (name, sig) in &cx.p.fns {
-        if sig.erased || sig.intrinsic.is_some() || !sig.type_params.is_empty() {
-            continue;
+    let mut ids: FxMap<InstanceKey, usize> = FxMap::default();
+    if let Roots::One(root) = roots {
+        ids.insert(root.key.clone(), 0);
+        instances.push(root.clone());
+    } else {
+        for (name, sig) in &cx.p.fns {
+            let Some(instance) = Instance::root(name, sig) else {
+                continue;
+            };
+            if ids.insert(instance.key.clone(), instances.len()).is_some() {
+                return Err(unsupported("two functions of one name"));
+            }
+            instances.push(instance);
         }
-        let key = (name.clone(), vec![]);
-        if ids.insert(key.clone(), instances.len()).is_some() {
-            return Err(unsupported("two functions of one name"));
-        }
-        instances.push(Instance {
-            name: name.clone(),
-            types: vec![],
-            key,
-            kind: Kind::Instance,
-        });
     }
     let mut types = Types::new(cx);
     // Preserve diagnostic precedence. Discovery failures precede any
     // relocation failure, even as we overlap the two.
     let mut link_error = None;
-    // One address space, with source statics reserved in declaration order.
-    // Their initializers are still checked after function discovery.
-    let mut data: Vec<Option<Recipe>> = cx.statics.iter().map(|_| None).collect();
+    // Batch linking reserves all source statics in declaration order.
+    // A rooted request shares one dense space for reachable definitions,
+    // including tables, without gaps for unreferenced source statics.
+    let mut data = match roots {
+        Roots::All(_) => (0..cx.statics.len()).map(DataSlot::Source).collect(),
+        Roots::One(_) => Vec::new(),
+    };
+    let mut sources = FxMap::default();
     // Compare complete bounds within a receiver/trait bucket. Printed names
     // omit logical indices and are not evidence of equal declarations.
     type TableSlots = FxMap<(RTy, Option<String>), Vec<(Table, usize)>>;
     let mut tables = TableSlots::default();
-    proverb_work::discover(
+    plan.schedule.discover(
         instances.into_iter(),
-        threads,
-        |inst| {
-            use std::hash::{Hash, Hasher};
-            let mut hash = std::collections::hash_map::DefaultHasher::new();
-            inst.key.hash(&mut hash);
-            hash.finish() as u8
-        },
+        shard,
+        |inst| inst.key.scheduling_key(plan),
         produce,
         |_, result, instances| {
-            let (l, metadata) = result?;
-            retain(metadata);
+            let (function, metadata) = result?;
+            let l = slots_of(&metadata);
             let mut register = |inst: &Instance| {
                 *ids.entry(inst.key.clone())
                     .or_insert_with(|| instances.push(inst.clone()))
@@ -107,6 +139,14 @@ pub(super) fn link_with<M: Send>(
                 let slot = if let Some((_, slot)) = bucket.iter().find(|(b, _)| b == table) {
                     *slot
                 } else {
+                    let key = match table {
+                        Table::Record => super::DataKey::Record(rt.clone()),
+                        Table::Members(b) => super::DataKey::members(cx.st, rt.clone(), b)?,
+                    };
+                    types
+                        .program
+                        .generated_data
+                        .insert(data.len(), key.symbol());
                     let mut recipe = data::table(cx, table, t, rt)?;
                     for word in &mut recipe.item.init {
                         if let Operand::Function(i) = word {
@@ -116,14 +156,31 @@ pub(super) fn link_with<M: Send>(
                     recipe.imports = Vec::new();
                     let slot = data.len();
                     bucket.push((table.clone(), slot));
-                    data.push(Some(recipe));
+                    data.push(DataSlot::Table(recipe));
                     slot
                 };
                 table_map.push(slot);
             }
             if link_error.is_none() {
-                match types.function(l, &map, &table_map) {
-                    Ok(f) => types.program.functions.push(f),
+                if let Some(symbol) = l.generated_symbol {
+                    types
+                        .program
+                        .generated_symbols
+                        .insert(types.program.functions.len(), symbol);
+                }
+                let source_slot = |id| match roots {
+                    Roots::All(_) => id,
+                    Roots::One(_) => *sources.entry(id).or_insert_with(|| {
+                        let slot = data.len();
+                        data.push(DataSlot::Source(id));
+                        slot
+                    }),
+                };
+                match types.function(function, l, map, &table_map, source_slot) {
+                    Ok((f, slots)) => {
+                        retain(metadata, slots);
+                        types.program.functions.push(f);
+                    }
                     Err(e) => link_error = Some(e),
                 }
             }
@@ -133,10 +190,10 @@ pub(super) fn link_with<M: Send>(
     if let Some(e) = link_error {
         return Err(e);
     }
-    for (i, recipe) in data.into_iter().enumerate() {
-        let recipe = match recipe {
-            Some(recipe) => recipe,
-            None => data::source(&cx.statics[i])?,
+    for slot in data {
+        let recipe = match slot {
+            DataSlot::Table(recipe) => recipe,
+            DataSlot::Source(i) => data::source(&cx.statics[i])?,
         };
         let mut item = recipe.item;
         item.ty = types.runtime(&recipe.types[item.ty.0])?;
@@ -146,6 +203,9 @@ pub(super) fn link_with<M: Send>(
             }
         }
         types.program.statics.push(item);
+    }
+    if let Roots::All(Some(foreign)) = roots {
+        types.publish(foreign)?;
     }
     Ok(types.program)
 }
@@ -187,6 +247,14 @@ fn to_ty(t: &RTy) -> Ty {
         },
         RTy::Str => Ty::Str,
         RTy::Tuple(ts) => Ty::Tuple { elems: all(ts) },
+        RTy::Package(payload, groups) => Ty::Any {
+            binders: groups
+                .iter()
+                .map(|group| (group.iter().map(|i| (i.clone(), vec![])).collect(), false))
+                .collect(),
+            logicals: vec![],
+            body: Box::new(to_ty(payload)),
+        },
         RTy::Named { name, args } => Ty::Named {
             name: name.clone(),
             args: all(args),
@@ -250,9 +318,85 @@ impl<'a, 'p> Types<'a, 'p> {
         id
     }
 
+    fn publish(&mut self, foreign: &super::Foreign) -> Result<()> {
+        let mut found = 0;
+        for f in &mut self.program.functions {
+            if let Some(name) = foreign.functions.get(&f.name) {
+                if f.linkage != crate::Linkage::C {
+                    return Err(unsupported(
+                        "an exported function without C calling convention",
+                    ));
+                }
+                f.linkage = crate::Linkage::Export(name.clone());
+                found += 1;
+            }
+        }
+        if found != foreign.functions.len() {
+            return Err(unsupported(
+                "an exported function without a runtime definition",
+            ));
+        }
+        for (name, export) in &foreign.structs {
+            // Publication chooses the external name, never the layout.
+            // Core files may supply this map independently of the source.
+            if !self
+                .cx
+                .structs
+                .get(name.as_str())
+                .is_some_and(|s| s.c_abi && s.type_params.is_empty() && s.indices.is_empty())
+            {
+                return Err(unsupported(
+                    "an exported layout without an extern struct declaration",
+                ));
+            }
+            let id = self.runtime(&RTy::Named {
+                name: name.clone(),
+                args: vec![],
+            })?;
+            let Type::Struct(s) = self.program.types[id.0] else {
+                return Err(unsupported("an extern layout without a runtime struct"));
+            };
+            self.program.structs[s].linkage = export
+                .clone()
+                .map_or(crate::Linkage::C, crate::Linkage::Export);
+        }
+        for (name, ty) in &foreign.aliases {
+            let id = self.runtime(&self.cx.rty(ty)?)?;
+            self.program.type_exports.push((name.clone(), Some(id)));
+        }
+        Ok(())
+    }
+
     fn runtime(&mut self, t: &RTy) -> Result<TypeId> {
         self.id(t)?
             .ok_or_else(|| unsupported("a logical type where a value is needed"))
+    }
+
+    /// Numbered fields in layout order for tuples and trait values.
+    fn aggregate(&mut self, t: &RTy, parts: &[RTy]) -> Result<Option<TypeId>> {
+        let s = self.program.structs.len();
+        let id = self.reserve(t, Type::Struct(s));
+        self.program.structs.push(Struct {
+            name: t.to_string(),
+            linkage: crate::Linkage::Internal,
+            copy: false,
+            discard: false,
+            has_erased_fields: false,
+            fields: vec![],
+        });
+        let mut fields = vec![];
+        for (i, e) in parts.iter().enumerate() {
+            if let Some(ty) = self.id(e)? {
+                fields.push(Field {
+                    name: i.to_string(),
+                    ty,
+                });
+            }
+        }
+        let d = &mut self.program.structs[s];
+        d.has_erased_fields = fields.len() != parts.len();
+        d.fields = fields;
+        Ok(Some(id))
     }
 
     /// The IR type of a runtime type; none for a logical one.
@@ -317,30 +461,18 @@ impl<'a, 'p> Types<'a, 'p> {
                 };
                 Type::FnPtr(params, ret)
             }
-            RTy::Tuple(ts) => {
-                let s = self.program.structs.len();
-                let id = self.reserve(t, Type::Struct(s));
-                self.program.structs.push(Struct {
-                    name: t.to_string(),
-                    linkage: crate::Linkage::Internal,
-                    copy: false,
-                    discard: false,
-                    has_erased_fields: false,
-                    fields: vec![],
-                });
-                let mut fields = vec![];
-                for (i, e) in ts.iter().enumerate() {
-                    if let Some(ty) = self.id(e)? {
-                        fields.push(Field {
-                            name: i.to_string(),
-                            ty,
-                        });
-                    }
+            RTy::Tuple(ts) => return self.aggregate(t, ts),
+            RTy::Package(payload, groups) => {
+                let mut parts = vec![payload.as_ref().clone()];
+                for group in groups {
+                    parts.push(super::body::byte_ptr());
+                    parts.extend(
+                        group
+                            .iter()
+                            .map(|i| RTy::Ptr(Box::new(RTy::Table(i.clone())))),
+                    );
                 }
-                let d = &mut self.program.structs[s];
-                d.has_erased_fields = fields.len() != ts.len();
-                d.fields = fields;
-                return Ok(Some(id));
+                return self.aggregate(t, &parts);
             }
             RTy::Record(n) => {
                 let s = self.program.structs.len();
@@ -428,7 +560,13 @@ impl<'a, 'p> Types<'a, 'p> {
                     let id = self.reserve(t, Type::Struct(s));
                     self.program.structs.push(Struct {
                         name: t.to_string(),
-                        linkage: crate::Linkage::Internal,
+                        // A checked C layout survives direct Core erasure.
+                        // Publication may additionally give it an export name.
+                        linkage: if decl.c_abi {
+                            crate::Linkage::C
+                        } else {
+                            crate::Linkage::Internal
+                        },
                         copy: decl.copy,
                         discard: decl.plain,
                         has_erased_fields: false,
@@ -485,140 +623,126 @@ impl<'a, 'p> Types<'a, 'p> {
         id
     }
 
-    /// The struct index of a type a function names in a `Value::Struct`.
-    fn struct_index(&mut self, t: &RTy) -> Result<usize> {
-        let id = self.runtime(t)?;
-        match self.program.types[id.0] {
-            Type::Struct(s) => Ok(s),
-            _ => Err(unsupported("a struct value of a type that is not a struct")),
-        }
-    }
-
-    fn enum_index(&mut self, t: &RTy) -> Result<usize> {
-        let id = self.runtime(t)?;
-        match self.program.types[id.0] {
-            Type::Enum(e) => Ok(e),
-            _ => Err(unsupported("a variant of a type that is not an enum")),
-        }
-    }
-
-    /// The lowered function with its own type and callee indices replaced
-    /// by the program's.
-    fn function(&mut self, l: Lowered, callees: &[usize], tables: &[usize]) -> Result<Function> {
+    fn function(
+        &mut self,
+        function: Function,
+        l: &LocalSlots,
+        callees: Vec<usize>,
+        tables: &[usize],
+        mut source_slot: impl FnMut(usize) -> usize,
+    ) -> Result<(Function, Relocations)> {
         use super::body::Data;
         let data: Vec<_> = l
             .data
             .iter()
             .map(|item| match item {
-                Data::Static(name) => self.cx.static_ids[name.as_str()],
+                Data::Static(name) => source_slot(self.cx.static_ids[name.as_str()]),
                 Data::Table(k) => tables[*k],
             })
             .collect();
-        let place = |p: &mut Place| {
-            if let Root::Static(i) = &mut p.root {
-                *i = data[*i];
-            }
-        };
         let mut types = vec![];
         for t in &l.types {
             types.push(self.id(t)?);
         }
-        let ty = |id: TypeId| -> Result<TypeId> {
-            types[id.0].ok_or_else(|| unsupported("a logical type where a value is needed"))
+        let slots = Relocations {
+            types,
+            callees,
+            data,
         };
-        let mut f = l.function;
+        let f = slots.apply(&self.program.types, function)?;
+        Ok((f, slots))
+    }
+}
+
+/// Dense indices assigned to a local body's ordered imports. Valid only
+/// while the entire discovery order and type environment are unchanged.
+pub(super) struct Relocations {
+    types: Vec<Option<TypeId>>,
+    callees: Vec<usize>,
+    data: Vec<usize>,
+}
+
+impl Relocations {
+    /// Batch discovery registers every root before opening any body.
+    /// Adding or dropping references to those roots cannot enqueue work.
+    /// All other calls must retain their exact inputs and discovery order.
+    pub(super) fn retarget(
+        &mut self,
+        old: &LocalSlots,
+        new: &LocalSlots,
+        root: impl Fn(&Instance) -> Option<usize>,
+    ) -> bool {
+        let LocalSlots {
+            generated_symbol,
+            types,
+            tables,
+            data,
+            callees,
+        } = old;
+        if *generated_symbol != new.generated_symbol
+            || *types != new.types
+            || *tables != new.tables
+            || *data != new.data
+        {
+            return false;
+        }
+        if *callees == new.callees {
+            return true;
+        }
+        let mut discovered = callees
+            .iter()
+            .zip(&self.callees)
+            .filter(|(inst, _)| root(inst).is_none());
+        let mut ids = Vec::with_capacity(new.callees.len());
+        for inst in &new.callees {
+            if let Some(id) = root(inst) {
+                ids.push(id);
+            } else if let Some((prev, &id)) = discovered.next()
+                && prev == inst
+            {
+                ids.push(id);
+            } else {
+                return false;
+            }
+        }
+        if discovered.next().is_some() {
+            return false;
+        }
+        self.callees = ids;
+        true
+    }
+
+    pub(super) fn apply(&self, globals: &[Type], mut f: Function) -> Result<Function> {
+        let ty = |id: TypeId| -> Result<TypeId> {
+            self.types[id.0].ok_or_else(|| unsupported("a logical type where a value is needed"))
+        };
         f.result = ty(f.result)?;
         for local in &mut f.locals {
             local.ty = ty(local.ty)?;
         }
-        let operand = |o: &mut Operand| -> Result<()> {
-            match o {
-                Operand::Function(i) => *i = callees[*i],
-                Operand::Read(p) => place(p),
-                Operand::SizeOf(t) | Operand::AlignOf(t) => *t = ty(*t)?,
-                _ => {}
-            }
-            Ok(())
-        };
-        for s in &mut f.statements {
-            match s {
-                Stmt::Assign(dest, v) => {
-                    place(dest);
-                    match v {
-                        Value::Use(o)
-                        | Value::CharConversion(o)
-                        | Value::FloatBitConversion(o)
-                        | Value::ArrayRepeat(o)
-                        | Value::Not(o)
-                        | Value::Count(_, o)
-                        | Value::Neg(_, o) => operand(o)?,
-                        Value::Convert(_, o, t) => {
-                            operand(o)?;
-                            *t = ty(*t)?;
-                        }
-                        Value::Prim(_, _, a, b) => {
-                            operand(a)?;
-                            operand(b)?;
-                        }
-                        Value::Call(g, args) => {
-                            *g = callees[*g];
-                            for a in args {
-                                match a {
-                                    Arg::Value(o) => operand(o)?,
-                                    Arg::Shared(p) | Arg::Mutable(p) => place(p),
-                                }
-                            }
-                        }
-                        Value::CallPtr(o, args) => {
-                            operand(o)?;
-                            for a in args {
-                                match a {
-                                    Arg::Value(o) => operand(o)?,
-                                    Arg::Shared(p) | Arg::Mutable(p) => place(p),
-                                }
-                            }
-                        }
-                        Value::Struct(sid, os) => {
-                            *sid = self.struct_index(&l.types[*sid])?;
-                            os.iter_mut().try_for_each(operand)?;
-                        }
-                        Value::Enum(eid, _, os) => {
-                            *eid = self.enum_index(&l.types[*eid])?;
-                            os.iter_mut().try_for_each(operand)?;
-                        }
-                        Value::Array(os) => os.iter_mut().try_for_each(operand)?,
-                        Value::PointerCast(o, t) => {
-                            operand(o)?;
-                            *t = ty(*t)?;
-                        }
-                        Value::Offset(a, b) | Value::Slot(a, b) => {
-                            operand(a)?;
-                            operand(b)?;
-                        }
-                        Value::Address(p) | Value::Range(p, ..) | Value::Len(p, ..) => place(p),
-                        Value::SlotMark | Value::Load(_) => {}
+        for stmt in &mut f.statements {
+            stmt.try_for_each_global_mut(|reference| -> Result<()> {
+                match reference {
+                    GlobalRef::Function(i) => *i = self.callees[*i],
+                    GlobalRef::Static(i) => *i = self.data[*i],
+                    GlobalRef::Type(t) => *t = ty(*t)?,
+                    GlobalRef::Struct(i) => {
+                        let Type::Struct(index) = globals[ty(TypeId(*i))?.0] else {
+                            return Err(unsupported(
+                                "a struct value of a type that is not a struct",
+                            ));
+                        };
+                        *i = index;
+                    }
+                    GlobalRef::Enum(i) => {
+                        let Type::Enum(index) = globals[ty(TypeId(*i))?.0] else {
+                            return Err(unsupported("a variant of a type that is not an enum"));
+                        };
+                        *i = index;
                     }
                 }
-                Stmt::CasePlace(p, _) | Stmt::CaseMove(p, _) | Stmt::CaseShared(p, _) => place(p),
-                Stmt::If(o, ..)
-                | Stmt::Case(o, _)
-                | Stmt::Return(o)
-                | Stmt::Assert(o)
-                | Stmt::SlotRelease(o)
-                | Stmt::Store(_, o) => operand(o)?,
-                Stmt::CopyBytes(a, b, n) => {
-                    operand(a)?;
-                    operand(b)?;
-                    operand(n)?;
-                }
-                Stmt::Block(_)
-                | Stmt::Loop(..)
-                | Stmt::Break(_)
-                | Stmt::Continue(_)
-                | Stmt::Unreachable
-                | Stmt::Abort
-                | Stmt::End(_) => {}
-            }
+                Ok(())
+            })?;
         }
         Ok(f)
     }
@@ -636,6 +760,7 @@ pub(crate) fn mode(m: c::Mode) -> Mode {
 fn ty_depth(t: &Ty) -> usize {
     1 + match t {
         Ty::Ptr { target } => ty_depth(target),
+        Ty::Any { body, .. } => ty_depth(body),
         Ty::Array { elem, .. } | Ty::Slice { elem } => ty_depth(elem),
         Ty::Tuple { elems } => elems.iter().map(ty_depth).max().unwrap_or(0),
         Ty::Named { args, .. } | Ty::Assoc { args, .. } => {

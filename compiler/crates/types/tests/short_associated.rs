@@ -8,10 +8,7 @@ fn errors(source: &str, width: PointerWidth) -> String {
         &resolved,
         1,
         true,
-        Target {
-            pointer_width: width,
-            ..Target::host()
-        },
+        Target::new(width, Target::host().endian),
     )
     .render(&resolved)
 }

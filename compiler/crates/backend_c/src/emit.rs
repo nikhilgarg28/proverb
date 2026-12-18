@@ -484,7 +484,7 @@ impl Emit<'_> {
             }
             Stmt::SlotRelease(mark) => self.line(format!("pv_slot_top = {};", self.operand(mark))),
             Stmt::CopyBytes(dst, src, n) => self.line(format!(
-                "memcpy({}, {}, (size_t)({}));",
+                "if (({2}) != 0) memcpy({0}, {1}, (size_t)({2}));",
                 self.operand(dst),
                 self.operand(src),
                 self.operand(n)

@@ -1,15 +1,9 @@
 //! A host launcher must never infer eligibility from an erased signature.
 use crate::Result;
-use proverb_core::Ty;
 use proverb_core::chapter13 as c;
-use proverb_erase::chapter13::{Checked13, Specialization, erase_with};
-use proverb_erase::{Checked, Program};
+use proverb_erase::Program;
+use proverb_erase::chapter13::{Checked13, Erasure, Foreign, Specialization};
 
-/// Selected from checked original core, while caller obligations still exist.
-pub struct EntrySource<'a, 'p> {
-    checked: &'a Checked<'p>,
-    id: usize,
-}
 /// The erased program and its entry remain owned together and immutable. A
 /// cloned or independently modified IR cannot reuse this program's entry token.
 pub struct Executable {
@@ -20,38 +14,6 @@ pub struct Executable {
 pub struct Entry<'a> {
     program: &'a Program,
     id: usize,
-}
-impl<'a, 'p> EntrySource<'a, 'p> {
-    pub fn new(checked: &'a Checked<'p>) -> Result<Self> {
-        let (id, f) = checked
-            .source()
-            .fns
-            .iter()
-            .enumerate()
-            .find(|(_, f)| f.name == "main")
-            .ok_or("an executable needs a defined main function at the package root")?;
-        if f.body.is_none() || !f.linkage.is_internal() || f.permission_step {
-            return Err("executable main must be an ordinary function with a checked body".into());
-        }
-        if !f.params.is_empty()
-            || !f.lparams.is_empty()
-            || !f.needs.is_empty()
-            || f.requires_caller_proof()
-            || !f.gives.is_empty()
-        {
-            return Err("executable main must have no arguments, logical requirements, or permission results".into());
-        }
-        if !matches!(f.ret, Ty::Unit | Ty::Int(32)) {
-            return Err("executable main must return unit or u32".into());
-        }
-        Ok(Self { checked, id })
-    }
-    pub fn erase(self, threads: usize) -> Result<Executable> {
-        Ok(Executable {
-            program: proverb_erase::erase(self.checked, threads).map_err(|e| e.to_string())?,
-            id: self.id,
-        })
-    }
 }
 /// The entry of a checked chapter 13 program, selected from its checked
 /// signature, never from the erased one.
@@ -107,7 +69,18 @@ impl<'a, 'p> EntrySource13<'a, 'p> {
         policy: Specialization,
         threads: usize,
     ) -> std::result::Result<Executable, proverb_erase::Error> {
-        let program = erase_with(self.checked, target, policy, threads)?;
+        self.erase_foreign(target, policy, threads, &Foreign::default())
+    }
+    /// Publish before issuing the immutable program/entry pair.
+    pub fn erase_foreign(
+        self,
+        target: proverb_target::Target,
+        policy: Specialization,
+        threads: usize,
+        foreign: &Foreign,
+    ) -> std::result::Result<Executable, proverb_erase::Error> {
+        let program =
+            Erasure::new(self.checked, target, policy)?.collect_foreign(threads, foreign)?;
         let id = program
             .functions
             .iter()
@@ -146,7 +119,10 @@ pub fn validate_entry_roots(sig: &c::FnSig, entry: &str) -> Result<()> {
     if !sig.type_params.is_empty()
         || !sig.generic.is_empty()
         || !sig.params.is_empty()
-        || !sig.gives.is_empty()
+        // A checked proof postcondition costs the host nothing. It may
+        // ignore it, but cannot receive a permission or a linear capture.
+        || sig.results != 0
+        || sig.gives.iter().any(|(_, ty)| !matches!(ty, c::LogicalTy::Ty { .. }))
     {
         return Err(format!(
             "{entry} must have no arguments, logical requirements, or permission results"

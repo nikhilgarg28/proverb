@@ -62,11 +62,7 @@ replacing the value at `a` by `v` turns every such memory into one that
 `C`'s books accept with `y` and the same rest; the old value and its
 holdings go to the writer. Both are stated with the logical `observe`,
 which reads a value's bytes and ghost record without moving or copying
-anything, and the derived `replace`, a take followed by a store. Assigning
-to a place reached through a reference, such as one yielded by `via_mut`,
-or a field of one, replaces the value and then drops the old one, as for an
-array element (`values.element.move`); this order is question Q7 of the
-RFC.
+anything, and the derived `replace`, a take followed by a store.
 
 r[place.trait]
 `Place<T, a>` is implemented for a permission that lets its holder read a
@@ -115,3 +111,12 @@ accepted only in the module that declares that type, or a descendant. When that 
 memory is born into that Corp with the stake `born`; a declaration that
 takes such Shares by value retires the block and takes back its whole
 `born` stake.
+
+r[mach.assign]
+Every assignment `p = e` to an initialized place installs the new value
+first and then drops the old one, whatever the place is: a local, a field
+of one, an array element, or a place reached through a reference or
+yielded by `via_mut`. In memory this is a replace followed by the drop, so
+a Corp's books hold while the destructor runs. Assigning over a linear
+value is an error, as before. This replaces the drop-first order of
+`values.open.assign` and of chapter 14's elaboration of `p = e`.

@@ -1,11 +1,115 @@
 //! Projections whose implementation is known exactly.
 
-use crate::items::{ImplId, Sigs, TraitApplication};
+use crate::items::{ImplId, ImplSig, Sigs};
 use crate::ty::{Kind, List, Store, Ty};
 
+/// Resolve only by the complete head. The implementation being checked
+/// may be generic in its own parameter space. Other matches have to be
+/// monomorphic, unique and exact, without guessing a substitution.
+fn exact<'a>(
+    sigs: &'a Sigs,
+    own: Option<ImplId>,
+    id: proverb_resolve::ItemId,
+    receiver: Ty,
+    arguments: &[Ty],
+) -> Option<&'a ImplSig> {
+    let impls = sigs.impls.unrecorded();
+    let mut matches = sigs.impls_of_trait.get(&id)?.iter().filter_map(|&i| {
+        let imp = &impls[i.0 as usize];
+        ((imp.generics.is_empty() || own == Some(i))
+            && imp.self_ty == receiver
+            && imp.interface_args.as_deref() == Some(arguments))
+        .then_some(imp)
+    });
+    let found = matches.next()?;
+    matches.next().is_none().then_some(found)
+}
+
+/// A concrete projection can be exported as its type. This lets
+/// ownership and drop elaboration see the same classes as typing. Keep
+/// dependent, abstract and nested projections for Core to resolve.
+pub(crate) fn concrete(
+    sigs: &Sigs,
+    own: Option<ImplId>,
+    id: proverb_resolve::ItemId,
+    member: u32,
+    parts: &[Ty],
+) -> Option<Ty> {
+    let (&receiver, arguments) = parts.split_first()?;
+    let tr = sigs.traits.get(&id)?;
+    let a = tr.associated.iter().find(|a| a.token == member)?;
+    if a.indexed || Some(id) == sigs.model_trait || !tr.ordinary_parameters() {
+        return None;
+    }
+    let imp = exact(sigs, own, id, receiver, arguments)?;
+    let value = imp.associated_value(&a.name)?;
+    // An exact logical output can itself name a parameter's associated
+    // type. Export that projection in the implementing member's scope.
+    (a.logical || !crate::founded::names_associated(&sigs.interner, value)).then_some(value)
+}
+
+/// The solver does not represent logical outputs. Once a call's
+/// implementation has been selected, instantiate those outputs with the
+/// same arguments. A forwarded output can use the nested evidence that
+/// met this implementation's bounds. Never select a new implementation
+/// here, or use an unrelated call's evidence.
+pub(crate) fn call_output(
+    sigs: &Sigs,
+    store: &mut impl Store,
+    t: Ty,
+    evidence: &[crate::check::CallImpl],
+) -> Ty {
+    let Kind::Associated(id, member, parts) = store.kind(t) else {
+        return t;
+    };
+    let Some(tr) = sigs.traits.get(&id) else {
+        return t;
+    };
+    if Some(id) == sigs.model_trait || !tr.ordinary_parameters() {
+        return t;
+    }
+    let Some(a) = tr
+        .associated
+        .iter()
+        .find(|a| a.token == member && a.logical && !a.indexed)
+    else {
+        return t;
+    };
+    for found in evidence {
+        let crate::check::CallImpl::Impl {
+            id: selected,
+            args,
+            nested,
+        } = found
+        else {
+            continue;
+        };
+        let imp = &sigs.impls.unrecorded()[selected.0 as usize];
+        let Some(head) = imp.application() else {
+            continue;
+        };
+        if head.interface != id
+            || args.len() != imp.generics.len()
+            || head.arguments.len() + 1 != store.len(parts)
+            || !std::iter::once(head.receiver)
+                .chain(head.arguments)
+                .enumerate()
+                .all(|(i, u)| store.subst(u, args) == store.at(parts, i))
+        {
+            continue;
+        }
+        if let Some(value) = imp.associated_value(&a.name) {
+            let value = store.subst(value, args);
+            return call_output(sigs, store, value, nested);
+        }
+    }
+    t
+}
+
 /// Each projection in `t` whose implementation is a single non-generic
-/// implementation, or `own`, the one being checked, replaced by the value
-/// that implementation gives it. The trait solver cannot represent every
+/// implementation, a declaration-wide model replacement, or `own` (the
+/// implementation being checked) reduces to its associated value.
+/// The trait solver cannot represent every
 /// projection (a logical associated type, a trait whose `Self` must have a
 /// model); such a projection still has the value of an exactly known
 /// implementation.
@@ -38,40 +142,24 @@ fn walk(sigs: &Sigs, store: &mut impl Store, own: Option<ImplId>, t: Ty, depth: 
             let Some((&receiver, arguments)) = parts.split_first() else {
                 return store.mk(Kind::Associated(id, member, l));
             };
-            let goal = TraitApplication {
-                interface: id,
-                receiver,
-                arguments: arguments.to_vec(),
-            };
-            let name = sigs
-                .traits
-                .get(&id)
-                .and_then(|tr| tr.associated.iter().find(|a| a.token == member))
-                .map(|a| a.name.as_str());
-            // only an implementation of the trait can meet the goal
-            let impls = sigs.impls.unrecorded();
-            let mut heads = sigs
-                .impls_of_trait
-                .get(&id)
-                .into_iter()
-                .flatten()
-                .map(|&i| (i.0 as usize, &impls[i.0 as usize]))
-                .filter(|(i, imp)| {
-                    (imp.generics.is_empty() || own == Some(ImplId(*i as u32)))
-                        && imp.application().as_ref() == Some(&goal)
-                });
-            let value = match (heads.next(), heads.next(), name) {
-                (Some((_, imp)), None, Some(name)) => imp
+            let value = exact(sigs, own, id, receiver, arguments).and_then(|imp| {
+                let a = sigs
+                    .traits
+                    .get(&id)?
                     .associated
                     .iter()
-                    .find(|a| a.name == name)
-                    .and_then(|a| a.value),
-                _ => None,
-            };
+                    .find(|a| a.token == member)?;
+                imp.associated_value(&a.name)
+            });
             let value = value.or_else(|| {
-                (Some(id) == sigs.model_trait && !replaced_model(sigs, store, receiver))
-                    .then(|| structural_model(sigs, store, own, depth, member, receiver))
-                    .flatten()
+                if Some(id) != sigs.model_trait || !arguments.is_empty() {
+                    return None;
+                }
+                if replaced_model(sigs, store, receiver) {
+                    declared_model(sigs, store, id, member, receiver)
+                } else {
+                    structural_model(sigs, store, own, depth, member, receiver)
+                }
             });
             match value {
                 Some(v) => walk(sigs, store, own, v, depth + 1),
@@ -114,6 +202,70 @@ fn walk(sigs: &Sigs, store: &mut impl Store, own: Option<ImplId>, t: Ty, depth: 
         }
         _ => t,
     }
+}
+
+/// Model evidence is universal. A replacement defines its value, not
+/// another bound for the solver to prove. Instantiate a declaration-wide
+/// definition only when its head repeats the type's binders in order and
+/// introduces no stronger prerequisites (types.logical.model.replace).
+fn declared_model(
+    sigs: &Sigs,
+    store: &mut impl Store,
+    model: proverb_resolve::ItemId,
+    member: u32,
+    receiver: Ty,
+) -> Option<Ty> {
+    let Kind::Adt(id, args) = store.kind(receiver) else {
+        return None;
+    };
+    let adt = sigs.adts.get(&id)?;
+    let mut candidates = sigs
+        .impls_of_trait
+        .get(&model)?
+        .iter()
+        .filter_map(|&i| sigs.impls.get(i.0 as usize))
+        .filter(|imp| matches!(store.kind(imp.self_ty), Kind::Adt(head, _) if head == id));
+    let imp = candidates.next()?;
+    if candidates.next().is_some()
+        || !imp.bounds.is_empty()
+        || !imp.equalities.is_empty()
+        || imp.interface_args.as_deref() != Some(&[])
+        || !imp.interface_indices.is_empty()
+        || imp.generics.len() != adt.generics.len()
+        || imp.generics.len() != store.len(args)
+    {
+        return None;
+    }
+    let Kind::Adt(_, head) = store.kind(imp.self_ty) else {
+        return None;
+    };
+    if store.len(head) != store.len(args) {
+        return None;
+    }
+    for (i, (formal, actual)) in imp.generics.iter().zip(&adt.generics).enumerate() {
+        if store.kind(store.at(head, i)) != Kind::Param(i as u32)
+            || formal.kind != actual.kind
+            || formal.opaque_index != actual.opaque_index
+            || (formal.opaque_index.is_none() && formal.kind != crate::items::GenericKind::Type)
+            || (formal.copy && !actual.copy)
+            || (formal.logical && !actual.logical)
+            || (!formal.maybe_linear && actual.maybe_linear)
+        {
+            return None;
+        }
+    }
+    let name = &sigs
+        .traits
+        .get(&model)?
+        .associated
+        .iter()
+        .find(|a| a.token == member)?
+        .name;
+    let value = imp.associated_value(name)?;
+    let args = (0..store.len(args))
+        .map(|i| store.at(args, i))
+        .collect::<Vec<_>>();
+    Some(store.subst(value, &args))
 }
 
 /// The structural model of a type that no `Model` implementation replaces
@@ -186,7 +338,7 @@ fn model_of(
 /// Whether some implementation of `Model` is written for the type's head:
 /// the same struct or enum, or the same built-in type. Its structural
 /// model then does not apply.
-fn replaced_model(sigs: &Sigs, store: &impl Store, t: Ty) -> bool {
+pub(crate) fn replaced_model(sigs: &Sigs, store: &impl Store, t: Ty) -> bool {
     let Some(model) = sigs.model_trait else {
         return false;
     };

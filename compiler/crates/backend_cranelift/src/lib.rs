@@ -89,10 +89,8 @@ struct Job {
 }
 struct Imports {
     fputs: Decl,
-    abort: Decl,
     malloc: Decl,
     free: Decl,
-    wide_div_rem: Option<[Decl; 4]>,
     external: BTreeMap<usize, Decl>,
 }
 struct Shared<'a> {
@@ -101,14 +99,27 @@ struct Shared<'a> {
     layouts: &'a [Layout],
     functions: &'a [Option<Decl>],
     imports: Option<&'a Imports>,
+    abort: Decl,
+    wide_div_rem: Option<[Decl; 4]>,
     messages: &'a [(DataId, usize)],
     stderr: Option<DataId>,
-    statics: &'a [Option<DataId>],
+    statics: &'a [Option<(DataId, bool)>],
     /// The slot stack's base and top, when the program uses it.
     slot_stack: Option<(DataId, DataId)>,
     bindings: &'a BTreeMap<String, Binding>,
     target: cranelift_codegen::isa::TargetFrontendConfig,
 }
+/// Image-wide storage layout shared by independently emitted units
+/// and the AOT slot stack, in base and top order.
+pub const SLOT_STORAGE: [(&str, u64, u64); 2] = [
+    (
+        "pv_slot_base",
+        proverb_erase::SLOT_STACK_BYTES,
+        proverb_erase::SLOT_ALIGN,
+    ),
+    ("pv_slot_top", 8, 8),
+];
+
 const MESSAGES: &[&str] = &[
     "proverb: integer addition overflow\n",
     "proverb: integer subtraction overflow\n",
@@ -126,6 +137,12 @@ const MESSAGES: &[&str] = &[
     "proverb: negative shift count\n",
     "proverb: slot stack overflow\n",
 ];
+
+/// The same diagnostics as the AOT abort path. The isolated process
+/// reports a message index, which never addresses memory in another image.
+pub fn abort_message(payload: u64) -> Option<&'static str> {
+    MESSAGES.get(usize::try_from(payload).ok()?).copied()
+}
 
 pub fn emit(p: &Program, options: &Options, native: &NativeOptions) -> Result<Output> {
     emit_prepared(&Prepared::new(p, options)?, native)
@@ -311,16 +328,9 @@ impl UnitBackend {
     /// A pure, self-contained instance with one exported body. All other
     /// declarations refer to lazy call gates. The report adapter alone has
     /// Jitter's host entry ABI. Internal calls retain Proverb's ordinary ABI.
-    pub fn emit_unit(
-        &self,
-        unit: &proverb_codegen::Unit,
-        symbols: &[String],
-        report: bool,
-    ) -> Result<Output> {
+    pub fn emit_unit(&self, unit: &proverb_codegen::Unit, report: bool) -> Result<Output> {
         let p = unit.program();
-        if symbols.len() != p.functions.len() {
-            return Err("incomplete unit symbol map".into());
-        }
+        let symbols = unit.symbols();
         let f = &p.functions[0];
         if report {
             let valid = matches!(p.types[f.result.0],Type::Struct(i) if
@@ -330,7 +340,7 @@ impl UnitBackend {
             }
         }
         emit_input(
-            Input::Unit(unit, symbols, report),
+            Input::Unit(unit, &symbols, report),
             self.isa.clone(),
             self.retain_ir,
             None,
@@ -339,6 +349,92 @@ impl UnitBackend {
         )
     }
 }
+/// Check every initializer before launch and collect its relocations.
+/// Plain imports can wait until first link to allocate their payload.
+pub fn check_image_data(
+    data: &proverb_codegen::ImageData,
+    relocate: impl FnMut(u32, usize) -> Result<()>,
+) -> Result<()> {
+    write_static(
+        data.program(),
+        data.item(),
+        |ty| data.layout(ty),
+        relocate,
+        |_, _| {},
+    )
+}
+
+/// The image linker writes gate addresses into the validated relocation
+/// slots. All other bytes follow exactly the AOT writer.
+pub fn image_bytes(data: &proverb_codegen::ImageData) -> Result<Vec<u8>> {
+    static_bytes(
+        data.program(),
+        data.item(),
+        |ty| data.layout(ty),
+        |_, _| Ok(()),
+    )
+}
+
+fn static_bytes<'a>(
+    p: &Program,
+    s: &proverb_erase::Static,
+    lookup: impl Fn(TypeId) -> Option<&'a Layout>,
+    relocate: impl FnMut(u32, usize) -> Result<()>,
+) -> Result<Vec<u8>> {
+    let size = lookup(s.ty).ok_or("missing native static layout")?.size;
+    let mut bytes = vec![0; size as usize];
+    write_static(p, s, lookup, relocate, |at, word| {
+        bytes[at..at + word.len()].copy_from_slice(word);
+    })?;
+    Ok(bytes)
+}
+
+fn write_static<'a>(
+    p: &Program,
+    s: &proverb_erase::Static,
+    lookup: impl Fn(TypeId) -> Option<&'a Layout>,
+    mut relocate: impl FnMut(u32, usize) -> Result<()>,
+    mut write: impl FnMut(usize, &[u8]),
+) -> Result<()> {
+    let layout_of = |ty| lookup(ty).ok_or("missing native static layout");
+    let layout = layout_of(s.ty)?;
+    for (i, value) in s.init.iter().enumerate() {
+        let (at, ty) = match p.types[s.ty.0] {
+            Type::Array(t, _) => (i * layout_of(t)?.size as usize, t),
+            Type::Struct(id) => (layout.fields[i] as usize, p.structs[id].fields[i].ty),
+            _ => (0, s.ty),
+        };
+        let size = layout_of(ty)?.size as usize;
+        if at
+            .checked_add(size)
+            .is_none_or(|end| end > layout.size as usize)
+        {
+            return Err("native static word exceeds its layout".into());
+        }
+        if let proverb_erase::Operand::Function(callee) = value {
+            relocate(
+                u32::try_from(at).map_err(|_| "native relocation offset too large")?,
+                *callee,
+            )?;
+            continue;
+        }
+        let bits = match value {
+            proverb_erase::Operand::U32(n) => u128::from(*n),
+            proverb_erase::Operand::Integer { value, .. } => value.bits(),
+            proverb_erase::Operand::Bool(b) => u128::from(*b),
+            proverb_erase::Operand::Char(n) => u128::from(*n),
+            proverb_erase::Operand::Unit => 0,
+            // A witness in a member table.
+            proverb_erase::Operand::SizeOf(t) => u128::from(layout_of(*t)?.size),
+            proverb_erase::Operand::AlignOf(t) => u128::from(layout_of(*t)?.align),
+            _ => return Err("unsupported native static initializer".into()),
+        };
+        let word = bits.to_le_bytes();
+        write(at, word.get(..size).ok_or("invalid static word width")?);
+    }
+    Ok(())
+}
+
 enum Input<'a> {
     Aot(&'a Prepared<'a>),
     Unit(&'a proverb_codegen::Unit, &'a [String], bool),
@@ -495,41 +591,44 @@ fn emit_input(
             kind: Kind::Report(0),
         });
     }
+    let mut imported = |name: &str, args: &[ir::Type], result: Option<ir::Type>| -> Result<Decl> {
+        let mut sig = module.make_signature();
+        sig.params
+            .extend(args.iter().copied().map(ir::AbiParam::new));
+        sig.returns.extend(result.map(ir::AbiParam::new));
+        let abi = Abi {
+            sig,
+            args: args.iter().copied().map(abi::Pass::Scalar).collect(),
+            result: result.map_or(abi::Pass::Void, abi::Pass::Scalar),
+            sret: false,
+        };
+        declare(&mut module, name, abi, NativeLinkage::Import)
+    };
+    use ir::types::{I32, I64, I128};
+    let abort = if prepared.is_some() {
+        imported("abort", &[], None)?
+    } else {
+        imported("jitter_abort", &[I64], None)?
+    };
+    let wide_div_rem = if p
+        .types
+        .iter()
+        .any(|t| matches!(t, Type::Integer { bits: 128, .. }))
+    {
+        Some([
+            imported("__udivti3", &[I128, I128], Some(I128))?,
+            imported("__divti3", &[I128, I128], Some(I128))?,
+            imported("__umodti3", &[I128, I128], Some(I128))?,
+            imported("__modti3", &[I128, I128], Some(I128))?,
+        ])
+    } else {
+        None
+    };
     let (imports, stderr, messages) = if let Some(prepared) = prepared {
-        let mut imported =
-            |name: &str, args: &[ir::Type], result: Option<ir::Type>| -> Result<Decl> {
-                let mut sig = module.make_signature();
-                sig.params
-                    .extend(args.iter().copied().map(ir::AbiParam::new));
-                sig.returns.extend(result.map(ir::AbiParam::new));
-                let abi = Abi {
-                    sig,
-                    args: args.iter().copied().map(abi::Pass::Scalar).collect(),
-                    result: result.map_or(abi::Pass::Void, abi::Pass::Scalar),
-                    sret: false,
-                };
-                declare(&mut module, name, abi, NativeLinkage::Import)
-            };
-        use ir::types::{I32, I64, I128};
         let mut imports = Imports {
             fputs: imported("fputs", &[I64, I64], Some(I32))?,
-            abort: imported("abort", &[], None)?,
             malloc: imported("malloc", &[I64], Some(I64))?,
             free: imported("free", &[I64], None)?,
-            wide_div_rem: if p
-                .types
-                .iter()
-                .any(|t| matches!(t, Type::Integer { bits: 128, .. }))
-            {
-                Some([
-                    imported("__udivti3", &[I128, I128], Some(I128))?,
-                    imported("__divti3", &[I128, I128], Some(I128))?,
-                    imported("__umodti3", &[I128, I128], Some(I128))?,
-                    imported("__modti3", &[I128, I128], Some(I128))?,
-                ])
-            } else {
-                None
-            },
             external: BTreeMap::new(),
         };
         for &id in prepared.called() {
@@ -576,8 +675,23 @@ fn emit_input(
     let defines_statics = part.as_ref().is_none_or(|p| p.defines_statics);
     for (index, s) in p.statics.iter().enumerate() {
         let layout = &layouts[s.ty.0];
-        if !prepared.is_some_and(|a| a.emits_static(index)) || layout.size == 0 {
+        // A localized unit already contains only its own immutable data.
+        if prepared.is_some_and(|a| !a.emits_static(index)) || layout.size == 0 {
             statics.push(None);
+            continue;
+        }
+        if lazy.is_some() {
+            let name = proverb_codegen::image_symbol(p, index);
+            let id = module
+                .declare_data(
+                    &format!("jitter_data_{name}"),
+                    NativeLinkage::Import,
+                    false,
+                    false,
+                )
+                .map_err(|e| e.to_string())?;
+            // Image storage may be outside the PC-relative addressing range.
+            statics.push(Some((id, false)));
             continue;
         }
         let id = if part.is_some() {
@@ -591,49 +705,24 @@ fn emit_input(
             module.declare_anonymous_data(false, false)
         }
         .map_err(|e| e.to_string())?;
-        statics.push(Some(id));
+        statics.push(Some((id, defines_statics)));
         if !defines_statics {
             continue;
         }
-        let mut bytes = vec![0u8; layout.size as usize];
         let mut data = DataDescription::new();
-        // Where each operand goes, and its size: the elements of an array,
-        // the fields of a struct, or one constant.
-        let parts: Vec<(usize, TypeId)> = match p.types[s.ty.0] {
-            Type::Array(t, n) => (0..n as usize)
-                .map(|i| (i * layouts[t.0].size as usize, t))
-                .collect(),
-            Type::Struct(id) => p.structs[id]
-                .fields
-                .iter()
-                .zip(&layout.fields)
-                .map(|(f, off)| (*off as usize, f.ty))
-                .collect(),
-            _ => vec![(0, s.ty)],
-        };
-        for (value, &(at, ty)) in s.init.iter().zip(&parts) {
-            let size = layouts[ty.0].size as usize;
-            if let proverb_erase::Operand::Function(callee) = value {
-                let decl = functions[*callee]
+        let bytes = static_bytes(
+            p,
+            s,
+            |ty| layouts.get(ty.0),
+            |at, callee| {
+                let decl = functions[callee]
                     .as_ref()
                     .ok_or("a static refers to a function that is not compiled")?;
                 let func = module.declare_func_in_data(decl.id, &mut data);
-                data.write_function_addr(at as u32, func);
-                continue;
-            }
-            let bits = match value {
-                proverb_erase::Operand::U32(n) => u128::from(*n),
-                proverb_erase::Operand::Integer { value, .. } => value.bits(),
-                proverb_erase::Operand::Bool(b) => u128::from(*b),
-                proverb_erase::Operand::Char(n) => u128::from(*n),
-                proverb_erase::Operand::Unit => 0,
-                // A witness in a member table.
-                proverb_erase::Operand::SizeOf(t) => u128::from(layouts[t.0].size),
-                proverb_erase::Operand::AlignOf(t) => u128::from(layouts[t.0].align),
-                _ => return Err("unsupported native static initializer".into()),
-            };
-            bytes[at..at + size].copy_from_slice(&bits.to_le_bytes()[..size]);
-        }
+                data.write_function_addr(at, func);
+                Ok(())
+            },
+        )?;
         data.define(bytes.into_boxed_slice());
         data.set_align(u64::from(layout.align));
         module.define_data(id, &data).map_err(|e| e.to_string())?;
@@ -642,15 +731,15 @@ fn emit_input(
     // for the program until the language has threads, its top an offset.
     let slot_stack = if p.uses_slot_stack() {
         let mut ids = vec![];
-        for (name, bytes, align) in [
-            (
-                "pv_slot_base",
-                proverb_erase::SLOT_STACK_BYTES,
-                proverb_erase::SLOT_ALIGN,
-            ),
-            ("pv_slot_top", 8, 8),
-        ] {
-            let id = if part.is_some() {
+        for (name, bytes, align) in SLOT_STORAGE {
+            let id = if prepared.is_none() {
+                module.declare_data(
+                    &format!("jitter_data_{name}"),
+                    NativeLinkage::Import,
+                    true,
+                    false,
+                )
+            } else if part.is_some() {
                 let linkage = if defines_statics {
                     NativeLinkage::Hidden
                 } else {
@@ -661,7 +750,7 @@ fn emit_input(
                 module.declare_anonymous_data(true, false)
             }
             .map_err(|e| e.to_string())?;
-            if defines_statics {
+            if prepared.is_some() && defines_statics {
                 let mut data = DataDescription::new();
                 data.define_zeroinit(bytes as usize);
                 data.set_align(align);
@@ -685,6 +774,8 @@ fn emit_input(
         layouts: &layouts,
         functions: &functions,
         imports: imports.as_ref(),
+        abort,
+        wide_div_rem,
         messages: &messages,
         stderr,
         statics: &statics,

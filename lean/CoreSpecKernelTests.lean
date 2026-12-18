@@ -9,6 +9,50 @@ model's own checker on the same programs in its own syntax.
 import Proverb
 open Proverb.CoreSpec Proverb.CoreSpec.Kernel Proverb.CoreSpec.Kernel.KernelLitmus
 
+-- Float bit conversion has no proof parameter and never changes width.
+private def bitsOK (a b : Ty) : Bool :=
+  intrinsicOk .floatBits (primSig .floatBits [a] b)
+
+#guard [32, 64].all fun w =>
+  bitsOK (.float w) (.int w false false) && bitsOK (.int w false false) (.float w)
+#guard !bitsOK (.float 32) (.int 64 false false)
+#guard !bitsOK (.int 32 true false) (.float 32)
+#guard !bitsOK (.float 64) (.int 64 false true)
+#guard !bitsOK (.float 16) (.int 16 false false)
+#guard !bitsOK (.float 32) (.float 32)
+
+-- A write through a payload (`core.check.call.part`): a case on the value
+-- whose arm for the variant written rebuilds it from the written payload,
+-- every other arm rebuilding its variant unchanged; a field of a value
+-- with that field replaced is the new value.
+private def payloadShape : Shape :=
+  let u32s := Shape.scalar (intTy 32 false)
+  .enum "Slot" (.ofList [("Empty", .record "Slot::Empty" (.ofList [])),
+    ("Full", .record "Slot::Full" (.ofList [("0", u32s)]))])
+
+#guard withPayload payloadShape (.var "p") "Full" (fun x => .setField x "0" (.var "n")) ==
+  .cases payloadShape (.var "p") (.shapeTy payloadShape) (.ofList
+    [.variant payloadShape "Empty" (.ofList []),
+     .lam (.shapeTy (.scalar (intTy 32 false))) (.variant payloadShape "Full" (.ofList [.var "n"]))])
+#guard withPayload payloadShape (.var "p") "Empty" id ==
+  .cases payloadShape (.var "p") (.shapeTy payloadShape) (.ofList
+    [.variant payloadShape "Empty" (.ofList []),
+     .lam (.shapeTy (.scalar (intTy 32 false))) (.variant payloadShape "Full" (.ofList [.bound 0]))])
+#guard partOf (.setField (.var "r") "0" (.var "n")) (.field "0") == .var "n"
+#guard partOf (.setField (.var "r") "1" (.var "n")) (.field "0") == .field (.var "r") "0"
+
+-- Only a length bound by this signature defers automatic root selection.
+-- An unbound name must still reach layout validation.
+private def lengthSig : FnSig KTm KTy :=
+  { generic := [("N", .ty (.const "Nat" []))], ret := .owned .bool }
+
+#guard !Erase.hasOpenLength lengthSig
+#guard Erase.hasOpenLength { lengthSig with params := [("xs", .val, .array .bool (.param "N"))] }
+#guard !Erase.hasOpenLength { lengthSig with params := [("xs", .val, .array .bool (.lit 3))] }
+#guard !Erase.hasOpenLength { lengthSig with params := [("xs", .val, .array .bool (.param "M"))] }
+#guard Erase.hasOpenLength
+  { lengthSig with ret := .places [(false, .tuple [.array .bool (.param "N")])] }
+
 /-- A partial instantiation that still names a type parameter agrees
 with applying both substitutions at once, for every final subject,
 including a permission. Both stages use the model's substitution. -/
@@ -75,7 +119,7 @@ def main : IO UInt32 := do
     let ok := rule == t.expect
     unless ok do bad := bad + 1
     IO.println s!"{if ok then "ok  " else "FAIL"} trait members, {t.name}: {got}"
-  for t in staticCases ++ primCases ++ joinCases ++ dropCases ++ clearCases ++ consumeCases ++ copyCases ++ dropDefCases ++ listCases ++ boundCases ++ seqCases ++ replaceCases ++ unionCases do
+  for t in staticCases ++ primCases ++ joinCases ++ keepCases ++ dropCases ++ foreignCases ++ scopeCases ++ clearCases ++ consumeCases ++ copyCases ++ dropDefCases ++ listCases ++ boundCases ++ seqCases ++ replaceCases ++ unionCases do
     let (got, rule) := match (traitProgram P t).check with
       | .ok _ => ("ok", "ok")
       | .error e => (toString e, e.rule)
@@ -162,7 +206,9 @@ def main : IO UInt32 := do
       ctors := [{ name := "Opt.model.None", type := kpi (.sort 1) (optT (.bound 0)) },
         { name := "Opt.model.Some", type := kpi (.sort 1) (kpi (.bound 0) (optT (.bound 1))) }] },
     { name := "Pair.model", params := 0, type := .sort 1,
-      ctors := [{ name := "Pair.model.mk", type := kpi (kc "Nat") (kpi (optT (kc "Nat")) (kc "Pair.model")) }] }] }
+      ctors := [{ name := "Pair.model.mk", type := kpi (kc "Nat") (kpi (optT (kc "Nat")) (kc "Pair.model")) }] },
+    { name := "Grid.model", params := 0, type := .sort 1,
+      ctors := [{ name := "Grid.model.mk", type := kpi (kapp (kc "List") (kc "Pair.model")) (kc "Grid.model") }] }] }
   let pair := Shape.record "Pair" (.cons "a" (.scalar nat) (.cons "b" opt .nil))
   let optNat := KTm.app (.const "Opt.model" []) nat
   let pairM := KTm.const "Pair.model" []
@@ -171,7 +217,20 @@ def main : IO UInt32 := do
   let reflAt (T a : KTm) := KTm.app (.app (.const "Eq.refl" [1]) T) a
   let pairV := KTm.record pair (.cons (.nat 1) (.cons some5 .nil))
   let pairWant := KTm.app (.app (.const "Pair.model.mk" []) (.nat 1)) (someM (.nat 5))
+  -- a struct with an array field: the list of its elements' models
+  -- (`types.logical.model.structural`)
+  let pairS := KTm.shapeTy pair
+  let grid := Shape.record "Grid" (.cons "rows" (.scalar (arrayTy pairS (.nat 1))) .nil)
+  let gridM := KTm.const "Grid.model" []
+  let rowsV := apps (c "PSigma.mk" [1, 0]) [listTy pairS, arrayRange pairS (.nat 1),
+    apps (c "List.Cons") [pairS, pairV, .app (c "List.Nil") pairS], reflAt nat (.nat 1)]
+  let gridV := KTm.record grid (.cons rowsV .nil)
+  let gridWant := KTm.app (.const "Grid.model.mk" [])
+    (apps (c "List.Cons") [pairM, pairWant, .app (c "List.Nil") pairM])
   let casesChecks := casesChecks ++ [
+    ("model of an array field", (check Pm [] (reflAt gridM gridWant) (eqAt gridM (.model gridV gridM) gridWant)).toBool),
+    ("model of an array field of a variable", (check Pm [("g", .snap grid)] (.model (.var "g") gridM) (.ty gridM)).toBool),
+    ("model of an array field is not the empty list", !(check Pm [] (reflAt gridM (.app (.const "Grid.model.mk" []) (.app (c "List.Nil") pairM))) (eqAt gridM (.model gridV gridM) (.app (.const "Grid.model.mk" []) (.app (c "List.Nil") pairM)))).toBool),
     ("model of Some", (check Pm [] (reflAt optNat (someM (.nat 5))) (eqAt optNat (.model some5 optNat) (someM (.nat 5)))).toBool),
     ("model of a nested struct", (check Pm [] (reflAt pairM pairWant) (eqAt pairM (.model pairV pairM) pairWant)).toBool),
     ("model of a variable", (check Pm [("o", .snap pair)] (.model (.var "o") pairM) (.ty pairM)).toBool),
@@ -180,7 +239,7 @@ def main : IO UInt32 := do
   for (name, ok) in casesChecks do
     unless ok do bad := bad + 1
     IO.println s!"{if ok then "ok  " else "FAIL"} {name}"
-  let total := filledCases.length + fillCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + staticCases.length + primCases.length + joinCases.length + dropCases.length + clearCases.length + consumeCases.length + copyCases.length + dropDefCases.length + listCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length + 9
+  let total := filledCases.length + fillCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + staticCases.length + primCases.length + joinCases.length + keepCases.length + dropCases.length + foreignCases.length + scopeCases.length + clearCases.length + consumeCases.length + copyCases.length + dropDefCases.length + listCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length + 12
   IO.println s!"\n{total - bad} of {total} programs behave as specified"
   -- The model's deed litmus programs: its checker on its own syntax, and
   -- this checker on the same programs in chapter 13 form.
@@ -288,4 +347,4 @@ def main : IO UInt32 := do
       lost := lost + 1
       IO.println s!"FAIL {name}: the program read back from JSON differs"
   IO.println s!"{all.length - lost} of {all.length} programs survive the JSON form"
-  pure (if bad == 0 && differ == 0 && lost == 0 && all.length == total + filledCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + staticCases.length + primCases.length + joinCases.length + dropCases.length + clearCases.length + consumeCases.length + copyCases.length + dropDefCases.length + listCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length then 0 else 1)
+  pure (if bad == 0 && differ == 0 && lost == 0 && all.length == total + filledCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + staticCases.length + primCases.length + joinCases.length + keepCases.length + dropCases.length + foreignCases.length + scopeCases.length + clearCases.length + consumeCases.length + copyCases.length + dropDefCases.length + listCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length then 0 else 1)

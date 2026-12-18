@@ -15,9 +15,12 @@ mod exposure;
 mod finite;
 mod foreign;
 mod founded;
+mod recursive;
+pub use founded::has_model_relation;
 pub mod identity;
 pub mod items;
 pub mod keys;
+pub mod logical_access;
 mod members;
 mod projection;
 mod queries;
@@ -27,7 +30,7 @@ mod specs;
 pub mod ty;
 pub mod typed_out;
 
-pub use check::{Body, BodyCall, BodyLocal, BodyOpened, Lending};
+pub use check::{Body, BodyCall, BodyLocal, BodyOpened, BuiltinOp, Lending};
 pub use items::{
     AdtKind, AdtSig, AssociatedSig, FnId, FnSig, Generic, GenericKind, ImplId, ImplSig, Mode, Sigs,
 };
@@ -39,7 +42,7 @@ pub use ty::{HIDDEN_COPY, HIDDEN_LINEAR, HIDDEN_LOGICAL, IntTy, Kind, List, Std,
 use crate::ty::FastMap;
 use items::Reader;
 use proverb_resolve::{FileId, ItemId, Resolved};
-use proverb_syntax::{Diagnostic, Source, Span};
+use proverb_syntax::{Diagnostic, Span};
 
 /// What type checking found in one file.
 #[derive(Default)]
@@ -60,10 +63,11 @@ pub struct Checked {
     /// were kept and it has a body that was checked. Empty when the
     /// workers exported function trees directly.
     pub bodies: Vec<Option<Body>>,
-    /// Client function trees already exported by the body workers. Retain
+    /// Client declaration trees already exported by the workers. Retain
     /// their order and defer reporting any export failure until after all
     /// type and declaration diagnostics.
     exported: Option<Vec<typed_out::Export>>,
+    exported_functions: usize,
     /// Export workers drop their type maps. Keep the same call sites used
     /// for trait-import warnings for the later foreign declaration check.
     exported_calls: Option<Vec<Vec<(u32, FnId)>>>,
@@ -102,7 +106,7 @@ pub struct Incremental {
 impl Checked {
     /// Function trees handed off by the checking workers for this revision.
     pub fn exported_functions(&self) -> usize {
-        self.exported.as_ref().map_or(0, Vec::len)
+        self.exported_functions
     }
 
     /// The current revisions of recorded dependencies, for a later stage
@@ -201,11 +205,22 @@ pub fn check_beside_checked_std(
 /// program from: its declarations' identities and merged signatures. The
 /// library is loaded first, so they are a prefix of every program's.
 pub struct TypesPrefix {
+    end: DeclStart,
     identities: identity::Identities,
     merged: items::Merged,
     /// what the reporting passes over every declaration find of the
     /// library (`reports`)
     reports: Vec<(FileId, Diagnostic)>,
+}
+
+/// Both resolution and signature merging append to the library tables.
+/// Skip those rows without visiting each library declaration to schedule
+/// a client. The indices in each job still address the combined tables.
+#[derive(Default, Clone, Copy)]
+struct DeclStart {
+    items: usize,
+    impls: usize,
+    fns: usize,
 }
 
 impl TypesPrefix {
@@ -220,6 +235,11 @@ impl TypesPrefix {
         let foreign = foreign::Values::new(&sigs);
         let reports = reports(&reader, &sigs, &foreign);
         TypesPrefix {
+            end: DeclStart {
+                items: resolved.world.items.len(),
+                impls: sigs.impls.len(),
+                fns: sigs.fns.len(),
+            },
             identities,
             merged: items::Merged::done(sigs, resolved),
             reports,
@@ -271,7 +291,18 @@ pub fn check_with_prefix(
     .0
 }
 
-/// A subscriber to this revision's function trees. The callback runs on
+/// Coordinates for handing off a worker product within one export only.
+/// Jobs publish at most once. Reading occupied slots in order matches
+/// successful tree export, even if some jobs produce no tree. Only `key`
+/// is meaningful across revisions.
+#[derive(Clone, Copy)]
+pub struct ExportSlot {
+    pub key: identity::Identity,
+    pub index: usize,
+    pub capacity: usize,
+}
+
+/// A subscriber to this revision's declaration trees. The callback runs on
 /// the producing worker. It may request another item, but must not block
 /// the worker waiting for it. All outputs are provisional until validation
 /// of the complete target, including non-function jobs and Core checking.
@@ -280,11 +311,12 @@ pub struct ExportRequests<'a> {
     pub priorities: &'a proverb_work::Requests,
     /// Register interests after identities are known, before body dispatch.
     pub indexed: Option<&'a (dyn Fn(&identity::Identities) + Sync)>,
-    pub ready: &'a (dyn Fn(identity::Identity, &proverb_typed::TypedDecl) + Sync),
+    pub ready: &'a (dyn Fn(ExportSlot, &proverb_typed::TypedDecl) + Sync),
 }
 
-/// Finish each client function's typed tree on the same worker that
-/// checked or replayed the body. The library supplies its own bodies.
+/// Finish each client declaration on its checking worker. An implementation
+/// owns its associated type values, but each method is a separate job.
+/// The library supplies its own bodies.
 /// Consume this result with [`typed_out::into_trees`].
 pub fn check_for_export(
     prefix: &TypesPrefix,
@@ -370,24 +402,16 @@ fn body_context<'r>(
 ) -> check::Cx<'r> {
     let resolved = reader.resolved();
     let reference = |name| {
-        sigs.adts.iter().find_map(|(&id, declaration)| {
-            if resolved.world.is_std_item(id, "lifetime", name) {
-                declaration
-                    .generics
-                    .first()?
-                    .opaque_index
-                    .map(|key| (id, key))
-            } else {
-                None
-            }
-        })
+        let id = resolved.world.lang_item(name)?;
+        let key = sigs.adts.get(&id)?.generics.first()?.opaque_index?;
+        Some((id, key))
     };
     check::Cx {
         foreign,
         reader,
         sigs,
-        shared_reference: reference("Ref"),
-        mutable_reference: reference("RefMut"),
+        shared_reference: reference("ref"),
+        mutable_reference: reference("ref_mut"),
         locals,
         impl_equalities: sigs.impls.iter().any(|i| !i.equalities.is_empty()),
     }
@@ -455,34 +479,52 @@ fn run(
     });
     // These all read the same sealed signatures. Do not start three
     // separate worker pools or dispatch bodies supplied by the prefix.
-    #[derive(Clone, Copy)]
+    // Export jobs are sorted by construction. The two remaining variants
+    // only occur in batch mode, which never does a reverse lookup.
+    #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
     enum Job {
+        Header(typed_out::Header),
         Function(usize),
         Associated(usize, usize),
         Struct(ItemId),
     }
+    let start = prefix
+        .filter(|_| !matches!(plan, Bodies::All) && resolved.world.packages.len() > 1)
+        .map_or_else(DeclStart::default, |p| p.end);
     let mut jobs = Vec::new();
-    for (i, f) in sigs.fns.iter().enumerate() {
+    if export {
+        // Publication follows the same order as batch export, regardless
+        // of which declaration a subscriber asks for first.
+        jobs.extend(
+            typed_out::headers(resolved, &sigs, start, |file| !skipped(file))
+                .into_iter()
+                .map(Job::Header),
+        );
+    }
+    for (i, f) in sigs.fns.iter().enumerate().skip(start.fns) {
         if !skipped(f.file) {
             jobs.push(Job::Function(i));
         }
     }
-    for (i, bound) in sigs.impls.iter().enumerate() {
-        if !skipped(bound.file) {
-            jobs.extend((0..bound.associated.len()).map(|k| Job::Associated(i, k)));
+    if !export {
+        for (i, bound) in sigs.impls.iter().enumerate().skip(start.impls) {
+            if !skipped(bound.file) {
+                jobs.extend((0..bound.associated.len()).map(|k| Job::Associated(i, k)));
+            }
         }
+        let mut struct_items: Vec<ItemId> = sigs
+            .adts
+            .iter()
+            .filter(|(_, s)| !skipped(s.file))
+            .map(|(&id, _)| id)
+            .collect();
+        struct_items.sort_by_key(|id| id.0);
+        jobs.extend(struct_items.into_iter().map(Job::Struct));
     }
-    let mut struct_items: Vec<ItemId> = sigs
-        .adts
-        .iter()
-        .filter(|(_, s)| !skipped(s.file))
-        .map(|(&id, _)| id)
-        .collect();
-    struct_items.sort_by_key(|id| id.0);
-    jobs.extend(struct_items.into_iter().map(Job::Struct));
     let route = |index: usize| {
         let (file, node) = match jobs[index] {
             Job::Function(i) => (sigs.fns[i].file, sigs.fns[i].node),
+            Job::Header(h) => h.source(resolved, &sigs),
             Job::Associated(i, _) => (sigs.impls[i].file, sigs.impls[i].node),
             Job::Struct(id) => {
                 return identities
@@ -494,8 +536,64 @@ fn run(
             .of(file, node)
             .unwrap_or_else(|| identities.file(file))
     };
+    let notify =
+        |index, tree: &Option<Result<proverb_typed::TypedDecl, typed_out::Unsupported>>| {
+            if let (Some(stream), Some(Ok(tree))) = (stream, tree) {
+                (stream.ready)(
+                    ExportSlot {
+                        key: route(index),
+                        index,
+                        capacity: jobs.len(),
+                    },
+                    tree,
+                );
+            }
+        };
+    let mut files: Vec<FileTypes> = resolved
+        .world
+        .files
+        .iter()
+        .map(|_| FileTypes::default())
+        .collect();
+    for (file, d) in &sigs.diags {
+        files[file.0 as usize].diags.push(d.clone());
+    }
+    // the prefix's, found once
+    let found = prefix.map_or(&[][..], |p| &p.reports);
+    for (file, d) in reports(&cx.reader, &sigs, &foreign)
+        .into_iter()
+        .chain(found.iter().cloned())
+    {
+        files[file.0 as usize].diags.push(d);
+    }
+    // Body checking recovers from invalid signatures for diagnostics.
+    // Export relies on their invariants, so do not attempt it in that case.
+    let has_errors =
+        |files: &[FileTypes]| files.iter().flat_map(|f| &f.diags).any(|d| !d.is_warning());
+    let emit = export && !has_errors(&files);
     let work = |index: usize| {
         let i = match jobs[index] {
+            Job::Header(header) => {
+                let mut result = check::FnResult::default();
+                let mut associated = Vec::new();
+                match header {
+                    typed_out::Header::Adt(id) => result = check::check_struct(&cx, id),
+                    typed_out::Header::Impl(i) => {
+                        for k in 0..sigs.impls[i].associated.len() {
+                            let r = check::check_associated(&cx, ImplId(i as u32), k);
+                            result.diags.extend(r.diags);
+                            associated.push(r.logical);
+                        }
+                    }
+                    _ => {}
+                }
+                let tree = (emit && result.diags.iter().all(|(_, d)| d.is_warning()))
+                    .then(|| header.emit(resolved, &sigs, result.logical.as_ref(), &associated));
+                result.logical = None;
+                drop(associated);
+                notify(index, &tree);
+                return (result, None, None, None, tree);
+            }
             Job::Function(i) => i,
             Job::Associated(i, k) => {
                 return (
@@ -639,7 +737,7 @@ fn run(
         let (mut result, status) = body();
         // Keep export outside the recorded read set of type checking.
         // A typed result can be reused across a change to its consumer.
-        let tree = (export
+        let tree = (emit
             && sigs.fns[i].restated_by.is_none()
             && result.diags.iter().all(|(_, d)| d.is_warning()))
         .then(|| {
@@ -656,28 +754,9 @@ fn run(
             result.body = None;
             result.logical = None;
         }
-        if let (Some(stream), Some(Ok(tree))) = (stream, &tree) {
-            (stream.ready)(route(index), tree);
-        }
+        notify(index, &tree);
         (result, status, used, text, tree)
     };
-    let mut files: Vec<FileTypes> = resolved
-        .world
-        .files
-        .iter()
-        .map(|_| FileTypes::default())
-        .collect();
-    for (file, d) in &sigs.diags {
-        files[file.0 as usize].diags.push(d.clone());
-    }
-    // the prefix's, found once
-    let found = prefix.map_or(&[][..], |p| &p.reports);
-    for (file, d) in reports(&cx.reader, &sigs, &foreign)
-        .into_iter()
-        .chain(found.iter().cloned())
-    {
-        files[file.0 as usize].diags.push(d);
-    }
     let count = sigs.fns.len();
     let slots = if export { 0 } else { count };
     let mut bodies: Vec<_> = (0..slots).map(|_| None).collect();
@@ -693,27 +772,57 @@ fn run(
     let mut differs = Vec::new();
     let mut body_keys = vec![None; count];
     let mut contents = vec![None; count];
-    let mut associated: Vec<Vec<_>> = sigs
-        .impls
-        .iter()
-        .map(|imp| (0..imp.associated.len()).map(|_| None).collect())
-        .collect();
+    let mut associated: Vec<Vec<_>> = if export {
+        Vec::new()
+    } else {
+        sigs.impls
+            .iter()
+            .map(|imp| (0..imp.associated.len()).map(|_| None).collect())
+            .collect()
+    };
     let mut structs = FastMap::default();
-    let mut exported = export.then(Vec::new);
+    let mut exported = export.then(|| Vec::with_capacity(jobs.len()));
+    let mut exported_functions = 0;
     let schedule = proverb_work::Schedule {
         threads,
         requests: stream.map(|s| s.priorities),
     };
+    // Reuse the declaration indices needed for replay. Binary search
+    // handles holes left by the prefix and filtered declarations.
+    let locate = |key: &identity::Identity| {
+        let at = identities.locate(key)?;
+        let lookup = lookup.as_ref()?;
+        let job = if let Some(id) = lookup.function_at(at) {
+            Job::Function(id.0 as usize)
+        } else if let Some(id) = lookup.impl_at(at) {
+            Job::Header(typed_out::Header::Impl(id.0 as usize))
+        } else {
+            let item = identities.item_at(at.0, at.1)?;
+            Job::Header(typed_out::Header::item(resolved, &sigs, item)?)
+        };
+        jobs.binary_search(&job).ok()
+    };
     schedule
-        .ordered(
+        .ordered_indexed(
             jobs.len(),
             route,
+            if lookup.is_some() {
+                Some(&locate)
+            } else {
+                None
+            },
             work,
             |index, (r, status, used, text, tree)| {
                 for (file, d) in r.diags {
                     files[file.0 as usize].diags.push(d);
                 }
                 match jobs[index] {
+                    Job::Header(h) => {
+                        if let Some(tree) = tree {
+                            let (file, _) = h.source(resolved, &sigs);
+                            exported.as_mut().unwrap().push((file.0, tree));
+                        }
+                    }
                     Job::Associated(i, k) => associated[i][k] = r.logical,
                     Job::Struct(item) => {
                         if let Some(body) = r.logical {
@@ -721,15 +830,9 @@ fn run(
                         }
                     }
                     Job::Function(i) => {
-                        if let Some(trees) = &mut exported
-                            && sigs.fns[i].restated_by.is_none()
-                        {
-                            if let Some(tree) = tree {
-                                trees.push((sigs.fns[i].file.0, tree));
-                            } else {
-                                // No partial export may escape a typing error.
-                                exported = None;
-                            }
+                        if let (Some(trees), Some(tree)) = (&mut exported, tree) {
+                            trees.push((sigs.fns[i].file.0, tree));
+                            exported_functions += 1;
                         }
                         body_keys[i] = used;
                         contents[i] = text;
@@ -768,6 +871,14 @@ fn run(
         f.diags.dedup();
         f.locals.sort_by_key(|(s, _, _)| s.start);
     }
+    // A provisional tree cannot admit a partial target. This includes
+    // errors found only after exposure and import checking.
+    if let Some(trees) = &mut exported
+        && has_errors(&files)
+    {
+        trees.clear();
+        exported_functions = 0;
+    }
     let impl_equalities = cx.impl_equalities;
     drop(current);
     drop(lookup);
@@ -778,6 +889,7 @@ fn run(
             sigs,
             bodies,
             exported,
+            exported_functions,
             exported_calls: export.then_some(callees),
             logical,
             associated,
@@ -881,7 +993,7 @@ impl Checked {
     pub fn render(&self, resolved: &Resolved) -> String {
         let mut out = String::new();
         for (types, file) in self.files.iter().zip(&resolved.world.files) {
-            let source = Source::new(&file.path, &file.text);
+            let source = file.source();
             for d in &types.diags {
                 out.push_str(&proverb_syntax::render_text(&source, d));
                 out.push('\n');
@@ -916,10 +1028,10 @@ impl Checked {
             if types.locals.is_empty() {
                 continue;
             }
-            let source = Source::new(&file.path, &file.text);
+            let source = file.source();
             out.push_str(&format!("{}:\n", file.path));
             for (span, name, ty) in &types.locals {
-                let (line, col) = source.line_col(span.start);
+                let (line, col) = source.line_col(source.shown(*span).start);
                 out.push_str(&format!("  {line}:{col} {name}: {ty}\n"));
             }
         }
@@ -956,6 +1068,7 @@ fn derive(reader: &Reader<'_>, sigs: &mut Sigs) {
     finite.retain(|(file, _)| !sigs.done(*file));
     sigs.diags.extend(finite);
     sigs.held_inline = inline;
+    sigs.diags.extend(recursive::check(sigs));
     implied_equalities(sigs);
     defaults::lower(reader, sigs);
     specs::check(reader, sigs);
@@ -964,6 +1077,46 @@ fn derive(reader: &Reader<'_>, sigs: &mut Sigs) {
 /// What the reporting passes over every declaration find of those they
 /// have not been through (`Sigs::done`). What they find of a done file's
 /// declarations reads only done files', and was found with them.
+/// Check represented permission types even for a trait method with no
+/// body. The result belongs to the projection declaration and is shared by
+/// every use of that declaration in this signature environment.
+fn associated_permissions(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
+    let mut checked = FastMap::default();
+    let mut out = Vec::new();
+    for f in &sigs.fns {
+        if f.contract_tys.is_empty() || sigs.done(f.file) {
+            continue;
+        }
+        for entry in &f.contract_tys {
+            let Kind::Associated(owner, token, _) = sigs.interner.global_kind(entry.ty) else {
+                continue;
+            };
+            let Some(member) = sigs
+                .traits
+                .get(&owner)
+                .and_then(|tr| tr.associated.iter().find(|a| a.token == token))
+            else {
+                continue;
+            };
+            if *checked
+                .entry((owner, token))
+                .or_insert_with(|| queries::fungible_projection(reader, sigs, owner, member))
+            {
+                continue;
+            }
+            let diagnostic = Diagnostic::new(
+                codes::GENERIC_REQUIREMENT,
+                format!("{} is not bounded by Fungible", member.name),
+                reader.node(f.file, entry.node).span(),
+                "this permission needs a Fungible bound",
+            )
+            .help("add a Fungible bound, or use an ordinary parameter or result");
+            out.push((f.file, diagnostic));
+        }
+    }
+    out
+}
+
 fn reports(
     reader: &Reader<'_>,
     sigs: &Sigs,
@@ -978,17 +1131,48 @@ fn reports(
         .chain(defaults::check(reader, sigs))
         .chain(foreign::types(reader, foreign))
         .chain(foreign::trusted_roots(reader, sigs))
+        .chain(associated_permissions(reader, sigs))
         .filter(|(file, _)| !sigs.done(*file))
         .collect()
 }
 
 fn implied_equalities(sigs: &mut items::Sigs) {
     use ty::Store;
+    // Only instantiate bounds that can contribute an associated equality.
+    // Interning temporary receivers (e.g. ModelOf<T>: PartialEquiv) here
+    // otherwise changes every later client type ID when std is reused.
+    let mut pending: Vec<_> = sigs
+        .traits
+        .iter()
+        .filter_map(|(&id, tr)| (!tr.equalities.is_empty()).then_some(id))
+        .collect();
+    if pending.is_empty() {
+        return;
+    }
+    let mut users: FastMap<ItemId, Vec<ItemId>> = FastMap::default();
+    for (&id, tr) in &sigs.traits {
+        for bound in &tr.bounds {
+            users.entry(bound.interface).or_default().push(id);
+        }
+    }
+    let mut relevant = std::collections::HashSet::new();
+    while let Some(id) = pending.pop() {
+        if relevant.insert(id)
+            && let Some(next) = users.get(&id)
+        {
+            pending.extend_from_slice(next);
+        }
+    }
     for f in 0..sigs.fns.len() {
         if sigs.done(sigs.fns[f].file) {
             continue;
         }
-        let mut todo: Vec<items::TraitApplication> = sigs.fns[f].bounds.clone();
+        let mut todo: Vec<_> = sigs.fns[f]
+            .bounds
+            .iter()
+            .filter(|b| relevant.contains(&b.interface))
+            .cloned()
+            .collect();
         let mut seen: Vec<items::TraitApplication> = Vec::new();
         let mut found = Vec::new();
         while let Some(b) = todo.pop() {
@@ -1013,7 +1197,7 @@ fn implied_equalities(sigs: &mut items::Sigs) {
                     node: e.node,
                 });
             }
-            for r in &tr.bounds {
+            for r in tr.bounds.iter().filter(|b| relevant.contains(&b.interface)) {
                 let receiver = sigs.interner.subst(r.receiver, &head);
                 let arguments = r
                     .arguments
@@ -1260,10 +1444,7 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
             .iter()
             .filter(|(_, _, ty, logical)| !logical && linear(sigs, *ty) == Some(true))
             .collect();
-        let drops =
-            sigs.impls_of.get(&adt.item).into_iter().flatten().find(
-                |i| matches!(&sigs.impls[i.0 as usize].interface, Some((_, n)) if n == "Drop"),
-            );
+        let drops = sigs.drop_impl(adt.item);
         // a `Copy` value is duplicated and dropped freely, so it has no
         // `drop` to run and is never linear (`types.class.copy`)
         if adt.copy && (adt.not_discard || drops.is_some()) {
@@ -1335,8 +1516,7 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
                 ));
                 out.push((adt.file, d));
             }
-            (_, true, Some(i)) => {
-                let imp = &sigs.impls[i.0 as usize];
+            (_, true, Some(imp)) => {
                 let at = reader.node(imp.file, imp.node).span();
                 let d = Diagnostic::new(
                     codes::LINEAR_FIELD,
@@ -1344,16 +1524,12 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
                     adt.class_span,
                     "declared `!Discard` here",
                 )
-                .note("a value of a type declared `!Discard` never goes out of scope implicitly, so its `drop` would never run (`values.drop.discharges`)");
+                .note("a value of a type declared `!Discard` never goes out of scope implicitly, so its `drop` would never run");
                 let d = if imp.file == adt.file {
                     d.also(at, "and `Drop` is implemented here")
                 } else {
                     let f = reader.resolved().world.file(imp.file);
-                    d.related(
-                        &Source::new(&f.path, &f.text),
-                        at,
-                        "and `Drop` is implemented here",
-                    )
+                    d.related(&f.source(), at, "and `Drop` is implemented here")
                 };
                 out.push((adt.file, d));
             }
@@ -1376,9 +1552,16 @@ fn associated_classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnost
         let Some(tr) = sigs.traits.get(interface) else {
             continue;
         };
-        for a in &imp.associated {
-            let Some(value) = a.value else { continue };
-            let Some(declared) = tr.associated.iter().find(|d| d.name == a.name) else {
+        let written = imp
+            .associated
+            .iter()
+            .filter_map(|a| Some((&a.name, a.value?, Some(a.node))));
+        let inherited = imp
+            .inherited
+            .iter()
+            .map(|(name, value)| (name, *value, None));
+        for (name, value, node) in written.chain(inherited) {
+            let Some(declared) = tr.associated.iter().find(|d| d.name == *name) else {
                 continue;
             };
             let missing = queries::associated_value_classes(
@@ -1393,21 +1576,23 @@ fn associated_classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnost
             // what the trait solver cannot represent is left to the core
             let failure = match missing {
                 Ok(Some(queries::Class::Copy)) => {
-                    Some(("is not `Copy`", format!("`{}` is declared `Copy`", a.name)))
+                    Some(("is not `Copy`", format!("`{name}` is declared `Copy`")))
                 }
-                Ok(Some(queries::Class::Discard)) => Some((
-                    "is linear",
-                    format!("`{}` is not declared `?Discard`", a.name),
-                )),
+                Ok(Some(queries::Class::Discard)) => {
+                    Some(("is linear", format!("`{name}` is not declared `?Discard`")))
+                }
                 Ok(None) | Err(_) => None,
             };
             let Some((what, why)) = failure else { continue };
-            let tree = reader.tree(imp.file);
-            let member = tree.node(a.node);
-            let span = member
-                .children()
-                .find(|c| items::is_type_node(c.kind()))
-                .map_or(member.span(), |t| t.span());
+            let span = if let Some(node) = node {
+                let member = reader.node(imp.file, node);
+                member
+                    .children()
+                    .find(|c| items::is_type_node(c.kind()))
+                    .map_or(member.span(), |t| t.span())
+            } else {
+                founded::header(reader, imp.file, imp.node)
+            };
             let shown = show(reader, sigs, &imp.generics, value);
             let d = Diagnostic::new(
                 codes::GENERIC_REQUIREMENT,
@@ -1420,7 +1605,7 @@ fn associated_classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnost
                 d.also(at, "declared here")
             } else {
                 let f = reader.resolved().world.file(tr.file);
-                d.related(&Source::new(&f.path, &f.text), at, "declared here")
+                d.related(&f.source(), at, "declared here")
             };
             out.push((imp.file, d));
         }
@@ -1494,11 +1679,7 @@ fn own_clashes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
                             d.also(first.name_span, "the first")
                         } else {
                             let other = world.file(first.file);
-                            d.related(
-                                &Source::new(&other.path, &other.text),
-                                first.name_span,
-                                "the first",
-                            )
+                            d.related(&other.source(), first.name_span, "the first")
                         };
                         d = d
                             .note("ordinary methods in the type's own module must have distinct names; trait members retain their trait application identity")

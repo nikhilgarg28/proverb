@@ -97,6 +97,8 @@ pub enum Rule {
     CheckReturn,
     #[serde(rename = "core.check.select")]
     CheckSelect,
+    #[serde(rename = "core.check.foreign")]
+    CheckForeign,
     #[serde(rename = "core.check.static")]
     CheckStatic,
     #[serde(rename = "core.check.take")]
@@ -178,6 +180,7 @@ impl Rule {
             Rule::CheckRelease => "core.check.release",
             Rule::CheckReturn => "core.check.return",
             Rule::CheckSelect => "core.check.select",
+            Rule::CheckForeign => "core.check.foreign",
             Rule::CheckStatic => "core.check.static",
             Rule::CheckTake => "core.check.take",
             Rule::CheckTrait => "core.check.trait",
@@ -214,19 +217,48 @@ impl fmt::Display for Rule {
     }
 }
 
+/// Which index of a permission field disagrees at pack time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FieldIndex {
+    pub field: String,
+    pub permission: String,
+    pub index: usize,
+}
+
 /// Extra context for source diagnostics. This is attached only when a
 /// particular premise fails. The portable judgment shared with Lean
 /// consists of the declaration, rule, path and detail alone.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Cause {
     UnavailableCopy,
     UnavailableMove,
+    MoveFromShared,
+    PartlyMoved,
+    InconsistentMove,
+    IncompleteReturn,
     AliasIncomplete,
     NoDrop,
     LocalRoot,
     DependentField,
     OverlappingResults,
     BindingType,
+    LogicalBinding(usize),
+    JoinProof,
+    PermissionType,
+    RecordIndices,
+    /// An erased function that can reach a cycle, possibly indirectly.
+    ErasedCycle(String),
+    FieldIndex(Box<FieldIndex>),
+    /// A whole bounds obligation left to search, identified within its body.
+    MissingBounds(u32),
+    IndexProof,
+    RangeProof,
+    ArithmeticProof {
+        op: super::ArithOp,
+        width: u32,
+        signed: bool,
+        size: bool,
+    },
     TraitSignature,
 }
 
@@ -247,6 +279,11 @@ pub struct CoreError {
     pub detail: String,
     #[serde(skip)]
     pub cause: Option<Cause>,
+    /// Why elaboration's search found no proof, in the program's words,
+    /// for the diagnostic only (`logic.hole.linear.fail`). Like `cause`,
+    /// outside equality and the comparison with the model.
+    #[serde(skip)]
+    pub why: Option<Box<String>>,
 }
 
 // Equality is equality of the four model fields, including the exact
@@ -268,6 +305,7 @@ impl CoreError {
             path: vec![],
             detail: detail.into(),
             cause: None,
+            why: None,
         }
     }
 

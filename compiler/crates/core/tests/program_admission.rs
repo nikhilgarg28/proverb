@@ -65,7 +65,7 @@ struct Intro;
 impl c::check::Search for Intro {
     fn solve(
         &self,
-        _: &c::kernel::Kernel<'_>,
+        _: c::check::SearchContext<'_, '_>,
         st: &mut Store,
         _: &[(String, c::LogicalTy)],
         _: &c::LogicalTy,
@@ -202,9 +202,7 @@ fn cached_library_requires_its_declarations_and_store() {
     assert!(err.to_string().contains("no trait UnknownTrait"), "{err}");
 }
 
-#[test]
-fn live_reuse_requires_identical_interfaces_and_store_ancestry() {
-    let mut st = c::new_store();
+fn two_bool_functions() -> Value {
     let mut p = cycle();
     let mut sig = p["fns"][0][1].clone();
     sig["ret"] = json!({"owned":{"ty":"bool"}});
@@ -216,6 +214,87 @@ fn live_reuse_requires_identical_interfaces_and_store_ancestry() {
     p["erasedFns"] = json!([]);
     p["fns"] = json!([["a", sig], ["b", sig]]);
     p["bodies"] = json!([["a", body], ["b", body]]);
+    p
+}
+
+#[test]
+fn opaque_values_must_pass_admission_before_reusing_their_clients() {
+    use c::tree::{c as constant, lower_closed};
+    use proverb_core::proof_kernel::Definition;
+
+    let mut st = c::new_store();
+    let mut local = read(&mut st, two_bool_functions());
+    let term = |name| lower_closed(&constant(name, &[])).unwrap();
+    local.definitions.push(Definition {
+        name: "hidden".into(),
+        r#type: term("Bool"),
+        value: term("Bool.true"),
+        opaque_body: true,
+    });
+    let mut session = c::check::Session::default();
+    for (opaque, value, reuse) in [
+        (true, "Bool.true", false),
+        (true, "Bool.false", true),
+        (true, "True.intro", false),
+        (true, "Bool.true", true),
+        (false, "Bool.true", false),
+        (false, "Bool.false", false),
+        (true, "Bool.false", false),
+    ] {
+        local.definitions[0].opaque_body = opaque;
+        local.definitions[0].value = term(value);
+        let p = local.clone().after(c::prelude());
+        let fresh = c::check::check_program(&mut st, &p);
+        let live = session.check(&mut st, &p, 2);
+        if value == "True.intro" {
+            assert_eq!(live.unwrap_err(), fresh.unwrap_err());
+            // A failed candidate never replaces the successful admission.
+            local.definitions[0].value = term("Bool.false");
+            let repaired = local.clone().after(c::prelude());
+            session.check(&mut st, &repaired, 1).unwrap();
+            assert!(session.admission_reused());
+            continue;
+        }
+        fresh.unwrap();
+        assert!(!session.admission_reused());
+        let total = p.bodies.len() + p.erased_fns.len();
+        assert_eq!(live.unwrap(), if reuse { total } else { 0 });
+        assert_eq!(
+            session
+                .changes()
+                .is_some_and(|delta| delta.declarations_reused),
+            reuse
+        );
+    }
+}
+
+#[test]
+fn runtime_interfaces_and_reserved_logic_names_have_different_dependencies() {
+    let mut st = c::new_store();
+    let mut session = c::check::Session::default();
+    let mut p = read(&mut st, two_bool_functions()).after(c::prelude());
+    session.check(&mut st, &p, 1).unwrap();
+    assert!(!session.admission_reused());
+    p.fns.push((
+        "another".into(),
+        p.fns.iter().find(|(n, _)| n == "a").unwrap().1.clone(),
+    ));
+    c::check::check_program(&mut st, &p).unwrap();
+    assert_eq!(session.check(&mut st, &p, 2).unwrap(), 0);
+    assert!(session.changes().is_none());
+    assert!(session.admission_reused());
+    p.reserved.push("ExtraReservedName".into());
+    c::check::check_program(&mut st, &p).unwrap();
+    session.check(&mut st, &p, 1).unwrap();
+    assert!(!session.admission_reused());
+    session.check(&mut st, &p, 2).unwrap();
+    assert!(session.admission_reused());
+}
+
+#[test]
+fn live_reuse_requires_identical_interfaces_and_store_ancestry() {
+    let mut st = c::new_store();
+    let mut p = two_bool_functions();
     let mut session = c::check::Session::default();
     let check = |st: &mut Store, cache: &mut c::check::Session, p: Value, jobs| {
         let p = read(st, p).after(c::prelude());
@@ -229,6 +308,18 @@ fn live_reuse_requires_identical_interfaces_and_store_ancestry() {
         check(&mut st, &mut session, p.clone(), 2).unwrap(),
         total - 1
     );
+    assert!(session.changes().unwrap().declarations_reused);
+    assert!(session.admission_reused());
+    let mut removed = p.clone();
+    removed["bodies"].as_array_mut().unwrap().pop();
+    assert_eq!(check(&mut st, &mut session, removed, 1).unwrap(), total - 1);
+    assert!(!session.changes().unwrap().declarations_reused);
+    assert!(session.admission_reused());
+    assert_eq!(
+        check(&mut st, &mut session, p.clone(), 2).unwrap(),
+        total - 1
+    );
+    assert!(!session.changes().unwrap().declarations_reused);
     let mut invalid = p.clone();
     invalid["bodies"][0][1]["ret"]["o"]["const"]["c"] = json!("unit");
     let err = check(&mut st, &mut session, invalid.clone(), 2).unwrap_err();
@@ -252,7 +343,84 @@ fn live_reuse_requires_identical_interfaces_and_store_ancestry() {
     );
     assert_eq!(check(&mut left, &mut session, p.clone(), 1).unwrap(), total);
     assert_eq!(check(&mut right, &mut session, p.clone(), 1).unwrap(), 0);
+    assert!(session.changes().is_none());
+    assert!(!session.admission_reused());
     assert_eq!(check(&mut c::new_store(), &mut session, p, 2).unwrap(), 0);
+}
+
+#[test]
+fn replay_still_checks_cycles_introduced_by_an_ordinary_body() {
+    // Keep the worker's signature fixed. In the ordinary body table
+    // changing its contents alone must not invalidate the environment.
+    let mut fixture: Value = serde_json::from_str(include_str!(
+        "../../../../litmus-chapter13/deed-calls-forward.accept.json"
+    ))
+    .unwrap();
+    let mut good = fixture["program"].take();
+    let worker = good["erasedFns"].as_array_mut().unwrap().pop().unwrap();
+    good["fns"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!([worker[0], worker[1][0]]));
+    good["bodies"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!([worker[0], worker[1][1]]));
+    let mut bad = good.clone();
+    let cyclic = cycle();
+    assert_eq!(cyclic["erasedFns"][0][1][0], worker[1][0]);
+    bad["bodies"].as_array_mut().unwrap().last_mut().unwrap()[1] =
+        cyclic["erasedFns"][0][1][1].clone();
+    let mut st = c::new_store();
+    let good = read(&mut st, good).after(c::prelude());
+    let bad = read(&mut st, bad).after(c::prelude());
+    let eager = c::check::check_program(&mut st, &bad).unwrap_err();
+    assert!(eager.to_string().contains("fn.erase.body"));
+    for jobs in [1, 4] {
+        let mut session = c::check::Session::default();
+        assert_eq!(session.check(&mut st, &good, jobs).unwrap(), 0);
+        let reused = session.check(&mut st, &good, jobs).unwrap();
+        assert!(session.changes().unwrap().declarations_reused);
+        assert!(session.changes().unwrap().erased_graph_reused);
+        assert_eq!(session.check(&mut st, &bad, jobs).unwrap_err(), eager);
+        assert_eq!(session.check(&mut st, &good, jobs).unwrap(), reused);
+    }
+}
+
+#[test]
+fn a_changed_initializer_requires_declaration_validation_before_publication() {
+    let mut st = c::new_store();
+    let mut live = c::check::Session::default();
+    let mut p = cycle();
+    p["bodies"] = json!([]);
+    p["erasedFns"] = json!([]);
+    p["fns"] = json!([]);
+    for init in [
+        json!({"bool":{"value":true}}),
+        json!("unit"),
+        json!({"bool":{"value":false}}),
+    ] {
+        p["statics"] = json!([
+            {"name":"unchanged", "ty":"bool", "init":{"bool":{"value":true}}},
+            {"name":"flag", "ty":"bool", "init":init}
+        ]);
+        let current = read(&mut st, p.clone()).after(c::prelude());
+        let cold = c::check::check_program(&mut st, &current);
+        assert_eq!(cold.is_err(), init == "unit");
+        let result = live.check(&mut st, &current, 2);
+        assert_eq!(result.map(|_| ()), cold);
+        if init == "unit" {
+            continue;
+        }
+        if let Some(delta) = live.changes() {
+            assert_eq!(delta.initializers, [current.statics.len() - 1]);
+            assert!(!delta.declarations_reused);
+            assert!(delta.erased_graph_reused);
+        }
+        live.check(&mut st, &current, 1).unwrap();
+        assert!(live.changes().unwrap().declarations_reused);
+        assert!(live.changes().unwrap().initializers.is_empty());
+    }
 }
 
 #[test]
@@ -265,7 +433,7 @@ fn requested_body_runs_first_but_cannot_change_the_first_rejection() {
     impl c::check::Search for Observe {
         fn solve(
             &self,
-            _: &c::kernel::Kernel<'_>,
+            _: c::check::SearchContext<'_, '_>,
             st: &mut Store,
             _: &[(String, c::LogicalTy)],
             goal: &c::LogicalTy,
@@ -298,19 +466,164 @@ fn requested_body_runs_first_but_cannot_change_the_first_rejection() {
     let _ticket = requests.request([7; 32], Priority::Blocking);
     for threads in [1, 4] {
         let search = Observe::default();
+        let looked_up = std::cell::RefCell::new(Vec::new());
         let plan = c::check::BodySchedule {
             schedule: Schedule {
                 threads,
                 requests: Some(&requests),
             },
-            identity: &|name| (name == "second").then_some([7; 32]),
+            identity: &|name| {
+                looked_up.borrow_mut().push(name.to_owned());
+                (name == "second").then_some([7; 32])
+            },
         };
         let error = c::check::check_parallel(&mut st, &p, Some(&search), None, plan).unwrap_err();
         assert_eq!(error, serial);
+        assert_eq!(looked_up.borrow().as_slice(), ["first", "second"]);
         let mut visits = search.0.into_inner().unwrap();
         if threads > 1 {
             visits.sort();
         }
         assert_eq!(visits, [false, true]);
+
+        // A single source identity can route multiple Core jobs. The
+        // one-to-one shortcut must not drop the second priority hint.
+        let before = requests.dispatched();
+        let shared = c::check::BodySchedule {
+            schedule: plan.schedule,
+            identity: &|_| Some([7; 32]),
+        };
+        let error = c::check::check_parallel(&mut st, &p, Some(&Intro), None, shared).unwrap_err();
+        assert_eq!(error.decl, "second");
+        assert_eq!(requests.dispatched() - before, 2);
+    }
+}
+
+#[test]
+fn live_search_can_read_a_static_that_the_body_does_not_name() {
+    struct Enabled;
+    impl c::check::Search for Enabled {
+        fn solve(
+            &self,
+            mut context: c::check::SearchContext<'_, '_>,
+            st: &mut Store,
+            l: &[(String, c::LogicalTy)],
+            goal: &c::LogicalTy,
+        ) -> Option<c::Tm> {
+            let d = context.static_decl("enabled")?;
+            if matches!(d.init, c::Const::Bool { value: true }) {
+                Intro.solve(context, st, l, goal)
+            } else {
+                None
+            }
+        }
+    }
+    let mut st = c::new_store();
+    let mut p = cycle();
+    let mut sig = p["fns"][0][1].clone();
+    sig["ret"] = json!({"owned":{"ty":{"tuple":{"elems":[]}}}});
+    sig["gives"] = json!([["ok", {"ty":{"type":{"const":{"name":"True","levels":[]}}}}]]);
+    let body =
+        json!({"ret":{"o":{"const":{"c":"unit"}},"gives":[{"term":{"t":{"hole":{"id":0}}}}]}});
+    p["fns"] = json!([["first", sig], ["second", sig]]);
+    p["bodies"] = json!([["first", body], ["second", body]]);
+    p["erasedFns"] = json!([]);
+    let mut live = c::check::FillingSession::new(Enabled, None);
+    // Only a change to the observed initializer can change this search.
+    // A rejected revision must preserve the last successful snapshot.
+    for (enabled, unrelated, threads, reuse) in [
+        (true, false, 2, 0),
+        (true, true, 1, 2),
+        (false, true, 1, 0),
+        (true, false, 2, 2),
+        (false, false, 2, 0),
+    ] {
+        p["statics"] = json!([
+            {"name":"enabled","ty":"bool","init":{"bool":{"value":enabled}}},
+            {"name":"other","ty":"bool","init":{"bool":{"value":unrelated}}}
+        ]);
+        let mut current = read(&mut st, p.clone()).after(c::prelude());
+        let mut control = current.clone();
+        let fresh = c::check::check_and_fill(&mut st, &mut control, &Enabled, None, 1);
+        assert_eq!(fresh.is_ok(), enabled);
+        let actual = live.check_and_fill(&mut st, &mut current, threads);
+        if enabled {
+            assert_eq!(actual.as_ref().copied(), Ok(reuse));
+        }
+        assert_eq!(actual.map(|_| ()), fresh.map(|_| ()));
+        assert_eq!(current, control);
+    }
+}
+
+#[test]
+fn signature_reads_through_scoped_search_invalidate_unchanged_bodies() {
+    struct Enabled;
+    impl c::check::Search for Enabled {
+        fn solve(
+            &self,
+            context: c::check::SearchContext<'_, '_>,
+            st: &mut Store,
+            l: &[(String, c::LogicalTy)],
+            goal: &c::LogicalTy,
+        ) -> Option<c::Tm> {
+            let scoped = context.kernel.scoped(vec![]);
+            let sig = scoped.sig(st, &c::Callee::Fn { g: "switch".into() })?;
+            if sig.gives.is_empty() {
+                Intro.solve(context, st, l, goal)
+            } else {
+                None
+            }
+        }
+    }
+    let mut st = c::new_store();
+    let mut p = two_bool_functions();
+    let sig = p["fns"][0][1].clone();
+    let gives = json!([["ok", {"ty":{"type":{"const":{"name":"True","levels":[]}}}}]]);
+    p["fns"][0][1]["gives"] = gives.clone();
+    p["bodies"][0][1]["ret"]["gives"] = json!([{"term":{"t":{"hole":{"id":0}}}}]);
+    p["fns"]
+        .as_array_mut()
+        .unwrap()
+        .extend([json!(["switch", sig]), json!(["other", sig])]);
+    let mut live = c::check::FillingSession::new(Enabled, None);
+    for (enabled, other, threads, reuse) in [
+        (true, false, 2, 0),
+        (true, true, 1, 2),
+        (false, true, 1, 0),
+        (true, true, 2, 2),
+        (false, false, 2, 0),
+    ] {
+        p["fns"][2][1]["gives"] = if enabled { json!([]) } else { gives.clone() };
+        p["fns"][3][1]["gives"] = if other { gives.clone() } else { json!([]) };
+        let mut current = read(&mut st, p.clone()).after(c::prelude());
+        let mut control = current.clone();
+        let fresh = c::check::check_and_fill(&mut st, &mut control, &Enabled, None, 1);
+        assert_eq!(fresh.is_ok(), enabled, "{fresh:?}");
+        let actual = live.check_and_fill(&mut st, &mut current, threads);
+        if enabled {
+            assert_eq!(actual.as_ref().copied(), Ok(reuse));
+        }
+        assert_eq!(actual.map(|_| ()), fresh.map(|_| ()));
+        assert_eq!(current, control);
+    }
+}
+
+#[test]
+fn replay_observes_the_abi_of_a_function_used_only_by_address() {
+    let mut p = two_bool_functions();
+    p["fns"][0][1]["ret"]["owned"]["ty"] = json!({"fnPtr":{"modes":[],"params":[],"ret":"bool"}});
+    p["bodies"][0][1]["ret"]["o"] = json!({"fnAddr":{"g":"b","indices":[],"types":[]}});
+    let mut st = c::new_store();
+    let mut session = c::check::Session::default();
+    for (external, workers) in [(false, 2), (true, 1), (false, 1), (true, 2)] {
+        p["fns"][1][1]["cAbi"] = json!(external);
+        let program = read(&mut st, p.clone()).after(c::prelude());
+        let fresh = c::check::check_program(&mut st, &program);
+        assert_eq!(fresh.is_ok(), !external, "{fresh:?}");
+        if let Err(err) = &fresh {
+            assert_eq!(err.decl, "a");
+        }
+        let live = session.check(&mut st, &program, workers);
+        assert_eq!(live.map(|_| ()), fresh);
     }
 }

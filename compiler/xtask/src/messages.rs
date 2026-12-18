@@ -8,6 +8,8 @@
 //! The leaks known today are listed in `diagnostics/known-leaks.txt`. The
 //! check fails on a leak that list does not name, and on a line of the list
 //! that no longer leaks, so the list only shrinks. `--record` rewrites it.
+//!
+//! A compiler bug (P0907) is exempt: it names the rule it broke.
 
 use proverb_testkit::litmus::{self, Banned};
 use std::collections::BTreeSet;
@@ -33,7 +35,9 @@ pub fn leaks(root: &Path) -> Result<Vec<String>, String> {
     for path in litmus::rejected() {
         let program = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let name = litmus::name(&path);
-        for e in litmus::report(&program).all() {
+        // A compiler bug (P0907) names the rule it broke, for the report
+        // (design/diagnostics.md); it is never a program's diagnostic.
+        for e in litmus::report(&program).all().filter(|e| e.code != "P0907") {
             let line = e.line.map_or("std".to_string(), |l| l.to_string());
             for b in litmus::leaks(&e.prose, &banned) {
                 let message = e.message.replace('\n', " ");

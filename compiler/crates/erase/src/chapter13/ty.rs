@@ -14,6 +14,23 @@ use std::fmt;
 use super::{Cx, unsupported};
 use crate::Result;
 
+/// Search the runtime type structure without following erased logical
+/// indices or expanding nominal definitions.
+pub(super) fn any_component(t: &Ty, test: &impl Fn(&Ty) -> bool) -> bool {
+    let visit = |u: &Ty| any_component(u, test);
+    test(t)
+        || match t {
+            Ty::Ptr { target } => visit(target),
+            Ty::Array { elem, .. } | Ty::Slice { elem } => visit(elem),
+            Ty::Tuple { elems } => elems.iter().any(visit),
+            Ty::Named { args, .. } | Ty::Assoc { args, .. } => args.iter().any(visit),
+            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+                params.iter().any(visit) || visit(ret)
+            }
+            _ => false,
+        }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize)]
 pub enum RTy {
     Int {
@@ -51,6 +68,8 @@ pub enum RTy {
     /// its alignment, its drop `fn(*u8 record, *u8 value)` and the records
     /// of `n` type arguments (issues/witness-table-dictionaries.md, R1).
     Record(usize),
+    /// Concrete payload and the ordered member tables per hidden type.
+    Package(Box<RTy>, Vec<Vec<String>>),
 }
 
 impl RTy {
@@ -120,6 +139,13 @@ impl fmt::Display for RTy {
             RTy::Erased => f.write_str("_"),
             RTy::Table(t) => write!(f, "table {t}"),
             RTy::Record(n) => write!(f, "record {n}"),
+            RTy::Package(payload, groups) => {
+                let bounds = groups
+                    .iter()
+                    .map(|group| group.join("+"))
+                    .collect::<Vec<_>>();
+                write!(f, "Any<|{}| {payload}>", bounds.join(", "))
+            }
         }
     }
 }
@@ -277,9 +303,29 @@ impl Cx<'_> {
         c::kernel::Classes {
             structs: &self.p.structs,
             enums: &self.p.enums,
+            traits: &self.p.traits,
             scope: &[],
             norm: &|t: &Ty| t.clone(),
         }
+    }
+
+    /// In the order of the shared ABI, including supertraits. Table
+    /// names suffice only where the bounds have no type arguments.
+    pub(super) fn package_groups(&self, binders: &[c::AnyBinder]) -> Result<Vec<Vec<String>>> {
+        c::any::in_any(&[], binders)
+            .iter()
+            .map(|p| {
+                super::bound_refs(self, p)
+                    .into_iter()
+                    .map(|bound| {
+                        if !bound.args.is_empty() {
+                            return Err(unsupported("a trait value"));
+                        }
+                        Ok(bound.r#trait)
+                    })
+                    .collect()
+            })
+            .collect()
     }
 
     /// The runtime type of a closed, normalized core type.
@@ -336,9 +382,11 @@ impl Cx<'_> {
             }
             Ty::Never => RTy::Never,
             Ty::Param { .. } => return Err(unsupported("an unsubstituted type parameter")),
-            // Erasure with member tables (`core.any.dyn`, `gen.any.compile`)
-            // is a later slice.
-            Ty::Any { .. } => return Err(unsupported("a trait value")),
+            // Logical trait values carry permissions only (core.any.held).
+            Ty::Any { .. } if t.is_logical() => RTy::Erased,
+            Ty::Any { binders, body, .. } => {
+                RTy::Package(Box::new(self.rty(body)?), self.package_groups(binders)?)
+            }
             Ty::Logical { .. } => RTy::Erased,
         })
     }

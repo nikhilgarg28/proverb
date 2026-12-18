@@ -1,5 +1,5 @@
 //! The launch boundary for an already checked and erased test target.
-//! Only pure, isolated units pass qualification. All fallbacks precede
+//! Only isolated units with no external effects qualify. Fallbacks precede
 //! execution, and no test is retried after a guest failure.
 use crate::timings::Timings;
 use anyhow::{Context, Result, ensure};
@@ -30,6 +30,8 @@ struct Item {
 struct Compiler {
     items: BTreeMap<String, Item>,
     environment: jitter::Key,
+    storage: Vec<jitter::Zeroed>,
+    data: BTreeMap<String, jitter::Initializer>,
     backend: native::UnitBackend,
     revision: jitter::Key,
     packed: AtomicU64,
@@ -42,6 +44,14 @@ struct View(Arc<Compiler>);
 impl jitter::Revision for View {
     fn id(&self) -> jitter::Key {
         self.0.revision
+    }
+
+    fn zeroed(&self) -> &[jitter::Zeroed] {
+        &self.0.storage
+    }
+
+    fn initialized(&self) -> &BTreeMap<String, jitter::Initializer> {
+        &self.0.data
     }
 
     async fn declared(&self, names: &[&str]) -> Result<Vec<bool>> {
@@ -70,7 +80,7 @@ impl jitter::Revision for View {
 #[async_trait::async_trait]
 impl jitter::Compiler for Compiler {
     fn identity(&self) -> &str {
-        "proverb/packed-unit/v1"
+        "proverb/packed-unit/v3"
     }
     async fn compile(&self, f: Function, _: Priority) -> Result<Bytes> {
         let item = &self.items[f.name()];
@@ -100,14 +110,8 @@ impl jitter::Codegen for Compiler {
             .context(jitter::InvalidIr)?;
         self.decoded
             .fetch_add(bytes.len() as u64, Ordering::Relaxed);
-        let symbols: Vec<_> = unit
-            .program()
-            .functions
-            .iter()
-            .map(|f| symbol(&f.name))
-            .collect();
         self.backend
-            .emit_unit(&unit, &symbols, item.report)
+            .emit_unit(&unit, item.report)
             .map(|output| output.object)
             .map_err(anyhow::Error::msg)
     }
@@ -149,15 +153,6 @@ pub struct Runner {
     runtime: Arc<Runtime>,
 }
 
-fn symbol(name: &str) -> String {
-    blake3::Hash::from(blake3::derive_key(
-        "proverb instance path v1",
-        name.as_bytes(),
-    ))
-    .to_hex()
-    .to_string()
-}
-
 impl Runner {
     pub fn prepare(
         resources: &Resources,
@@ -177,12 +172,40 @@ impl Runner {
         {
             return Ok(None);
         }
-        let Some(requests) = UnitRequest::selected(verified, input) else {
+        let mut data = BTreeMap::new();
+        let Some(requests) = UnitRequest::selected_with_data(verified, input, |name, data_item| {
+            let layout = data_item.layout(data_item.item().ty)?;
+            let (align, size) = (layout.align as usize, layout.size as usize);
+            let mut functions = Vec::new();
+            native::check_image_data(&data_item, |offset, target| {
+                let gate = blake3::Hash::from(p.function_symbol(target))
+                    .to_hex()
+                    .to_string();
+                functions.push((offset, gate));
+                Ok(())
+            })
+            .ok()?;
+            let mut init = jitter::Initializer::deferred(size, align, move || {
+                native::image_bytes(&data_item).map_err(anyhow::Error::msg)
+            });
+            init.functions = functions;
+            data.insert(name, init).is_none().then_some(())
+        }) else {
             return Ok(None);
         };
+        let mut storage = Vec::new();
         for request in requests {
+            if storage.is_empty() && request.uses_slot_stack() {
+                storage.extend(
+                    native::SLOT_STORAGE.map(|(name, bytes, align)| jitter::Zeroed {
+                        name: name.into(),
+                        bytes: bytes as usize,
+                        align: align as usize,
+                    }),
+                );
+            }
             let f = request.function();
-            let name = symbol(&f.name);
+            let name = request.symbol();
             let report = match &f.linkage {
                 Linkage::Export(entry) if bridges.contains(entry.as_str()) => {
                     entries.insert(entry.clone(), name.clone());
@@ -216,6 +239,8 @@ impl Runner {
         revision[..8].copy_from_slice(&NEXT.fetch_add(1, Ordering::Relaxed).to_le_bytes());
         let compiler = Arc::new(Compiler {
             items,
+            data,
+            storage,
             revision,
             packed: AtomicU64::default(),
             decoded: AtomicU64::default(),
@@ -279,14 +304,28 @@ impl Runner {
                 count(&stats.emits),
             );
             timings.reuse("jitter-ir", count(&stats.ir_hits), count(&stats.compiles));
-            let demanded = self
-                .compiler
-                .items
-                .values()
-                .filter(|i| i.request.is_materialized())
-                .count();
+            let mut demanded = 0;
+            let mut reused = 0;
+            for item in self.compiler.items.values() {
+                demanded += usize::from(item.request.is_materialized());
+                reused += usize::from(item.request.reused_plan());
+            }
+            timings.reuse("jitter-plan", reused, demanded - reused);
+            let (mut plain, mut ready, mut relocations) = (0usize, 0usize, 0usize);
+            let mut tables_ready = 0;
+            for item in self.compiler.data.values() {
+                if item.functions.is_empty() {
+                    plain += 1;
+                    ready += usize::from(item.is_materialized());
+                } else {
+                    tables_ready += usize::from(item.is_materialized());
+                    relocations += item.functions.len();
+                }
+            }
             timings.stages.push(serde_json::json!({
                 "stage":"jitter-unit","ms":0.0,"eligible":self.compiler.items.len(),
+                "tables_selected":self.compiler.data.len()-plain, "tables_ready":tables_ready,
+                "plain_selected":plain, "plain_ready":ready, "function_relocations":relocations,
                 "resolved":demanded,"packed_bytes":count(&self.compiler.packed),
                 "decoded_bytes":count(&self.compiler.decoded)
             }));

@@ -53,6 +53,30 @@ pub(super) enum GaveUp {
     NotImplied,
 }
 
+impl GaveUp {
+    /// Why `linear` stopped, in the program's words, and what to do
+    /// (`logic.hole.linear.fail`).
+    pub(super) fn reason(&self) -> String {
+        let why = match self {
+            GaveUp::Cap(name, value) => {
+                format!("`linear` stopped at its limit of {value} {name}")
+            }
+            GaveUp::NonLinear(terms) => format!(
+                "`linear` read {} product{}, quotient{} or remainder{} of non-numeral terms as unknowns",
+                terms.len(),
+                if terms.len() == 1 { "" } else { "s" },
+                if terms.len() == 1 { "" } else { "s" },
+                if terms.len() == 1 { "" } else { "s" },
+            ),
+            GaveUp::Inexact => {
+                "`linear` would need to split on integer cases, which it does not do".to_owned()
+            }
+            GaveUp::NotImplied => "the facts in scope do not imply it".to_owned(),
+        };
+        format!("{why}; state the step with `by` or as a named fact")
+    }
+}
+
 fn konst(name: &str) -> c::TmTree {
     c::tree::c(name, &[])
 }
@@ -1059,7 +1083,7 @@ fn projected(k: &c::kernel::Kernel<'_>, t: &c::TmTree) -> Option<c::TmTree> {
         return (inner == "PSigma.mk" && inner_args.len() == 4).then(|| inner_args[2].clone());
     }
     let name = head.strip_suffix(".rec")?;
-    let ind = k.program.inductives.iter().find(|i| i.name == name)?;
+    let ind = k.inductives().find(|i| i.name == name)?;
     let j = ind.ctors.iter().position(|c| c.name == inner)?;
     let params = ind.params as usize;
     if args.len() != params + 1 + ind.ctors.len() + 1 || inner_args.len() < params {
@@ -1103,6 +1127,19 @@ fn normal(
         }
         _ => return t.clone(),
     };
+    // ops.by.prop allows pow2 at a numeral, including the public std
+    // wrapper. Its name only selects a candidate. Require conversion in
+    // this context, without opening arbitrary client definitions.
+    if let c::TmTree::App { f, a } = &t
+        && matches!(&**f, c::TmTree::Const { name, levels } if name == "std::logical::pow2" && levels.is_empty())
+        && let Some(e) = numeral(a).and_then(|e| u32::try_from(e).ok())
+        && u64::from(e) <= BITS
+    {
+        let value = num(num_traits::Pow::pow(Z::from(2), e));
+        if super::search::same(k, st, l, &t, &value) {
+            return value;
+        }
+    }
     match projected(k, &t) {
         Some(u) => normal(k, st, l, &u),
         None => t,

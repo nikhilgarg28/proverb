@@ -1,15 +1,38 @@
 //! Closed native work items. Numbering is local to an item, in first-use
-//! order. A direct call imports a name and signature only. This initial
-//! subset has no global data, indirect calls, foreign functions or slots.
+//! order. A call or function address imports a name and signature only.
+//! Static operands import an image symbol, including witness tables.
 use super::{Prepared, VerifiedProgram, native_layout};
 use proverb_erase::*;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 pub struct Unit(Program);
+fn symbol(p: &Program, id: usize) -> String {
+    blake3::Hash::from(p.function_symbol(id))
+        .to_hex()
+        .to_string()
+}
+
+/// Independent of either the global or localized static number.
+pub fn image_symbol(p: &Program, id: usize) -> String {
+    format!("static_{}", blake3::Hash::from(p.data_symbol(id)).to_hex())
+}
+
 impl Unit {
+    /// Check the localized body with declaration-only image imports.
+    pub fn verify(&self, threads: usize) -> Result<(), String> {
+        super::verify::verify_unit(self, threads)
+    }
+
+    /// Local definition first, then imports in first-use order.
+    pub fn symbols(&self) -> Vec<String> {
+        (0..self.0.functions.len())
+            .map(|id| symbol(&self.0, id))
+            .collect()
+    }
+
     pub fn program(&self) -> &Program {
         &self.0
     }
@@ -26,22 +49,104 @@ pub struct UnitPlan {
     digest: OnceLock<[u8; 32]>,
 }
 
+// A function index is meaningful only inside one immutable verified
+// arena. Allocate a slot only on demand. Plans retain the arena, never
+// the table itself, so dropping the last request and revision releases it.
+type Slot = Arc<OnceLock<Option<UnitPlan>>>;
+
+#[derive(Default)]
+pub(super) struct Plans(Mutex<HashMap<usize, Slot>>);
+
+struct Resolution {
+    slot: Slot,
+    reused: bool,
+}
+
+impl Plans {
+    fn resolve(&self, request: &UnitRequest) -> Resolution {
+        // Only register the slot under the lock. Unrelated requests can
+        // localize in parallel and a concurrent duplicate shares one result.
+        let slot = self
+            .0
+            .lock()
+            .expect("plan table")
+            .entry(request.root)
+            .or_default()
+            .clone();
+        let mut reused = true;
+        slot.get_or_init(|| {
+            reused = false;
+            UnitPlan::localize(request)
+        });
+        Resolution { slot, reused }
+    }
+}
+
 /// A small handle to one eligible function. Eligibility is decided for
 /// the complete selected closure before creating an image. Only a request
 /// for this function creates its local signature table and relocations.
 pub struct UnitRequest {
     source: Arc<Program>,
     root: usize,
-    local: OnceLock<Option<Box<UnitPlan>>>,
+    // Integer literals and function addresses can require types absent
+    // from all locals and signatures, e.g. an immediate indirect call.
+    literal_types: Box<[Type]>,
+    uses_slots: bool,
+    plans: Arc<Plans>,
+    local: OnceLock<Resolution>,
+}
+
+/// One qualified definition, pinned to its source and the layouts used
+/// by the selected closure. No encoded byte buffer is needed to hold it.
+pub struct ImageData {
+    source: Arc<Program>,
+    id: usize,
+    layouts: Arc<Vec<Option<native_layout::Layout>>>,
+}
+impl ImageData {
+    pub fn program(&self) -> &Program {
+        &self.source
+    }
+    pub fn item(&self) -> &Static {
+        &self.source.statics[self.id]
+    }
+    pub fn layout(&self, ty: TypeId) -> Option<&native_layout::Layout> {
+        self.layouts.get(ty.0)?.as_ref()
+    }
 }
 
 impl UnitRequest {
     pub fn selected(verified: &VerifiedProgram, input: &Prepared<'_>) -> Option<Vec<Self>> {
+        Self::selected_with_data(verified, input, |_, _| Some(()))
+    }
+
+    /// Offer each selected static once with the exact subset of layouts
+    /// computed during eligibility, after checking all bodies.
+    pub fn selected_with_data(
+        verified: &VerifiedProgram,
+        input: &Prepared<'_>,
+        mut provision: impl FnMut(String, ImageData) -> Option<()>,
+    ) -> Option<Vec<Self>> {
         let p = input.program();
-        if !std::ptr::eq(p, verified.0.as_ref()) {
+        if !std::ptr::eq(p, verified.program.as_ref()) {
             return None;
         }
         let mut layouts = vec![None; p.types.len()];
+        // Check each selected initializer once, including tables reached
+        // only through an address or shared argument. Prepared follows
+        // function addresses recursively, even through other tables.
+        for id in input.emitted_statics() {
+            let data = &p.statics[id];
+            eligible_type(data.ty, p, &mut layouts)?;
+            for word in &data.init {
+                match word {
+                    Operand::SizeOf(t) | Operand::AlignOf(t) => eligible_type(*t, p, &mut layouts)?,
+                    Operand::Function(f) if p.functions[*f].linkage.is_internal() => {}
+                    o if literal(o) => {}
+                    _ => return None,
+                }
+            }
+        }
         let mut requests = Vec::new();
         for root in input.emitted_functions() {
             let source = &p.functions[root];
@@ -51,14 +156,36 @@ impl UnitRequest {
             for ty in std::iter::once(source.result).chain(source.locals.iter().map(|l| l.ty)) {
                 eligible_type(ty, p, &mut layouts)?;
             }
-            eligible_body(root, p)?;
+            let (literal_types, uses_slots) = eligible_body(root, p, &mut layouts)?;
             requests.push(Self {
-                source: verified.0.clone(),
+                source: verified.program.clone(),
+                plans: verified.plans.clone(),
                 root,
+                literal_types,
+                uses_slots,
                 local: OnceLock::new(),
             });
         }
+        let layouts = Arc::new(layouts);
+        for id in input.emitted_statics() {
+            if layouts[p.statics[id].ty.0].as_ref()?.size != 0 {
+                provision(
+                    image_symbol(p, id),
+                    ImageData {
+                        source: verified.program.clone(),
+                        id,
+                        layouts: layouts.clone(),
+                    },
+                )?;
+            }
+        }
         Some(requests)
+    }
+
+    /// Collected during qualification so an image can provision storage
+    /// without materializing plans for unexecuted functions.
+    pub fn uses_slot_stack(&self) -> bool {
+        self.uses_slots
     }
 
     pub fn function(&self) -> &Function {
@@ -67,13 +194,40 @@ impl UnitRequest {
 
     pub fn plan(&self) -> Option<&UnitPlan> {
         self.local
-            .get_or_init(|| UnitPlan::localize(self).map(Box::new))
-            .as_deref()
+            .get_or_init(|| self.plans.resolve(self))
+            .slot
+            .get()?
+            .as_ref()
+    }
+
+    pub fn symbol(&self) -> String {
+        symbol(&self.source, self.root)
     }
 
     pub fn is_materialized(&self) -> bool {
-        self.local.get().is_some_and(Option::is_some)
+        self.local
+            .get()
+            .is_some_and(|r| r.slot.get().is_some_and(Option::is_some))
     }
+
+    /// True only if this request actually used a previously built plan.
+    pub fn reused_plan(&self) -> bool {
+        self.local.get().is_some_and(|r| r.reused) && self.is_materialized()
+    }
+}
+
+fn scalar(t: &Type) -> bool {
+    matches!(
+        t,
+        Type::Unit
+            | Type::Bool
+            | Type::U32
+            | Type::Char
+            | Type::Integer {
+                bits: 8 | 16 | 32 | 64 | 128,
+                ..
+            }
+    )
 }
 
 fn eligible_type(
@@ -81,13 +235,29 @@ fn eligible_type(
     p: &Program,
     layouts: &mut [Option<native_layout::Layout>],
 ) -> Option<()> {
-    // Check children before computing the parent's layout. A populated
-    // slot thus also means its complete type is in the supported subset.
     if layouts[t.0].is_some() {
         return Some(());
     }
     match p.types[t.0] {
-        Type::Unit | Type::Bool | Type::U32 | Type::Char => {}
+        ref ty if scalar(ty) => {}
+        Type::Array(element, _) => eligible_type(element, p, layouts)?,
+        Type::Pointer(target) | Type::Slice(target) => {
+            // A record may refer to itself through a pointer or slice.
+            // Both have fixed layouts independent of the referent.
+            native_layout::layout_for(t, p, layouts).ok()?;
+            return eligible_type(target, p, layouts);
+        }
+        Type::FnPtr(ref args, result) => {
+            // A signature may mention the record containing this pointer.
+            // Its address has a fixed layout independent of the signature.
+            // Mark it before walking the cycle. Any unsupported child
+            // disqualifies the entire closure and discards this cache.
+            native_layout::layout_for(t, p, layouts).ok()?;
+            for (_, ty) in args {
+                eligible_type(*ty, p, layouts)?;
+            }
+            return eligible_type(result, p, layouts);
+        }
         Type::Struct(i) => {
             for field in &p.structs[i].fields {
                 eligible_type(field.ty, p, layouts)?;
@@ -100,48 +270,99 @@ fn eligible_type(
         }
         _ => return None,
     }
-    // Larger copies can introduce libcalls outside the supported ABI.
-    native_layout::layout_for(t, p, layouts).ok()?;
-    (layouts[t.0].as_ref()?.size <= 8).then_some(())
+    native_layout::layout_for(t, p, layouts).ok()
 }
 
-fn eligible_body(root: usize, p: &Program) -> Option<()> {
+fn eligible_body(
+    root: usize,
+    p: &Program,
+    layouts: &mut [Option<native_layout::Layout>],
+) -> Option<(Box<[Type]>, bool)> {
+    let mut uses_slots = false;
+    let mut literals = Vec::new();
+    // The selected image
+    // has no foreign calls and its entry exchanges only a scalar report.
+    let mut operand = |o: &Operand| match o {
+        Operand::SizeOf(t) | Operand::AlignOf(t) => {
+            eligible_type(*t, p, layouts)?;
+            let word = p.usize_type();
+            if !literals.contains(&word) {
+                literals.push(word);
+            }
+            Some(())
+        }
+        Operand::Read(_) => Some(()),
+        Operand::Function(id) => {
+            let target = &p.functions[*id];
+            // Addressed functions are in the selected closure. Their
+            // arguments and result pass the same checks as direct calls.
+            if !target.linkage.is_internal() {
+                return None;
+            }
+            let ty = target.pointer_type();
+            if !literals.contains(&ty) {
+                literals.push(ty);
+            }
+            Some(())
+        }
+        Operand::Integer { bits, signed, .. } if literal(o) => {
+            if *bits != 32 || *signed {
+                let t = Type::Integer {
+                    bits: *bits,
+                    signed: *signed,
+                };
+                if !literals.contains(&t) {
+                    literals.push(t);
+                }
+            }
+            Some(())
+        }
+        _ => literal(o).then_some(()),
+    };
     let source = &p.functions[root];
     for stmt in &source.statements {
         match stmt {
             Stmt::Assign(destination, value) => {
                 local(destination)?;
                 match value {
-                    Value::Call(id, args) => {
-                        let target = &p.functions[*id];
-                        if *id != root && !target.linkage.is_internal() {
+                    Value::Call(_, args) | Value::CallPtr(_, args) => {
+                        if let Value::CallPtr(o, _) = value {
+                            operand(o)?;
+                        } else if let Value::Call(id, _) = value
+                            && *id != root
+                            && !p.functions[*id].linkage.is_internal()
+                        {
                             return None;
                         }
                         for a in args {
                             match a {
                                 Arg::Value(o) => operand(o)?,
-                                Arg::Shared(place) | Arg::Mutable(place) => local(place)?,
+                                Arg::Shared(_) => {}
+                                Arg::Mutable(place) => local(place)?,
                             }
                         }
                     }
-                    Value::Use(o) | Value::Not(o) => operand(o)?,
-                    Value::Prim(op, overflow, a, b)
-                        if op.is_comparison()
-                            || (matches!(overflow, Overflow::Wrapping | Overflow::Proved)
-                                && matches!(
-                                    op,
-                                    Op::Add
-                                        | Op::Sub
-                                        | Op::Mul
-                                        | Op::BitAnd
-                                        | Op::BitOr
-                                        | Op::BitXor
-                                )) =>
-                    {
+                    Value::Use(o)
+                    | Value::Not(o)
+                    | Value::ArrayRepeat(o)
+                    | Value::Count(_, o)
+                    | Value::CharConversion(o) => operand(o)?,
+                    Value::Neg(_, o) | Value::PointerCast(o, _) => operand(o)?,
+                    // A flag has a Boolean result. Its conversion target
+                    // need not appear in any signature or local.
+                    Value::Convert(_, o, to) if scalar(&p.types[to.0]) => operand(o)?,
+                    Value::Address(_) | Value::Load(_) | Value::Range(..) | Value::Len(..) => {}
+                    Value::SlotMark => uses_slots = true,
+                    Value::Slot(size, align) => {
+                        uses_slots = true;
+                        operand(size)?;
+                        operand(align)?;
+                    }
+                    Value::Prim(_, _, a, b) | Value::Offset(a, b) => {
                         operand(a)?;
                         operand(b)?;
                     }
-                    Value::Struct(_, args) | Value::Enum(_, _, args) => {
+                    Value::Struct(_, args) | Value::Enum(_, _, args) | Value::Array(args) => {
                         for o in args {
                             operand(o)?;
                         }
@@ -149,18 +370,31 @@ fn eligible_body(root: usize, p: &Program) -> Option<()> {
                     _ => return None,
                 }
             }
-            Stmt::If(o, ..) | Stmt::Case(o, _) | Stmt::Return(o) => operand(o)?,
+            Stmt::SlotRelease(o) => {
+                uses_slots = true;
+                operand(o)?;
+            }
+            Stmt::CopyBytes(dst, src, n) => {
+                operand(dst)?;
+                operand(src)?;
+                operand(n)?;
+            }
+            Stmt::If(o, ..)
+            | Stmt::Case(o, _)
+            | Stmt::Return(o)
+            | Stmt::Assert(o)
+            | Stmt::Store(_, o) => operand(o)?,
             Stmt::CasePlace(p, _) | Stmt::CaseMove(p, _) | Stmt::CaseShared(p, _) => local(p)?,
             Stmt::Block(_)
             | Stmt::Loop(..)
             | Stmt::Break(_)
             | Stmt::Continue(_)
             | Stmt::End(_)
+            | Stmt::Abort
             | Stmt::Unreachable => {}
-            _ => return None,
         }
     }
-    Some(())
+    Some((literals.into_boxed_slice(), uses_slots))
 }
 
 impl UnitPlan {
@@ -186,33 +420,44 @@ impl UnitPlan {
             },
             types: HashMap::new(),
             functions: HashMap::from([(root, 0)]),
+            statics: HashMap::new(),
         };
+        cx.relocate_symbol(root, 0);
+        for t in &request.literal_types {
+            cx.intern_literal(t)?;
+        }
         cx.signature(&mut f)?;
         let mut relocations = Vec::new();
         for (offset, stmt) in source.statements.iter().enumerate() {
-            let Stmt::Assign(destination, value) = stmt else {
-                continue;
-            };
-            let (id, index) = match value {
-                Value::Call(id, _) => (*id, cx.import(*id)?),
-                Value::Struct(id, _) | Value::Enum(id, _, _) => {
-                    let Root::Local(l) = destination.root else {
-                        return None;
-                    };
-                    let mut dest = f.locals[l.0].ty;
-                    for &proj in &destination.path {
-                        dest = cx.output.project(dest, proj)?;
+            // A call or constructor can read several data items. Keep
+            // one local index per reference in walk order, but omit the
+            // entire instruction if every reference is already local.
+            let start = relocations.len();
+            let mut changed = false;
+            stmt.try_for_each_global(|reference| {
+                let (old, new) = match reference {
+                    GlobalRef::Function(&id) => (id, cx.import(id).ok_or(())?),
+                    GlobalRef::Static(&id) => (id, cx.data(id).ok_or(())?),
+                    GlobalRef::Struct(&id) | GlobalRef::Enum(&id) => {
+                        let Stmt::Assign(dest, _) = stmt else {
+                            return Err(());
+                        };
+                        let ty = cx.output.place_ty(&f, dest);
+                        let index = match cx.output.types[ty.0] {
+                            Type::Struct(i) | Type::Enum(i) => i,
+                            _ => return Err(()),
+                        };
+                        (id, index)
                     }
-                    let index = match cx.output.types[dest.0] {
-                        Type::Struct(i) | Type::Enum(i) => i,
-                        _ => return None,
-                    };
-                    (*id, index)
-                }
-                _ => continue,
-            };
-            if id != index {
-                relocations.push((offset, index));
+                    GlobalRef::Type(&id) => (id.0, cx.ty(id).ok_or(())?.0),
+                };
+                changed |= old != new;
+                relocations.push((offset, new));
+                Ok(())
+            })
+            .ok()?;
+            if !changed {
+                relocations.truncate(start);
             }
         }
         cx.output.functions.insert(0, f);
@@ -232,18 +477,20 @@ impl UnitPlan {
             .iter()
             .enumerate()
             .map(move |(i, s)| {
-                if let Some(&&(at, new)) = edits.peek()
-                    && at == i
-                {
-                    edits.next();
+                if edits.peek().is_some_and(|(at, _)| *at == i) {
                     let mut statement = s.clone();
-                    match &mut statement {
-                        Stmt::Assign(
-                            _,
-                            Value::Call(id, _) | Value::Struct(id, _) | Value::Enum(id, _, _),
-                        ) => *id = new,
-                        _ => unreachable!("only calls and constructors are relocated"),
-                    }
+                    let Ok(()) = statement.try_for_each_global_mut(|reference| {
+                        let &(at, new) = edits.next().expect("one index per global reference");
+                        debug_assert_eq!(at, i);
+                        match reference {
+                            GlobalRef::Function(id)
+                            | GlobalRef::Static(id)
+                            | GlobalRef::Struct(id)
+                            | GlobalRef::Enum(id) => *id = new,
+                            GlobalRef::Type(id) => *id = TypeId(new),
+                        }
+                        Ok::<_, std::convert::Infallible>(())
+                    });
                     Cow::Owned(statement)
                 } else {
                     Cow::Borrowed(s)
@@ -292,7 +539,7 @@ impl UnitPlan {
     }
 }
 
-const MAGIC: &[u8] = b"PVIR\x01";
+const MAGIC: &[u8] = b"PVIR\x04";
 fn fingerprint(
     header: &Program,
     statements: impl ExactSizeIterator<Item = impl std::borrow::Borrow<Stmt>>,
@@ -320,12 +567,18 @@ fn fingerprint(
 fn local(p: &Place) -> Option<()> {
     matches!(p.root, Root::Local(_)).then_some(())
 }
-fn operand(o: &Operand) -> Option<()> {
-    match o {
-        Operand::Read(p) => local(p),
-        Operand::Unit | Operand::Bool(_) | Operand::U32(_) | Operand::Char(_) => Some(()),
-        _ => None,
-    }
+fn literal(o: &Operand) -> bool {
+    matches!(
+        o,
+        Operand::Unit
+            | Operand::Bool(_)
+            | Operand::U32(_)
+            | Operand::Char(_)
+            | Operand::Integer {
+                bits: 8 | 16 | 32 | 64 | 128,
+                ..
+            }
+    )
 }
 
 struct Localize<'a> {
@@ -333,6 +586,7 @@ struct Localize<'a> {
     output: Program,
     types: HashMap<TypeId, TypeId>,
     functions: HashMap<usize, usize>,
+    statics: HashMap<usize, usize>,
 }
 impl Localize<'_> {
     fn signature(&mut self, f: &mut Function) -> Option<()> {
@@ -341,6 +595,33 @@ impl Localize<'_> {
             l.ty = self.ty(l.ty)?;
         }
         Some(())
+    }
+
+    fn data(&mut self, id: usize) -> Option<usize> {
+        if let Some(&index) = self.statics.get(&id) {
+            return Some(index);
+        }
+        // The revision owns the definition. Keep its layout and identity
+        // but never import functions or types used solely to build its bytes.
+        let source = &self.source.statics[id];
+        let data = Static {
+            name: source.name.clone(),
+            ty: self.ty(source.ty)?,
+            init: vec![],
+        };
+        let index = self.output.statics.len();
+        if let Some(&key) = self.source.generated_data.get(&id) {
+            self.output.generated_data.insert(index, key);
+        }
+        self.output.statics.push(data);
+        self.statics.insert(id, index);
+        Some(index)
+    }
+
+    fn relocate_symbol(&mut self, source: usize, local: usize) {
+        if let Some(&key) = self.source.generated_symbols.get(&source) {
+            self.output.generated_symbols.insert(local, key);
+        }
     }
 
     fn import(&mut self, id: usize) -> Option<usize> {
@@ -371,8 +652,30 @@ impl Localize<'_> {
         self.signature(&mut sig)?;
         self.output.functions.push(sig);
         let index = self.output.functions.len(); // zero reserved for root
+        self.relocate_symbol(id, index);
         self.functions.insert(id, index);
         Some(index)
+    }
+
+    /// Intern implicit and named types together, after translating the
+    /// signature into this unit's numbering. Children precede pointers.
+    fn intern_literal(&mut self, t: &Type) -> Option<usize> {
+        let mut t = t.clone();
+        match &mut t {
+            Type::Pointer(ty) | Type::Array(ty, _) | Type::Slice(ty) => *ty = self.ty(*ty)?,
+            Type::FnPtr(params, result) => {
+                for (_, ty) in params {
+                    *ty = self.ty(*ty)?;
+                }
+                *result = self.ty(*result)?;
+            }
+            _ => {}
+        }
+        let types = &mut self.output.types;
+        Some(types.iter().position(|item| *item == t).unwrap_or_else(|| {
+            types.push(t);
+            types.len() - 1
+        }))
     }
 
     fn ty(&mut self, id: TypeId) -> Option<TypeId> {
@@ -385,6 +688,11 @@ impl Localize<'_> {
             Type::Bool => 1,
             Type::U32 => 2,
             Type::Char => 3,
+            Type::Integer { .. }
+            | Type::Pointer(_)
+            | Type::FnPtr(..)
+            | Type::Array(..)
+            | Type::Slice(_) => self.intern_literal(original)?,
             Type::Struct(_) | Type::Enum(_) => self.output.types.len(),
             _ => return None,
         };
@@ -479,6 +787,461 @@ mod tests {
     }
 
     #[test]
+    fn generated_imports_keep_their_identity_across_local_numbering() {
+        let pair = |shift, key| {
+            let (request, _) = plans(shift, 42);
+            let mut p = (*request.source).clone();
+            let root = request.root;
+            let leaf = root - 1;
+            p.functions[leaf].name = p.functions[root].name.clone();
+            p.generated_symbols.insert(root, [1; 32]);
+            p.generated_symbols.insert(leaf, [key; 32]);
+            let p = VerifiedProgram::new(p, 1).unwrap();
+            let options = Options::default();
+            let input = Prepared::for_roots(p.interface(), &options, &[root]).unwrap();
+            let mut selected = UnitRequest::selected(&p, &input).unwrap();
+            let caller = selected.pop().unwrap();
+            let leaf = selected.pop().unwrap();
+            assert_ne!(caller.symbol(), leaf.symbol());
+            let plan = caller.plan().unwrap();
+            let bytes = plan.pack().unwrap();
+            let unit = plan.unpack(&bytes).unwrap();
+            assert_eq!(unit.symbols(), [caller.symbol(), leaf.symbol()]);
+            let callee = leaf.plan().unwrap();
+            assert_eq!(
+                callee.unpack(&callee.pack().unwrap()).unwrap().symbols(),
+                [leaf.symbol()]
+            );
+            (bytes, plan.fingerprint())
+        };
+        let original = pair(false, 2);
+        assert_eq!(original, pair(true, 2));
+        let changed = pair(true, 3);
+        assert_ne!(original.0, changed.0);
+        assert_ne!(original.1, changed.1);
+    }
+
+    #[test]
+    fn concurrent_selections_share_only_demanded_plans_within_one_revision() {
+        let (request, _) = plans(false, 42);
+        let program = VerifiedProgram::new((*request.source).clone(), 1).unwrap();
+        let options = Options::default();
+        let select = |verified: &VerifiedProgram| {
+            let input =
+                Prepared::for_roots(verified.interface(), &options, &[request.root]).unwrap();
+            let mut requests = UnitRequest::selected(verified, &input).unwrap();
+            assert!(!requests[0].is_materialized());
+            requests.pop().unwrap()
+        };
+        let left = select(&program);
+        let right = select(&program.clone());
+        assert!(program.plans.0.lock().unwrap().is_empty());
+        let barrier = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            let worker = scope.spawn(|| {
+                barrier.wait();
+                left.plan().unwrap()
+            });
+            barrier.wait();
+            let b = right.plan().unwrap();
+            assert!(std::ptr::eq(worker.join().unwrap(), b));
+        });
+        assert_ne!(left.reused_plan(), right.reused_plan());
+        assert_eq!(program.plans.0.lock().unwrap().len(), 1);
+        let warm = select(&program);
+        assert!(!warm.is_materialized());
+        assert!(std::ptr::eq(left.plan().unwrap(), warm.plan().unwrap()));
+        assert!(warm.reused_plan());
+        let fresh = VerifiedProgram::new((*request.source).clone(), 1).unwrap();
+        let other = select(&fresh);
+        assert!(!std::ptr::eq(left.plan().unwrap(), other.plan().unwrap()));
+        assert!(!other.reused_plan());
+        let arena = Arc::downgrade(&program.program);
+        drop((program, left, right, warm));
+        assert!(arena.upgrade().is_none());
+    }
+
+    #[test]
+    fn fixed_arrays_relocate_the_element_and_key_the_length() {
+        let array = |shift: bool, count| {
+            let mut types = vec![Type::Unit, Type::U32, Type::Bool];
+            if shift {
+                types.push(Type::Char);
+            }
+            let elt = TypeId(types.len());
+            types.push(Type::Integer {
+                signed: false,
+                bits: 16,
+            });
+            let arr = TypeId(types.len());
+            types.push(Type::Array(elt, count));
+            let dst = Place::local(LocalId(0));
+            let function = Function {
+                name: "repeat".into(),
+                linkage: Linkage::Internal,
+                params: vec![],
+                result: arr,
+                locals: vec![Local {
+                    name: "xs".into(),
+                    ty: arr,
+                }],
+                body: Some(StmtId(2)),
+                statements: vec![
+                    Stmt::Assign(
+                        dst.clone(),
+                        Value::ArrayRepeat(Operand::Integer {
+                            signed: false,
+                            bits: 16,
+                            value: IntegerValue::Unsigned(42),
+                        }),
+                    ),
+                    Stmt::Return(Operand::Read(dst)),
+                    Stmt::Block(vec![StmtId(0), StmtId(1)]),
+                ],
+            };
+            let verified = VerifiedProgram::new(
+                Program {
+                    types,
+                    functions: vec![function],
+                    ..Default::default()
+                },
+                1,
+            )
+            .unwrap();
+            let options = Options::default();
+            let prepared = Prepared::for_roots(verified.interface(), &options, &[0]).unwrap();
+            let requests = UnitRequest::selected(&verified, &prepared).unwrap();
+            let plan = requests[0].plan().unwrap();
+            let bytes = plan.pack().unwrap();
+            let local = plan.unpack(&bytes).unwrap();
+            let p = local.program();
+            let Type::Array(item, n) = p.types[p.functions[0].result.0] else {
+                panic!()
+            };
+            assert_eq!(n, count);
+            assert_eq!(
+                p.types[item.0],
+                Type::Integer {
+                    signed: false,
+                    bits: 16
+                }
+            );
+            bytes
+        };
+        assert_eq!(array(false, 8), array(true, 8));
+        assert_ne!(array(false, 8), array(false, 9));
+    }
+
+    #[test]
+    fn packed_shared_storage_relocates_layout_operands_and_marks_the_image() {
+        let word = Program::default().usize_type();
+        let ty = TypeId(2);
+        let ptr = TypeId(4);
+        let place = |i| Place::local(LocalId(i));
+        let read = |i| Operand::Read(place(i));
+        let statements = vec![
+            Stmt::Assign(place(0), Value::SlotMark),
+            Stmt::Assign(
+                place(1),
+                Value::Slot(Operand::SizeOf(ty), Operand::AlignOf(ty)),
+            ),
+            Stmt::Assign(
+                place(2),
+                Value::Slot(Operand::SizeOf(ty), Operand::AlignOf(ty)),
+            ),
+            Stmt::Store(LocalId(1), Operand::U32(73)),
+            Stmt::CopyBytes(read(2), read(1), Operand::SizeOf(ty)),
+            Stmt::Assign(place(3), Value::Load(LocalId(2))),
+            Stmt::SlotRelease(read(0)),
+            Stmt::Return(read(3)),
+            Stmt::Block((0..8).map(StmtId).collect()),
+        ];
+        let f = Function {
+            name: "slots".into(),
+            linkage: Linkage::Internal,
+            params: vec![],
+            result: ty,
+            locals: [TypeId(3), ptr, ptr, ty]
+                .into_iter()
+                .enumerate()
+                .map(|(i, ty)| Local {
+                    name: format!("v{i}"),
+                    ty,
+                })
+                .collect(),
+            body: Some(StmtId(8)),
+            statements,
+        };
+        let program = VerifiedProgram::new(
+            Program {
+                types: vec![Type::Bool, Type::Unit, Type::U32, word, Type::Pointer(ty)],
+                functions: vec![f],
+                ..Default::default()
+            },
+            1,
+        )
+        .unwrap();
+        let opts = Options::default();
+        let input = Prepared::for_roots(program.interface(), &opts, &[0]).unwrap();
+        let requests = UnitRequest::selected(&program, &input).unwrap();
+        assert!(requests[0].uses_slot_stack());
+        assert!(!requests[0].is_materialized());
+        let plan = requests[0].plan().unwrap();
+        let unit = plan.unpack(&plan.pack().unwrap()).unwrap();
+        assert!(unit.program().uses_slot_stack());
+        unit.verify(1).unwrap();
+    }
+
+    fn isolated_value(value: Value, result: TypeId, extra: Type) -> Option<Unit> {
+        let dst = Place::local(LocalId(0));
+        let f = Function {
+            name: "probe".into(),
+            linkage: Linkage::Internal,
+            params: vec![],
+            result,
+            locals: vec![Local {
+                name: "answer".into(),
+                ty: result,
+            }],
+            body: Some(StmtId(2)),
+            statements: vec![
+                Stmt::Assign(dst.clone(), value),
+                Stmt::Return(Operand::Read(dst)),
+                Stmt::Block(vec![StmtId(0), StmtId(1)]),
+            ],
+        };
+        let program = VerifiedProgram::new(
+            Program {
+                types: vec![Type::Bool, Type::Unit, Type::U32, extra],
+                functions: vec![f],
+                ..Default::default()
+            },
+            1,
+        )
+        .unwrap();
+        let opts = Options::default();
+        let input = Prepared::for_roots(program.interface(), &opts, &[0]).unwrap();
+        let requests = UnitRequest::selected(&program, &input)?;
+        let plan = requests[0].plan().unwrap();
+        let unit = plan.unpack(&plan.pack().unwrap()).unwrap();
+        unit.verify(1).unwrap();
+        Some(unit)
+    }
+
+    #[test]
+    fn literal_only_comparisons_keep_their_operand_type() {
+        for bits in [8, 16, 32, 64, 128] {
+            let int = Type::Integer { bits, signed: true };
+            let literal = |i| Operand::Integer {
+                bits,
+                signed: true,
+                value: IntegerValue::Signed(i),
+            };
+            let value = Value::Prim(Op::Lt, Overflow::Checked, literal(-1), literal(0));
+            let unit = isolated_value(value, TypeId(0), int.clone());
+            assert_eq!(
+                unit.unwrap()
+                    .program()
+                    .types
+                    .iter()
+                    .filter(|t| **t == int)
+                    .count(),
+                1
+            );
+        }
+    }
+
+    #[test]
+    fn standalone_integer_operations_retain_hidden_types_and_checked_paths() {
+        let boolean = TypeId(0);
+        let u32_ty = TypeId(2);
+        let extra = TypeId(3);
+        let i8_ty = Type::Integer {
+            bits: 8,
+            signed: true,
+        };
+        let negative = Operand::Integer {
+            bits: 8,
+            signed: true,
+            value: IntegerValue::Signed(-128),
+        };
+        let one = Operand::U32(1);
+        let accepts = |v, result| isolated_value(v, result, i8_ty.clone()).is_some();
+        for mode in [
+            Overflow::Flag,
+            Overflow::Checked,
+            Overflow::Wrapping,
+            Overflow::Proved,
+        ] {
+            let result = |ty| if mode == Overflow::Flag { boolean } else { ty };
+            assert!(accepts(Value::Neg(mode, negative.clone()), result(extra)));
+            assert!(accepts(
+                Value::Prim(Op::Add, mode, one.clone(), one.clone()),
+                result(u32_ty)
+            ));
+            assert!(accepts(
+                Value::Convert(mode, one.clone(), extra),
+                result(extra)
+            ));
+            assert!(accepts(
+                Value::Prim(Op::Shl, mode, one.clone(), one.clone()),
+                result(u32_ty)
+            ));
+            if mode != Overflow::Flag {
+                assert!(accepts(
+                    Value::Prim(Op::Div, mode, one.clone(), one.clone()),
+                    u32_ty
+                ));
+                assert!(accepts(
+                    Value::Prim(Op::Shr, mode, one.clone(), negative.clone()),
+                    u32_ty
+                ));
+            }
+        }
+        assert!(
+            isolated_value(
+                Value::Convert(Overflow::Flag, one.clone(), extra),
+                boolean,
+                Type::Integer {
+                    bits: 128,
+                    signed: false
+                }
+            )
+            .is_some()
+        );
+        assert!(accepts(Value::Count(CountOp::Ones, one), u32_ty));
+        assert!(
+            isolated_value(Value::CharConversion(Operand::Char(65)), u32_ty, Type::Char).is_some()
+        );
+    }
+
+    fn data_plan(shift: bool, value: u32) -> (UnitRequest, Vec<ImageData>) {
+        let data = |name: &str, value| Static {
+            name: name.to_string(),
+            ty: TypeId(0),
+            init: vec![Operand::U32(value)],
+        };
+        let mut statics = vec![data("left", 20), data("right", value)];
+        if shift {
+            statics.insert(0, data("other", 99));
+        }
+        let read = |i: usize| Operand::Read(Place::static_(usize::from(shift) + i));
+        let dst = Place::local(LocalId(0));
+        let f = Function {
+            name: "sum".into(),
+            linkage: Linkage::Internal,
+            params: vec![],
+            result: TypeId(0),
+            locals: vec![Local {
+                name: "tmp".into(),
+                ty: TypeId(0),
+            }],
+            body: Some(StmtId(3)),
+            statements: vec![
+                Stmt::Assign(
+                    dst.clone(),
+                    Value::Prim(Op::Add, Overflow::Wrapping, read(1), read(0)),
+                ),
+                Stmt::Assign(
+                    dst.clone(),
+                    Value::Prim(
+                        Op::Sub,
+                        Overflow::Wrapping,
+                        Operand::Read(dst.clone()),
+                        read(0),
+                    ),
+                ),
+                Stmt::Return(Operand::Read(dst)),
+                Stmt::Block(vec![StmtId(0), StmtId(1), StmtId(2)]),
+            ],
+        };
+        let program = VerifiedProgram::new(
+            Program {
+                types: vec![Type::U32, Type::Bool, Type::Unit],
+                functions: vec![f],
+                generated_data: [(usize::from(shift) + 1, [19; 32])].into(),
+                statics,
+                ..Default::default()
+            },
+            1,
+        )
+        .unwrap();
+        let opts = Options::default();
+        let input = Prepared::for_roots(program.interface(), &opts, &[0]).unwrap();
+        let mut data = Vec::new();
+        let request = UnitRequest::selected_with_data(&program, &input, |_, item| {
+            data.push(item);
+            Some(())
+        })
+        .unwrap()
+        .pop()
+        .unwrap();
+        (request, data)
+    }
+
+    #[test]
+    fn image_data_keeps_the_selected_revision_and_layouts() {
+        let (_, earlier) = data_plan(false, 22);
+        let (_, later) = data_plan(true, 24);
+        for (data, value) in [(&earlier, 22), (&later, 24)] {
+            assert_eq!(data.len(), 2);
+            assert!(Arc::ptr_eq(&data[0].layouts, &data[1].layouts));
+            let right = data.iter().find(|d| d.item().name == "right").unwrap();
+            assert_eq!(right.item().init, [Operand::U32(value)]);
+            assert_eq!(right.layout(right.item().ty).unwrap().size, 4);
+        }
+    }
+
+    #[test]
+    fn packed_data_imports_follow_first_read_and_ignore_initializer_edits() {
+        let (original, _) = data_plan(false, 22);
+        let (shifted, _) = data_plan(true, 22);
+        let (changed, _) = data_plan(true, 24);
+        assert!(!original.is_materialized());
+        let plan = original.plan().unwrap();
+        let bytes = plan.pack().unwrap();
+        assert_eq!(shifted.plan().unwrap().pack().unwrap(), bytes);
+        assert_eq!(plan.fingerprint(), shifted.plan().unwrap().fingerprint());
+        let edited = changed.plan().unwrap();
+        assert_eq!(plan.fingerprint(), edited.fingerprint());
+        edited.unpack(&bytes).unwrap();
+        let unit = plan.unpack(&bytes).unwrap();
+        let p = unit.program();
+        assert_eq!(p.statics.len(), 2);
+        assert_eq!(p.data_symbol(0), [19; 32]);
+        assert_ne!(p.data_symbol(1), [19; 32]);
+        assert_eq!(p.statics[0].name, "right");
+        assert_eq!(p.statics[1].name, "left");
+        assert!(p.statics.iter().all(|s| s.init.is_empty()));
+        assert!(crate::verify(p, 1).is_err());
+        let updated = edited.unpack(&edited.pack().unwrap()).unwrap();
+        let names = |u: &Unit| {
+            u.program()
+                .statics
+                .iter()
+                .enumerate()
+                .map(|(i, _)| image_symbol(u.program(), i))
+                .collect::<Vec<_>>()
+        };
+        let original_names = names(&unit);
+        assert_eq!(original_names, names(&updated));
+        assert_ne!(original_names[0], original_names[1]);
+        assert_eq!(p.statics[0].ty, TypeId(2));
+        assert_eq!(
+            p.functions[0].statements[0].operands(),
+            [
+                &Operand::Read(Place::static_(0)),
+                &Operand::Read(Place::static_(1)),
+            ]
+        );
+        assert_eq!(
+            p.functions[0].statements[1].operands()[1],
+            &Operand::Read(Place::static_(1))
+        );
+        unit.verify(1).unwrap();
+    }
+
+    #[test]
     fn packed_units_ignore_global_indices_and_callee_bodies() {
         let (caller, leaf) = plans(false, 19);
         let (other, edited) = plans(true, 20);
@@ -513,6 +1276,194 @@ mod tests {
         );
     }
 
+    fn indirect(shift: bool, entries: usize) -> UnitRequest {
+        let (caller, leaf) = plans(shift, if shift { 20 } else { 19 });
+        let mut p = (*caller.source).clone();
+        if shift {
+            p.types.push(Type::Char);
+        }
+        let signature = TypeId(p.types.len());
+        p.types.push(leaf.function().pointer_type());
+        let address = Operand::Function(leaf.root);
+        let callee = if entries != 0 {
+            let ty = TypeId(p.types.len());
+            p.types.push(Type::Struct(0));
+            p.structs.push(Struct {
+                name: "Table".into(),
+                linkage: Linkage::Internal,
+                copy: true,
+                discard: true,
+                has_erased_fields: false,
+                fields: (0..entries)
+                    .map(|i| Field {
+                        name: format!("get{i}"),
+                        ty: signature,
+                    })
+                    .collect(),
+            });
+            p.statics.push(Static {
+                name: "ops".into(),
+                ty,
+                init: vec![address; entries],
+            });
+            Operand::Read(Place::static_(0).field(entries - 1))
+        } else {
+            address
+        };
+        p.functions[caller.root].statements[0] =
+            Stmt::Assign(Place::local(LocalId(0)), Value::CallPtr(callee, vec![]));
+        let program = VerifiedProgram::new(p, 1).unwrap();
+        let opts = Options::default();
+        let input = Prepared::for_roots(program.interface(), &opts, &[caller.root]).unwrap();
+        let mut requests = UnitRequest::selected(&program, &input).unwrap();
+        assert_eq!(requests.len(), 2);
+        requests.pop().unwrap()
+    }
+
+    #[test]
+    fn indirect_calls_import_only_the_relocated_signature() {
+        for entries in [0, 1, 3] {
+            let caller = indirect(false, entries);
+            let changed = indirect(true, entries);
+            let plan = caller.plan().unwrap();
+            let bytes = plan.pack().unwrap();
+            assert_eq!(bytes, changed.plan().unwrap().pack().unwrap());
+            let unit = plan.unpack(&bytes).unwrap();
+            let p = unit.program();
+            unit.verify(1).unwrap();
+            if entries != 0 {
+                assert_eq!(p.functions.len(), 1);
+                assert!(p.statics[0].init.is_empty());
+                assert!(matches!(&p.functions[0].statements[0],
+                    Stmt::Assign(_, Value::CallPtr(Operand::Read(place), _))
+                    if *place == Place::static_(0).field(entries - 1)));
+            } else {
+                assert_eq!(p.functions[1].name, "leaf");
+                assert!(p.functions[1].body.is_none());
+                assert_eq!(
+                    p.types
+                        .iter()
+                        .filter(|t| **t == p.functions[1].pointer_type())
+                        .count(),
+                    1
+                );
+
+                assert!(matches!(
+                    p.functions[0].statements[0],
+                    Stmt::Assign(_, Value::CallPtr(Operand::Function(1), _))
+                ));
+            }
+        }
+    }
+
+    fn witness(shift: bool, bits: u32) -> UnitRequest {
+        let request = indirect(shift, 3);
+        let mut p = (*request.source).clone();
+        let table = p.statics[0].ty;
+        let word = TypeId(p.types.len());
+        p.types.push(p.usize_type());
+        let measured = TypeId(p.types.len());
+        p.types.push(Type::Integer { bits, signed: true });
+        for field in &mut p.structs[0].fields[..2] {
+            field.ty = word;
+        }
+        p.statics[0].init[0] = Operand::SizeOf(measured);
+        p.statics[0].init[1] = Operand::AlignOf(measured);
+        let ptr = TypeId(p.types.len());
+        p.types.push(Type::Pointer(table));
+        let f = &mut p.functions[request.root];
+        let borrow = Place::local(LocalId(f.locals.len()));
+        f.locals.push(Local {
+            name: "record".into(),
+            ty: ptr,
+        });
+        f.statements[0] = Stmt::Assign(
+            Place::local(LocalId(0)),
+            Value::CallPtr(Operand::Read(borrow.clone().deref().field(2)), vec![]),
+        );
+        f.statements
+            .insert(0, Stmt::Assign(borrow, Value::Address(Place::static_(0))));
+        f.statements[3] = Stmt::Block(vec![StmtId(0), StmtId(1), StmtId(2)]);
+        f.body = Some(StmtId(3));
+        let program = VerifiedProgram::new(p, 1).unwrap();
+        let options = Options::default();
+        let input = Prepared::for_roots(program.interface(), &options, &[request.root]).unwrap();
+        UnitRequest::selected(&program, &input)
+            .unwrap()
+            .pop()
+            .unwrap()
+    }
+
+    #[test]
+    fn witness_reader_imports_only_the_table_layout() {
+        let initial = witness(false, 16);
+        let shifted = witness(true, 16);
+        let changed = witness(false, 64);
+        let plan = initial.plan().unwrap();
+        let bytes = plan.pack().unwrap();
+        assert_eq!(bytes, shifted.plan().unwrap().pack().unwrap());
+        assert_eq!(plan.fingerprint(), changed.plan().unwrap().fingerprint());
+        let unit = changed.plan().unwrap().unpack(&bytes).unwrap();
+        let p = unit.program();
+        unit.verify(1).unwrap();
+        let data = &p.statics[0];
+        assert!(data.init.is_empty());
+        assert_eq!(p.functions.len(), 1);
+        assert_eq!(
+            p.types[p.functions[0].locals[1].ty.0],
+            Type::Pointer(data.ty)
+        );
+    }
+
+    #[test]
+    fn a_callback_can_take_its_own_record_when_the_whole_cycle_qualifies() {
+        for extra in [false, true] {
+            let (_, leaf) = plans(false, 42);
+            let mut p = (*leaf.source).clone();
+            let record = TypeId(p.types.len());
+            p.types.push(Type::Struct(0));
+            let signature = TypeId(p.types.len());
+            p.types
+                .push(Type::FnPtr(vec![(Mode::Value, record)], TypeId(0)));
+            let mut fields = vec![Field {
+                name: "call".into(),
+                ty: signature,
+            }];
+            if extra {
+                fields.extend((0..3).map(|i| Field {
+                    name: format!("extra{i}"),
+                    ty: TypeId(0),
+                }));
+            }
+            p.structs.push(Struct {
+                name: "Recursive".into(),
+                linkage: Linkage::Internal,
+                copy: true,
+                discard: true,
+                has_erased_fields: false,
+                fields,
+            });
+            // Start at the pointer so localization must reuse the nominal
+            // record and intern just one signature on the back edge.
+            p.functions[leaf.root].locals.push(Local {
+                name: "f".into(),
+                ty: signature,
+            });
+            let program = VerifiedProgram::new(p, 1).unwrap();
+            let opts = Options::default();
+            let input = Prepared::for_roots(program.interface(), &opts, &[leaf.root]).unwrap();
+            let selected = UnitRequest::selected(&program, &input);
+            let selected = selected.unwrap();
+            let plan = selected[0].plan().unwrap();
+            let unit = plan.unpack(&plan.pack().unwrap()).unwrap();
+            unit.verify(1).unwrap();
+            assert_eq!(
+                unit.program().structs[0].fields[0].ty,
+                unit.program().functions[0].locals[0].ty
+            );
+        }
+    }
+
     #[test]
     fn packed_units_reject_truncation_version_skew_and_trailing_data() {
         let (plan, _) = plans(false, 42);
@@ -521,9 +1472,9 @@ mod tests {
         for n in 0..bytes.len() {
             assert!(plan.unpack(&bytes[..n]).is_err());
         }
-        bytes[4] += 1;
-        assert!(plan.unpack(&bytes).is_err());
         bytes[4] -= 1;
+        assert!(plan.unpack(&bytes).is_err());
+        bytes[4] += 1;
         bytes.push(0);
         assert!(plan.unpack(&bytes).is_err());
     }

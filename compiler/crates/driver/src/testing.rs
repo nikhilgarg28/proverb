@@ -4,7 +4,7 @@ use crate::build::{Scratch, backend_error, cranelift_objects};
 use crate::build_options::{Backend, Mode, Options};
 use crate::manifest::Resolution;
 use crate::package_graph::PackageGraph;
-use crate::pipeline::{self, Core, Failure, Metadata, PackageInput, Result};
+use crate::pipeline::{self, Chapter13, Failure, Metadata, PackageInput, Result};
 use crate::timings::Timings;
 use proverb_resolve::Resolved;
 use proverb_syntax::{Kind, Node, Span, parse_module};
@@ -32,6 +32,7 @@ pub struct Test {
 pub struct ReportWrapper {
     declaration: u32,
     test_name: String,
+    report_start: u32,
     name: String,
     span: Span,
 }
@@ -61,7 +62,6 @@ fn wrappers_of<'a>(
 // and core passes. No source identifier can refer to a generated wrapper.
 pub fn add_report_wrappers(
     input: &mut proverb_resolve::organization::OrganizedCrate,
-    chapter13: bool,
 ) -> Result<ReportWrappers> {
     let prefix = "proverb_test_bridge_";
     let mut used = std::collections::HashSet::new();
@@ -88,7 +88,6 @@ pub fn add_report_wrappers(
                 || !has_attr(item, text, "test")
                 || item.child(Kind::Block).is_none()
                 || item.child(Kind::Extern).is_some()
-                || (!chapter13 && item.child(Kind::Needs).is_some())
                 || item.child(Kind::Gives).is_some()
             {
                 continue;
@@ -111,21 +110,24 @@ pub fn add_report_wrappers(
             while !used.insert(name.clone()) {
                 name.push('_');
             }
-            // A root-requiring bridge is ordinary checked code. It must
-            // forward its own declared roots to the test, and only obtains
-            // external entry linkage after validating the Core signature.
-            let (abi, needs) = match item.child(Kind::Needs) {
-                Some(n) => ("", n.text(text)),
-                None => ("extern ", ""),
-            };
+            // Every bridge is an ordinary source caller. Only the checked
+            // report interface gets an external name in report_exports.
+            let needs = item.child(Kind::Needs).map_or("", |n| n.text(text));
             let start = text.len() + suffix.len();
+            write!(
+                suffix,
+                "\npub fn {name}() -> ::std::test::NumericReport {needs} {{ ::std::test::__encode_report("
+            ).unwrap();
+            let report_start = (text.len() + suffix.len()) as u32;
             writeln!(
                 suffix,
-                "\npub {abi}fn {name}() -> ::std::test::NumericReport {needs} {{ ::std::test::__encode_report(::std::test::Termination::report(self::{test_name}())) }}"
-            ).unwrap();
+                "::std::test::Termination::report(self::{test_name}())) }}"
+            )
+            .unwrap();
             let end = text.len() + suffix.len();
             module_wrappers.push(ReportWrapper {
                 declaration: item.index(),
+                report_start,
                 test_name: test_name.into(),
                 name,
                 span: Span::new(start as u32, end as u32),
@@ -160,10 +162,21 @@ pub fn wrapper_failure(
     let file = &resolved.world.files[file];
     let mut failure = Failure::new(
         904,
-        format!(
-            "cannot register test `{}` with std::test::Termination",
-            wrapper.test_name
-        ),
+        // Only the synthesized report call requires Termination. The
+        // test itself can fail a generic requirement at a different span.
+        if start == wrapper.report_start
+            && diagnostic.code == proverb_types::codes::GENERIC_REQUIREMENT
+        {
+            format!(
+                "test result does not implement std::test::Termination for `{}`",
+                wrapper.test_name
+            )
+        } else {
+            format!(
+                "cannot register test `{}` with std::test::Termination",
+                wrapper.test_name
+            )
+        },
         format!(
             "Use an ordinary, non-generic test with no arguments and a concrete result implementing std::test::Termination. {}",
             diagnostic.message
@@ -273,10 +286,10 @@ pub fn discover(
                     item.node == node.index() && std::ptr::eq(world.file(item.file), file)
                 });
             let Some(id) = item else {
-                return Err(fail("#[test] requires a named module-level function"));
+                return Err(fail("a test must be a module-level function"));
             };
             let Some(id) = checked.sigs.fn_of_item.get(id) else {
-                return Err(fail("#[test] requires a named module-level function"));
+                return Err(fail("a test must be a module-level function"));
             };
             let signature = &checked.sigs.fns[id.0 as usize];
             let report = wrappers.iter().find(|w| w.declaration == node.index());
@@ -427,7 +440,7 @@ const HELP: &str = "usage: proverb test [CARGO OPTIONS] [FILTER ...] [-- HARNESS
 \
   --manifest-path PATH          select a manifest
 \
-  --chapter13                   check and execute through Chapter 13
+  --json                        emit compiler diagnostics and test events as JSON
   --session                     repeat Chapter 13 tests on each run line from stdin (JSON events)
   --release                     use the release profile
 \
@@ -462,7 +475,6 @@ fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), 
             "--no-run" => flags.no_run = true,
             "--session" => {
                 flags.session = true;
-                build.push("--chapter13".into());
             }
             "--release" => build.extend(["--profile".into(), "release".into()]),
             "--no-fail-fast" => flags.no_fail_fast = true,
@@ -472,10 +484,10 @@ fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), 
             #[cfg(feature = "jitter")]
             "--jitter" => {
                 flags.jitter = true;
-                build.extend(["--chapter13".into(), "--backend".into(), "cranelift".into()]);
+                build.extend(["--backend".into(), "cranelift".into()]);
             }
             "--verify-incremental"
-            | "--chapter13"
+            | "--json"
             | "--lib"
             | "--no-default-features"
             | "--workspace"
@@ -541,8 +553,10 @@ fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), 
             _ => return Err(format!("unknown test harness option {arg:?}")),
         }
     }
-    if flags.session {
+    let mut options = Options::parse(Mode::Check, &build)?;
+    if flags.session || options.json {
         flags.json = true;
+        options.json = true;
     }
     if flags.ignored && flags.include_ignored {
         return Err("use only one of --ignored and --include-ignored".into());
@@ -550,14 +564,10 @@ fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), 
     if flags.nocapture && (flags.json || flags.show_output) {
         return Err("--nocapture cannot be combined with JSON or --show-output".into());
     }
-    let mut options = Options::parse(Mode::Check, &build)?;
     if integration.is_some() && (options.lib || options.bin.is_some()) {
         return Err("select one target with --lib, --bin or --test".into());
     }
     options.integration = integration;
-    if flags.session {
-        options.json = true;
-    }
     Ok((options, flags))
 }
 
@@ -771,11 +781,6 @@ fn run(
     Ok(results)
 }
 
-enum CheckedTarget<'p> {
-    Legacy(Box<proverb_erase::Checked<'p>>),
-    Chapter13(proverb_codegen::VerifiedProgram),
-}
-
 // Resolve exactly once per stage in test order. The index stays proportional
 // to the test count, even with a large library and a single test.
 fn bridge_indices<'a>(tests: &[Test], names: impl Iterator<Item = &'a str>) -> Result<Vec<usize>> {
@@ -806,19 +811,20 @@ fn bridge_indices<'a>(tests: &[Test], names: impl Iterator<Item = &'a str>) -> R
 
 // The source wrapper has passed the same checks as the test. Publish only
 // that exact definition, after checking the two words our launcher reads.
-fn publish_reports(ir: &mut proverb_erase::Program, tests: &[Test]) -> Result<()> {
-    use proverb_erase::{Linkage, Type};
+fn report_exports(ir: &proverb_erase::Program, tests: &[Test]) -> Result<proverb_codegen::Exports> {
+    use proverb_erase::Type;
+    let mut exports = proverb_codegen::Exports::default();
     let indices = bridge_indices(tests, ir.functions.iter().map(|f| f.name.as_str()))?;
     for (test, i) in tests.iter().zip(indices) {
         let invalid = || backend_error(format!("invalid checked report bridge for {}", test.name));
-        let f = &mut ir.functions[i];
+        let f = &ir.functions[i];
         if f.body.is_none() || !f.params.is_empty() {
             return Err(invalid());
         }
-        let Type::Struct(i) = ir.types[f.result.0] else {
+        let Type::Struct(record) = ir.types[f.result.0] else {
             return Err(invalid());
         };
-        let d = &mut ir.structs[i];
+        let d = &ir.structs[record];
         if !d.copy
             || !d.discard
             || d.has_erased_fields
@@ -830,10 +836,14 @@ fn publish_reports(ir: &mut proverb_erase::Program, tests: &[Test]) -> Result<()
         {
             return Err(invalid());
         }
-        d.linkage = Linkage::Export("NumericReport".into());
-        f.linkage = Linkage::Export(test.bridge.clone());
+        exports.structs.push((record, "NumericReport".into()));
+        exports.functions.push((i, test.bridge.clone()));
     }
-    Ok(())
+    Ok(exports)
+}
+
+fn publish_reports(ir: &mut proverb_erase::Program, tests: &[Test]) -> Result<()> {
+    report_exports(ir, tests)?.apply(ir).map_err(backend_error)
 }
 
 fn load(
@@ -855,21 +865,20 @@ fn load(
     }
 }
 
-fn check<'p>(
-    core: &'p mut Core,
+fn check(
+    input: &mut Chapter13,
     loaded: &Metadata,
     options: &Options,
     timings: &mut Timings,
     live: Option<&mut session::Session<'_>>,
-) -> Result<CheckedTarget<'p>> {
-    if let Core::Chapter13(input) = core {
-        // Diagnose invalid declarations before the generated call can
-        // fail (e.g. trying to forward the same root twice). The bridge
-        // is still checked normally before we publish any entry.
-        let fns = &input.program.fns;
-        let indices = bridge_indices(&loaded.tests, fns.iter().map(|(name, _)| name.as_str()))?;
-        for (test, i) in loaded.tests.iter().zip(&indices) {
-            proverb_codegen::validate_entry_roots(&fns[*i].1, &format!("test `{}`", test.name))
+) -> Result<proverb_codegen::VerifiedProgram> {
+    // Diagnose invalid declarations before the generated call can
+    // fail (e.g. trying to forward the same root twice). The bridge
+    // is still checked normally before we publish any entry.
+    let fns = &input.program.fns;
+    let indices = bridge_indices(&loaded.tests, fns.iter().map(|(name, _)| name.as_str()))?;
+    for (test, i) in loaded.tests.iter().zip(&indices) {
+        proverb_codegen::validate_entry_roots(&fns[*i].1, &format!("test `{}`", test.name))
                 .map_err(|message| {
                     Failure::new(
                         904,
@@ -877,79 +886,53 @@ fn check<'p>(
                         "List each required root once by value in `needs`. Construct other resources in the test.",
                     )
                 })?;
-        }
-        let bridges: Vec<_> = indices.into_iter().map(|i| (i, fns[i].clone())).collect();
-        let validate = |program: &proverb_core::chapter13::Program| {
-            for (i, signature) in bridges {
-                if program.fns.get(i) != Some(&signature) {
-                    return Err(backend_error(
-                        "test bridge signature changed during proof filling".into(),
-                    ));
-                }
-            }
-            Ok(())
-        };
-        if let Some(session) = live {
-            return session
-                .target(options)
-                .check(input, loaded, options, timings, validate)
-                .map(CheckedTarget::Chapter13);
-        }
-        let checked = crate::build::check_chapter13(
-            &input.source,
-            loaded,
-            options,
-            timings,
-            &mut input.store,
-            &mut input.program,
-        )?;
-        validate(checked.program())?;
-        let mut ir = timings
-            .measure("test-erase", || {
-                proverb_erase::chapter13::erase_with(
-                    &checked,
-                    options.target,
-                    options.specialization(),
-                    options.threads,
-                )
-            })
-            .map_err(|e| backend_error(e.to_string()))?;
-        publish_reports(&mut ir, &loaded.tests)?;
-        let ir = timings
-            .measure("test-verify-interface", || {
-                proverb_codegen::VerifiedProgram::new(ir, options.threads)
-            })
-            .map_err(backend_error)?;
-        return Ok(CheckedTarget::Chapter13(ir));
     }
-    let Core::Legacy(program) = core else {
-        unreachable!()
+    let bridges: Vec<_> = indices.into_iter().map(|i| (i, fns[i].clone())).collect();
+    let validate = |program: &proverb_core::chapter13::Program| {
+        for (i, signature) in bridges {
+            if program.fns.get(i) != Some(&signature) {
+                return Err(backend_error(
+                    "test bridge signature changed during proof filling".into(),
+                ));
+            }
+        }
+        Ok(())
     };
-    loaded
-        .checked(program, options.threads, timings)
-        .map(Box::new)
-        .map(CheckedTarget::Legacy)
-        .map_err(|e| {
-            loaded
-                .report_index_obligation(&e.message, options.json)
-                .or_else(|| loaded.report_missing_scalar(&e.message, options.json))
-                .unwrap_or_else(|| {
-                    if e.kind == proverb_erase::ErrorKind::Rejected {
-                        Failure::new(
-                            900,
-                            e.to_string(),
-                            "The checked-core boundary rejected this program.",
-                        )
-                    } else {
-                        backend_error(e.to_string())
-                    }
-                })
+    if let Some(session) = live {
+        return session
+            .target(options)
+            .check(input, loaded, options, timings, validate);
+    }
+    let checked = crate::build::check_chapter13(
+        &input.source,
+        loaded,
+        options,
+        timings,
+        &mut input.store,
+        &mut input.program,
+    )?;
+    validate(checked.program())?;
+    let mut ir = timings
+        .measure("test-erase", || {
+            proverb_erase::chapter13::erase_with(
+                &checked,
+                options.target,
+                options.specialization(),
+                options.threads,
+            )
         })
+        .map_err(|e| backend_error(e.to_string()))?;
+    publish_reports(&mut ir, &loaded.tests)?;
+    timings
+        .measure("test-verify-interface", || {
+            proverb_codegen::VerifiedProgram::new(ir, options.threads)
+        })
+        .map_err(backend_error)
 }
 
 fn run_target(
     loaded: &Metadata,
-    checked: &CheckedTarget<'_>,
+    checked: &proverb_codegen::VerifiedProgram,
     (tests, ignored): (&[usize], usize),
     directory: &Path,
     options: &Options,
@@ -1006,10 +989,16 @@ fn run_target(
                         let outcome = match &runner {
                             #[cfg(feature = "jitter")]
                             Runner::Jitter(image) => {
-                                let result = image
-                                    .run(&test_names[id].bridge)
-                                    .map(|code| code.map(TestFailure::Code))
-                                    .map_err(|e| backend_error(format!("Jitter test: {e:#}")));
+                                let result = match image.run(&test_names[id].bridge) {
+                                    Ok(code) => Ok(code.map(TestFailure::Code)),
+                                    Err(e) if e.is::<jitter::isolate::TestTimeout>() => {
+                                        Ok(Some(TestFailure::Process("timeout".into())))
+                                    }
+                                    Err(e) => match e.downcast::<jitter::isolate::TestAbort>() {
+                                        Ok(abort) => guest_abort(abort, flags.nocapture),
+                                        Err(e) => Err(backend_error(format!("Jitter test: {e:#}"))),
+                                    },
+                                };
                                 timings.execution += start.elapsed();
                                 result
                             }
@@ -1056,7 +1045,7 @@ fn run_target(
             image
                 .finish(timings)
                 .map_err(|e| backend_error(format!("finishing Jitter image: {e:#}")))?;
-            false // the pure subset cannot write stdout or stderr
+            false // isolated diagnostics arrive with the outcome
         }
     };
     results.sort_by_key(|(i, _, _)| *i);
@@ -1071,8 +1060,19 @@ fn run_target(
         if failure.is_some() {
             failures += 1;
         }
-        let captures = if !captured && !flags.nocapture && flags.json {
-            Some((Capture::default(), Capture::default()))
+        let captures = if !captured && !flags.nocapture {
+            match &outcome {
+                #[cfg(feature = "jitter")]
+                Ok(Some(TestFailure::Abort(_, message))) => Some((
+                    Capture::default(),
+                    Capture {
+                        text: (*message).into(),
+                        truncated: false,
+                    },
+                )),
+                _ if flags.json => Some((Capture::default(), Capture::default())),
+                _ => None,
+            }
         } else if captured && (flags.json || flags.show_output || failure.is_some()) {
             let read = |stream| capture(&capture_path(&scratch.path, i, stream));
             match (read("stdout"), read("stderr")) {
@@ -1128,7 +1128,7 @@ enum Runner {
 
 fn build(
     loaded: &Metadata,
-    checked: &CheckedTarget<'_>,
+    checked: &proverb_codegen::VerifiedProgram,
     tests: &[usize],
     options: &Options,
     _flags: &HarnessOptions,
@@ -1156,18 +1156,7 @@ fn build(
     if let Some(cached) = artifacts.reuse_runner(source_key, tests, scratch, timings)? {
         return Ok(Runner::Aot(cached));
     }
-    let legacy;
-    let interface = match checked {
-        CheckedTarget::Chapter13(ir) => ir.interface(),
-        CheckedTarget::Legacy(checked) => {
-            legacy = timings
-                .measure("test-erase", || {
-                    proverb_erase::erase(checked, options.threads)
-                })
-                .map_err(|e| backend_error(e.to_string()))?;
-            proverb_codegen::Interface::new(&legacy, options.threads).map_err(backend_error)?
-        }
-    };
+    let interface = checked.interface();
     let ir = interface.program();
     let mut bindings = proverb_codegen::Options::model_memory();
     bindings.threads = options.threads;
@@ -1198,13 +1187,9 @@ fn build(
         .measure("test-native-prepare", || {
             proverb_codegen::Prepared::for_roots(interface, &bindings, &roots)
         })
-        .map_err(backend_error)?;
+        .map_err(|e| backend_error(e.to_string()))?;
     #[cfg(feature = "jitter")]
-    if _flags.jitter
-        && !_flags.no_run
-        && options.backend == Backend::Cranelift
-        && let CheckedTarget::Chapter13(verified) = checked
-    {
+    if _flags.jitter && !_flags.no_run && options.backend == Backend::Cranelift {
         let jobs = _flags
             .jobs
             .unwrap_or_else(|| thread::available_parallelism().map_or(1, usize::from));
@@ -1213,7 +1198,7 @@ fn build(
             .measure("jitter-prepare", || {
                 crate::jit::Runner::prepare(
                     &_flags.resources,
-                    verified,
+                    checked,
                     &prepared,
                     &wanted,
                     &native,
@@ -1322,13 +1307,27 @@ int main(int argc, char **argv) {
 
 #[derive(Debug)]
 enum TestFailure {
+    #[cfg(feature = "jitter")]
+    Abort(jitter::isolate::TestAbort, &'static str),
     Code(u32),
     Process(String),
+}
+
+#[cfg(feature = "jitter")]
+fn guest_abort(abort: jitter::isolate::TestAbort, nocapture: bool) -> Result<Option<TestFailure>> {
+    let message = proverb_backend_cranelift::abort_message(abort.0)
+        .ok_or_else(|| backend_error(format!("unknown Jitter abort message {}", abort.0)))?;
+    if nocapture {
+        eprint!("{message}");
+    }
+    Ok(Some(TestFailure::Abort(abort, message)))
 }
 
 impl TestFailure {
     fn message(&self) -> String {
         match self {
+            #[cfg(feature = "jitter")]
+            Self::Abort(reason, _) => reason.to_string(),
             Self::Code(code) => format!("error code {code}"),
             Self::Process(reason) => reason.clone(),
         }

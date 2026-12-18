@@ -71,7 +71,7 @@ fn beta_head(t: c::TmTree) -> c::TmTree {
 }
 
 /// `t` and its arguments, when `t` is a constant applied to them.
-fn spine(t: &c::TmTree) -> Option<(&str, &[u32], Vec<&c::TmTree>)> {
+pub(super) fn spine(t: &c::TmTree) -> Option<(&str, &[u32], Vec<&c::TmTree>)> {
     let mut args = vec![];
     let mut f = t;
     while let c::TmTree::App { f: g, a } = f {
@@ -316,6 +316,20 @@ impl Opening {
             return None;
         };
         (same_site(a, &self.call) && same_site(b, &self.body)).then(|| self.proof.clone())
+    }
+
+    /// A concrete law may expose f(x) === unfold!(f(x)). Through the
+    /// interface both sides are opaque. Only the exact opening folds to
+    /// reflexivity. The concrete definition and the dictionary are checked
+    /// independently, so a different law must still fail.
+    pub fn fold_equation(&self, goal: &c::TmTree) -> Option<(c::TmTree, c::TmTree)> {
+        self.equation(goal)?;
+        let (_, _, args) = spine(goal)?;
+        let ty = (*args.first()?).clone();
+        Some((
+            c::tree::eq(ty.clone(), self.call.clone(), self.call.clone()),
+            apps(c::tree::c("Eq.refl", &[1]), [ty, self.call.clone()]),
+        ))
     }
 
     /// Transport a proof across an explicitly opened proposition. The

@@ -32,7 +32,40 @@ The optional `demo` feature provides the example compiler.
    including imported ABIs, in that input or environment.
 2. Implement [Compiler and Codegen](src/lib.rs). Give each a versioned
    identity. Supply relocatable objects defining `jitter_body_NAME` and
-   importing `jitter_call_NAME`. Host entries take and return a single
+   importing `jitter_call_NAME`. The image also binds the SysV functions
+   `memcpy`, `memmove` and `memset` and the compiler runtime's 128-bit
+   division helpers `__udivti3`, `__divti3`, `__umodti3` and `__modti3`.
+   Objects refer to these by name. The image resolves the addresses locally
+   without requesting IR or looking up arbitrary process symbols.
+   An isolated guest can call the non-returning SysV function
+   `jitter_abort(uint64_t payload)`. Its child reports the opaque payload,
+   then aborts. `Image::run` returns a `TestAbort` error after child exit.
+   The embedding compiler interprets the payload. This symbol is absent
+   from in-process execution.
+   An isolated revision can also declare aligned zero-initialized storage
+   through `Revision::zeroed` and initialized bytes through
+   `Revision::initialized`. The host validates all declarations before launch.
+   Use `Initializer::new` for ready bytes and `Initializer::deferred` for
+   data whose producer can retain the validated revision. Concurrent
+   readers share the first result, including a failure. A payload with a
+   different length from its declaration fails before transmission.
+   On the first link that imports initialized bytes, ORC requests them from the
+   pinned revision and publishes one aligned address in that process.
+   A promoted object makes the parent load any missing data independently.
+   Later children inherit the parent's allocations by copy on write.
+   The parent binds each distinct table target to a lazy gate before
+   prelinking. This keeps recursive lookups out of the ORC generator.
+   Table bytes and relocation lists travel only on first import.
+   Relocations are
+   ordered, disjoint byte offsets and revision-local function names.
+   The driver checks those names together before starting a worker.
+   The image writes lazy gate addresses, so linking a table never
+   materializes a function body. Both use one namespace. Objects import
+   these regions by name as
+   `jitter_data_NAME`. Import checking uses the pinned declarations even
+   on native cache hits. Addresses are local to a process. The revision identity
+   and the inputs of dependent objects must cover each region's layout.
+   Host entries take and return a single
    unsigned 64-bit value. The embedding compiler owns signature agreement
    for internal calls and must validate the revision before execution.
 3. Start a [Service](src/engine.rs) in a Tokio runtime. Pass its client
@@ -46,6 +79,12 @@ The optional `demo` feature provides the example compiler.
    Keep transactions short and revalidate inputs before using cached results.
    See the [storage contract](store/README.md). The engine omits LMDB by
    default. Enable its `lmdb` feature to use `jitter::store::Lmdb`.
+
+A test that exhausts its budget returns an error carrying
+[`isolate::TestTimeout`](src/isolate/mod.rs). The budget starts after
+the pool admits the request and includes work on demand. A timeout
+leaves the parent available for subsequent tests. Startup and linking
+errors have their own diagnostics.
 
 Language-specific checks, report encoding and decisions about AOT fallback
 belong to the embedding driver. See the [Proverb adapter](../compiler/crates/driver/src/jit.rs)

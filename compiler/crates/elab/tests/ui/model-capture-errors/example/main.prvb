@@ -1,4 +1,4 @@
-fn temporary(x: u32) -> (r: u32) gives(@(r === model!(x + 0))) { x }
+// Non-place captures are checked separately before elaboration.
 fn moved<T: ?Discard>(x: T) -> T {
     let y = x;
     prove(model!(x) === model!(y));

@@ -43,6 +43,8 @@ structure Oracle (Tm LT : Type) where
   hasType : List (String × LT) → Tm → LT → Bool
   conv : List (String × LT) → List Tm → LT → LT → Bool
   convTy : List (String × LT) → List Tm → CTy Tm LT → CTy Tm LT → Bool
+  /-- `Logic.same`. -/
+  same : List (String × LT) → Tm → Tm → Bool := fun _ _ _ => false
   implements : CTy Tm LT → Bound Tm LT → Bool
   copy : CTy Tm LT → Bool
   plain : CTy Tm LT → Bool
@@ -338,6 +340,11 @@ def intrinsicOk (i : Intrinsic) (sig : FnSig Tm LT) : Bool :=
     sameScalar r a && (a.intOf?.isSome || a matches .bool) && sig.needs.isEmpty
   | .neg m, [a], .owned r =>
     result m a r && (a.intOf?.map (·.2)) == some true && sig.needs.length == proofs m
+  | .charFrom, [.int 32 false false], .owned .char => sig.needs.length == 1
+  | .charCode, [.char], .owned (.int 32 false false) => sig.needs.isEmpty
+  | .floatBits, [.float w], .owned (.int v false false)
+  | .floatBits, [.int v false false], .owned (.float w) =>
+    sig.needs.isEmpty && w == v && (w == 32 || w == 64)
   | .convert m, [a], .owned r =>
     let v := if m == .overflowing then (match r with | .tuple [v, .bool] => v | _ => .bool) else r
     a.intOf?.isSome && v.intOf?.isSome && (m != .overflowing || r matches .tuple [_, .bool]) &&
@@ -420,7 +427,7 @@ def unsignedWidth : CTy Tm LT → Option Nat
   | _ => none
 
 /-- The current values the holes `hs` name, read where they stand: each
-`now i x` is the content of `x`, which must be whole (`logic.capture`).
+`now i x` is the content of `x`, which must be whole and readable (`logic.capture`).
 They are listed by id. -/
 def nowsHere (S : State Tm LT) (hs : List (Nat × Option String)) : M Tm LT (List (Nat × Tm)) := do
   let g ← get
@@ -428,7 +435,9 @@ def nowsHere (S : State Tm LT) (hs : List (Nat × Option String)) : M Tm LT (Lis
     (err "core.syntax.terms" "a proof or a value is left for elaboration to fill in")
   let vs ← hs.filterMapM fun
     | (i, some x) => match S.lookup x with
-      | some { content := .whole t, .. } => pure (some (i, t))
+      | some { content := .whole t, .. } => do
+        need (canRead K S ⟨.loc x, []⟩) (err "core.check.hold" s!"{x} is held by &mut where its value is read")
+        pure (some (i, t))
       | _ => throw (err "core.syntax.terms" s!"{x} is not whole where its value is read")
     | (_, none) => pure none
   modify fun g => { g with fills := g.fills ++ vs }
@@ -436,32 +445,32 @@ def nowsHere (S : State Tm LT) (hs : List (Nat × Option String)) : M Tm LT (Lis
 
 /-- A type written in a statement, with its current values filled in. -/
 def tyHere (S : State Tm LT) (A : LT) : M Tm LT LT := do
-  let vs ← nowsHere S (O.holesTy A)
+  let vs ← nowsHere K S (O.holesTy A)
   pure (O.fillTy vs A)
 
 /-- A join point's or loop's parameters, their current values read where
 it is declared; a listed place's current value is its listed variable,
 which each arrival binds to the place's content there (`core.check.join`). -/
-def paramsHere (S : State Tm LT) (listed : List (String × String))
+def paramsHere (S : State Tm LT) (listed : List (Listed Tm))
     (ps : List (String × LT)) : M Tm LT (List (String × LT)) :=
   ps.mapM fun (x, A) => do
     let hs := O.holesTy A
     let isListed (h : Nat × Option String) : Bool :=
       match h.2 with
-      | some y => listed.any (·.1 == y)
+      | some y => listed.any (·.place == y)
       | none => false
     let mine := (hs.filter isListed).filterMap fun
-      | (i, some y) => (listed.lookup y).bind fun v => (O.var v).map ((i, ·))
+      | (i, some y) => (listed.find? (·.place == y)).bind fun xv => (O.var xv.var).map ((i, ·))
       | _ => none
     modify fun g => { g with fills := g.fills ++ mine }
-    let vs ← nowsHere S (hs.filter (! isListed ·))
+    let vs ← nowsHere K S (hs.filter (! isListed ·))
     pure (x, O.fillTy (mine ++ vs) A)
 
 /-- A term written where a term of type `A` is wanted, with its current
 values filled in and, when it is a hole, the proof found for it
 (`elab.hole`). Whether it checks is left to the caller. -/
 def termHere (S : State Tm LT) (t : Tm) (A : LT) : M Tm LT Tm := do
-  let vs ← nowsHere S (O.holes t)
+  let vs ← nowsHere K S (O.holes t)
   let t := O.fill vs t
   match O.hole? t with
   | some i =>
@@ -485,7 +494,7 @@ def apartFrom (S : State Tm LT) (a : RPlace Tm × Mode) :
       match placeSep K a.1 b.1, us with
       | some .disjoint, us => apartFrom S a rest us
       | some (.given P), u :: us' => do
-        let u ← termHere O S u P
+        let u ← termHere K O S u P
         need (O.hasType S.logic u P) (err "core.check.apart" "the proof does not show the places apart")
         apartFrom S a rest us'
       | some (.given _), [] => throw (err "core.check.apart" "two places overlap and no proof is given")
@@ -535,7 +544,7 @@ def place (S : State Tm LT) : Place Tm LT → M Tm LT (RPlace Tm × CTy Tm LT ×
     let (Ti, i, _) ← operand S o
     let some w := unsignedWidth Ti | throw (err "core.check.element" "the index is not an unsigned integer")
     let i := K.indexModel w i
-    let pr ← termHere O S pr (K.inBounds i n)
+    let pr ← termHere K O S pr (K.inBounds i n)
     need (O.hasType S.logic pr (K.inBounds i n)) (err "core.check.element" "the index is not shown in bounds")
     pure (rp.push (.elem i), U, .whole (K.elem T t i pr))
   | .range p o1 o2 pr => do
@@ -550,7 +559,7 @@ def place (S : State Tm LT) : Place Tm LT → M Tm LT (RPlace Tm × CTy Tm LT ×
     need (w <= D.usize) (err "core.check.element" "the range bound type is wider than usize")
     let f := K.indexFits w hi
     let (lo, hi) := (K.indexModel w lo, K.indexModel w hi)
-    let pr ← termHere O S pr (K.rangeIn lo hi n)
+    let pr ← termHere K O S pr (K.rangeIn lo hi n)
     need (O.hasType S.logic pr (K.rangeIn lo hi n)) (err "core.check.element" "the range is not shown in bounds")
     pure (rp.push (.range lo hi), .slice U, .whole (K.range T t lo hi f))
   | .payload p v => do
@@ -633,30 +642,31 @@ def fresh (S : State Tm LT) : M Tm LT String := do
 
 /-- `ArgsOk`. -/
 def args (S : State Tm LT) : List (Arg Tm LT) → List (String × Mode × CTy Tm LT) → Inst Tm LT →
-    M Tm LT (State Tm LT × Inst Tm LT × List (RPlace Tm × Tm) × List (RPlace Tm × Mode))
-  | [], [], σ => pure (S, σ, [], [])
+    M Tm LT (State Tm LT × Inst Tm LT × List (RPlace Tm × Tm) × List (RPlace Tm × Mode) ×
+      List (RPlace Tm × Mode))
+  | [], [], σ => pure (S, σ, [], [], [])
   | .val o :: as, (x, .val, P) :: ps, σ => do
     let u ← operandUses K D O S o
     let (T, t, S1) ← operand K D O S o
     need (O.convTy S.logic [] T (K.substTy σ P)) (err "core.check.call" s!"the argument for {x} has another type")
-    let (S2, σ2, ws, used) ← args S1 as ps (σ.bind x t)
-    pure (S2, σ2, ws, u ++ used)
+    let (S2, σ2, ws, used, held) ← args S1 as ps (σ.bind x t)
+    pure (S2, σ2, ws, u ++ used, held)
   | .shr p :: as, (x, .shr, P) :: ps, σ => do
     let (rp, T, c) ← place K D O S p
     let .whole t := c | throw (err "core.check.call" s!"the place passed for {x} is not whole")
     need (canRead K S rp) (err "core.check.hold" s!"the place passed for {x} is held by &mut")
     need (O.convTy S.logic [] T (K.substTy σ P)) (err "core.check.call" s!"the argument for {x} has another type")
-    let (S2, σ2, ws, used) ← args S as ps (σ.bind x t)
-    pure (S2, σ2, ws, (rp, .shr) :: used)
+    let (S2, σ2, ws, used, held) ← args S as ps (σ.bind x t)
+    pure (S2, σ2, ws, (rp, .shr) :: used, (rp, .shr) :: held)
   | .mut p :: as, (x, .mut, P) :: ps, σ => do
     let (rp, T, c) ← place K D O S p
     let .whole t := c | throw (err "core.check.call" s!"the place passed for {x} is not whole")
     need (canWrite K S rp) (err "core.check.hold" s!"the place passed for {x} is held, or is not exclusive")
     need (O.convTy S.logic [] T (K.substTy σ P)) (err "core.check.call" s!"the argument for {x} has another type")
     let v ← fresh S
-    let (S2, σ2, ws, used) ←
+    let (S2, σ2, ws, used, held) ←
       args (S.addLogic [(v, K.snap T)]) as ps ((σ.bind x t).bind (finalName x) (K.var v))
-    pure (S2, σ2, (rp, K.var v) :: ws, (rp, .mut) :: used)
+    pure (S2, σ2, (rp, K.var v) :: ws, (rp, .mut) :: used, (rp, .mut) :: held)
   | .shrs qs :: as, (x, .shr, P) :: ps, σ => do
     let parts ← qs.mapM fun q => do
       let (rp, T, c) ← place K D O S q
@@ -665,8 +675,9 @@ def args (S : State Tm LT) : List (Arg Tm LT) → List (String × Mode × CTy Tm
       pure (rp, T, t)
     let T := CTy.tuple (parts.map (·.2.1))
     need (O.convTy S.logic [] T (K.substTy σ P)) (err "core.check.call" s!"the argument for {x} has another type")
-    let (S2, σ2, ws, used) ← args S as ps (σ.bind x (K.tuple T (parts.map (·.2.2))))
-    pure (S2, σ2, ws, parts.map (fun e => (e.1, Mode.shr)) ++ used)
+    let (S2, σ2, ws, used, held) ← args S as ps (σ.bind x (K.tuple T (parts.map (·.2.2))))
+    pure (S2, σ2, ws, parts.map (fun e => (e.1, Mode.shr)) ++ used,
+      parts.map (fun e => (e.1, Mode.shr)) ++ held)
   | .muts qs :: as, (x, .mut, P) :: ps, σ => do
     let parts ← qs.mapM fun q => do
       let (rp, T, c) ← place K D O S q
@@ -676,11 +687,11 @@ def args (S : State Tm LT) : List (Arg Tm LT) → List (String × Mode × CTy Tm
     let T := CTy.tuple (parts.map (·.2.1))
     need (O.convTy S.logic [] T (K.substTy σ P)) (err "core.check.call" s!"the argument for {x} has another type")
     let v ← fresh S
-    let (S2, σ2, ws, used) ←
+    let (S2, σ2, ws, used, held) ←
       args (S.addLogic [(v, K.snap T)]) as ps
         ((σ.bind x (K.tuple T (parts.map (·.2.2)))).bind (finalName x) (K.var v))
     pure (S2, σ2, parts.mapIdx (fun i e => (e.1, K.part (K.var v) (.field (toString i)))) ++ ws,
-      parts.map (fun e => (e.1, Mode.mut)) ++ used)
+      parts.map (fun e => (e.1, Mode.mut)) ++ used, parts.map (fun e => (e.1, Mode.mut)) ++ held)
   | _, _, _ => throw (err "core.check.call" "the arguments do not match the parameters")
 
 def pinned (S : State Tm LT) (k : String) : Bool := S.holds.any fun h => h.pinned == some k
@@ -696,7 +707,7 @@ def largs (erased : Bool) (S : State Tm LT) : List (LArg Tm LT) → List (NeedsP
   | [], [], σ => pure (S, σ, [], [], [])
   | .term t :: as, q :: qs, σ => do
     need (!q.perm) (err "core.check.call" s!"{q.name} is a permission and a term is passed")
-    let t ← termHere O S t (K.subst σ q.ty)
+    let t ← termHere K O S t (K.subst σ q.ty)
     need (O.hasType S.logic t (K.subst σ q.ty))
       (err "core.check.call" s!"the term for {q.name} does not check")
     largs erased S as qs (σ.bind q.name t)
@@ -780,7 +791,7 @@ def noSig : Callee Tm LT → CoreError
 the call stands (`elab.hole`), each at its parameter's type. -/
 def indicesHere (S : State Tm LT) (σ : Inst Tm LT) : List Tm → List (String × LT) → M Tm LT (List Tm)
   | t :: ts, (y, A) :: ps => do
-    let t ← termHere O S t (K.subst σ A)
+    let t ← termHere K O S t (K.subst σ A)
     pure (t :: (← indicesHere S (σ.bind y t) ts ps))
   | ts, _ => pure ts
 
@@ -801,11 +812,11 @@ def passes (S : State Tm LT) (f : Target Tm LT) (as : List (Arg Tm LT)) (ls : Li
     (err "core.any.witness" "the term for a Closed parameter is not closed")
   need (fs.intrinsic != some .drop || f.types.all O.droppable)
     (err "core.ctx.drop" "no drop exists for the type")
-  let (S1, σ1, ws, used) ← args K D O S as fs.params σ0
+  let (S1, σ1, ws, used, held) ← args K D O S as fs.params σ0
   let (S2, σ2, lws, lused, pu) ← largs K D O fs.erased S1 ls fs.needs σ1
   apartAll K O S (used ++ lused) us
   need (permsApart pu) (err "core.check.call" "one permission is passed twice and not both by &")
-  pure (fs, σ2, S2, ws ++ lws, used ++ lused, pu)
+  pure (fs, σ2, S2, ws ++ lws, held ++ lused, pu)
 
 /-- `JumpArgsOk`. -/
 def jumpArgs (S : State Tm LT) : Inst Tm LT → List (LArg Tm LT) → List (String × LT) →
@@ -813,7 +824,7 @@ def jumpArgs (S : State Tm LT) : Inst Tm LT → List (LArg Tm LT) → List (Stri
   | _, [], [] => pure S
   | σ, .term t :: as, (y, A) :: ps => do
     need (!K.isPerm A) (err "core.check.join" s!"{y} is a permission and a term is passed")
-    let t ← termHere O S t (K.subst σ A)
+    let t ← termHere K O S t (K.subst σ A)
     need (O.hasType S.logic t (K.subst σ A)) (err "core.check.join" s!"the proof for {y} does not check")
     jumpArgs S (σ.bind y t) as ps
   | σ, .perm k .val :: as, (y, A) :: ps => do
@@ -827,16 +838,24 @@ def jumpArgs (S : State Tm LT) : Inst Tm LT → List (LArg Tm LT) → List (Stri
   | _, _, _ => throw (err "core.check.join" "the arguments do not match the logical parameters")
 
 /-- `ListedWhole`. -/
-def listedWhole (S : State Tm LT) : List (String × String) → Inst Tm LT → Chk (Inst Tm LT)
+def listedWhole (S : State Tm LT) : List (Listed Tm) → Inst Tm LT → Chk (Inst Tm LT)
   | [], σ => pure σ
-  | (x, v) :: rest, σ =>
+  | { place := x, var := v, value := d } :: rest, σ =>
     match S.lookup x with
-    | some { content := .whole t, .. } => listedWhole S rest (σ.bind v t)
+    | some { content := .whole t, .. } => do
+      if let some u := d then
+        need (O.same S.logic t u)
+          (err "core.check.join" s!"the content of {x} is not the value its variable is defined as")
+      listedWhole S rest (σ.bind v t)
     | _ => throw (err "core.check.join" s!"the place {x} is not whole")
 
 /-- `NoLinear`. -/
 def noLinear (S : State Tm LT) : Bool :=
   S.perms.all fun e => e.2.lent.isSome || !K.isLinear e.2.ty
+
+/-- `NoLinearAtJump`. -/
+def noLinearAtJump (S : State Tm LT) : Bool :=
+  S.perms.all fun e => e.2.lent.isSome || pinnedTo S e.1 || !K.isLinear e.2.ty
 
 /-- `Mergeable`. -/
 def mergeable (S : State Tm LT) (x : String) : Bool :=
@@ -846,9 +865,9 @@ def mergeable (S : State Tm LT) (x : String) : Bool :=
 
 /-- The unlisted locals of two states that differ, when the two have the
 same unlisted locals in the same order with the same types and accesses. -/
-def differing (listed : List (String × String)) (S base : State Tm LT) : Chk (List String) := do
-  let mine := S.locals.filter fun e => e.1 ∉ listed.map Prod.fst
-  let theirs := base.locals.filter fun e => e.1 ∉ listed.map Prod.fst
+def differing (listed : List (Listed Tm)) (S base : State Tm LT) : Chk (List String) := do
+  let mine := S.locals.filter fun e => e.1 ∉ listed.map (·.place)
+  let theirs := base.locals.filter fun e => e.1 ∉ listed.map (·.place)
   need (mine.map Prod.fst == theirs.map Prod.fst)
     (err "core.check.join" "the locals in scope differ from those at the join point")
   need ((mine.zip theirs).all fun e => e.1.2.ty == e.2.2.ty && e.1.2.access == e.2.2.access)
@@ -896,9 +915,9 @@ that differs from the join point's must be one that may merge as
 unavailable, and is recorded for the join point `j`. -/
 def arrives (S : State Tm LT) (j : String) (sig : JoinSig Tm LT) (as : List (LArg Tm LT)) :
     M Tm LT Unit := do
-  let σ ← listedWhole S sig.listed {}
+  let σ ← listedWhole O S sig.listed {}
   let S2 ← jumpArgs K O S σ as sig.params
-  need (noLinear K S2) (err "core.check.return" "a linear permission is left in L at a jump")
+  need (noLinearAtJump K S2) (err "core.check.return" "a linear permission is left in L at a jump")
   let d ← differing sig.listed S sig.base
   let moved := (S.locals.filter fun e => e.2.content == .moved).map Prod.fst
   let partly := (S.locals.filter fun e => d.contains e.1 && e.2.content.partlyMoved).map
@@ -906,34 +925,38 @@ def arrives (S : State Tm LT) (j : String) (sig : JoinSig Tm LT) (as : List (LAr
   need (d.all fun x => mergeable O sig.base x || moved.contains x || (partly.lookup x).isSome)
     (err "core.check.join" "a place differs from its state at the join point and is neither moved-out, partly moved, nor a plain unborrowed local")
   need (S.holds == sig.base.holds) (err "core.check.hold.exit" "the holds in force differ from those at the join point")
-  need (lentPerms S2 == lentPerms sig.base)
-    (err "core.check.join" "a lent permission differs from its state at the join point")
+  need (keptPerms S2 == keptPerms sig.base)
+    (err "core.check.join" "a lent or pinned permission differs from its state at the join point")
   recordDiffs j d moved partly
 
 /-- `Enters`. -/
-def enters (base : State Tm LT) (listed : List (String × String)) (params : List (String × LT))
+def enters (base : State Tm LT) (listed : List (Listed Tm)) (params : List (String × LT))
     (unavailable moved : List String) (shaped : List (String × Content Tm LT) := []) :
     Chk (State Tm LT) := do
   let leafName := fun (x : String) (p : List String) => x ++ "." ++ ".".intercalate p
   let shaped := shaped.map fun e => (e.1, e.2.renameLeaves (fun p => K.var (leafName e.1 p)) [])
   let shapeVars := shaped.flatMap fun e =>
     (e.2.wholePaths .bool []).map fun pT => (leafName e.1 pT.1, K.snap pT.2)
-  need (shaped.all fun e => e.2.partlyMoved && e.1 ∉ listed.map Prod.fst && e.1 ∉ unavailable &&
+  need (shaped.all fun e => e.2.partlyMoved && e.1 ∉ listed.map (·.place) && e.1 ∉ unavailable &&
       (base.lookup e.1).isSome)
     (err "core.check.join" "a local partly moved at the jumps is listed, unavailable or not in scope")
-  let names := listed.map Prod.snd ++ shapeVars.map Prod.fst ++ params.map Prod.fst
+  let names := listed.map (·.var) ++ shapeVars.map Prod.fst ++ params.map Prod.fst
   need (decide names.Nodup) (err "core.check.join" "a variable or parameter of the join point is repeated")
   need (names.all fun v => decide (v ∉ base.names)) (err "core.check.join" "a variable of the join point is not fresh")
   let typed ← listed.mapM fun xv =>
-    match base.lookup xv.1 with
-    | some l => pure (xv.2, K.snap l.ty)
-    | none => throw (err "core.check.join" s!"no local {xv.1}")
-  need (unavailable.all fun x => (mergeable O base x || moved.contains x) && x ∉ listed.map Prod.fst)
+    match base.lookup xv.place, xv.value with
+    | some l, none => pure (xv.var, K.snap l.ty)
+    | some l, some t => do
+      need (O.hasType base.logic t (K.snap l.ty))
+        (err "core.check.join" s!"the value defining {xv.var} is not of the type of {xv.place} at the join point")
+      pure (xv.var, K.defined (K.snap l.ty) t)
+    | none, _ => throw (err "core.check.join" s!"no local {xv.place}")
+  need (unavailable.all fun x => (mergeable O base x || moved.contains x) && x ∉ listed.map (·.place))
     (err "core.check.join" "a local that merges as unavailable is not plain and unborrowed, nor moved-out on every path")
   pure
     { locals := base.locals.map (fun e =>
-        match listed.lookup e.1 with
-        | some v => (e.1, { e.2 with content := .whole (K.var v) })
+        match listed.find? (·.place == e.1) with
+        | some xv => (e.1, { e.2 with content := .whole (K.var xv.var) })
         | none =>
           match shaped.lookup e.1 with
           | some c => (e.1, { e.2 with content := c })
@@ -941,15 +964,15 @@ def enters (base : State Tm LT) (listed : List (String × String)) (params : Lis
       holds := base.holds
       logic := base.logic ++ typed ++ shapeVars ++
         params.map (fun q => (q.1, if K.isPerm q.2 then K.permSnap q.2 else q.2))
-      perms := lentPerms base ++
+      perms := keptPerms base ++
         (params.filter fun q => K.isPerm q.2).map (fun q => (q.1, { ty := q.2, snap := K.var q.1 }))
       known := base.known.filter fun e =>
         match e.1.root with
-        | .loc x => x ∉ listed.map Prod.fst ++ shaped.map Prod.fst
+        | .loc x => x ∉ listed.map (·.place) ++ shaped.map Prod.fst
         | .stat _ => true
       payloads := base.payloads.filter fun e =>
         match e.1.root with
-        | .loc x => x ∉ listed.map Prod.fst ++ shaped.map Prod.fst
+        | .loc x => x ∉ listed.map (·.place) ++ shaped.map Prod.fst
         | .stat _ => true
       opened := base.opened
       openParams := base.openParams
@@ -977,45 +1000,45 @@ def logicWitnessOk (S : State Tm LT) (t : Tm) : Bool :=
 /-! ## Right-hand sides -/
 
 /-- `RValOk`. -/
-def rval (S : State Tm LT) : RVal Tm LT → M Tm LT (CTy Tm LT × Tm × State Tm LT)
+def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm LT × Tm × State Tm LT)
+  | .term t => do
+    let .logical A := dest | throw (err "core.check.assign" "a term requires a logical destination")
+    need (!K.isPerm A) (err "core.check.put" "a place of permission type is not assigned")
+    let t ← termHere K O S t A
+    need (O.hasType S.logic t A) (err "core.check.construct" "the logical field does not check")
+    pure (dest, t, S)
   | .use o => operand K D O S o
   | .call f as ls binds us => do
     let some fs := D.sig f.callee | throw (noSig f.callee)
-    if fs.scopeExit then
+    let S ← if fs.scopeExit then do
       -- `RValOk.exitCall`
       let [.shr (.loc x)] := as | throw (err "core.check.enter.pinned" "exit is called with &x for the hold")
       let [.perm pin .val] := ls | throw (err "core.check.enter.pinned" "exit takes the pinned permission by value")
-      need (binds.isEmpty && us.isEmpty) (err "core.check.enter.pinned" "exit binds nothing")
-      let .owned R := fs.ret | throw (err "core.check.enter.pinned" "exit yields places")
       let some h := S.holds.find? (·.name == x) | throw (err "core.check.enter.pinned" s!"{x} is not a hold")
       need (h.entered && h.pinned == some pin && h.exitFn == some f)
         (err "core.check.enter.pinned" "the permission is not the one pinned to this hold, or the function is not its exit")
       need (S.perms.lookup pin).isSome (err "core.check.call" s!"no permission {pin} in L")
-      let r ← fresh S
-      pure (R, K.var r,
-        { S with
-          logic := S.logic ++ [(r, K.snap R)]
-          perms := S.perms.filter (·.1 ≠ pin)
-          holds := S.holds.map fun h' =>
-            if h'.name = x then { h' with pinned := none, exited := true } else h' })
-    else
-      let (fs, σ, S2, ws, _, _) ← passes K D O S f as ls us
-      need (!fs.scopeEnter) (err "core.check.enter" "a function implementing Scope::enter is called only by enter")
-      let .owned R := fs.ret | throw (err "core.check.accessor" "an accessor is called only by hold")
-      let S3 ← writesAll K D O S2 ws
-      -- the logical results first, which the result's type may name
-      -- (`core.check.call`)
-      let (S3, σ) ← gives K S3 σ (binds.take fs.results) (fs.gives.take fs.results)
-      let r ← fresh S3
-      let v := K.var r
-      let (S4, _) ← gives K (S3.addLogic [(r, K.resultTy fs σ R)]) (σ.bind fs.result v)
-        (binds.drop fs.results) (fs.gives.drop fs.results)
-      pure (K.substTy σ R, v, S4.close (closedBinds fs.closed binds fs.gives))
+      -- Unpin only for this call, then apply all ordinary call checks.
+      pure { S with holds := S.holds.map fun h' =>
+        if h'.name == x then { h' with pinned := none, exited := true } else h' }
+    else pure S
+    let (fs, σ, S2, ws, _, _) ← passes K D O S f as ls us
+    need (fs.scopeEnter.isNone) (err "core.check.enter" "a function implementing Scope::enter is called only by enter")
+    let .owned R := fs.ret | throw (err "core.check.accessor" "an accessor is called only by hold")
+    let S3 ← writesAll K D O S2 ws
+    -- the logical results first, which the result's type may name
+    -- (`core.check.call`)
+    let (S3, σ) ← gives K S3 σ (binds.take fs.results) (fs.gives.take fs.results)
+    let r ← fresh S3
+    let v := K.var r
+    let (S4, _) ← gives K (S3.addLogic [(r, K.resultTy fs σ R)]) (σ.bind fs.result v)
+      (binds.drop fs.results) (fs.gives.drop fs.results)
+    pure (K.substTy σ R, v, S4.close (closedBinds fs.closed binds fs.gives))
   | .callPtr o as => do
     let (T, _, S1) ← operand K D O S o
     let .fnPtr ms Ts R := T | throw (err "core.check.call-pointer" "the operand is not a function pointer")
     need (ms.length == Ts.length) (err "core.check.call-pointer" "malformed function pointer type")
-    let (S2, _, ws, used) ← args K D O S1 as (pointerParams ms Ts) {}
+    let (S2, _, ws, used, _) ← args K D O S1 as (pointerParams ms Ts) {}
     apartAll K O S1 used []
     let S3 ← writesAll K D O S2 ws
     let r ← fresh S3
@@ -1307,7 +1330,7 @@ def dropSelf (sig : FnSig Tm LT) (S : State Tm LT) : Bool :=
 (`core.check.return`). -/
 def leaves (sig : FnSig Tm LT) (S : State Tm LT) (σ0 : Inst Tm LT) (gs : List (LArg Tm LT)) :
     M Tm LT Unit := do
-  let σ ← listedWhole S (mutParams sig) { terms := permFinals S }
+  let σ ← listedWhole O S (mutParams sig) { terms := permFinals S }
   let S2 ← jumpArgs K O S { σ with terms := σ0.terms ++ σ.terms } gs sig.gives
   need (noLinear K S2) (err "core.check.return" "a linear permission is left in L")
 
@@ -1328,16 +1351,31 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     let (rp, T, c) ← place K D O S p
     let .moved := c | throw (err "core.check.assign" "the place is not moved-out")
     need (canWrite K S rp) (err "core.check.hold" "the place assigned is held, or is not exclusive")
-    need (!T.isLogical) (err "core.check.put" "a place of permission type is not assigned")
-    let (T', t, S1) ← rval K D O S r
-    need (O.convTy S1.logic [] T' T) (err "core.check.assign" "the value has another type")
-    let S2 ← writes K D O S1 rp (.whole t)
+    -- Only checked pure terms can initialize logical fields. A permission
+    -- still has to move from the permission context through put.
+    need (!T.isLogical || ((p, r) matches (.field .., .term _))) (err "core.check.put" "a place of permission type is not assigned")
+    let S2 ← match p, r, T with
+      | .field q f, .term _, .logical _ => do
+        let (rq, record, cq) ← place K D O S q
+        let .opened fs ob := cq | throw (err "core.check.construct" "the struct is not open")
+        need (canWrite K S rq) (err "core.check.hold" "the struct is held, or is not exclusive")
+        let some U := (D.fieldsOf record).bind (·.lookup f)
+          | throw (err "core.check.construct" "the struct has no such field")
+        let some expected := initFieldType K fs U
+          | throw (err "core.check.construct" "a field needed by the logical initializer is not whole")
+        let (actual, t, S1) ← rval K D O S expected r
+        writes K D O S1 rq
+          (.opened (fs.map fun e => if e.1 = f then (f, actual, .whole t) else e) ob)
+      | _, _, _ => do
+        let (T', t, S1) ← rval K D O S T r
+        need (O.convTy S1.logic [] T' T) (err "core.check.assign" "the value has another type")
+        writes K D O S1 rp (.whole t)
     inRest <| checkStmt sig J S2 s
   | .letE x A t s => do
     need (decide (x ∉ S.names)) (err "core.syntax.statements" s!"the name {x} is not fresh")
     need (!K.isPerm A) (err "core.syntax.terms" "a term never has a permission type")
-    let A ← tyHere O S A
-    let t ← termHere O S t A
+    let A ← tyHere K O S A
+    let t ← termHere K O S t A
     need (O.hasType S.logic t A) (err "core.syntax.terms" s!"the term bound to {x} does not check")
     inRest <| checkStmt sig J (S.addLogic [(x, K.defined A t)]) s
   | .take k p s => do
@@ -1432,7 +1470,12 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
       let σ : Inst Tm LT := { terms := (cs.map Prod.fst).zip ts }
       need (cs.all fun e =>
           match fs.lookup e.1 with
-          | some U => O.convTy S.logic proofs e.2.1 (K.substTy σ U)
+          | some U =>
+            let expected := K.substTy σ U
+            O.convTy S.logic proofs e.2.1 expected ||
+              match e.2.1, expected with
+              | .logical A, .logical B => K.isPerm A && K.isPerm B && O.conv S.logic [] A B
+              | _, _ => false
           | none => true)
         (err "core.check.pack" "a field's type is not its declared type at the fields' values")
       need (canWrite K S rp) (err "core.check.hold" "the place is held, or is not exclusive")
@@ -1571,7 +1614,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     inRest <| checkStmt sig J (armState K S S1 T t h v (some xs) Us) s
   | .join j listed params body rest => do
     let outer ← takeJumps j
-    let params ← paramsHere O S listed params
+    let params ← paramsHere K O S listed params
     inChild 1 <| checkStmt sig ((j, { listed, params, base := S }) :: J) S rest
     let (U, moved, shaped) ← takeDiffs j
     putJumps j outer
@@ -1581,8 +1624,8 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     let some js := J.lookup j | throw (err "core.check.join" s!"no join point {j}")
     arrives K O S j js as
   | .loop l listed params inits exitListed exitParams body rest => do
-    let params ← paramsHere O S listed params
-    let exitParams ← paramsHere O S exitListed exitParams
+    let params ← paramsHere K O S listed params
+    let exitParams ← paramsHere K O S exitListed exitParams
     let head : JoinSig Tm LT := { listed, params, base := S }
     let exit : JoinSig Tm LT := { listed := exitListed, params := exitParams, base := S }
     let outerHead ← takeJumps l
@@ -1659,7 +1702,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     need (K.isAbort pv.ty) (err "core.check.abort" s!"the permission {k} is not Abort")
     need (!permHeld S k true) (err "core.check.hold" s!"the permission {k} is held by &mut")
   | .absurd t => do
-    let t ← termHere O S t K.falseProp
+    let t ← termHere K O S t K.falseProp
     need (O.hasType S.logic t K.falseProp) (err "core.check.absurd" "the term does not prove False")
   | .endE x s => do
     let some l := S.lookup x | throw (err "core.check.end" s!"no local {x}")
@@ -1688,7 +1731,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
         holds := S.holds ++ [{ name := x, held := [(rp, modeOf ex)] }] } s
   | .holdCall x f as ls ys us s => do
     let (fs, σ, S2, ws, used, pu) ← passes K D O S f as ls us
-    need (!fs.scopeEnter && !fs.scopeExit) (err "core.check.enter" "a scope function is not called as an accessor")
+    need (fs.scopeEnter.isNone && !fs.scopeExit) (err "core.check.enter" "a scope function is not called as an accessor")
     let .places cs := fs.ret | throw (err "core.check.accessor" "the function does not yield places")
     need (!cs.isEmpty) (err "core.check.accessor" "the accessor yields no place")
     need (decide (x ∉ S2.names)) (err "core.check.accessor" s!"the name {x} is not fresh")
@@ -1709,9 +1752,10 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
   | .release x zs s => do
     let S1 ← releases K D O S x zs
     inRest <| checkStmt sig J S1 s
-  | .enter v f x key pin s => do
+  | .enter v f x key pin facts s => do
     let some fs := D.sig f.callee | throw (err "core.check.enter" "no such function")
-    need fs.scopeEnter (err "core.check.enter" "the function does not implement Scope::enter")
+    let some exit := fs.scopeEnter | throw (err "core.check.enter" "the function does not implement Scope::enter")
+    need (!fs.scopeExit && fs.results == 1) (err "core.check.enter" "enter returns one logical key")
     let σ0 ← instantiate K O S.logic fs.typeParams fs.generic f
     closedArgs K S fs f
     let some h := S.holds.find? (·.name == x) | throw (err "core.check.enter" s!"{x} is not bound by a hold")
@@ -1723,17 +1767,21 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     need (O.convTy S.logic [] l.ty (K.substTy σ0 P)) (err "core.check.enter" "the held place has another type")
     need fs.needs.isEmpty (err "core.check.enter" "enter has a needs block")
     let .owned R := fs.ret | throw (err "core.check.enter" "enter yields places")
-    need (decide (v ∉ S.names)) (err "core.check.enter" s!"the name {v} is not fresh")
+    let (S0, σ) ← gives K S (σ0.bind self t) [key] (fs.gives.take 1)
+    need (S0.perms.lookup key).isNone (err "core.check.enter" "the key is a logical value")
+    need (decide (v ∉ S0.names)) (err "core.check.enter" s!"the name {v} is not fresh")
+    let T := K.substTy σ R
     let (S1, _) ← gives K
-      { S with
-        locals := S.locals ++ [(v, { ty := K.substTy σ0 R, content := .whole (K.var v) })]
-        logic := S.logic ++ [(v, K.snap (K.substTy σ0 R))] }
-      ((σ0.bind self t).bind fs.result (K.var v)) [key, pin] fs.gives
+      { S0 with
+        locals := S0.locals ++ [(v, { ty := T, content := .whole (K.var v) })]
+        logic := S0.logic ++ [(v, K.snap T)] }
+      (σ.bind fs.result (K.var v)) (pin :: facts) (fs.gives.drop 1)
+    let target := { f with callee := .fn exit, indices := f.indices ++ [K.var key] }
     need (S1.perms.lookup pin).isSome (err "core.check.enter" "enter does not give a permission")
     inRest <| checkStmt sig J
       { S1 with
         holds := S1.holds.map fun h' =>
-          if h'.name = x then { h' with entered := true, pinned := some pin, exitFn := D.exitOf f }
+          if h'.name = x then { h' with entered := true, pinned := some pin, exitFn := some target }
           else h' } s
 termination_by s => sizeOf s
 
@@ -1748,7 +1796,7 @@ def erasedSig (fs : FnSig Tm LT) : Chk Unit := do
       (err "fn.erase.signature" s!"the root {q.name} is taken by value or by &mut")
   for g in fs.gives do
     need (!O.root g.2) (err "fn.erase.signature" s!"the root {g.1} is given")
-  need (!fs.cAbi && !fs.scopeEnter && !fs.scopeExit && !fs.dropDef)
+  need (!fs.cAbi && fs.scopeEnter.isNone && !fs.scopeExit && !fs.dropDef)
     (err "fn.erase.signature" "an erased function has no C ABI and implements no scope or drop")
 
 def noStatic (b : Bool) : Chk Unit :=
@@ -1756,6 +1804,7 @@ def noStatic (b : Bool) : Chk Unit :=
 
 /-- `ErasedRVal`. -/
 def erasedRVal : RVal Tm LT → Chk Unit
+  | .term _ => pure ()
   | .use o => noStatic o.noStatic
   | .call f as ls _ _ => do
     let some fs := D.sig f.callee | throw (noSig f.callee)

@@ -84,6 +84,19 @@ pub struct Function {
     pub body: Option<StmtId>,
     pub statements: Vec<Stmt>,
 }
+impl Function {
+    /// The type of a function address in this program's type table.
+    /// Parameter slots need not be consecutive or start at zero.
+    pub fn pointer_type(&self) -> Type {
+        Type::FnPtr(
+            self.params
+                .iter()
+                .map(|a| (a.mode, self.locals[a.local.0].ty))
+                .collect(),
+            self.result,
+        )
+    }
+}
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Program {
     /// The target the program is for; a program with none is for a 64-bit
@@ -95,8 +108,41 @@ pub struct Program {
     pub structs: Vec<Struct>,
     pub enums: Vec<Enum>,
     pub functions: Vec<Function>,
+    /// Only generated functions need a key beyond their qualified name.
+    /// Localizing a unit remaps these indices along with its imports.
+    #[serde(default)]
+    pub generated_symbols: std::collections::BTreeMap<usize, [u8; 32]>,
+    /// Generated storage is identified by its receiver and complete
+    /// bound. The printed name alone can omit logical indices.
+    #[serde(default)]
+    pub generated_data: std::collections::BTreeMap<usize, [u8; 32]>,
 }
+
+pub(crate) fn source_symbol(name: &str) -> [u8; 32] {
+    blake3::derive_key("proverb instance path v1", name.as_bytes())
+}
+
+pub(crate) fn source_data_symbol(name: &str) -> [u8; 32] {
+    blake3::derive_key("proverb image data v1", name.as_bytes())
+}
+
 impl Program {
+    /// Callable identity only. Object validity also depends on the body,
+    /// imported signatures, target, layout and code generation options.
+    pub fn function_symbol(&self, id: usize) -> [u8; 32] {
+        self.generated_symbols
+            .get(&id)
+            .copied()
+            .unwrap_or_else(|| source_symbol(&self.functions[id].name))
+    }
+
+    pub fn data_symbol(&self, id: usize) -> [u8; 32] {
+        self.generated_data
+            .get(&id)
+            .copied()
+            .unwrap_or_else(|| source_data_symbol(&self.statics[id].name))
+    }
+
     /// The width in bits of the target's pointers and of `usize`.
     pub fn pointer_bits(&self) -> u32 {
         self.target.map_or(64, |t| t.pointer_width.bits())
@@ -327,12 +373,128 @@ pub enum Stmt {
     Assert(Operand),
     Store(LocalId, Operand),
     /// Copy a number of bytes (a `u64`) from the second pointer to the
-    /// first; the ranges do not overlap. How a shared generic body moves a
+    /// first. The ranges do not overlap. At length zero either pointer may
+    /// be null. This is how a shared generic body moves a
     /// value whose size it knows only from a witness.
     CopyBytes(Operand, Operand, Operand),
     /// Free every slot made since the mark (a `u64` from
     /// [`Value::SlotMark`]) was taken.
     SlotRelease(Operand),
+}
+
+/// An index interpreted in the surrounding program or instance. Statement
+/// and local IDs, projections and variant ordinals are function-local.
+pub enum GlobalRef<I, T> {
+    Function(I),
+    Static(I),
+    Struct(I),
+    Enum(I),
+    Type(T),
+}
+
+// Reachability and relocation must agree about where an index can occur.
+// Use the same exhaustive walk for shared and exclusive borrows, with no
+// allocation, no cloning of instructions and no mutable access for readers.
+macro_rules! globals {
+    ($name:ident, $($m:tt)?) => {
+        pub fn $name<E>(
+            &$($m)? self,
+            mut visit: impl FnMut(GlobalRef<&$($m)? usize, &$($m)? TypeId>) -> Result<(), E>,
+        ) -> Result<(), E> {
+            fn place<E>(
+                p: &$($m)? Place,
+                visit: &mut impl FnMut(GlobalRef<&$($m)? usize, &$($m)? TypeId>) -> Result<(), E>,
+            ) -> Result<(), E> {
+                if let Root::Static(id) = &$($m)? p.root {
+                    visit(GlobalRef::Static(id))?;
+                }
+                Ok(())
+            }
+            fn operand<E>(
+                o: &$($m)? Operand,
+                visit: &mut impl FnMut(GlobalRef<&$($m)? usize, &$($m)? TypeId>) -> Result<(), E>,
+            ) -> Result<(), E> {
+                match o {
+                    Operand::Function(id) => visit(GlobalRef::Function(id)),
+                    Operand::Read(p) => place(p, visit),
+                    Operand::SizeOf(t) | Operand::AlignOf(t) => visit(GlobalRef::Type(t)),
+                    Operand::U32(_) | Operand::Integer { .. } | Operand::Bool(_)
+                    | Operand::Char(_) | Operand::Unit => Ok(()),
+                }
+            }
+            fn arguments<E>(
+                args: &$($m)? [Arg],
+                visit: &mut impl FnMut(GlobalRef<&$($m)? usize, &$($m)? TypeId>) -> Result<(), E>,
+            ) -> Result<(), E> {
+                for arg in args {
+                    match arg {
+                        Arg::Value(o) => operand(o, visit)?,
+                        Arg::Shared(p) | Arg::Mutable(p) => place(p, visit)?,
+                    }
+                }
+                Ok(())
+            }
+            match self {
+                Stmt::Assign(dest, v) => {
+                    place(dest, &mut visit)?;
+                    match v {
+                        Value::Use(o) | Value::CharConversion(o) | Value::FloatBitConversion(o)
+                        | Value::Not(o) | Value::Count(_, o) | Value::Neg(_, o)
+                        | Value::ArrayRepeat(o) => operand(o, &mut visit)?,
+                        Value::Convert(_, o, t) | Value::PointerCast(o, t) => {
+                            operand(o, &mut visit)?;
+                            visit(GlobalRef::Type(t))?;
+                        }
+                        Value::Prim(_, _, a, b) | Value::Offset(a, b) | Value::Slot(a, b) => {
+                            operand(a, &mut visit)?;
+                            operand(b, &mut visit)?;
+                        }
+                        Value::Call(id, args) => {
+                            visit(GlobalRef::Function(id))?;
+                            arguments(args, &mut visit)?;
+                        }
+                        Value::CallPtr(o, args) => {
+                            operand(o, &mut visit)?;
+                            arguments(args, &mut visit)?;
+                        }
+                        Value::Struct(id, os) => {
+                            visit(GlobalRef::Struct(id))?;
+                            for o in os { operand(o, &mut visit)?; }
+                        }
+                        Value::Enum(id, _, os) => {
+                            visit(GlobalRef::Enum(id))?;
+                            for o in os { operand(o, &mut visit)?; }
+                        }
+                        Value::Array(os) => {
+                            for o in os { operand(o, &mut visit)?; }
+                        }
+                        Value::Address(p) | Value::Range(p, ..) | Value::Len(p, ..) => {
+                            place(p, &mut visit)?;
+                        }
+                        Value::SlotMark | Value::Load(_) => {}
+                    }
+                }
+                Stmt::CasePlace(p, _) | Stmt::CaseMove(p, _) | Stmt::CaseShared(p, _) => {
+                    place(p, &mut visit)?;
+                }
+                Stmt::If(o, ..) | Stmt::Case(o, _) | Stmt::Return(o)
+                | Stmt::Assert(o) | Stmt::SlotRelease(o) | Stmt::Store(_, o) => {
+                    operand(o, &mut visit)?;
+                }
+                Stmt::CopyBytes(a, b, n) => {
+                    for o in [a, b, n] { operand(o, &mut visit)?; }
+                }
+                Stmt::Block(_) | Stmt::Loop(..) | Stmt::Break(_) | Stmt::Continue(_)
+                | Stmt::Unreachable | Stmt::Abort | Stmt::End(_) => {}
+            }
+            Ok(())
+        }
+    };
+}
+
+impl Stmt {
+    globals!(try_for_each_global,);
+    globals!(try_for_each_global_mut, mut);
 }
 
 impl Stmt {

@@ -8,6 +8,7 @@ mod builtin;
 pub mod codes;
 pub mod configuration;
 pub mod diag;
+pub mod expansion;
 mod exprs;
 pub mod hash;
 pub mod identity;
@@ -19,7 +20,9 @@ mod pats;
 pub mod tree;
 mod types;
 
-pub use diag::{Code, Diagnostic, Related, Source, Span, render_json, render_text};
+pub use diag::{
+    Code, Diagnostic, Expansion, Origin, Related, Source, Span, render_json, render_text,
+};
 pub use kind::Kind;
 pub use tree::{Node, Tree};
 

@@ -490,6 +490,10 @@ pub struct Target {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum RVal {
+    /// A checked term for a pure logical field of an open destination.
+    Term {
+        value: Tm,
+    },
     Use {
         o: Operand,
     },
@@ -544,6 +548,81 @@ pub enum RVal {
         logical: Vec<Tm>,
         o: Operand,
     },
+}
+
+/// A place a join point or loop lists (`CoreSpec.Syntax.Listed`), `x -> v`:
+/// the variable `var` names the place's content in the join's body. Where
+/// every arrival leaves the place one value, `x -> v := t` defines the
+/// variable as that value, and each arrival's content must convert to it
+/// (`core.check.join`). It is written as the pair `[x, v]`, or `[x, v, t]`
+/// when defined.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listed {
+    pub place: String,
+    pub var: String,
+    pub value: Option<Tm>,
+}
+
+impl From<(String, String)> for Listed {
+    fn from((place, var): (String, String)) -> Listed {
+        Listed {
+            place,
+            var,
+            value: None,
+        }
+    }
+}
+
+impl Serialize for Listed {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeTuple;
+        if terms::as_ids() {
+            // every field, in a format that is not self-describing
+            return (&self.place, &self.var, &self.value).serialize(s);
+        }
+        match &self.value {
+            None => {
+                let mut t = s.serialize_tuple(2)?;
+                t.serialize_element(&self.place)?;
+                t.serialize_element(&self.var)?;
+                t.end()
+            }
+            Some(v) => {
+                let mut t = s.serialize_tuple(3)?;
+                t.serialize_element(&self.place)?;
+                t.serialize_element(&self.var)?;
+                t.serialize_element(v)?;
+                t.end()
+            }
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Listed {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Listed, D::Error> {
+        if terms::as_ids() {
+            let (place, var, value) = <(String, String, Option<Tm>)>::deserialize(d)?;
+            return Ok(Listed { place, var, value });
+        }
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Form {
+            Pair(String, String),
+            Defined(String, String, Tm),
+        }
+        Ok(match Form::deserialize(d)? {
+            Form::Pair(place, var) => Listed {
+                place,
+                var,
+                value: None,
+            },
+            Form::Defined(place, var, t) => Listed {
+                place,
+                var,
+                value: Some(t),
+            },
+        })
+    }
 }
 
 /// A by-value `case` arm after its variant: the binder list, if written
@@ -626,7 +705,7 @@ pub enum Stmt {
     },
     Join {
         j: String,
-        listed: Vec<(String, String)>,
+        listed: Vec<Listed>,
         params: Vec<(String, LogicalTy)>,
         body: Box<Stmt>,
         rest: Box<Stmt>,
@@ -637,10 +716,10 @@ pub enum Stmt {
     },
     Loop {
         l: String,
-        listed: Vec<(String, String)>,
+        listed: Vec<Listed>,
         params: Vec<(String, LogicalTy)>,
         inits: Vec<LArg>,
-        exit_listed: Vec<(String, String)>,
+        exit_listed: Vec<Listed>,
         exit_params: Vec<(String, LogicalTy)>,
         body: Box<Stmt>,
         rest: Box<Stmt>,
@@ -708,6 +787,7 @@ pub enum Stmt {
         x: String,
         key: String,
         pin: String,
+        facts: Vec<String>,
         rest: Box<Stmt>,
     },
     /// `open p: T as <S.., a..> { s }` (`core.any.open`): the trait value
@@ -933,6 +1013,41 @@ pub enum FnResult {
     Places { components: Vec<(bool, Ty)> },
 }
 
+// The portable corpus uses false for ordinary functions. An entry
+// must identify its matching exit. A bare true cannot do that.
+mod scope_pair {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer>(exit: &Option<String>, out: S) -> Result<S::Ok, S::Error> {
+        if !out.is_human_readable() {
+            return exit.serialize(out);
+        }
+        match exit {
+            Some(name) => name.serialize(out),
+            None => out.serialize_bool(false),
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(input: D) -> Result<Option<String>, D::Error> {
+        if !input.is_human_readable() {
+            return Option::<String>::deserialize(input);
+        }
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Pair {
+            Exit(String),
+            Flag(bool),
+        }
+        match Pair::deserialize(input)? {
+            Pair::Exit(name) => Ok(Some(name)),
+            Pair::Flag(false) => Ok(None),
+            Pair::Flag(true) => Err(serde::de::Error::custom(
+                "scope entry requires the name of its exit",
+            )),
+        }
+    }
+}
+
 /// The one signature of a function (`core.syntax.functions`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -951,7 +1066,8 @@ pub struct FnSig {
     /// (`core.check.logical-results`). Only a function with no body has any.
     #[serde(default)]
     pub results: usize,
-    pub scope_enter: bool,
+    #[serde(with = "scope_pair")]
+    pub scope_enter: Option<String>,
     pub scope_exit: bool,
     pub c_abi: bool,
     pub drop_def: bool,
@@ -1034,6 +1150,10 @@ pub enum Intrinsic {
     Convert {
         mode: OpMode,
     },
+    /// A float and its same-width unsigned bits, in either direction.
+    FloatBits,
+    CharFrom,
+    CharCode,
     /// `drop<T>(move p)` (`core.ctx.drop`): ends a whole value of a type
     /// that is `Discard` and not plain.
     Drop,
@@ -1079,14 +1199,17 @@ impl Intrinsic {
     pub fn proved(self) -> bool {
         matches!(
             self,
-            Intrinsic::Arith {
-                mode: OpMode::Proved,
-                ..
-            } | Intrinsic::Neg {
-                mode: OpMode::Proved
-            } | Intrinsic::Convert {
-                mode: OpMode::Proved
-            }
+            Intrinsic::CharFrom
+                | Intrinsic::Arith {
+                    mode: OpMode::Proved,
+                    ..
+                }
+                | Intrinsic::Neg {
+                    mode: OpMode::Proved
+                }
+                | Intrinsic::Convert {
+                    mode: OpMode::Proved
+                }
         )
     }
 }
@@ -1096,6 +1219,9 @@ impl Intrinsic {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EnumDecl {
+    /// Declared `!Discard` independently of the payloads.
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub linear: bool,
     pub name: String,
     pub type_params: Vec<TyParam>,
     pub variants: Vec<(String, Vec<Ty>)>,
@@ -1126,6 +1252,8 @@ pub struct EnumDecl {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StructDecl {
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub c_abi: bool,
     pub name: String,
     pub type_params: Vec<TyParam>,
     pub indices: Vec<String>,
@@ -1188,6 +1316,15 @@ pub struct TraitDecl {
     /// Its associated types (`core.ty.assoc`).
     #[serde(default)]
     pub assocs: Vec<String>,
+    /// Associated types explicitly declared `?Discard` (`gen.assoc.discard`).
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub maybe_linear_assocs: Vec<String>,
+    /// Associated types declared `Copy` (`gen.assoc.copy`).
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub copy_assocs: Vec<String>,
+    /// Bounds required of an associated type, over Self and the trait parameters.
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub assoc_bounds: Vec<(String, Bound)>,
     /// `trait I: I' + ..`: its supertraits, which every implementer also
     /// implements and every bound `a: I` brings (`core.check.trait`).
     #[serde(default)]
@@ -1392,7 +1529,7 @@ impl Program {
     pub fn stored_library(self, st: &mut proverb_store::terms::Store) -> Result<Program, String> {
         let mut env = match kernel::admitted(st, &self) {
             Ok(env) => env,
-            Err((_, why)) => return Err(why),
+            Err(e) => return Err(e.why),
         };
         let mut out = self.without_body_terms(st);
         env.with_store(st, |env| {
@@ -1407,10 +1544,35 @@ impl Program {
         Ok(out)
     }
 
-    /// The program's own declarations after those of a prelude.
-    /// This program after `library`, leaving out what the library already
-    /// declares under the same name: the primitive operations and model
-    /// types that elaboration declares in every program it makes.
+    /// Export only the program's own declarations. The consumer
+    /// reconstructs the exact checked prefix from the toolchain.
+    pub fn declarations_after(self, base: &Program) -> Option<Program> {
+        if !self.extends_library(base) {
+            return None;
+        }
+        Some(Program {
+            pointer_width: self.pointer_width,
+            inductives: self.inductives.into_suffix(base.inductives.len()).collect(),
+            definitions: self
+                .definitions
+                .into_suffix(base.definitions.len())
+                .collect(),
+            structs: self.structs.into_suffix(base.structs.len()).collect(),
+            enums: self.enums.into_suffix(base.enums.len()).collect(),
+            traits: self.traits.into_suffix(base.traits.len()).collect(),
+            impls: self.impls.into_suffix(base.impls.len()).collect(),
+            perms: self.perms.into_suffix(base.perms.len()).collect(),
+            records: self.records.into_suffix(base.records.len()).collect(),
+            fns: self.fns.into_suffix(base.fns.len()).collect(),
+            trusted: self.trusted.into_suffix(base.trusted.len()).collect(),
+            erased_fns: self.erased_fns.into_suffix(base.erased_fns.len()).collect(),
+            bodies: self.bodies.into_suffix(base.bodies.len()).collect(),
+            statics: self.statics.into_suffix(base.statics.len()).collect(),
+            bound: self.bound.into_suffix(base.bound.len()).collect(),
+            reserved: self.reserved.into_suffix(base.reserved.len()).collect(),
+        })
+    }
+
     /// The same program, all of it shared by its clones and by the
     /// programs after it ([`crate::layered`]).
     pub fn freeze(&mut self) {
