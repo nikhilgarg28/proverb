@@ -6055,7 +6055,8 @@ impl<'a> Body<'a> {
         {
             self.tuples.insert(x.clone());
         }
-        self.hold_entries.insert(x.clone(), mem::take(&mut self.lent));
+        self.hold_entries
+            .insert(x.clone(), mem::take(&mut self.lent));
         self.push(Frame::HoldCall {
             x: x.clone(),
             f,
