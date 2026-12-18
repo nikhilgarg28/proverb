@@ -1175,10 +1175,10 @@ fn shared_deed_fields_keep_their_owners_and_indices() {
     let (prefix, _) = source.split_once("fn inspect<").unwrap();
     let paired = format!(
         r#"{prefix}
-logic fn same<R: ?Discard + Charter, k: Asset<R>>(
-    first: &Deed<R>(k, R::empty()), second: &Deed<R>(k, R::empty())
-) -> @(R::valid(R::empty())) {{
-    Deed<R>::validate(&first)
+#[attr(Erase)] fn same<R: ?Discard + Charter, k: Asset<R>, s: R>(
+    first: &Deed<R, k, s>, second: &Deed<R, k, s>
+) -> @(R::valid(s)) {{
+    Deed::validate(&first)
 }}
 
 fn inspect<R: ?Discard + Charter>(record: &Wrapped<R>, other: &Wrapped<R>) -> u32 {{
@@ -1199,8 +1199,9 @@ fn inspect<R: ?Discard + Charter>(record: &Wrapped<R>, other: &Wrapped<R>) -> u3
             "P0200",
         ),
         (
+            // moving the deed out of a `&` record
             paired.replace("let held = &record.owned;", "let held = record.owned;"),
-            "P0224",
+            "P0308",
         ),
         (
             paired.replace("let held = &record.owned;", "let held = &mut record.owned;"),
@@ -1209,10 +1210,11 @@ fn inspect<R: ?Discard + Charter>(record: &Wrapped<R>, other: &Wrapped<R>) -> u3
         (
             paired.replace(
                 "let held = &record.owned;",
-                "let (other_key, extra) = Deed<R>::create(R::empty(), R::valid_empty());
-             let held: Deed<R>(other_key, R::empty()) = &record.owned;",
+                "let (other_key, extra) = Deed::create(R::empty(), R::valid_empty());
+             let held: &Deed<R, other_key, record.stake> = &record.owned;",
             ),
-            "P0224",
+            // the record's deed is at its own asset, not a fresh one
+            "P0200",
         ),
         (
             source
@@ -1222,7 +1224,7 @@ fn inspect<R: ?Discard + Charter>(record: &Wrapped<R>, other: &Wrapped<R>) -> u3
                 )
                 .replace(
                     "if observed == extracted",
-                    "let proof = Deed<Piece>::validate(&loan); if observed == extracted",
+                    "let proof = Deed::validate(&loan); if observed == extracted",
                 ),
             "P0307",
         ),

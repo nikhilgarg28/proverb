@@ -9,10 +9,10 @@ help: begin the name with `_`, or remove it
 30 |     let _y = between(7);
 
 1 warning
-error[P0224]: no permission of type Abort is in scope for this call
+error[P0224]: no local of type `Abort` is in scope for this call
   --> app/main.prvb:32:5
    |
 32 |     assert(x == 5);
    |     ^^^^^^^^^^^^^^ here
-help: Ask the caller for `&Abort` in this function's `needs` block.
+help: Pass the value with `# (..)`, or add it to this function's `needs`.
 

@@ -6860,7 +6860,7 @@ fn chapter13_abort_borrows_the_root_only_for_the_bang_form() {
             d["message"]
                 .as_str()
                 .unwrap()
-                .contains("no permission of type Abort")
+                .contains("no local of type `Abort`")
         );
         assert!(d["help"][0]["text"].as_str().unwrap().contains("`&Abort`"));
     }
