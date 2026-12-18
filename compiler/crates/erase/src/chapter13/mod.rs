@@ -31,6 +31,7 @@
 
 mod body;
 mod data;
+mod functions;
 mod link;
 mod live;
 pub use live::{LibraryInstances, LinkedPatch, LiveSession, PendingRevision, Revision};
@@ -155,9 +156,8 @@ pub(crate) struct Cx<'p> {
     pub(crate) structs: FxMap<&'p str, &'p c::StructDecl>,
     pub(crate) enums: FxMap<&'p str, &'p c::EnumDecl>,
     // Positions are meaningful only within a Core-validated ordered namespace.
-    fn_ids: FxMap<&'p str, usize>,
+    functions: functions::Functions,
     track_reads: bool,
-    pub(crate) bodies: FxMap<&'p str, &'p c::Stmt>,
     /// The runtime statics, in declaration order: an IR static's index is
     /// its position here.
     pub(crate) statics: Vec<RuntimeStatic<'p>>,
@@ -178,7 +178,7 @@ pub(crate) struct RuntimeStatic<'p> {
 
 impl<'p> Cx<'p> {
     fn signature(&self, name: &str) -> Option<&'p c::FnSig> {
-        self.runtime_signature(*self.fn_ids.get(name)?)
+        self.runtime_signature(self.fn_id(name)?)
     }
 
     fn runtime_signature(&self, i: usize) -> Option<&'p c::FnSig> {
@@ -211,6 +211,7 @@ impl<'p> Cx<'p> {
         st: &'p proverb_store::terms::Store,
         p: &'p c::Program,
         target: proverb_target::Target,
+        prior: Option<functions::Rows>,
     ) -> Result<Cx<'p>> {
         let mut cx = Cx {
             p,
@@ -219,13 +220,7 @@ impl<'p> Cx<'p> {
             structs: p.structs.iter().map(|d| (d.name.as_str(), d)).collect(),
             enums: p.enums.iter().map(|d| (d.name.as_str(), d)).collect(),
             track_reads: false,
-            fn_ids: p
-                .fns
-                .iter()
-                .enumerate()
-                .map(|(i, (n, _))| (n.as_str(), i))
-                .collect(),
-            bodies: p.bodies.iter().map(|(n, b)| (n.as_str(), b)).collect(),
+            functions: functions::Functions::new(p, prior),
             statics: vec![],
             static_ids: FxMap::default(),
             constraints: Default::default(),
@@ -452,7 +447,7 @@ impl Specialization {
         match self {
             Specialization::AlwaysSpecialize => Compile::Specialized,
             Specialization::AlwaysShare => Compile::Shared,
-            Specialization::Threshold(n) => match cx.bodies.get(name) {
+            Specialization::Threshold(n) => match cx.body(name) {
                 Some(body) if statement_count(body) > n => Compile::Shared,
                 _ => Compile::Specialized,
             },

@@ -1954,7 +1954,7 @@ impl<'a, 'p> Fx<'a, 'p> {
     // Track even calls with no relocation (erased targets and intrinsics).
     // The instance's own declaration is checked separately by name.
     fn read_sig(&mut self, name: &str) -> Option<&'p c::FnSig> {
-        let i = self.cx.fn_ids.get(name).copied();
+        let i = self.cx.fn_id(name);
         if self.cx.track_reads && self.reads.last() != Some(&i) {
             self.reads.push(i);
         }
@@ -2097,7 +2097,7 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowere
     }
     let result_rt = result_rty(cx, &closed.ret)?;
     let result = fx.type_id(result_rt);
-    let body = match cx.bodies.get(inst.name.as_str()) {
+    let body = match cx.body(inst.name.as_str()) {
         Some(b) => Some(fx.block(b)?),
         None => fx.shared_lifetime(&inst.name, &closed, &params, result)?,
     };

@@ -59,13 +59,13 @@ impl LibraryInstances {
             && p.traits.len() == base.traits.len()
             && p.impls.len() == base.impls.len()
             // No new definition of a previously bodyless library function.
-            && p.bodies.iter().skip(base.bodies.len()).all(|(n,_)| cx.fn_ids[n.as_str()] >= count))
+            && p.bodies.iter().skip(base.bodies.len()).all(|(n,_)| cx.fn_id(n).is_some_and(|id| id >= count)))
         .then_some(base)
     }
 
     // The same eligibility test guards both batch and live publication.
     fn exportable(cx: &Cx<'_>, base: &c::Program, input: &Instance, body: &Lowered) -> bool {
-        let Some(&i) = cx.fn_ids.get(input.name.as_str()) else {
+        let Some(i) = cx.fn_id(&input.name) else {
             return false;
         };
         // Even an erased call can read a signature. A negative read can
@@ -166,6 +166,7 @@ struct Entry {
 }
 struct Snapshot {
     index: link::Discovery,
+    functions: super::functions::Rows,
     target: Target,
     policy: Specialization,
     constraints: super::body::Constraints,
@@ -550,10 +551,13 @@ impl<'p> PendingRevision<'_, 'p> {
             return Ok(revision);
         }
 
-        let prior = last
-            .as_mut()
-            .zip(local)
-            .map(|(old, delta)| (std::mem::take(&mut old.constraints), delta));
+        let prior = last.as_mut().zip(local).map(|(old, delta)| {
+            (
+                std::mem::take(&mut old.constraints),
+                std::mem::take(&mut old.functions),
+                delta,
+            )
+        });
         let (mut plan, changed) = Erasure::prepare(&checked, target, policy, prior)?;
         plan.cx.track_reads = true;
         let cx = &plan.cx;
@@ -577,6 +581,7 @@ impl<'p> PendingRevision<'_, 'p> {
                         patch: Some((base, linked)),
                     };
                     old.constraints = plan.cx.constraints;
+                    old.functions = plan.cx.functions.finish();
                     *publish = last;
                     return Ok(revision);
                 }
@@ -600,7 +605,7 @@ impl<'p> PendingRevision<'_, 'p> {
             }
             let name = input.name.as_str();
             if !signatures.is_empty()
-                && (cx.fn_ids.get(name).is_some_and(|i| signatures.contains(i))
+                && (cx.fn_id(name).is_some_and(|i| signatures.contains(&i))
                     || entry
                         .body
                         .reads
@@ -674,6 +679,7 @@ impl<'p> PendingRevision<'_, 'p> {
             target,
             policy,
             constraints: plan.cx.constraints,
+            functions: plan.cx.functions.finish(),
             slots,
             by_name,
             ir: ir.clone(),

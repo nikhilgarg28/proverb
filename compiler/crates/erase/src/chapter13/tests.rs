@@ -142,7 +142,7 @@ fn an_error_is_located_at_its_statement_in_every_chain() {
         for path in all {
             let mut broken = program.clone();
             break_at(&mut broken.bodies[main].1, &path).unwrap();
-            let cx = Cx::new(st, &broken, proverb_target::Target::LITTLE_64).unwrap();
+            let cx = Cx::new(st, &broken, proverb_target::Target::LITTLE_64, None).unwrap();
             let Err(e) = link::lower_one(&cx, Specialization::AlwaysSpecialize, &instance) else {
                 panic!("{name}: no error at {path:?}");
             };
@@ -376,18 +376,24 @@ fn concrete_abi_requirements_propagate_and_retract_across_dynamic_edges() {
     assert!(!constraints.contains("id"));
     assert!(!constraints.contains("nest"));
 
-    // nest<T> calls id<GPair<T>>. Change only id's availability in the
-    // index, keeping the original caller summary across both transitions.
-    let body = cx.bodies.remove("id").unwrap();
+    // nest<T> calls id<GPair<T>>. Keep the original caller summary
+    // while removing and restoring the callee definition.
+    let mut without = p.clone();
+    without.bodies.retain(|(name, _)| name != "id");
+    let missing = Cx::new(cx.st, &without, cx.target, None).unwrap();
+    assert!(missing.body("id").is_none());
     assert_eq!(
-        constraints.update(&cx, std::iter::once("id")),
+        constraints.update(&missing, std::iter::once("id")),
         ["id".to_string(), "nest".to_string()].into()
     );
     assert!(constraints.contains("id"));
     assert!(constraints.contains("nest"));
     assert!(!constraints.contains("mk"));
-    assert!(constraints.update(&cx, std::iter::once("id")).is_empty());
-    cx.bodies.insert("id", body);
+    assert!(
+        constraints
+            .update(&missing, std::iter::once("id"))
+            .is_empty()
+    );
     assert_eq!(
         constraints.update(&cx, std::iter::once("id")),
         ["id".to_string(), "nest".to_string()].into()

@@ -390,6 +390,20 @@ fn live_edits_recheck_and_relower_only_the_changed_leaf() {
         second.interface().program()
     ));
 
+    // Core keys bodies by name. Moving them without changing their
+    // contents skips erasure altogether, so the retained directory still
+    // points to the old slots when the next edit arrives.
+    let main = p.bodies.iter().position(|(n, _)| n == "main").unwrap();
+    let old_main = p.bodies[main].clone();
+    p.bodies[main] = p.bodies[leaf].clone();
+    p.bodies[leaf] = old_main;
+    let leaf = main;
+    let moved = session
+        .update(&mut st, &p, target, AlwaysSpecialize, 2)
+        .unwrap();
+    assert_eq!(moved.lowered_instances, 0);
+    assert!(Arc::ptr_eq(moved.ir(), &pinned));
+
     // Change a constant while preserving both the call graph and the ABI.
     let mut edited =
         c::terms::with_store(&mut st, || serde_json::to_value(&p.bodies[leaf].1).unwrap());
@@ -580,6 +594,21 @@ fn live_edits_recheck_and_relower_only_the_changed_leaf() {
         **generic_call.ir(),
         erase_with(generic_call.checked(), target, AlwaysShare, 1).unwrap()
     );
+
+    // An unchanged signature list and body count need not mean that
+    // the same functions are defined. Swap which function is bodyless.
+    for absent in ["leaf", "alternate", "leaf"] {
+        let mut partial = p.clone();
+        partial.bodies.retain(|(name, _)| name != absent);
+        let live = session
+            .update(&mut st, &partial, target, AlwaysShare, 3)
+            .unwrap();
+        assert_eq!(
+            **live.ir(),
+            erase_with(live.checked(), target, AlwaysShare, 1).unwrap()
+        );
+        assert!(live.ir().functions[root(live.ir(), absent)].body.is_none());
+    }
 
     // A changed declaration order can change the linked function numbers.
     // Do not carry those numbers or a prior interface into the new revision.

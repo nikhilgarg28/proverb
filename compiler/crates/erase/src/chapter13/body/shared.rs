@@ -1355,7 +1355,7 @@ pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
         fx.names.insert(x, Bind::Dyn(l, t));
     }
     let result_id = fx.type_id(result);
-    let body = match cx.bodies.get(inst.name.as_str()) {
+    let body = match cx.body(inst.name.as_str()) {
         Some(b) => fx.block(b)?,
         None => return Err(unsupported("a bodiless generic function, shared")),
     };
@@ -2530,7 +2530,7 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
     if sig.type_params.iter().any(|p| sig.closed.contains(&p.name)) {
         return Some(Requirement::Concrete);
     }
-    let Some(body) = cx.bodies.get(name) else {
+    let Some(body) = cx.body(name) else {
         // An external declaration has no body to share.
         return Some(Requirement::Concrete);
     };

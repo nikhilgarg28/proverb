@@ -1,0 +1,87 @@
+//! Erasure's function directory owns only positions. Core has already
+//! checked that each name has one signature and at most one body.
+use super::c;
+use hashbrown::HashTable;
+use proverb_core::intern::FxHasher;
+use std::hash::{Hash, Hasher};
+use std::sync::OnceLock;
+
+fn hash(name: &str) -> u64 {
+    let mut h = FxHasher::default();
+    name.hash(&mut h);
+    h.finish()
+}
+
+struct Row {
+    signature: usize,
+    body: Option<usize>,
+}
+
+#[derive(Default)]
+pub(super) struct Rows(HashTable<Row>);
+
+impl Rows {
+    fn new(p: &c::Program) -> Self {
+        let mut table = HashTable::with_capacity(p.fns.len());
+        for (signature, (name, _)) in p.fns.iter().enumerate() {
+            table.insert_unique(
+                hash(name),
+                Row {
+                    signature,
+                    body: None,
+                },
+                |r| hash(&p.fns[r.signature].0),
+            );
+        }
+        for (i, (name, _)) in p.bodies.iter().enumerate() {
+            let row = table
+                .find_mut(hash(name), |r| p.fns[r.signature].0 == *name)
+                .expect("checked body has a signature");
+            row.body = Some(i);
+        }
+        Self(table)
+    }
+
+    fn get(&self, p: &c::Program, name: &str) -> Option<&Row> {
+        self.0.find(hash(name), |r| p.fns[r.signature].0 == name)
+    }
+}
+
+/// A live delta can preserve signature order and body membership while
+/// reordering definitions. Check the requested slot against this revision.
+/// Repair once on the first moved body, even under concurrent lowering.
+pub(super) struct Functions {
+    rows: Rows,
+    reordered: OnceLock<Rows>,
+}
+
+impl Functions {
+    pub(super) fn new(p: &c::Program, prior: Option<Rows>) -> Self {
+        Self {
+            rows: prior.unwrap_or_else(|| Rows::new(p)),
+            reordered: OnceLock::new(),
+        }
+    }
+
+    pub(super) fn finish(self) -> Rows {
+        self.reordered.into_inner().unwrap_or(self.rows)
+    }
+}
+
+impl<'p> super::Cx<'p> {
+    pub(super) fn fn_id(&self, name: &str) -> Option<usize> {
+        Some(self.functions.rows.get(self.p, name)?.signature)
+    }
+
+    pub(super) fn body(&self, name: &str) -> Option<&'p c::Stmt> {
+        let p = self.p;
+        let index = &self.functions;
+        let slot = index.rows.get(p, name)?.body?;
+        let (found, body) = &p.bodies[slot];
+        if found == name {
+            return Some(body);
+        }
+        let repaired = index.reordered.get_or_init(|| Rows::new(p));
+        Some(&p.bodies[repaired.get(p, name)?.body?].1)
+    }
+}

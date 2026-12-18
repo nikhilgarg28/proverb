@@ -197,6 +197,15 @@ only when its full instance input, own declaration, signature reads, body
 and forced specialization still agree. These positions never leave the
 session. One-shot lowering skips read recording.
 
+Batch and live lowering use one name index for signatures and bodies.
+Its rows own only positions. Lookups compare the full name against the
+current signature. A live body edit can retain the index when Core reused
+declaration checks, which confirms both signature order and which
+functions have bodies. The body order is independent. Validate the name
+at a requested body position, even after a no-op revision. The first
+mismatch rebuilds the index once for all workers. Only a successful link
+or patch publishes the repaired index.
+
 A no-op retains the linked program. In sharing profiles each generic declaration
 records whether it requires specialization or depends on the availability
 of shared callees. A Closed type parameter, a missing body or an unavailable
