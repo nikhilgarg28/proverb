@@ -612,6 +612,16 @@ fn found(resolved: &proverb_resolve::Resolved, checked: &proverb_types::Checked)
     bytes
 }
 
+#[test]
+fn sibling_targets_share_library_signatures_and_own_their_client_rows() {
+    let (_, a) = after_prefix(PackageSource::from_example("fn left() -> u32 { 1u32 }"));
+    let (_, b) = after_prefix(PackageSource::from_example("fn right() -> u32 { 2u32 }"));
+    assert!(std::ptr::eq(&a.sigs.fns[0], &b.sigs.fns[0]));
+    assert!(std::ptr::eq(&a.sigs.impls[0], &b.sigs.impls[0]));
+    assert_eq!(a.sigs.fns.iter().next_back().unwrap().name, "left");
+    assert_eq!(b.sigs.fns.iter().next_back().unwrap().name, "right");
+}
+
 /// A program checked after the standard library's prefix (its resolution,
 /// identities and signatures found alone) is checked as it is with the
 /// library: every test package and litmus program.

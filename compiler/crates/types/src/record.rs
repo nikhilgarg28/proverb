@@ -169,29 +169,29 @@ impl Keyed for ImplKey {
 /// A table of declarations by number that records what is read of it.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct Table<T, K> {
-    entries: Vec<T>,
+pub struct Table<T: Clone, K> {
+    entries: proverb_layered::LayeredVec<T>,
     #[serde(skip)]
     key: std::marker::PhantomData<fn(K)>,
 }
 
-impl<T, K> Default for Table<T, K> {
+impl<T: Clone, K> Default for Table<T, K> {
     fn default() -> Self {
         Self {
-            entries: Vec::new(),
+            entries: Default::default(),
             key: std::marker::PhantomData,
         }
     }
 }
 
-impl<T, K: Keyed<Key = usize>> Table<T, K> {
+impl<T: Clone, K: Keyed<Key = usize>> Table<T, K> {
     pub fn get(&self, i: usize) -> Option<&T> {
         record(K::dep(i));
         self.entries.get(i)
     }
     /// Every entry: a read of the whole table.
     #[track_caller]
-    pub fn iter(&self) -> std::slice::Iter<'_, T> {
+    pub fn iter(&self) -> impl DoubleEndedIterator<Item = &T> {
         record(Dep::Whole);
         self.entries.iter()
     }
@@ -206,29 +206,33 @@ impl<T, K: Keyed<Key = usize>> Table<T, K> {
     pub fn push(&mut self, entry: T) {
         self.entries.push(entry);
     }
-    pub fn iter_mut(&mut self) -> std::slice::IterMut<'_, T> {
-        self.entries.iter_mut()
+    pub fn freeze(&mut self) {
+        self.entries.freeze();
+    }
+    pub fn clients_mut(&mut self) -> std::slice::IterMut<'_, T> {
+        self.entries.suffix_mut().iter_mut()
     }
     pub fn get_mut(&mut self, i: usize) -> Option<&mut T> {
-        self.entries.get_mut(i)
+        (i < self.entries.len()).then(|| &mut self.entries[i])
     }
     /// The entries without recording: for the collection of signatures and
     /// for later stages, which run outside any body's scope.
-    pub fn unrecorded(&self) -> &[T] {
+    pub fn unrecorded(&self) -> &proverb_layered::LayeredVec<T> {
         &self.entries
     }
 }
 
-impl<'a, T, K: Keyed<Key = usize>> IntoIterator for &'a Table<T, K> {
+impl<'a, T: Clone, K: Keyed<Key = usize>> IntoIterator for &'a Table<T, K> {
     type Item = &'a T;
-    type IntoIter = std::slice::Iter<'a, T>;
+    type IntoIter = <&'a proverb_layered::LayeredVec<T> as IntoIterator>::IntoIter;
     #[track_caller]
     fn into_iter(self) -> Self::IntoIter {
-        self.iter()
+        record(Dep::Whole);
+        self.entries.iter()
     }
 }
 
-impl<'a, T, K> IntoIterator for &'a mut Table<T, K> {
+impl<'a, T: Clone, K> IntoIterator for &'a mut Table<T, K> {
     type Item = &'a mut T;
     type IntoIter = std::slice::IterMut<'a, T>;
     fn into_iter(self) -> Self::IntoIter {
@@ -236,7 +240,7 @@ impl<'a, T, K> IntoIterator for &'a mut Table<T, K> {
     }
 }
 
-impl<T, K> IntoIterator for Table<T, K> {
+impl<T: Clone, K> IntoIterator for Table<T, K> {
     type Item = T;
     type IntoIter = std::vec::IntoIter<T>;
     fn into_iter(self) -> Self::IntoIter {
@@ -244,22 +248,22 @@ impl<T, K> IntoIterator for Table<T, K> {
     }
 }
 
-impl<T, K> Extend<T> for Table<T, K> {
+impl<T: Clone, K> Extend<T> for Table<T, K> {
     fn extend<I: IntoIterator<Item = T>>(&mut self, iter: I) {
         self.entries.extend(iter);
     }
 }
 
-impl<T, K> From<Vec<T>> for Table<T, K> {
+impl<T: Clone, K> From<Vec<T>> for Table<T, K> {
     fn from(entries: Vec<T>) -> Self {
         Self {
-            entries,
+            entries: entries.into(),
             key: std::marker::PhantomData,
         }
     }
 }
 
-impl<T, K: Keyed<Key = usize>> Index<usize> for Table<T, K> {
+impl<T: Clone, K: Keyed<Key = usize>> Index<usize> for Table<T, K> {
     type Output = T;
     fn index(&self, i: usize) -> &T {
         record(K::dep(i));
@@ -267,7 +271,7 @@ impl<T, K: Keyed<Key = usize>> Index<usize> for Table<T, K> {
     }
 }
 
-impl<T, K: Keyed<Key = usize>> IndexMut<usize> for Table<T, K> {
+impl<T: Clone, K: Keyed<Key = usize>> IndexMut<usize> for Table<T, K> {
     fn index_mut(&mut self, i: usize) -> &mut T {
         &mut self.entries[i]
     }
@@ -467,4 +471,24 @@ impl<D: MapKey, T> Extend<(D::Key, T)> for Map<D, T> {
     fn extend<I: IntoIterator<Item = (D::Key, T)>>(&mut self, iter: I) {
         self.entries.extend(iter);
     }
+}
+
+#[test]
+fn extending_a_signature_table_shares_the_prefix_and_keeps_flat_encoding() {
+    let mut base: Table<String, FnKey> = vec!["std".to_owned()].into();
+    base.freeze();
+    let mut extended = base.clone();
+    extended.push("client".into());
+    for name in extended.clients_mut() {
+        name.push('!');
+    }
+    assert!(std::ptr::eq(&base[0], &extended[0]));
+    let wire = postcard::to_allocvec(&extended).unwrap();
+    let flat = vec!["std".to_owned(), "client!".to_owned()];
+    assert_eq!(wire, postcard::to_allocvec(&flat).unwrap());
+    let decoded: Table<String, FnKey> = postcard::from_bytes(&wire).unwrap();
+    assert_eq!(decoded.unrecorded(), extended.unrecorded());
+    extended[0].push('?');
+    assert_eq!(base[0], "std");
+    assert_eq!(extended[0], "std?");
 }

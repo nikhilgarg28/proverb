@@ -1,9 +1,6 @@
 //! Lists, maps and sets in two layers: a shared, frozen base and what is
-//! added over it. The standard library's Core program and elaboration's
-//! view of it are made once; a build extends them with its own
-//! declarations, and copying them would cost each build as much as the
-//! library is large. A clone shares the base and copies only what was
-//! added since it was frozen.
+//! added over it. Typing, elaboration and Core can each hold their
+//! standard library once. Clones share the base and copy only additions.
 //!
 //! As a value, a layered collection is the one its layers make together:
 //! a list is the base's items then its own; in a map, an entry added over
@@ -383,6 +380,10 @@ impl<T: Clone> LayeredVec<T> {
         if self.own.is_empty() {
             return;
         }
+        if self.base.is_empty() {
+            self.base = Arc::new(std::mem::take(&mut self.own));
+            return;
+        }
         let all: Vec<T> = self.iter().cloned().collect();
         *self = LayeredVec {
             base: Arc::new(all),
@@ -404,7 +405,7 @@ impl<T: Clone> LayeredVec<T> {
 
     /// Move out the tail after a validated prefix, without flattening
     /// the frozen library when the boundary is at or past its end.
-    pub(crate) fn into_suffix(self, prefix: usize) -> impl Iterator<Item = T> {
+    pub fn into_suffix(self, prefix: usize) -> impl Iterator<Item = T> {
         if let Some(skip) = prefix.checked_sub(self.base.len()) {
             self.own.into_iter().skip(skip)
         } else {
@@ -414,20 +415,20 @@ impl<T: Clone> LayeredVec<T> {
 
     /// A consumer retaining a projection of the suffix can compare the
     /// frozen prefix by identity, without visiting the library again.
-    pub(crate) fn layers(&self) -> (&Arc<Vec<T>>, &[T]) {
+    pub fn layers(&self) -> (&Arc<Vec<T>>, &[T]) {
         (&self.base, &self.own)
     }
 
     /// Hold the frozen layer by identity and copy only selected client
     /// rows. A different frozen layer conservatively misses even if equal.
-    pub(crate) fn select_clients(&self, select: impl Fn(&T) -> bool) -> Self {
+    pub fn select_clients(&self, select: impl Fn(&T) -> bool) -> Self {
         Self {
             base: self.base.clone(),
             own: self.own.iter().filter(|row| select(row)).cloned().collect(),
         }
     }
 
-    pub(crate) fn matches_clients(&self, current: &Self, select: impl Fn(&T) -> bool) -> bool
+    pub fn matches_clients(&self, current: &Self, select: impl Fn(&T) -> bool) -> bool
     where
         T: Eq,
     {
@@ -440,7 +441,7 @@ impl<T: Clone> LayeredVec<T> {
 
     /// Compare under an equivalence relation. As with exact equality,
     /// an immutable prefix shared by both revisions compares to itself.
-    pub(crate) fn same_by(&self, other: &Self, same: impl Fn(&T, &T) -> bool) -> bool {
+    pub fn same_by(&self, other: &Self, same: impl Fn(&T, &T) -> bool) -> bool {
         if self.len() != other.len() {
             return false;
         }
@@ -451,7 +452,7 @@ impl<T: Clone> LayeredVec<T> {
         }
     }
 
-    pub(crate) fn common_prefix_len(&self, other: &Self) -> usize
+    pub fn common_prefix_len(&self, other: &Self) -> usize
     where
         T: Eq,
     {
@@ -473,7 +474,7 @@ impl<T: Clone> LayeredVec<T> {
 
     /// Compare the complete prefix. Frozen library tables normally share
     /// their allocation, even after appending program declarations.
-    pub(crate) fn starts_with(&self, first: &Self) -> bool
+    pub fn starts_with(&self, first: &Self) -> bool
     where
         T: PartialEq,
     {
@@ -508,6 +509,12 @@ impl<T: Clone> LayeredVec<T> {
             return Some(&mut self.own[i]);
         }
         self.make_mut().iter_mut().find(|x| which(x))
+    }
+
+    /// Mutate only the values appended since freezing. Iterating the
+    /// complete table mutably would unnecessarily detach the base.
+    pub fn suffix_mut(&mut self) -> &mut [T] {
+        &mut self.own
     }
 
     pub fn iter_mut(&mut self) -> std::slice::IterMut<'_, T> {

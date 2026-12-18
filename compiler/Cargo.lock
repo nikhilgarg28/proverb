@@ -997,6 +997,7 @@ dependencies = [
  "blake3",
  "num-bigint",
  "num-traits",
+ "proverb-layered",
  "proverb-store",
  "proverb-unify",
  "proverb-work",
@@ -1078,6 +1079,13 @@ dependencies = [
  "proverb-work",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "proverb-layered"
+version = "0.0.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]
@@ -1180,6 +1188,7 @@ version = "0.0.0"
 dependencies = [
  "blake3",
  "postcard",
+ "proverb-layered",
  "proverb-resolve",
  "proverb-syntax",
  "proverb-target",

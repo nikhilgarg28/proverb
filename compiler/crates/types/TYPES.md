@@ -58,6 +58,15 @@ audience of the signature and its receiver. A replayed opening refers to
 the current definition by identity, so a change in that definition can
 invalidate the signature even when the caller's types are reused.
 
+A `TypesPrefix` freezes the function and implementation tables after the
+standard library's signatures and reports are complete. Each target appends
+its own rows to the same immutable prefix. The ordinary signature passes
+mutate only the appended rows. Folding a module spec can renumber
+implementations and may detach the table. Numbered reads still record
+the same dependencies. Serialization writes one sequence in declaration
+order, independent of how it was assembled. The shared collection lives
+in `proverb-layered`, so typing can use it independently of Core.
+
 With a checked standard library, `check_for_export` exports each client
 declaration on its worker. An implementation checks and exports its
 associated type values together. Each method has its own job. An aggregate

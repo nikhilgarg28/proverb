@@ -959,3 +959,51 @@ With both changes, the 1,000-function warm AOT edit from M3-11 used
 220,682,908 driver instructions versus 227,258,287 on f3b812db9,
 down 2.9%. One Callgrind dump per version, with brk growth warnings.
 The cold small Core check used 655,390,452 versus 655,405,092.
+
+### M3-13 · Share frozen library signatures
+
+Same single-worker 1,000-function warm leaf edit as M3-12. One
+Callgrind dump for each version, including the brk growth warnings on
+both. Counts include callees, so the rows overlap.
+
+| Instructions | 44159e0c8 | Shared signatures | Change |
+| --- | ---: | ---: | ---: |
+| Signature collection | 27,399,838 | 17,814,126 | −35.0% |
+| Typing | 84,084,949 | 74,440,402 | −11.5% |
+| Whole driver | 220,682,908 | 205,722,888 | −6.8% |
+
+The old function vector clone alone used 6,320,992 instructions. Sharing
+also avoids dropping the copies. The cold litmus package typing pass
+used 2,501,789,312 versus 2,497,778,788 instructions (+0.16%). This
+workload includes diagnostics. The small cold Core check used
+655,387,423 versus 655,390,452.
+
+For M3-11 through M3-13 together, ran `perf/session.py --functions
+10000 --samples 10` with two workers in baseline, candidate, candidate,
+baseline order. Each run used both modes. Each row gives medians for
+20 warm edits per version in ms. Stage times sum the two targets
+within each request before taking the median.
+
+| Mode | Metric | 3dddfde43 | M3-13 |
+| --- | --- | ---: | ---: |
+| AOT | Load modules | 19.45 | 11.19 |
+| AOT | Typing | 232.31 | 247.09 |
+| AOT | First result | 402.97 | 413.63 |
+| Jitter | Load modules | 19.46 | 11.45 |
+| Jitter | Typing | 251.81 | 248.36 |
+| Jitter | First result | 416.25 | 405.91 |
+
+Loading improved consistently. First-result timings moved in opposite
+directions. Even the two baseline Jitter runs differed by 49 ms in
+their medians, so this does not establish an overall latency gain.
+
+Repeated with one worker and only the M3-13 change, candidate first and
+last. AOT went from 301.96 to 306.21 ms and Jitter from 300.07 to
+325.68 ms (+8.5%). Treat that Jitter slowdown as open. The driver's
+largest observed peak across the warm Jitter requests fell from 391,040
+to 378,780 KiB. Counts for a single 10,000-function AOT edit under
+Callgrind (same brk warning) fell from 1,342,079,906 to 1,325,425,520
+overall, 656,917,757 to 645,960,765 for typing, and 163,887,718 to
+153,963,693 for signature collection. The savings from sharing library
+rows are roughly fixed as the client grows. Two workers cost more than
+one here. Measure dispatch overhead separately from signature reuse.

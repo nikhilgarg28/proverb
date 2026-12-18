@@ -3017,6 +3017,8 @@ impl Merged {
     pub(crate) fn done(mut sigs: Sigs, resolved: &Resolved) -> Merged {
         let files = resolved.world.files.len();
         sigs.done_files = files as u32;
+        sigs.fns.freeze();
+        sigs.impls.freeze();
         // what the passes' queries met: a program's are its own
         sigs.checked_programs = Default::default();
         Merged { sigs, files }
@@ -3151,7 +3153,7 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
     // query or export. A written definition always wins, even if malformed.
     for imp in sigs
         .impls
-        .iter_mut()
+        .clients_mut()
         .filter(|i| i.file.0 >= sigs.done_files)
     {
         let Some((Def::Item(id), _)) = &imp.interface else {
@@ -3225,7 +3227,7 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
                 matches!(sigs.interner.global_kind(field.ty), Kind::Std(Std::Deed, _)))))
     };
     let done = sigs.done_files;
-    for f in sigs.fns.iter_mut().filter(|f| f.file.0 >= done) {
+    for f in sigs.fns.clients_mut().filter(|f| f.file.0 >= done) {
         f.record_needs.retain(|need| has_deed_record(need.ty));
         f.record_gives.retain(|given| has_deed_record(given.ty));
         if !f.logic || f.permission_step {
