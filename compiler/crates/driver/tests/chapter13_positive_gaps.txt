@@ -106,7 +106,6 @@ perm-fungible/record-requirement-fungible-variant-2.accept.prvb P0300
 perm-fungible/record-requirement-fungible.accept.prvb P0300
 perm-fungible/record-requirement-law-bounds.accept.prvb P0300
 perm-fungible/unit-fungible-witness.accept.prvb P0202
-perm-record/calls-pass-owned-records.accept.prvb P0312
 perm-record/calls-shared-permission-requirements.accept.prvb P0300
 perm-record/charter-bounded-permission.accept.prvb P0200
 perm-record/charter-generic-permission.accept.prvb P0202
