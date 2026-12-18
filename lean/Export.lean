@@ -97,7 +97,8 @@ def main (args : List String) : IO UInt32 := do
             IO.FS.writeFile s!"{dir}/{name}.reject.core" (CoreSpec.Print.program f.program)
           | none =>
             rejected := rejected + 1
-            IO.eprintln s!"{name}: accepted, with a planted mistake"
+            IO.eprintln s!"{name}: accepted, with a planted mistake (see {name}.planted.core)"
+            IO.FS.writeFile s!"{dir}/{name}.planted.core" (CoreSpec.Print.program f.program)
       IO.println s!"wrote {count} programs and {count} with a planted mistake to {dir}, {rejected} wrong verdicts"
       pure (if rejected == 0 then 0 else 1)
   | ["chapter13", dir] =>
