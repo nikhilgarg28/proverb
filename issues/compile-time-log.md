@@ -148,3 +148,23 @@ objects hit. Changing the report to take the success path reuses three
 plans and creates two. The final edit to the uncalled reader reuses
 all five. These counts cover requested functions only. They exclude
 whole-target admission, eligibility checks and interface publication.
+
+### Live header reuse and the session benchmark
+
+At d20f59ea5, three alternating paired runs against 14333f895, one
+pinned CPU, release, no KV. The package had 300 structs and readers
+plus a leaf and a test. A fixed-width local rename now keeps the
+environment in both targets. After five warmups per binary each run
+measured 20 edits and 20 repeats. Median combined typecheck and
+frontend time on edits went from 21.2–21.9 ms to 17.8–18.3 ms and
+on repeats from 18.3–18.8 ms to 17.7–17.8 ms.
+
+On the same revision, perf/session.py defaults, release with Jitter,
+two jobs, shared compiler and execution KV per run, 10,000 functions,
+one warmup then 20 leaf edits per mode. Resident AOT first result
+median 1,525 ms (p95 1,711) and Jitter 1,487 ms (p95 1,632).
+Median typecheck across production and test targets costs 965 and
+906 ms respectively, even with only one typed body miss per target.
+Loading modules costs another 334 and 354 ms. These wall times include
+the test report and all admission work. Each result carries the
+current edited value.

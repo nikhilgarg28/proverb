@@ -1,0 +1,111 @@
+"""Measure development test sessions and validate the result of each edit."""
+import argparse
+import contextlib
+import json
+import math
+import os
+from pathlib import Path
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+
+
+def launch(stack, compiler, root, jobs, jitter):
+    log = stack.enter_context((root / "stderr").open("w"))
+    args = [compiler, "test", "--session", "--timings", "-j", str(jobs)]
+    if jitter:
+        args.append("--jitter")
+    process = stack.enter_context(subprocess.Popen(
+        args + ["report"], cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=log, text=True, env=dict(os.environ, PROVERB_KV_DIR=str(root / "kv")),
+    ))
+    return process
+
+
+def request(process, revision, start, expected, jitter):
+    print("run", file=process.stdin, flush=True)
+    report = None
+    for line in process.stdout:
+        now = time.perf_counter_ns()
+        event = json.loads(line)
+        if event.get("event") == "finished":
+            if report is not None or event.get("code") != expected or event.get("name") != "report":
+                raise RuntimeError(event)
+            report = now
+        if event.get("event") == "revision-complete":
+            if report is None or event["revision"] != revision or event["success"]:
+                raise RuntimeError(event)
+            stages = event["stages"]
+            if any(s["stage"] == "jitter-unit" for s in stages) != jitter:
+                raise RuntimeError("unexpected execution path")
+            return dict(result_ms=(report-start)/1e6, complete_ms=(now-start)/1e6,
+                        stages=stages)
+    raise RuntimeError(f"driver stopped with status {process.wait()}")
+
+
+def measure(args, root, jitter):
+    (root / "src").mkdir(parents=True)
+    (root / "Proverb.toml").write_text('[package]\nname = "suite"\n')
+    prefix = "".join(f"fn unused_{i}() -> u32 {{ {i}u32 }}\n"
+                     for i in range(args.functions - 3))
+    mode = "jitter" if jitter else "aot"
+    with contextlib.ExitStack() as stack:
+        process = None
+        for i in range(args.samples + 1):
+            value = 10000 + i
+            source = (prefix + f"fn leaf() -> u32 {{ {value}u32 }}\n"
+                      "fn caller() -> u32 { leaf() }\n"
+                      "#[test] fn report() -> Result<(),u32> { Err(caller()) }\n")
+            (root / "src/lib.prvb").write_text(source)
+            start = time.perf_counter_ns()
+            if process is None:
+                process = launch(stack, args.compiler, root, args.jobs, jitter)
+            row = request(process, 1 if args.fresh else i+1, start, value, jitter)
+            row.update(mode=mode, fresh=args.fresh, functions=args.functions,
+                       jobs=args.jobs, sample=i, expected=value)
+            status = Path(f"/proc/{process.pid}/status")
+            if status.is_file():
+                for line in status.read_text().splitlines():
+                    if line.startswith("VmHWM:"):
+                        row["driver_peak_kib"] = int(line.split()[1])
+            print(json.dumps(row), flush=True)
+            if args.fresh or i == args.samples:
+                process.stdin.close()
+                # The guest deliberately returns the edited value via Err.
+                if process.wait() != 1:
+                    raise RuntimeError("driver did not report the expected failing test")
+                stack.close()
+                process = None
+            if i:
+                yield row["result_ms"]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("compiler", type=Path)
+    parser.add_argument("--functions", type=int, default=10000)
+    parser.add_argument("--samples", type=int, default=20)
+    parser.add_argument("--jobs", type=int, default=2)
+    parser.add_argument("--fresh", action="store_true")
+    args = parser.parse_args()
+    args.compiler = args.compiler.resolve(strict=True)
+    if args.functions < 3 or args.samples < 1 or args.jobs < 1:
+        parser.error("need at least three functions, one sample and one job")
+    for jitter in [False, True]:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            try:
+                times = sorted(measure(args, root, jitter))
+            except Exception:
+                if (root / "stderr").exists():
+                    print((root / "stderr").read_text()[-2000:], file=sys.stderr)
+                raise
+            p95 = times[math.ceil(0.95 * len(times))-1]
+            print("jitter" if jitter else "aot", f"median {statistics.median(times):.2f} ms",
+                  f"p95 {p95:.2f} ms", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()

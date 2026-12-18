@@ -456,3 +456,30 @@ and +1.213% in elaboration instructions. The new lifetime proof uses 9.38
 million elaboration instructions. The baseline rejects that fixture.
 Small-core checking changes +0.015%. The artifact retains sources, binary
 hashes, verdicts and samples.
+
+## Development session comparison
+
+Build the release driver with the Jitter feature on Linux x86-64 with
+LLVM 19. From the repository root, run both commands with that binary.
+
+```sh
+python3 perf/session.py /path/to/proverb > resident.jsonl
+python3 perf/session.py /path/to/proverb --fresh > fresh.jsonl
+```
+
+The generated package has 10,000 functions including a leaf, caller and
+one test. Each save changes a fixed-width literal in the leaf. The test
+returns that exact value through its error report. The harness checks it
+on every request to detect stale code, and fails if Jitter falls back to
+AOT. AOT runs first. Each mode has a separate temporary package and KV
+directory. Both use the default development profile, two jobs and a name
+filter. Use `--functions`, `--jobs` and `--samples` to change the workload.
+
+Sample zero warms the cache. The summary on stderr excludes that sample.
+Each JSON line includes milliseconds from the end of writing the source
+to receiving the test result and to revision completion, the reported
+compiler stages, and on Linux the driver's peak resident memory so far
+(excluding children). These times include process creation for fresh
+runs. They do not measure the instant of guest entry. The resident run
+keeps one compiler and sends a new request for each edit. Both modes
+leave the driver's compiler installation and sysroot cache in place.
