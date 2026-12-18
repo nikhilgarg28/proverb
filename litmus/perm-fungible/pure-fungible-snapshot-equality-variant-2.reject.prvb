@@ -9,7 +9,7 @@ enum Marker { Only, Other }
 
 impl Fungible for Marker {
     logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) {
-        _ //~ error[P0312]: a fact that cannot be proved
+        _ //~ error[P0312]: no fact in scope proves what this needs
     }
 }
 
