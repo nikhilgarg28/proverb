@@ -18,6 +18,27 @@ life-alive/lifetime-charter-same-asset.reject.prvb: std::lifetime
 life-alive/lifetime-contract-live-stake.reject.prvb: std::lifetime
 logic-prop/std-propositions.reject.prvb: P0103 Fact
 logic-prop/visible-proposition-arms-variant-2.reject.prvb: P0102
+machine/assign-replace-then-drop.accept.prvb: P0103 New alloc init take free
+machine/birth-corp-binding.accept.prvb: P0103 Corp Owned Mem Addr Asset corp_asset a Share c s
+machine/birth-foreign-grant.reject.prvb: P0103 Loc Grant a
+machine/birth-own-permission.accept.prvb: Addr a
+machine/birth-wrapped-grant.reject.prvb: P0103 Loc Grant a
+machine/corp-empty-books.reject.prvb: P0103 Corp Owned Mem Addr
+machine/corp-invalid-born.reject.prvb: P0103 Corp Owned Mem Addr
+machine/free-while-init.reject.prvb: P0103 New alloc init free
+machine/halves-read.accept.prvb: P0103 New alloc init halves take whole free
+machine/heap-cycle.accept.prvb: P0103 New alloc init take free
+machine/nested-grant-halves.accept.prvb: P0103 New alloc init Grant b halves take whole free
+machine/place-direct-share-frame.reject.prvb: P0103 Corp Owned Mem Addr Loc Asset corp_asset a Share c s Place reads stakes PlaceMut writes frame
+machine/place-own-wrapper.accept.prvb: P0103 P0103 Loc Grant Place reads stakes a New alloc init take free
+machine/place-set-frame.reject.prvb: P0103 P0103 Loc Grant Place reads stakes a PlaceMut writes frame
+machine/place-snapshot-stake.reject.prvb: P0103 P0103 Loc Grant Place reads stakes a
+machine/place-without-proof.reject.prvb: P0103 P0103 Loc Place reads stakes a
+machine/read-after-take.reject.prvb: P0103 New alloc init take free
+machine/star-on-ptr.reject.prvb: P0103 New alloc init take free
+machine/struct-roundtrip.accept.prvb: P0103 New alloc init take free
+machine/via-mut-half.reject.prvb: P0103 New alloc init halves take whole free
+machine/via-read-write.accept.prvb: P0103 New alloc init take free
 mem-cell/nested-ownership.accept.prvb: halves whole
 mod-method/method-clash.reject.prvb: P0103 P0103 geo
 mod-method/method-outside-not-imported.reject.prvb: geo P0103
