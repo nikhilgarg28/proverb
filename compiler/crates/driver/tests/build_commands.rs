@@ -4592,7 +4592,17 @@ fn chapter13_reports_the_admitted_environment_and_actual_grants() {
     executable.insert(1, "--executable");
     success(w.run(&executable));
     let report = read();
-    assert_eq!(report["grants"], json!([{"root":{"r":"abort"}}]));
+    // std's `start` grants `main` the roots it takes, as ordinary
+    // parameters (`fn.entry.roots`)
+    assert_eq!(
+        report["grants"].as_array().map(|g| g.len()),
+        Some(1),
+        "{report}"
+    );
+    assert!(
+        report["grants"][0].to_string().contains("std::perm::Abort"),
+        "{report}"
+    );
     assert!(report["entry"].as_str().unwrap().ends_with("main"));
     let out = w.run(&["check", "--loose", "--trust-report", "main.prvb", "."]);
     assert_eq!(out.status.code(), Some(1));
