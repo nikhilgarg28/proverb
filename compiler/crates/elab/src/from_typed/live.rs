@@ -4,7 +4,7 @@
 use super::{Bindings, Elaborated, Env, R, c, elaborate_with_reads, t};
 use proverb_core::intern::FxMap;
 use proverb_store::terms::{Layer, Store};
-use proverb_types::identity::Identities;
+use proverb_types::{identity::Identities, typed_out::SignatureEnd};
 use std::sync::{Arc, Mutex, OnceLock};
 
 #[derive(Default)]
@@ -51,9 +51,9 @@ impl ElaborationCache {
                         .map(|_| OnceLock::new())
                         .collect::<Vec<_>>()
                 });
-                let prepared = Prepared::new(old, slot.key, tree);
+                let prepared = Prepared::new(old, slot.key, tree, slot.signature);
                 assert!(
-                    outputs[slot.index].set(prepared).is_ok(),
+                    outputs[slot.index].set((prepared, slot.signature)).is_ok(),
                     "export job published twice"
                 );
                 (requests.ready)(slot, tree);
@@ -63,18 +63,19 @@ impl ElaborationCache {
         .check(prefix, resolved, threads, target, cache);
         let staged = slots.into_inner().map(|slots| {
             let mut unchanged = true;
-            let slots = slots
+            let (slots, signatures) = slots
                 .into_iter()
                 .filter_map(OnceLock::into_inner)
                 .enumerate()
-                .map(|(i, (job, prior))| {
+                .map(|(i, ((job, prior), signature))| {
                     unchanged &= prior == Some(i);
-                    job
+                    (job, signature)
                 })
-                .collect();
+                .unzip();
             Staged {
                 snapshot: old.map(|old| old.tag.clone()),
                 slots,
+                signatures,
                 unchanged,
             }
         });
@@ -178,7 +179,12 @@ enum Prepared {
 }
 
 impl Prepared {
-    fn new(old: Option<&Snapshot>, key: [u8; 32], tree: &t::TypedDecl) -> (Self, Option<usize>) {
+    fn new(
+        old: Option<&Snapshot>,
+        key: [u8; 32],
+        tree: &t::TypedDecl,
+        signature: Option<SignatureEnd>,
+    ) -> (Self, Option<usize>) {
         let entry = old.and_then(|o| o.items.get(&key));
         if let Some(entry) = entry
             && entry.input == *tree
@@ -190,7 +196,13 @@ impl Prepared {
         }
         if let t::DeclKind::Fn(f) = &tree.kind {
             let prior = entry
-                .filter(|e| same_runtime_header(&e.input, tree))
+                .filter(|e| {
+                    let previous = old
+                        .and_then(|o| o.signatures.get(e.position))
+                        .copied()
+                        .flatten();
+                    previous == signature && same_runtime_header(&e.input, tree, signature)
+                })
                 .map(|e| e.position);
             (
                 Self::Fresh(Box::new(Mutex::new(Some(Bindings::new(tree, f))))),
@@ -203,32 +215,51 @@ impl Prepared {
 }
 
 // Env::source and Env::with consume contracts and the explicit unfolding
-// requests even for runtime functions. Ignore only the block itself. Keep
-// this exhaustive so a new input cannot silently escape validation.
-fn same_runtime_header(a: &t::TypedDecl, b: &t::TypedDecl) -> bool {
+// requests even for runtime functions. Compare the tables through the
+// end of signature emission. Language items and openings can name paths
+// added later by the body, so compare those paths too. Unwritten locals
+// are used only for diagnostics produced by the fresh body job.
+fn same_runtime_header(
+    a: &t::TypedDecl,
+    b: &t::TypedDecl,
+    signature: Option<SignatureEnd>,
+) -> bool {
+    fn prefix<T: PartialEq>(a: &[T], b: &[T], n: Option<usize>) -> bool {
+        match n {
+            Some(n) => a.get(..n).is_some_and(|head| Some(head) == b.get(..n)),
+            None => a == b,
+        }
+    }
     macro_rules! compare {
         ($($field:ident),+ ; $($param:ident),+ $(,)?) => {{
-            let t::TypedDecl { kind, $($field),+ } = a;
+            let t::TypedDecl { kind, paths, tys, terms, $($field),+ } = a;
             let (t::DeclKind::Fn(f), t::DeclKind::Fn(g)) = (kind, &b.kind) else {
                 return false;
             };
-            let t::FnDecl { body, $($param),+ } = f;
+            let t::FnDecl { body, locals, unwritten: _, $($param),+ } = f;
             !f.attrs.erased
                 && body.is_some() == g.body.is_some()
                 $(&& $field == &b.$field)+
                 $(&& $param == &g.$param)+
+                && prefix(paths,&b.paths,signature.map(|s|s.paths))
+                && prefix(tys,&b.tys,signature.map(|s|s.tys))
+                && prefix(terms,&b.terms,signature.map(|s|s.terms))
+                && prefix(locals,&g.locals,signature.map(|s|s.locals))
+                && a.opened_bodies.iter().chain(a.langs.iter().map(|(p,_)|p))
+                    .all(|&p| a.path_of(p) == b.path_of(p))
         }};
     }
     compare!(
-        path, paths, file, module, node, tys, terms, lang, langs, opened_bodies;
+        path, file, module, node, lang, langs, opened_bodies;
         type_params, wheres, generic, params, needs, ret, ret_mode, ret_places,
-        result, result_parts, logical_results, gives, decreases, attrs, locals, unwritten,
+        result, result_parts, logical_results, gives, decreases, attrs,
     )
 }
 
 struct Staged {
     snapshot: Option<Arc<()>>,
     slots: Vec<Prepared>,
+    signatures: Vec<Option<SignatureEnd>>,
     unchanged: bool,
 }
 
@@ -241,6 +272,7 @@ impl Staged {
 }
 
 struct Snapshot {
+    signatures: Vec<Option<SignatureEnd>>,
     tag: Arc<()>,
     lineage: Vec<Layer>,
     env: Arc<Env>,
@@ -494,6 +526,7 @@ pub(super) fn deliver(
             ),
         };
         cache.previous = Some(Snapshot {
+            signatures: slots.map(|s| s.signatures).unwrap_or_default(),
             tag: Arc::new(()),
             lineage: st.lineage(),
             env,
@@ -530,16 +563,41 @@ mod tests {
             .map(|(_, d)| d.unwrap())
             .collect();
         let original = &decls[0];
-        assert!(same_runtime_header(original, original));
+        assert!(same_runtime_header(original, original, None));
         let mut changed = original.clone();
         changed.opened_bodies.push(original.path);
-        assert!(!same_runtime_header(original, &changed));
+        assert!(!same_runtime_header(original, &changed, None));
+        // Equal body-local path indices need not denote the same
+        // unfolding request (or the same language item).
+        let t::DeclKind::Fn(f) = &original.kind else {
+            unreachable!()
+        };
+        let end = Some(SignatureEnd {
+            paths: original.paths.len(),
+            tys: original.tys.len(),
+            terms: original.terms.len(),
+            locals: f.locals.len(),
+        });
+        let suffix = t::PathId(original.paths.len() as u32);
+        let mut left = original.clone();
+        left.paths.push("example::one".into());
+        let mut right = original.clone();
+        right.paths.push("example::two".into());
+        assert!(same_runtime_header(&left, &right, end));
+        left.opened_bodies.push(suffix);
+        right.opened_bodies.push(suffix);
+        assert!(!same_runtime_header(&left, &right, end));
+        left.opened_bodies.clear();
+        right.opened_bodies.clear();
+        left.langs.push((suffix, "sample".into()));
+        right.langs.push((suffix, "sample".into()));
+        assert!(!same_runtime_header(&left, &right, end));
         let mut erased = original.clone();
         let t::DeclKind::Fn(f) = &mut erased.kind else {
             unreachable!()
         };
         f.attrs.erased = true;
-        assert!(!same_runtime_header(&erased, &erased));
+        assert!(!same_runtime_header(&erased, &erased, None));
         let mut st = c::new_store();
         // The header needs the number of results in the contract. The
         // equation itself only belongs to the function's own elaboration.
@@ -661,7 +719,8 @@ mod tests {
         };
         assert_eq!(cell.lock().unwrap().as_ref().unwrap().names, ["y", "v3"]);
         check(&mut cache, &mut st, &edited, change, 64, 2, 2);
-        assert!(!cache.environment_reused());
+        // Renaming a body local requires fresh bindings, not a new environment.
+        assert!(cache.environment_reused());
         // The slots of the two snapshots have the same numbers. Only
         // unchanged declarations are still reusable by comparison.
         check(&mut cache, &mut st, &original, delayed, 64, 2, 0);

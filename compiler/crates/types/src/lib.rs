@@ -294,6 +294,8 @@ pub fn check_with_prefix(
 /// is meaningful across revisions.
 #[derive(Clone, Copy)]
 pub struct ExportSlot {
+    /// Present only on a function tree. Valid for this export alone.
+    pub signature: Option<typed_out::SignatureEnd>,
     pub key: identity::Identity,
     pub index: usize,
     pub capacity: usize,
@@ -535,19 +537,21 @@ fn run(
             .of(file, node)
             .unwrap_or_else(|| identities.file(file))
     };
-    let notify =
-        |index, tree: &Option<Result<proverb_typed::TypedDecl, typed_out::Unsupported>>| {
-            if let (Some(stream), Some(Ok(tree))) = (stream, tree) {
-                (stream.ready)(
-                    ExportSlot {
-                        key: route(index),
-                        index,
-                        capacity: jobs.len(),
-                    },
-                    tree,
-                );
-            }
-        };
+    let notify = |index,
+                  tree: &Option<Result<proverb_typed::TypedDecl, typed_out::Unsupported>>,
+                  signature| {
+        if let (Some(stream), Some(Ok(tree))) = (stream, tree) {
+            (stream.ready)(
+                ExportSlot {
+                    signature,
+                    key: route(index),
+                    index,
+                    capacity: jobs.len(),
+                },
+                tree,
+            );
+        }
+    };
     let mut files: Vec<FileTypes> = resolved
         .world
         .files
@@ -590,7 +594,7 @@ fn run(
                     .then(|| header.emit(resolved, &sigs, result.logical.as_ref(), &associated));
                 result.logical = None;
                 drop(associated);
-                notify(index, &tree);
+                notify(index, &tree, None);
                 return (result, None, None, None, tree);
             }
             Job::Function(i) => i,
@@ -736,6 +740,7 @@ fn run(
         let (mut result, status) = body();
         // Keep export outside the recorded read set of type checking.
         // A typed result can be reused across a change to its consumer.
+        let mut signature = None;
         let tree = (emit
             && sigs.fns[i].restated_by.is_none()
             && result.diags.iter().all(|(_, d)| d.is_warning()))
@@ -746,6 +751,10 @@ fn run(
                 FnId(i as u32),
                 result.body.as_ref().or(result.logical.as_ref()),
             )
+            .map(|(tree, end)| {
+                signature = Some(end);
+                tree
+            })
         });
         if export {
             // Keep the call summary and diagnostics. No expression table
@@ -753,7 +762,7 @@ fn run(
             result.body = None;
             result.logical = None;
         }
-        notify(index, &tree);
+        notify(index, &tree, signature);
         (result, status, used, text, tree)
     };
     let count = sigs.fns.len();

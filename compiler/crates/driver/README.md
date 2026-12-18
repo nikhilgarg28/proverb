@@ -415,9 +415,12 @@ after validating the environment. Live targets stream exports even without
 launch requests. Only launch requests activate priority scheduling.
 The same record's `environment_reused` flag says whether the workers
 confirmed the complete ordered input to the client environment. An ordinary
-runtime block can change independently. Contracts, local metadata, explicit
-body openings, logical definitions, the library prefix and term-store
-lineage all participate in validation. Changing the block still requires
+runtime block can change independently. The type exporter records the
+lengths of the path, type, term and local tables before emitting that block.
+Changes confined to body entries can keep the environment. Contracts,
+signature locals, language items, explicit body openings (including the
+paths they resolve to), logical definitions, the library prefix and
+term-store lineage all participate in validation. Changing the block still requires
 elaborating and checking that function. The preparation time is included in
 `typecheck`. When comparing runs, add its time to `chapter13-frontend`.
 Linking and signature filling still run. A rejected proof can leave raw declarations available for

@@ -164,6 +164,26 @@ pub fn impl_path(resolved: &Resolved, sigs: &Sigs, id: crate::items::ImplId) -> 
 /// The typed tree of a runtime function with a checked body, or of one
 /// with no body (a required trait member) when `body` is empty.
 pub fn emit_fn(resolved: &Resolved, sigs: &Sigs, body: &Body, id: FnId) -> R<t::TypedDecl> {
+    emit_function(resolved, sigs, body, id).map(|(tree, _)| tree)
+}
+
+/// Lengths of the declaration-local tables when signature emission
+/// finishes. Worker metadata only. Body emission can append references
+/// without changing earlier indices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SignatureEnd {
+    pub paths: usize,
+    pub tys: usize,
+    pub terms: usize,
+    pub locals: usize,
+}
+
+fn emit_function(
+    resolved: &Resolved,
+    sigs: &Sigs,
+    body: &Body,
+    id: FnId,
+) -> R<(t::TypedDecl, SignatureEnd)> {
     let f = &sigs.fns[id.0 as usize];
     let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
     // a trusted std fn's opaque logical results (`(key: Lifetime, ..)`)
@@ -182,13 +202,13 @@ pub fn emit_fn(resolved: &Resolved, sigs: &Sigs, body: &Body, id: FnId) -> R<t::
     if !f.logic || f.step() {
         e.returning = Some(decl);
     }
-    let kind = e.fn_decl(decl, f)?;
+    let (kind, end) = e.fn_decl(decl, f)?;
     let kind = if f.logic && !f.step() {
         t::DeclKind::LogicFn(kind)
     } else {
         t::DeclKind::Fn(kind)
     };
-    Ok(e.finish(path, f.file, f.node, kind))
+    Ok((e.finish(path, f.file, f.node, kind), end))
 }
 
 /// The typed tree of a trait declaration. Its type parameters are the
@@ -1158,7 +1178,7 @@ impl<'a> Emit<'a> {
         id
     }
 
-    fn fn_decl(&mut self, decl: Node<'a>, f: &'a FnSig) -> R<t::FnDecl> {
+    fn fn_decl(&mut self, decl: Node<'a>, f: &'a FnSig) -> R<(t::FnDecl, SignatureEnd)> {
         let tree = &self.resolved.world.file(self.file).parsed.tree;
         // the logical parameters, `<p: Prop>`, `<k: Lifetime>`: locals at
         // their types, which the signature's types and terms name
@@ -1335,6 +1355,12 @@ impl<'a> Emit<'a> {
             }
             None => None,
         };
+        let end = SignatureEnd {
+            paths: self.paths.len(),
+            tys: self.tys.len(),
+            terms: self.terms.len(),
+            locals: self.locals.len(),
+        };
         let body = match decl.child(K::Block).filter(|b| !crate::check::elided(*b)) {
             Some(block) if !f.logic || f.step() => Some(self.block(block)?),
             // a logic fn's body is logical code: a term, or a proof
@@ -1346,7 +1372,7 @@ impl<'a> Emit<'a> {
             }
             None => None,
         };
-        Ok(t::FnDecl {
+        let function = t::FnDecl {
             type_params,
             wheres,
             generic,
@@ -1385,7 +1411,8 @@ impl<'a> Emit<'a> {
                 .collect(),
             locals: std::mem::take(&mut self.locals),
             body,
-        })
+        };
+        Ok((function, end))
     }
 
     /// `#[attr(Lang { item: "name" })]` on a declaration of the standard
@@ -6189,9 +6216,9 @@ pub(super) fn function(
     sigs: &Sigs,
     id: FnId,
     body: Option<&Body>,
-) -> R<t::TypedDecl> {
+) -> R<(t::TypedDecl, SignatureEnd)> {
     if let Some(body) = body {
-        return emit_fn(resolved, sigs, body, id);
+        return emit_function(resolved, sigs, body, id);
     }
     let f = &sigs.fns[id.0 as usize];
     let has_body = resolved
@@ -6208,7 +6235,7 @@ pub(super) fn function(
             "a function whose body was not checked",
         ));
     }
-    emit_fn(resolved, sigs, &Body::default(), id)
+    emit_function(resolved, sigs, &Body::default(), id)
 }
 
 fn emit_where(
@@ -6231,7 +6258,7 @@ fn emit_where(
         out.push((
             f.file.0,
             format!("fn {}", fn_path(resolved, sigs, id)),
-            function(resolved, sigs, id, body),
+            function(resolved, sigs, id, body).map(|(tree, _)| tree),
         ));
     }
     out
