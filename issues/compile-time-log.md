@@ -528,3 +528,16 @@ was 0.005 to 0.006 ms for each position and runner, down from 12 to
 other variable costs, so only the stage measurement isolates the change.
 The small cold benchmark measured 656,127,933 Core instructions versus
 655,733,255 before (+0.06%). It does not exercise the live graph cache.
+
+### M3-07 · Temporary term layers
+
+The three-function caller edit in perf/README.md crosses the session
+layer limit on 65d8fdbf3. Out of 75 warm edits, both runners lost
+all elaboration hits on edit 59 (80.7 ms AOT and 84.3 ms Jitter).
+With retained environment terms and rejoined worker layers, all 75
+edits per runner retained one production declaration and three test
+declarations, elaborating one per target. Every returned code tracked
+the edit. Edit 59 took 40.7 ms AOT and 45.8 ms Jitter. The earlier
+run overlapped a build, so the counts are the reliable comparison.
+The cold small benchmark measured 655,841,126 Core instructions
+versus 656,127,933 before (−0.044%).

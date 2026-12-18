@@ -391,6 +391,13 @@ lowered instances and verified interface per target. Dropping a target
 releases its session. At 64 store layers the driver starts a fresh target
 session to bound the cost of searching past revisions. The driver checks
 the entire revision again on that request.
+Deferred elaboration uses the retained environment’s immutable terms.
+After a parallel check, Core rejoins the reducer's terms to their original
+store if the workers have released it. Rechecking a body under the same
+environment therefore does not consume a layer per edit. Distinct terms
+can still accumulate in the active layer. The depth limit does not bound
+resident bytes.
+
 The test image is new per request. Jitter shares a bounded in-memory
 artifact cache across requests by default. Set `PROVERB_KV_DIR` to
 retain artifacts across processes as well.

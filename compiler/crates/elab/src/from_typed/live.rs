@@ -546,8 +546,13 @@ pub(super) fn deliver(
     };
     advance(st, None, if count == 0 { decls.len() } else { index(0) })?;
     if count != 0 {
-        let shared = Arc::new(std::mem::take(st));
-        *st = Store::over_sealed(shared.clone());
+        // Deferred jobs need the same immutable terms as early jobs.
+        // Retained products already published into st are not inputs.
+        let shared = terms.clone().unwrap_or_else(|| {
+            let base = Arc::new(std::mem::take(st));
+            *st = Store::over_sealed(base.clone());
+            base
+        });
         if client.is_some() {
             terms = Some(shared.clone());
         }
@@ -853,6 +858,7 @@ mod tests {
                     [format!("v{value}")]
                 );
             }
+            let depth = st.lineage().len();
             let actual = chapter13_program_parallel(
                 &mut st,
                 &resolved,
@@ -863,6 +869,7 @@ mod tests {
                 Some(&mut cache),
             )
             .unwrap();
+            assert_eq!(st.lineage().len(), depth + usize::from(value == 1));
             assert_eq!(cache.early(), if value == 1 { 0 } else { 2 });
             assert_eq!(cache.counts(), (0, 3));
             let (fresh, _) = check_for_export(&prefix, &resolved, 1, target, None);

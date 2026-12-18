@@ -678,3 +678,24 @@ fn only_an_exact_ordered_prefix_can_survive_a_logic_edit() {
     run(&[&first, &next, &last], Some(2));
     run(&[&first, &next, &def("last", "Bool", "first")], Some(1));
 }
+
+#[test]
+fn parallel_body_checks_keep_the_live_store_depth_on_success_and_failure() {
+    let mut st = c::new_store();
+    let mut session = c::check::Session::default();
+    let depth = st.lineage().len();
+    for i in 0..10 {
+        let mut source = two_bool_functions();
+        let invalid = i % 3 == 1;
+        for body in source["bodies"].as_array_mut().unwrap() {
+            body[1]["ret"]["o"]["const"]["c"]["bool"]["value"] = json!(i % 2 == 0);
+        }
+        if invalid {
+            source["bodies"][1][1]["ret"]["o"] = json!({"const":{"c":{"char":{"scalar":65}}}});
+        }
+        let p = read(&mut st, source).after(c::prelude());
+        let live = session.check(&mut st, &p, 2);
+        assert_eq!(live.is_err(), invalid);
+        assert_eq!(st.lineage().len(), depth);
+    }
+}

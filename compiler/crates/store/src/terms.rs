@@ -935,6 +935,34 @@ impl Store {
         }
     }
 
+    /// Finish a parallel pass. The reducer interned its outputs immediately
+    /// above the sealed input, so its indices already have their final
+    /// offsets. Append them to the original store once all workers let go.
+    /// A retained snapshot or a different parent leaves the layers intact.
+    pub fn rejoin(&mut self, parent: Arc<Store>) -> bool {
+        let Some(base) = &self.base else { return false };
+        if !Arc::ptr_eq(base, &(parent.clone() as Arc<dyn Base>)) {
+            return false;
+        }
+        self.base = None;
+        let mut original = match Arc::try_unwrap(parent) {
+            Ok(store) => store,
+            Err(shared) => {
+                self.base = Some(shared);
+                return false;
+            }
+        };
+        original.nodes.append(&mut self.nodes);
+        original.infos.append(&mut self.infos);
+        original.names.append(&mut self.names);
+        original.lists.append(&mut self.lists);
+        original.index.extend(self.index.drain());
+        original.name_index.extend(self.name_index.drain());
+        original.list_index.extend(self.list_index.drain());
+        *self = original;
+        true
+    }
+
     fn base_counts(&self) -> (u32, u32, u32) {
         self.counts
     }
@@ -1530,6 +1558,40 @@ mod tests {
         let b = z.write();
         let n = b.len();
         assert!(Frozen::open(Bytes::from(b), 0..n).is_err());
+    }
+
+    #[test]
+    fn temporary_layers_preserve_offsets_without_adopting_sibling_ids() {
+        let mut lib = Store::new();
+        let nat = lib.constant("Nat", &[]);
+        let mut program = Store::over_sealed(Arc::new(lib));
+        let one = program.nat("1");
+        let before = program.lineage();
+        let shared = Arc::new(program);
+        let mut worker = Store::over_sealed(shared.clone());
+        let mut output = Store::over_sealed(shared.clone());
+        let other = worker.constant("other", &[2]);
+        let fun = output.constant("f", &[1]);
+        assert_eq!(other, fun);
+        let call = output.app(fun, one);
+        let info = output.info(call);
+        let sibling = worker.lineage();
+        assert!(!output.rejoin(Arc::new(Store::new())));
+        assert!(!output.rejoin(shared.clone()));
+        assert_eq!(output.nat("1"), one);
+        drop(worker);
+        assert!(output.rejoin(shared));
+        assert_eq!(output.lineage().len(), before.len());
+        assert_eq!(
+            kept(&sibling, &output.lineage()),
+            before.last().unwrap().counts
+        );
+        assert_eq!(output.constant("Nat", &[]), nat);
+        assert_eq!(output.nat("1"), one);
+        assert_eq!(output.constant("f", &[1]), fun);
+        assert_eq!(output.app(fun, one), call);
+        assert_eq!(output.info(call), info);
+        assert_ne!(output.constant("other", &[2]), other);
     }
 
     #[test]

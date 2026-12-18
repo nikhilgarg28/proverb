@@ -510,3 +510,15 @@ each group of four edits. Group rows by `predicate_index` and mode.
 Sum `chapter13-check` and `generic-growth` separately across the two
 targets. Check `admitted-definition` for the length of the retained
 prefix and `finite-instantiation` for reuse of the unchanged graph.
+
+To exercise a long session with deferred calls, run beyond the store's
+64-layer fallback threshold.
+
+```sh
+python3 perf/session.py /path/to/proverb --edit-caller --functions 3 --samples 75
+```
+
+Here the edited function passes the changing literal through an identity
+function. The test must return the new value. Watch for a warm revision
+where `elaborated-decl` loses all hits even though the callee and test
+remain unchanged.

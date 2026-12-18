@@ -8411,8 +8411,8 @@ fn check_local(
     if reorder && bodies.iter().filter(|b| !b.checked).nth(1).is_some() {
         use super::ids::{Ids, Moved};
         use std::sync::Arc;
-        let shared = Arc::new(std::mem::take(st));
-        *st = Store::over_sealed(shared.clone());
+        let parent = Arc::new(std::mem::take(st));
+        *st = Store::over_sealed(parent.clone());
         let mut jobs = bodies;
         // Record dense pending positions during compaction. Library and
         // replayed judgments own no work. A declaration may own multiple
@@ -8432,8 +8432,8 @@ fn check_local(
         });
         let locate = |key: &[u8; 32], offset| positions.get(key, offset);
         let jobs = &jobs;
-        let shared = &shared;
-        schedule.ordered_with_index(
+        let shared = &parent;
+        let result = schedule.ordered_with_index(
             jobs.len(),
             |i| {
                 keys.get(i)
@@ -8487,7 +8487,12 @@ fn check_local(
                 }
                 Ok::<_, CoreError>(())
             },
-        )?;
+        );
+        // A failed worker pass must not grow the next revision's lineage either.
+        if tracking {
+            st.rejoin(parent);
+        }
+        result?;
         return Ok(out);
     }
     if tracking {

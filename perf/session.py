@@ -59,6 +59,14 @@ def edits(args):
     extras = args.functions - 3 - int(bool(args.untaken))
     prefix = "".join(f"fn unused_{i}() -> u32 {{ {i}u32 }}\n"
                      for i in range(extras))
+    if args.edit_caller:
+        for i in range(args.samples + 1):
+            value = 10000 + i
+            source = (prefix + "fn identity(n:u32) -> u32 { n }\n"
+                      f"fn leaf() -> u32 {{ identity({value}u32) }}\n"
+                      "#[test] fn report() -> Result<(),u32> { Err(leaf()) }\n")
+            yield source, value, None
+        return
     caller = "leaf()"
     if args.untaken:
         calls = "".join(f"let _ = unused_{i}(); " for i in range(args.untaken))
@@ -86,6 +94,8 @@ def measure(args, root, jitter):
             row = request(process, 1 if args.fresh else i+1, start, value, jitter)
             row.update(mode=mode, fresh=args.fresh, functions=args.functions,
                        jobs=args.jobs, sample=i, expected=value, untaken=args.untaken)
+            if args.edit_caller:
+                row["edit_caller"] = True
             if pos is not None:
                 row["predicate_index"] = pos
             status = Path(f"/proc/{process.pid}/status")
@@ -114,6 +124,8 @@ def main():
     workload = parser.add_mutually_exclusive_group()
     workload.add_argument("--edit-predicates", action="store_true",
                           help="alternate first and last predicate edits with a fixed test")
+    workload.add_argument("--edit-caller", action="store_true",
+                          help="edit the argument passed to a separate function")
     workload.add_argument("--untaken", type=int, default=0,
                           help="call this many functions behind an untaken branch")
     parser.add_argument("--fresh", action="store_true")
