@@ -926,9 +926,9 @@ fn returned_permissions_are_only_implicit_in_their_binding_scope() {
 fn ordinary_permission_arguments_respect_order_indices_and_ownership() {
     let source = r#"
         use std::lifetime::{Alive, Lifetime};
-        fn inspect<k: Lifetime>(permission: &Alive(k)) -> u32 { 42 }
-        fn carry<k: Lifetime>(data: u32, permission: Alive(k)) -> u32 gives(Alive(k)) { data }
-        fn relay<k: Lifetime>() -> u32 needs(own: Alive(k)) gives(Alive(k)) {
+        fn inspect<k: Lifetime>(permission: &Alive<k>) -> u32 { 42 }
+        fn carry<k: Lifetime>(data: u32, permission: Alive<k>) -> u32 gives(Alive<k>) { data }
+        fn relay<k: Lifetime>() -> u32 needs(own: Alive<k>) gives(Alive<k>) {
             carry(inspect(&own), own)
         }
     "#;
@@ -939,25 +939,34 @@ fn ordinary_permission_arguments_respect_order_indices_and_ownership() {
     let wrong_key = source
         .replace("relay<k: Lifetime>", "relay<k: Lifetime, other: Lifetime>")
         .replace("inspect(&own)", "inspect<other>(&own)");
+    // Alive is an ordinary !Discard value now (RFC 0080): both copies go
+    // back out, so only the second move of `own` is wrong.
     let duplicate = source
         .replace(
-            "data: u32, permission:",
-            "data: u32, second: Alive(k), permission:",
+            "data: u32, permission: Alive<k>) -> u32 gives(Alive<k>)",
+            "data: u32, second: Alive<k>, permission: Alive<k>) -> u32 gives(Alive<k>, Alive<k>)",
+        )
+        .replace(
+            "needs(own: Alive<k>) gives(Alive<k>)",
+            "needs(own: Alive<k>) gives(Alive<k>, Alive<k>)",
         )
         .replace(call, "carry(42, own, own)");
     let after_move = source.replace(call, "let out = carry(42, own); inspect(&own)");
     let reversed = source
         .replace(
-            "data: u32, permission: Alive(k)",
-            "permission: Alive(k), data: u32",
+            "data: u32, permission: Alive<k>",
+            "permission: Alive<k>, data: u32",
         )
         .replace(call, "carry(own, inspect(&own))");
+    // A moved Alive is a moved value (P0310, RFC 0080 D23), and the
+    // reversed call moves `own` before it lends it.
     for (bad, code) in [
         (wrong_key, "P0200"),
-        (duplicate, "P0224"),
-        (after_move, "P0224"),
-        (reversed, "P0300"),
+        (duplicate, "P0310"),
+        (after_move, "P0310"),
+        (reversed, "P0310"),
     ] {
+        assert_ne!(bad, source);
         let report = litmus::report(&bad);
         let error = report
             .all()
@@ -971,16 +980,17 @@ fn ordinary_permission_arguments_respect_order_indices_and_ownership() {
 fn ordinary_alive_inputs_are_linear_and_cannot_be_duplicated_by_packing() {
     let header = r#"
         use std::lifetime::{Lifetime, Alive};
-        struct Holder<k: Lifetime> { alive: Alive(k) }
+        #[derive(!Discard)]
+        struct Holder<k: Lifetime> { alive: Alive<k> }
     "#;
     for (body, code) in [
-        ("fn lose<k: Lifetime>(own: Alive(k)) -> u32 { 42 }", "P0311"),
+        ("fn lose<k: Lifetime>(own: Alive<k>) -> u32 { 42 }", "P0311"),
         (
-            "fn leak<k: Lifetime>(own: &Alive(k)) -> u32 gives(Alive(k)) { 42 }",
+            "fn leak<k: Lifetime>(own: &Alive<k>) -> u32 gives(Alive<k>) { 42 }",
             "P0224",
         ),
         (
-            "fn pack<k: Lifetime>(alive: Alive(k)) -> Holder<k> gives(Alive(k)) { Holder { alive } }",
+            "fn pack<k: Lifetime>(alive: Alive<k>) -> Holder<k> gives(Alive<k>) { Holder { alive } }",
             "P0224",
         ),
     ] {
@@ -1041,7 +1051,7 @@ fn returned_deeds_check_the_written_binding_on_runtime_and_erased_calls() {
 #[test]
 fn an_owned_permission_result_moves_the_named_token() {
     let header = "use std::lifetime::{Alive, Lifetime};";
-    let choose = "fn choose<k: Lifetime>(flag: bool, token: Alive(k)) -> Alive(k) {
+    let choose = "fn choose<k: Lifetime>(flag: bool, token: Alive<k>) -> Alive<k> {
         if flag { return token; }
         token
     }";
@@ -1049,7 +1059,7 @@ fn an_owned_permission_result_moves_the_named_token() {
         panic!("{}", error.rendered);
     }
     let paired =
-        "fn paired<k: Lifetime>(token: Alive(k), other: Alive(k)) -> Alive(k) gives(Alive(k)) {
+        "fn paired<k: Lifetime>(token: Alive<k>, other: Alive<k>) -> Alive<k> gives(Alive<k>) {
         let next = choose(true, token);
         next
     }";
@@ -1059,28 +1069,34 @@ fn an_owned_permission_result_moves_the_named_token() {
     }
     // The two remaining tokens have the right type. Neither may
     // silently replace the moved token named by the return expression.
-    let stale = paired.replace("        next", "        token");
+    // `next` and `other` both go out through `gives`, so only the moved
+    // `token` is wrong (Alive is !Discard: neither may be dropped).
+    let stale = paired
+        .replace("        next", "        token")
+        .replace("gives(Alive<k>)", "gives(Alive<k>, Alive<k>)");
     assert_ne!(paired, stale);
+    // A moved token is a moved value (P0310, RFC 0080 D23), and a
+    // borrowed one cannot be moved out.
     for (body, code) in [
-        (stale.as_str(), "P0224"),
+        (stale.as_str(), "P0310"),
         (
-            "fn leak<k: Lifetime>(token: &Alive(k)) -> Alive(k) { token }",
-            "P0224",
+            "fn leak<k: Lifetime>(token: &Alive<k>) -> Alive<k> { token }",
+            "P0308",
         ),
         (
-            "fn swap<k: Lifetime, j: Lifetime>(token: Alive(k)) -> Alive(j) { token }",
+            "fn swap<k: Lifetime, j: Lifetime>(token: Alive<k>) -> Alive<j> { token }",
             "P0200",
         ),
         (
-            "fn duplicate<k: Lifetime>(token: Alive(k)) -> Alive(k) {
+            "fn duplicate<k: Lifetime>(token: Alive<k>) -> Alive<k> gives(Alive<k>) {
             let first = choose(true, token);
             let second = choose(false, token);
             second
         }",
-            "P0224",
+            "P0310",
         ),
         (
-            "fn lose<k: Lifetime>(token: Alive(k)) -> u32 {
+            "fn lose<k: Lifetime>(token: Alive<k>) -> u32 {
             let left = choose(true, token);
             7
         }",
@@ -1237,8 +1253,8 @@ fn assertions_with_abort_preserve_their_lexical_proof_scope() {
 #[test]
 fn an_erased_call_can_supply_the_owned_return_directly() {
     let source = "use std::lifetime::{Alive, Lifetime};
-        logic fn relay<k: Lifetime>(own: Alive(k)) -> Alive(k) { own }
-        fn terminal<k: Lifetime>(own: Alive(k), flag: bool) -> Alive(k) {
+        #[attr(Erase)] fn relay<k: Lifetime>(own: Alive<k>) -> Alive<k> { own }
+        fn terminal<k: Lifetime>(own: Alive<k>, flag: bool) -> Alive<k> {
             return match flag {
                 true => relay(own),
                 false => relay(own)
@@ -1246,30 +1262,42 @@ fn an_erased_call_can_supply_the_owned_return_directly() {
         }";
     let paired = source
         .replace(
-            "own: Alive(k), flag",
-            "own: Alive(k), other: Alive(k), flag",
+            "own: Alive<k>, flag",
+            "own: Alive<k>, other: Alive<k>, flag",
         )
         .replace(
-            "flag: bool) -> Alive(k) {",
-            "flag: bool) -> Alive(k) gives(Alive(k)) {",
+            "flag: bool) -> Alive<k> {",
+            "flag: bool) -> Alive<k> gives(Alive<k>) {",
         );
     for good in [source, &paired] {
         if let Some(error) = litmus::report(good).all().next() {
             panic!("{}", error.rendered);
         }
     }
-    for bad in [
-        source.replace("own: Alive(k), flag", "own: &Alive(k), flag"),
-        source.replace(
-            "return match flag",
-            "let first = relay(own); return match flag",
+    // Alive is an ordinary !Discard value (RFC 0080): a borrowed one
+    // cannot be moved out, and a moved one is gone (P0310, D23).
+    for (bad, code) in [
+        (
+            source.replace("own: Alive<k>, flag", "own: &Alive<k>, flag"),
+            "P0308",
         ),
-        paired.replace(
-            "return match flag",
-            "let first = relay(own); return match flag",
+        // `first` goes out through `gives`, so only the second use of
+        // `own` is wrong (Alive is !Discard: `first` may not be dropped).
+        (
+            source
+                .replace(
+                    "flag: bool) -> Alive<k> {",
+                    "flag: bool) -> Alive<k> gives(Alive<k>) {",
+                )
+                .replace(
+                    "return match flag",
+                    "let first = relay(own); return match flag",
+                ),
+            "P0310",
         ),
     ] {
-        expect_source_error(&bad, "P0224");
+        assert_ne!(bad, source);
+        expect_source_error(&bad, code);
     }
     expect_source_error(
         &source
@@ -1277,7 +1305,7 @@ fn an_erased_call_can_supply_the_owned_return_directly() {
                 "terminal<k: Lifetime>",
                 "terminal<k: Lifetime, j: Lifetime>",
             )
-            .replace("flag: bool) -> Alive(k)", "flag: bool) -> Alive(j)"),
+            .replace("flag: bool) -> Alive<k>", "flag: bool) -> Alive<j>"),
         "P0200",
     );
 }
@@ -1295,8 +1323,8 @@ fn unit_permission_steps_work_as_statements_and_tail_expressions() {
     }
     expect_source_error(&source.replace("needs(&Abort)", ""), "P0224");
     let prefix = "use std::lifetime::{Alive, Lifetime};
-        logic fn inspect<k: Lifetime>(own: &Alive(k)) {}";
-    let tail = "fn inspect_again<k: Lifetime>(own: &Alive(k)) { inspect(&own) }";
+        #[attr(Erase)] fn inspect<k: Lifetime>(own: &Alive<k>) {}";
+    let tail = "fn inspect_again<k: Lifetime>(own: &Alive<k>) { inspect(&own) }";
     if let Some(error) = litmus::report(&format!("{prefix}{tail}")).all().next() {
         panic!("{}", error.rendered);
     }
