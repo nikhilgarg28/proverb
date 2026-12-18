@@ -28,7 +28,6 @@ fn-contract/contract-lookup-order-variant-3.reject.prvb: P0201 P0201 P0201 P0201
 fn-contract/contract-lookup-order.accept.prvb: P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201
 fn-contract/data-and-permissions-order-variant-2.reject.prvb: P0201 P0201 P0201 P0201 P0201
 fn-contract/data-and-permissions-order.accept.prvb: P0201 P0201 P0201 P0201 P0201
-fn-contract/logical-context-own-candidates.reject.prvb: P0219
 fn-contract/logical-context-runtime-candidates-variant-2.reject.prvb: P0219
 fn-contract/logical-requirements-kept.reject.prvb: P0225
 fn-contract/mutable-primitive-requirements-variant-2.reject.prvb: P0201 P0201
@@ -147,6 +146,7 @@ logic-match-refine/enum-matches-evidence-variant-11.reject.prvb: P0200
 logic-match-refine/enum-matches-evidence-variant-12.reject.prvb: P0209
 logic-match-refine/enum-matches-evidence-variant-2.reject.prvb: P0241
 logic-match-refine/enum-matches-evidence-variant-3.reject.prvb: P0201
+logic-match-refine/enum-matches-evidence-variant-4.reject.prvb: P0200
 logic-match-refine/enum-matches-evidence-variant-8.reject.prvb: P0200
 logic-prop/biconditional-both-directions-variant-4.reject.prvb: P0200 P0200
 logic-rewrite/snapshot-rewrite-dependent-fields-variant-2.reject.prvb: P0201

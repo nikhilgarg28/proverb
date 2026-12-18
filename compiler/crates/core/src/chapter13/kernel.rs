@@ -1081,7 +1081,11 @@ impl Classes<'_> {
     fn declared_phantom(&self, name: &str) -> bool {
         match self.structs.iter().find(|d| d.name == name) {
             Some(d) => d.phantom,
-            None => self.enums.iter().any(|d| d.name == name && d.phantom),
+            // a tag at run time, or a union's, is no Phantom value
+            None => self
+                .enums
+                .iter()
+                .any(|d| d.name == name && d.phantom && !d.union && d.variants.len() <= 1),
         }
     }
 
@@ -3139,6 +3143,22 @@ impl<'p> Kernel<'p> {
             let _ = self.with_env(st, |env| env.set_telescope(keep, &[]));
         }
         result
+    }
+
+    /// The first entry of `l` the kernel cannot take into its context
+    /// after the ones before it, with why; `None` when `l` is well formed.
+    /// The prefixes are tried only once the whole context fails.
+    pub fn context_error(
+        &self,
+        st: &mut Store,
+        l: &[(String, LogicalTy)],
+    ) -> Option<(String, String)> {
+        self.under(st, l, |_, _, _, _| Ok(())).err()?;
+        (0..l.len()).find_map(|i| {
+            self.under(st, &l[..=i], |_, _, _, _| Ok(()))
+                .err()
+                .map(|why| (l[i].0.clone(), why))
+        })
     }
 
     /// `L |- t : A`, by the kernel.

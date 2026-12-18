@@ -495,7 +495,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     /// `perm.struct`: a struct with a field not visible everywhere is
     /// built, unpacked and destructed only by the bodies of the module
     /// that sees every field and of its descendants (`mod.vis.default`).
-    fn unsealed(&self, t: &Ty) -> Chk<()> {
+    fn unsealed(&self, t: &Ty, what: &str) -> Chk<()> {
         let Ty::Named { name, .. } = t else {
             return Ok(());
         };
@@ -510,11 +510,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 || b.strip_prefix(m.as_str())
                     .is_some_and(|rest| rest.starts_with("::"))
         });
-        need!(
-            inside,
-            Rule::PermStruct,
-            "{name} has fields private to {m}: it is built and taken apart only there"
-        );
+        need!(inside, Rule::PermStruct, "{}", what);
         Ok(())
     }
 
@@ -3060,7 +3056,10 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let Some(fs) = k.fields_of(self.st, ty) else {
                     fail!(Rule::SyntaxStatements, "not a struct type")
                 };
-                self.unsealed(ty)?;
+                self.unsealed(
+                    ty,
+                    "the struct is sealed: it is built only in its own module",
+                )?;
                 need!(
                     fs.iter()
                         .filter(|e| !e.1.is_logical())
@@ -3701,6 +3700,43 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         Ok(())
     }
 
+    /// The result type of a `return` with its logical results' terms
+    /// substituted, and the gives with those terms checked once, holes
+    /// filled (`core.check.logical-results`).
+    fn logical_results(
+        &mut self,
+        sig: &FnSig,
+        s: &State,
+        r: &Ty,
+        gives: &[LArg],
+    ) -> Chk<(Ty, Vec<LArg>)> {
+        let k = self.k;
+        let n = sig.results;
+        need!(
+            n <= gives.len() && n <= sig.gives.len(),
+            Rule::CheckReturn,
+            "a logical result is not returned"
+        );
+        let mut inst = Inst::default();
+        let mut out = Vec::with_capacity(gives.len());
+        for (g, (y, a)) in gives.iter().zip(&sig.gives).take(n) {
+            let LArg::Term { t } = g else {
+                fail!(Rule::CheckReturn, "the logical result {y} is not a term")
+            };
+            let want = k.subst(self.st, &inst, a);
+            let t = self.term_here(s, t, &want)?;
+            inst = inst.bind(y, t);
+            out.push(LArg::Term { t });
+        }
+        out.extend(gives[n..].iter().cloned());
+        let r = if n == 0 {
+            r.clone()
+        } else {
+            k.subst_ty(self.st, &inst, r)
+        };
+        Ok((r, out))
+    }
+
     fn locals_discardable(&mut self, s: &State) -> bool {
         s.locals
             .iter()
@@ -3985,7 +4021,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let Some(fs) = k.fields_of(self.st, &t) else {
                     fail!(Rule::CheckUnpack, "not a struct")
                 };
-                self.unsealed(&t)?;
+                self.unsealed(&t, OPENED_SEALED)?;
                 need!(
                     self.can_write(&s, &rp),
                     Rule::CheckHold,
@@ -4031,7 +4067,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let Some(fs) = k.fields_of(self.st, &t) else {
                     fail!(Rule::CheckDestruct, "not a struct")
                 };
-                self.unsealed(&t)?;
+                self.unsealed(&t, OPENED_SEALED)?;
                 need!(
                     k.destructible(&t),
                     Rule::CheckDestruct,
@@ -4635,9 +4671,13 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     fail!(Rule::CheckReturn, "an accessor returns places")
                 };
                 let (t, v, s1) = self.operand(&s, o)?;
-                self.require_type(&t, r, Rule::CheckReturn, || {
+                // the logical results come first, and the result's type
+                // names them (`core.check.logical-results`)
+                let (r, gives) = self.logical_results(sig, &s1, r, gives)?;
+                self.require_type(&t, &r, Rule::CheckReturn, || {
                     "the result has another type".into()
                 })?;
+                let gives = &gives[..];
                 need!(
                     s1.locals.iter().all(|e| !e.1.content.has_any_open()),
                     Rule::AnyExit,
@@ -4800,6 +4840,34 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 );
                 let s1 = self.writes(s, &rp, Content::Moved)?;
                 Ok(Some((s1, rest)))
+            }
+            Stmt::Bind { x, p, rest } => {
+                need!(
+                    !s.has_name(x),
+                    Rule::SyntaxStatements,
+                    "the name {x} is not fresh"
+                );
+                let (rp, t, c) = self.place(&s, p)?;
+                need!(
+                    self.can_read(&s, &rp),
+                    Rule::CheckHold,
+                    "the place is held exclusively"
+                );
+                let a = match t {
+                    Ty::Logical { ty: a } if !k.is_perm(&a) => a,
+                    _ => fail!(Rule::CheckBind, "the place does not hold a logical value"),
+                };
+                let Content::Whole(value) = c else {
+                    fail!(Rule::CheckBind, "the place is moved-out or open")
+                };
+                // `core.ctx`: the entry keeps the place's value, which a
+                // logical value shares, so the place stays as it was
+                let ty = LogicalTy::Defined {
+                    r#type: std::sync::Arc::new(a),
+                    value,
+                };
+                let s = s.add_logic([(x.clone(), ty)]);
+                Ok(Some((s, rest)))
             }
             Stmt::Hold {
                 x,
@@ -5091,11 +5159,18 @@ fn check_recorded<'k>(
         erase::erased_body(k, st, body)?;
     }
     let entry = entry_state(k, st, sig);
+    let logic = entry.logic.clone();
     let mut c = Checker::new(k, st);
     c.module = sig.module.clone();
     c.search = search;
-    c.check_stmt(sig, Joins::Nil, entry, body)
-        .map_err(CoreError::here)?;
+    if let Err(mut e) = c.check_stmt(sig, Joins::Nil, entry, body) {
+        // every kernel check under an entry context the kernel cannot
+        // take fails; name the entry, so the error points at its cause
+        if let Some((x, why)) = k.context_error(c.st, &logic) {
+            e.detail = format!("{} (the context entry {x} does not check: {why})", e.detail);
+        }
+        return Err(e.here());
+    }
     Ok(BodyResult {
         fills: BodyFills {
             terms: c.fills,
@@ -7008,28 +7083,41 @@ fn bound_ok(p: &Program, st: &mut Store) -> Chk<()> {
 /// fields, and an enum declared `Phantom` has at most one variant, whose
 /// payloads are Phantom (two variants need a tag at run time), each under
 /// the declaration's own type parameters.
+/// `perm.struct`: an unpack or destruct of a sealed struct outside its
+/// module.
+const OPENED_SEALED: &str = "the struct is sealed: its fields are opened only in its own module";
+
 fn phantom_decls_ok(k: &Kernel<'_>, st: &mut Store) -> Chk<()> {
     let p = k.program;
-    let structs = p.structs.iter().filter(|d| d.phantom).map(|d| {
-        (
-            &d.name,
-            &d.type_params,
-            1,
-            d.fields.iter().map(|f| &f.1).collect(),
-        )
-    });
-    let enums = p.enums.iter().filter(|d| d.phantom).map(|d| {
-        let payloads: Vec<&Ty> = d.variants.iter().flat_map(|v| &v.1).collect();
-        (&d.name, &d.type_params, d.variants.len(), payloads)
-    });
-    for (name, ps, variants, parts) in structs.chain(enums).collect::<Vec<(_, _, _, Vec<&Ty>)>>() {
-        let bad = |detail: &str| Err(CoreError::new(Rule::TypesClassPhantom, detail).in_decl(name));
-        if variants > 1 {
-            return bad("an enum of two or more variants is not Phantom: it has a tag at run time");
+    let bad = |name: &str, detail: &str| {
+        Err(CoreError::new(Rule::TypesClassPhantom, detail).in_decl(name))
+    };
+    for d in p.structs.iter().filter(|d| d.phantom) {
+        let under = k.scoped(d.type_params.clone());
+        if !d.fields.iter().all(|f| under.phantom(st, &f.1)) {
+            return bad(
+                &d.name,
+                "a field of a type declared Phantom has a runtime representation",
+            );
         }
-        let under = k.scoped(ps.clone());
-        if !parts.iter().all(|t| under.phantom(st, t)) {
-            return bad("a type declared Phantom has a part with a runtime representation");
+    }
+    for d in p.enums.iter().filter(|d| d.phantom) {
+        if d.union || d.variants.len() > 1 {
+            return bad(
+                &d.name,
+                "an enum declared Phantom has more than one variant",
+            );
+        }
+        let under = k.scoped(d.type_params.clone());
+        if !d
+            .variants
+            .iter()
+            .all(|v| v.1.iter().all(|t| under.phantom(st, t)))
+        {
+            return bad(
+                &d.name,
+                "a payload of a type declared Phantom has a runtime representation",
+            );
         }
     }
     Ok(())
@@ -7856,18 +7944,15 @@ fn declaration_checks(k: &Kernel<'_>, st: &mut Store, defined: &[bool]) -> Chk<(
             );
         }
     }
-    // `core.check.call`: only a trusted function, which has no
-    // body, gives logical results ahead of its result
+    // `core.check.logical-results`: the logical results are among the gives
     for (slot, (name, sig)) in p.fns.iter().enumerate() {
         if sig.c_abi && defined[slot] {
             check_foreign(k, st, sig).map_err(|e| e.in_decl(name))?;
         }
-        if sig.results != 0 && (defined[slot] || sig.results > sig.gives.len()) {
-            return Err(CoreError::new(
-                Rule::CheckCall,
-                "a function with a body gives logical results ahead of its result",
-            )
-            .in_decl(name));
+        if sig.results > sig.gives.len() {
+            return Err(
+                CoreError::new(Rule::CheckCall, "more logical results than gives").in_decl(name),
+            );
         }
     }
     for d in &p.statics {

@@ -32,6 +32,7 @@ def builtin : List (String × String) :=
   primitives.map (·, "prim") ++
   [("Ptr", "mem"), ("size_of", "mem"), ("align_of", "mem"),
    ("Copy", "marker"), ("Discard", "marker"), ("Logical", "marker"),
+   ("Phantom", "marker"),
    ("Nat", "logical"), ("Int", "logical"), ("Set", "logical"),
    ("Prop", "logical"), ("Snap", "logical"), ("Held", "logical"),
    ("snap", "logical"), ("final", "logical"),
@@ -45,7 +46,7 @@ def prelude : List (String × String) :=
    ("Vec", "vec"), ("String", "text"), ("Box", "boxed"),
    ("Ptr", "mem"), ("size_of", "mem"), ("align_of", "mem"),
    ("Copy", "marker"), ("Discard", "marker"), ("Drop", "marker"), ("Logical", "marker"),
-   ("Closed", "marker"),
+   ("Phantom", "marker"), ("Closed", "marker"),
    ("PartialEq", "cmp"), ("Eq", "cmp"), ("PartialOrd", "cmp"), ("Ord", "cmp"),
    ("Clone", "clone"), ("Hash", "hash"), ("Debug", "fmt"),
    ("Iterator", "iter"), ("Iterate", "iter"), ("IterateMut", "iter"), ("Consume", "iter"),
@@ -1621,14 +1622,22 @@ partial def visit (n : Nat) : M Unit := do
     let outer ← beginCondition
     if let some h := f.child n "Ident" then conditionName h
     let parts := f.nodes n
+    -- the arm's name and its pattern's names are one group: none repeats
+    -- (`P0101`)
+    let mut bound : Array String := #[]
     if let some p := parts[0]? then
-      if isPattern (f.kind p) then declareAll (← pattern p "let")
+      if isPattern (f.kind p) then
+        let names ← pattern p "let"
+        declareAll names
+        bound := names.map (·.1)
       else visit p
     let rest := parts.extract 1 parts.size
     for i in [0:rest.size] do
       if i + 1 == rest.size then
         endCondition outer
-        if let some h := f.child n "Ident" then declare (f.text h) (.loc h "held")
+        if let some h := f.child n "Ident" then
+          if bound.contains (f.text h) then report "P0101" h
+          declare (f.text h) (.loc h "held")
       visit rest[i]!
     if rest.isEmpty then endCondition outer
     pop
