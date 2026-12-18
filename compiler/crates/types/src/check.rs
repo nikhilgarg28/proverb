@@ -1700,7 +1700,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             (Kind::Proof, Kind::Proof) => true,
             // so is a logical argument that is no name: Core compares it
             // with the other argument when it checks the program
-            (Kind::ArgTerm(_), _) | (_, Kind::ArgTerm(_)) => true,
+            (Kind::ArgTerm(_) | Kind::FieldOf(..), _)
+            | (_, Kind::ArgTerm(_) | Kind::FieldOf(..)) => true,
             (Kind::Arrow(x, y), Kind::Arrow(z, w)) => self.unify(x, z) && self.unify(y, w),
             (Kind::Adt(i, x), Kind::Adt(j, y)) if i == j => self.unify_lists(x, y),
             (Kind::Std(s, x), Kind::Std(t, y)) if s == t => self.unify_lists(x, y),
@@ -1837,6 +1838,24 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Kind::ArgTerm(n) => {
                 let text = self.cx.reader.text(self.file);
                 self.cx.reader.node(self.file, n).text(text).to_string()
+            }
+            Kind::FieldOf(base, field, _) => {
+                let text = self.cx.reader.text(self.file);
+                let base_text = self.cx.reader.node(self.file, base).text(text).to_string();
+                let name =
+                    self.exprs.iter().rev().find(|(n, _)| *n == base).and_then(
+                        |&(_, t)| match self.kind(t) {
+                            Kind::Adt(id, _) => self.cx.sigs.adts[&id]
+                                .fields
+                                .get(field as usize)
+                                .map(|f| f.name.clone()),
+                            _ => None,
+                        },
+                    );
+                match name {
+                    Some(name) => format!("{base_text}.{name}"),
+                    None => format!("a field of {base_text}"),
+                }
             }
             Kind::Never => "!".to_string(),
             Kind::Var(i) => match self.vars[i as usize].kind {
@@ -5683,7 +5702,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
                 self.never()
             }
-            K::AbortExpr => self.never(),
+            // `abort!()` calls std's `abort`, whose `needs` is the
+            // caller's `&Abort` (`ops.abort`)
+            K::AbortExpr => {
+                if let Some(id) = self.cx.reader.std().lang_item("abort")
+                    && let Some(&fid) = self.cx.sigs.fn_of_item.get(&id)
+                {
+                    self.calls.push((n.index(), fid, Vec::new()));
+                }
+                self.never()
+            }
             K::ReturnExpr => {
                 let f = self.sig;
                 let exp = Exp {
@@ -8777,8 +8805,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         let args = self.tys.list(l).to_vec();
                         let ty = self.tys.subst(adt.fields[i].ty, &args);
                         // another field written as its type argument is
-                        // that field of this value, left to inference
-                        let values = self.field_values(adt, |_, s| s.fresh(VarKind::Any));
+                        // that field of this value (`types.param.index`)
+                        let values = self.field_values(adt, |f, s| {
+                            let j = adt
+                                .fields
+                                .iter()
+                                .position(|g| std::ptr::eq(g, f))
+                                .unwrap_or(0);
+                            let fty = s.tys.subst(f.ty, &args);
+                            s.mk(Kind::FieldOf(base.index(), j as u32, fty))
+                        });
                         let ty = self.tys.subst_fields(ty, &values);
                         if let Some(view) = model {
                             return self.part_model(view, ty);
@@ -9173,6 +9209,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             | Kind::FieldParam(_)
             | Kind::ResultParam(_)
             | Kind::ArgTerm(_)
+            | Kind::FieldOf(..)
             | Kind::LocalTerm(_) => false,
             Kind::Nat | Kind::LogicInt | Kind::Prop | Kind::Proof | Kind::Arrow(..) => false,
             // function pointers are not compared (`fn.pointer.limits`)
