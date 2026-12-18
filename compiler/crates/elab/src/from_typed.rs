@@ -7841,7 +7841,7 @@ impl<'a> Body<'a> {
                 init: Some(e),
                 els: None,
                 name: None,
-            } if self.tys.call_results(e) > 0 => {
+            } if self.tys.call_results(e) > 0 && matches!(pat.kind, t::PatKind::Tuple(_)) => {
                 self.bind_results(pat, e)?;
             }
             t::Stmt::Let {
