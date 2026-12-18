@@ -28,7 +28,6 @@ import Proverb.CoreSpec.Erase
 import Proverb.CoreSpec.Layout
 import Proverb.CoreSpec.IRRun
 import Proverb.CoreSpec.Deeds
-import Proverb.CoreSpec.DeedLitmus
 import Proverb.CoreSpec.Pointers
 import Proverb.CoreSpec.Integers
 import Proverb.CoreSpec.Lists
@@ -56,7 +55,7 @@ end Export
 
 /-- The prelude every exported program is checked against. -/
 def Export.base (env : Lean.Environment) : CoreSpec.Kernel.Program :=
-  CoreSpec.Kernel.Lists.withLists (CoreSpec.Kernel.Integers.withIntegers (CoreSpec.Kernel.Pointers.withPointers (CoreSpec.Kernel.DeedLitmus.withWitnesses (CoreSpec.Kernel.Deeds.withDeeds {env}))))
+  CoreSpec.Kernel.Lists.withLists (CoreSpec.Kernel.Integers.withIntegers (CoreSpec.Kernel.Pointers.withPointers (CoreSpec.Kernel.Deeds.withWitnesses (CoreSpec.Kernel.Deeds.withCharters {env}))))
 
 def main (args : List String) : IO UInt32 := do
   match args with
@@ -108,7 +107,7 @@ def main (args : List String) : IO UInt32 := do
       let base := Export.base env
       let prelude := base.exported
       IO.FS.writeFile s!"{dir}/prelude.json" ((Lean.toJson prelude).compress ++ "\n")
-      let programs := CoreSpec.Kernel.DeedLitmus.programs base ++ CoreSpec.Kernel.KernelLitmus.programs base
+      let programs := CoreSpec.Kernel.KernelLitmus.programs base
         ++ CoreSpec.Kernel.PrimRunLitmus.programs base
         ++ CoreSpec.Kernel.GenericRunLitmus.programs base
         ++ CoreSpec.Kernel.TraitValueLitmus.programs base

@@ -348,19 +348,6 @@ structure Logic (Tm LT : Type) where
   hasType : List (String × LT) → Tm → LT → Prop
   /-- `Snap T`, the type of a runtime value's description. -/
   snap : CTy Tm LT → LT
-  /-- A permission type, or a logical type that contains one. -/
-  isPerm : LT → Bool
-  /-- A permission that must be used exactly once (`core.ctx`). -/
-  isLinear : LT → Bool
-  /-- The root permission type `Abort` (`perm.root`), which `abort`
-  borrows (`core.check.abort`). -/
-  isAbort : LT → Bool
-  /-- The type of a permission's snapshot. -/
-  permSnap : LT → LT
-  /-- The type a logical trait value has as a variable of `L`
-  (`core.any.held`): a permission type for a logical trait value type,
-  none for any other type. -/
-  anyLT : CTy Tm LT → Option LT := fun _ => none
   subst : Inst Tm LT → LT → LT
   substTm : Inst Tm LT → Tm → Tm
   /-- The type mentions `final x` for some `x`. -/
@@ -509,10 +496,6 @@ structure Decls (Tm LT : Type) where
   /-- The signature of a function, a primitive operation or a trait member;
   a member's has Self and the trait's arguments replaced. -/
   sig : Callee Tm LT → Option (FnSig Tm LT)
-  /-- A function's signature at a call's type arguments, with its entries
-  over types not yet known settled there (`core.entry.held`); the rest is
-  replaced by the call's substitution. -/
-  settle : FnSig Tm LT → List (CTy Tm LT) → FnSig Tm LT := fun s _ => s
   /-- The type implements the trait at the bound's arguments. -/
   implements : CTy Tm LT → Bound Tm LT → Prop
   copy : CTy Tm LT → Prop
@@ -547,12 +530,9 @@ structure Decls (Tm LT : Type) where
   usize : Nat
   /-- A complete type for the C ABI (`core.check.foreign`). -/
   complete : CTy Tm LT → Prop
-  /-- A value of the type exists only in checking: a logical type, `()`,
-  or a struct whose fields all are (`fn.erase.body`). -/
+  /-- A value of the type exists only in checking: a Phantom type
+  (`fn.erase.body`, `types.class.phantom`). -/
   erasable : CTy Tm LT → Prop
-  /-- A root permission type (`perm.root`): what an erased function takes
-  only by `&` (`fn.erase.signature`). -/
-  root : LT → Prop
   /-- The struct type is sealed against code in the module
   (`perm.struct`, RFC 0080): it has a private field,
   and the module is neither the one that declares it nor a descendant of
@@ -730,14 +710,6 @@ structure Local (Tm LT : Type) where
   access : Access := .owned
   content : Content Tm LT
 
-/-- A permission variable of `L`: its type, the term that is its snapshot
-now, and the mode it is borrowed by when it is a parameter of the `needs`
-block taken by `&` or `&mut`. -/
-structure PermVar (Tm LT : Type) where
-  ty : LT
-  snap : Tm
-  lent : Option Bool := none
-
 /-- What a hold needs at its release. A hold of a path gives its content
 back (`core.check.release`). A hold of an accessor call keeps the
 substitution of the call, the `gives` entries that mention `final`, and the
@@ -748,17 +720,17 @@ inductive HoldKind (Tm LT : Type) where
   | accessor (σ : Inst Tm LT) (finals : List (String × LT)) (writes : List (RPlace Tm × Tm))
       (result : String)
 
-/-- A hold in force (`core.check.hold`): the places and the permission
-variables it keeps held, each with its mode, and what `enter` recorded on it
+/-- A hold in force (`core.check.hold`): the places it keeps held, each
+with its mode, and what `enter` recorded on it
 (`core.check.enter`, `core.check.enter.pinned`). -/
 structure Hold (Tm LT : Type) where
   name : String
   held : List (RPlace Tm × Mode)
-  perms : List (String × Mode) := []
   kind : HoldKind Tm LT := .path
   entered : Bool := false
-  /-- The permission pinned to this hold, until `exit` takes it. -/
-  pinned : Option String := none
+  /-- The place pinned by `enter`, until `exit` moves it: held by `&`
+  meanwhile (`core.check.enter.pinned`). -/
+  pinned : Option (RPlace Tm) := none
   exitFn : Option (Target Tm LT) := none
   exited : Bool := false
 
@@ -774,7 +746,6 @@ structure State (Tm LT : Type) where
   locals : List (String × Local Tm LT) := []
   holds : List (Hold Tm LT) := []
   logic : List (String × LT) := []
-  perms : List (String × PermVar Tm LT) := []
   known : List (RPlace Tm × String) := []
   payloads : List (RPlace Tm × String × Tm) := []
   /-- The names bound by the enclosing `open`s, type and logical, each with
@@ -816,7 +787,7 @@ def setContent (S : State Tm LT) (x : String) (c : Content Tm LT) : State Tm LT 
   { S with locals := S.locals.map fun e => if e.1 = x then (e.1, { e.2 with content := c }) else e }
 
 def names (S : State Tm LT) : List String :=
-  S.locals.map Prod.fst ++ S.holds.map Hold.name ++ S.logic.map Prod.fst ++ S.perms.map Prod.fst
+  S.locals.map Prod.fst ++ S.holds.map Hold.name ++ S.logic.map Prod.fst
 
 def fresh (S : State Tm LT) (x : String) : Prop := x ∉ S.names
 
@@ -829,21 +800,10 @@ def addLocal (S : State Tm LT) (x : String) (l : Local Tm LT) : State Tm LT :=
 def removeLocal (S : State Tm LT) (x : String) : State Tm LT :=
   { S with locals := S.locals.filter (·.1 ≠ x) }
 
-def removePerm (S : State Tm LT) (k : String) : State Tm LT :=
-  { S with perms := S.perms.filter (·.1 ≠ k) }
-
-def setPerm (S : State Tm LT) (k : String) (v : PermVar Tm LT) : State Tm LT :=
-  { S with perms := S.perms.map fun e => if e.1 = k then (k, v) else e }
-
-/-- A permission pinned to a hold by `enter` (`core.check.enter.pinned`). -/
-def pinned (S : State Tm LT) (k : String) : Prop := ∃ h ∈ S.holds, h.pinned = some k
-
-/-- A hold in force keeps the permission `k` held (`core.check.accessor`). -/
-def permHeld (S : State Tm LT) (k : String) (exclusiveOnly : Bool) : Prop :=
-  ∃ h ∈ S.holds, ∃ e ∈ h.perms, e.1 = k ∧ (exclusiveOnly = true → e.2 = .mut)
-
-/-- Every place a hold in force keeps held, with its mode. -/
-def held (S : State Tm LT) : List (RPlace Tm × Mode) := S.holds.flatMap Hold.held
+/-- Every place a hold in force keeps held, with its mode; a pinned place
+is held by `&` (`core.check.enter.pinned`). -/
+def held (S : State Tm LT) : List (RPlace Tm × Mode) :=
+  S.holds.flatMap fun h => h.held ++ (h.pinned.map fun p => (p, Mode.shr)).toList
 
 /-- The place may be changed through its root: an owned local, a parameter
 or hold name of mode `&mut`, or an exclusive component of a yielded tuple.

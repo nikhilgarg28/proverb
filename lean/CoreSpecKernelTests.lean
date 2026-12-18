@@ -1,8 +1,6 @@
 /-
 The chapter 13 checker over the proof kernel (`CoreSpec.Kernel`), on the
-programs of `CoreSpec.KernelLitmus`, each against the rule it expects, and
-on the model's deed litmus programs (`CoreSpec.DeedLitmus`), against the
-model's own checker on the same programs in its own syntax.
+programs of `CoreSpec.KernelLitmus`, each against the rule it expects.
 
   lake env lean --run CoreSpecKernelTests.lean
 -/
@@ -20,7 +18,6 @@ import Proverb.CoreSpec.Erase
 import Proverb.CoreSpec.Layout
 import Proverb.CoreSpec.IRRun
 import Proverb.CoreSpec.Deeds
-import Proverb.CoreSpec.DeedLitmus
 import Proverb.CoreSpec.Pointers
 import Proverb.CoreSpec.Integers
 import Proverb.CoreSpec.Lists
@@ -77,47 +74,10 @@ private def lengthSig : FnSig KTm KTy :=
 #guard Erase.hasOpenLength
   { lengthSig with ret := .places [(false, .tuple [.array .bool (.param "N")])] }
 
-/-- A partial instantiation that still names a type parameter agrees
-with applying both substitutions at once, for every final subject,
-including a permission. Both stages use the model's substitution. -/
-theorem instantiateNeed_parameter (name a b : String) (mode : Mode) (m : KTm)
-    (σ τ : List (String × KTm)) (f g : Ty → Ty) (h : f (.param a) = .param b) :
-    let n : NeedsParam KTy := { name, mode, ty := .held m, perm := true }
-    let step := instantiateNeed f (KTy.subst σ) n (some (.param a))
-    instantiateNeed g (KTy.subst τ) step.1 step.2 =
-      instantiateNeed (g ∘ f) (KTy.subst τ ∘ KTy.subst σ) n (some (.param a)) := by
-  simp only [instantiateNeed, Function.comp_apply, h]
-  rfl
-
-/-- An unresolved associated type keeps its model, subject and mode.
-The caller supplies the normalized type after any further substitution. -/
-theorem instantiateNeed_associated (name I N : String) (args : List Ty) (is : List KTm)
-    (mode : Mode) (m : KTm) :
-    let n : NeedsParam KTy := { name, mode, ty := .held m, perm := true }
-    let T : Ty := .assoc I N args is
-    instantiateNeed id id n (some T) = (n, some T) := by
-  rfl
-
-example (m : KTm) (mode : Mode) :
-    instantiateNeed id id { name := "x", mode, ty := .held m, perm := true }
-      (some (.logical (.root .abort))) =
-        ({ name := "x", mode, ty := .root .abort, perm := true }, none) := by
-  rfl
-
-example (m : KTm) (mode : Mode) :
-    instantiateNeed id id { name := "x", mode, ty := .held m, perm := true }
-      (some (.tuple [])) = ({ name := "x", mode, ty := .ty m }, none) := by
-  rfl
-
-example (A B : KTy) (lt : KTy → KTy) :
-    instantiateNeed id lt { name := "x", mode := .mut, ty := A, perm := true, after := some B } none =
-      ({ name := "x", mode := .mut, ty := lt A, perm := true, after := some (lt B) }, none) := by
-  rfl
-
 def main : IO UInt32 := do
   Lean.initSearchPath (← Lean.findSysroot)
   let env ← Lean.importModules #[{ module := `Init }] {}
-  let base := Lists.withLists (Integers.withIntegers (Pointers.withPointers (DeedLitmus.withWitnesses (Deeds.withDeeds { env }))))
+  let base := Lists.withLists (Integers.withIntegers (Pointers.withPointers (Deeds.withWitnesses (Deeds.withCharters { env }))))
   let P := withDecls base
   let mut bad := 0
   for target in [32, 64] do
@@ -139,13 +99,13 @@ def main : IO UInt32 := do
   -- A Phantom type has no runtime representation (`erase.phantom`); a
   -- struct not declared Phantom keeps its own, even with only unit fields.
   let tokP (phantom : Bool) : Kernel.Program :=
-    { P with structs := P.structs ++ [{ name := "Tok", fields := [("_seal", .tuple [])], plain := true, phantom }] }
-  let tok : Kernel.Ty := .named "Tok" [] []
+    { P with structs := P.structs ++ [{ name := "Tok0", fields := [("_seal", .tuple [])], plain := true, phantom }] }
+  let tok : Kernel.Ty := .named "Tok0" [] []
   for (name, ok) in [
       ("a Phantom struct erases", match Erase.rty (tokP true) tok with
         | .ok .erased => true | _ => false),
       ("a struct not declared Phantom keeps its type", match Erase.rty (tokP false) tok with
-        | .ok (.named "Tok" []) => true | _ => false),
+        | .ok (.named "Tok0" []) => true | _ => false),
       ("a Phantom struct in a tuple erases", match Erase.rty (tokP true) (.tuple [tok, .bool]) with
         | .ok (.tuple [.erased, .bool]) => true | _ => false)] do
     unless ok do bad := bad + 1
@@ -307,95 +267,13 @@ def main : IO UInt32 := do
     IO.println s!"{if ok then "ok  " else "FAIL"} {name}"
   let total := filledCases.length + fillCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + staticCases.length + primCases.length + joinCases.length + keepCases.length + dropCases.length + foreignCases.length + scopeCases.length + clearCases.length + consumeCases.length + copyCases.length + permStructCases.length + transportCases.length + erasedPhantomCases.length + bindCases.length + returnedResultCases.length + depTupleCases.length + dropDefCases.length + listCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length + 12
   IO.println s!"\n{total - bad} of {total} programs behave as specified"
-  -- The model's deed litmus programs: its checker on its own syntax, and
-  -- this checker on the same programs in chapter 13 form.
   let verdict {ε : Type} [ToString ε] (e : Except ε Unit) : String := match e with
     | .ok _ => "accept"
     | .error e => s!"reject ({e})"
-  let agree (name : String) (old : Except String Unit) (new : Except CoreError Unit) : IO Bool := do
-    let same := accepted old == (new matches .ok _)
-    IO.println s!"{if same then "ok  " else "FAIL"} {name}\n       model:      {verdict old}\n       chapter 13: {verdict new}"
-    pure same
-  let mut differ := 0
-  for (name, t) in DeedLitmus.stepCases do
-    unless ← agree s!"deed steps, {name}"
-        (Proverb.checkProgram (Proverb.GenericLitmus.deedStepProgram t) (some env))
-        (checkFn base DeedLitmus.mainSig (DeedLitmus.stepProgram t)) do
-      differ := differ + 1
-  for (name, t) in DeedLitmus.pairCases do
-    unless ← agree s!"deed pairs, {name}"
-        (Proverb.checkProgram (Proverb.GenericLitmus.deedPairProgram t) (some env))
-        (checkFn base DeedLitmus.mainSig (DeedLitmus.pairProgram t)) do
-      differ := differ + 1
-  for (name, t) in DeedLitmus.callCases do
-    unless ← agree s!"deed calls, {name}"
-        (Proverb.checkProgram (Proverb.GenericLitmus.deedCallProgram t) (some env))
-        (DeedLitmus.callProgram base t).check do
-      differ := differ + 1
-  for (name, t) in DeedLitmus.runtimeCases do
-    unless ← agree s!"runtime deed calls, {name}"
-        (Proverb.checkProgram (Proverb.GenericLitmus.runtimeDeedProgram t) (some env))
-        (DeedLitmus.runtimeProgram base t).check do
-      differ := differ + 1
-  for (name, t) in DeedLitmus.resultCases do
-    unless ← agree s!"deed results, {name}"
-        (Proverb.checkProgram (Proverb.GenericLitmus.deedResultProgram t) (some env))
-        (DeedLitmus.resultProgram base t).check do
-      differ := differ + 1
-  for (name, t) in DeedLitmus.transferCases do
-    unless ← agree s!"deed transfers, {name}"
-        (Proverb.checkProgram (Proverb.GenericLitmus.deedTransferProgram t) (some env))
-        (DeedLitmus.transferProgram base t).check do
-      differ := differ + 1
-  for (name, t) in DeedLitmus.recordCases do
-    unless ← agree s!"deed records, {name}"
-        (Proverb.checkProgram (Proverb.GenericLitmus.deedRecordProgram t) (some env))
-        (DeedLitmus.recordProgram base t).check do
-      differ := differ + 1
-  let loans := Proverb.GenericLitmus.exclusiveRecordFieldCases
-  for (t, P) in loans.zip (DeedLitmus.fieldLoanPrograms base) do
-    unless ← agree s!"deed field loans, {t.name}" (Proverb.checkProgram t.prog (some env)) P.check do
-      differ := differ + 1
-  for (name, t) in DeedLitmus.runtimeResultCases do
-    unless ← agree s!"runtime deed results, {name}"
-        (Proverb.checkProgram (Proverb.GenericLitmus.runtimeDeedResultProgram t) (some env))
-        (DeedLitmus.runtimeResultProgram base t).check do
-      differ := differ + 1
-  for (name, t, genericPayload) in DeedLitmus.recordCallCases do
-    unless ← agree s!"record calls, {name}"
-        (Proverb.checkProgram (Proverb.GenericLitmus.recordCallProgram t genericPayload) (some env))
-        (DeedLitmus.recordCallProgram base t genericPayload).check do
-      differ := differ + 1
-  let old (p : Except String Proverb.Program) : Except String Unit :=
-    p.bind fun p => Proverb.checkProgram p (some env)
-  for (name, t) in DeedLitmus.instanceCases do
-    unless ← agree s!"generic runtime deed calls, {name}"
-        (old (Proverb.GenericLitmus.runtimeDeedInstanceProgram t))
-        (DeedLitmus.instanceProgram base t).check do
-      differ := differ + 1
-  for (name, t) in DeedLitmus.carrierCases do
-    unless ← agree s!"records with a generic charter, {name}"
-        (old (Proverb.GenericLitmus.recordCarrierProgram t))
-        (DeedLitmus.carrierProgram base t).check do
-      differ := differ + 1
-  for (name, t) in DeedLitmus.sharedCases do
-    unless ← agree s!"shared record loans, {name}"
-        (old (Proverb.GenericLitmus.sharedRecordProgram t))
-        (DeedLitmus.sharedProgram base t).check do
-      differ := differ + 1
-  for (name, t) in DeedLitmus.genericCallCases do
-    unless ← agree s!"generic permission steps, {name}"
-        (Proverb.checkProgram (Proverb.GenericLitmus.genericDeedCallProgram t) (some env))
-        (DeedLitmus.genericCallProgram base t).check do
-      differ := differ + 1
-  let total := DeedLitmus.genericCallCases.length + DeedLitmus.sharedCases.length + DeedLitmus.instanceCases.length + DeedLitmus.carrierCases.length + DeedLitmus.recordCallCases.length + DeedLitmus.runtimeResultCases.length + loans.length + DeedLitmus.recordCases.length + DeedLitmus.stepCases.length + DeedLitmus.pairCases.length +
-    DeedLitmus.callCases.length + DeedLitmus.runtimeCases.length + DeedLitmus.resultCases.length +
-    DeedLitmus.transferCases.length
-  IO.println s!"\n{total - differ} of {total} deed litmus programs get the model's verdict in chapter 13 form"
   -- The JSON form: each program read back from its text is the same
   -- program and gets the same result, message included.
-  let shared := Lists.withLists (Integers.withIntegers (Pointers.withPointers (DeedLitmus.withWitnesses (Deeds.withDeeds { env }))))
-  let all := DeedLitmus.programs shared ++ KernelLitmus.programs shared
+  let shared := Lists.withLists (Integers.withIntegers (Pointers.withPointers (Deeds.withWitnesses (Deeds.withCharters { env }))))
+  let all := KernelLitmus.programs shared
   let base := shared.exported
   -- each program independently, in parallel; the results read in order
   let survives (P : Program) : Bool :=
@@ -413,4 +291,4 @@ def main : IO UInt32 := do
       lost := lost + 1
       IO.println s!"FAIL {name}: the program read back from JSON differs"
   IO.println s!"{all.length - lost} of {all.length} programs survive the JSON form"
-  pure (if bad == 0 && differ == 0 && lost == 0 && all.length == total + filledCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + staticCases.length + primCases.length + joinCases.length + keepCases.length + dropCases.length + foreignCases.length + scopeCases.length + clearCases.length + consumeCases.length + copyCases.length + permStructCases.length + transportCases.length + erasedPhantomCases.length + bindCases.length + returnedResultCases.length + depTupleCases.length + dropDefCases.length + listCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length then 0 else 1)
+  pure (if bad == 0 && lost == 0 && all.length == filledCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + staticCases.length + primCases.length + joinCases.length + keepCases.length + dropCases.length + foreignCases.length + scopeCases.length + clearCases.length + consumeCases.length + copyCases.length + permStructCases.length + transportCases.length + erasedPhantomCases.length + bindCases.length + returnedResultCases.length + depTupleCases.length + dropDefCases.length + listCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length then 0 else 1)
