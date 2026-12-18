@@ -53,6 +53,25 @@ impl P<'_> {
         }
     }
 
+    pub(crate) fn at_tuple_component(&self) -> bool {
+        self.at_type_element() || (self.at(Ident) && self.nth(1) == Colon)
+    }
+
+    /// A component of a tuple type: a type, or `name: type`, whose name
+    /// the later components' types may mention
+    /// (`syntax.type.tuple.dependent`). The named form is a `Param`.
+    fn tuple_component(&mut self) {
+        if self.at(Ident) && self.nth(1) == Colon {
+            let m = self.open();
+            self.bump();
+            self.bump();
+            self.type_element();
+            self.close(m, Param);
+        } else {
+            self.type_element();
+        }
+    }
+
     pub(crate) fn anchored_type(&self) -> bool {
         self.explicit_modules
             && ((self.at(ColonColon) && self.nth(1) == Ident)
@@ -120,8 +139,8 @@ impl P<'_> {
                 self.list_here(
                     RParen,
                     "the types of a tuple",
-                    P::at_type_element,
-                    P::type_element,
+                    P::at_tuple_component,
+                    P::tuple_component,
                 );
                 TupleType
             }
