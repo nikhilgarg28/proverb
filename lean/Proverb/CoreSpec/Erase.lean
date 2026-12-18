@@ -415,7 +415,7 @@ mutual
 /-- The number of statements in a body: every statement form counts one,
 with the statements nested in it. -/
 def statementCount {Tm LT : Type} : Stmt Tm LT → Nat
-  | .var _ _ s | .assign _ _ s | .letE _ _ _ s | .take _ _ s | .put _ _ s
+  | .var _ _ s | .assign _ _ s | .letE _ _ _ s | .bind _ _ s | .take _ _ s | .put _ _ s
   | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s
   | .clear _ s | .hold _ _ _ _ s | .holdCall _ _ _ _ _ _ s | .release _ _ s
   | .enter _ _ _ _ _ _ s | .openAny _ _ _ _ s | .anyHold _ _ _ _ _ s => 1 + statementCount s
@@ -436,7 +436,7 @@ mutual
 /-- The call targets of a body, in order. -/
 def bodyTargets {Tm LT : Type} : Stmt Tm LT → List (Target Tm LT)
   | .assign _ (.call f ..) s | .holdCall _ f _ _ _ _ s | .enter _ f _ _ _ _ s => f :: bodyTargets s
-  | .var _ _ s | .assign _ _ s | .letE _ _ _ s | .take _ _ s | .put _ _ s
+  | .var _ _ s | .assign _ _ s | .letE _ _ _ s | .bind _ _ s | .take _ _ s | .put _ _ s
   | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s
   | .clear _ s | .hold _ _ _ _ s | .release _ _ s
   | .openAny _ _ _ _ s | .anyHold _ _ _ _ _ s => bodyTargets s
@@ -2239,9 +2239,12 @@ def value (r : RVal KTm KTy) (t : Kernel.Ty) : LM (Option IValue) := do
         | throwE (unsupported "a struct value missing a runtime field")
       if let some o ← operand P o then ops := ops ++ [o]
     let rt ← liftE (rty P ty)
+    -- a Phantom struct has no runtime value (`erase.phantom`)
+    if !rt.isRuntime then return none
     pure (some (.struct rt.show ops))
   | .variant ty v fields _ => do
     let ty ← liftM (closeTy P ty)
+    if !(← liftE (rty P ty)).isRuntime then return none
     let vs ← liftE (enumVariants P ty)
     let some vi := vs.findIdx? (·.1 == v)
       | throwE (unsupported "a variant its enum does not declare")
@@ -2566,7 +2569,7 @@ partial def step : Stmt KTm KTy → LM Unit
     let _ ← liftM (bindLocal P x t)
     next rest
   | .assign p r rest => do assign P p r; next rest
-  | .letE _ _ _ rest | .take _ _ rest | .put _ _ rest | .unpack _ rest | .destruct _ rest
+  | .letE _ _ _ rest | .bind _ _ rest | .take _ _ rest | .put _ _ rest | .unpack _ rest | .destruct _ rest
   | .pack _ _ rest | .select _ _ _ rest | .clear _ rest => next rest
   | .release x _ rest => do
     setNames ((← names).filter (·.1 != x))
