@@ -431,14 +431,18 @@ paths share the term interner. The guest runs only once.
 
 With `--timings`, the completion event includes the ordered stage records.
 `typed-export` reports function trees retained and rebuilt. A live target
-can retain a warning-free runtime export together with its local summaries,
-call sites and visibility edges. The portable body must still match its
-source and all recorded reads. Reuse also requires the same ordered
+can retain a warning-free runtime or logical export together with its local
+summaries, call sites and visibility edges. The declaration must still
+match its source and all recorded reads. Reuse also requires the same ordered
 declarations, signature text, syntax positions, resolutions, module layout
 and target. A header change anywhere can invalidate all these trees.
 A position change can leave a portable body reusable through remapping
 while forcing fresh export. The live tree never goes to disk.
-`--verify-incremental` also decodes and exports each hit for comparison.
+Logical functions have no portable body record. Reusing their typed
+tree leaves elaboration and proof admission responsible for changes to
+opened equations. `--verify-incremental` checks each retained export
+against fresh typing and export, including the dependency list for
+logical bodies and portable decoding for runtime bodies.
 The retained byte count in `resident-bodies` covers portable payloads
 only. The additional live trees cost memory proportional to their size.
 

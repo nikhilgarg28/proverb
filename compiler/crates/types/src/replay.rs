@@ -38,8 +38,8 @@ pub trait SourceCache: Sync {
     );
 }
 
-/// One validated candidate per declaration. Keep the portable body, never
-/// numeric references into the previous revision's signature tables.
+/// One validated candidate per declaration. Only the separately guarded
+/// exports may refer to numeric positions in the previous revision.
 #[derive(Default)]
 pub struct ResidentBodies {
     pub(crate) entries: FastMap<Identity, std::sync::Arc<Candidate>>,
@@ -51,7 +51,7 @@ pub struct ResidentBodies {
     pub bytes: usize,
 }
 
-/// An exported runtime function and the observations that still have to
+/// An exported function and the observations that still have to
 /// participate in target-wide diagnostics. Warnings use ordinary replay.
 pub(crate) struct Export {
     pub tree: std::sync::Arc<proverb_typed::TypedDecl>,
@@ -166,7 +166,9 @@ pub(crate) struct Candidate {
     pub content: Revision,
     pub keys: Vec<crate::keys::Key>,
     pub revision: Revision,
-    pub wire: Vec<u8>,
+    // Only runtime bodies have portable payloads. Logical functions can
+    // reuse a resident export, never a payload from disk.
+    pub wire: Option<Vec<u8>>,
 }
 
 impl ResidentBodies {
@@ -1726,7 +1728,7 @@ fn scheduling_matches_questions_and_answers_only_while_resident() {
             content: [content; 32],
             keys: vec![crate::keys::Key::ImplsOfTrait([key; 32])],
             revision: [answer; 32],
-            wire: vec![],
+            wire: Some(vec![]),
         })
     };
     let hint = |c: &Arc<Candidate>| BodyInputs(Arc::downgrade(c));

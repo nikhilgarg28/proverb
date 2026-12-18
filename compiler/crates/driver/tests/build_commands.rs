@@ -6476,6 +6476,55 @@ fn chapter13_live_second_generic_caller_relocates_only_itself() {
 
 #[cfg(feature = "kv")]
 #[test]
+fn chapter13_live_logical_exports_still_require_current_proofs() {
+    for verify in [false, true] {
+        let w = Workspace::new();
+        fs::create_dir(w.0.join("src")).unwrap();
+        w.write("Proverb.toml", "[package]\nname = \"logical_exports\"\n");
+        let mut args = vec!["test", "--session", "--timings"];
+        if verify {
+            args.push("--verify-incremental");
+        }
+        let mut command = w.command(&args);
+        command.env("PROVERB_KV_DIR", w.0.join("db"));
+        let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+        for (code, value) in [(1, 0), (2, 0), (3, 1), (4, 0)] {
+            w.write(
+                "src/lib.prvb",
+                format!(
+                    "logic fn zero() -> Nat {{ {value} }}
+                 logic fn law() -> @(zero() === 0) {{ prove!(zero() === unfold!(zero())) }}
+                 fn edit() -> u32 {{ {code}u32 }}
+                 #[test] fn report() {{}}"
+                ),
+            );
+            let (events, done) = request();
+            let stages = done["stages"].as_array().unwrap();
+            assert_eq!(done["success"], value == 0, "edit {code}: {events:?}");
+            if code == 2 {
+                let counts = revision_counts(stages, "typed-export");
+                assert_eq!(counts.len(), 2);
+                assert!(
+                    counts.iter().all(|&(hits, work)| hits >= 2 && work == 1),
+                    "{counts:?}"
+                );
+            }
+            if value != 0 {
+                // A retained type derivation for law cannot prove it under
+                // the changed equation. No erasure or guest may run.
+                assert_eq!(revision_counts(stages, "typed-export"), [(1, 2)]);
+                assert!(revision_counts(stages, "erased-instance").is_empty());
+                assert!(!events.iter().any(|e| e["event"] == "finished"));
+                assert!(events.iter().any(|e| e["code"] == "P0312"), "{events:?}");
+            }
+        }
+        drop(request);
+        assert!(child.wait().unwrap().success());
+    }
+}
+
+#[cfg(feature = "kv")]
+#[test]
 fn chapter13_live_exports_require_current_positions_and_headers() {
     for verify in [false, true] {
         let w = Workspace::new();

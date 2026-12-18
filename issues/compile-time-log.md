@@ -670,3 +670,26 @@ Production lowered 570 instances each time. The test target went from
 their full image. Peak driver memory was 155,048 and 153,416 KiB. The
 small cold Core check used 655,823,297 instructions versus 656,017,014.
 Additional runtime types, implementations or statics preclude sharing.
+
+### M4-09 · Logical function exports in a live session
+
+Ran `perf/session.py --edit-predicates --functions 129 --samples 10`
+before and after the logical export change, then in reverse order. The
+harness checked 88 AOT and Jitter reports including the cold requests.
+Across 40 warm edits per build, each target formerly rebuilt all 128
+predicate trees. Each now rebuilt one. The two test-only exports hit
+on both builds.
+
+| Median over warm edits | Before | After |
+|---|---:|---:|
+| AOT type checking, both targets, ms | 7.26 | 7.15 |
+| Jitter type checking, both targets, ms | 7.95 | 7.54 |
+| First AOT report, ms | 36.78 | 36.93 |
+| First Jitter report, ms | 55.47 | 54.35 |
+
+This measures reduced work with little effect on total time for small
+predicates. The peak driver high-water mark rose from 160,548 to
+160,840 KiB. Logical exports occupy session memory and have no portable
+body payload. The small cold Core check used 656,014,867 instructions
+versus 655,823,297. The proof regression requires a typed hit followed
+by rejection after an equation changes.

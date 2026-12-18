@@ -655,23 +655,66 @@ fn run(
             // the key of the stages still keyed by numbering
             // what the stages after this one find the body by
             let key = content;
+            let archive = revisions.identities.file(signature.file);
+            let slot = revisions.identities.of(signature.file, signature.node);
             if signature.logic {
-                // checked each build, but what it read keys its proofs
+                // The portable format does not represent logical bodies. Only
+                // a live export under the same numbered namespace can answer.
+                let hit = previous.and_then(|p| {
+                    let slot = slot?;
+                    let entry = p.lookup(archive, slot, content, current.as_ref()?)?;
+                    if entry.wire.is_some() {
+                        return None;
+                    }
+                    Some((entry, p.exports.get(&slot)?))
+                });
+                if let Some((entry, old)) = hit {
+                    retained = Some(old);
+                    used = Some(BodyKeys::Resident(entry.clone(), true));
+                    if !verify {
+                        return (old.summary(), Some((key, Outcome::Logical)));
+                    }
+                }
                 let (body, deps) = record::scoped(|| {
                     record::record(record::Dep::Std);
                     check::check_fn(&cx, id)
                 });
-                used = current
+                let keys = current
                     .as_ref()
-                    .and_then(|current| current.keys(&deps, signature.file, decl))
-                    .map(BodyKeys::Owned);
+                    .and_then(|c| c.keys(&deps, signature.file, decl));
+                if let Some((entry, _)) = hit {
+                    // Compare the observed questions too. Proof consumers
+                    // depend on these even when the tree itself is unchanged.
+                    if keys.as_ref() != Some(&entry.keys) {
+                        return (body, Some((key, Outcome::Differs)));
+                    }
+                } else if let Some(keys) = keys {
+                    used = Some(
+                        if namespace.is_some()
+                            && body.logical.is_some()
+                            && body.diags.is_empty()
+                            && let Some(slot) = slot
+                            && let Some(revision) = current.as_ref().and_then(|c| c.list(&keys))
+                        {
+                            BodyKeys::Resident(
+                                std::sync::Arc::new(replay::Candidate {
+                                    archive,
+                                    slot,
+                                    content,
+                                    keys,
+                                    revision,
+                                    wire: None,
+                                }),
+                                false,
+                            )
+                        } else {
+                            BodyKeys::Owned(keys)
+                        },
+                    );
+                }
                 return (body, Some((key, Outcome::Logical)));
             }
-            let archive = revisions.identities.file(signature.file);
-            let (Some(slot), Some(current)) = (
-                revisions.identities.of(signature.file, signature.node),
-                current.as_ref(),
-            ) else {
+            let (Some(slot), Some(current)) = (slot, current.as_ref()) else {
                 return (check::check_fn(&cx, id), None);
             };
             let decode = |wire: &[u8]| {
@@ -694,7 +737,7 @@ fn run(
                             content,
                             keys,
                             revision,
-                            wire: wire.into_owned(),
+                            wire: Some(wire.into_owned()),
                         }),
                         false,
                     )
@@ -709,10 +752,11 @@ fn run(
             let hit = prior
                 .and_then(|p| p.lookup(archive, slot, content, current))
                 .and_then(|entry| {
+                    let wire = entry.wire.as_deref()?;
                     let candidate = previous.and_then(|p| p.exports.get(&slot));
                     let body = match candidate {
                         Some(old) if !verify => old.summary(),
-                        _ => decode(&entry.wire)?,
+                        _ => decode(wire)?,
                     };
                     retained = candidate;
                     Some((body, BodyKeys::Resident(entry.clone(), true)))
@@ -842,7 +886,7 @@ fn run(
             Some((old.clone(), true))
         } else if let (Some(BodyKeys::Resident(..)), Some(Ok(tree)), Some(end)) =
             (&used, &tree, signature)
-            && result.body.is_some()
+            && (result.body.is_some() || result.logical.is_some())
             && result.diags.is_empty()
         {
             Some((
@@ -931,7 +975,7 @@ fn run(
             |index, (r, status, used, text, tree, output)| {
                 if let (Some(memo), Some(BodyKeys::Resident(entry, hit))) = (&mut resident, &used) {
                     memo.hits += usize::from(*hit);
-                    memo.bytes += entry.wire.len();
+                    memo.bytes += entry.wire.as_ref().map_or(0, Vec::len);
                     memo.entries.insert(entry.slot, entry.clone());
                     if let Some((tree, reused)) = output {
                         memo.exports.insert(entry.slot, tree);
@@ -1058,7 +1102,7 @@ pub fn whole_reads() -> usize {
 /// What became of a body under source artifact reuse.
 #[derive(Clone, Copy)]
 enum Outcome {
-    /// a logical function's body: checked, never stored
+    /// a logical function has no portable body record
     Logical,
     Reused,
     Computed,
