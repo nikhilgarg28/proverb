@@ -206,82 +206,24 @@ impl Prepared {
 // requests even for runtime functions. Ignore only the block itself. Keep
 // this exhaustive so a new input cannot silently escape validation.
 fn same_runtime_header(a: &t::TypedDecl, b: &t::TypedDecl) -> bool {
-    fn header(d: &t::TypedDecl) -> Option<impl PartialEq + '_> {
-        let t::TypedDecl {
-            path,
-            paths,
-            file,
-            module,
-            node,
-            tys,
-            terms,
-            kind,
-            lang,
-            langs,
-            opened_bodies,
-        } = d;
-        let t::DeclKind::Fn(f) = kind else {
-            return None;
-        };
-        let t::FnDecl {
-            type_params,
-            wheres,
-            generic,
-            params,
-            needs,
-            ret,
-            ret_mode,
-            ret_places,
-            result,
-            result_parts,
-            logical_results,
-            gives,
-            decreases,
-            attrs,
-            locals,
-            unwritten,
-            body,
-        } = f;
-        if attrs.erased {
-            return None;
-        }
-        Some((
-            (
-                path,
-                paths,
-                file,
-                module,
-                node,
-                tys,
-                terms,
-                lang,
-                langs,
-                opened_bodies,
-            ),
-            (
-                type_params,
-                wheres,
-                generic,
-                params,
-                needs,
-                ret,
-                ret_mode,
-                ret_places,
-            ),
-            (
-                result,
-                result_parts,
-                logical_results,
-                gives,
-                decreases,
-                attrs,
-                locals,
-                unwritten,
-                body.is_some(),
-            ),
-        ))
+    macro_rules! compare {
+        ($($field:ident),+ ; $($param:ident),+ $(,)?) => {{
+            let t::TypedDecl { kind, $($field),+ } = a;
+            let (t::DeclKind::Fn(f), t::DeclKind::Fn(g)) = (kind, &b.kind) else {
+                return false;
+            };
+            let t::FnDecl { body, $($param),+ } = f;
+            !f.attrs.erased
+                && body.is_some() == g.body.is_some()
+                $(&& $field == &b.$field)+
+                $(&& $param == &g.$param)+
+        }};
     }
-    header(a).zip(header(b)).is_some_and(|(a, b)| a == b)
+    compare!(
+        path, paths, file, module, node, tys, terms, lang, langs, opened_bodies;
+        type_params, wheres, generic, params, needs, ret, ret_mode, ret_places,
+        result, result_parts, logical_results, gives, decreases, attrs, locals, unwritten,
+    )
 }
 
 struct Staged {
@@ -587,6 +529,17 @@ mod tests {
             .into_iter()
             .map(|(_, d)| d.unwrap())
             .collect();
+        let original = &decls[0];
+        assert!(same_runtime_header(original, original));
+        let mut changed = original.clone();
+        changed.opened_bodies.push(original.path);
+        assert!(!same_runtime_header(original, &changed));
+        let mut erased = original.clone();
+        let t::DeclKind::Fn(f) = &mut erased.kind else {
+            unreachable!()
+        };
+        f.attrs.erased = true;
+        assert!(!same_runtime_header(&erased, &erased));
         let mut st = c::new_store();
         // The header needs the number of results in the contract. The
         // equation itself only belongs to the function's own elaboration.
