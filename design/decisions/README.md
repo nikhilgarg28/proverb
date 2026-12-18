@@ -20,6 +20,7 @@ when it is out of date.
 | [Decision 5: target-specific C header validation in `check`; header found beside the importing file, then the system path; prototypes compared by C type compatibility; C names are plain aliases in `std::ffi`](c-header-validation-in-check.md) | 2026-12-15 | ch11 | D90 |
 | [C names are plain aliases; "don't want more types added to our type system"; prefer rewriting tests over adding complexity](c-names-plain-aliases.md) | 2026-12-16 02:11Z | ch11, process | D103 |
 | [C type names follow the target triple, as Rust's `core::ffi` does; an unknown architecture is an error; the header probe asserts the C compiler agrees (M1-138)](c-type-names-follow-target-triple.md) | 2026-12-16 08:19Z | ch11 `trust.import.types` | D114 |
+| [Nikhil: a call never infers its generic arguments from the `needs` entries in scope; the call's arguments, written generics and `#` entries fix an entry's type, which lookup then matches exactly](call-never-infers-generics-from-needs.md) | 2026-12-18 06:39Z | fn.contract.find | — |
 | [PROVISIONAL (agent): seven Chapter 13 acceptances that legacy rejected stay accepted: 0d1d08/1cdf3e/aa1480 (a snapshot carries its type's range), c8811d (legacy implementation limit), 30f34a (`_` arm does not read a moved place), 9b83fb (a Copy payload is copied through `&`), 471c47 (constructed receiver is not a cycle)](chapter13-acceptances-kept.md) | 2026-12-17 19:13Z | ch03 `values.match.move`, ch05, ch17 | D125 |
 | [Charter/Asset/Deed/Stake vocabulary; `perm X(..)`; a perm is always logical](charter-asset-deed-stake-vocabulary.md) | 2026-12-08 | ch08 | D7 |
 | [Compound `while a && b` migrates to explicit `loop gives` + breaks (no lowering change)](compound-while-migrates-to-loop-gives.md) | 2026-12-15 20:47Z | ch40 | D97 |
@@ -51,6 +52,7 @@ when it is out of date.
 | [**Drop the unnamed post-loop `!C`** (built a88e29f4)](drop-unnamed-post-loop-negation.md) | 2026-12-09 20:10Z | ch40 | D35 |
 | [Elaboration does proof search and hole filling; the checker only checks; never run a costly analysis twice](elaboration-searches-checker-only-checks.md) | 2026-12-09 | elab, Core | D16 |
 | [Entry kind (perm or logical) computed after substitution; unknown kinds opaque (RFC 0071)](entry-kind-after-substitution.md) | 2026-12-13 01:32Z | Core | D70 |
+| [PROVISIONAL (agent, Worker C): an entry's exact type (`fn.contract.find`) is compared with the body's logical `let`s replaced by their values; `Deed::split` takes its proof `old === C::join(a, b)` in `needs`, as every litmus call writes it](entry-type-compared-with-logical-lets-replaced.md) | 2026-12-18 16:00Z | fn.contract.find, RFC 0080 D24 | — |
 | [`==` faithful via `PartialEquiv`; custom `Model` impls honoured](equality-faithful-via-partial-equiv.md) | 2026-12-09 | ch07 | D23 |
 | [`sym`/`trans`/`congr`/`subst` are real std logic fns with kernel-checked bodies (M1-212)](equality-lemmas-real-std-fns.md) | 2026-12-16 07:04Z | std | D109 |
 | [Every owner decision goes in this register in the pull request that acts on it](every-decision-in-register.md) | 2026-12-16 09:28Z | process | D117 |
@@ -82,6 +84,7 @@ when it is out of date.
 | [Generated impls in the same file's tree, own text buffer and origin table](generated-impls-in-same-file-tree.md) | 2026-12-15 19:06Z | diagnostics | D84 |
 | [Decision 2: generic defaults — infer first, then defaults, resolved in the frontend](generic-defaults-infer-first.md) | 2026-12-15 | ch07 | D88 |
 | [When a hold is live at a tail `if`/`match`, each arm ends its holds and returns](holds-end-in-tail-arms.md) | 2026-12-16 02:04Z | elab | D102 |
+| [Nikhil: a `_` value that inference does not make a proof (or the expected proposition) is a user error, P0270: `let r = Some((0, _));` with no stated type asks for the type, since nothing is inferred at a join](hole-that-is-no-proof-is-p0270.md) | 2026-12-18 19:02Z | types.tuple.dependent | — |
 | [Impls on structural models (`ModelOf<Option<T>>`); `Maybe<T>` a separate logical type (RFC 0072)](impls-on-structural-models.md) | 2026-12-13 03:58Z | ch07 | D72 |
 | [Impls may restate contracts with their own logic fns unfolded (same contract); concrete callers see it](impls-restate-contracts-unfolded.md) | 2026-12-09 | ch41 | D33 |
 | [Impls restate full trait signatures, contracts included](impls-restate-full-trait-signatures.md) | 2026-12-09 | ch07 | D22 |
@@ -96,6 +99,7 @@ when it is out of date.
 | [Library functions have kernel-checked bodies; no binding std fns to prelude definitions](library-fns-have-kernel-checked-bodies.md) | 2026-12-09 | std | D24 |
 | [Logic fns sealed everywhere unless `open logic fn`; `open` a qualifier dictated by the trait; `unfold E;` = `rewrite E => unfold!(E);` (RFC 0063)](logic-fns-sealed-unless-open.md) | 2026-12-12 08:2xZ | ch05, ch22 | D61 |
 | [Logic trait members = witness record (Core-only)](logic-trait-members-witness-record.md) | 2026-12-09 | Core | D19 |
+| [PROVISIONAL (agent, Worker C): a struct or enum field, or a pattern binder, whose type is a type parameter bound `Logical` (`C: Charter`) is a logical value, as a function's parameter of that type already is](logical-bound-fields-are-logical.md) | 2026-12-18 15:30Z | types.logical | — |
 | [Decision 3 cycles are reported as P0326 "a logical definition that depends on itself" with the chain (M1-318)](logical-cycles-reported-p0326.md) | 2026-12-15 19:05Z / 2026-12-16 | ch17 `core.check.generic-logic` | D122 |
 | [Logical index defaults after M1 (issue to file); `mut` on `needs`/`#` names (M1-137); unnamed permissions lent like temporaries (agent call)](logical-index-defaults-after-m1.md) | 2026-12-16 | ch04 | D105 |
 | [Logical-ness from `derive(Logical)`, not name lists; later move Nat/Int/Bool to std](logical-ness-from-derive-logical.md) | 2026-12-09 | ch02 | D25 |
@@ -163,6 +167,7 @@ when it is out of date.
 | [Std checked once at compiler build (rlib-style), never per user build](std-checked-once-at-compiler-build.md) | 2026-12-10 16:41Z | build | D50 |
 | [Std items marked by a language attribute; attributes a closed table](std-items-marked-by-language-attribute.md) | 2026-12-08 | std, resolve | D8 |
 | [Std lemma library for users; search and elaboration never use std lemmas; search's own facts built in, lemmas in the prelude](std-lemmas-for-users-not-search.md) | 2026-12-09 20:10Z | search | D36 |
+| [PROVISIONAL (agent, Worker C): std's trusted `start()` builds the roots `(Abort, Heap, Globals)`; when `main` or a `#[test]` takes roots, the host calls a generated entry that calls `start` and passes each root by value; the trust report lists the roots `main` takes. Open: user code can call the `pub` trusted `start` and so forge roots](std-start-builds-the-roots.md) | 2026-12-18 12:00Z | fn.entry.roots, trust.import.roots.give | — |
 | [Tie std to the compiler without elaboration knowing it (search or Core may)](std-tied-to-compiler-not-elaboration.md) | 2026-12-12 07:16Z | elab | D63 |
 | [Step 1d builds only `size_of`/`align_of` (Core intrinsics, and opaque logic functions with their layout facts); generated `encode`/`decode` wait for phase 2 (transmute)](step-1d-size-and-align-only.md) | 2026-12-18 20:39Z | `mach.value` | D167 |
 | [Struct fields kept at joins (`v.f === t`); scrutinee rebuilt through arm facts](struct-fields-kept-at-joins.md) | 2026-12-16 06:08Z, 06:09Z | ch14 | D106 |
