@@ -713,8 +713,9 @@ structure Hold (Tm LT : Type) where
   perms : List (String × Mode) := []
   kind : HoldKind Tm LT := .path
   entered : Bool := false
-  /-- The permission pinned to this hold, until `exit` takes it. -/
-  pinned : Option String := none
+  /-- The place pinned by `enter`, until `exit` moves it: held by `&`
+  meanwhile (`core.check.enter.pinned`). -/
+  pinned : Option (RPlace Tm) := none
   exitFn : Option (Target Tm LT) := none
   exited : Bool := false
 
@@ -791,15 +792,14 @@ def removePerm (S : State Tm LT) (k : String) : State Tm LT :=
 def setPerm (S : State Tm LT) (k : String) (v : PermVar Tm LT) : State Tm LT :=
   { S with perms := S.perms.map fun e => if e.1 = k then (k, v) else e }
 
-/-- A permission pinned to a hold by `enter` (`core.check.enter.pinned`). -/
-def pinned (S : State Tm LT) (k : String) : Prop := ∃ h ∈ S.holds, h.pinned = some k
-
 /-- A hold in force keeps the permission `k` held (`core.check.accessor`). -/
 def permHeld (S : State Tm LT) (k : String) (exclusiveOnly : Bool) : Prop :=
   ∃ h ∈ S.holds, ∃ e ∈ h.perms, e.1 = k ∧ (exclusiveOnly = true → e.2 = .mut)
 
-/-- Every place a hold in force keeps held, with its mode. -/
-def held (S : State Tm LT) : List (RPlace Tm × Mode) := S.holds.flatMap Hold.held
+/-- Every place a hold in force keeps held, with its mode; a pinned place
+is held by `&` (`core.check.enter.pinned`). -/
+def held (S : State Tm LT) : List (RPlace Tm × Mode) :=
+  S.holds.flatMap fun h => h.held ++ (h.pinned.map fun p => (p, Mode.shr)).toList
 
 /-- The place may be changed through its root: an owned local, a parameter
 or hold name of mode `&mut`, or an exclusive component of a yielded tuple.

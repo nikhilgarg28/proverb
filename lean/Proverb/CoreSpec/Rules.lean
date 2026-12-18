@@ -128,18 +128,18 @@ inductive LArgsOk (erased : Bool) : State Tm LT → Inst Tm LT → List (LArg Tm
       LArgsOk erased S σ (.term t :: as) (q :: qs) S2 σ2 ws used pu
   | permVal {S S2 σ σ2 k pv q as qs ws used pu} :
       q.perm = true → q.mode = .val → S.perms.lookup k = some pv → pv.lent = none →
-      K.conv S.logic [] pv.ty (K.subst σ q.ty) → ¬ S.pinned k → ¬ S.permHeld k false →
+      K.conv S.logic [] pv.ty (K.subst σ q.ty) → ¬ S.permHeld k false →
       LArgsOk erased (S.removePerm k) (σ.bind q.name pv.snap) as qs S2 σ2 ws used pu →
       LArgsOk erased S σ (.perm k .val :: as) (q :: qs) S2 σ2 ws used ((k, .val) :: pu)
   | permShr {S S2 σ σ2 k pv q as qs ws used pu} :
       q.perm = true → q.mode = .shr → S.perms.lookup k = some pv →
-      K.conv S.logic [] pv.ty (K.subst σ q.ty) → (erased = true → ¬ S.pinned k) →
+      K.conv S.logic [] pv.ty (K.subst σ q.ty) →
       ¬ S.permHeld k true →
       LArgsOk erased S (σ.bind q.name pv.snap) as qs S2 σ2 ws used pu →
       LArgsOk erased S σ (.perm k .shr :: as) (q :: qs) S2 σ2 ws used ((k, .shr) :: pu)
   | permMut {S S2 σ σ2 k pv v q as qs ws used pu} :
       q.perm = true → q.mode = .mut → S.perms.lookup k = some pv → pv.lent ≠ some false →
-      K.conv S.logic [] pv.ty (K.subst σ q.ty) → (erased = true → ¬ S.pinned k) →
+      K.conv S.logic [] pv.ty (K.subst σ q.ty) →
       ¬ S.permHeld k false → S.fresh v →
       LArgsOk erased
         ((S.setPerm k { pv with ty := (q.after.map (K.subst σ)).getD pv.ty, snap := K.var v }).addLogic
@@ -217,7 +217,7 @@ inductive JumpArgsOk : State Tm LT → Inst Tm LT → List (LArg Tm LT) → List
       JumpArgsOk S σ (.term t :: as) ((y, A) :: ps) S2
   | perm {S S2 σ k pv y A as ps} :
       K.isPerm A = true → S.perms.lookup k = some pv → pv.lent = none →
-      K.conv S.logic [] pv.ty (K.subst σ A) → ¬ S.pinned k → ¬ S.permHeld k false →
+      K.conv S.logic [] pv.ty (K.subst σ A) → ¬ S.permHeld k false →
       JumpArgsOk (S.removePerm k) (σ.bind y pv.snap) as ps S2 →
       JumpArgsOk S σ (.perm k .val :: as) ((y, A) :: ps) S2
 
@@ -246,21 +246,10 @@ def NoLinear (S : State Tm LT) : Prop :=
 def lentPerms (S : State Tm LT) : List (String × PermVar Tm LT) :=
   S.perms.filter fun e => e.2.lent.isSome
 
-/-- Whether `k` is pinned to a hold in force (`core.check.enter.pinned`). -/
-def pinnedTo (S : State Tm LT) (k : String) : Bool :=
-  S.holds.any fun h => h.pinned == some k
-
 /-- The permission variables that stay in `L` across a jump: those the
-`needs` block lends, and those pinned to a hold in force, which a jump
-never passes and the join point keeps with the hold
-(`core.check.join`, `core.check.enter.pinned`). -/
+`needs` block lends (`core.check.join`). -/
 def keptPerms (S : State Tm LT) : List (String × PermVar Tm LT) :=
-  S.perms.filter fun e => e.2.lent.isSome || pinnedTo S e.1
-
-/-- No linear permission is left in `L` at a jump, other than one pinned
-to a hold in force (`core.check.join`). -/
-def NoLinearAtJump (S : State Tm LT) : Prop :=
-  ∀ e ∈ S.perms, e.2.lent = none → pinnedTo S e.1 = false → K.isLinear e.2.ty = false
+  S.perms.filter fun e => e.2.lent.isSome
 
 /-- The locals a join point does not list, with each one that merges as
 unavailable taken as moved-out. -/
@@ -271,10 +260,10 @@ def unlisted (listed : List (Listed Tm)) (unavailable : List String) (S : State 
 
 /-- Leaving to a join point: the listed places are whole, each shaped
 local has its shape, the arguments check, no linear permission is left
-behind but one pinned to a hold, and every other place, every hold and
-every lent or pinned permission are as at the join statement (`core.check.join`, `core.check.hold.exit`). -/
+behind, and every other place, every hold and every lent permission are
+as at the join statement (`core.check.join`, `core.check.hold.exit`). -/
 def Arrives (S : State Tm LT) (sig : JoinSig Tm LT) (args : List (LArg Tm LT)) : Prop :=
-  ∃ σ S2, ListedWhole K S sig.listed {} σ ∧ JumpArgsOk K S σ args sig.params S2 ∧ NoLinearAtJump K S2 ∧
+  ∃ σ S2, ListedWhole K S sig.listed {} σ ∧ JumpArgsOk K S σ args sig.params S2 ∧ NoLinear K S2 ∧
     unlisted sig.listed (sig.unavailable ++ sig.shaped.map Prod.fst) S =
       unlisted sig.listed (sig.unavailable ++ sig.shaped.map Prod.fst) sig.base ∧
     (∀ x ∈ sig.moved, ∃ l, S.lookup x = some l ∧ l.content = .moved) ∧
@@ -441,24 +430,24 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
         (binds.drop fs.results) (fs.gives.drop fs.results) S4 σ' →
       RValOk S (.call f args largs binds us) (K.substTy σ1 R) (K.var r)
         (S4.close (closedBinds fs.closed binds fs.gives))
-  /-- `core.check.enter.pinned`: `exit` takes the pinned permission by value, with
-  `&x` for the hold it is pinned to, and only the function the same
+  /-- `core.check.enter.pinned`: `exit` moves the pinned place, with `&x`
+  for the hold it is pinned to, and only the function the same
   implementation names for `exit`. -/
-  | exitCall {S S2 S3 S3' S4 f fs x pin h pv R r binds us σ σ1 σ' ws used pu} :
+  | exitCall {S S2 S3 S3' S4 f fs x q rq Tq cq h R r binds us σ σ1 σ' ws used pu} :
       D.sig f.callee = some fs → fs.scopeExit = true →
-      h ∈ S.holds → h.name = x → h.entered = true → h.pinned = some pin →
-      h.exitFn = some f → S.perms.lookup pin = some pv →
+      h ∈ S.holds → h.name = x → h.entered = true →
+      PlaceOk K D S q rq Tq cq → h.pinned = some rq → h.exitFn = some f →
       Passes K D
         { S with holds := S.holds.map fun h' =>
             if h'.name = x then { h' with pinned := none, exited := true } else h' }
-        f [.shr (.loc x)] [.perm pin .val] us fs σ S2 ws used pu →
+        f [.shr (.loc x), .val (.move q)] [] us fs σ S2 ws used pu →
       fs.scopeEnter = none → fs.ret = .owned R →
       WritesAll K D S2 ws S3 →
       GivesOk K S3 σ (binds.take fs.results) (fs.gives.take fs.results) S3' σ1 →
       S3'.fresh r →
       GivesOk K (S3'.addLogic [(r, K.resultTy fs σ1 R)]) (σ1.bind fs.result (K.var r))
         (binds.drop fs.results) (fs.gives.drop fs.results) S4 σ' →
-      RValOk S (.call f [.shr (.loc x)] [.perm pin .val] binds us) (K.substTy σ1 R) (K.var r)
+      RValOk S (.call f [.shr (.loc x), .val (.move q)] [] binds us) (K.substTy σ1 R) (K.var r)
         (S4.close (closedBinds fs.closed binds fs.gives))
   /-- `core.check.call-pointer`: nothing is passed in a `needs` block and
   nothing is given; no two arguments overlap unless both are `&`. -/
@@ -848,6 +837,17 @@ def initFieldType (fs : List (String × CTy Tm LT × Content Tm LT)) (U : CTy Tm
     | _ => if U.mentions x (K.occursTm x) (K.occurs x) then return ← none
   return K.substTy {terms := terms.reverse} U
 
+/-- What `enter` pins (`core.check.enter.pinned`): the result `v` itself,
+leaving it as it is, or one of its fields, leaving `v` open one level so
+that the exit call moves the field out without opening a held place. -/
+inductive PinOpens (S : State Tm LT) (v : String) (T : CTy Tm LT) :
+    List (RProj Tm) → State Tm LT → Prop
+  | whole : PinOpens S v T [] S
+  | field {f fs} : D.fieldsOf T = some fs → ¬ D.sealedFrom T S.module →
+      PinOpens S v T [.field f]
+        (S.setContent v (.opened (fs.map fun e =>
+          (e.1, K.substTy (K.siblings (K.var v) fs) e.2, .whole (K.part (K.var v) (.field e.1)))) (D.linear T)))
+
 /-- The judgement `D; J; G; L |- s : R` (chapter 13, "Checking
 statements"); `R` is the current function's signature. -/
 inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
@@ -907,7 +907,7 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
   | putAny {J S S1 p rp k pv T A s} :
       PlaceOk K D S p rp T .moved → rp.path = [] → K.anyLT T = some A →
       S.perms.lookup k = some pv → pv.lent = none → K.conv S.logic [] pv.ty A →
-      ¬ S.pinned k → ¬ S.permHeld k false → S.canWrite K rp →
+      ¬ S.permHeld k false → S.canWrite K rp →
       Writes K D S rp (.whole pv.snap) S1 →
       Checks J (S1.removePerm k) s →
       Checks J S (.put p k s)
@@ -917,7 +917,7 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
   | anyHold {J S x T binders ls B B' Cs ts k pv A s} :
       T = .any binders ls (.logical B) → D.anyType T → K.anyLT T = some A →
       Cs.length = binders.length → ts.length = ls.length →
-      S.perms.lookup k = some pv → pv.lent = none → ¬ S.pinned k → ¬ S.permHeld k false →
+      S.perms.lookup k = some pv → pv.lent = none → ¬ S.permHeld k false →
       anyAt K Cs ts (.logical B) = .logical B' → K.conv S.logic [] pv.ty B' →
       (∀ e ∈ binders.zip Cs, ∀ b ∈ boundsAt K Cs ts e.1.1, D.implements e.2 b) →
       (∀ e ∈ binders.zip Cs, e.1.2 = false → D.linear e.2 = false) →
@@ -935,7 +935,7 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
   | put {J S S1 p rp k pv A s} :
       PlaceOk K D S p rp (.logical A) .moved → rp.path = [] →
       S.perms.lookup k = some pv → pv.lent = none → K.conv S.logic [] pv.ty A →
-      ¬ S.pinned k → ¬ S.permHeld k false → S.canWrite K rp →
+      ¬ S.permHeld k false → S.canWrite K rp →
       Writes K D S rp (.whole pv.snap) S1 →
       Checks J (S1.removePerm k) s →
       Checks J S (.put p k s)
@@ -945,7 +945,7 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       PlaceOk K D S p rp T (.opened fs ob) → fs.lookup f = some (U, .moved) →
       U.isLogical = true →
       S.perms.lookup k = some pv → pv.lent = none →
-      ¬ S.pinned k → ¬ S.permHeld k false → S.canWrite K rp →
+      ¬ S.permHeld k false → S.canWrite K rp →
       Writes K D S rp
         (.opened (fs.map fun e => if e.1 = f then (f, .logical pv.ty, .whole pv.snap) else e) ob)
         S1 →
@@ -1203,9 +1203,11 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       Releases K D S x zs S1 → Checks J S1 s →
       Checks J S (.release x zs s)
   /-- `core.check.enter`: `x` is bound by a hold of mode `&` not entered
-  before; `v` is the runtime result; the key and the permission are bound as
-  for a call, and the permission is pinned to the hold. -/
-  | enter {J S S0 S1 v f fs x key pin facts exit σ1 h l t self P R σ0 σ' s} :
+  before; `v` is the runtime result; the key and the facts are bound as for
+  a call, and the place `pin` of the result, `v` or one of its fields, is
+  pinned to the hold: held by `&` until the exit call moves it. A pinned
+  field leaves `v` open one level. -/
+  | enter {J S S0 S1 S2 v f fs x key pin rq Tq cq facts exit σ1 h l t self P R σ0 σ' s} :
       D.sig f.callee = some fs → fs.scopeEnter = some exit → fs.scopeExit = false → fs.results = 1 →
       Instantiates K D S.logic fs.typeParams fs.generic f σ0 →
       ClosedArgs K S fs f →
@@ -1219,13 +1221,14 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
         { S0 with
           locals := S0.locals ++ [(v, { ty := K.substTy σ1 R, content := .whole (K.var v) })]
           logic := S0.logic ++ [(v, K.snap (K.substTy σ1 R))] }
-        (σ1.bind fs.result (K.var v)) (pin :: facts) (fs.gives.drop 1) S1 σ' →
-      S1.perms.lookup pin ≠ none →
+        (σ1.bind fs.result (K.var v)) facts (fs.gives.drop 1) S1 σ' →
+      PlaceOk K D S1 pin rq Tq cq → rq.root = .loc v →
+      PinOpens K D S1 v (K.substTy σ1 R) rq.path S2 →
       Checks J
-        { S1 with
-          holds := S1.holds.map fun h' =>
+        { S2 with
+          holds := S2.holds.map fun h' =>
             if h'.name = x then
-              { h' with entered := true, pinned := some pin, exitFn := some { f with callee := .fn exit, indices := f.indices ++ [K.var key] } }
+              { h' with entered := true, pinned := some rq, exitFn := some { f with callee := .fn exit, indices := f.indices ++ [K.var key] } }
             else h' } s →
       Checks J S (.enter v f x key pin facts s)
 

@@ -308,7 +308,8 @@ partial def stmt (d : Nat) : Stmt KTm KTy → String
       line ("hold " ++ x ++ " = " ++ call f args largs bs ap ++ ";") s
   | .release x bs s => line ("release " ++ x ++ binds bs ++ ";") s
   | .enter v f x k p facts s =>
-      line ("enter " ++ v ++ " := " ++ target f ++ "(&" ++ x ++ ") -> (" ++ commas (k :: p :: facts) ++ ");") s
+      line ("enter " ++ v ++ " := " ++ target f ++ "(&" ++ x ++ ") -> (" ++ commas (k :: facts) ++ ") pin " ++
+        place p ++ ";") s
 where
   line (text : String) (s : Stmt KTm KTy) : String := indent d ++ text ++ "\n" ++ stmt d s
   arm (head : String) (s : Stmt KTm KTy) : String :=

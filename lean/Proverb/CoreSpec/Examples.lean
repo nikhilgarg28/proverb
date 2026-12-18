@@ -174,7 +174,7 @@ declarations decide. -/
 macro "side" : tactic => `(tactic| first
   | rfl
   | (simp [State.fresh, State.names, State.lookup, State.addLocal, State.addLogic, State.held,
-      State.pinned, State.permHeld, State.exclusive, State.canWrite, State.canRead, State.owned,
+      State.permHeld, State.exclusive, State.canWrite, State.canRead, State.owned,
       State.removePerm, State.removeLocal, State.setContent, State.forget, PermsApart, NoLinear,
       DropSelf, toy, decls, Logic.substTy, Logic.siblings, CTy.subst, CTy.substAll, CTy.unsized,
       CTy.isLogical, RPlace.push, RPlace.prefixOf, Decls.fieldsOf, List.lookup, cell, pair, tok,
@@ -246,7 +246,7 @@ example : ¬ FnChecks toy decls mainSig useTwice := by
   cases hp with | intro hf hs _ _ _ _ ha hl _ _ =>
   simp [decls] at hf; subst hf; subst hs
   cases ha
-  cases hl with | permVal _ _ _ _ _ _ _ hl =>
+  cases hl with | permVal _ _ _ _ _ _ hl =>
   cases hl
   cases hws
   cases hg0
@@ -258,7 +258,7 @@ example : ¬ FnChecks toy decls mainSig useTwice := by
   cases hp with | intro hf hs _ _ _ _ ha hl _ _ =>
   simp [decls] at hf; subst hf; subst hs
   cases ha
-  cases hl with | permVal _ _ hk _ _ _ _ _ =>
+  cases hl with | permVal _ _ hk _ _ _ _ =>
   simp [State.setContent, State.forget, State.addLocal, State.addLogic, State.removePerm] at hk
 
 /-- `peek` only borrows `k`, so it is still in `L` at the return. -/
@@ -272,7 +272,7 @@ example : ¬ FnChecks toy decls mainSig leak := by
   cases hp with | intro hf hs _ _ _ _ ha hl _ _ =>
   simp [decls] at hf; subst hf; subst hs
   cases ha
-  cases hl with | permShr _ _ _ _ _ _ hl =>
+  cases hl with | permShr _ _ _ _ _ hl =>
   cases hl
   cases hws
   cases hg0
@@ -324,7 +324,6 @@ example : FnChecks toy decls cellSig roundTrip := by
   · rfl
   · rfl
   · rfl
-  · side
   · side
   · side
   · exact ⟨"b", _, _, rfl, rfl, Replace.here, rfl⟩

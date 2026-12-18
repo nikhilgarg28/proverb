@@ -2405,48 +2405,53 @@ def logicalResultCases : List Case := [
   ⟨"the result's type at another index than the logical result", freshMainSig, freshTagBody (.nat 0),
     "core.check.assign"⟩]
 
-/-- A scope returns a tag indexed by the new key, a pin and a fact.
-Even a call to the right exit must satisfy its full signature. -/
+/-- A scope returns a tag indexed by the new key with a pin, and a fact
+(RFC 0080 D8): the pin, field `1` of the result, stays held by `&` until
+the exit call moves it. Even a call to the right exit must satisfy its full
+signature. -/
 def scopeCases : List TraitCase :=
-  let token : KTy := .perm "Token" .nil
+  let pinDecl : StructDecl := { name := "Pin", fields := [("_seal", .tuple [])], plain := true, phantom := true }
+  let pinTy : Ty := .named "Pin" [] []
   let beginSig : Sig := { freshTagSig with
     params := [("x", .shr, .bool)],
+    ret := .owned (.tuple [.named "Tag" [] [v "k"], pinTy])
     scopeEnter := some "begin_exit",
-    gives := freshTagSig.gives ++ [("p", token), ("b", .ty boolTy)] }
+    gives := freshTagSig.gives ++ [("b", .ty boolTy)] }
   let exitSig : Sig := {
-    params := [("x", .shr, .bool)], scopeExit := true,
+    params := [("x", .shr, .bool), ("p", .val, pinTy)], scopeExit := true,
     generic := [("k", .ty (c "Nat"))], ret := .owned .bool,
-    needs := [{ name := "p", perm := true, mode := .val, ty := token }],
     gives := [("done", .ty boolTy)] }
   let release : S := .release "held" [] (retBool true)
-  let finish (g : String) (idx : KTm) : S :=
-    .var "out" .bool (.assign (loc "out")
-      (.call { callee := .fn g, indices := [idx] } [.shr (loc "held")]
-        [.perm "pin" .val] ["done"] []) release)
+  let pinned : Place KTm KTy := .field (loc "tag") "1"
+  let exitOf (g : String) (idx : KTm) (q : Place KTm KTy) : RVal KTm KTy :=
+    .call { callee := .fn g, indices := [idx] } [.shr (loc "held"), .val (.move q)] [] ["done"] []
+  let finish (g : String) (idx : KTm) (q := pinned) : S :=
+    .var "out" .bool (.assign (loc "out") (exitOf g idx q) release)
   let endCall := finish "begin_exit" (v "key")
   let case_ (name : String) (rest : S) (expect : String)
-      (endSig := exitSig) (facts := ["fact"]) : TraitCase :=
-    { name, sig := { params := [("x", .val, .bool)], ret := .owned .bool },
+      (endSig := exitSig) (facts := ["fact"]) (pin := pinned) : TraitCase :=
+    { name, sig := { params := [("x", .val, .bool)], ret := .owned .bool }, structs := [pinDecl],
       fns := [("pair_get", pairGetSig), ("begin", beginSig), ("begin_exit", endSig),
         ("other_exit", exitSig), ("consume", { exitSig with scopeExit := false })],
       body := .hold "held" false (loc "x") []
-        (.enter "tag" { callee := .fn "begin" } "held" "key" "pin" facts rest), expect }
+        (.enter "tag" { callee := .fn "begin" } "held" "key" pin facts rest), expect }
   [ case_ "enter binds key before result and exits" endCall "ok",
     case_ "release without exit" release "core.check.enter.pinned",
     case_ "another exit with the same signature" (finish "other_exit" (v "key")) "core.check.enter.pinned",
     case_ "exit at another index" (finish "begin_exit" (.nat 0)) "core.check.enter.pinned",
-    case_ "ordinary call consumes pin" (finish "consume" (v "key")) "core.check.enter.pinned",
-    case_ "matching exit with incompatible permission" endCall "core.check.call"
-      { exitSig with needs := [{ name := "p", perm := true, mode := .val, ty := .root .abort }] },
+    case_ "an ordinary call moves the pinned place" (finish "consume" (v "key")) "core.check.hold",
+    case_ "matching exit with an incompatible parameter" endCall "core.check.call"
+      { exitSig with params := [("x", .shr, .bool), ("p", .val, .bool)] },
     case_ "enter omits a binding" endCall "core.check.call" exitSig [],
-    case_ "a join inside the scope keeps the pin" (.join "j" [] [] endCall (.jump "j" [])) "ok",
-    case_ "a jump passes the pin" (.join "j" [] [("q", token)] endCall (.jump "j" [.perm "pin" .val]))
+    case_ "the exit moves another part of the result" (finish "begin_exit" (v "key") (.field (loc "tag") "0"))
       "core.check.enter.pinned",
+    case_ "the pinned place is moved before the exit"
+      (.var "lost" pinTy (.assign (loc "lost") (.use (.move pinned)) endCall)) "core.check.hold",
+    case_ "the pinned place is not a part of the result" endCall "core.check.enter" (pin := loc "x"),
+    case_ "a join inside the scope keeps the pin" (.join "j" [] [] endCall (.jump "j" [])) "ok",
     case_ "a path exits before a join inside the scope"
       (.var "early" .bool (.join "j" [] [] endCall
-        (.assign (loc "early")
-          (.call { callee := .fn "begin_exit", indices := [v "key"] } [.shr (loc "held")]
-            [.perm "pin" .val] ["done"] []) (.jump "j" []))))
+        (.assign (loc "early") (exitOf "begin_exit" (v "key") pinned) (.jump "j" []))))
       "core.check.hold.exit" ]
 
 /-- Even an unused external entry is checked before erasure. -/

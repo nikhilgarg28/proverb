@@ -708,8 +708,6 @@ def args (S : State Tm LT) : List (Arg Tm LT) → List (String × Mode × CTy Tm
       parts.map (fun e => (e.1, Mode.mut)) ++ used, parts.map (fun e => (e.1, Mode.mut)) ++ held)
   | _, _, _ => throw (err "core.check.call" "the arguments do not match the parameters")
 
-def pinned (S : State Tm LT) (k : String) : Bool := S.holds.any fun h => h.pinned == some k
-
 /-- `State.permHeld`. -/
 def permHeld (S : State Tm LT) (k : String) (exclusiveOnly : Bool) : Bool :=
   S.holds.any fun h => h.perms.any fun e => e.1 == k && (!exclusiveOnly || e.2 == .mut)
@@ -730,7 +728,6 @@ def largs (erased : Bool) (S : State Tm LT) : List (LArg Tm LT) → List (NeedsP
     let some pv := S.perms.lookup k | throw (err "core.check.call" s!"no permission {k} in L")
     need pv.lent.isNone (err "core.check.call" s!"the permission {k} is borrowed and is not passed by value")
     need (O.conv S.logic [] pv.ty (K.subst σ q.ty)) (err "core.check.call" s!"the permission {k} has another type")
-    need (!pinned S k) (err "core.check.enter.pinned" s!"the pinned permission {k} is passed by value")
     need (!permHeld S k false) (err "core.check.hold" s!"the permission {k} is held")
     let (S2, σ2, ws, used, pu) ← largs erased (S.removePerm k) as qs (σ.bind q.name pv.snap)
     pure (S2, σ2, ws, used, (k, .val) :: pu)
@@ -738,7 +735,6 @@ def largs (erased : Bool) (S : State Tm LT) : List (LArg Tm LT) → List (NeedsP
     need (q.perm && q.mode == .shr) (err "core.check.call" s!"{q.name} is not a permission taken by &")
     let some pv := S.perms.lookup k | throw (err "core.check.call" s!"no permission {k} in L")
     need (O.conv S.logic [] pv.ty (K.subst σ q.ty)) (err "core.check.call" s!"the permission {k} has another type")
-    need (!erased || !pinned S k) (err "core.check.enter.pinned" s!"the pinned permission {k} is an argument of an erased call")
     need (!permHeld S k true) (err "core.check.hold" s!"the permission {k} is held by &mut")
     let (S2, σ2, ws, used, pu) ← largs erased S as qs (σ.bind q.name pv.snap)
     pure (S2, σ2, ws, used, (k, .shr) :: pu)
@@ -747,7 +743,6 @@ def largs (erased : Bool) (S : State Tm LT) : List (LArg Tm LT) → List (NeedsP
     let some pv := S.perms.lookup k | throw (err "core.check.call" s!"no permission {k} in L")
     need (pv.lent != some false) (err "core.check.call" s!"the permission {k} is borrowed by &")
     need (O.conv S.logic [] pv.ty (K.subst σ q.ty)) (err "core.check.call" s!"the permission {k} has another type")
-    need (!erased || !pinned S k) (err "core.check.enter.pinned" s!"the pinned permission {k} is an argument of an erased call")
     need (!permHeld S k false) (err "core.check.hold" s!"the permission {k} is held")
     let v ← fresh S
     let after := (q.after.map (K.subst σ)).getD pv.ty
@@ -846,7 +841,6 @@ def jumpArgs (S : State Tm LT) : Inst Tm LT → List (LArg Tm LT) → List (Stri
     let some pv := S.perms.lookup k | throw (err "core.check.call" s!"no permission {k} in L")
     need pv.lent.isNone (err "core.check.call" s!"the permission {k} is borrowed and is not passed by value")
     need (O.conv S.logic [] pv.ty (K.subst σ A)) (err "core.check.call" s!"the permission {k} has another type")
-    need (!pinned S k) (err "core.check.enter.pinned" s!"the pinned permission {k} is an argument of a jump or return")
     need (!permHeld S k false) (err "core.check.hold" s!"the permission {k} is held")
     jumpArgs (S.removePerm k) (σ.bind y pv.snap) as ps
   | _, _, _ => throw (err "core.check.join" "the arguments do not match the logical parameters")
@@ -866,10 +860,6 @@ def listedWhole (S : State Tm LT) : List (Listed Tm) → Inst Tm LT → Chk (Ins
 /-- `NoLinear`. -/
 def noLinear (S : State Tm LT) : Bool :=
   S.perms.all fun e => e.2.lent.isSome || !K.isLinear e.2.ty
-
-/-- `NoLinearAtJump`. -/
-def noLinearAtJump (S : State Tm LT) : Bool :=
-  S.perms.all fun e => e.2.lent.isSome || pinnedTo S e.1 || !K.isLinear e.2.ty
 
 /-- `Mergeable`. -/
 def mergeable (S : State Tm LT) (x : String) : Bool :=
@@ -931,7 +921,7 @@ def arrives (S : State Tm LT) (j : String) (sig : JoinSig Tm LT) (as : List (LAr
     M Tm LT Unit := do
   let σ ← listedWhole O S sig.listed {}
   let S2 ← jumpArgs K O S σ as sig.params
-  need (noLinearAtJump K S2) (err "core.check.return" "a linear permission is left in L at a jump")
+  need (noLinear K S2) (err "core.check.return" "a linear permission is left in L at a jump")
   let d ← differing sig.listed S sig.base
   let moved := (S.locals.filter fun e => e.2.content == .moved).map Prod.fst
   let partly := (S.locals.filter fun e => d.contains e.1 && e.2.content.partlyMoved).map
@@ -940,7 +930,7 @@ def arrives (S : State Tm LT) (j : String) (sig : JoinSig Tm LT) (as : List (LAr
     (err "core.check.join" "a place differs from its state at the join point and is neither moved-out, partly moved, nor a plain unborrowed local")
   need (S.holds == sig.base.holds) (err "core.check.hold.exit" "the holds in force differ from those at the join point")
   need (keptPerms S2 == keptPerms sig.base)
-    (err "core.check.join" "a lent or pinned permission differs from its state at the join point")
+    (err "core.check.join" "a lent permission differs from its state at the join point")
   recordDiffs j d moved partly
 
 /-- `Enters`. -/
@@ -1054,13 +1044,14 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
     let some fs := D.sig f.callee | throw (noSig f.callee)
     let S ← if fs.scopeExit then do
       -- `RValOk.exitCall`
-      let [.shr (.loc x)] := as | throw (err "core.check.enter.pinned" "exit is called with &x for the hold")
-      let [.perm pin .val] := ls | throw (err "core.check.enter.pinned" "exit takes the pinned permission by value")
+      let [.shr (.loc x), .val (.move q)] := as
+        | throw (err "core.check.enter.pinned" "exit is called with &x for the hold and the pinned place moved")
       let some h := S.holds.find? (·.name == x) | throw (err "core.check.enter.pinned" s!"{x} is not a hold")
-      need (h.entered && h.pinned == some pin && h.exitFn == some f)
-        (err "core.check.enter.pinned" "the permission is not the one pinned to this hold, or the function is not its exit")
-      need (S.perms.lookup pin).isSome (err "core.check.call" s!"no permission {pin} in L")
-      -- Unpin only for this call, then apply all ordinary call checks.
+      let (rq, _, _) ← place K D O S q
+      need (h.entered && h.pinned == some rq && h.exitFn == some f)
+        (err "core.check.enter.pinned" "the place is not the one pinned to this hold, or the function is not its exit")
+      -- Only this call may move the pinned place: unpin for it, then apply
+      -- all ordinary call checks.
       pure { S with holds := S.holds.map fun h' =>
         if h'.name == x then { h' with pinned := none, exited := true } else h' }
     else pure S
@@ -1474,7 +1465,6 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
   | .put p k s => do
     let some pv := S.perms.lookup k | throw (err "core.check.put" s!"no permission {k} in L")
     need pv.lent.isNone (err "core.check.put" s!"the permission {k} is borrowed")
-    need (!pinned S k) (err "core.check.enter.pinned" s!"the pinned permission {k} is put in a place")
     need (!permHeld S k false) (err "core.check.hold" s!"the permission {k} is held")
     let (rp, T, c) ← place K D O S p
     let .moved := c | throw (err "core.check.put" "the place is not moved-out")
@@ -1572,7 +1562,6 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
       (err "core.any.construct" "the witnesses differ in number from the binders")
     let some pv := S.perms.lookup k | throw (err "core.any.construct" s!"no permission {k} in L")
     need pv.lent.isNone (err "core.any.construct" s!"the permission {k} is borrowed")
-    need (!pinned S k) (err "core.check.enter.pinned" s!"the pinned permission {k} is hidden in a trait value")
     need (!permHeld S k false) (err "core.check.hold" s!"the permission {k} is held")
     let .logical B' := anyAt K Cs ts (.logical B)
       | throw (err "core.any.construct" "the body is not a logical type at the witnesses")
@@ -1862,13 +1851,25 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
       { S0 with
         locals := S0.locals ++ [(v, { ty := T, content := .whole (K.var v) })]
         logic := S0.logic ++ [(v, K.snap T)] }
-      (σ.bind fs.result (K.var v)) (pin :: facts) (fs.gives.drop 1)
+      (σ.bind fs.result (K.var v)) facts (fs.gives.drop 1)
+    let (rq, _, _) ← place K D O S1 pin
+    need (rq.root == .loc v) (err "core.check.enter" "the pinned place is not a part of the result")
+    -- A pinned field leaves the result open one level, so the exit call
+    -- can move it out without opening a held place.
+    let S1 ← match rq.path with
+      | [] => pure S1
+      | [.field _] => do
+        let some fsT := D.fieldsOf T | throw (err "core.check.enter" "the result has no fields")
+        need (!O.sealedFrom T S1.module)
+          (err "perm.struct" "the struct is sealed: its fields are opened only in its own module")
+        pure (S1.setContent v (.opened (fsT.map fun e =>
+          (e.1, K.substTy (K.siblings (K.var v) fsT) e.2, .whole (K.part (K.var v) (.field e.1)))) (O.linear T)))
+      | _ => throw (err "core.check.enter" "the pinned place is the result or one of its fields")
     let target := { f with callee := .fn exit, indices := f.indices ++ [K.var key] }
-    need (S1.perms.lookup pin).isSome (err "core.check.enter" "enter does not give a permission")
     inRest <| checkStmt sig J
       { S1 with
         holds := S1.holds.map fun h' =>
-          if h'.name = x then { h' with entered := true, pinned := some pin, exitFn := some target }
+          if h'.name = x then { h' with entered := true, pinned := some rq, exitFn := some target }
           else h' } s
 termination_by s => sizeOf s
 

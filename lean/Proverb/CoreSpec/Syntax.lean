@@ -313,8 +313,10 @@ inductive Stmt (Tm LT : Type) where
       (binds : List String) (apart : List Tm) (rest : Stmt Tm LT)
   /-- `release x -> (z..); s` -/
   | release (x : String) (binds : List String) (rest : Stmt Tm LT)
-  /-- `enter v := f(&x) -> (key, pin); s` -/
-  | enter (v : String) (f : Target Tm LT) (x : String) (key pin : String) (facts : List String) (rest : Stmt Tm LT)
+  /-- `enter v := f(&x) -> (key, facts..) pin q; s`: the place `q` of the
+  result (`v` or one of its fields) stays held by `&` until the exit call
+  moves it (`core.check.enter.pinned`, RFC 0080 D8). -/
+  | enter (v : String) (f : Target Tm LT) (x : String) (key : String) (pin : Place Tm LT) (facts : List String) (rest : Stmt Tm LT)
 
 /-- A parameter of a `needs` block: a pure logical parameter, or a
 permission with its mode (`core.syntax.functions`). A function that takes a
