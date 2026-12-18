@@ -3771,6 +3771,9 @@ impl Types<'_> {
             t::Ty::Tuple(es) => c::Ty::Tuple {
                 elems: self.tys(st, node, es)?,
             },
+            t::Ty::Dependent { .. } => {
+                return unsupported(node, "a tuple type whose components name one another");
+            }
             t::Ty::Array { elem, len } => c::Ty::Array {
                 elem: Box::new(self.ty(st, node, *elem)?),
                 len: match len {

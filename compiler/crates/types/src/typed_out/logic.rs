@@ -120,6 +120,44 @@ impl<'a> Emit<'a> {
         })
     }
 
+    /// The tuple type written at `syntax` with named components, which
+    /// checking found to have the parts `l`: one local per named
+    /// component, declared for the types after it, each part as written.
+    fn dependent_tuple_ty(&mut self, syntax: Node<'a>, l: crate::ty::List) -> R<t::TyId> {
+        let parts = self.view.list(l).to_vec();
+        let written: Vec<(Option<Node<'a>>, Node<'a>)> = syntax
+            .children()
+            .filter_map(|c| match c.kind() {
+                K::Param => Some((
+                    c.child(K::Ident),
+                    c.children().find(|t| t.kind().is_type_node())?,
+                )),
+                k if k.is_type_node() => Some((None, c)),
+                _ => None,
+            })
+            .collect();
+        if written.len() != parts.len() {
+            return unsupported(syntax, "a tuple type with a part the compiler could not read");
+        }
+        self.components.push(Vec::new());
+        let lowered = (|| {
+            let mut tys = Vec::with_capacity(parts.len());
+            let mut names = Vec::with_capacity(parts.len());
+            for ((name, w), part) in written.into_iter().zip(parts) {
+                let ty = self.written_ty(w, part)?;
+                let local = name.map(|n| self.declare(n, n.text(self.text), ty, false));
+                if let Some(frame) = self.components.last_mut() {
+                    frame.push(name.map_or(u32::MAX, |n| n.index()));
+                }
+                tys.push(ty);
+                names.push(local);
+            }
+            Ok(self.intern(t::Ty::Dependent { parts: tys, names }))
+        })();
+        self.components.pop();
+        lowered
+    }
+
     /// The type written at `syntax`, which checking found to be `ty`: a
     /// proof type takes its proposition from what is written.
     pub(super) fn written_ty(&mut self, syntax: Node<'a>, ty: crate::ty::Ty) -> R<t::TyId> {
@@ -168,6 +206,14 @@ impl<'a> Emit<'a> {
                 let ret = self.written_ty(b, ret)?;
                 return Ok(self.intern(t::Ty::Arrow { param, ret }));
             }
+        }
+        // a tuple whose components have names: each name a local the
+        // later components' types read (`types.tuple.dependent`)
+        if syntax.kind() == K::TupleType
+            && syntax.child(K::Param).is_some()
+            && let Kind::Tuple(l) = self.view.kind(ty)
+        {
+            return self.dependent_tuple_ty(syntax, l);
         }
         // a tuple's parts, each as written
         if syntax.kind() == K::TupleType
