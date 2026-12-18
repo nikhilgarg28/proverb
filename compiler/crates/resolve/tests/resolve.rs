@@ -560,3 +560,23 @@ fn comparison_macro_follows_a_renamed_language_item() {
         .unwrap();
     assert_eq!(method.child(Kind::Ident).unwrap().text(&file.text), "eq");
 }
+
+/// A header of comments before the first `// file:` line is no file, so a
+/// later `// file: main.prvb` is the package's only `main.prvb` (M1-412).
+#[test]
+fn an_example_header_is_not_a_file() {
+    let text = "//~ question: q\n\n// file: a.prvb\npub fn one() -> u32 { 1 }\n// file: main.prvb, same module\nfn main() -> u32 { one() }\n";
+    let sources = PackageSource::from_example(text);
+    let paths: Vec<_> = sources[0].files.iter().map(|(p, _)| p.as_str()).collect();
+    assert_eq!(paths, ["a.prvb", "main.prvb"]);
+    let resolved = resolve(sources);
+    assert_eq!(resolved.errors(), 0);
+    // text before the first marker that is not only comments stays a file
+    let code = "fn helper() {}\n// file: a.prvb\npub fn one() {}\n";
+    let paths: Vec<_> = PackageSource::from_example(code)[0]
+        .files
+        .iter()
+        .map(|(p, _)| p.clone())
+        .collect();
+    assert_eq!(paths, ["main.prvb", "a.prvb"]);
+}

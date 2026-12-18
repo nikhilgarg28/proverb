@@ -10,7 +10,6 @@ pub mod corpus;
 mod inductive;
 pub use inductive::{Ctor, Inductive};
 mod prelude;
-pub(crate) use prelude::{charter_interface, charter_join, charter_validity};
 pub mod seal;
 pub mod stored;
 pub mod unfold;
@@ -2002,20 +2001,6 @@ impl CheckedLogicEnv {
     ) -> Result<()> {
         let mut context = self.checked_context(domains)?;
         check_judgements(&mut self.kernel, &mut context, judgements)
-    }
-
-    pub(crate) fn check_telescope(&mut self, domains: &[Term]) -> Result<()> {
-        self.checked_context(domains).map(|_| ())
-    }
-
-    pub(crate) fn equal_in_context(
-        &mut self,
-        domains: &[Term],
-        left: &Term,
-        right: &Term,
-    ) -> Result<bool> {
-        let mut scope = self.checked_context(domains)?;
-        equal_terms(&mut self.kernel, &mut scope, left, right)
     }
 
     /// The first of `candidates` definitionally equal to `target`, all

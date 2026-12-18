@@ -228,6 +228,11 @@ pub enum Kind {
     /// type argument (`t: Token<k>`, `types.param.index`). A use of the
     /// field replaces it by what that field is there.
     FieldParam(u32),
+    /// In a function's result type, its `i`th named result written as a
+    /// logical type argument of a later one (`-> (at: Asset<C>, deed:
+    /// Deed<C, at, s>)`, `types.tuple.dependent`). A call replaces it by
+    /// what that part of the result is there.
+    ResultParam(u32),
     /// The logical natural numbers (`types.logical`).
     Nat,
     /// The logical integers; written `Int`.
@@ -290,6 +295,15 @@ impl Kind {
                 | Kind::Std(Std::Snap, _)
         )
     }
+}
+
+/// Which named values a substitution of logical type arguments replaces
+/// (`types.param.index`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Named {
+    Value,
+    Field,
+    Result,
 }
 
 pub use proverb_syntax::hash::{FastHasher, FastMap};
@@ -604,15 +618,20 @@ pub trait Store {
 
     /// Replace each `ValueParam(i)` by `values[i]` (`types.param.index`).
     fn subst_values(&mut self, ty: Ty, values: &[Ty]) -> Ty {
-        self.subst_indices(ty, values, false)
+        self.subst_indices(ty, values, Named::Value)
     }
 
     /// Replace each `FieldParam(i)` by `values[i]` (`types.param.index`).
     fn subst_fields(&mut self, ty: Ty, values: &[Ty]) -> Ty {
-        self.subst_indices(ty, values, true)
+        self.subst_indices(ty, values, Named::Field)
     }
 
-    fn subst_indices(&mut self, ty: Ty, values: &[Ty], fields: bool) -> Ty {
+    /// Replace each `ResultParam(i)` by `values[i]` (`types.tuple.dependent`).
+    fn subst_results(&mut self, ty: Ty, values: &[Ty]) -> Ty {
+        self.subst_indices(ty, values, Named::Result)
+    }
+
+    fn subst_indices(&mut self, ty: Ty, values: &[Ty], named: Named) -> Ty {
         if values.is_empty() {
             return ty;
         }
@@ -620,28 +639,35 @@ pub trait Store {
             let parts: Vec<Ty> = (0..s.len(l))
                 .map(|i| {
                     let t = s.at(l, i);
-                    s.subst_indices(t, values, fields)
+                    s.subst_indices(t, values, named)
                 })
                 .collect();
             s.mk_list(&parts)
         };
         match self.kind(ty) {
-            Kind::ValueParam(i) if !fields => values.get(i as usize).copied().unwrap_or(ty),
-            Kind::FieldParam(i) if fields => values.get(i as usize).copied().unwrap_or(ty),
+            Kind::ValueParam(i) if named == Named::Value => {
+                values.get(i as usize).copied().unwrap_or(ty)
+            }
+            Kind::FieldParam(i) if named == Named::Field => {
+                values.get(i as usize).copied().unwrap_or(ty)
+            }
+            Kind::ResultParam(i) if named == Named::Result => {
+                values.get(i as usize).copied().unwrap_or(ty)
+            }
             Kind::Tuple(l) => {
                 let l = each(self, l);
                 self.mk(Kind::Tuple(l))
             }
             Kind::Array(e, n) => {
-                let e = self.subst_indices(e, values, fields);
+                let e = self.subst_indices(e, values, named);
                 self.mk(Kind::Array(e, n))
             }
             Kind::Slice(e) => {
-                let e = self.subst_indices(e, values, fields);
+                let e = self.subst_indices(e, values, named);
                 self.mk(Kind::Slice(e))
             }
             Kind::Lent(t, m) => {
-                let t = self.subst_indices(t, values, fields);
+                let t = self.subst_indices(t, values, named);
                 self.mk(Kind::Lent(t, m))
             }
             Kind::Adt(id, l) => {

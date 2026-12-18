@@ -15,7 +15,7 @@ fn to_json<T: serde::Serialize>(st: &mut Store, t: &T) -> serde_json::Value {
 
 /// Independently pin the number of programs exported by the Lean model
 /// so that deleting a fixture cannot make the comparisons pass.
-const CORPUS_SIZE: usize = 871;
+const CORPUS_SIZE: usize = 908;
 
 fn corpus() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13")
@@ -1281,4 +1281,81 @@ fn a_body_returns_its_logical_results_first() {
     let p = logical_result_program(&mut st, "c");
     let e = super::check::check_program(&mut st, &p).unwrap_err();
     assert_eq!(e.rule, Rule::CheckReturn, "{e:?}");
+}
+
+/// `fn g<; a: Nat>(; h: a a) { let e: Eq Nat a a := Eq.refl Nat a;
+/// return () }`: when a check fails under an entry context the kernel
+/// cannot take, the error names the entry.
+#[test]
+fn an_ill_formed_entry_is_named_in_the_error() {
+    let mut st = super::new_store();
+    let refl = serde_json::json!({"app": {"f": {"app": {"f": {"const": {"levels": [1], "name": "Eq.refl"}},
+                                  "a": nat_json()}}, "a": var_json("a")}});
+    let json = serde_json::json!({
+        "definitions": [], "enums": [], "traits": [], "impls": [], "perms": [],
+        "records": [], "trusted": [], "erasedFns": [], "structs": [],
+        "fns": [["g", {
+            "typeParams": [], "generic": [["a", {"ty": {"type": nat_json()}}]],
+            "params": [],
+            "needs": [{"name": "h", "mode": "val", "perm": false, "after": null,
+                       "ty": {"ty": {"type": {"app": {"f": var_json("a"), "a": var_json("a")}}}}}],
+            "ret": {"owned": {"ty": {"tuple": {"elems": []}}}},
+            "result": "result", "gives": [], "scopeEnter": false, "scopeExit": false,
+            "cAbi": false, "dropDef": false, "erased": false,
+        }]],
+        "bodies": [["g", {"letE": {"x": "e",
+            "ty": {"ty": {"type": eq_json(nat_json(), var_json("a"), var_json("a"))}},
+            "value": refl,
+            "rest": {"ret": {"o": {"const": {"c": "unit"}}, "gives": []}}}}]],
+    });
+    let p = from_json::<Program>(&mut st, json).after(super::prelude());
+    let e = super::check::check_program(&mut st, &p).unwrap_err();
+    assert!(
+        e.detail.contains("the context entry h does not check"),
+        "{e:?}"
+    );
+}
+
+/// `struct Pair<; m> { k: Nat, t: Tag<; k> }` and `fn g<; a>(p: Pair<;
+/// a>) { destruct p; bind k := p.k; var t: Tag<; k>; t := move p.t by
+/// (proofs); clear t; return () }`: the opened field's index is the
+/// snapshot's part, which `k` is defined as.
+fn bind_index_program(st: &mut Store, proofs: Vec<serde_json::Value>) -> Program {
+    let tag_k = named_json("Tag", "k");
+    let refl = serde_json::json!({"app": {"f": {"app": {"f": {"const": {"levels": [1], "name": "Eq.refl"}},
+                                  "a": nat_json()}}, "a": var_json("k")}});
+    let proofs: Vec<_> = proofs
+        .into_iter()
+        .map(|p| if p == "refl" { refl.clone() } else { p })
+        .collect();
+    let pt = serde_json::json!({"field": {"p": {"loc": {"x": "p"}}, "f": "t"}});
+    let json = serde_json::json!({
+        "definitions": [], "enums": [], "traits": [], "impls": [], "perms": [],
+        "records": [], "trusted": [], "erasedFns": [],
+        "structs": [
+            {"name": "Tag", "typeParams": [], "indices": ["i"], "fields": [["b", "bool"]], "plain": true},
+            {"name": "Pair", "typeParams": [], "indices": ["m"], "plain": true,
+             "fields": [["k", {"logical": {"ty": {"ty": {"type": nat_json()}}}}], ["t", tag_k]]},
+        ],
+        "fns": [["g", {
+            "typeParams": [], "generic": [["a", {"ty": {"type": nat_json()}}]],
+            "params": [["p", ["val", named_json("Pair", "a")]]], "needs": [],
+            "ret": {"owned": {"ty": {"tuple": {"elems": []}}}},
+            "result": "result", "gives": [], "scopeEnter": false, "scopeExit": false,
+            "cAbi": false, "dropDef": false, "erased": false,
+        }]],
+        "bodies": [["g", {"destruct": {"p": {"loc": {"x": "p"}}, "rest":
+            {"bind": {"x": "k", "p": {"field": {"p": {"loc": {"x": "p"}}, "f": "k"}}, "rest":
+            {"var": {"x": "t", "ty": tag_k, "rest": {"assign": {"p": {"loc": {"x": "t"}},
+                "r": {"transport": {"o": {"move": {"p": pt}}, "ty": tag_k, "proofs": proofs}},
+                "rest": {"ret": {"o": {"const": {"c": "unit"}}, "gives": []}}}}}}}}}}]],
+    });
+    from_json::<Program>(st, json).after(super::prelude())
+}
+
+#[test]
+fn a_bound_field_moves_a_later_field_to_its_name() {
+    let mut st = super::new_store();
+    let p = bind_index_program(&mut st, vec![serde_json::json!("refl")]);
+    assert_eq!(super::check::check_program(&mut st, &p), Ok(()));
 }
