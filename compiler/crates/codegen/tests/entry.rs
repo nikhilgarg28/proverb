@@ -1,5 +1,5 @@
-//! `fn.entry.roots`: a chapter 13 executable's `main` may need root
-//! permissions by value, each at most once, and nothing else.
+//! `fn.entry.roots`: a chapter 13 executable's `main` takes nothing from
+//! the host. The roots are std's (RFC 0080 D7).
 use proverb_codegen::EntrySource13;
 use proverb_core::chapter13::{self as c, Program};
 use proverb_erase::chapter13::{Checked13, Specialization};
@@ -21,7 +21,6 @@ fn program(needs: Vec<c::NeedsParam>) -> Program {
         result: "result".into(),
         gives: vec![],
         results: 0,
-        held: vec![],
         scope_enter: None,
         scope_exit: false,
         c_abi: false,
@@ -48,16 +47,6 @@ fn program(needs: Vec<c::NeedsParam>) -> Program {
     p
 }
 
-fn root(name: &str, mode: c::Mode, r: c::RootPerm) -> c::NeedsParam {
-    c::NeedsParam {
-        name: name.into(),
-        mode,
-        ty: c::LogicalTy::Root { r },
-        perm: true,
-        after: None,
-    }
-}
-
 fn entry(needs: Vec<c::NeedsParam>) -> Result<(), String> {
     let p = program(needs).after(c::prelude());
     let mut st = c::new_store();
@@ -74,25 +63,8 @@ fn entry(needs: Vec<c::NeedsParam>) -> Result<(), String> {
 }
 
 #[test]
-fn main_may_need_each_root_by_value() {
+fn main_needs_nothing() {
     entry(vec![]).unwrap();
-    entry(vec![
-        root("ab", c::Mode::Val, c::RootPerm::Abort),
-        root("h", c::Mode::Val, c::RootPerm::Heap),
-        root("g", c::Mode::Val, c::RootPerm::Globals),
-    ])
-    .unwrap();
-}
-
-#[test]
-fn main_may_not_need_a_root_twice_or_borrowed() {
-    let twice = entry(vec![
-        root("a", c::Mode::Val, c::RootPerm::Abort),
-        root("b", c::Mode::Val, c::RootPerm::Abort),
-    ]);
-    assert_eq!(twice.unwrap_err(), "an entry may list each root once");
-    let borrowed = entry(vec![root("a", c::Mode::Shr, c::RootPerm::Abort)]);
-    assert_eq!(borrowed.unwrap_err(), "an entry takes its roots by value");
 }
 
 #[test]
@@ -117,12 +89,9 @@ fn obligations_are_checked_before_they_disappear() {
     rejects(
         program(vec![c::NeedsParam {
             name: "h".into(),
-            mode: c::Mode::Val,
-            perm: false,
-            after: None,
             ty: c::LogicalTy::Ty { r#type: truth },
         }]),
-        "only root permissions",
+        "logical requirements",
     );
     let mut p = program(vec![]);
     p.fns.make_mut()[0]
@@ -176,15 +145,10 @@ fn entry_token_is_tied_to_its_immutable_program() {
 }
 
 #[test]
-fn an_entry_cannot_transfer_a_permission_result_to_the_host() {
+fn an_entry_cannot_transfer_a_logical_result_to_the_host() {
     let mut p = program(vec![]);
     let sig = &mut p.fns.make_mut()[0].1;
-    sig.gives.push((
-        "permission".into(),
-        c::LogicalTy::Root {
-            r: c::RootPerm::Heap,
-        },
-    ));
+    sig.results = 1;
     let error = proverb_codegen::validate_entry_roots(sig, "an entry").unwrap_err();
-    assert!(error.contains("permission results"), "{error}");
+    assert!(error.contains("logical results"), "{error}");
 }
