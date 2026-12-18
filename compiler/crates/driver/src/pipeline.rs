@@ -486,7 +486,7 @@ pub fn load(
     protected: &mut Vec<PathBuf>,
     package: Option<PackageInput<'_>>,
 ) -> Result<Loaded> {
-    load_in(options, timings, protected, package, None)
+    load_in(options, timings, protected, package, None, None)
 }
 
 #[derive(Default)]
@@ -507,6 +507,7 @@ pub fn load_in(
     protected: &mut Vec<PathBuf>,
     package: Option<PackageInput<'_>>,
     mut session: Option<(&crate::testing::HarnessOptions, &mut FrontendSession)>,
+    sibling: Option<&mut proverb_core::generics::chapter13::GrowthSession>,
 ) -> Result<Loaded> {
     if options.core {
         let path = &options.paths[0];
@@ -918,15 +919,16 @@ pub fn load_in(
     }
     // The language rejects unbounded instantiation even for an
     // unreachable function or a profile using shared bodies.
-    let live = growth_session.is_some();
-    let (growth, reused) = timings.measure("generic-growth", || match growth_session {
-        Some(session) => session.check(&program),
-        None => (
+    let tracked = growth_session.is_some() || sibling.is_some();
+    let (growth, reused) = timings.measure("generic-growth", || match (growth_session, sibling) {
+        (Some(session), peer) => session.check_with(&program, peer),
+        (None, Some(batch)) => batch.check(&program),
+        (None, None) => (
             proverb_core::generics::chapter13::growing_call(&program),
             false,
         ),
     });
-    if live {
+    if tracked {
         timings.reuse(
             "finite-instantiation",
             usize::from(reused),

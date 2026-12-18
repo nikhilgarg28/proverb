@@ -6729,13 +6729,13 @@ fn chapter13_live_growth_checks_unreachable_generic_body_edits() {
         if let Some(pair) = expected {
             assert_eq!(reports.len(), 1, "{events:?}");
             assert_eq!(reports[0]["code"], code);
-            assert_eq!(counts, [pair; 2]);
+            assert_eq!(counts, [pair, (1, 0)]);
             assert_eq!(
                 stages
                     .iter()
                     .filter(|s| s["stage"] == "verify-growth")
                     .count(),
-                2 * pair.0 as usize
+                1 + pair.0 as usize
             );
         } else {
             assert!(reports.is_empty(), "{events:?}");
@@ -6745,6 +6745,39 @@ fn chapter13_live_growth_checks_unreachable_generic_body_edits() {
     }
     drop(request);
     assert_eq!(child.wait().unwrap().code(), Some(1));
+}
+
+#[test]
+fn chapter13_batch_growth_checks_test_only_generics_before_filtering() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"growth\"\n");
+    for (extra, expected) in [
+        ("", (1, 0)),
+        ("#[cfg(test)] fn deep<T>(x: T) -> u32 { 0 }", (0, 1)),
+        (
+            "#[cfg(test)] fn deep<T>(x: T) -> u32 { deep(Wrap { v: x }) }",
+            (0, 1),
+        ),
+    ] {
+        w.write(
+            "src/lib.prvb",
+            format!("struct Wrap<T> {{ v: T }} {extra} #[test] fn report() {{}}"),
+        );
+        let out = w
+            .command(&["test", "--timings", "--verify-incremental", "unselected"])
+            .output()
+            .unwrap();
+        let log = text(&out);
+        let counts: Vec<_> = stage_counts(&log, "finite-instantiation").collect();
+        assert_eq!(counts, [(0, 1), expected], "{log}");
+        if extra.contains("Wrap") {
+            assert!(!out.status.success() && log.contains("P0237"), "{log}");
+        } else {
+            assert!(out.status.success(), "{log}");
+            assert_eq!(log.contains("verify-growth"), expected.0 == 1, "{log}");
+        }
+    }
 }
 
 /// Counterpart to lean/ReplayTests.lean. The caller, imports and original

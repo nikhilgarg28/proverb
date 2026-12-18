@@ -660,10 +660,11 @@ fn run(
     if let Some(session) = live.as_deref_mut() {
         session.retain(production.iter().chain(&targets));
     }
-    // A batch has no live target state. Keep only library-local bodies
-    // across targets and release them before running any guests.
-    let library =
-        (live.is_none() && production.len() + targets.len() > 1).then(std::cell::OnceCell::new);
+    // Share only across adjacent loads. A live target keeps its own
+    // successful graph inputs even if a sibling has different generics.
+    let multiple = production.len() + targets.len() > 1;
+    let mut growth = multiple.then(proverb_core::generics::chapter13::GrowthSession::default);
+    let library = (live.is_none() && multiple).then(std::cell::OnceCell::new);
     if !production.is_empty() {
         let graph = PackageGraph::load(&production, &resolution)?;
         for (root, config) in production.iter().enumerate() {
@@ -672,7 +673,14 @@ fn run(
                 graph: &graph,
                 root,
             };
-            let mut loaded = load(config, timings, &mut inputs, package, live.as_deref_mut())?;
+            let mut loaded = load(
+                config,
+                timings,
+                &mut inputs,
+                package,
+                live.as_deref_mut(),
+                growth.as_mut(),
+            )?;
             check(
                 &mut loaded.core,
                 &loaded.metadata,
@@ -692,7 +700,14 @@ fn run(
                 graph: &graph,
                 root,
             };
-            let loaded = load(&config, timings, &mut inputs, package, live.as_deref_mut())?;
+            let loaded = load(
+                &config,
+                timings,
+                &mut inputs,
+                package,
+                live.as_deref_mut(),
+                growth.as_mut(),
+            )?;
             pending.push((loaded, config, directory));
         }
     }
@@ -708,6 +723,7 @@ fn run(
         )?;
         plans.push((&loaded.metadata, &*config, &*directory, checked));
     }
+    drop(growth);
     drop(library);
     let count = plans
         .iter()
@@ -881,17 +897,16 @@ fn load(
     inputs: &mut Vec<PathBuf>,
     package: PackageInput<'_>,
     live: Option<&mut session::Session<'_>>,
+    growth: Option<&mut proverb_core::generics::chapter13::GrowthSession>,
 ) -> Result<pipeline::Loaded> {
-    match live {
-        Some(session) => pipeline::load_in(
-            options,
-            timings,
-            inputs,
-            Some(package),
-            Some((session.flags, &mut session.target(options).frontend)),
-        ),
-        None => pipeline::load(options, timings, inputs, Some(package)),
-    }
+    pipeline::load_in(
+        options,
+        timings,
+        inputs,
+        Some(package),
+        live.map(|session| (session.flags, &mut session.target(options).frontend)),
+        growth,
+    )
 }
 
 fn check(

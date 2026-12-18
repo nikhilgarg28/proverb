@@ -460,7 +460,10 @@ The retained byte count in `resident-bodies` covers portable payloads
 only. The additional live trees cost memory proportional to their size.
 
 `finite-instantiation` counts successful generic growth checks reused
-across edits. This check runs before reaching any execution roots. A
+across edits or adjacent production and test targets in a command.
+A live target tries its own previous inputs before trying the preceding
+target's inputs. Each target retains its own last successful snapshot.
+This check runs before reaching any execution roots. A
 monomorphic body cannot contribute a source parameter to the graph.
 Retain the result when generic signatures and bodies, traits and
 implementations match, including the frozen library layers. Changing

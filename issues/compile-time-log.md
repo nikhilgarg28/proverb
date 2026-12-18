@@ -795,3 +795,21 @@ The first link now saves copies and tracks dependencies. Both links still
 relocate every function. The wall time changes are too small to establish
 a user-visible speedup. The small cold Core check executed 655,991,534
 instructions versus 655,992,319.
+
+### M4-11 · Finite instantiation across targets
+
+Repeated the M5-12 scalar static experiment against 11d6759b1. Each
+candidate checked the production graph once and reused it for the test
+target. All 68 expected AOT and Jitter reports matched. Timings below
+exclude warmup and combine the two targets.
+
+| Median, ms | Before | After |
+|---|---:|---:|
+| AOT generic growth | 12.41 | 6.53 |
+| Jitter generic growth | 12.81 | 6.41 |
+| AOT command | 231.46 | 223.89 |
+| Jitter command | 230.74 | 228.51 |
+
+This workload adds only monomorphic test declarations. A test-only
+generic function still requires its own analysis. The small cold Core
+check executed 656,008,733 instructions versus 655,991,534.
