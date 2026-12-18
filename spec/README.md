@@ -42,7 +42,7 @@ predate numbered RFCs without changing their status.
 | [42-proposed-operand-facts](42-proposed-operand-facts.md) | Facts of left operands of `&&`, `||` and `==>`, and naming them with `(h: c)` (RFC 0042, accepted) |
 | [44-proposed-impl-termination](44-proposed-impl-termination.md) | Termination of implementations by their form, no size-change analysis (RFC 0044, accepted, not built) |
 | [41-proposed-range-loops](41-proposed-range-loops.md) | `a..b` as std's `Range<T>`, the built-in range loop retired, what an iterator keeps across steps, and implementations that restate contracts (RFC 0041, accepted, not built) |
-| [60-proposed-floats](60-proposed-floats.md) | Proposed floats: literals, IEEE model, operations, conversions, core primitives (RFC 0060, proposed) |
+| [60-proposed-floats](60-proposed-floats.md) | Proposed floats: literals, IEEE model, operations, conversions, core primitives (RFC 0060, accepted, not built) |
 | [18-try-blocks](18-try-blocks.md) | Local propagation and the lawful Try protocol (RFC 0002) |
 | [18-proposed-fungible-contracts](18-proposed-fungible-contracts.md) | Accepted by RFC 0003, not yet implemented: contract determination, fungible permissions, root permissions and proved arithmetic |
 | [19-configuration-and-tests](19-configuration-and-tests.md) | Target layout, cfg and testing (RFC 0006) |
@@ -54,6 +54,7 @@ predate numbered RFCs without changing their status.
 | [57-proposed-trait-value-syntax](57-proposed-trait-value-syntax.md) | How trait values are written: the binder form as a type argument, names in the `Any` pattern (RFC 0057, accepted, not built) |
 | [80-proposed-permissions-as-structs](80-proposed-permissions-as-structs.md) | Permissions as ordinary structs: sealing, transport by equality, `Phantom`, erased functions, `Remains<T>` (RFC 0080, accepted, not built) |
 | [81-proposed-dependent-tuples](81-proposed-dependent-tuples.md) | Tuple types whose components mention earlier ones: values that carry their own proof (RFC 0081, accepted, not built) |
+| [82-proposed-machine-model](82-proposed-machine-model.md) | A sequential machine model, Corps, `Place` and `Ptr::via`, the Heap's `Grant` (RFC 0082, proposed) |
 | [32-proposed-using-blocks](32-proposed-using-blocks.md) | `using` blocks and tuples of scopes (RFC 0030, accepted, not built) |
 | [33-proposed-recursive-logical-types](33-proposed-recursive-logical-types.md) | Accepted by RFC 0031, not yet implemented: recursive and nested logical types |
 | [35-proposed-consuming-arms](35-proposed-consuming-arms.md) | Consuming arms of a by-value `case` (RFC 0034, accepted, not built) |
