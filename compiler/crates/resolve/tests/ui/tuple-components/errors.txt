@@ -1,0 +1,14 @@
+error[P0100]: nothing named `k` is in scope
+  --> app/main.prvb:14:5
+   |
+13 | fn outside(t: (k: u32, @(k < 3))) -> u32 {
+   |                - a tuple component `k` is declared here, and its scope has ended
+14 |     k
+   |     ^ not found
+
+error[P0100]: nothing named `j` is in scope
+  --> app/main.prvb:17:17
+   |
+17 | fn before(t: (@(j < 3), j: u32)) -> u32 {
+   |                 ^ not found
+
