@@ -123,7 +123,11 @@ impl<'a> Emit<'a> {
     /// The tuple type written at `syntax` with named components, which
     /// checking found to have the parts `l`: one local per named
     /// component, declared for the types after it, each part as written.
-    pub(super) fn dependent_tuple_ty(&mut self, syntax: Node<'a>, l: crate::ty::List) -> R<t::TyId> {
+    pub(super) fn dependent_tuple_ty(
+        &mut self,
+        syntax: Node<'a>,
+        l: crate::ty::List,
+    ) -> R<t::TyId> {
         let parts = self.view.list(l).to_vec();
         let written: Vec<(Option<Node<'a>>, Node<'a>)> = syntax
             .children()
@@ -137,7 +141,10 @@ impl<'a> Emit<'a> {
             })
             .collect();
         if written.len() != parts.len() {
-            return unsupported(syntax, "a tuple type with a part the compiler could not read");
+            return unsupported(
+                syntax,
+                "a tuple type with a part the compiler could not read",
+            );
         }
         self.components.push(Vec::new());
         let lowered = (|| {
@@ -237,7 +244,11 @@ impl<'a> Emit<'a> {
         // (`types.tuple.dependent`)
         if syntax.kind() == K::PathType
             && let Kind::Adt(item, l) = self.view.kind(ty)
-            && self.sigs.adts.get(&item).is_some_and(|a| a.indices.is_empty())
+            && self
+                .sigs
+                .adts
+                .get(&item)
+                .is_some_and(|a| a.indices.is_empty())
             && let Some(args) = crate::items::last_args(syntax)
             && args.children().any(|a| names_components(a))
         {
@@ -1947,6 +1958,5 @@ pub(super) fn dependent_tuple(n: Node<'_>) -> bool {
     }
     let parts = || n.children().filter(|c| c.kind().is_type_node());
     n.child(K::Param).is_some()
-        || (parts().any(|c| c.kind() == K::ProofType)
-            && parts().any(|c| c.kind() != K::ProofType))
+        || (parts().any(|c| c.kind() == K::ProofType) && parts().any(|c| c.kind() != K::ProofType))
 }

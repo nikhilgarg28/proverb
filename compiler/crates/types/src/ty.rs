@@ -685,7 +685,11 @@ pub trait Store {
                 self.mk(Kind::Component(d - 1, i))
             }
             Kind::Tuple(l) => {
-                let inner = if named == Named::Component { depth + 1 } else { depth };
+                let inner = if named == Named::Component {
+                    depth + 1
+                } else {
+                    depth
+                };
                 let l = each(self, l, inner);
                 self.mk(Kind::Tuple(l))
             }

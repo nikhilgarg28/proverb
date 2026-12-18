@@ -758,9 +758,9 @@ impl<'a> Emit<'a> {
                 .ok_or_else(|| Unsupported::new(at.index(), "a field index out of place"))?,
             // an earlier component of a tuple type around this one, a
             // function's named results included
-            Kind::Component(d, i) => self
-                .component(d, i)
-                .ok_or_else(|| Unsupported::new(at.index(), "a tuple component index out of place"))?,
+            Kind::Component(d, i) => self.component(d, i).ok_or_else(|| {
+                Unsupported::new(at.index(), "a tuple component index out of place")
+            })?,
             // a parameter of the function, in its signature
             Kind::ValueParam(i) => *self
                 .value_params
