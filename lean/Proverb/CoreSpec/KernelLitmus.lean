@@ -2849,6 +2849,32 @@ def programs (base : Program) : List (String × Program) :=
   replaceCases.map (fun t => (s!"replace, {t.name}", traitProgram P t)) ++
   unionCases.map fun t => (s!"unions, {t.name}", traitProgram P t)
 
+/-! ## Erased calls (`fn.erase.body`: erased functions call no cycle) -/
+
+/-- `erased fn worker<; s: Bool>() -> ()`, the signature both programs give
+`worker` (and `relay`). -/
+def erasedCallSig : Sig := { generic := [("s", .ty boolTy)], erased := true }
+
+/-- `main` calls the erased `worker` at `Bool.true`. `worker` calls `relay`,
+which returns; or, planted, `worker` calls itself, so the erased functions
+call each other in a cycle. -/
+def erasedCallProgram (base : Program) (cycle : Bool) : Program :=
+  let call (g : String) (ix : KTm) (rest : S) : S :=
+    .erasedCall [] { callee := .fn g, indices := [ix] } [] rest
+  let worker := ("worker", erasedCallSig,
+    some (call (if cycle then "worker" else "relay") (v "s") (retUnit [])))
+  let relay := ("relay", erasedCallSig, some (retUnit []))
+  let mainSig : Sig := { ret := .owned (.int 32 false false) }
+  let mainBody : S := call "worker" (c "Bool.true") (.ret (.const (.int 42 32 false false)) [])
+  { base with
+    fns := base.fns ++ [("main", mainSig)], bodies := [("main", mainBody)]
+    erasedFns := (if cycle then [] else [relay]) ++ [worker] }
+
+/-- The two erased-call programs, the cycle rejected (`fn.erase.body`). -/
+def erasedCallPrograms (base : Program) : List (String × Program) :=
+  [("erased calls, forward", erasedCallProgram base false),
+   ("erased calls, cycle", erasedCallProgram base true)]
+
 /-- Each fill case as a program of its own, its function `main`. -/
 def fillPrograms (base : Program) : List (String × Program) :=
   let P := withDecls base
