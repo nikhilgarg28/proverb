@@ -1215,7 +1215,7 @@ impl Fx<'_, '_> {
                 let rt = self.rty(&ty)?;
                 Some(Value::Enum(self.type_id(rt).0, vi, ops))
             }
-            c::RVal::Tuple { elems } => {
+            c::RVal::Tuple { elems, .. } => {
                 let rt = self.rty(t)?;
                 if elems.is_empty() {
                     Some(Value::Use(Operand::Unit))
