@@ -830,7 +830,7 @@ fn compare_target(
         let resolved: Vec<Resolved> = proverb_resolve::in_parallel(cases.len(), 0, |i| {
             proverb_resolve::resolve(cases[i].packages.clone())
         });
-        if let Err(e) = fs::write(&inp, input(&cases, &resolved, stage).to_string()) {
+        if let Err(e) = fs::write(&inp, input(cases, &resolved, stage).to_string()) {
             eprintln!("error: cannot write {}: {e}", inp.display());
             return false;
         }
