@@ -1,4 +1,4 @@
-import Proverb.CoreSpec.DeedLitmus
+import Proverb.CoreSpec.Deeds
 import Proverb.CoreSpec.Pointers
 import Proverb.CoreSpec.Integers
 import Proverb.CoreSpec.Lists
@@ -81,7 +81,7 @@ def callerBody (b : Bool) : S :=
         [.term (refl boolTy (c "Bool.true"))] [] [])
       (.ret (.copy (loc "r")) []))
 
-/-! ## Deeds: the six rules as steps (`perm.rules`, `fn.erase`) -/
+/-! ## The `bool` charter, and erased functions (`fn.erase`, RFC 0023) -/
 
 section Deeds
 open Proverb.CoreSpec.Kernel.Deeds
@@ -94,177 +94,51 @@ def U : KTm := boolTy
 def star : KTm := c "Bool.true"
 def no : KTm := c "Bool.false"
 def W : KTm := boolWitness
-def deedOf (x a : KTm) : KTy := deed U W x a
-/-- The generic arguments every rule starts with: the carrier and its
-witness. -/
-def rule (name : String) (rest : List KTm) : Target KTm KTy :=
-  { callee := .fn ("Deed::" ++ name), indices := [U, W] ++ rest }
-def k (name : String) : LArg KTm KTy := .perm name .val
 
-/-- `fn round<; x, a, b>(; k: Deed(x, join(a, b))) -> (bool; k2: Deed(x, join(a, b)))` -/
-def roundSig : Sig :=
-  { generic := [("x", .ty (asset U)), ("a", .ty U), ("b", .ty U)]
-    params := []
-    needs := [{ name := "k", ty := deedOf (v "x") (join U W (v "a") (v "b")), perm := true }]
-    ret := .owned .bool
-    gives := [("k2", deedOf (v "x") (join U W (v "a") (v "b")))] }
-
-def xab : List KTm := [v "x", v "a", v "b"]
 def retTrue (gs : List (LArg KTm KTy)) : S := .ret (.const (.bool true)) gs
-
-/-- `step k1, k2 := split(k); step k3 := join(k1, k2); return true [k3]` -/
-def roundBody : S :=
-  .erasedCall ["k1", "k2"] (rule "split" xab) [k "k"]
-    (.erasedCall ["k3"] (rule "join" xab) [k "k1", k "k2"] (retTrue [k "k3"]))
-
-/-- Planted: one half is returned as the whole. -/
-def roundHalf : S :=
-  .erasedCall ["k1", "k2"] (rule "split" xab) [k "k"] (retTrue [k "k1"])
-
-/-- Planted: the deed is used after `split` consumed it. -/
-def roundTwice : S :=
-  .erasedCall ["k1", "k2"] (rule "split" xab) [k "k"]
-    (.erasedCall ["k3", "k4"] (rule "split" xab) [k "k"] (retTrue [k "k1"]))
-
-/-- Planted: the halves are joined and the whole is not passed to `gives`. -/
-def roundLeak : S :=
-  .erasedCall ["k1", "k2"] (rule "split" xab) [k "k"]
-    (.erasedCall ["k3"] (rule "join" xab) [k "k1", k "k2"] (retTrue []))
-
-/-- `fn drop<; x, a>(; k: Deed(x, a))`, or the same over `Token`, a
-permission declared `!Discard`. -/
-def dropSig (linear : Bool) : Sig :=
-  { generic := [("x", .ty (asset U)), ("a", .ty U)]
-    params := []
-    needs := [{ name := "k", perm := true
-                ty := if linear then .perm "Token" .nil else deedOf (v "x") (v "a") }]
-    ret := .owned .bool }
-
-/-- `fn make() -> (bool; x: Asset, k: Deed(x, ()))` -/
-def makeDeedSig : Sig :=
-  { params := [], ret := .owned .bool
-    gives := [("x", .ty (asset U)), ("k", deedOf (v "x") star)] }
-
-/-- `step x, k := create<; ()>(proof); return true [x, k]` -/
-def makeDeedBody (proof : KTm) : S :=
-  .erasedCall ["y", "k"] (rule "create" [star]) [.term proof] (retTrue [.term (v "y"), k "k"])
-
-/-- `fn mix<; x, y, a, b>(; k1: Deed(x, a), k2: Deed(y, b)) -> (bool; k: Deed(x, join(a, b)))` -/
-def mixSig : Sig :=
-  { generic := [("x", .ty (asset U)), ("y", .ty (asset U)), ("a", .ty U), ("b", .ty U)]
-    params := []
-    needs := [{ name := "k1", ty := deedOf (v "x") (v "a"), perm := true },
-              { name := "k2", ty := deedOf (v "y") (v "b"), perm := true }]
-    ret := .owned .bool
-    gives := [("k", deedOf (v "x") (join U W (v "a") (v "b")))] }
-
-/-- Planted: deeds of two assets are joined. -/
-def mixBody : S :=
-  .erasedCall ["k"] (rule "join" xab) [k "k1", k "k2"] (retTrue [k "k"])
-
-/-- `fn known<; x, a>(; &k: Deed(x, a)) -> (bool; h: @valid(a))` -/
-def knownSig : Sig :=
-  { generic := [("x", .ty (asset U)), ("a", .ty U)]
-    params := []
-    needs := [{ name := "k", mode := .shr, ty := deedOf (v "x") (v "a"), perm := true }]
-    ret := .owned .bool
-    gives := [("h", .ty (valid U W (v "a")))] }
-
-/-- `step h := validate(&k); return true [h]` -/
-def knownBody (proof : KTm) : S :=
-  .erasedCall ["h"] (rule "validate" [v "x", v "a"]) [.perm "k" .shr] (retTrue [.term proof])
-
-/-- `fn change<; x, a, b>(; k: Deed(x, a)) -> (bool; k2: Deed(x, b))` -/
-def changeSig : Sig :=
-  { generic := [("x", .ty (asset U)), ("a", .ty U), ("b", .ty U)]
-    params := []
-    needs := [{ name := "k", ty := deedOf (v "x") (v "a"), perm := true }]
-    ret := .owned .bool
-    gives := [("k2", deedOf (v "x") (v "b"))] }
-
-/-- `step k2 := update(k, frame); return true [k2]` -/
-def changeBody (frame : KTm) : S :=
-  .erasedCall ["k2"] (rule "update" xab) [k "k", .term frame] (retTrue [k "k2"])
-
-/-- In this charter every stake is valid, so every update preserves every
-frame. -/
-def anyFrame : KTm :=
-  .lam U (.lam (valid U W (join U W (v "a") (.bound 0))) (refl U (join U W (v "b") (.bound 1))))
-
-/-- `fn two<; x>(; &k1: Deed(x, false), &k2: Deed(x, true)) -> (bool; h: @valid(join(false, true)))` -/
-def twoSig : Sig :=
-  { generic := [("x", .ty (asset U))]
-    params := []
-    needs := [{ name := "k1", mode := .shr, ty := deedOf (v "x") no, perm := true },
-              { name := "k2", mode := .shr, ty := deedOf (v "x") star, perm := true }]
-    ret := .owned .bool
-    gives := [("h", .ty (valid U W (join U W no star)))] }
-
-/-- `step h := validate_two<; x, false, <b>>(&k1, &<second>; ne); return true [h]` -/
-def twoBody (second : String) (b : KTm) : S :=
-  .erasedCall ["h"] (rule "validate_two" [v "x", no, b])
-    [.perm "k1" .shr, .perm second .shr, .term (embed Proverb.GenericLitmus.falseNotTrue)]
-    (retTrue [.term (v "h")])
-
-/-! ### A permission record: its two steps (`perm.record`, `core.syntax.steps`) -/
-
-/-- `perm Box(x: Asset) { tag: bool; d: Deed(x, ()) }` -/
-def box : PermRecord :=
-  { name := "Box"
-    indices := [("x", asset U)]
-    values := [("tag", boolTy)]
-    fields := [("d", deedOf (v "x") star)] }
-
-def boxTy : KTy := box.type [v "x"]
-def tagged (b : Bool) : KTm :=
-  .record (box.shape [v "x"]) (.ofList [c (if b then "Bool.true" else "Bool.false")])
-
-/-- `fn wrap<; x>(; k: Deed(x, ())) -> (bool; r: Box(x), pf: @(r = Box { tag: <b> }))` -/
-def wrapSig (b : Bool) : Sig :=
-  { generic := [("x", .ty (asset U))]
-    params := []
-    needs := [{ name := "k", ty := deedOf (v "x") star, perm := true }]
-    ret := .owned .bool
-    gives := [("r", boxTy),
-      ("pf", .ty (apps (c "Eq" [1]) [.shapeTy (box.shape [v "x"]), v "r", tagged b]))] }
-
-/-- `step r, e := Box::new<; x>(true; k); return true [r, e]` -/
-def wrapBody (deed : String) : S :=
-  .erasedCall ["r1", "e"] { callee := .fn "Box::new", indices := [v "x"] }
-    [.term (c "Bool.true"), k deed] (retTrue [k "r1", .term (v "e")])
-
-/-- `fn unwrap<; x>(; r: Box(x)) -> (bool; k: Deed(x, ()))` -/
-def unwrapSig : Sig :=
-  { generic := [("x", .ty (asset U))]
-    params := []
-    needs := [{ name := "r", ty := boxTy, perm := true }]
-    ret := .owned .bool
-    gives := [("k", deedOf (v "x") star)] }
-
-def openBox (bind : String) (rest : S) : S :=
-  .erasedCall [bind] { callee := .fn "Box::open", indices := [v "x"] } [k "r"] rest
-
-/-! ### Erased functions (`fn.erase`, `core.check.erase`, RFC 0023) -/
-
-/-- `round`, marked erased, with the result `()`. -/
-def erasedRoundSig : Sig :=
-  { roundSig with erased := true, ret := .owned (.tuple []) }
-
 def retUnit (gs : List (LArg KTm KTy)) : S := .ret (.const .unit) gs
 
-/-- `split` then `join`, returning `()`. -/
-def erasedRound (rest : List (LArg KTm KTy) → S := retUnit) : S :=
-  .erasedCall ["k1", "k2"] (rule "split" xab) [k "k"]
-    (.erasedCall ["k3"] (rule "join" xab) [k "k1", k "k2"] (rest [k "k3"]))
+/-- `#[derive(Phantom)] struct Tok { _seal: () }`, sealed to `std`, or the
+same declared `!Discard` as `LinTok` (RFC 0080: a permission is an
+ordinary Phantom struct). -/
+def tokDecl (name : String) (linear : Bool) : StructDecl :=
+  { name, fields := [("_seal", .tuple [])], plain := !linear, linear, phantom := true, sealed := some "std" }
+def tokTy : Ty := .named "Tok" [] []
+
+/-- The snapshot shape of `Tok`, and its one value: a record whose only
+field is `()`. Two snapshots `a`, `b` of it are not convertible as
+variables (the kernel's structure and unit eta need one side to be a
+constructor), but each converts to the canonical value, so `Eq.refl` of
+that value proves `a === b`: what `Fungible::same` over a Phantom struct
+is proved by (RFC 0080 D22). -/
+def tokShape : Shape := .record "Tok" (.ofList [("_seal", .scalar unitTy)])
+def tokCanonical : KTm := .record tokShape (.cons (c "PUnit.unit" [1]) .nil)
+def sameTokSig : Sig :=
+  { params := [], ret := .owned (.tuple []),
+    needs := [{ name := "a", ty := .ty (.shapeTy tokShape) }, { name := "b", ty := .ty (.shapeTy tokShape) }],
+    gives := [("h", .ty (eq (.shapeTy tokShape) (.var "a") (.var "b")))] }
+def sameTok (w : KTm) : S := retUnit [.term (refl (.shapeTy tokShape) w)]
+def linTokTy : Ty := .named "LinTok" [] []
+
+/-- `std`'s trusted erased `pass(t: Tok) -> Tok`. -/
+def passSig : Sig :=
+  { params := [("t", .val, tokTy)], ret := .owned tokTy, erased := true, module := some "std" }
+
+/-- `fn round(t: Tok) -> ()`, erased. -/
+def erasedRoundSig : Sig :=
+  { params := [("t", .val, tokTy)], ret := .owned (.tuple []), erased := true }
+
+/-- `var u: Tok; u := pass(move t); <rest>` -/
+def erasedRound (rest : S := retUnit []) : S :=
+  .var "u" tokTy (.assign (loc "u") (.call { callee := .fn "pass" } [.val (.move (loc "t"))] [] [] []) rest)
 
 /-- Planted: a runtime local in an erased body. -/
 def erasedWithLocal : S :=
-  .var "n" .bool (.assign (.loc "n") (.use (.const (.bool true))) (.endE "n" (erasedRound)))
+  .var "n" .bool (.assign (.loc "n") (.use (.const (.bool true))) (.endE "n" erasedRound))
 
 /-- Planted: an erased body that ends in a loop. -/
 def erasedLoop : S :=
-  .erasedCall ["k1", "k2"] (rule "split" xab) [k "k"]
-    (.loop "l" [] [] [] [] [] (.continue "l" []) (retUnit []))
+  erasedRound (.loop "l" [] [] [] [] [] (.continue "l" []) (retUnit []))
 
 /-- Planted: an erased body that calls a runtime function. -/
 def erasedCallsRuntime : S :=
@@ -272,12 +146,12 @@ def erasedCallsRuntime : S :=
     (.endE "r" erasedRound))
 
 /-- Planted: an erased body that aborts. -/
-def erasedAborts : S := .abort "k"
+def erasedAborts : S := Deeds.abortCall "t"
 
 /-- A runtime function that takes the address of an erased one. -/
 def addressSig : Sig := { params := [], ret := .owned .bool }
 def addressBody : S :=
-  .var "p" (.fnPtr [] [] (.tuple [])) (.assign (.loc "p") (.use (.fnAddr "Box::open" [] [])) (retTrue []))
+  .var "p" (.fnPtr [.val] [tokTy] tokTy) (.assign (.loc "p") (.use (.fnAddr "pass" [] [])) (retTrue []))
 
 end Deeds
 
@@ -302,17 +176,14 @@ def peekBody (planted : Bool) : S :=
   .casePlace false (loc "o") "h"
     [("None", if planted then readPayload else retBool false), ("Some", readPayload)]
 
-/-- `ab: &Abort`, the root permission an `abort` borrows (`core.check.abort`). -/
-def abortNeeds : NeedsParam KTy := { name := "ab", mode := .shr, ty := .root .abort, perm := true }
-
 /-- `fn look(o: &Opt) -> (bool; pf: @(o = Some(result)))`: the payload read
 through `o@Some.0` is the arm's name `h.0`, so `h` is the proof. -/
 def lookSig : Sig :=
-  { params := [("o", .shr, optTy)], needs := [abortNeeds], ret := .owned .bool
+  { params := [("o", .shr, optTy), ("ab", .shr, Deeds.abortTy)], ret := .owned .bool
     gives := [("pf", .ty (eq (.shapeTy optShape) (v "o") (some_ (v "result"))))] }
 def lookBody : S :=
   .casePlace false (loc "o") "h"
-    [("None", .abort "ab"),
+    [("None", Deeds.abortCall "ab"),
      ("Some", .var "r" .bool (.assign (.loc "r") (.use (.copy (.field (.payload (loc "o") "Some") "0")))
         (.ret (.copy (loc "r")) [.term (v "h")])))]
 
@@ -328,11 +199,11 @@ def peekJoinBody : S :=
 /-- `fn unwrap(o: Opt) -> (bool; pf: @(o = <expected result>))`: the arm's
 fact `h : @(o === Some(h.0))` is the proof. `None` aborts. -/
 def unwrapOptSig (expected : KTm) : Sig :=
-  { params := [("o", .val, optTy)], needs := [abortNeeds], ret := .owned .bool
+  { params := [("o", .val, optTy), ("ab", .shr, Deeds.abortTy)], ret := .owned .bool
     gives := [("pf", .ty (eq (.shapeTy optShape) (v "o") expected))] }
 def unwrapOptBody : S :=
   .case (.move (loc "o")) "h"
-    [("None", none, .abort "ab"), ("Some", some ["x"], .ret (.copy (loc "x")) [.term (v "h")])]
+    [("None", none, Deeds.abortCall "ab"), ("Some", some ["x"], .ret (.copy (loc "x")) [.term (v "h")])]
 
 /-- `fn wrap(b: bool) -> (Opt; pf: @(result = Some(b)))` -/
 def wrapOptSig : Sig :=
@@ -823,91 +694,6 @@ def tupleModel (a : KTm) : KTm :=
 def tupleSnapshot (a : KTm) : KTm :=
   .record (positional "()" [.scalar (intTy 8 false), .scalar boolTy]) (.ofList [a, c "Bool.true"])
 
-/-- `T::Token` for the bound `T: Guard`. -/
-def tokenOf (T : Ty) : Ty := .assoc "Guard" "Token" [T] []
-
-/-- The entry `t: &T::Token` over a type not yet known (`core.entry.held`). -/
-def heldToken (T : String) : NeedsParam KTy :=
-  { name := "t", mode := .shr, ty := .held (.var s!"{T}::Guard::Token"), perm := true }
-
-/-- `trait Guard { type Token; fn fail(x: &Self) -> bool needs(t: &Self::Token); }` -/
-def guardTrait : TraitDecl :=
-  { name := "Guard", interface := .lam (.sort 1) (.lam (.sort 1) boolTy), assocs := ["Token"]
-    members := [("fail", { params := [("x", .shr, .param "Self")], needs := [heldToken "Self"]
-                           held := [("t", tokenOf (.param "Self"))], ret := .owned .bool })] }
-
-/-- `impl Guard for Pair { type Token = <token>; fail = pair_fail; }` -/
-def guardImpl (token : Ty) : Impl :=
-  { ty := pair, trait := "Guard", witness := star, assocTys := [("Token", token)], members := [("fail", "pair_fail")] }
-
-/-- `fn pair_fail(x: &Pair) -> bool needs(<t>) { true }` -/
-def pairFailSig (t : NeedsParam KTy) : Sig :=
-  { params := [("x", .shr, pair)], needs := [t], ret := .owned .bool }
-
-/-- `Guard::fail<T>(&x; t)`. -/
-def failOf (T : Ty) (x : String) (t : LArg KTm KTy) : S :=
-  .var "r" .bool
-    (.assign (loc "r") (.call { callee := .member "Guard" [T] "fail" } [.shr (loc x)] [t] [] [])
-      (.ret (.copy (loc "r")) []))
-
-/-- `through::<Pair>(&p; t)`. -/
-def throughOf (t : LArg KTm KTy) : S :=
-  .var "r" .bool
-    (.assign (loc "r") (.call { callee := .fn "through", types := [pair] } [.shr (loc "p")] [t] [] [])
-      (.ret (.copy (loc "r")) []))
-
-/-- An entry over a type not yet known (`core.entry.held`): it is a
-permission where the type is a permission type, a logical value where the
-type is known, and opaque, passed only as itself, where it is not. -/
-def heldCases : List TraitCase :=
-  let abortT : Ty := .logical (.root .abort)
-  let unitArg : NeedsParam KTy := { name := "t", mode := .shr, ty := .ty unitTy }
-  let base (token : Ty) (t : NeedsParam KTy) : TraitCase :=
-    { name := "", traits := [guardTrait], impls := [flagImpl, guardImpl token]
-      fns := [("pair_get", pairGetSig), ("pair_fail", pairFailSig t)]
-      bodies := [("pair_get", pairGetBody), ("pair_fail", retBool true)]
-      sig := { concreteSig with needs := [{ abortNeeds with name := "t" }] }
-      body := failOf pair "p" (.perm "t" .shr), expect := "ok" }
-  let generic : Sig :=
-    { typeParams := [{ name := "T", bounds := ["Guard"] }], params := [("x", .shr, .param "T")]
-      needs := [heldToken "T"], held := [("t", tokenOf (.param "T"))], ret := .owned .bool }
-  [ { base abortT { abortNeeds with name := "t" } with
-        name := "an entry over an associated type that is a permission type is that permission" },
-    { base .bool unitArg with
-        name := "an entry over an associated type that is not a permission is a logical value"
-        impls := [flagImpl, guardImpl (.tuple [])], sig := concreteSig
-        body := failOf pair "p" (.term (c "PUnit.unit" [1])) },
-    { base abortT unitArg with
-        name := "an implementation whose entry is a value where the trait's is a permission"
-        expect := "core.check.trait" },
-    { base abortT { abortNeeds with name := "t" } with
-        name := "an opaque entry passed as itself", sig := generic
-        body := failOf (.param "T") "x" (.perm "t" .shr) },
-    { base abortT { abortNeeds with name := "t" } with
-        name := "an opaque entry is not a term", sig := generic
-        body := failOf (.param "T") "x" (.term (v "t")), expect := "core.check.call" },
-    { base abortT { abortNeeds with name := "t" } with
-        name := "a generic function's opaque entry is a permission at a call that makes it one"
-        fns := [("pair_get", pairGetSig), ("pair_fail", pairFailSig { abortNeeds with name := "t" }),
-          ("through", generic)]
-        bodies := [("pair_get", pairGetBody), ("pair_fail", retBool true),
-          ("through", failOf (.param "T") "x" (.perm "t" .shr))]
-        body := throughOf (.perm "t" .shr) },
-    { base .bool unitArg with
-        name := "a generic function's opaque entry is a value at a call that makes it one"
-        impls := [flagImpl, guardImpl (.tuple [])], sig := concreteSig
-        fns := [("pair_get", pairGetSig), ("pair_fail", pairFailSig unitArg), ("through", generic)]
-        bodies := [("pair_get", pairGetBody), ("pair_fail", retBool true),
-          ("through", failOf (.param "T") "x" (.perm "t" .shr))]
-        body := throughOf (.term (c "PUnit.unit" [1])) },
-    { base abortT { abortNeeds with name := "t" } with
-        name := "a generic function's entry that a call makes a permission is not a term"
-        fns := [("pair_get", pairGetSig), ("pair_fail", pairFailSig { abortNeeds with name := "t" }),
-          ("through", generic)]
-        bodies := [("pair_get", pairGetBody), ("pair_fail", retBool true),
-          ("through", failOf (.param "T") "x" (.perm "t" .shr))]
-        body := throughOf (.term (c "PUnit.unit" [1])), expect := "core.check.call" } ]
-
 def traitCases : List TraitCase := [
   capCase (c "Nat") "ok" "a field of a type parameter's model type is the type argument's model",
   capCase (intTy 8 false) "core.check.join"
@@ -986,7 +772,7 @@ def traitCases : List TraitCase := [
     sig := callerSig, body := retBool true, expect := "core.check.join" },
   { name := "an erased function implementing a runtime member",
     fns := [("pair_get", { pairGetSig with erased := true })], sig := concreteSig, body := getOf pair "p",
-    expect := "fn.erase" }] ++ binderCases ++ genericImplCases ++ shapeLiftCases ++ superCases ++ bindingCases ++ defaultCases ++ indexCases ++ heldCases
+    expect := "fn.erase" }] ++ binderCases ++ genericImplCases ++ shapeLiftCases ++ superCases ++ bindingCases ++ defaultCases ++ indexCases
 
 /-- A trait case as a program: `withDecls`, the trait `Flag`, the case's
 implementations and functions, and its `main`. -/
@@ -1906,16 +1692,13 @@ where
 
 /-- Consuming arms (RFC 0034, `core.check.case`): `enum GOpt<T> { None,
 Some(T) }` dropped by a `case` whose every arm has a binder list, and
-`enum Held { Full(Token) }`, whose moving arm takes the permission. -/
+and the linear `enum Ticket { Seat(bool) }`. -/
 def consumeCases : List TraitCase :=
   let gopt : Ty := .named "GOpt" [.param "T"] []
   let goptDecl : EnumDecl :=
     { name := "GOpt", typeParams := [{ name := "T" }], variants := [("None", []), ("Some", [.param "T"])] }
-  let token : KTy := .perm "Token" .nil
   let ticket : EnumDecl := { name := "Ticket", linear := true, variants := [("Seat", [.bool])] }
   let ticketSig : Sig := { params := [("o", .val, .named "Ticket" [] [])], ret := .owned (.tuple []) }
-  let heldDecl : EnumDecl := { name := "Held", variants := [("Full", [.logical token])] }
-  let held : Ty := .named "Held" [] []
   let unit : S := .ret (.const .unit) []
   let dropX : S := .var "u" (.tuple []) (.assign (.loc "u")
     (.call { callee := .fn "drop", types := [.param "T"] } [.val (.move (loc "x"))] [] [] [])
@@ -1940,12 +1723,6 @@ def consumeCases : List TraitCase :=
       "core.check.join" [goptDecl],
     case_ "a binder list longer than the payload" genericSig (dropO (some ["y"]) (some ["x"]))
       "core.check.case" [goptDecl],
-    case_ "a permission payload taken by a moving arm and given back"
-      { params := [("o", .val, held)], ret := .owned (.tuple []), gives := [("k", token)] }
-      (.case (.move (loc "o")) "h" [("Full", some [], .ret (.const .unit) [.perm "h.0" .val])]) "ok" [heldDecl],
-    case_ "a permission payload taken by a moving arm and left in L"
-      { params := [("o", .val, held)], ret := .owned (.tuple []) }
-      (.case (.move (loc "o")) "h" [("Full", some [], unit)]) "core.check.return" [heldDecl],
     case_ "discarding a linear enum with ordinary payload" ticketSig unit "core.check.return" [ticket],
     case_ "borrowing a linear enum leaves it live" ticketSig
       (.casePlace false (loc "o") "h" [("Seat", unit)]) "core.check.return" [ticket],
@@ -2264,21 +2041,6 @@ def proofFieldRead (name : String) (prop claim : KTm) (expect : String) : TraitC
     sig := { params := [("h", .val, holder)], ret := .owned .bool, gives := [("pf", .ty claim)] },
     body := .ret (.const (.bool true)) [.term (.field (v "h") "check")], expect }
 
-/-- The declared stake reduces to true. Packing should agree with putting
-the deed into a permission local, including rejection of a different stake. -/
-def packDeed (name : String) (stake : KTm) (expect : String) : TraitCase :=
-  let p := loc "h"
-  let ty : Ty := .named "Holder" [] [v "x"]
-  let expected := KTm.app (.lam U (.bound 0)) star
-  { name, structs := [{
-      name := "Holder", indices := ["x"],
-      fields := [("d", .logical (deedOf (v "x") expected))]}],
-    sig := { generic := [("x", .ty (Deeds.asset U))], params := [],
-             needs := [{ name := "k", ty := deedOf (v "x") stake, perm := true }],
-             ret := .owned ty },
-    body := .var "h" ty (.unpack p (.put (.field p "d") "k" (.pack p [] (.ret (.move p) [])))),
-    expect }
-
 /-- `fn hold_pick(t: &Pair, i: bool) -> &bool`, trusted: an accessor that also
 takes a value. -/
 def pickSig : Sig :=
@@ -2306,9 +2068,7 @@ def clearCases : List TraitCase :=
   let overwrite (p : Place KTm KTy) (rest : S) : S :=
     .clear p (.assign p (.use (.const (.bool true))) rest)
   let back (x : String) : S := .ret (.copy (loc x)) []
-  [ packDeed "pack a deed with a convertible stake" star "ok",
-    packDeed "pack a deed with a different stake" no "core.check.pack",
-    dependentInit "proof of the initialized sibling" true true false "ok",
+  [ dependentInit "proof of the initialized sibling" true true false "ok",
     dependentInit "proof of another sibling value" true false false "core.check.construct",
     dependentInit "proof before its sibling is initialized" false true false "core.check.construct",
     dependentInit "sibling changed after its proof" true true true "core.check.pack",
@@ -2322,7 +2082,6 @@ def clearCases : List TraitCase :=
     dependentWrite "a call writes a field a sibling's type mentions" "x" "core.check.call.part",
     logicalInit "construct a logical field" (.logical (.ty boolTy)) (c "Bool.true") "ok",
     logicalInit "construct a logical field with the wrong type" (.logical (.ty boolTy)) (.nat 3) "core.check.construct",
-    logicalInit "a term cannot grant a permission field" (.logical (.root .abort)) (c "Bool.true") "core.check.put",
     logicalInit "construct a runtime field with a term" .bool (c "Bool.true") "core.check.assign",
     case_ "a plain local overwritten" (boolSig [])
       (.var "x" .bool (.assign (.loc "x") (.use (.const (.bool false))) (overwrite (.loc "x") (back "x"))))
@@ -2463,48 +2222,53 @@ def logicalResultCases : List Case := [
   ⟨"the result's type at another index than the logical result", freshMainSig, freshTagBody (.nat 0),
     "core.check.assign"⟩]
 
-/-- A scope returns a tag indexed by the new key, a pin and a fact.
-Even a call to the right exit must satisfy its full signature. -/
+/-- A scope returns a tag indexed by the new key with a pin, and a fact
+(RFC 0080 D8): the pin, field `1` of the result, stays held by `&` until
+the exit call moves it. Even a call to the right exit must satisfy its full
+signature. -/
 def scopeCases : List TraitCase :=
-  let token : KTy := .perm "Token" .nil
+  let pinDecl : StructDecl := { name := "Pin", fields := [("_seal", .tuple [])], plain := true, phantom := true }
+  let pinTy : Ty := .named "Pin" [] []
   let beginSig : Sig := { freshTagSig with
     params := [("x", .shr, .bool)],
+    ret := .owned (.tuple [.named "Tag" [] [v "k"], pinTy])
     scopeEnter := some "begin_exit",
-    gives := freshTagSig.gives ++ [("p", token), ("b", .ty boolTy)] }
+    gives := freshTagSig.gives ++ [("b", .ty boolTy)] }
   let exitSig : Sig := {
-    params := [("x", .shr, .bool)], scopeExit := true,
+    params := [("x", .shr, .bool), ("p", .val, pinTy)], scopeExit := true,
     generic := [("k", .ty (c "Nat"))], ret := .owned .bool,
-    needs := [{ name := "p", perm := true, mode := .val, ty := token }],
     gives := [("done", .ty boolTy)] }
   let release : S := .release "held" [] (retBool true)
-  let finish (g : String) (idx : KTm) : S :=
-    .var "out" .bool (.assign (loc "out")
-      (.call { callee := .fn g, indices := [idx] } [.shr (loc "held")]
-        [.perm "pin" .val] ["done"] []) release)
+  let pinned : Place KTm KTy := .field (loc "tag") "1"
+  let exitOf (g : String) (idx : KTm) (q : Place KTm KTy) : RVal KTm KTy :=
+    .call { callee := .fn g, indices := [idx] } [.shr (loc "held"), .val (.move q)] [] ["done"] []
+  let finish (g : String) (idx : KTm) (q := pinned) : S :=
+    .var "out" .bool (.assign (loc "out") (exitOf g idx q) release)
   let endCall := finish "begin_exit" (v "key")
   let case_ (name : String) (rest : S) (expect : String)
-      (endSig := exitSig) (facts := ["fact"]) : TraitCase :=
-    { name, sig := { params := [("x", .val, .bool)], ret := .owned .bool },
+      (endSig := exitSig) (facts := ["fact"]) (pin := pinned) : TraitCase :=
+    { name, sig := { params := [("x", .val, .bool)], ret := .owned .bool }, structs := [pinDecl],
       fns := [("pair_get", pairGetSig), ("begin", beginSig), ("begin_exit", endSig),
         ("other_exit", exitSig), ("consume", { exitSig with scopeExit := false })],
       body := .hold "held" false (loc "x") []
-        (.enter "tag" { callee := .fn "begin" } "held" "key" "pin" facts rest), expect }
+        (.enter "tag" { callee := .fn "begin" } "held" "key" pin facts rest), expect }
   [ case_ "enter binds key before result and exits" endCall "ok",
     case_ "release without exit" release "core.check.enter.pinned",
     case_ "another exit with the same signature" (finish "other_exit" (v "key")) "core.check.enter.pinned",
     case_ "exit at another index" (finish "begin_exit" (.nat 0)) "core.check.enter.pinned",
-    case_ "ordinary call consumes pin" (finish "consume" (v "key")) "core.check.enter.pinned",
-    case_ "matching exit with incompatible permission" endCall "core.check.call"
-      { exitSig with needs := [{ name := "p", perm := true, mode := .val, ty := .root .abort }] },
+    case_ "an ordinary call moves the pinned place" (finish "consume" (v "key")) "core.check.hold",
+    case_ "matching exit with an incompatible parameter" endCall "core.check.call"
+      { exitSig with params := [("x", .shr, .bool), ("p", .val, .bool)] },
     case_ "enter omits a binding" endCall "core.check.call" exitSig [],
-    case_ "a join inside the scope keeps the pin" (.join "j" [] [] endCall (.jump "j" [])) "ok",
-    case_ "a jump passes the pin" (.join "j" [] [("q", token)] endCall (.jump "j" [.perm "pin" .val]))
+    case_ "the exit moves another part of the result" (finish "begin_exit" (v "key") (.field (loc "tag") "0"))
       "core.check.enter.pinned",
+    case_ "the pinned place is moved before the exit"
+      (.var "lost" pinTy (.assign (loc "lost") (.use (.move pinned)) endCall)) "core.check.hold",
+    case_ "the pinned place is not a part of the result" endCall "core.check.enter" (pin := loc "x"),
+    case_ "a join inside the scope keeps the pin" (.join "j" [] [] endCall (.jump "j" [])) "ok",
     case_ "a path exits before a join inside the scope"
       (.var "early" .bool (.join "j" [] [] endCall
-        (.assign (loc "early")
-          (.call { callee := .fn "begin_exit", indices := [v "key"] } [.shr (loc "held")]
-            [.perm "pin" .val] ["done"] []) (.jump "j" []))))
+        (.assign (loc "early") (exitOf "begin_exit" (v "key") pinned) (.jump "j" []))))
       "core.check.hold.exit" ]
 
 /-- Even an unused external entry is checked before erasure. -/
@@ -2525,7 +2289,6 @@ def foreignCases : List TraitCase :=
     case_ "caller obligation" { externalSig with needs := [{ name := "proof", ty := .ty (c "True") }] },
     case_ "borrowed parameter" { externalSig with params := [("arg", .shr, .bool)] },
     case_ "nonpropositional result" { externalSig with gives := [("value", .ty boolTy)] },
-    case_ "permission result" { externalSig with gives := [("p", .root .abort)] },
     case_ "generic entry" { externalSig with typeParams := [{name := "T"}] },
     case_ "nonportable return" { externalSig with ret := .owned (.tuple [.bool]) } ]
 
@@ -2543,31 +2306,17 @@ def cases : List Case := [
   ⟨"the field holds another value", makeSig, makeBody (.const (.bool true)), "core.check.join"⟩,
   ⟨"a needs proof at a call", callerSig, callerBody true, "ok"⟩,
   ⟨"the needs proof is of another argument", callerSig, callerBody false, "core.check.call"⟩,
-  ⟨"a deed split and joined again", roundSig, roundBody, "ok"⟩,
-  ⟨"half a deed returned as the whole", roundSig, roundHalf, "core.check.call"⟩,
-  ⟨"a deed used after split consumed it", roundSig, roundTwice, "core.check.call"⟩,
-  ⟨"a deed the signature gives is not passed", roundSig, roundLeak, "core.check.join"⟩,
-  ⟨"a deed is not linear and may be dropped", dropSig false, retTrue [], "ok"⟩,
-  ⟨"a linear permission may not be dropped", dropSig true, retTrue [], "core.check.return"⟩,
-  ⟨"create with a proof of validity", makeDeedSig, makeDeedBody (refl U star), "ok"⟩,
-  ⟨"create with another proof", makeDeedSig, makeDeedBody (c "True.intro"), "core.check.call"⟩,
-  ⟨"deeds of two assets joined", mixSig, mixBody, "core.check.call"⟩,
-  ⟨"validate gives the stake's validity", knownSig, knownBody (v "h"), "ok"⟩,
-  ⟨"a proof of validity not from validate", knownSig, knownBody (c "True.intro"), "core.check.join"⟩,
-  ⟨"update with a frame proof", changeSig, changeBody anyFrame, "ok"⟩,
-  ⟨"update with no frame proof", changeSig, changeBody (c "True.intro"), "core.check.call"⟩,
-  ⟨"validate_two on two deeds with different stakes", twoSig, twoBody "k2" star, "ok"⟩,
-  ⟨"validate_two on one deed twice", twoSig, twoBody "k1" star, "core.check.call"⟩,
-  ⟨"validate_two with equal stakes", twoSig, twoBody "k1" no, "core.check.call"⟩,
-  ⟨"a record built from its field, with its snapshot", wrapSig true, wrapBody "k", "ok"⟩,
-  ⟨"the snapshot holds another value", wrapSig false, wrapBody "k", "core.check.join"⟩,
-  ⟨"a record built from a deed that is not held", wrapSig true, wrapBody "j", "core.check.call"⟩,
-  ⟨"a record taken apart", unwrapSig, openBox "k1" (retTrue [k "k1"]), "ok"⟩,
-  ⟨"a record taken apart twice", unwrapSig, openBox "k1" (openBox "k2" (retTrue [k "k1"])), "core.check.call"⟩,
-  ⟨"a record's field dropped", unwrapSig, retTrue [k "r"], "core.check.call"⟩,
-  ⟨"an erased function splits and joins a deed", erasedRoundSig, erasedRound, "ok"⟩,
+  ⟨"a Discard Phantom value may be dropped", { callerSig with params := [("t", .val, tokTy)] },
+    retTrue [], "ok"⟩,
+  ⟨"a !Discard Phantom value may not be dropped", { callerSig with params := [("t", .val, linTokTy)] },
+    retTrue [], "core.check.return"⟩,
+  ⟨"an erased function passes a Phantom value on", erasedRoundSig, erasedRound, "ok"⟩,
+  ⟨"two snapshots of a Phantom struct are equal by its canonical value", sameTokSig,
+    sameTok tokCanonical, "ok"⟩,
+  ⟨"two snapshots of a Phantom struct are not equal by reflexivity of one", sameTokSig,
+    sameTok (.var "a"), "core.check.join"⟩,
   ⟨"an erased function with a runtime result", { erasedRoundSig with ret := .owned .bool },
-    erasedRound (fun gs => retTrue gs), "fn.erase.signature"⟩,
+    erasedRound (retTrue []), "fn.erase.signature"⟩,
   ⟨"an erased function with a runtime parameter",
     { erasedRoundSig with params := [("n", .val, .bool)] }, erasedRound, "fn.erase.signature"⟩,
   ⟨"an erased function with a runtime local", erasedRoundSig, erasedWithLocal, "fn.erase.body"⟩,
@@ -2586,14 +2335,12 @@ def cases : List Case := [
   ⟨"the arm's equation is not of another variant", unwrapOptSig none_, unwrapOptBody, "core.check.join"⟩,
   ⟨"a variant built, with its value", wrapOptSig, wrapOptBody (refl (.shapeTy optShape) (some_ (v "b"))), "ok"⟩,
   ⟨"a variant built, with another value", wrapOptSig, wrapOptBody (refl (.shapeTy optShape) none_), "core.check.join"⟩,
-  ⟨"an abort that borrows Abort", { callerSig with needs := [abortNeeds] }, .abort "ab", "ok"⟩,
-  ⟨"an abort with no permission", callerSig, .abort "ab", "core.check.abort"⟩,
-  ⟨"an abort that borrows another permission",
-    { callerSig with needs := [{ name := "ab", mode := .shr, ty := .perm "Token" .nil, perm := true }] },
-    .abort "ab", "core.check.abort"⟩,
-  ⟨"an abort that borrows Heap",
-    { callerSig with needs := [{ name := "ab", mode := .shr, ty := .root .heap, perm := true }] },
-    .abort "ab", "core.check.abort"⟩,
+  ⟨"an abort that borrows Abort", { callerSig with params := [("ab", .shr, Deeds.abortTy)] },
+    Deeds.abortCall "ab", "ok"⟩,
+  ⟨"an abort with no Abort", callerSig, Deeds.abortCall "ab", "core.ctx"⟩,
+  ⟨"an abort that borrows another value",
+    { callerSig with params := [("ab", .shr, .named "Pair" [] [])] },
+    Deeds.abortCall "ab", "core.check.call"⟩,
   ⟨"a path ended by a proof of False", { callerSig with generic := [("no", .ty (c "False"))] },
     .absurd (v "no"), "ok"⟩,
   ⟨"a path ended by a proof of something else", { callerSig with generic := [("yes", .ty (c "True"))] },
@@ -2605,16 +2352,16 @@ def takesTrueSig : Sig :=
   { generic := [("p", .ty (c "True"))], params := [], ret := .owned .bool }
 
 /-- The base program with this file's declarations after its own: `Pair`,
-`check`, the record `Box` and a linear permission type `Token`. -/
+`check`, the Phantom tokens `Tok` and `LinTok` with the erased `pass`, and
+`std`'s `Abort` with `abort`. -/
 def withDecls (base : Program) : Program :=
   { base with
     structs := base.structs ++ [{ name := "Pair", fields := [("a", .bool), ("b", .bool)], plain := true },
-      tagStruct, sameDecl]
+      tagStruct, sameDecl, Deeds.abortDecl, tokDecl "Tok" false, tokDecl "LinTok" true]
     enums := base.enums ++ [{ name := "Opt", variants := [("None", []), ("Some", [.bool])] }]
     fns := base.fns ++ [("check", checkSig), ("order", orderSig), ("first_of", firstOfSig),
-      ("takes_true", takesTrueSig), ("fresh_tag", freshTagSig)]
-    records := base.records ++ [box]
-    perms := base.perms ++ [("Token", true)] }
+      ("takes_true", takesTrueSig), ("fresh_tag", freshTagSig), ("abort", Deeds.abortSig),
+      ("pass", passSig)] }
 
 /-! ## Holes and current values filled in (`elab.hole`, `logic.capture`) -/
 
@@ -2861,8 +2608,7 @@ def listCases : List TraitCase :=
                              (.lam (.app (.constant "Asset" []) (.constant "Nat" [])) (.constant "Nat" [])))
                              (.lam (.constant "Nat" []) (.bound 0))) (.bound 0)) }] }]
 
-/-- The library's deed rules and `Charter` bound to the prelude's
-(`core.check.bound`): equal up to the names of a rule's binders. -/
+/-- The library's `Charter` bound to the prelude's (`core.check.bound`). -/
 def boundCases : List TraitCase :=
   let arr : Ty := .array u8 (.lit 2)
   let E := intTy 8 false
@@ -2871,21 +2617,8 @@ def boundCases : List TraitCase :=
     { params := [("b", .val, arr)], ret := .owned .bool, gives := [("pf", .ty (arrayLenIs 2))] }
   let case (name : String) (bound : List (String × BoundDecl)) (expect : String) : TraitCase :=
     { name, sig := main, body := .ret (.const (.bool true)) [.term snd], expect, bound }
-  let split := Deeds.split
-  let renamed := sigRenamed split ((sigBinders split).map (· ++ "'"))
-  let C : KTm := .var "C"
-  let w : KTm := .var "w"
-  let otherNeed : FnSig KTm KTy :=
-    { split with needs := [{ name := "k", perm := true,
-                             ty := Deeds.deed C w (.var "x") (.var "a") }] }
-  let fewerGives : FnSig KTm KTy := { split with gives := split.gives.take 1 }
   let T := Deeds.charterTrait
-  [case "the library's split declared as the prelude's" [("Deed::split", .trusted split)] "ok",
-   case "the library's split with binders of its own names" [("Deed::split", .trusted renamed)] "ok",
-   case "the library's split taking a deed of another stake" [("Deed::split", .trusted otherNeed)] "core.check.bound",
-   case "the library's split giving one deed" [("Deed::split", .trusted fewerGives)] "core.check.bound",
-   case "a library rule bound to no prelude rule" [("Deed::fuse", .trusted split)] "core.check.bound",
-   case "the library's charter declared as the prelude's" [("Charter", .trait T)] "ok",
+  [case "the library's charter declared as the prelude's" [("Charter", .trait T)] "ok",
    case "the library's charter with an associated type" [("Charter", .trait { T with assocs := ["Part"] })] "core.check.bound",
    case "the library's charter with a parameter" [("Charter", .trait { T with params := ["P"] })] "core.check.bound"]
 
@@ -3086,8 +2819,8 @@ def unionCases : List TraitCase :=
           (.ret (.const .unit) [])))) "core.ctx.drop" ]
 
 /-- Each case as a program of its own: its function is `main`, after the
-declarations of `withDecls`. The base program needs `DeedLitmus.withWitnesses`
-and `Deeds.withDeeds`. -/
+declarations of `withDecls`. The base program needs `Deeds.withWitnesses`
+and `Deeds.withCharters`. -/
 def programs (base : Program) : List (String × Program) :=
   let P := withDecls base
   (cases ++ filledCases ++ arithCases ++ elemCases).map (fun t =>
