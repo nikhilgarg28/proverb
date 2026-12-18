@@ -20,8 +20,8 @@ use crate::items::{
     TraitApplication, index_binding, is_type_node, last_args, last_segment, segments, std_name,
 };
 use crate::ty::{
-    FastMap, HIDDEN_COPY, HIDDEN_LINEAR, HIDDEN_LOGICAL, IntTy, Interner, Kind, List, Std, Store,
-    Ty, Types,
+    FastMap, HIDDEN_COPY, HIDDEN_LINEAR, HIDDEN_LOGICAL, IntTy, Interner, Kind, List, Named, Std,
+    Store, Ty, Types,
 };
 pub(crate) use by::operation;
 pub(crate) use patterns::{ConstValue, const_value, literal_initializer};
@@ -1822,6 +1822,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .map_or_else(|| "a logical value".into(), |local| local.name.clone()),
             Kind::ValueParam(_) => "a parameter".into(),
             Kind::FieldParam(_) => "a field".into(),
+            Kind::ResultParam(_) => "a result".into(),
             Kind::Never => "!".to_string(),
             Kind::Var(i) => match self.vars[i as usize].kind {
                 VarKind::Int => "{integer}".to_string(),
@@ -4880,6 +4881,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             value_params: Vec::new(),
             body_locals: true,
             field_params: Vec::new(),
+            result_params: Vec::new(),
             self_ty,
             trait_context: self
                 .f
@@ -5234,6 +5236,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // Only an accessor result yields places (fn.accessor.one).
             K::TupleExpr => {
                 let parts = exprs(n);
+                // a named result written as a later one's logical type
+                // argument is the part given for it here
+                // (`types.tuple.dependent`)
+                let dependent;
+                let exp = match exp {
+                    Some(e) if Self::mentions(&self.tys, e.ty, Named::Result) => {
+                        let values: Vec<Ty> =
+                            parts.iter().map(|&p| self.value_argument(p)).collect();
+                        dependent = Exp {
+                            ty: self.tys.subst_results(e.ty, &values),
+                            why: e.why.clone(),
+                        };
+                        Some(&dependent)
+                    }
+                    e => e,
+                };
                 let expected: Vec<Option<Exp<'r>>> = match exp
                     .map(|e| (self.kind(self.shallow(e.ty)), e.why.clone()))
                 {
@@ -7777,6 +7795,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.calls.push((n.index(), fid, targs.clone()));
         }
         let ret = self.tys.subst(f.ret, &targs);
+        // a named result written as a later one's logical type argument
+        // stays `ResultParam`: that part of this same value
+        // (`types.tuple.dependent`)
         self.tys.subst_values(ret, &values)
     }
 
@@ -7785,7 +7806,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// scope; any other argument is left to inference. Empty when no
     /// parameter is written as one.
     fn value_arguments(&mut self, f: &FnSig, args: &[Node<'r>]) -> Vec<Ty> {
-        let used = |tys: &Types<'r>, t: Ty| Self::mentions_value_param(tys, t);
+        let used = |tys: &Types<'r>, t: Ty| Self::mentions(tys, t, Named::Value);
         if !f.params.iter().any(|p| used(&self.tys, p.ty)) && !used(&self.tys, f.ret) {
             return Vec::new();
         }
@@ -7829,37 +7850,24 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if !adt
             .fields
             .iter()
-            .any(|f| Self::mentions_field_param(&self.tys, f.ty))
+            .any(|f| Self::mentions(&self.tys, f.ty, Named::Field))
         {
             return Vec::new();
         }
         adt.fields.iter().map(|f| value(f, self)).collect()
     }
 
-    fn mentions_field_param(tys: &Types<'r>, t: Ty) -> bool {
+    /// Whether `t` writes a named value of the kind `named` as a logical
+    /// type argument (`types.param.index`).
+    fn mentions(tys: &Types<'r>, t: Ty, named: Named) -> bool {
         match tys.kind(t) {
-            Kind::FieldParam(_) => true,
-            Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => tys
-                .list(l)
-                .iter()
-                .any(|&t| Self::mentions_field_param(tys, t)),
-            Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => {
-                Self::mentions_field_param(tys, e)
+            Kind::ValueParam(_) => named == Named::Value,
+            Kind::FieldParam(_) => named == Named::Field,
+            Kind::ResultParam(_) => named == Named::Result,
+            Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => {
+                tys.list(l).iter().any(|&t| Self::mentions(tys, t, named))
             }
-            _ => false,
-        }
-    }
-
-    fn mentions_value_param(tys: &Types<'r>, t: Ty) -> bool {
-        match tys.kind(t) {
-            Kind::ValueParam(_) => true,
-            Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => tys
-                .list(l)
-                .iter()
-                .any(|&t| Self::mentions_value_param(tys, t)),
-            Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => {
-                Self::mentions_value_param(tys, e)
-            }
+            Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => Self::mentions(tys, e, named),
             _ => false,
         }
     }
@@ -9306,6 +9314,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             | Kind::Numeral(_)
             | Kind::ValueParam(_)
             | Kind::FieldParam(_)
+            | Kind::ResultParam(_)
             | Kind::LocalTerm(_) => false,
             Kind::Nat | Kind::LogicInt | Kind::Prop | Kind::Proof | Kind::Arrow(..) => false,
             // function pointers are not compared (`fn.pointer.limits`)
@@ -11023,6 +11032,24 @@ impl<'c, 'r> Fcx<'c, 'r> {
             K::TuplePat => {
                 let subs: Vec<Node<'r>> = p.children().filter(|c| is_pattern(c.kind())).collect();
                 let rest = subs.iter().any(|s| s.kind() == K::RestPat);
+                // a call's named result that a later one takes as a logical
+                // type argument is the local this pattern binds it to
+                // (`types.tuple.dependent`)
+                let ty = self.shallow(ty);
+                let ty = if Self::mentions(&self.tys, ty, Named::Result) {
+                    let values: Vec<Ty> = subs
+                        .iter()
+                        .map(|s| match s.child(K::Ident) {
+                            Some(name) if s.kind() == K::IdentPat => {
+                                self.mk(Kind::LocalTerm(name.index()))
+                            }
+                            _ => self.fresh(VarKind::Any),
+                        })
+                        .collect();
+                    self.tys.subst_results(ty, &values)
+                } else {
+                    ty
+                };
                 match self.kind(ty) {
                     Kind::Tuple(l) => {
                         let parts = self.tys.list(l).to_vec();
