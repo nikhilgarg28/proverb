@@ -75,8 +75,30 @@ error; `diff-run --fuzz` checks both.
 | A `case` on `bool` with its `false` arm dropped | `core.check.case` |
 | A `case` on `bool` with its `true` arm repeated | `core.check.case` |
 | A tuple read at a field past its last | `core.syntax.places` |
+| A struct's field read after the struct was moved (M1-227) | `core.check.unpack` |
+| A struct declared before a loop, moved in its round (M1-227) | `core.check.move` |
+| A local written in a loop's round, not listed, read after the loop (M1-227) | `core.check.copy` |
+| One local lent by `&mut` twice to one call (M1-227) | `core.check.apart` |
+| A local lent by `&` to a `&mut` parameter (M1-227) | `core.check.call` |
+| A `break` out of a loop that is not there (M1-227) | `core.check.loop` |
 
 Seeds 0 to 199: every mutant is rejected under its rule, and the compiler
 agrees on all 200. Checking a program in the Lean model costs about 145 ms,
 most of it the prelude, which is why each seed gets one mutant rather than
 one of each kind.
+
+### 2026-12-18, second slice (M1-227)
+
+The generator now declares structs and an enum, and generates `&` and
+`&mut` parameters, struct and enum values built, moved and passed, field
+reads and writes (the struct opened for a write), `case` on an enum, scalars
+written again, and loops of a few rounds nested up to two deep. A loop
+lists every local its round may write at its head and its exit, and ends
+the locals its round declared before each `continue` and `break`. Six more
+planted mistakes come with it (the table above). Seeds 0 to 319: the model
+accepts every program and rejects every mutant under its rule, the compiler
+agrees on all 320 mutants, and 1,920 backend runs agree with Lean's run.
+Seeds 320 to 1,319, run locally, agree the same way (1,000 mutants, 6,000
+backend runs).
+This closes once arrays and element places, holds, linear types and proved
+operations are generated too.
