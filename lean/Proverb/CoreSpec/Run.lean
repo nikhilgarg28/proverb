@@ -470,7 +470,7 @@ partial def value (P : Kernel.Program) (fr : Frame) : RVal KTm KTy → M (List C
     let payload := (← fields.mapM (operand P fr)).flatten
     let n ← sizeM P ty
     pure ((.tag i :: payload) ++ List.replicate (n - 1 - payload.length) .empty)
-  | .tuple os | .array _ os => do return (← os.mapM (operand P fr)).flatten
+  | .tuple os .. | .array _ os => do return (← os.mapM (operand P fr)).flatten
   | .repeated o n => do
     let cs ← operand P fr o
     pure ((List.replicate n cs).flatten)

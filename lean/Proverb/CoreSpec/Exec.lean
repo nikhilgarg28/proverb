@@ -1113,7 +1113,9 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
         | _ => false)
       (err "core.syntax.statements" "the payload's logical fields do not match the variant")
     pure (ty, K.variant ty v (mergePayload Us ts lts), S1)
-  | .tuple os => do
+  | .tuple _ (some _) _ | .tuple _ _ (_ :: _) =>
+    throw (err "core.syntax.terms" "a dependent tuple literal is not supported yet")
+  | .tuple os none [] => do
     let (Ts, ts, S1) ← operands K D O S os
     pure (.tuple Ts, K.tuple (.tuple Ts) ts, S1)
   | .transport o ty proofs => do
@@ -1891,7 +1893,7 @@ def erasedRVal : RVal Tm LT → Chk Unit
     noStatic (as.all (·.noStatic) && ls.all (·.noStatic))
   | .callPtr .. => throw (err "fn.erase.body" "a call through a pointer")
   | .struct _ fs _ => noStatic (fs.all (·.2.noStatic))
-  | .variant _ _ os _ | .tuple os | .array _ os => noStatic (os.all (·.noStatic))
+  | .variant _ _ os _ | .tuple os .. | .array _ os => noStatic (os.all (·.noStatic))
   | .repeated o _ => noStatic o.noStatic
   | .len p => noStatic p.noStatic
   | .replace p o => noStatic (p.noStatic && o.noStatic)
