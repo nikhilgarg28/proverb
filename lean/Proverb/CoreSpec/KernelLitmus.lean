@@ -272,7 +272,7 @@ def erasedCallsRuntime : S :=
     (.endE "r" erasedRound))
 
 /-- Planted: an erased body that aborts. -/
-def erasedAborts : S := .abort "k"
+def erasedAborts : S := Deeds.abortCall "k"
 
 /-- A runtime function that takes the address of an erased one. -/
 def addressSig : Sig := { params := [], ret := .owned .bool }
@@ -308,11 +308,11 @@ def abortNeeds : NeedsParam KTy := { name := "ab", mode := .shr, ty := .root .ab
 /-- `fn look(o: &Opt) -> (bool; pf: @(o = Some(result)))`: the payload read
 through `o@Some.0` is the arm's name `h.0`, so `h` is the proof. -/
 def lookSig : Sig :=
-  { params := [("o", .shr, optTy)], needs := [abortNeeds], ret := .owned .bool
+  { params := [("o", .shr, optTy), ("ab", .shr, Deeds.abortTy)], ret := .owned .bool
     gives := [("pf", .ty (eq (.shapeTy optShape) (v "o") (some_ (v "result"))))] }
 def lookBody : S :=
   .casePlace false (loc "o") "h"
-    [("None", .abort "ab"),
+    [("None", Deeds.abortCall "ab"),
      ("Some", .var "r" .bool (.assign (.loc "r") (.use (.copy (.field (.payload (loc "o") "Some") "0")))
         (.ret (.copy (loc "r")) [.term (v "h")])))]
 
@@ -328,11 +328,11 @@ def peekJoinBody : S :=
 /-- `fn unwrap(o: Opt) -> (bool; pf: @(o = <expected result>))`: the arm's
 fact `h : @(o === Some(h.0))` is the proof. `None` aborts. -/
 def unwrapOptSig (expected : KTm) : Sig :=
-  { params := [("o", .val, optTy)], needs := [abortNeeds], ret := .owned .bool
+  { params := [("o", .val, optTy), ("ab", .shr, Deeds.abortTy)], ret := .owned .bool
     gives := [("pf", .ty (eq (.shapeTy optShape) (v "o") expected))] }
 def unwrapOptBody : S :=
   .case (.move (loc "o")) "h"
-    [("None", none, .abort "ab"), ("Some", some ["x"], .ret (.copy (loc "x")) [.term (v "h")])]
+    [("None", none, Deeds.abortCall "ab"), ("Some", some ["x"], .ret (.copy (loc "x")) [.term (v "h")])]
 
 /-- `fn wrap(b: bool) -> (Opt; pf: @(result = Some(b)))` -/
 def wrapOptSig : Sig :=
@@ -2528,14 +2528,12 @@ def cases : List Case := [
   ⟨"the arm's equation is not of another variant", unwrapOptSig none_, unwrapOptBody, "core.check.join"⟩,
   ⟨"a variant built, with its value", wrapOptSig, wrapOptBody (refl (.shapeTy optShape) (some_ (v "b"))), "ok"⟩,
   ⟨"a variant built, with another value", wrapOptSig, wrapOptBody (refl (.shapeTy optShape) none_), "core.check.join"⟩,
-  ⟨"an abort that borrows Abort", { callerSig with needs := [abortNeeds] }, .abort "ab", "ok"⟩,
-  ⟨"an abort with no permission", callerSig, .abort "ab", "core.check.abort"⟩,
-  ⟨"an abort that borrows another permission",
-    { callerSig with needs := [{ name := "ab", mode := .shr, ty := .perm "Token" .nil, perm := true }] },
-    .abort "ab", "core.check.abort"⟩,
-  ⟨"an abort that borrows Heap",
-    { callerSig with needs := [{ name := "ab", mode := .shr, ty := .root .heap, perm := true }] },
-    .abort "ab", "core.check.abort"⟩,
+  ⟨"an abort that borrows Abort", { callerSig with params := [("ab", .shr, Deeds.abortTy)] },
+    Deeds.abortCall "ab", "ok"⟩,
+  ⟨"an abort with no Abort", callerSig, Deeds.abortCall "ab", "core.ctx"⟩,
+  ⟨"an abort that borrows another value",
+    { callerSig with params := [("ab", .shr, .named "Pair" [] [])] },
+    Deeds.abortCall "ab", "core.check.call"⟩,
   ⟨"a path ended by a proof of False", { callerSig with generic := [("no", .ty (c "False"))] },
     .absurd (v "no"), "ok"⟩,
   ⟨"a path ended by a proof of something else", { callerSig with generic := [("yes", .ty (c "True"))] },
@@ -2551,10 +2549,10 @@ def takesTrueSig : Sig :=
 def withDecls (base : Program) : Program :=
   { base with
     structs := base.structs ++ [{ name := "Pair", fields := [("a", .bool), ("b", .bool)], plain := true },
-      tagStruct, sameDecl]
+      tagStruct, sameDecl, Deeds.abortDecl]
     enums := base.enums ++ [{ name := "Opt", variants := [("None", []), ("Some", [.bool])] }]
     fns := base.fns ++ [("check", checkSig), ("order", orderSig), ("first_of", firstOfSig),
-      ("takes_true", takesTrueSig), ("fresh_tag", freshTagSig)]
+      ("takes_true", takesTrueSig), ("fresh_tag", freshTagSig), ("abort", Deeds.abortSig)]
     records := base.records ++ [box]
     perms := base.perms ++ [("Token", true)] }
 

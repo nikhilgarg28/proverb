@@ -294,7 +294,8 @@ inductive Stmt (Tm LT : Type) where
   /-- `return places (p..; t..)` -/
   | retPlaces (ps : List (Place Tm LT)) (gives : List (LArg Tm LT))
   /-- `abort &k`: the permission `k`, of the root type `Abort`, borrowed
-  (`ops.abort.authority`, `core.check.abort`). -/
+  (`ops.abort.authority`, `core.check.abort`). Goes once `std`'s `abort`
+  (`Intrinsic.abort`) replaces it (RFC 0080 slice 5). -/
   | abort (k : String)
   /-- `absurd t`: `t` proves `False`, so no run reaches this point
   (`core.check.absurd`, `logic.unreachable`). -/
@@ -416,6 +417,11 @@ inductive Intrinsic where
   (`ops.float.bits`). -/
   | floatBits
   | charFrom | charCode
+  /-- `std`'s trusted `abort(_: &Abort) -> !` (RFC 0080 D24): a bodyless
+  function of one shared parameter, returning `!`, with no `needs` or
+  `gives`; a call stops the run (`ops.abort.authority`). Core does not check
+  the parameter's type: only `std` can build an `Abort` (`perm.struct`). -/
+  | abort
   deriving Repr, DecidableEq, Inhabited
 
 /-- The operation takes a proof that its result is exact. -/

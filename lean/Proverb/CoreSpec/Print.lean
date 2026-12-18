@@ -350,6 +350,7 @@ def intrinsic : CoreSpec.Intrinsic → String
       | .eq => "eq" | .ne => "ne" | .lt => "lt" | .le => "le" | .gt => "gt" | .ge => "ge"
   | .charFrom => "char_from"
   | .charCode => "char_code"
+  | .abort => "abort"
   | .floatBits => "float_bits"
   | .not => "not"
   | .neg m => "neg " ++ opMode m

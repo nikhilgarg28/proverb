@@ -197,4 +197,20 @@ def withDeeds (P : Program) : Program :=
     perms := ("Deed", false) :: P.perms
     trusted := rules ++ [("Deed::cast", cast)] ++ P.trusted }
 
+/-! ## `abort` (RFC 0080 D24) -/
+
+/-- `std`'s root `Abort`: a Phantom struct sealed to `std`, so no program
+builds one; the program's entry gets it. -/
+def abortDecl : StructDecl :=
+  { name := "Abort", fields := [("_seal", .tuple [])], plain := true, phantom := true, sealed := some "std" }
+def abortTy : CTy KTm KTy := .named "Abort" [] []
+/-- `std`'s trusted `abort(_: &Abort) -> !`, the primitive `abort`. -/
+def abortSig : FnSig KTm KTy :=
+  { params := [("_", .shr, abortTy)], ret := .owned .never, intrinsic := some .abort, module := some "std" }
+/-- `stop := abort(&ab); case stop {}`: the call returns `!`, and the empty
+`case` ends the path. -/
+def abortCall (ab : String) : Stmt KTm KTy :=
+  .var "stop" .never (.assign (.loc "stop") (.call { callee := .fn "abort" } [.shr (.loc ab)] [] [] [])
+    (.case (.move (.loc "stop")) "stopped" []))
+
 end Proverb.CoreSpec.Kernel.Deeds

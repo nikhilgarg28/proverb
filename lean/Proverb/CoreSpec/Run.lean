@@ -414,6 +414,8 @@ partial def callFn (P : Kernel.Program) (g : String) (types : List Kernel.Ty) (a
     let [b] := args | stuck "a drop of other than one value"
     dropAt P b
     return .ret []
+  -- `abort` (RFC 0080 D24) stops the run.
+  if sig.intrinsic == some .abort then throw .abort
   if let some i := sig.intrinsic then
     let .owned R := sig.ret | stuck "a primitive operation that returns places"
     let ins := sig.params.map fun (_, _, t) => normTy P (t.subst ((sig.typeParams.map TyParam.name).zip types) id id)

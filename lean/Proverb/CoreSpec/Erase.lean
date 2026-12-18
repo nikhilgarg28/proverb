@@ -1804,6 +1804,11 @@ operation gives the pair of its wrapped result and whether the exact one
 did not fit: two machine operations, `wrapping` and `flag`, into
 temporaries. -/
 def intrinsic (i : Intrinsic) (ins : List Kernel.Ty) (ret : Result KTm KTy) (as : List IArg) : LM IValue := do
+  -- `abort` (RFC 0080 D24) stops the run: nothing after it runs, so the
+  -- call's value is never read.
+  if i matches .abort then
+    emit .abort
+    return .use .unit
   let os ← as.mapM fun
     | .value o => pure o
     | _ => throwE (unsupported "a primitive operation on a borrowed place")
@@ -2701,9 +2706,9 @@ partial def step : Stmt KTm KTy → LM Unit
     emit (.ret o)
   | .retPlaces ps _ => returnPlaces P ps
   -- The permission it borrows is logical.
-  | .abort _ => emit .abort
   -- Unreachable (its proof of `False`): it runs as an abort would, which
   -- no run reaches.
+  | .abort _ => emit .abort
   | .absurd _ => emit .abort
   -- A logical trait value has no witness data at runtime. Its
   -- continuation may still contain ordinary computations.
