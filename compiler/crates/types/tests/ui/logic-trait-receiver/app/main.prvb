@@ -1,0 +1,16 @@
+use std::logical::{ModelOf};
+struct Flag { on: bool }
+trait Read {
+    logic fn a(self: Snap<Self>) -> Nat;
+    logic fn b(self) -> Nat;
+    logic fn c(self: ModelOf<Self>) -> Nat;
+    logic fn d(self) -> Nat;
+    logic fn e(self: Snap<Self>) -> Nat;
+}
+impl Read for Flag {
+    logic fn a(self) -> Nat { 0 }
+    logic fn b(self: Snap<Self>) -> Nat { 0 }
+    logic fn c(self) -> Nat { 0 }
+    logic fn d(self: ModelOf<Self>) -> Nat { 0 }
+    logic fn e(self: Snap<Self>) -> Nat { 0 }
+}

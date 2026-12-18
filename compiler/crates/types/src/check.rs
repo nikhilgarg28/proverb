@@ -3002,18 +3002,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     /// `<t as Model>::M`, as far as it is known here.
     fn model_projection(&mut self, t: Ty) -> Option<Ty> {
-        let model = self.cx.sigs.model_trait?;
-        let member = self
-            .cx
-            .sigs
-            .traits
-            .get(&model)?
-            .associated
-            .iter()
-            .find(|a| a.name == "M")?
-            .token;
-        let l = self.tys.mk_list(&[t]);
-        let p = self.mk(Kind::Associated(model, member, l));
+        let p = crate::projection::model_projection(self.cx.sigs, &mut self.tys, t)?;
         Some(self.resolved_type(p))
     }
 

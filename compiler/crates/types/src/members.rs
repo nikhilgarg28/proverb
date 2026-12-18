@@ -235,7 +235,19 @@ impl Member<'_, '_> {
             }
             _ => {}
         }
-        if let (Some(a), Some(b)) = (own.written_receiver, declared.written_receiver)
+        // A bare logical receiver means ModelOf<Self>. When only one
+        // side spells a type, compare in the same scopes as the parameters.
+        let mut actual = own.written_receiver;
+        let mut expected = declared.written_receiver;
+        if own.logic && actual.is_some() != expected.is_some() {
+            if actual.is_none() {
+                actual = crate::projection::model_projection(self.sigs, &mut self.store, receiver);
+            } else {
+                let this = self.store.mk(Kind::Param(0));
+                expected = crate::projection::model_projection(self.sigs, &mut self.store, this);
+            }
+        }
+        if let (Some(a), Some(b)) = (actual, expected)
             && !self.same(a, b, &args)
         {
             let message = format!(

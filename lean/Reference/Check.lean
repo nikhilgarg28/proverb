@@ -5890,7 +5890,13 @@ def memberErrors (w : World) : Array (Nat × String × Nat) := Id.run do
         if a != b then out := out.push (i.file, "P0202", nameAt); continue
       | some _, none | none, some _ => out := out.push (i.file, "P0201", nameAt); continue
       | none, none => pure ()
-      if let (some a, some b) := (own.writtenReceiver, declared.writtenReceiver) then
+      -- Bare logical self is the model in the respective signature's scope.
+      let receiverType (s : FnSig) (t : Ty) : Option Ty := do
+        if let some r := s.writtenReceiver then return r
+        guard s.logic
+        let key ← w.lang.get? "model"
+        return .assoc key (← modelMember w key) [t]
+      if let (some a, some b) := (receiverType own i.application.receiver, receiverType declared (.param 0)) then
         if !same a b then out := out.push (i.file, "P0200", nameAt); continue
       if own.params.size != declared.params.size then
         out := out.push (i.file, "P0201", nameAt); continue

@@ -1,0 +1,22 @@
+error[P0200]: the receiver of `a` differs from its declaration in `Read`
+  --> app/main.prvb:11:14
+   |
+ 4 |     logic fn a(self: Snap<Self>) -> Nat;
+   |              - declared here
+...
+11 |     logic fn a(self) -> Nat { 0 }
+   |              ^ differs from the trait's declaration
+   |
+   = a member of an implementation has the signature its trait declares, with `Self` and the trait's parameters in place
+
+error[P0200]: the receiver of `b` differs from its declaration in `Read`
+  --> app/main.prvb:12:14
+   |
+ 5 |     logic fn b(self) -> Nat;
+   |              - declared here
+...
+12 |     logic fn b(self: Snap<Self>) -> Nat { 0 }
+   |              ^ differs from the trait's declaration
+   |
+   = a member of an implementation has the signature its trait declares, with `Self` and the trait's parameters in place
+
