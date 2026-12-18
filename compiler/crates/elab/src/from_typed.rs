@@ -195,6 +195,12 @@ pub struct Env {
     /// and their result's Core type, which a call's result has with the
     /// arguments for the parameters (`types.tuple.dependent`).
     pub dependent_results: LayeredMap<String, (Vec<String>, c::Ty)>,
+    /// The functions whose result begins with logical results
+    /// (`-> (j: C, jt: @(..), deed: Deed<C, prior, j>)`): the whole result
+    /// as one dependent tuple, which a call bound to one name has
+    /// (`types.tuple.dependent`).
+    #[serde(default)]
+    pub result_tuples: LayeredMap<String, results::ResultTuple>,
     /// Ordinary client definitions. The flag requests a checked equation
     /// alongside the opaque body when a client explicitly opens it.
     #[serde(skip)]
@@ -287,6 +293,7 @@ impl Env {
         self.member_indices.freeze();
         self.param_indices.freeze();
         self.dependent_results.freeze();
+        self.result_tuples.freeze();
         self.witnesses.freeze();
         self.fn_proofs.freeze();
         self.logic_generics.freeze();
@@ -303,6 +310,10 @@ impl Env {
     pub fn ids(&mut self, m: &mut dyn c::ids::Ids) {
         self.adts.0.iter_mut().for_each(|d| d.ids(m));
         self.adts.1.iter_mut().for_each(|d| d.ids(m));
+        self.dependent_results
+            .values_mut()
+            .for_each(|(_, ty)| ty.ids(m));
+        self.result_tuples.values_mut().for_each(|r| r.whole.ids(m));
     }
 }
 
@@ -613,6 +624,7 @@ impl Env {
             member_indices: LayeredMap::new(),
             param_indices: LayeredMap::new(),
             dependent_results: LayeredMap::new(),
+            result_tuples: LayeredMap::new(),
             source_logic: BTreeMap::new(),
             restated: BTreeSet::new(),
             law_calls: BTreeMap::new(),
@@ -639,6 +651,7 @@ impl Env {
         let mut env = self;
         let mut inputs = DeclarationIndex::default();
         let mut dependent: Vec<(&str, &t::TypedDecl, &t::FnDecl)> = vec![];
+        let mut with_results: Vec<(&str, &t::TypedDecl, &t::FnDecl)> = vec![];
         // Preserve declaration order within each dependent pass. Ordinary
         // runtime functions without proof parameters leave no work here
         // after their header has been recorded.
@@ -673,6 +686,9 @@ impl Env {
                     if f.ret_mode == t::Mode::Val && f.body.is_some() && result_has_proof(d, f.ret)
                     {
                         dependent.push((path, d, f));
+                    }
+                    if f.ret_mode == t::Mode::Val && !f.logical_results.is_empty() {
+                        with_results.push((path, d, f));
                     }
                     if f.ret_mode != t::Mode::Val {
                         env.accessors.insert(path.to_string());
@@ -947,6 +963,13 @@ impl Env {
             }
         };
         collect_witnesses(&mut env);
+        for &(path, d, f) in &with_results {
+            let b = Bindings::new(d, f);
+            let tys = Types::new(&env, d);
+            if let Ok(r) = tys.result_tuple(st, f, &b.names, &b.contract) {
+                env.result_tuples.insert(path.to_string(), r);
+            }
+        }
         for &(path, d, f) in &dependent {
             let names = local_names(f);
             let (_, runtime) = proof_params(d, f);
@@ -7852,8 +7875,27 @@ impl<'a> Body<'a> {
                 init: Some(e),
                 els: None,
                 name: None,
-            } if self.tys.call_results(e) > 0 => {
+            } if self.tys.call_results(e) > 0 && matches!(pat.kind, t::PatKind::Tuple(_)) => {
                 self.bind_results(pat, e)?;
+            }
+            // the whole result as one dependent tuple
+            t::Stmt::Let {
+                pat:
+                    t::Pat {
+                        kind:
+                            t::PatKind::Bind {
+                                local,
+                                mode: t::BindMode::ByValue,
+                                sub: None,
+                            },
+                        node,
+                        ty,
+                    },
+                init: Some(e),
+                els: None,
+                name: None,
+            } if self.tys.call_results(e) > 0 => {
+                self.bind_whole_results(*local, *node, *ty, e)?;
             }
             t::Stmt::Let {
                 pat,
