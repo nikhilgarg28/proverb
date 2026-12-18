@@ -233,6 +233,12 @@ pub enum Kind {
     /// Deed<C, at, s>)`, `types.tuple.dependent`). A call replaces it by
     /// what that part of the result is there.
     ResultParam(u32),
+    /// In a body, the logical argument written at this syntax node of a
+    /// call, where the callee's signature writes that parameter as a
+    /// logical type argument and the argument is no name
+    /// (`Deed::create(R::empty(), ..)` gives a `Deed<R, at, R::empty()>`).
+    /// Two are the same argument when they are the same node.
+    ArgTerm(u32),
     /// The logical natural numbers (`types.logical`).
     Nat,
     /// The logical integers; written `Int`.

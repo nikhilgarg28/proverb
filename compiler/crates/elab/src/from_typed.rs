@@ -3671,7 +3671,15 @@ impl Types<'_> {
             return self.lit_at(e.node, e.ty, lit);
         }
         let t::ExprKind::Local(l) = self.d.term(id).kind else {
-            return unsupported(node, "an index term that is not a parameter");
+            // a call's logical argument that is no name (`R::empty()`):
+            // the term, over the function's logical locals by their names
+            let (t::DeclKind::Fn(f) | t::DeclKind::LogicFn(f)) = &self.d.kind else {
+                return unsupported(node, "an index term that is not a parameter");
+            };
+            let names = local_names(f);
+            let logical: Vec<t::LocalId> = (0..f.locals.len() as u32).map(t::LocalId).collect();
+            let mut s = logic::Scope::new(&logical, &[], &names);
+            return self.term(e, &mut s);
         };
         let name = match &self.d.kind {
             t::DeclKind::Fn(f) | t::DeclKind::LogicFn(f) => local_name(f, l.0 as usize),
