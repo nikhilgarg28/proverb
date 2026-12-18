@@ -722,10 +722,13 @@ partial def function : P String := do
 partial def ret : P Unit := do
   let m ← openN
   if (← at_ "LParen") && (← nth 1) == "Ident" && (← nth 2) == "Colon" then
-    list "RParen" "NamedRet" (at_ "Ident") do
+    list "RParen" "NamedRet" atTupleComponent do
+      -- a part may be left unnamed after the first, as in any tuple type
+      -- (`syntax.type.tuple.dependent`)
       let m ← openN
-      bump
-      expect "Colon"
+      if (← at_ "Ident") && (← nth 1) == "Colon" then
+        bump
+        bump
       ty
       discard <| close m "Param"
   else ty
