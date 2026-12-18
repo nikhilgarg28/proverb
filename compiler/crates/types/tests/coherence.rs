@@ -5,6 +5,27 @@ fn errors(s: &str) -> String {
     proverb_types::check(&r, 1).render(&r)
 }
 #[test]
+fn drop_compares_bindings_by_type_and_uses_the_language_item() {
+    let source = "trait Source { type Out; } struct W<T: Source<Out = u32>> { x: T }";
+    for (bound, reject) in [
+        ("Source<Out = u32>", false),
+        ("Source<Out = bool>", true),
+        ("Source", true),
+    ] {
+        let report = errors(&format!(
+            "{source} impl<X: {bound}> Drop for W<X> {{ fn drop(&mut self) {{}} }}"
+        ));
+        if reject {
+            assert!(report.contains("P0259"), "{report}");
+        } else {
+            assert!(report.is_empty(), "{report}");
+        }
+    }
+    assert!(errors("trait Drop {} struct Wrap<T> { x:T } impl Drop for Wrap<u32> {}").is_empty());
+    assert!(errors("use std::alloc::AllocId; struct W<k: AllocId> {} impl<i: AllocId> Drop for W<i> { fn drop(&mut self) {} }").is_empty());
+}
+
+#[test]
 fn unused_overlap_and_distinct_arguments() {
     assert!(
         errors("trait Tag {} struct W<T> { x:T } impl<T> Tag for W<T> {} impl Tag for W<u32> {}")

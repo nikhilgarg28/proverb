@@ -268,16 +268,7 @@ private def readData (w : World) (key : String) : Build Unit := do
       let ts := (f.nodes n).filter (fun c => isType (f.kind c))
       let some path := ts[0]? | continue
       let some tok := (segments f path).1.back? | continue
-      let isDrop := match tf.names[tok]? with
-        | some (.builtin _ "Drop") | some (.planned _ "Drop") => true
-        | some (.item key) => match w.locate key with
-          | some (source,n) =>
-            let declaration := w.files[source]!
-            declaration.standard && declaration.path == "marker/drop.prvb" &&
-              (declaration.src.child n "Ident").any (fun t => declaration.src.text t == "Drop")
-          | none => false
-        | _ => false
-      if !isDrop then continue
+      if !namesDrop w fi tok then continue
       let some selfNode := ts[1]? | continue
       let sc : TyScope := {file := fi,generics := genericsOf w fi n,selfTy := none}
       if let .adt owner _ := readTy w sc selfNode then

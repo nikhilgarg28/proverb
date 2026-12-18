@@ -84,6 +84,9 @@ pub const TUPLE_NAMES_CHANGEABLE: Code = Code(268);
 /// RFC 0081 `types.tuple.dependent`: `_` where inference does not make the
 /// type a proof (nothing is inferred at a join)
 pub const HOLE_NOT_PROOF: Code = Code(270);
+/// A `Drop` implementation that is not for its type at the type's own
+/// parameters with exactly its bounds (`core.check.drop-def`)
+pub const DROP_HEAD: Code = Code(259);
 /// RFC 0050 U2: a parameter nothing uses
 pub const UNUSED_PARAMETER: Code = Code::warning(2);
 /// RFC 0050 U2: a local name nothing uses
@@ -154,4 +157,5 @@ pub const ALL: &[Code] = &[
     NOT_ERASABLE,
     TUPLE_NAMES_CHANGEABLE,
     HOLE_NOT_PROOF,
+    DROP_HEAD,
 ];

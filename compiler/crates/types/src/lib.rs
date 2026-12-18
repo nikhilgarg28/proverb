@@ -39,7 +39,7 @@ pub use ty::{HIDDEN_COPY, HIDDEN_LINEAR, HIDDEN_LOGICAL, IntTy, Kind, List, Std,
 use crate::ty::FastMap;
 use items::Reader;
 use proverb_resolve::{FileId, ItemId, Resolved};
-use proverb_syntax::{Diagnostic, Span};
+use proverb_syntax::{Diagnostic, Kind as K, Span};
 
 /// What type checking found in one file.
 #[derive(Default)]
@@ -1123,6 +1123,7 @@ fn reports(
         .into_iter()
         .chain(own_clashes(reader, sigs))
         .chain(coherence::check(reader, sigs))
+        .chain(drop_heads(reader, sigs))
         .chain(members::check(reader, sigs))
         .chain(founded::requirements(reader, sigs))
         .chain(defaults::check(reader, sigs))
@@ -1674,6 +1675,143 @@ fn erased_signatures(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnosti
                 .help(format!("return a `Phantom` or logical value, or remove the attribute from `{}`", f.name)),
             ));
         }
+    }
+    out
+}
+
+/// The bounds of a declaration's parameters that name no trait (classes
+/// such as `Copy` and `?Discard`, and the types of logical parameters):
+/// each with the parameter's position, what it names, and whether it is
+/// written with `?`.
+fn class_bounds(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    file: FileId,
+    generics: &[Generic],
+) -> Vec<(usize, Option<proverb_resolve::Def>, bool)> {
+    let mut out = Vec::new();
+    for (i, g) in generics.iter().enumerate() {
+        for &b in &g.bound_nodes {
+            let bound = reader.node(file, b);
+            let Some(last) = bound.child(K::PathType).and_then(items::last_segment) else {
+                continue;
+            };
+            let def = reader.def(file, last.index());
+            if let Some(proverb_resolve::Def::Item(t)) = def
+                && sigs.traits.get(&t).is_some()
+            {
+                continue;
+            }
+            out.push((i, def, bound.child(K::Question).is_some()));
+        }
+    }
+    out
+}
+
+fn same_set<T: PartialEq>(a: &[T], b: &[T]) -> bool {
+    a.iter().all(|x| b.contains(x)) && b.iter().all(|x| a.contains(x))
+}
+
+/// A `Drop` implementation is for its type at the type's own parameters,
+/// in order, each with exactly the bounds the type declares
+/// (`core.check.drop-def`): every value of the type is dropped by the same
+/// `drop`. An argument count that differs from the type's is reported
+/// where the type is used.
+fn drop_heads(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
+    let mut out = Vec::new();
+    for imp in sigs.impls.iter() {
+        if sigs.done(imp.file) {
+            continue;
+        }
+        let Some((def, _)) = &imp.interface else {
+            continue;
+        };
+        if !matches!(def, proverb_resolve::Def::Item(id) if Some(*id) == sigs.drop_trait) {
+            continue;
+        }
+        let node = reader.node(imp.file, imp.node);
+        let Some(path) = node
+            .children()
+            .filter(|c| items::is_type_node(c.kind()))
+            .nth(1)
+        else {
+            continue;
+        };
+        if path.kind() != K::PathType {
+            continue;
+        }
+        let Some(proverb_resolve::Def::Item(item)) =
+            items::last_segment(path).and_then(|last| reader.def(imp.file, last.index()))
+        else {
+            continue;
+        };
+        let Some(adt) = sigs.adts.get(&item) else {
+            continue;
+        };
+        let written: Vec<_> = items::last_args(path)
+            .into_iter()
+            .flat_map(|a| a.children())
+            .filter(|c| !c.is_token() && c.kind() != K::TypeBinding)
+            .chain(
+                path.child(K::ValueArgs)
+                    .into_iter()
+                    .flat_map(|a| a.children())
+                    .filter(|c| !c.is_token()),
+            )
+            .collect();
+        if written.len() != adt.generics.len() {
+            continue;
+        }
+        let own = imp.generics.len() == adt.generics.len()
+            && imp
+                .generics
+                .iter()
+                .zip(&adt.generics)
+                .all(|(g, d)| g.kind == d.kind)
+            && written
+                .iter()
+                .zip(&imp.generics)
+                .all(|(arg, g)| items::index_binding(reader, imp.file, *arg) == Some(g.decl));
+        // Locations identify different declarations even for the same binding.
+        let bindings = |xs: &[items::Equality]| {
+            xs.iter()
+                .map(|e| (e.projection, e.value))
+                .collect::<Vec<_>>()
+        };
+        let same = own
+            && same_set(&imp.bounds, &adt.bounds)
+            && same_set(&bindings(&imp.equalities), &bindings(&adt.equalities))
+            && same_set(
+                &class_bounds(reader, sigs, imp.file, &imp.generics),
+                &class_bounds(reader, sigs, adt.file, &adt.generics),
+            );
+        if same {
+            continue;
+        }
+        let shown = path.text(reader.text(imp.file));
+        let (message, label) = if own {
+            (
+                format!(
+                    "this `Drop` implementation's bounds differ from those `{}` declares",
+                    adt.name
+                ),
+                format!("`{}` is declared with other bounds", adt.name),
+            )
+        } else {
+            (
+                format!(
+                    "a `Drop` implementation is for `{}` at the type's own parameters",
+                    adt.name
+                ),
+                format!("`{shown}` names other arguments"),
+            )
+        };
+        out.push((
+            imp.file,
+            Diagnostic::new(codes::DROP_HEAD, message, path.span(), label)
+                .note("every value of a type is dropped by the same `drop`, so it is written for the type's parameters, in order, each with exactly the bounds the type declares")
+                .help(format!("write the implementation's parameters and bounds as `{}` declares them", adt.name)),
+        ));
     }
     out
 }

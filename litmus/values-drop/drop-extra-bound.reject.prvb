@@ -1,0 +1,12 @@
+//~ question: Is a `Drop` implementation rejected when it adds a bound the type does not declare?
+//~ spec: core.check.drop-def
+
+struct Wrap<T> { x: T }
+
+impl<T: Copy> Drop for Wrap<T> { //~ error[P0259]: bounds differ
+    fn drop(&mut self) { }
+}
+
+fn main() {
+    let _w = Wrap { x: 1u8 };
+}
