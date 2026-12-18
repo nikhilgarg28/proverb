@@ -1,0 +1,11 @@
+//~ question: Is a trusted import's contract assumed at its calls?
+//~ spec: trust.import.contract, trust.import.types
+//~ rfc: 0079
+
+use std::ffi::c_int;
+use "stdlib.h" {
+    trusted "C standard: abs is never negative for an argument above INT_MIN"
+    fn abs(n: c_int) -> (r: c_int) gives(@(r >= 0));
+}
+
+fn main() -> u32 { let r = abs(0 - 42); prove(r >= 0); 42 }

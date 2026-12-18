@@ -104,6 +104,15 @@ impl super::check::Search for NewestFact {
 
 #[test]
 fn the_checker_agrees_with_the_model_on_every_program() {
+    check_corpus(false);
+}
+
+#[test]
+fn parallel_checking_preserves_the_models_verdicts_messages_and_fills() {
+    check_corpus(true);
+}
+
+fn check_corpus(parallel: bool) {
     let prelude = super::prelude();
     let mut paths: Vec<_> = std::fs::read_dir(corpus())
         .expect("the corpus directory")
@@ -118,7 +127,42 @@ fn the_checker_agrees_with_the_model_on_every_program() {
         let whole = fixture.program.after(prelude);
         if let Some(want) = &fixture.fills {
             // A program to fill in: the fill's verdict, and what it resolves to.
-            let got = super::check::check_program_with(&mut st, &whole, Some(&NewestFact));
+            let got = if parallel {
+                super::check::check_parallel(&mut st, &whole, Some(&NewestFact), None, 2)
+            } else {
+                super::check::check_program_with(&mut st, &whole, Some(&NewestFact))
+            };
+            if parallel {
+                let mut direct = whole.clone();
+                let status =
+                    super::check::check_and_fill(&mut st, &mut direct, &NewestFact, None, 2);
+                assert_eq!(
+                    status.as_ref().err(),
+                    got.as_ref().err(),
+                    "{}",
+                    fixture.name
+                );
+                let expected = match &got {
+                    Ok(fs) => whole.clone().filled(&mut st, fs),
+                    Err(_) => whole.clone(),
+                };
+                assert_eq!(direct, expected, "{}", fixture.name);
+                let mut session = super::check::FillingSession::new(NewestFact, None);
+                for threads in [2, 1] {
+                    let mut live = whole.clone();
+                    let outcome = session.check_and_fill(&mut st, &mut live, threads);
+                    assert_eq!(
+                        outcome.as_ref().err(),
+                        got.as_ref().err(),
+                        "{}",
+                        fixture.name
+                    );
+                    if let Ok(reused) = outcome {
+                        assert_eq!(reused > 0, threads == 1, "{}", fixture.name);
+                    }
+                    assert_eq!(live, expected, "{}", fixture.name);
+                }
+            }
             let same = match &got {
                 Ok(fs) => fixture.error.is_none() && fs == want,
                 Err(e) => fixture.error.as_ref() == Some(e) && want.is_empty(),
@@ -131,7 +175,11 @@ fn the_checker_agrees_with_the_model_on_every_program() {
             }
             continue;
         }
-        let verdict = super::check::check_program(&mut st, &whole);
+        let verdict = if parallel {
+            super::check::check_parallel(&mut st, &whole, None, None, 2).map(|_| ())
+        } else {
+            super::check::check_program(&mut st, &whole)
+        };
         if verdict.as_ref().err() != fixture.error.as_ref() {
             disagreements.push(format!(
                 "{}: model {:?}, compiler {:?}",
@@ -582,4 +630,147 @@ fn snap(st: &mut Store, s: &super::ShapeTree) -> super::LogicalTy {
     super::LogicalTy::Snap {
         s: terms::intern_shape(st, s).unwrap(),
     }
+}
+
+/// A trait member can first be selected at a type parameter. Its held
+/// premise must still resolve when the caller supplies a concrete type.
+#[test]
+fn held_needs_survive_partial_member_substitution() {
+    use super::kernel::{Kernel, model_name};
+    use super::terms::mk;
+    use super::{FnResult, FnSig, LogicalTy, Mode, NeedsParam, RootPerm, Ty, TyParam};
+
+    let mut st = super::new_store();
+    let k = Kernel::new(&mut st, super::prelude());
+    let param = |name: &str| Ty::Param { name: name.into() };
+    let unit = Ty::Tuple { elems: vec![] };
+    let abort = LogicalTy::Root { r: RootPerm::Abort };
+    let permission = |index| LogicalTy::Perm {
+        name: "State".into(),
+        indices: vec![index],
+    };
+    let old = mk::var(&mut st, "old");
+    let new = mk::var(&mut st, "new");
+    let mut sig = FnSig {
+        type_params: vec![TyParam {
+            name: "U".into(),
+            bounds: vec![],
+            maybe_linear: true,
+            copy: false,
+        }],
+        generic: vec![],
+        params: vec![],
+        needs: vec![
+            NeedsParam {
+                name: "state".into(),
+                mode: Mode::Mut,
+                ty: permission(old),
+                perm: true,
+                after: Some(permission(new)),
+            },
+            NeedsParam {
+                name: "x".into(),
+                mode: Mode::Val,
+                ty: LogicalTy::Held {
+                    model: mk::var(&mut st, &model_name("T")),
+                },
+                perm: true,
+                after: None,
+            },
+        ],
+        held: vec![("x".into(), param("T"))],
+        ret: FnResult::Owned { ty: unit.clone() },
+        result: "result".into(),
+        gives: vec![],
+        results: 0,
+        scope_enter: false,
+        scope_exit: false,
+        c_abi: false,
+        drop_def: false,
+        erased: false,
+        intrinsic: None,
+        closed: vec![],
+    };
+    let indices = [("old".into(), new), ("new".into(), old)];
+    for mode in [Mode::Val, Mode::Shr, Mode::Mut] {
+        sig.needs[1].mode = mode;
+        let member = k.subst_sig(&mut st, &[("T".into(), param("U"))], &[], &sig, &indices);
+        assert_eq!(member.held, [("x".into(), param("U"))]);
+        let model = mk::var(&mut st, &model_name("U"));
+        assert_eq!(member.needs[1].ty, LogicalTy::Held { model });
+        assert!(member.needs[1].perm);
+        assert_eq!(member.needs[0].ty, permission(new));
+        assert_eq!(member.needs[0].after, Some(permission(old)));
+        for t in [unit.clone(), Ty::Logical { ty: abort.clone() }] {
+            let call = k.settle_sig(&mut st, &member, std::slice::from_ref(&t));
+            assert!(call.held.is_empty());
+            assert_eq!(call.needs[0], member.needs[0]);
+            let n = &call.needs[1];
+            assert_eq!(n.mode, mode);
+            assert_eq!(n.perm, t != unit);
+            // Calls defer the model substitution to the call's indices.
+            let expected = if t == unit {
+                LogicalTy::Ty { r#type: model }
+            } else {
+                abort.clone()
+            };
+            assert_eq!(n.ty, expected);
+            let staged = k.subst_sig(&mut st, &[("U".into(), t.clone())], &[], &member, &[]);
+            let direct = k.subst_sig(&mut st, &[("T".into(), t)], &[], &sig, &indices);
+            assert!(staged.held.is_empty());
+            assert_eq!(staged, direct);
+        }
+    }
+}
+
+/// Worker stores and the reducer share the prelude but may assign
+/// different ids to every term built afterwards.
+#[test]
+fn moving_a_signature_preserves_associated_bindings_and_held_subjects() {
+    use super::ids::Moved;
+    use super::terms::mk;
+    use super::{Bound, LogicalTy, Mode, NeedsParam, Ty, TyParam};
+
+    let mut from = super::new_store();
+    let mut into = super::new_store();
+    let index = mk::var(&mut from, "worker_index");
+    let model = mk::var(&mut from, "worker_model");
+    // Stale ids remain readable, but represent the wrong variables.
+    for name in ["unrelated_a", "unrelated_b"] {
+        mk::var(&mut into, name);
+    }
+    let mut sig = super::prelude().trusted.iter().next().unwrap().1.clone();
+    let subject = Ty::Assoc {
+        r#trait: "Family".into(),
+        name: "Item".into(),
+        args: vec![Ty::Param { name: "T".into() }],
+        indices: vec![index],
+    };
+    sig.type_params.push(TyParam {
+        name: "T".into(),
+        bounds: vec![Bound {
+            r#trait: "Family".into(),
+            args: vec![],
+            indices: vec![index],
+            bindings: vec![(
+                "Item".into(),
+                Ty::Logical {
+                    ty: LogicalTy::Ty { r#type: model },
+                },
+            )],
+        }],
+        maybe_linear: false,
+        copy: false,
+    });
+    sig.needs.push(NeedsParam {
+        name: "entry".into(),
+        mode: Mode::Val,
+        ty: LogicalTy::Held { model },
+        perm: true,
+        after: None,
+    });
+    sig.held.push(("entry".into(), subject));
+    let expected = to_json(&mut from, &sig);
+    sig.ids(&mut Moved::new(&from, &mut into));
+    assert_eq!(to_json(&mut into, &sig), expected);
 }

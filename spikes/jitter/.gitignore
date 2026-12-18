@@ -1,0 +1,8 @@
+target/
+__pycache__/
+.ruff_cache/
+*.pyc
+/restart-results.json
+/disk-comparison.json
+/waits.json
+/suite.json

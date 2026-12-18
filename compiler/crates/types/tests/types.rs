@@ -565,3 +565,439 @@ fn checking_beside_the_prefix_is_checking_with_the_library() {
         assert_eq!(a.len(), b.len(), "{name}: lengths differ");
     });
 }
+
+#[test]
+fn exporting_on_the_body_worker_matches_the_batch_walk() {
+    let (std, types) = prefix();
+    let sources = PackageSource::from_example(
+        "
+        struct Boxed { x: u32 }
+        trait Tr { fn f(a: u32) -> u32; }
+        logic fn succ(n: Nat) -> Nat { n + 1 }
+        logic fn law(n: Nat) -> @(succ(n) === unfold!(succ(n))) { _ }
+        fn double(n: u32) -> u32 { n + n }
+        fn main() -> u32 { double(21) }
+    ",
+    );
+    let parsed = parse_all(&sources, 1);
+    let resolved = proverb_resolve::resolve_beside(std, sources, parsed, 1);
+    let target = proverb_target::Target::host();
+    let batch = proverb_types::check_beside_prefix(types, &resolved, 1, true, target);
+    let expected = proverb_types::typed_out::emit_all(&resolved, &batch);
+    assert!(
+        expected.len() >= 6 && expected.iter().all(|(_, t)| t.is_ok()),
+        "{expected:?}"
+    );
+    for workers in [1, 4] {
+        let (checked, _) = proverb_types::check_for_export(types, &resolved, workers, target, None);
+        assert_eq!(checked.exported_functions(), 5);
+        assert!(checked.bodies.is_empty() && checked.logical.is_empty());
+        assert_eq!(
+            proverb_types::typed_out::emit_all(&resolved, &checked),
+            expected
+        );
+        let actual = proverb_types::typed_out::into_trees(&resolved, checked);
+        assert_eq!(actual, expected);
+    }
+}
+
+#[test]
+fn a_typed_caller_can_pull_an_outstanding_body_by_identity() {
+    use proverb_types::identity::Identities;
+    use proverb_work::{Priority, Requests};
+    use std::sync::Mutex;
+
+    let (std, types) = prefix();
+    let mut source = "fn first() -> u32 { last() }\n".to_owned();
+    for i in 0..100 {
+        source.push_str(&format!("fn unrelated{i}() -> u32 {{ 0u32 }}\n"));
+    }
+    source.push_str("fn last() -> u32 { 42u32 }");
+    let sources = PackageSource::from_example(&source);
+    let parsed = parse_all(&sources, 1);
+    let resolved = proverb_resolve::resolve_beside(std, sources, parsed, 1);
+    let target = proverb_target::Target::host();
+    let batch = proverb_types::check_beside_prefix(types, &resolved, 1, true, target);
+    let expected = proverb_types::typed_out::emit_all(&resolved, &batch);
+    let ids = Identities::new(&resolved.world);
+    let key = |tree: &proverb_typed::TypedDecl| {
+        ids.of(proverb_resolve::FileId(tree.file), tree.node.0)
+            .unwrap()
+    };
+    let last = key(expected.last().unwrap().1.as_ref().unwrap());
+    for workers in [1, 4] {
+        let requests = Requests::default();
+        let ticket = Mutex::new(None);
+        let observed = Mutex::new(Vec::new());
+        let ready = |id, tree: &proverb_typed::TypedDecl| {
+            assert_eq!(key(tree), id);
+            let path = tree.path_of(tree.path);
+            observed.lock().unwrap().push(path.to_owned());
+            if path == "example::first" {
+                *ticket.lock().unwrap() = Some(requests.request(last, Priority::Blocking));
+            }
+        };
+        let stream = proverb_types::ExportRequests {
+            indexed: None,
+            priorities: &requests,
+            ready: &ready,
+        };
+        let (checked, _) = stream.check(types, &resolved, workers, target, None);
+        let names = observed.into_inner().unwrap();
+        assert_eq!(names.len(), 102);
+        if workers == 1 {
+            assert_eq!(names[0], "example::first");
+            assert_eq!(names[1], "example::last");
+        }
+        assert_eq!(
+            proverb_types::typed_out::into_trees(&resolved, checked),
+            expected
+        );
+    }
+}
+
+#[test]
+fn receiving_a_tree_does_not_admit_a_target_with_a_bad_body() {
+    let (std, types) = prefix();
+    let sources =
+        PackageSource::from_example("fn good() -> u32 { 42u32 } fn unused() -> u32 { true }");
+    let parsed = parse_all(&sources, 1);
+    let resolved = proverb_resolve::resolve_beside(std, sources, parsed, 1);
+    let target = proverb_target::Target::host();
+    let (reference, _) = proverb_types::check_for_export(types, &resolved, 1, target, None);
+    assert!(reference.errors() > 0);
+    let requests = proverb_work::Requests::default();
+    let names = std::sync::Mutex::new(Vec::new());
+    let stream = proverb_types::ExportRequests {
+        indexed: None,
+        priorities: &requests,
+        ready: &|_, tree| {
+            names
+                .lock()
+                .unwrap()
+                .push(tree.path_of(tree.path).to_owned())
+        },
+    };
+    let (checked, _) = stream.check(types, &resolved, 4, target, None);
+    assert_eq!(names.into_inner().unwrap(), ["example::good"]);
+    assert_eq!(checked.exported_functions(), 0);
+    assert_eq!(checked.errors(), reference.errors());
+    assert_eq!(checked.render(&resolved), reference.render(&resolved));
+}
+
+#[test]
+fn foreign_call_errors_survive_releasing_the_type_maps() {
+    use proverb_types::typed_out::declaration_errors;
+    let (std, types) = prefix();
+    let sources = PackageSource::from_example(
+        r#"use "cache.h" { fn reset_cache(); fn unused(); }
+        fn reset_twice() { reset_cache(); reset_cache(); }
+        fn main() {}"#,
+    );
+    let parsed = parse_all(&sources, 1);
+    let resolved = proverb_resolve::resolve_beside(std, sources, parsed, 1);
+    let target = proverb_target::Target::host();
+    let batch = proverb_types::check_beside_prefix(types, &resolved, 1, true, target);
+    assert_eq!(batch.errors(), 0, "{}", batch.render(&resolved));
+    let expected = declaration_errors(&resolved, &batch);
+    assert_eq!(expected.len(), 2);
+    assert!(
+        expected
+            .iter()
+            .all(|(_, d)| d.code == codes::UNTRUSTED_FOREIGN)
+    );
+    // Exercise typed replay independently of the driver's decision to
+    // publish a package's pending artifacts only after admission.
+    let cache = Memory::default();
+    for (workers, hits) in [(1, 0), (4, 2)] {
+        let (checked, reuse) = proverb_types::check_for_export(
+            types,
+            &resolved,
+            workers,
+            target,
+            Some((&cache, true)),
+        );
+        assert_eq!(reuse.bodies.reused, hits);
+        assert!(reuse.differs.is_empty() && reuse.signatures_differ.is_empty());
+        assert!(checked.bodies.is_empty() && checked.logical.is_empty());
+        assert_eq!(declaration_errors(&resolved, &checked), expected);
+    }
+}
+
+#[test]
+fn expected_results_cannot_supply_a_contract_index() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../litmus-packages/fn-determined/expected-result-does-not-fix.reject.json"
+    ))
+    .unwrap();
+    let source = fixture["files"]["app/src/lib.prvb"].as_str().unwrap();
+    let check = |text: &str, missing: bool| {
+        let (resolved, checked) = after_prefix(PackageSource::from_example(text));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let shown = checked.render(&resolved);
+        assert_eq!(checked.errors(), usize::from(missing), "{shown}");
+        if missing {
+            assert!(
+                shown.contains("supply an explicit argument for k"),
+                "{shown}"
+            );
+        }
+    };
+    check(source, true);
+    check(&source.replace("{ make() }", "{ make<k>() }"), false);
+    check(&source.replace(" gives(@(k === k))", ""), false);
+    // Neither a proof hole nor evidence on an enclosing call fixes k.
+    check(
+        &source
+            .replace(" gives(", " needs(@(true)) gives(")
+            .replace("{ make() }", "{ make() # (_) }"),
+        true,
+    );
+    check(
+        "use std::lifetime::{Lifetime, Ref};
+        fn make<k: Lifetime>() -> Ref<k, u32> gives(@(k === k)) { loop {} }
+        fn take<k: Lifetime>(x: Ref<k, u32>) needs(@(true)) {}
+        fn pass<k: Lifetime>() { take<k>(make()) # (_); }",
+        true,
+    );
+    check(
+        "use std::lifetime::{Lifetime, Ref};
+        fn same<k: Lifetime>(x: Ref<k, u32>) -> Ref<k, u32> gives(@(k === k)) { x }
+        fn pass<k: Lifetime>(x: Ref<k, u32>) -> Ref<k, u32> { same(x) }",
+        false,
+    );
+}
+
+#[test]
+fn signature_openings_preserve_the_visibility_of_one_layer() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../litmus-packages/unfold-term/signature-private-field.reject.json"
+    ))
+    .unwrap();
+    let source = fixture["files"]["app/src/lib.prvb"].as_str().unwrap();
+    let check = |text: &str, hidden: Option<&str>| {
+        let (resolved, checked) = after_prefix(PackageSource::from_example(text));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let shown = checked.render(&resolved);
+        assert_eq!(checked.errors(), usize::from(hidden.is_some()), "{shown}");
+        if let Some(name) = hidden {
+            assert!(shown.contains("private") && shown.contains(name), "{shown}");
+        }
+    };
+    check(source, Some("`b`"));
+    check(&source.replace(", b: u32", ", pub b: u32"), None);
+    check(
+        &source.replace("pub logic fn ordered_eq", "logic fn ordered_eq"),
+        None,
+    );
+    // A visible helper remains opaque even if its own body reads a private field.
+    let helper = source.replace(
+        "p.a <= p.b }",
+        "Self::helper(p) }\n    pub logic fn helper(p: ModelOf<Pair>) -> Prop { p.a <= p.b }",
+    );
+    check(&helper, None);
+    check(
+        &helper.replace("pub logic fn helper", "logic fn helper"),
+        Some("`helper`"),
+    );
+    check(
+        &source.replace(
+            "-> @(Self::ordered(p) === unfold!(Self::ordered(p))) { _ }",
+            "-> Prop { unfold!(Self::ordered(p)) }",
+        ),
+        None,
+    );
+}
+
+use proverb_types::identity::Identity;
+use proverb_types::replay::{Revision, SourceCache};
+type Key = (&'static str, Identity, Identity, Revision);
+#[derive(Default)]
+struct Memory(std::sync::Mutex<std::collections::HashMap<Key, Vec<u8>>>);
+impl SourceCache for Memory {
+    fn read(
+        &self,
+        stage: &'static str,
+        archive: Identity,
+        slot: Identity,
+        revision: Revision,
+    ) -> Option<Vec<u8>> {
+        self.0
+            .lock()
+            .unwrap()
+            .get(&(stage, archive, slot, revision))
+            .cloned()
+    }
+    fn write(
+        &self,
+        stage: &'static str,
+        archive: Identity,
+        slot: Identity,
+        revision: Revision,
+        bytes: Vec<u8>,
+    ) {
+        self.0
+            .lock()
+            .unwrap()
+            .insert((stage, archive, slot, revision), bytes);
+    }
+}
+
+#[test]
+fn replayed_opening_checks_the_current_definition() {
+    let (std, types) = prefix();
+    let cache = Memory::default();
+    for (workers, expression, hits, errors) in
+        [(1, "true", 0, 0), (4, "hidden()", 1, 1), (2, "true", 1, 0)]
+    {
+        let sources = PackageSource::from_example(&format!(
+            "pub fn check() needs(@(unfold!(predicate()))) {{}}
+            logic fn hidden() -> Prop {{ true }}
+            pub logic fn predicate() -> Prop {{ {expression} }}"
+        ));
+        let parsed = parse_all(&sources, workers);
+        let resolved = proverb_resolve::resolve_beside(std, sources, parsed, workers);
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let (checked, reuse) = proverb_types::check_for_export(
+            types,
+            &resolved,
+            workers,
+            proverb_target::Target::host(),
+            Some((&cache, true)),
+        );
+        let shown = checked.render(&resolved);
+        assert_eq!(checked.errors(), errors, "{shown}");
+        assert_eq!(reuse.bodies.reused, hits, "{shown}");
+        assert!(reuse.differs.is_empty() && reuse.signatures_differ.is_empty());
+        if errors != 0 {
+            assert!(shown.contains("private helper `hidden`"), "{shown}");
+        }
+    }
+}
+
+#[test]
+fn exporting_a_type_cannot_drop_a_requested_implementation() {
+    use proverb_types::typed_out::emit_all;
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../litmus-packages/impl-termination/derive-field-without.reject.json"
+    ))
+    .unwrap();
+    let source = fixture["files"]["app/src/lib.prvb"].as_str().unwrap();
+    for (text, missing) in [
+        (source, Some("Clone")),
+        (
+            "use std::clone::Clone as Duplicate; #[derive(Duplicate)] struct S {}",
+            Some("Duplicate"),
+        ),
+        ("trait Copy {} #[derive(Copy)] struct S {}", Some("Copy")),
+        (
+            "use std::marker::Copy as Duplicate; #[derive(Duplicate)] struct S {}",
+            None,
+        ),
+        ("#[derive(Model, Copy)] struct S { x: u32 }", None),
+        ("#[derive(Logical)] struct S { n: Nat }", None),
+        ("#[derive(!Discard)] struct S {}", None),
+    ] {
+        let (resolved, checked) = after_prefix(PackageSource::from_example(text));
+        assert_eq!(resolved.errors(), 0, "{text}: {}", resolved.render());
+        assert_eq!(checked.errors(), 0, "{text}: {}", checked.render(&resolved));
+        let failures: Vec<_> = emit_all(&resolved, &checked)
+            .into_iter()
+            .filter_map(|(_, t)| t.err())
+            .collect();
+        assert_eq!(
+            failures.len(),
+            usize::from(missing.is_some()),
+            "{text}: {failures:?}"
+        );
+        if let Some(name) = missing {
+            assert!(failures[0].what.contains(name), "{text}: {failures:?}");
+        }
+    }
+}
+
+#[test]
+fn trusted_returns_require_the_same_root_by_value() {
+    let package = |name: &str| {
+        let text = fs::read_to_string(
+            here().join(format!("../../../litmus-packages/trust-roots/{name}.json")),
+        )
+        .unwrap();
+        let fixture: serde_json::Value = serde_json::from_str(&text).unwrap();
+        fixture["files"]["app/src/lib.prvb"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let grant = package("import-mints-root.reject");
+    let wrapper = package("import-mints-root-in-field.reject");
+    let returned = package("import-returns-root-taken.accept");
+    for (text, root) in [
+        (grant.clone(), Some("Abort")),
+        (wrapper.clone(), Some("Abort")),
+        (returned, None),
+        (grant.replace("gives", "needs(&Abort) gives"), Some("Abort")),
+        (grant.replace("gives", "needs(Heap) gives"), Some("Abort")),
+        (grant.replace("Abort", "Globals"), Some("Globals")),
+        (grant.replace("Abort", "Heap"), Some("Heap")),
+        (
+            format!(
+                "use std::perm::Abort as Stop; {}",
+                grant.replace("Abort", "Stop")
+            ),
+            Some("Abort"),
+        ),
+        (format!("struct Abort {{}} {grant}"), None),
+        (
+            format!(
+                "struct Wrap<T> {{ value: T }} {}",
+                grant.replace("gives(Abort)", "-> Wrap<Heap>")
+            ),
+            Some("Heap"),
+        ),
+        (wrapper.replace("authority: Abort", "authority: u32"), None),
+        (
+            wrapper.replace("-> CanStop", "-> CanStop needs(Abort)"),
+            None,
+        ),
+        (
+            grant.replace("gives", "needs(&mut Abort) gives"),
+            Some("Abort"),
+        ),
+        (
+            grant.replace("gives(Abort)", "-> (u32, Heap)"),
+            Some("Heap"),
+        ),
+        (
+            format!(
+                "enum E {{ Empty, Full(Globals) }} {}",
+                grant.replace("gives(Abort)", "-> E")
+            ),
+            Some("Globals"),
+        ),
+        (
+            format!(
+                "use std::mem::Ptr; struct Wrap<T> {{ ptr: Ptr<T> }} {}",
+                grant.replace("gives(Abort)", "-> Wrap<Heap>")
+            ),
+            None,
+        ),
+    ] {
+        let (resolved, checked) = after_prefix(PackageSource::from_example(&text));
+        assert_eq!(resolved.errors(), 0, "{text}: {}", resolved.render());
+        let report = checked.render(&resolved);
+        assert_eq!(
+            checked.errors(),
+            usize::from(root.is_some()),
+            "{text}: {report}"
+        );
+        if let Some(name) = root {
+            assert!(
+                report.contains(&format!(
+                    "a trusted declaration cannot give {name} it does not take"
+                )),
+                "{text}: {report}"
+            );
+        }
+    }
+}

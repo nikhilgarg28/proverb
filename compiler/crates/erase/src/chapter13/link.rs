@@ -1,26 +1,55 @@
-//! The instances of a program, lowered in rounds and linked into one IR
-//! program.
-//!
-//! Round 0 lowers the roots, the functions with no type parameters, in
-//! declaration order. Each later round lowers the instances the previous
-//! round asked for and no earlier round had, in the order they were first
-//! asked for. Lowering is a pure function of the program and one instance,
-//! so a round runs its items on any number of threads; asking and linking
-//! run on one, in that fixed order.
+//! Lower runtime instances against a sealed revision. The publisher
+//! assigns dense IDs in discovery order and immediately queues new
+//! callees and table entries. No worker waits on another instance.
+//! This preserves the breadth-first IDs of the serial collector.
 
 use proverb_core::chapter13::{self as c, Ty};
 use proverb_core::intern::FxMap;
 
-use super::body::{Lowered, constant, lower, thunk_abi};
+use super::body::{Lowered, lower, thunk_abi};
+use super::data::{self, Recipe};
 use super::ty::RTy;
 use super::{
-    Compile, Cx, Instance, Kind, RECORD_DROP, RECORD_DROP_NONE, Specialization, Table,
-    runtime_members, trait_decl, unsupported,
+    Compile, Cx, Instance, Kind, Specialization, Table, runtime_members, trait_decl, unsupported,
 };
+use crate::Result;
 use crate::ir::*;
-use crate::{IntegerValue, Result, map_items};
+
+pub(super) fn lower_one(cx: &Cx<'_>, policy: Specialization, inst: &Instance) -> Result<Lowered> {
+    let shared = !inst.types.is_empty()
+        && inst.kind == Kind::Instance
+        && policy.compile(cx, &inst.name) == Compile::Shared;
+    let item = lower(cx, inst, shared).map_err(|mut e| {
+        e.function = Some(inst.name.clone());
+        e
+    })?;
+    if item
+        .callees
+        .iter()
+        .any(|callee| callee.types.iter().any(|t| ty_depth(t) > INSTANCE_DEPTH))
+    {
+        return Err(unbounded(&inst.name));
+    }
+    Ok(item)
+}
 
 pub(crate) fn link(cx: &Cx<'_>, policy: Specialization, threads: usize) -> Result<Program> {
+    link_with(
+        cx,
+        threads,
+        |inst| lower_one(cx, policy, &inst).map(|l| (l, ())),
+        |_| {},
+    )
+}
+
+/// The collector determines discovery, relocation and diagnostic order.
+/// A live producer may retain a private copy before local slots are patched.
+pub(super) fn link_with<M: Send>(
+    cx: &Cx<'_>,
+    threads: usize,
+    produce: impl Fn(Instance) -> Result<(Lowered, M)> + Sync,
+    mut retain: impl FnMut(M),
+) -> Result<Program> {
     let mut instances: Vec<Instance> = vec![];
     let mut ids: FxMap<(String, Vec<RTy>), usize> = FxMap::default();
     for (name, sig) in &cx.p.fns {
@@ -38,206 +67,87 @@ pub(crate) fn link(cx: &Cx<'_>, policy: Specialization, threads: usize) -> Resul
             kind: Kind::Instance,
         });
     }
-    let mut lowered: Vec<(Lowered, Vec<usize>, Vec<usize>)> = vec![];
-    // The member tables: (trait, runtime type), the type, the thunk of each
-    // runtime member.
-    let mut tables: Vec<((Table, RTy), Ty, Vec<usize>)> = vec![];
-    let mut next = 0;
-    while next < instances.len() {
-        let end = instances.len();
-        let round = map_items(end - next, threads, |i| {
-            let inst = &instances[next + i];
-            let shared = !inst.types.is_empty()
-                && inst.kind == Kind::Instance
-                && policy.compile(cx, &inst.name) == Compile::Shared;
-            lower(cx, inst, shared).map_err(|mut e| {
-                e.function = Some(inst.name.clone());
-                e
-            })
-        });
-        for (i, l) in round.into_iter().enumerate() {
-            let l = l?;
-            let caller = instances[next + i].name.clone();
-            let mut map = vec![];
-            for inst in &l.callees {
-                if inst.types.iter().any(|t| ty_depth(t) > INSTANCE_DEPTH) {
-                    return Err(unbounded(&caller));
-                }
-                let id = *ids.entry(inst.key.clone()).or_insert_with(|| {
-                    instances.push(inst.clone());
-                    instances.len() - 1
-                });
-                map.push(id);
-            }
-            let mut table_map = vec![];
-            for (table, t) in &l.tables {
-                let key = (table.clone(), cx.rty(t)?);
-                let k = match tables.iter().position(|(k, _, _)| *k == key) {
-                    Some(k) => k,
-                    None => {
-                        let mut entries = vec![];
-                        let bound = match table {
-                            Table::Members(b) => b,
-                            Table::Record => {
-                                let inst = record_drop(cx, t, &key.1);
-                                let id = *ids.entry(inst.key.clone()).or_insert_with(|| {
-                                    instances.push(inst);
-                                    instances.len() - 1
-                                });
-                                tables.push((key, t.clone(), vec![id]));
-                                table_map.push(tables.len() - 1);
-                                continue;
-                            }
-                        };
-                        let r#trait = &bound.r#trait;
-                        // The receiver, then the trait's arguments.
-                        let types: Vec<Ty> = std::iter::once(t.clone())
-                            .chain(bound.args.iter().cloned())
-                            .collect();
-                        for (m, (name, _)) in runtime_members(cx, r#trait)?.into_iter().enumerate()
-                        {
-                            let inst = Instance {
-                                name: format!("{}.{name}", c::print::bound(cx.st, bound)),
-                                types: types.clone(),
-                                key: (
-                                    format!("{}.{name}<thunk>", c::print::bound(cx.st, bound)),
-                                    vec![key.1.clone()],
-                                ),
-                                kind: Kind::Thunk {
-                                    r#trait: r#trait.clone(),
-                                    member: m,
-                                },
-                            };
-                            let id = *ids.entry(inst.key.clone()).or_insert_with(|| {
-                                instances.push(inst);
-                                instances.len() - 1
-                            });
-                            entries.push(id);
-                        }
-                        // The drop entry of each associated type's record.
-                        for a in &trait_decl(cx, r#trait)?.assocs {
-                            let at = assoc_at(cx, bound, t, a);
-                            let inst = record_drop(cx, &at, &cx.rty(&at)?);
-                            let id = *ids.entry(inst.key.clone()).or_insert_with(|| {
-                                instances.push(inst);
-                                instances.len() - 1
-                            });
-                            entries.push(id);
-                        }
-                        tables.push((key, t.clone(), entries));
-                        tables.len() - 1
-                    }
-                };
-                table_map.push(k);
-            }
-            lowered.push((l, map, table_map));
-        }
-        next = end;
-    }
     let mut types = Types::new(cx);
-    for (l, callees, table_map) in lowered {
-        let f = types.function(l, &callees, &table_map)?;
-        types.program.functions.push(f);
-    }
-    for s in &cx.statics {
-        let ty = types.runtime(&s.storage)?;
-        let init = match &s.decl.init {
-            c::Const::Str { value } => value
-                .bytes()
-                .map(|b| Operand::Integer {
-                    bits: 8,
-                    signed: false,
-                    value: IntegerValue::Unsigned(u128::from(b)),
-                })
-                .collect(),
-            other => vec![constant(other)?],
-        };
-        types.program.statics.push(Static {
-            name: s.decl.name.clone(),
-            ty,
-            init,
-        });
-    }
-    for ((table, rt), t, entries) in &tables {
-        let bound = match table {
-            Table::Members(b) => b,
-            Table::Record => {
-                // `{ size, align, drop }` (`RTy::Record(0)`).
-                let ty = types.runtime(&RTy::Record(0))?;
-                let (size, align) = match types.id(rt)? {
-                    Some(id) => (Operand::SizeOf(id), Operand::AlignOf(id)),
-                    None => (cx.usize_const(0), cx.usize_const(1)),
-                };
-                types.program.statics.push(Static {
-                    name: format!("record for {rt}"),
-                    ty,
-                    init: vec![size, align, Operand::Function(entries[0])],
-                });
-                continue;
-            }
-        };
-        let r#trait = &bound.r#trait;
-        let ty = types.runtime(&RTy::Table(r#trait.clone()))?;
-        let assocs = &trait_decl(cx, r#trait)?.assocs;
-        let members = entries.len() - assocs.len();
-        let mut init: Vec<Operand> = entries[..members]
-            .iter()
-            .map(|&f| Operand::Function(f))
-            .collect();
-        for (a, &drop) in assocs.iter().zip(&entries[members..]) {
-            let at = assoc_at(cx, bound, t, a);
-            let (size, align) = match types.id(&cx.rty(&at)?)? {
-                Some(id) => (Operand::SizeOf(id), Operand::AlignOf(id)),
-                None => (cx.usize_const(0), cx.usize_const(1)),
+    // Preserve diagnostic precedence. Discovery failures precede any
+    // relocation failure, even as we overlap the two.
+    let mut link_error = None;
+    // One address space, with source statics reserved in declaration order.
+    // Their initializers are still checked after function discovery.
+    let mut data: Vec<Option<Recipe>> = cx.statics.iter().map(|_| None).collect();
+    // Compare complete bounds within a receiver/trait bucket. Printed names
+    // omit logical indices and are not evidence of equal declarations.
+    type TableSlots = FxMap<(RTy, Option<String>), Vec<(Table, usize)>>;
+    let mut tables = TableSlots::default();
+    proverb_work::discover(
+        instances.into_iter(),
+        threads,
+        |inst| {
+            use std::hash::{Hash, Hasher};
+            let mut hash = std::collections::hash_map::DefaultHasher::new();
+            inst.key.hash(&mut hash);
+            hash.finish() as u8
+        },
+        produce,
+        |_, result, instances| {
+            let (l, metadata) = result?;
+            retain(metadata);
+            let mut register = |inst: &Instance| {
+                *ids.entry(inst.key.clone())
+                    .or_insert_with(|| instances.push(inst.clone()))
             };
-            init.push(size);
-            init.push(align);
-            init.push(Operand::Function(drop));
+            let map: Vec<_> = l.callees.iter().map(&mut register).collect();
+            let mut table_map = Vec::with_capacity(l.tables.len());
+            for (table, t) in &l.tables {
+                let rt = cx.rty(t)?;
+                let family = match table {
+                    Table::Record => None,
+                    Table::Members(b) => Some(b.r#trait.clone()),
+                };
+                let bucket = tables.entry((rt.clone(), family)).or_default();
+                let slot = if let Some((_, slot)) = bucket.iter().find(|(b, _)| b == table) {
+                    *slot
+                } else {
+                    let mut recipe = data::table(cx, table, t, rt)?;
+                    for word in &mut recipe.item.init {
+                        if let Operand::Function(i) = word {
+                            *i = register(&recipe.imports[*i]);
+                        }
+                    }
+                    recipe.imports = Vec::new();
+                    let slot = data.len();
+                    bucket.push((table.clone(), slot));
+                    data.push(Some(recipe));
+                    slot
+                };
+                table_map.push(slot);
+            }
+            if link_error.is_none() {
+                match types.function(l, &map, &table_map) {
+                    Ok(f) => types.program.functions.push(f),
+                    Err(e) => link_error = Some(e),
+                }
+            }
+            Ok(())
+        },
+    )?;
+    if let Some(e) = link_error {
+        return Err(e);
+    }
+    for (i, recipe) in data.into_iter().enumerate() {
+        let recipe = match recipe {
+            Some(recipe) => recipe,
+            None => data::source(&cx.statics[i])?,
+        };
+        let mut item = recipe.item;
+        item.ty = types.runtime(&recipe.types[item.ty.0])?;
+        for word in &mut item.init {
+            if let Operand::SizeOf(t) | Operand::AlignOf(t) = word {
+                *t = types.runtime(&recipe.types[t.0])?;
+            }
         }
-        types.program.statics.push(Static {
-            name: format!("{} table for {rt}", c::print::bound(cx.st, bound)),
-            ty,
-            init,
-        });
+        types.program.statics.push(item);
     }
     Ok(types.program)
-}
-
-/// The drop entry of the record of the concrete type `t`, of runtime type
-/// `rt`: its drop glue, or the entry that does nothing when `t` has no
-/// cleanup.
-fn record_drop(cx: &Cx<'_>, t: &Ty, rt: &RTy) -> Instance {
-    if rt.is_runtime() && !cx.classes().plain(t) {
-        Instance {
-            name: RECORD_DROP.to_string(),
-            types: vec![t.clone()],
-            key: (RECORD_DROP.to_string(), vec![rt.clone()]),
-            kind: Kind::RecordDrop,
-        }
-    } else {
-        Instance {
-            name: RECORD_DROP_NONE.to_string(),
-            types: vec![],
-            key: (RECORD_DROP_NONE.to_string(), vec![]),
-            kind: Kind::RecordDrop,
-        }
-    }
-}
-
-/// The associated type `a` of the trait of `b`, at its arguments, at the
-/// concrete type `t`.
-fn assoc_at(cx: &Cx<'_>, b: &c::Bound, t: &Ty, a: &str) -> Ty {
-    cx.close(
-        &Ty::Assoc {
-            r#trait: b.r#trait.clone(),
-            args: std::iter::once(t.clone())
-                .chain(b.args.iter().cloned())
-                .collect(),
-            name: a.to_string(),
-            indices: vec![],
-        },
-        &vec![],
-    )
 }
 
 /// The program's types, interned in the order they are first met.
@@ -519,7 +429,7 @@ impl<'a, 'p> Types<'a, 'p> {
                     self.program.structs.push(Struct {
                         name: t.to_string(),
                         linkage: crate::Linkage::Internal,
-                        copy: false,
+                        copy: decl.copy,
                         discard: decl.plain,
                         has_erased_fields: false,
                         fields: vec![],
@@ -595,7 +505,20 @@ impl<'a, 'p> Types<'a, 'p> {
     /// The lowered function with its own type and callee indices replaced
     /// by the program's.
     fn function(&mut self, l: Lowered, callees: &[usize], tables: &[usize]) -> Result<Function> {
-        let statics = self.cx.statics.len();
+        use super::body::Data;
+        let data: Vec<_> = l
+            .data
+            .iter()
+            .map(|item| match item {
+                Data::Static(name) => self.cx.static_ids[name.as_str()],
+                Data::Table(k) => tables[*k],
+            })
+            .collect();
+        let place = |p: &mut Place| {
+            if let Root::Static(i) = &mut p.root {
+                *i = data[*i];
+            }
+        };
         let mut types = vec![];
         for t in &l.types {
             types.push(self.id(t)?);
@@ -611,6 +534,7 @@ impl<'a, 'p> Types<'a, 'p> {
         let operand = |o: &mut Operand| -> Result<()> {
             match o {
                 Operand::Function(i) => *i = callees[*i],
+                Operand::Read(p) => place(p),
                 Operand::SizeOf(t) | Operand::AlignOf(t) => *t = ty(*t)?,
                 _ => {}
             }
@@ -618,64 +542,64 @@ impl<'a, 'p> Types<'a, 'p> {
         };
         for s in &mut f.statements {
             match s {
-                Stmt::Assign(_, v) => match v {
-                    Value::Use(o)
-                    | Value::CharConversion(o)
-                    | Value::FloatBitConversion(o)
-                    | Value::ArrayRepeat(o)
-                    | Value::Not(o)
-                    | Value::Count(_, o)
-                    | Value::Neg(_, o) => operand(o)?,
-                    Value::Convert(_, o, t) => {
-                        operand(o)?;
-                        *t = ty(*t)?;
-                    }
-                    Value::Prim(_, _, a, b) => {
-                        operand(a)?;
-                        operand(b)?;
-                    }
-                    Value::Call(g, args) => {
-                        *g = callees[*g];
-                        for a in args {
-                            if let Arg::Value(o) = a {
-                                operand(o)?;
+                Stmt::Assign(dest, v) => {
+                    place(dest);
+                    match v {
+                        Value::Use(o)
+                        | Value::CharConversion(o)
+                        | Value::FloatBitConversion(o)
+                        | Value::ArrayRepeat(o)
+                        | Value::Not(o)
+                        | Value::Count(_, o)
+                        | Value::Neg(_, o) => operand(o)?,
+                        Value::Convert(_, o, t) => {
+                            operand(o)?;
+                            *t = ty(*t)?;
+                        }
+                        Value::Prim(_, _, a, b) => {
+                            operand(a)?;
+                            operand(b)?;
+                        }
+                        Value::Call(g, args) => {
+                            *g = callees[*g];
+                            for a in args {
+                                match a {
+                                    Arg::Value(o) => operand(o)?,
+                                    Arg::Shared(p) | Arg::Mutable(p) => place(p),
+                                }
                             }
                         }
-                    }
-                    Value::CallPtr(o, args) => {
-                        operand(o)?;
-                        for a in args {
-                            if let Arg::Value(o) = a {
-                                operand(o)?;
+                        Value::CallPtr(o, args) => {
+                            operand(o)?;
+                            for a in args {
+                                match a {
+                                    Arg::Value(o) => operand(o)?,
+                                    Arg::Shared(p) | Arg::Mutable(p) => place(p),
+                                }
                             }
                         }
-                    }
-                    Value::Struct(sid, os) => {
-                        *sid = self.struct_index(&l.types[*sid])?;
-                        os.iter_mut().try_for_each(operand)?;
-                    }
-                    Value::Enum(eid, _, os) => {
-                        *eid = self.enum_index(&l.types[*eid])?;
-                        os.iter_mut().try_for_each(operand)?;
-                    }
-                    Value::Array(os) => os.iter_mut().try_for_each(operand)?,
-                    Value::PointerCast(o, t) => {
-                        operand(o)?;
-                        *t = ty(*t)?;
-                    }
-                    Value::Offset(a, b) | Value::Slot(a, b) => {
-                        operand(a)?;
-                        operand(b)?;
-                    }
-                    Value::Address(p) => {
-                        if let Root::Static(i) = &mut p.root
-                            && *i >= statics
-                        {
-                            *i = statics + tables[*i - statics];
+                        Value::Struct(sid, os) => {
+                            *sid = self.struct_index(&l.types[*sid])?;
+                            os.iter_mut().try_for_each(operand)?;
                         }
+                        Value::Enum(eid, _, os) => {
+                            *eid = self.enum_index(&l.types[*eid])?;
+                            os.iter_mut().try_for_each(operand)?;
+                        }
+                        Value::Array(os) => os.iter_mut().try_for_each(operand)?,
+                        Value::PointerCast(o, t) => {
+                            operand(o)?;
+                            *t = ty(*t)?;
+                        }
+                        Value::Offset(a, b) | Value::Slot(a, b) => {
+                            operand(a)?;
+                            operand(b)?;
+                        }
+                        Value::Address(p) | Value::Range(p, ..) | Value::Len(p, ..) => place(p),
+                        Value::SlotMark | Value::Load(_) => {}
                     }
-                    Value::SlotMark | Value::Load(_) | Value::Range(..) | Value::Len(..) => {}
-                },
+                }
+                Stmt::CasePlace(p, _) | Stmt::CaseMove(p, _) | Stmt::CaseShared(p, _) => place(p),
                 Stmt::If(o, ..)
                 | Stmt::Case(o, _)
                 | Stmt::Return(o)
@@ -688,9 +612,6 @@ impl<'a, 'p> Types<'a, 'p> {
                     operand(n)?;
                 }
                 Stmt::Block(_)
-                | Stmt::CasePlace(..)
-                | Stmt::CaseMove(..)
-                | Stmt::CaseShared(..)
                 | Stmt::Loop(..)
                 | Stmt::Break(_)
                 | Stmt::Continue(_)

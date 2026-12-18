@@ -18,12 +18,21 @@ use crate::ir::*;
 use crate::{IntegerValue, Result};
 pub(crate) use shared::{byte_ptr, forced_specialize, thunk_abi};
 
+/// A local data relocation. A table slot indexes only this body's table
+/// requests. No program-wide static ID appears in a lowered function.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) enum Data {
+    Static(String),
+    Table(usize),
+}
+
+#[derive(Clone)]
 pub(crate) struct Lowered {
+    pub(crate) data: Vec<Data>,
     pub(crate) function: Function,
     pub(crate) types: Vec<RTy>,
     pub(crate) callees: Vec<Instance>,
-    /// The member tables it refers to, by trait and concrete type: a static
-    /// past the program's own, `Root::Static(statics + k)`, is the `k`th.
+    /// The member tables it refers to, by trait and concrete type.
     pub(crate) tables: Vec<(super::Table, Ty)>,
 }
 
@@ -73,8 +82,7 @@ struct Fx<'a, 'p> {
     /// The type parameters a shared body keeps, whose bounds may fix their
     /// associated types; none in a body at closed types.
     scope: Vec<c::TyParam>,
-    /// The member tables the function refers to: a static past the
-    /// program's own, `Root::Static(statics + k)`, is the `k`th.
+    data: Vec<Data>,
     tables: Vec<(super::Table, Ty)>,
 }
 
@@ -153,6 +161,18 @@ impl Fx<'_, '_> {
 
     // ---- places and operands ----
 
+    fn data_place(&mut self, data: Data) -> Place {
+        let id = self
+            .data
+            .iter()
+            .position(|d| *d == data)
+            .unwrap_or_else(|| {
+                self.data.push(data);
+                self.data.len() - 1
+            });
+        Place::static_(id)
+    }
+
     fn place(&mut self, p: &c::Place) -> Result<PlaceL> {
         Ok(match p {
             c::Place::AnyPayload { .. } => return Err(unsupported("a trait value")),
@@ -173,6 +193,7 @@ impl Fx<'_, '_> {
                 if decl.mutable {
                     return Err(unsupported("a mutable static"));
                 }
+                let data = self.data_place(Data::Static(x.clone()));
                 match &decl.init {
                     // A `str` place is its bytes as a slice; the static
                     // stores them as an array.
@@ -181,14 +202,14 @@ impl Fx<'_, '_> {
                         self.emit(Stmt::Assign(
                             Place::local(tmp),
                             Value::Range(
-                                Place::static_(i),
+                                data,
                                 Index::Literal(0),
                                 Index::Literal(value.len() as u64),
                             ),
                         ));
                         PlaceL::Whole(Place::local(tmp), Ty::Str)
                     }
-                    _ => PlaceL::Whole(Place::static_(i), decl.ty.clone()),
+                    _ => PlaceL::Whole(data, decl.ty.clone()),
                 }
             }
             c::Place::Field { p, f } => match self.place(p)? {
@@ -1868,6 +1889,7 @@ impl<'a, 'p> Fx<'a, 'p> {
             shared: None,
             scope: vec![],
             tables: vec![],
+            data: vec![],
         }
     }
 
@@ -1935,6 +1957,7 @@ impl<'a, 'p> Fx<'a, 'p> {
             types: self.types,
             callees: self.callees,
             tables: self.tables,
+            data: self.data,
         }
     }
 }

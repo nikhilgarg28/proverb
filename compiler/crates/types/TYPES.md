@@ -35,6 +35,38 @@ is checked against the signatures alone, never against another body
 (`mod.check`). Bodies do not depend on each other, so they are checked in
 parallel, and so are the files whose signatures are read.
 
+A signature containing `unfold!` has a separate visibility check
+(`logic.unfold.privacy`). Workers report the selected openings in signatures
+and direct references to restricted fields and helpers in logic bodies.
+The ordered collector checks one layer of these references against the
+audience of the signature and its receiver. A replayed opening refers to
+the current definition by identity, so a change in that definition can
+invalidate the signature even when the caller's types are reused.
+
+With a checked standard library, `check_for_export` exports each client
+function on the worker that checked or replayed it. `ExportRequests::check`
+also lets a consumer receive the provisional typed tree there. The
+`indexed` callback sees the revision's declaration identities before
+dispatch. A consumer can request a declaration by its RFC 0056 identity
+and pass the same `proverb_work::Requests` to elaboration and Core
+checking. The elaborator carries source identities in `FnOrigins` for
+the mapping required by `BodySchedule`. A request raises
+the priority of an existing job. Dropping the last ticket at that priority
+withdraws the hint. Jobs already dispatched run to completion.
+
+Callbacks can enqueue more work. Waiting for that work inside a callback
+could block the only worker. The ordered collector still checks the whole
+target and reports errors in source order. The provisional tree carries
+no proof of acceptance. Elaboration waits for the declaration environment,
+and only Core can admit the result.
+
+Direct export releases each function's expression types, local maps and
+implementation evidence once the worker has built its tree. The tree
+itself retains the evidence for elaboration. Call sites and selected
+callees still feed the checks for unused imports and calls to foreign
+functions without a trust reason. Clients that need the original maps
+can request a batch check with locals.
+
 Block-local function signatures use the declaration index produced during
 name resolution. Finding those declarations requires no additional walk of
 function bodies in this stage.
@@ -291,3 +323,10 @@ scope engine for Copy/Discard evidence. An evidence-only generic call still
 checks its declared class bounds; omitting a runtime carrier does not waive
 Discard. Logical body typing remains in typed elaboration and core admission,
 not in this crate's runtime-body checker or its Lean frontend comparison.
+
+Chapter 13 typed export preserves the distinction between checked class
+attributes, the default structural Model, and requests for a generated
+trait implementation. Until expansion and checking of generated impls
+are available, the latter stop export at the derive with P0900. The
+resolver's identity determines which case applies, including for aliases.
+This stop gives no verdict on whether the fields implement the trait.

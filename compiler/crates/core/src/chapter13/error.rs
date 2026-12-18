@@ -214,6 +214,22 @@ impl fmt::Display for Rule {
     }
 }
 
+/// Extra context for source diagnostics. This is attached only when a
+/// particular premise fails. The portable judgment shared with Lean
+/// consists of the declaration, rule, path and detail alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cause {
+    UnavailableCopy,
+    UnavailableMove,
+    AliasIncomplete,
+    NoDrop,
+    LocalRoot,
+    DependentField,
+    OverlappingResults,
+    BindingType,
+    TraitSignature,
+}
+
 /// A rejection. `decl` names the function whose signature or body is
 /// rejected, empty for the program as a whole. `path` locates the
 /// statement in the body: `[n]` is the `n`th statement of the body's chain
@@ -221,7 +237,7 @@ impl fmt::Display for Rule {
 /// `n`th statement, where a `case`'s children are its arms in order and a
 /// `join`'s or `loop`'s are its body (0) and its rest (1). An error outside
 /// any statement has the empty path.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Eq, Serialize, Deserialize)]
 pub struct CoreError {
     #[serde(default)]
     pub decl: String,
@@ -229,6 +245,19 @@ pub struct CoreError {
     #[serde(default)]
     pub path: Vec<u32>,
     pub detail: String,
+    #[serde(skip)]
+    pub cause: Option<Cause>,
+}
+
+// Equality is equality of the four model fields, including the exact
+// detail. A diagnostic hint is local to a check and absent after replay.
+impl PartialEq for CoreError {
+    fn eq(&self, other: &Self) -> bool {
+        self.rule == other.rule
+            && self.decl == other.decl
+            && self.path == other.path
+            && self.detail == other.detail
+    }
 }
 
 impl CoreError {
@@ -238,7 +267,13 @@ impl CoreError {
             rule,
             path: vec![],
             detail: detail.into(),
+            cause: None,
         }
+    }
+
+    pub(super) fn because(mut self, cause: Cause) -> Self {
+        self.cause = Some(cause);
+        self
     }
 
     /// The error seen from the statement before: one further along the chain.

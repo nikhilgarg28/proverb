@@ -42,10 +42,42 @@ from `Checked` original core before any obligations can disappear. Erasure
 returns an `Executable` owning immutable runtime IR and the selected index;
 its token cannot be constructed independently or reused with a clone of the
 IR. All backends check this association before generating a launcher.
-The original signature must have no inputs, logical parameters, requirements
-or permission results, and must be an ordinary definition returning unit
-or u32. Pure postconditions remain checked. Library emission needs no entry.
+The original signature must be an ordinary definition returning unit or
+u32 without arguments, logical parameters or permission results. The legacy
+launcher requires an empty needs list. Chapter 13 grants only the requested
+root permissions, each once and by value, to main or a test entry. Both
+use `validate_entry_roots` before erasure. Ordinary calls must still supply
+the evidence. Pure postconditions remain checked. Library emission needs no entry.
 
 `native_layout` computes the shared Linux x86-64 layout for Cranelift and LLVM.
 It is only used after verification; it does not establish source soundness.
 Extern layouts obey C field order/padding. Other layouts remain private.
+
+## Packed IR
+
+[UnitRequest::selected](src/unit.rs) checks the selected closure against
+the supported instruction and ABI subset before launch. It uses the AOT
+layout algorithm and shares computed layouts across that closure. Each
+request pins the verified revision. Only first demand builds a local
+`UnitPlan` with root signature, locals, imported signatures, types and
+relocations. Instructions remain in the original arena until requested.
+
+Each packed record starts with the bytes `PVIR` and version byte `1`.
+Postcard encodes the header, instruction count and instruction sequence.
+Indices are local. Signed and unsigned integer constants have distinct tags.
+The schema is private to one compiler build. Changing enum order or layout
+requires a new compiler identity. The record omits callee bodies and the
+compiler's proof state.
+
+An IR hit supplies the actual instructions used by Cranelift. The decoder
+rejects trailing bytes, a different header or a different instruction
+fingerprint. The compiler and target are part of the surrounding artifact
+keys. A record cannot substitute for checking a program. Native cache hits
+skip this decoder. The current Cranelift adapter reconstructs one owned
+arena per object job, leaving unrelated records untouched.
+
+A live consumer can pass the previous `VerifiedProgram` to
+`VerifiedProgram::for_revision`. The interface check carries over only for
+the exact immutable program retained by the erasure session. A new link
+requires a complete interface check, even when the edit only renamed a
+proof. Each launch still checks its own requested bindings and entry ABI.

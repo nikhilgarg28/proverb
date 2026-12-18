@@ -27,6 +27,7 @@ use super::{
     Stmt, Target, Tm, Ty, TyParam,
 };
 
+use super::error::Cause;
 pub use super::error::{CoreError, Rule};
 
 /// A rejection, with the rule that rejects.
@@ -35,12 +36,15 @@ pub type Chk<T> = Result<T, CoreError>;
 macro_rules! need {
     ($b:expr, $r:expr, $($m:tt)+) => {
         if !$b {
-            return Err(CoreError::new($r, format!($($m)+)));
+            fail!($r, $($m)+);
         }
     };
 }
 
 macro_rules! fail {
+    ($r:expr, $cause:path, $($m:tt)+) => {
+        return Err(CoreError::new($r, format!($($m)+)).because($cause))
+    };
     ($r:expr, $($m:tt)+) => {
         return Err(CoreError::new($r, format!($($m)+)))
     };
@@ -260,7 +264,7 @@ pub struct Checker<'k, 'p, 'x> {
 /// proposition to prove. The checker checks the proof it returns as it
 /// checks a written one, so a search can make a program fail, never pass
 /// wrongly.
-pub trait Search {
+pub trait Search: Sync {
     fn solve(
         &self,
         k: &Kernel<'_>,
@@ -1071,7 +1075,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         }
                     },
                     Content::Moved => {
-                        fail!(Rule::CheckUnpack, "the field {f} of a moved-out place")
+                        fail!(
+                            Rule::CheckUnpack,
+                            Cause::UnavailableMove,
+                            "the field {f} of a moved-out place"
+                        )
                     }
                     Content::AnyOpen(..) => fail!(
                         Rule::AnyOpen,
@@ -1188,7 +1196,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             Operand::Copy { p } => {
                 let (rp, t, c) = self.place(s, p)?;
                 let Content::Whole(w) = c else {
-                    fail!(Rule::CheckCopy, "the place is not whole")
+                    fail!(
+                        Rule::CheckCopy,
+                        Cause::UnavailableCopy,
+                        "the place is not whole"
+                    )
                 };
                 need!(k.copy(self.st, &t), Rule::CheckCopy, "the type is not Copy");
                 need!(
@@ -1206,7 +1218,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             Operand::Move { p } => {
                 let (rp, t, c) = self.place(s, p)?;
                 let Content::Whole(w) = c else {
-                    fail!(Rule::CheckMove, "the place is not whole")
+                    fail!(
+                        Rule::CheckMove,
+                        Cause::UnavailableMove,
+                        "the place is not whole"
+                    )
                 };
                 need!(!k.copy(self.st, &t), Rule::CheckMove, "the type is Copy");
                 need!(
@@ -1764,6 +1780,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             fs.intrinsic != Some(super::Intrinsic::Drop)
                 || f.types.iter().all(|t| self.k.droppable(self.st, t)),
             Rule::CtxDrop,
+            Cause::NoDrop,
             "no drop exists for the type"
         );
         let (s1, inst1, mut ws, mut used) = self.args(s.clone(), args, &fs.params, inst0)?;
@@ -2621,7 +2638,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     "the hold of a path binds nothing"
                 );
                 let Content::Whole(t) = l.content else {
-                    fail!(Rule::CheckRelease, "the held place is not whole")
+                    fail!(
+                        Rule::CheckRelease,
+                        Cause::AliasIncomplete,
+                        "the held place is not whole"
+                    )
                 };
                 self.writes(s.drop_hold(x), rp, Content::Whole(t))
             }
@@ -2771,6 +2792,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         need!(
                             *m != Mode::Val,
                             Rule::CheckAccessorDef,
+                            Cause::LocalRoot,
                             "a local is not a root"
                         );
                         need!(
@@ -2780,7 +2802,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         );
                         Ok(vec![])
                     }
-                    None => fail!(Rule::CheckAccessorDef, "a local is not a root"),
+                    None => fail!(
+                        Rule::CheckAccessorDef,
+                        Cause::LocalRoot,
+                        "a local is not a root"
+                    ),
                 },
             },
         }
@@ -2844,6 +2870,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         need!(
                             !self.depended(s, p)?,
                             Rule::CheckAccessorDef,
+                            Cause::DependentField,
                             "an exclusive yielded place is a field another field of its parent depends on"
                         );
                     }
@@ -2868,6 +2895,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         need!(
                             !(*ex || qex) || !self.overlaps(&rp, &q),
                             Rule::CheckAccessorDef,
+                            Cause::OverlappingResults,
                             "an exclusive yielded place overlaps another"
                         );
                     }
@@ -3047,6 +3075,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 need!(
                     k.has_type(self.st, &s.logic, &value, &ty),
                     Rule::SyntaxTerms,
+                    Cause::BindingType,
                     "the term bound to {x} does not check"
                 );
                 // `core.ctx`: the entry keeps its value, as a primitive's
@@ -4349,6 +4378,7 @@ fn impls_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> {
                 if !ok {
                     fail!(
                         Rule::CheckTrait,
+                        Cause::TraitSignature,
                         "{f} does not have the signature of {}::{m} over Self",
                         t.name
                     )
@@ -4567,6 +4597,7 @@ fn impls_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> {
             {
                 fail!(
                     Rule::CheckTrait,
+                    Cause::TraitSignature,
                     "{f} does not have the signature of {}::{m}",
                     i.r#trait
                 )
@@ -6018,7 +6049,7 @@ pub fn check_program_with(
     p: &Program,
     search: Option<&dyn Search>,
 ) -> Chk<super::Fills> {
-    check_program_bodies(st, p, search, None, None)
+    check_parallel(st, p, search, None, 1)
 }
 
 /// Check a program that extends a checked library in its original
@@ -6029,7 +6060,92 @@ pub fn check_program_over(
     search: Option<&dyn Search>,
     library: &super::kernel::LibraryKernel,
 ) -> Chk<super::Fills> {
-    check_program_bodies(st, p, search, None, Some(library))
+    check_parallel(st, p, search, Some(library), 1)
+}
+
+/// Route a source body's proof obligations by its declaration identity.
+/// Elaborators can supply this mapping from their origins. Synthetic or
+/// hand-written Core without a source identity uses its canonical name.
+/// The identity only affects scheduling, never admission or proof reuse.
+#[derive(Clone, Copy)]
+pub struct BodySchedule<'a> {
+    pub schedule: proverb_work::Schedule<'a>,
+    pub identity: &'a dyn Fn(&str) -> Option<[u8; 32]>,
+}
+
+impl From<usize> for BodySchedule<'_> {
+    fn from(threads: usize) -> Self {
+        Self {
+            schedule: threads.into(),
+            identity: &|_| None,
+        }
+    }
+}
+
+/// The same global admission and body obligations as check_program_over.
+/// Only the final independent function judgments may run concurrently.
+pub fn check_parallel<'a>(
+    st: &mut Store,
+    p: &Program,
+    search: Option<&dyn Search>,
+    library: Option<&super::kernel::LibraryKernel>,
+    schedule: impl Into<BodySchedule<'a>>,
+) -> Chk<super::Fills> {
+    let fills = check_program_bodies(st, p, search, None, library, schedule.into(), None)?;
+    Ok(named(p, fills))
+}
+
+// Positions are local to this exact input. They never cross the checker
+// API. Only callers asking for the external format need owned names.
+#[derive(Clone, Copy)]
+enum Slot {
+    Ordinary(usize),
+    Erased(usize),
+}
+type Answers = Vec<(Slot, Vec<(u32, super::Tm)>)>;
+
+impl Slot {
+    fn name(self, p: &Program) -> &str {
+        match self {
+            Self::Ordinary(i) => &p.bodies[i].0,
+            Self::Erased(i) => &p.erased_fns[i].0,
+        }
+    }
+}
+
+fn named(p: &Program, fills: Answers) -> super::Fills {
+    fills
+        .into_iter()
+        .map(|(slot, terms)| (slot.name(p).to_owned(), terms))
+        .collect()
+}
+
+/// Write proofs into exactly the bodies that produced the obligations.
+/// On any error the input program remains unchanged. No name search or
+/// mutation of an already checked library prefix is needed.
+pub fn check_and_fill(
+    st: &mut Store,
+    p: &mut Program,
+    search: &dyn Search,
+    library: Option<&super::kernel::LibraryKernel>,
+    threads: usize,
+) -> Chk<()> {
+    let fills = check_program_bodies(st, p, Some(search), None, library, threads.into(), None)?;
+    apply_fills(st, p, fills);
+    Ok(())
+}
+
+fn apply_fills(st: &mut Store, p: &mut Program, fills: Answers) {
+    for (slot, terms) in fills {
+        let body = match slot {
+            Slot::Ordinary(i) => &mut p.bodies[i].1,
+            Slot::Erased(i) => {
+                let (_, (_, body)) = &mut p.erased_fns[i];
+                body.as_mut().expect("admitted erased function has a body")
+            }
+        };
+        body.fill(st, &terms);
+    }
 }
 
 /// `check_program_with`, going on past a function body the checker
@@ -6041,8 +6157,8 @@ pub fn check_program_each(
     search: Option<&dyn Search>,
 ) -> Chk<(super::Fills, Vec<CoreError>)> {
     let mut failed = vec![];
-    let fills = check_program_bodies(st, p, search, Some(&mut failed), None)?;
-    Ok((fills, failed))
+    let fills = check_program_bodies(st, p, search, Some(&mut failed), None, 1.into(), None)?;
+    Ok((named(p, fills), failed))
 }
 
 /// Each opaque premise has one declared type. No other premise may
@@ -6087,18 +6203,24 @@ fn held_rows_ok(st: &mut Store, sig: &FnSig) -> bool {
 /// Normalize the two serialized body representations before checking any
 /// calls. No declaration can shadow another source of callable signatures.
 struct Body<'a> {
+    slot: Slot,
     name: &'a str,
     sig: &'a FnSig,
     body: &'a Stmt,
     checked: bool,
 }
 
+struct BodyIndex<'a> {
+    jobs: Vec<Body<'a>>,
+    /// One bit per ordinary signature, in declaration order.
+    defined: Vec<bool>,
+}
+
 fn function_bodies<'a>(
     st: &mut Store,
     p: &'a Program,
     base: Option<&Program>,
-) -> Chk<Vec<Body<'a>>> {
-    use std::collections::{HashMap, HashSet};
+) -> Chk<BodyIndex<'a>> {
     need!(
         matches!(p.pointer_width, None | Some(32 | 64)),
         Rule::SyntaxDecls,
@@ -6109,16 +6231,19 @@ fn function_bodies<'a>(
         .iter()
         .flat_map(|r| super::kernel::record_fns(st, r))
         .collect();
-    let mut names = HashSet::new();
-    for name in p
+    // Only ordinary declarations admit a separately supplied body.
+    // All four sources share one namespace. Preserve diagnostic order
+    // even for programs with both duplicates and malformed signatures.
+    let mut names = crate::intern::FxMap::default();
+    for (name, slot) in p
         .fns
         .iter()
-        .chain(&p.trusted)
-        .chain(&records)
-        .map(|e| &e.0)
-        .chain(p.erased_fns.iter().map(|e| &e.0))
+        .enumerate()
+        .map(|(i, (name, _))| (name, Some(i)))
+        .chain(p.trusted.iter().chain(&records).map(|e| (&e.0, None)))
+        .chain(p.erased_fns.iter().map(|e| (&e.0, None)))
     {
-        if !names.insert(name) {
+        if names.insert(name, slot).is_some() {
             return Err(
                 CoreError::new(Rule::SyntaxFunctions, "duplicate function signature").in_decl(name),
             );
@@ -6141,8 +6266,7 @@ fn function_bodies<'a>(
             .in_decl(name));
         }
     }
-    let signatures: HashMap<_, _> = p.fns.iter().map(|(name, sig)| (name, sig)).collect();
-    let mut seen = HashSet::new();
+    let mut defined = vec![false; p.fns.len()];
     let mut bodies = Vec::with_capacity(p.erased_fns.len() + p.bodies.len());
     for (i, (name, (sig, body))) in p.erased_fns.iter().enumerate() {
         if !sig.erased {
@@ -6160,6 +6284,7 @@ fn function_bodies<'a>(
             .in_decl(name));
         };
         bodies.push(Body {
+            slot: Slot::Erased(i),
             name,
             sig,
             body,
@@ -6167,42 +6292,180 @@ fn function_bodies<'a>(
         });
     }
     for (i, (name, body)) in p.bodies.iter().enumerate() {
-        if !seen.insert(name) {
-            return Err(
-                CoreError::new(Rule::SyntaxFunctions, "duplicate function body").in_decl(name),
-            );
-        }
-        let Some(&sig) = signatures.get(name) else {
+        let Some(&Some(slot)) = names.get(name) else {
             return Err(
                 CoreError::new(Rule::SyntaxFunctions, "a body with no signature").in_decl(name),
             );
         };
+        if std::mem::replace(&mut defined[slot], true) {
+            return Err(
+                CoreError::new(Rule::SyntaxFunctions, "duplicate function body").in_decl(name),
+            );
+        }
+        let sig = &p.fns[slot].1;
         bodies.push(Body {
+            slot: Slot::Ordinary(i),
             name,
             sig,
             body,
             checked: base.is_some_and(|b| i < b.bodies.len()),
         });
     }
-    Ok(bodies)
+    Ok(BodyIndex {
+        jobs: bodies,
+        defined,
+    })
+}
+
+/// Last successful check of fully elaborated Core in a live store. A
+/// session never imports verdicts from disk. The key includes all declarations
+/// (including generated trait-value logic), not just called signatures.
+#[derive(Default)]
+pub struct Session {
+    previous: Option<Snapshot>,
+    changed: Option<std::collections::HashSet<String>>,
+    reused: usize,
+}
+
+struct Snapshot {
+    lineage: Vec<proverb_store::terms::Layer>,
+    environment: Program,
+    bodies: crate::intern::FxMap<String, Stmt>,
+    // Sparse. Store only solutions that escaped checking, keyed by
+    // declaration name. Hole numbers and body positions are both local.
+    solutions: crate::intern::FxMap<String, Vec<(u32, super::Tm)>>,
+}
+
+/// Live checking of elaborated programs with proof holes. Keep search and
+/// the admitted library fixed for the lifetime of these results. The inner
+/// session is private so a strict check can never reuse an unfilled input.
+/// Use a deterministic search whose choices depend on the checked context.
+pub struct FillingSession<'lib, S> {
+    session: Session,
+    search: S,
+    library: Option<&'lib super::kernel::LibraryKernel>,
+}
+
+impl<'lib, S: Search> FillingSession<'lib, S> {
+    pub fn new(search: S, library: Option<&'lib super::kernel::LibraryKernel>) -> Self {
+        Self {
+            session: Session::default(),
+            search,
+            library,
+        }
+    }
+
+    /// Supply the unfilled revision each time. On success, write both
+    /// retained and fresh solutions into this revision's own body slots.
+    pub fn check_and_fill<'a>(
+        &mut self,
+        st: &mut Store,
+        p: &mut Program,
+        schedule: impl Into<BodySchedule<'a>>,
+    ) -> Chk<usize> {
+        let fills = check_program_bodies(
+            st,
+            p,
+            Some(&self.search),
+            None,
+            self.library,
+            schedule.into(),
+            Some(&mut self.session),
+        )?;
+        apply_fills(st, p, fills);
+        Ok(self.session.reused)
+    }
+
+    pub fn changed_bodies(&self) -> Option<&std::collections::HashSet<String>> {
+        self.session.changed_bodies()
+    }
+}
+
+impl Session {
+    /// Ordinary definitions added, edited or removed between the two
+    /// most recent successful checks. None requires full invalidation,
+    /// including on a change to any interface or store ancestry.
+    pub fn changed_bodies(&self) -> Option<&std::collections::HashSet<String>> {
+        self.changed.as_ref()
+    }
+
+    /// Re-run global checks even when every body is unchanged. Only a
+    /// successful check replaces the previous snapshot. This entry has
+    /// neither an external library prefix nor a proof-search callback.
+    pub fn check<'a>(
+        &mut self,
+        st: &mut Store,
+        p: &Program,
+        schedule: impl Into<BodySchedule<'a>>,
+    ) -> Chk<usize> {
+        check_program_bodies(st, p, None, None, None, schedule.into(), Some(self))?;
+        Ok(self.reused)
+    }
+}
+
+impl Snapshot {
+    fn capture(st: &Store, p: &Program, prefix: usize) -> Self {
+        let mut environment = p.clone();
+        let bodies = std::mem::take(&mut environment.bodies)
+            .into_suffix(prefix)
+            .collect();
+        Self {
+            lineage: st.lineage(),
+            environment,
+            bodies,
+            solutions: Default::default(),
+        }
+    }
+    fn matches(&self, st: &Store, p: &Program) -> bool {
+        // Store layers only grow. Equal numeric IDs in sibling layers
+        // cannot stand for one another.
+        let lineage = st.lineage();
+        if self.lineage.len() > lineage.len()
+            || self
+                .lineage
+                .iter()
+                .zip(lineage)
+                .any(|(a, b)| a.serial != b.serial)
+        {
+            return false;
+        }
+        // Compare borrowed declarations. The exhaustive pattern makes
+        // adding a Program field without deciding its role a build error.
+        macro_rules! same_environment {
+            ($($field:ident),+ $(,)?) => {{
+                let Program { bodies: _, $($field),+ } = p;
+                true $(&& $field == &self.environment.$field)+
+            }};
+        }
+        same_environment!(
+            pointer_width,
+            inductives,
+            definitions,
+            structs,
+            enums,
+            traits,
+            impls,
+            perms,
+            records,
+            fns,
+            trusted,
+            erased_fns,
+            statics,
+            bound,
+            reserved,
+        )
+    }
 }
 
 fn check_program_bodies(
     st: &mut Store,
     p: &Program,
     search: Option<&dyn Search>,
-    mut failed: Option<&mut Vec<CoreError>>,
+    failed: Option<&mut Vec<CoreError>>,
     library: Option<&super::kernel::LibraryKernel>,
-) -> Chk<super::Fills> {
-    let mut out = vec![];
-    // A rejected body ends the check, or is recorded and the check goes on.
-    let mut reject = |e: CoreError| match failed.as_deref_mut() {
-        Some(v) => {
-            v.push(e);
-            Ok(())
-        }
-        None => Err(e),
-    };
+    plan: BodySchedule<'_>,
+    session: Option<&mut Session>,
+) -> Chk<Answers> {
     let base = match library {
         None => None,
         Some(lib) => Some(lib.prefix(st, p).ok_or_else(|| {
@@ -6212,10 +6475,13 @@ fn check_program_bodies(
             )
         })?),
     };
-    let bodies = function_bodies(st, p, base)?;
+    let BodyIndex {
+        jobs: mut bodies,
+        defined,
+    } = function_bodies(st, p, base)?;
     // `core.any.kernel`: the constants of the trait value types it writes
     let p = &*super::any::with_any_types(st, p);
-    let mut k = Kernel::new_over(st, p, library);
+    let k = Kernel::new_over(st, p, library);
     if let Some((decl, why)) = k.admission_error() {
         return Err(CoreError::new(Rule::SyntaxDecls, why).in_decl(&decl));
     }
@@ -6224,7 +6490,7 @@ fn check_program_bodies(
     super::founded::finite_ok(p)?;
     bound_ok(p, st)?;
     copy_decls_ok(p)?;
-    for (name, sig) in &p.fns {
+    for (slot, (name, sig)) in p.fns.iter().enumerate() {
         if let Some(i) = sig.intrinsic {
             if !intrinsic_ok(i, sig) {
                 return Err(CoreError::new(
@@ -6233,7 +6499,7 @@ fn check_program_bodies(
                 )
                 .in_decl(name));
             }
-            if lookup(&p.bodies, name.as_str()).is_some() {
+            if defined[slot] {
                 return Err(
                     CoreError::new(Rule::CheckPrim, "a primitive operation has a body")
                         .in_decl(name),
@@ -6294,10 +6560,8 @@ fn check_program_bodies(
     }
     // `core.check.call`: only a trusted function, which has no
     // body, gives logical results ahead of its result
-    for (name, sig) in &p.fns {
-        if sig.results != 0
-            && (lookup(&p.bodies, name.as_str()).is_some() || sig.results > sig.gives.len())
-        {
+    for (slot, (name, sig)) in p.fns.iter().enumerate() {
+        if sig.results != 0 && (defined[slot] || sig.results > sig.gives.len()) {
             return Err(CoreError::new(
                 Rule::CheckCall,
                 "a function with a body gives logical results ahead of its result",
@@ -6322,7 +6586,164 @@ fn check_program_bodies(
         .collect();
     erase::erased_acyclic(&p.traits, &p.impls, &erased_bodies)?;
     impls_ok(&k, st, base)?;
+    if let Some(session) = session {
+        // A partial, diagnostic-only pass must never publish judgments.
+        assert!(failed.is_none());
+        let prefix = base.map_or(0, |b| b.bodies.len());
+        let previous = session.previous.as_mut().filter(|old| old.matches(st, p));
+        let mut changed = Vec::new();
+        let mut replay = Answers::new();
+        let mut reused = 0;
+        if let Some(old) = &previous {
+            for job in &mut bodies {
+                if job.checked {
+                    continue; // the validated library prefix is never a client result
+                }
+                // The matching environment includes the entire erased_fns
+                // row, including its body. Ordinary bodies compare by name.
+                if matches!(job.slot, Slot::Erased(_)) || old.bodies.get(job.name) == Some(job.body)
+                {
+                    job.checked = true;
+                    reused += 1;
+                    if let Some(terms) = old.solutions.get(job.name) {
+                        replay.push((job.slot, terms.clone()));
+                    }
+                } else {
+                    changed.push((job.name, job.body));
+                }
+            }
+        }
+        let mut fills = check_local(st, k, bodies, search, None, plan)?;
+        // Commit only after success. A changed body can refer to a new
+        // layer, so even partial updates must advance the store lineage.
+        if let Some(old) = previous {
+            let mut edits = std::collections::HashSet::new();
+            if !changed.is_empty() {
+                old.lineage = st.lineage();
+                for (name, body) in changed {
+                    edits.insert(name.to_owned());
+                    old.bodies.insert(name.to_owned(), body.clone());
+                }
+            }
+            if old.bodies.len() != p.bodies.len() - prefix {
+                let live: std::collections::HashSet<_> = p
+                    .bodies
+                    .iter()
+                    .skip(prefix)
+                    .map(|(n, _)| n.as_str())
+                    .collect();
+                old.bodies.retain(|name, _| {
+                    if live.contains(name.as_str()) {
+                        true
+                    } else {
+                        edits.insert(name.clone());
+                        false
+                    }
+                });
+            }
+            // A body can lose its last hole or disappear altogether.
+            for name in &edits {
+                old.solutions.remove(name);
+            }
+            session.changed = Some(edits);
+        } else {
+            session.changed = None;
+            session.previous = Some(Snapshot::capture(st, p, prefix));
+        }
+        let snapshot = session.previous.as_mut().unwrap();
+        for (slot, terms) in &fills {
+            snapshot
+                .solutions
+                .insert(slot.name(p).to_owned(), terms.clone());
+        }
+        session.reused = reused;
+        fills.append(&mut replay);
+        return Ok(fills);
+    }
+    check_local(st, k, bodies, search, failed, plan)
+}
+
+fn check_local(
+    st: &mut Store,
+    mut k: Kernel<'_>,
+    bodies: Vec<Body<'_>>,
+    search: Option<&dyn Search>,
+    mut failed: Option<&mut Vec<CoreError>>,
+    plan: BodySchedule<'_>,
+) -> Chk<Answers> {
+    let mut out = vec![];
+    // A rejected body ends the check, or is recorded and the check goes on.
+    let mut reject = |e: CoreError| match failed.as_deref_mut() {
+        Some(v) => {
+            v.push(e);
+            Ok(())
+        }
+        None => Err(e),
+    };
+    let schedule = plan.schedule;
+    let reorder = schedule.requests.is_some() || proverb_work::workers(schedule.threads) > 1;
+    if reorder && bodies.iter().filter(|b| !b.checked).nth(1).is_some() {
+        use super::ids::{Ids, Moved};
+        use std::sync::Arc;
+        let shared = Arc::new(std::mem::take(st));
+        *st = Store::over_sealed(shared.clone());
+        let mut jobs = bodies;
+        jobs.retain(|b| !b.checked);
+        let jobs = &jobs;
+        let shared = &shared;
+        schedule.ordered_with(
+            jobs.len(),
+            |i| {
+                let name = jobs[i].name;
+                (plan.identity)(name).unwrap_or_else(|| *blake3::hash(name.as_bytes()).as_bytes())
+            },
+            || {
+                // Fork the admitted logic once per worker. Its cached
+                // judgments and telescope never leave its own term store.
+                let logic = k.worker();
+                move || {
+                    let mut kernel = logic();
+                    let mut local = Store::over_sealed(shared.clone());
+                    move |i: usize| {
+                        let job = &jobs[i];
+                        kernel.scope = super::any::fn_scope(&mut local, job.sig, job.body);
+                        let mut fills =
+                            check_fn_with(&kernel, &mut local, job.sig, job.body, search)?;
+                        if fills.is_empty() {
+                            return Ok(None);
+                        }
+                        // Only escaping terms need to leave the worker.
+                        // Keep checking other bodies while the reducer
+                        // interns these terms in declaration order.
+                        let mut terms = Store::over_sealed(shared.clone());
+                        let mut moved = Moved::new(&local, &mut terms);
+                        for (_, term) in &mut fills {
+                            *term = moved.tm(*term);
+                        }
+                        Ok(Some((terms, fills)))
+                    }
+                }
+            },
+            |i, result: Chk<_>| {
+                let job = &jobs[i];
+                match result {
+                    Ok(Some((terms, mut fills))) => {
+                        let mut moved = Moved::new(&terms, st);
+                        for (_, term) in &mut fills {
+                            *term = moved.tm(*term);
+                        }
+                        out.push((job.slot, fills));
+                    }
+                    Ok(None) => {}
+                    Err(e) => reject(e.in_decl(job.name))?,
+                }
+                Ok::<_, CoreError>(())
+            },
+        )?;
+        return Ok(out);
+    }
     for Body {
+        slot,
         name,
         sig,
         body,
@@ -6334,7 +6755,7 @@ fn check_program_bodies(
         }
         k.scope = super::any::fn_scope(st, sig, body);
         match check_fn_with(&k, st, sig, body, search) {
-            Ok(fs) if !fs.is_empty() => out.push((name.to_owned(), fs)),
+            Ok(fs) if !fs.is_empty() => out.push((slot, fs)),
             Ok(_) => {}
             Err(e) => reject(e.in_decl(name))?,
         }

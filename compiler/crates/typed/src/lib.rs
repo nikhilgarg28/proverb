@@ -64,6 +64,10 @@ pub struct TypedDecl {
     /// in): each path's item, std only.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub langs: Vec<(PathId, String)>,
+    /// Direct body dependencies of explicit `unfold!` expressions, in
+    /// first-use order. Only the expression itself licenses proof transport.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub opened_bodies: Vec<PathId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -892,6 +896,9 @@ pub enum ExprKind {
         name: String,
         args: Vec<Expr>,
     },
+    /// `prove!(p) by compute` requires a certificate of computation.
+    /// It cannot fall back to the search for an ordinary proof hole.
+    ByCompute(Box<Expr>),
 }
 
 /// An entry of a loop's `gives` (`ops.loop.gives`): its proof's type,
@@ -1142,6 +1149,7 @@ mod tests {
         let decl = TypedDecl {
             lang: None,
             langs: vec![],
+            opened_bodies: vec![],
             path: PathId(0),
             paths: vec!["app::main".into()],
             file: 0,

@@ -70,12 +70,15 @@ pub enum Core {
     Chapter13(Box<Chapter13>),
 }
 pub struct Chapter13 {
-    /// The store of the program's terms, sealed: a layer over the
-    /// library's, which checking extends with a layer of its own.
-    pub store: std::sync::Arc<proverb_store::terms::Store>,
+    /// The program's private layer over the sealed library.
+    pub store: proverb_store::terms::Store,
     /// The program after the toolchain's checked standard library (and
     /// the prelude).
     pub program: proverb_core::chapter13::Program,
+    pub source: Chapter13Source,
+}
+pub struct Chapter13Source {
+    pub requests: Option<proverb_work::Requests>,
     /// The library's logical declarations, admitted once.
     pub library_kernel: Option<std::sync::Arc<proverb_core::chapter13::kernel::LibraryKernel>>,
     /// Where each function's statements come from in the source.
@@ -85,6 +88,11 @@ pub struct Chapter13 {
 }
 pub struct Loaded {
     pub core: Core,
+    pub metadata: Metadata,
+}
+/// Source locations, test registration and artifact context remain
+/// available while checking mutates the program and its term store.
+pub struct Metadata {
     pub files: Vec<SourceFile>,
     pub locations: Vec<Location>,
     pub tests: Vec<crate::testing::Test>,
@@ -92,30 +100,39 @@ pub struct Loaded {
     pub cache: Option<crate::cache::TargetCache>,
     pub frontend_key: Option<[u8; 32]>,
 }
-impl Loaded {
-    /// Report a failure of the chapter 13 path at the source statement it
-    /// is at, when the error names a function and a statement path that the
-    /// function's origins map to a node; otherwise give it back.
+pub(crate) fn report_source_error(
+    file: &SourceFile,
+    error: &proverb_elab::from_typed::SourceError,
+    node: u32,
+    json: bool,
+) -> Failure {
+    let at = file.tree.node(node);
+    let message = error.message.render(at.text(&file.text));
+    let d = Diagnostic::new(Code(error.code), message, at.span(), "here").help(error.help.clone());
+    diagnostic(file, &d, json);
+    Failure::reported()
+}
+
+impl Metadata {
+    /// Report a Chapter 13 failure at a statement or, for a declaration
+    /// error, at the function itself. Fall back to the input file when
+    /// the function has no source origin.
     pub fn report_chapter13(
         &self,
-        error: &proverb_erase::Error,
+        source: &Chapter13Source,
+        function: Option<&str>,
+        path: Option<&[u32]>,
         failure: Failure,
         json: bool,
     ) -> Failure {
-        let Core::Chapter13(source) = &self.core else {
-            return failure;
-        };
-        let Some(f) = error
-            .function
-            .as_deref()
-            .and_then(|name| source.origins.iter().find(|o| o.name == name))
+        let Some(f) = function.and_then(|name| source.origins.iter().find(|o| o.name == name))
         else {
             return failure;
         };
         let file = &self.files[f.file as usize];
         // The statement's own node where the origins map it, else the
         // function's declaration.
-        let node = f.origins.node_at(&error.path).unwrap_or(f.decl);
+        let node = path.and_then(|p| f.origins.node_at(p)).unwrap_or(f.decl);
         let span = file.tree.node(node.0).span();
         let d =
             Diagnostic::new(Code(failure.code), failure.message, span, "here").help(failure.help);
@@ -312,7 +329,8 @@ fn read_manifest_sources(
             .map_err(|e| Failure::io(&dir.join(&selected.root), e))?;
         trusted.push(crate::dependency_trust::Declaration::first(&crate_input));
         if index == 0 && options.test_build {
-            report_wrappers = crate::testing::add_report_wrappers(&mut crate_input)?;
+            report_wrappers =
+                crate::testing::add_report_wrappers(&mut crate_input, options.chapter13)?;
         }
         if index != 0 {
             // Aliases govern user lookup. The index keeps same-named local
@@ -439,6 +457,26 @@ pub fn load(
     protected: &mut Vec<PathBuf>,
     package: Option<PackageInput<'_>>,
 ) -> Result<Loaded> {
+    load_in(options, timings, protected, package, None)
+}
+
+#[derive(Default)]
+pub struct FrontendSession {
+    pub(super) terms: Option<proverb_store::terms::Store>,
+    elaboration: proverb_elab::from_typed::ElaborationCache,
+}
+
+/// Retain the target's store across elaborations. Transfer it with the
+/// resulting program only after the complete frontend succeeds. If a
+/// later target fails while this one is pending, the empty slot forces
+/// a fresh store (and invalidates the old session through its lineage).
+pub fn load_in(
+    options: &Options,
+    timings: &mut Timings,
+    protected: &mut Vec<PathBuf>,
+    package: Option<PackageInput<'_>>,
+    session: Option<(&crate::testing::HarnessOptions, &mut FrontendSession)>,
+) -> Result<Loaded> {
     if options.core {
         let path = &options.paths[0];
         let text = timings
@@ -462,12 +500,14 @@ pub fn load(
         })?;
         return Ok(Loaded {
             core: Core::Legacy(Box::new(program)),
-            files: vec![],
-            locations: vec![],
-            tests: vec![],
-            inputs: vec![path.clone()],
-            cache: None,
-            frontend_key: None,
+            metadata: Metadata {
+                files: vec![],
+                locations: vec![],
+                tests: vec![],
+                inputs: vec![path.clone()],
+                cache: None,
+                frontend_key: None,
+            },
         });
     }
     let mut report_wrappers = Vec::new();
@@ -499,16 +539,15 @@ pub fn load(
             report_wrappers: wrappers,
         } = read_manifest_sources(options, &package, &graph, timings, protected)?;
         report_wrappers = wrappers;
-        if cache.is_some()
-            && !options.types
-            && !options.chapter13
-            && parsed.iter().all(|p| p.diags.is_empty())
-        {
+        if cache.is_some() && !options.types && parsed.iter().all(|p| p.diags.is_empty()) {
             frontend_key = Some(timings.measure("selected-source-key", || {
                 selected_source_key(&sources, &parsed, &organization)
             }));
         }
-        if let (Some(key), Some(target_cache)) = (frontend_key, &cache) {
+        // Only legacy Core has a serialized whole-front-end fast path.
+        if !options.chapter13
+            && let (Some(key), Some(target_cache)) = (frontend_key, &cache)
+        {
             let remembered: Option<Frontend> = timings.measure("frontend-cache-read", || {
                 target_cache.read_keyed("frontend.json", key)
             });
@@ -546,12 +585,14 @@ pub fn load(
                 })?;
                 return Ok(Loaded {
                     core: Core::Legacy(Box::new(program)),
-                    files,
-                    locations,
-                    tests,
-                    inputs,
-                    cache,
-                    frontend_key,
+                    metadata: Metadata {
+                        files,
+                        locations,
+                        tests,
+                        inputs,
+                        cache,
+                        frontend_key,
+                    },
                 });
             }
             timings.reuse("frontend", 0, 1);
@@ -643,8 +684,40 @@ pub fn load(
     if resolved.errors() > 0 {
         return Err(Failure::reported());
     }
+    let roots = session.as_ref().map_or_else(Vec::new, |(flags, _)| {
+        flags.launch_roots(&report_wrappers, &resolved.world)
+    });
+    let requests = (!roots.is_empty() && prefix.is_some()).then(proverb_work::Requests::default);
+    let export = |prefix: &proverb_types::TypesPrefix, cache| {
+        let Some(requests) = &requests else {
+            return proverb_types::check_for_export(
+                prefix,
+                &resolved,
+                options.threads,
+                options.target,
+                cache,
+            );
+        };
+        proverb_types::ExportRequests {
+            priorities: requests,
+            indexed: Some(&|ids| {
+                for &(file, node) in &roots {
+                    if let Some(key) = ids.of(file, node) {
+                        requests.add(key, proverb_work::Priority::Launch);
+                    }
+                }
+            }),
+            ready: &|_, _| {},
+        }
+        .check(prefix, &resolved, options.threads, options.target, cache)
+    };
     let checked = if let Some(cache) = cache.as_ref().filter(|_| frontend_key.is_some()) {
         let (checked, reuse) = timings.measure("typecheck", || {
+            if options.chapter13
+                && let Some(prefix) = &prefix
+            {
+                return export(&prefix.types, Some((cache, options.verify_incremental)));
+            }
             proverb_types::check_with_cache(
                 &resolved,
                 options.threads,
@@ -693,6 +766,7 @@ pub fn load(
         timings.measure("typecheck", || match &prefix {
             // the library's bodies are checked too: the stages after this
             // lower some of them from source
+            Some(prefix) if options.chapter13 => export(&prefix.types, None).0,
             Some(prefix) => proverb_types::check_with_prefix(
                 &prefix.types,
                 &resolved,
@@ -705,6 +779,9 @@ pub fn load(
             }
         })
     };
+    if checked.exported_functions() != 0 {
+        timings.reuse("typed-export", 0, checked.exported_functions());
+    }
     if options.types {
         print!("{}", checked.dump(&resolved));
     }
@@ -757,6 +834,17 @@ pub fn load(
         }
     }
     source_entry(&resolved, &checked, options)?;
+    let tests = if options.test_build {
+        discover_tests(
+            &resolved,
+            &checked,
+            &report_wrappers,
+            cache.as_ref(),
+            timings,
+        )?
+    } else {
+        vec![]
+    };
     if options.chapter13 {
         let main = root_main(&resolved, &checked)
             .map(|(id, _)| proverb_types::typed_out::fn_path(&resolved, &checked.sigs, id));
@@ -769,22 +857,34 @@ pub fn load(
         } else {
             Some(timings.measure("std-load", || crate::sysroot::load(width))?)
         };
-        let mut st = library
-            .as_ref()
-            .map_or_else(proverb_core::chapter13::new_store, |l| l.new_store());
+        let mut fresh = None;
+        let (terms, mut replay) = match session {
+            Some((_, s)) => (&mut s.terms, Some(&mut s.elaboration)),
+            None => (&mut fresh, None),
+        };
+        let st = terms.get_or_insert_with(|| {
+            library
+                .as_ref()
+                .map_or_else(proverb_core::chapter13::new_store, |l| l.new_store())
+        });
         let (program, origins) = timings
             .measure("chapter13-frontend", || match &library {
-                Some(library) => proverb_elab::from_source::chapter13_program_after(
-                    &mut st,
+                Some(library) => proverb_elab::from_source::chapter13_program_parallel(
+                    st,
                     &resolved,
-                    &checked,
+                    checked,
                     &library.env,
                     &library.program,
+                    proverb_work::Schedule {
+                        threads: options.threads,
+                        requests: requests.as_ref(),
+                    },
+                    replay.as_deref_mut(),
                 ),
-                None => proverb_elab::from_source::chapter13_program(
-                    &mut st, &resolved, &checked, width,
-                )
-                .map(|(p, origins)| (p.after(proverb_core::chapter13::prelude()), origins)),
+                None => {
+                    proverb_elab::from_source::chapter13_program(st, &resolved, &checked, width)
+                        .map(|(p, origins)| (p.after(proverb_core::chapter13::prelude()), origins))
+                }
             })
             .map_err(|stop| {
                 if let Some((source_error, node)) = &stop.diagnostic
@@ -795,16 +895,7 @@ pub fn load(
                         text: f.text.clone(),
                         tree: f.parsed.tree.clone(),
                     };
-                    let span = file.tree.node(node.0).span();
-                    let d = Diagnostic::new(
-                        Code(source_error.code),
-                        source_error.message,
-                        span,
-                        "here",
-                    )
-                    .help(source_error.help.clone());
-                    diagnostic(file, &d, options.json);
-                    return Failure::reported();
+                    return report_source_error(file, source_error, node.0, options.json);
                 }
                 if stop.internal {
                     return Failure::new(
@@ -822,6 +913,10 @@ pub fn load(
                     "Build without --chapter13.",
                 )
             })?;
+        if let (Some(cache), Some(_)) = (replay, &library) {
+            let (hits, misses) = cache.counts();
+            timings.reuse("elaborated-decl", hits, misses);
+        }
         // The language rejects unbounded instantiation even for an
         // unreachable function or a profile using shared bodies.
         if let Some(growth) = timings.measure("generic-growth", || {
@@ -855,33 +950,33 @@ pub fn load(
                 help,
             ));
         }
+        if let Some(c) = &cache {
+            timings.measure("source-artifacts-write", || c.publish_source_artifacts());
+        }
+        // Separate the runner namespace even if both pipelines read identical source.
+        let frontend_key =
+            frontend_key.map(|key| blake3::derive_key("proverb chapter13 runner v1", &key));
         return Ok(Loaded {
             core: Core::Chapter13(Box::new(Chapter13 {
-                store: std::sync::Arc::new(st),
+                store: terms.take().unwrap(),
                 program,
-                library_kernel: library.and_then(|l| l.kernel.clone()),
-                origins,
-                main,
+                source: Chapter13Source {
+                    requests,
+                    library_kernel: library.and_then(|l| l.kernel.clone()),
+                    origins,
+                    main,
+                },
             })),
-            files: source_files(resolved),
-            locations: vec![],
-            tests: vec![],
-            inputs,
-            cache: None,
-            frontend_key: None,
+            metadata: Metadata {
+                files: source_files(resolved),
+                locations: vec![],
+                tests,
+                inputs,
+                cache,
+                frontend_key,
+            },
         });
     }
-    let tests = if options.test_build {
-        discover_tests(
-            &resolved,
-            &checked,
-            &report_wrappers,
-            cache.as_ref(),
-            timings,
-        )?
-    } else {
-        vec![]
-    };
     let elaborated = if let Some(cache) = cache.as_ref().filter(|_| frontend_key.is_some()) {
         let (elaborated, reuse) = timings.measure("elaborate", || {
             proverb_elab::elaborate_with_cache(
@@ -972,12 +1067,14 @@ pub fn load(
     let files = source_files(resolved);
     Ok(Loaded {
         core: Core::Legacy(Box::new(elaborated.program)),
-        files,
-        locations,
-        tests,
-        inputs,
-        cache,
-        frontend_key,
+        metadata: Metadata {
+            files,
+            locations,
+            tests,
+            inputs,
+            cache,
+            frontend_key,
+        },
     })
 }
 
@@ -1169,7 +1266,7 @@ fn source_locations(
         .collect()
 }
 
-impl Loaded {
+impl Metadata {
     pub fn checked<'a>(
         &self,
         program: &'a proverb_core::Program,

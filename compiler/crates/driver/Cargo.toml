@@ -10,6 +10,7 @@ name = "proverb"
 path = "src/main.rs"
 
 [dependencies]
+proverb-work = { path = "../work" }
 proverb-package = { path = "../package" }
 proverb-target = { path = "../target_config" }
 proverb-store = { path = "../store" }
@@ -35,3 +36,28 @@ proverb-backend-llvm = { path = "../backend_llvm" }
 
 [dev-dependencies]
 proverb-testkit = { path = "../testkit" }
+
+[features]
+kv = ["dep:jitter-store", "dep:tokio"]
+jitter = ["kv", "dep:jitter", "dep:anyhow", "dep:async-trait"]
+
+[dependencies.jitter-store]
+path = "../../../jitter/store"
+optional = true
+
+[dependencies.jitter]
+path = "../../../jitter"
+optional = true
+
+[dependencies.tokio]
+version = "1"
+features = ["rt-multi-thread", "time", "net"]
+optional = true
+
+[dependencies.anyhow]
+version = "1"
+optional = true
+
+[dependencies.async-trait]
+version = "0.1"
+optional = true

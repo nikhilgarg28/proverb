@@ -4620,3 +4620,621 @@ fn chapter13_requires_consumption_before_automatic_field_cleanup() {
     );
     success(w.run(&args));
 }
+
+#[test]
+fn chapter13_test_bridges_are_checked_before_selection() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"suite\"\n");
+    w.write(
+        "src/lib.prvb",
+        r#"
+        #[test] fn passes() {}
+        mod inner { #[test] fn reports() -> Result<(), u32> { Err(4294967295u32) } }
+    "#,
+    );
+    let run = |selection: &str| {
+        w.run(&[
+            "test",
+            "--chapter13",
+            selection,
+            "--",
+            "--exact",
+            "--require-match",
+            "--format",
+            "json",
+        ])
+    };
+    let passed = success(run("passes"));
+    assert!(String::from_utf8_lossy(&passed.stdout).contains("\"status\":\"ok\""));
+    let failed = run("inner::reports");
+    assert!(!failed.status.success());
+    assert!(
+        String::from_utf8_lossy(&failed.stdout).contains("\"code\":4294967295"),
+        "{}",
+        text(&failed)
+    );
+    w.write(
+        "src/lib.prvb",
+        "#[test] fn passes() {} #[test] fn other() { let x = 4294967295u32 + 1u32; }",
+    );
+    let bad = run("passes");
+    assert!(
+        !bad.status.success() && text(&bad).contains("P0312"),
+        "{}",
+        text(&bad)
+    );
+    assert!(bad.stdout.is_empty());
+}
+
+#[cfg(feature = "kv")]
+#[test]
+fn chapter13_kv_replays_typed_bodies_across_processes() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"suite\"\n");
+    let check = || {
+        w.command(&["check", "--chapter13", "--timings", "--verify-incremental"])
+            .env("PROVERB_KV_DIR", w.0.join("db"))
+            .output()
+            .unwrap()
+    };
+    w.write(
+        "src/lib.prvb",
+        "fn leaf() -> u32 { 1u32 } fn caller() -> u32 { leaf() }",
+    );
+    let cold = success(check());
+    let (_, typed) = reuse_counts(&cold, "typed-body");
+    assert!(typed >= 2, "{}", text(&cold));
+    assert!(w.0.join("db/lmdb-v1/data.mdb").exists());
+    assert_reuse(&cold, "typed-export", 0, 2);
+    let warm = success(check());
+    assert_reuse(&warm, "typed-body", typed, 0);
+    // Replaying types still hands both functions to export.
+    assert_reuse(&warm, "typed-export", 0, 2);
+    w.write(
+        "src/lib.prvb",
+        "fn leaf() -> u32 { 2u32 } fn caller() -> u32 { leaf() }",
+    );
+    assert_reuse(&success(check()), "typed-body", typed - 1, 1);
+    w.write(
+        "src/lib.prvb",
+        "fn leaf() -> u32 { 4294967295u32 + 1u32 } fn caller() -> u32 { leaf() }",
+    );
+    let invalid = check();
+    assert!(
+        !invalid.status.success() && text(&invalid).contains("P0312"),
+        "{}",
+        text(&invalid)
+    );
+}
+
+#[cfg(feature = "jitter")]
+#[test]
+fn chapter13_jitter_reuses_callers_and_checks_before_guest_execution() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"suite\"\n");
+    let run = || {
+        w.command(&[
+            "test",
+            "--jitter",
+            "--release",
+            "--timings",
+            "probe",
+            "--",
+            "--exact",
+            "--require-match",
+            "--format",
+            "json",
+        ])
+        .env("PROVERB_KV_DIR", w.0.join("db"))
+        .output()
+        .unwrap()
+    };
+    let edit = |body: &str, other: &str| {
+        w.write(
+            "src/lib.prvb",
+            format!(
+                r#"
+        {other}
+        fn leaf() -> u32 {{ {body} }}
+        fn caller(take: bool) -> u32 {{ if take {{ leaf() }} else {{ untaken() }} }}
+        #[test] fn probe() -> Result<(),u32> {{ Err(caller(true)) }}
+    "#
+            ),
+        )
+    };
+    edit("37u32", "fn untaken() -> u32 { 10u32 }");
+    let cold = run();
+    let report = |out: &Output, code: u32| {
+        assert!(!out.status.success());
+        assert!(
+            String::from_utf8_lossy(&out.stdout).contains(&format!("\"code\":{code}")),
+            "{}",
+            text(out)
+        );
+    };
+    report(&cold, 37);
+    let (hits, compiled) = reuse_counts(&cold, "jitter-object");
+    assert_eq!(hits, 0);
+    assert!(compiled >= 3);
+    let warm = run();
+    report(&warm, 37);
+    assert_reuse(&warm, "jitter-object", compiled, 0);
+    assert_reuse(&warm, "jitter-ir", 0, 0);
+    assert!(text(&warm).contains(", 0 bytes packed, 0 bytes decoded"));
+    let resolved = text(&warm);
+    let fields: Vec<_> = resolved
+        .lines()
+        .find(|l| l.contains("jitter-unit"))
+        .unwrap()
+        .split_whitespace()
+        .collect();
+    assert_eq!(fields[1].parse::<usize>().unwrap(), compiled);
+    assert!(fields[3].parse::<usize>().unwrap() > compiled, "{resolved}");
+    edit("37u32", "fn untaken() -> u32 { 19u32 }");
+    let untaken = run();
+    report(&untaken, 37);
+    assert_reuse(&untaken, "jitter-object", compiled, 0);
+    edit(
+        "4294967295u32",
+        "#[test] fn unrelated() {} fn untaken() -> u32 { 19u32 }",
+    );
+    let changed = run();
+    report(&changed, u32::MAX);
+    assert_reuse(&changed, "jitter-object", compiled - 1, 1);
+    edit("42u32", "fn untaken() -> u32 { 4294967295u32 + 1u32 }");
+    let invalid = run();
+    assert!(
+        !invalid.status.success() && text(&invalid).contains("P0312"),
+        "{}",
+        text(&invalid)
+    );
+    assert!(invalid.stdout.is_empty());
+    assert!(!text(&invalid).contains("jitter-prepare"));
+
+    // The selected code is back at its original value and has warm native
+    // objects. An unreachable failed proof must still prevent every launch.
+    edit(
+        "37u32",
+        "fn untaken() -> u32 { 10u32 } fn obligation() -> u32 gives(@(false)) { 7u32 }",
+    );
+    let rejected = run();
+    assert!(
+        !rejected.status.success() && text(&rejected).contains("P0312"),
+        "{}",
+        text(&rejected)
+    );
+    assert!(rejected.stdout.is_empty());
+    assert!(!text(&rejected).contains("jitter-prepare"));
+
+    // Only the proof depends on the opened body. Changing it invalidates
+    // admission even with every native object present. Updating the law
+    // restores admission without invalidating the runtime units.
+    for (increment, expected) in [(1, 1), (2, 1), (2, 2)] {
+        edit(
+            "37u32",
+            &format!(
+                "fn untaken() -> u32 {{ 10u32 }}
+             logic fn next(n: Nat) -> Nat {{ n + {increment} }}
+             logic fn law(n: Nat) -> @(unfold!(next(n)) === n + {expected}) {{ _ }}"
+            ),
+        );
+        let result = run();
+        if increment == expected {
+            report(&result, 37);
+            assert_reuse(&result, "jitter-object", compiled, 0);
+            assert_reuse(&result, "jitter-ir", 0, 0);
+        } else {
+            assert!(
+                !result.status.success() && text(&result).contains("P0312"),
+                "{}",
+                text(&result)
+            );
+            assert!(result.stdout.is_empty() && !text(&result).contains("jitter-prepare"));
+        }
+    }
+
+    edit("37u32", "fn untaken() -> u32 { 10u32 }");
+    let restored = run();
+    report(&restored, 37);
+    assert_reuse(&restored, "jitter-object", compiled, 0);
+    assert_reuse(&restored, "jitter-ir", 0, 0);
+}
+
+#[cfg(feature = "jitter")]
+#[test]
+fn chapter13_jitter_and_aot_agree_on_selected_reports_and_fallback() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"suite\"\n");
+    w.write(
+        "src/lib.prvb",
+        r#"
+        #[test] fn passes() {}
+        #[test] fn reports() -> Result<(),u32> { Err(37u32) }
+    "#,
+    );
+    let run = |opts: &[&str]| {
+        let mut args = vec!["test", "--timings"];
+        args.extend_from_slice(opts);
+        args.extend(["--", "--format", "json", "--test-threads", "2"]);
+        let out = w.run(&args);
+        assert!(!out.status.success());
+        let rows: Vec<Value> = String::from_utf8(out.stdout.clone())
+            .unwrap()
+            .lines()
+            .map(|line| {
+                let mut event: Value = serde_json::from_str(line).unwrap();
+                event.as_object_mut().unwrap().remove("duration_seconds");
+                event
+            })
+            .collect();
+        assert!(rows.iter().any(|r| r["code"] == 37), "{}", text(&out));
+        (text(&out), rows)
+    };
+    let (log, lazy) = run(&["--jitter", "--release", "-j", "2"]);
+    assert!(log.contains("jitter-object"), "{log}");
+    let (fallback, shared) = run(&["--jitter", "-j", "1"]);
+    // The development profile's shared Result adapter uses witness data.
+    assert!(
+        fallback.contains("jitter-fallback") && !fallback.contains("jitter-object"),
+        "{fallback}"
+    );
+    let (_, eager) = run(&["--chapter13", "-j", "1"]);
+    assert_eq!(lazy, eager);
+    assert_eq!(shared, eager);
+}
+
+#[cfg(feature = "jitter")]
+#[test]
+fn chapter13_jitter_reuses_packed_ir_across_codegen_profiles() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"suite\"\n");
+    w.write("src/lib.prvb", "fn leaf() {} #[test] fn probe() {leaf()}");
+    let run = |profile: &str| {
+        let out = w
+            .command(&["test", "--jitter", "--timings", "--profile", profile])
+            .env("PROVERB_KV_DIR", w.0.join("db"))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", text(&out));
+        out
+    };
+    let cold = run("dev");
+    let (_, compiled) = reuse_counts(&cold, "jitter-ir");
+    assert!(compiled > 0);
+    let switch = run("release");
+    let (hits, packed) = reuse_counts(&switch, "jitter-ir");
+    assert!(hits > 0, "{}", text(&switch));
+    assert_eq!(packed, 0);
+    assert_reuse(&switch, "jitter-object", 0, hits);
+    assert!(text(&switch).contains(", 0 bytes packed, "));
+    assert!(!text(&switch).contains(" 0 bytes decoded"));
+    let warm = run("release");
+    assert_reuse(&warm, "jitter-object", hits, 0);
+    assert!(text(&warm).contains(", 0 bytes packed, 0 bytes decoded"));
+}
+
+#[test]
+fn chapter13_test_entries_only_grant_explicit_roots() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname=\"suite\"\n");
+    let edit = |need: &str, extra: &str| {
+        w.write("src/lib.prvb",format!("use std::perm::Abort; #[test] fn check() needs({need}) {{ assert(true); }} #[test] fn ok() {{}} {extra}"));
+    };
+    edit("Abort", "");
+    success(w.run(&["test", "--chapter13", "check"]));
+    edit("&Abort", "");
+    let invalid = w.run(&["test", "--chapter13", "ok", "--", "--list"]);
+    assert!(!invalid.status.success());
+    assert!(
+        text(&invalid).contains("P0904")
+            && text(&invalid).contains("test `check` takes its roots by value"),
+        "{}",
+        text(&invalid)
+    );
+    assert!(invalid.stdout.is_empty());
+    edit("Abort, Abort", "");
+    let duplicate = w.run(&["test", "--chapter13", "ok"]);
+    assert!(!duplicate.status.success());
+    assert!(
+        text(&duplicate).contains("P0904")
+            && text(&duplicate).contains("test `check` may list each root once"),
+        "{}",
+        text(&duplicate)
+    );
+    edit("Abort", "#[cfg(test)] fn caller() { check(); }");
+    let caller = w.run(&["test", "--chapter13", "ok"]);
+    assert!(!caller.status.success());
+    assert!(
+        text(&caller)
+            .contains("error[P0224]: no permission of type Abort is in scope for this call")
+            && text(&caller).contains("Ask the caller for `Abort`")
+            && caller.stdout.is_empty(),
+        "{}",
+        text(&caller)
+    );
+}
+
+#[test]
+fn chapter13_live_eager_requests_check_edits_and_recover() {
+    exercise_live_requests(false, false);
+}
+
+#[cfg(feature = "jitter")]
+#[test]
+fn chapter13_live_jitter_requests_check_edits_and_recover() {
+    exercise_live_requests(true, true);
+}
+
+#[cfg(feature = "jitter")]
+#[test]
+fn chapter13_live_jitter_keeps_memory_artifacts_across_images() {
+    exercise_live_requests(true, false);
+}
+
+fn exercise_live_requests(jitter: bool, persistent: bool) {
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::Stdio;
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"suite\"\n");
+    let mut args = vec!["test", "--session", "--release", "--timings", "-j", "2"];
+    if jitter {
+        args.push("--jitter");
+    }
+    if persistent {
+        args.push("report");
+    }
+    let log = w.0.join("stderr");
+    let mut command = w.command(&args);
+    if persistent {
+        command.env("PROVERB_KV_DIR", w.0.join("db"));
+    } else {
+        command.env_remove("PROVERB_KV_DIR");
+    }
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(fs::File::create(&log).unwrap())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut objects = 0;
+    // A changed signature invalidates the proof in an uncalled function.
+    // A repair by revert should see the last good judgments, even though
+    // the previous request could not run. The final request passes.
+    for (i, (value, needs, arg)) in [
+        (37, true, true),
+        (37, true, true),
+        (42, true, true),
+        (42, false, true),
+        (42, true, true),
+        (37, true, true),
+        (37, false, false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let result = if i == 6 { "Ok(())" } else { "Err(caller())" };
+        w.write(
+            "src/lib.prvb",
+            format!(
+                "fn leaf() -> u32 {{ {value}u32 }}
+            fn require(x: bool) needs(@(x === {needs})) {{}}
+            fn unused() {{ require({arg}); }}
+            fn caller() -> u32 {{ leaf() }}
+            #[test] fn report() -> Result<(),u32> {{ {result} }}"
+            ),
+        );
+        writeln!(input, "run").unwrap();
+        let mut events = Vec::new();
+        let done = loop {
+            let line = lines
+                .next()
+                .unwrap_or_else(|| panic!("{}", fs::read_to_string(&log).unwrap()))
+                .unwrap();
+            let row: Value = serde_json::from_str(&line).unwrap_or_else(|_| panic!("{line}"));
+            if row["event"] == "revision-complete" {
+                break row;
+            }
+            events.push(row);
+        };
+        assert_eq!(done["revision"], i + 1);
+        assert_eq!(done["success"], i == 6, "{events:?}");
+        let stages = done["stages"].as_array().unwrap();
+        let counts = |name: &str| {
+            stages
+                .iter()
+                .filter(|s| s["stage"] == name)
+                .map(|s| {
+                    (
+                        s["reused"].as_u64().unwrap(),
+                        s["recomputed"].as_u64().unwrap(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        // Raw elaboration is reusable independently of proof admission.
+        // Only production reached elaboration for the rejected edit, so
+        // reverting it rebuilds one raw declaration there and none in tests.
+        let dispatch = done["stages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["stage"] == "priority-dispatch");
+        if persistent && i != 3 {
+            // Every request types or replays the selected test. The cold
+            // request also dispatches elaboration and proof checking.
+            let jobs = dispatch.unwrap()["jobs"].as_u64().unwrap();
+            assert!(jobs >= 1);
+            if i == 0 {
+                assert_eq!(jobs, 3);
+            }
+        } else {
+            assert!(dispatch.is_none());
+        }
+        let raw = counts("elaborated-decl");
+        match i {
+            0 => assert_eq!(raw, [(0, 4), (0, 6)]),
+            1 => assert_eq!(raw, [(4, 0), (6, 0)]),
+            2 | 5 => assert_eq!(raw, [(3, 1), (5, 1)]),
+            3 => assert_eq!(raw, [(3, 1)]),
+            4 => assert_eq!(raw, [(3, 1), (6, 0)]),
+            6 => assert_eq!(raw, [(2, 2), (2, 4)]),
+            _ => unreachable!(),
+        }
+        if i == 3 {
+            assert!(events.iter().any(|e| e["code"] == "P0312"), "{events:?}");
+            assert!(!events.iter().any(|e| e.get("event").is_some()));
+            assert!(
+                !stages
+                    .iter()
+                    .any(|s| s["stage"] == "jitter-prepare" || s["stage"] == "test-erase")
+            );
+            continue;
+        }
+        if i != 6 {
+            assert!(events.iter().any(|e| e["code"] == value), "{events:?}");
+        }
+        for name in ["checked-body", "erased-instance", "verified-interface"] {
+            let both = counts(name);
+            assert_eq!(both.len(), 2, "{name} {both:?}");
+            for (hits, work) in both {
+                match i {
+                    0 | 6 => assert!(hits == 0 && work > 0, "{i} {name} {hits} {work}"),
+                    1 | 4 => assert!(hits > 0 && work == 0, "{i} {name} {hits} {work}"),
+                    _ => assert_eq!(work, 1, "{i} {name}"),
+                }
+            }
+        }
+        if jitter {
+            let native = counts("jitter-object");
+            match i {
+                0 => {
+                    assert_eq!(native.len(), 1);
+                    objects = native[0].1;
+                    assert!(objects >= 3);
+                }
+                1 | 4 | 5 => assert_eq!(native, [(objects, 0)]),
+                2 => assert_eq!(native, [(objects - 1, 1)]),
+                _ => {}
+            }
+        }
+    }
+    drop(input);
+    assert!(child.wait().unwrap().success());
+}
+
+/// Keep the manifest, root module, and executable selection intact. A
+/// library check does not ask the launcher to grant any permissions.
+#[test]
+fn chapter13_manifest_contracts_report_the_decided_source_and_reason() {
+    let fixtures =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-packages");
+    for (name, executable, code) in [
+        (
+            "impl-termination/derive-field-without.reject",
+            false,
+            Some("P0900"),
+        ),
+        ("trust-roots/import-lists-abort.accept", false, None),
+        (
+            "trust-roots/call-without-abort.reject",
+            false,
+            Some("P0224"),
+        ),
+        ("trust-roots/import-mints-root.reject", false, Some("P0115")),
+        (
+            "trust-roots/import-mints-root-in-field.reject",
+            false,
+            Some("P0115"),
+        ),
+        ("surface-grammar/early-return-fact.accept", false, None),
+        ("code-organization/logical-prove.accept", false, None),
+        (
+            "code-organization/logical-prove.reject",
+            false,
+            Some("P0312"),
+        ),
+        ("fn-entry/main-lists-roots.accept", true, None),
+        ("fn-entry/main-borrows-a-root.reject", true, Some("P0902")),
+        (
+            "fn-entry/main-lists-a-root-twice.reject",
+            true,
+            Some("P0902"),
+        ),
+        ("fn-entry/main-lists-a-proof.reject", true, Some("P0902")),
+        (
+            "fn-determined/expected-result-does-not-fix.reject",
+            false,
+            Some("P0201"),
+        ),
+        (
+            "unfold-term/signature-private-field.reject",
+            false,
+            Some("P0250"),
+        ),
+    ] {
+        let w = Workspace::new();
+        let fixture: Value =
+            serde_json::from_slice(&fs::read(fixtures.join(format!("{name}.json"))).unwrap())
+                .unwrap();
+        let entry = proverb_testkit::package_fixture::materialize(
+            &w.0.join("case"),
+            fixture["entry"].as_str().unwrap(),
+            &serde_json::from_value(fixture["files"].clone()).unwrap(),
+        )
+        .unwrap();
+        let mut command = w.command(&["check", "--chapter13", "--threads", "1", "--json"]);
+        command.current_dir(entry);
+        if executable {
+            command.arg("--executable");
+        }
+        let out = command.output().unwrap();
+        let Some(code) = code else {
+            assert!(out.status.success(), "{name}: {}", text(&out));
+            continue;
+        };
+        assert_eq!(out.status.code(), Some(1), "{name}: {}", text(&out));
+        let diagnostic: Value = serde_json::from_slice(&out.stdout)
+            .unwrap_or_else(|_| panic!("{name}: {}", text(&out)));
+        let expected = &fixture["error"];
+        assert_eq!(diagnostic["code"], code, "{name}: {diagnostic}");
+        assert!(
+            std::path::Path::new(diagnostic["file"].as_str().unwrap())
+                .ends_with(expected["path"].as_str().unwrap()),
+            "{name}: {diagnostic}"
+        );
+        assert!(
+            diagnostic["message"]
+                .as_str()
+                .unwrap()
+                .contains(expected["contains"].as_str().unwrap()),
+            "{name}: {diagnostic}"
+        );
+    }
+}
+
+#[test]
+fn chapter13_locates_false_computations_in_logical_definitions() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "logic fn wrong() -> @(2 === 3) {
+    prove!(2 === 3) by compute
+}
+fn main() {}",
+    );
+    let out = w.run(&["check", "--chapter13", "--loose", ".", "--json"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    let d: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(d["code"], "P0312", "{d}");
+    assert_eq!(d["primary"]["line"], 2, "{d}");
+    assert_eq!(d["message"], "cannot prove 2 === 3 by compute");
+}

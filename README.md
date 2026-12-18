@@ -44,6 +44,7 @@ Two rules shape the design:
 | `diagnostics/` | One page per error code |
 | `lean/` | The Lean model of the core |
 | `compiler/` | The compiler and the repository's checks |
+| [jitter/](jitter/README.md) | Standalone demand-driven native execution engine and shared artifact store |
 | `examples/` | Larger programs from the design studies |
 
 Anyone changing the repository starts with [AGENTS.md](AGENTS.md).

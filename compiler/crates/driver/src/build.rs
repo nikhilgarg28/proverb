@@ -2,7 +2,7 @@ use crate::{
     build_options::{Backend, Emit, HELP, Mode, Options},
     manifest::Resolution,
     package_graph::PackageGraph,
-    pipeline::{self, Chapter13, Core, Failure, Loaded, PackageInput, Result},
+    pipeline::{self, Chapter13, Chapter13Source, Core, Failure, Metadata, PackageInput, Result},
     timings::Timings,
     toolchain::Toolchain,
 };
@@ -14,6 +14,76 @@ use std::{
     process::{Command, ExitCode},
     sync::atomic::{AtomicUsize, Ordering},
 };
+
+/// Source diagnostics for failed premises of the checked program. A
+/// different premise of the same rule can still be a compiler error.
+fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
+    use proverb_core::chapter13::error::{Cause, Rule};
+    match e.cause {
+        Some(Cause::UnavailableCopy) => Failure::new(
+            303,
+            "this value is read before it is assigned on every path",
+            "Give it a value on every path that reaches this read.",
+        ),
+        Some(Cause::UnavailableMove) => Failure::new(
+            310,
+            "this value is no longer available on every path",
+            "Use the value before moving it, borrow it instead, or replace it before this use.",
+        ),
+        Some(Cause::AliasIncomplete) => Failure::new(
+            309,
+            "the borrowed place is missing a value when the alias ends",
+            "Replace the moved value before leaving this block, including on early exits.",
+        ),
+        Some(Cause::NoDrop) => Failure::new(
+            311,
+            "this value cannot be discarded",
+            "Consume or return the value on every path.",
+        ),
+        Some(Cause::LocalRoot) => Failure::new(
+            315,
+            "the returned place is local to this function",
+            "Return a place rooted in a borrowed parameter that outlives the call.",
+        ),
+        Some(Cause::DependentField) => Failure::new(
+            313,
+            "another field depends on the field returned for exclusive access",
+            "Return shared access, or update the dependent fields together.",
+        ),
+        Some(Cause::OverlappingResults) => Failure::new(
+            307,
+            "an exclusive result overlaps another returned place",
+            "Return disjoint places or use shared access for both results.",
+        ),
+        Some(Cause::BindingType) => Failure::new(
+            200,
+            "the term does not have the expected logical type",
+            "Check the proposition and its arguments. A callee's signature cannot open a logical body for the caller.",
+        ),
+        Some(Cause::TraitSignature) => Failure::new(
+            200,
+            "this method's `needs` and `gives` are not the contract its trait declares",
+            "State the trait's contract, or the same with its logic fns unfolded. A different guarantee belongs in a separate method.",
+        ),
+        None => match e.rule {
+            Rule::ElabHole => Failure::new(
+                312,
+                "no fact in scope proves what this needs",
+                "Establish the fact before this point with `needs` or an `assert`, or pass its proof.",
+            ),
+            Rule::CheckHold | Rule::CheckApart => Failure::new(
+                307,
+                e.detail.clone(),
+                "Use the alias, or end its block before accessing an overlapping place.",
+            ),
+            _ => Failure::new(
+                900,
+                format!("the chapter 13 checker rejected this program: {}", e.detail),
+                "Report this compiler bug. Build without --chapter13 meanwhile.",
+            ),
+        },
+    }
+}
 
 pub(crate) fn backend_error(message: String) -> Failure {
     if message.starts_with("invalid runtime IR:") || message.starts_with("compiler bug:") {
@@ -135,12 +205,13 @@ pub(crate) fn tool(command: &mut Command, stage: &str) -> Result<()> {
     Ok(())
 }
 fn build(
-    loaded: &Loaded,
+    core: &mut Core,
+    loaded: &Metadata,
     options: &Options,
     timings: &mut Timings,
     toolchain: Option<&Toolchain>,
 ) -> Result<Option<PathBuf>> {
-    let program = match &loaded.core {
+    let program = match core {
         Core::Legacy(program) => &**program,
         Core::Chapter13(source) => {
             return build_chapter13(source, loaded, options, timings, toolchain);
@@ -254,70 +325,63 @@ fn build(
     emit(ir, entry, loaded, options, timings, toolchain)
 }
 
-/// Build from a chapter 13 program: the chapter 13 checker, erasure, then
-/// the same backends as the old path.
-fn build_chapter13(
-    source: &Chapter13,
-    loaded: &Loaded,
+/// Builds and test targets use the same admission, filling, diagnostic and warning path.
+pub(crate) fn check_chapter13<'p>(
+    source: &Chapter13Source,
+    loaded: &Metadata,
     options: &Options,
     timings: &mut Timings,
-    toolchain: Option<&Toolchain>,
-) -> Result<Option<PathBuf>> {
-    use proverb_erase::chapter13::{Checked13, erase_with};
-    // The program follows the toolchain's checked standard library and the
-    // prelude already.
-    let mut joined = source.program.clone();
-    let mut st = proverb_store::terms::Store::over_sealed(source.store.clone());
+    st: &'p mut proverb_store::terms::Store,
+    joined: &'p mut proverb_core::chapter13::Program,
+) -> Result<proverb_erase::chapter13::Checked13<'p>> {
+    use proverb_erase::chapter13::Checked13;
     // One pass checks the program's own bodies and fills the holes
     // elaboration left, by elaboration's search, each proof checked where
     // it stands (`elab.hole`); the library's are checked already
     // (`core.syntax.decls`).
     let checked = timings
         .measure("chapter13-check", || {
-            Checked13::filling_after(
-                &mut st,
-                &mut joined,
+            Checked13::filling_parallel(
+                st,
+                joined,
                 &proverb_elab::from_typed::FactSearch,
                 source.library_kernel.as_deref(),
+                options.threads,
             )
         })
-        .map_err(|e| {
-            let error = proverb_erase::Error {
-                kind: proverb_erase::ErrorKind::Rejected,
-                function: (!e.decl.is_empty()).then(|| e.decl.clone()),
-                message: e.to_string(),
-                path: e.path.clone(),
-            };
-            let failure = if e.rule == proverb_core::chapter13::error::Rule::ElabHole {
-                Failure::new(
-                    312,
-                    "no fact in scope proves what this needs",
-                    "Establish the fact before this point with `needs` or an `assert`, or pass its proof.",
-                )
-            } else if matches!(e.rule, proverb_core::chapter13::error::Rule::CheckHold | proverb_core::chapter13::error::Rule::CheckApart) {
-                Failure::new(307, e.detail.clone(), "Use the alias, or end its block before accessing an overlapping place.")
-            } else if e.rule == proverb_core::chapter13::error::Rule::CheckTrait
-                && e.detail.contains("does not have the signature of")
-            {
-                // Types match by then (`gen.trait.contract`), so what
-                // differs is the contract, which only the checker compares.
-                Failure::new(
-                    200,
-                    "this method's `needs` and `gives` are not the contract its trait declares",
-                    "State the trait's contract, or the same with its logic fns unfolded. A different guarantee belongs in a separate method.",
-                )
-            } else {
-                Failure::new(
-                    900,
-                    format!(
-                        "the chapter 13 checker rejected this program: {}",
-                        e.detail
-                    ),
-                    "Report this compiler bug. Build without --chapter13 meanwhile.",
-                )
-            };
-            loaded.report_chapter13(&error, failure, options.json)
-        })?;
+        .map_err(|e| chapter13_rejection(source, loaded, options, &e))?;
+    chapter13_warnings(source, loaded, options, &checked)?;
+    Ok(checked)
+}
+
+pub(crate) fn chapter13_rejection(
+    source: &Chapter13Source,
+    loaded: &Metadata,
+    options: &Options,
+    e: &proverb_core::chapter13::error::CoreError,
+) -> Failure {
+    if e.rule == proverb_core::chapter13::error::Rule::SyntaxDecls
+        && let Some(f) = source.origins.iter().find(|f| f.name == e.decl)
+        && let Some((error, node)) = f.failed_computation()
+        && let Some(file) = loaded.files.get(error.file as usize)
+    {
+        return pipeline::report_source_error(file, &error, node.0, options.json);
+    }
+    loaded.report_chapter13(
+        source,
+        (!e.decl.is_empty()).then_some(e.decl.as_str()),
+        Some(&e.path),
+        chapter13_failure(e),
+        options.json,
+    )
+}
+
+pub(crate) fn chapter13_warnings(
+    source: &Chapter13Source,
+    loaded: &Metadata,
+    options: &Options,
+    checked: &proverb_erase::chapter13::Checked13<'_>,
+) -> Result<()> {
     // the `needs` entries and proof names that no proof, written or found,
     // uses (RFC 0050 U2): the filled program shows every proof
     let warnings = proverb_elab::from_typed::unused_entries(
@@ -336,6 +400,27 @@ fn build_chapter13(
         eprintln!("{}", crate::denied_warnings(warnings.len()));
         return Err(Failure::reported());
     }
+    Ok(())
+}
+
+/// Build from a chapter 13 program: the chapter 13 checker, erasure, then
+/// the same backends as the old path.
+fn build_chapter13(
+    input: &mut Chapter13,
+    loaded: &Metadata,
+    options: &Options,
+    timings: &mut Timings,
+    toolchain: Option<&Toolchain>,
+) -> Result<Option<PathBuf>> {
+    use proverb_erase::chapter13::erase_with;
+    // The program follows the toolchain's checked standard library and the
+    // prelude already.
+    let Chapter13 {
+        store: st,
+        program: joined,
+        source,
+    } = input;
+    let checked = check_chapter13(source, loaded, options, timings, st, joined)?;
     let policy = options.specialization();
     let unsupported = |e: proverb_erase::Error| {
         let failure = Failure::new(
@@ -346,7 +431,13 @@ fn build_chapter13(
             ),
             "Build without --chapter13.",
         );
-        loaded.report_chapter13(&e, failure, options.json)
+        loaded.report_chapter13(
+            source,
+            e.function.as_deref(),
+            Some(&e.path),
+            failure,
+            options.json,
+        )
     };
     let executable;
     let ordinary;
@@ -362,7 +453,10 @@ fn build_chapter13(
             .measure("entry-check", || {
                 proverb_codegen::EntrySource13::new(&checked, main)
             })
-            .map_err(|e| Failure::new(902, e, "Use a defined, ordinary main returning unit or u32, with no arguments or caller obligations."))?;
+            .map_err(|e| {
+                let failure = Failure::new(902, e, "Use an ordinary main returning unit or u32. List only Abort, Heap or Globals in needs, each once and by value.");
+                loaded.report_chapter13(source, Some(main), None, failure, options.json)
+            })?;
         executable = timings
             .measure("chapter13-erase", || {
                 entry.erase(options.target, policy, options.threads)
@@ -383,8 +477,8 @@ fn build_chapter13(
         // The filled program and its store are the pair used by Checked13.
         timings.measure("write-trust-report", || {
             let entry = source.main.as_deref().filter(|_| options.needs_entry());
-            let report = proverb_core::chapter13::terms::with_store(&mut st, || {
-                chapter13_report(&joined, options, entry, source, loaded)
+            let report = proverb_core::chapter13::terms::with_store(st, || {
+                chapter13_report(joined, options, entry, source, loaded)
             });
             save_report(&report, path)
         })?;
@@ -399,8 +493,8 @@ fn chapter13_report(
     program: &proverb_core::chapter13::Program,
     options: &Options,
     entry: Option<&str>,
-    source: &Chapter13,
-    loaded: &Loaded,
+    source: &Chapter13Source,
+    loaded: &Metadata,
 ) -> serde_json::Value {
     use serde_json::json;
     // Bind this inventory to the exact texts used for resolution. An
@@ -480,7 +574,7 @@ fn chapter13_report(
 fn emit(
     ir: &proverb_erase::Program,
     entry: Option<proverb_codegen::Entry<'_>>,
-    loaded: &Loaded,
+    loaded: &Metadata,
     options: &Options,
     timings: &mut Timings,
     toolchain: Option<&Toolchain>,
@@ -746,7 +840,7 @@ pub(crate) fn cranelift_objects(
     prepared: &proverb_codegen::Prepared<'_>,
     native: &proverb_backend_cranelift::NativeOptions,
     entry: Option<proverb_codegen::Entry<'_>>,
-    loaded: &Loaded,
+    loaded: &Metadata,
     scratch: &Scratch,
     timings: &mut Timings,
 ) -> Result<Vec<PathBuf>> {
@@ -982,7 +1076,7 @@ fn execute(options: &Options, mut timings: Timings, package: Option<PackageInput
     let toolchain = package
         .as_ref()
         .and_then(|input| input.resolution.toolchain.as_ref());
-    let loaded = pipeline::load(options, &mut timings, &mut inputs, package);
+    let mut loaded = pipeline::load(options, &mut timings, &mut inputs, package);
     // Even a failed source check must not replace a source file with its timing
     // report. The loader records inputs before parsing or checking them.
     for path in reports.into_iter().flatten() {
@@ -991,8 +1085,14 @@ fn execute(options: &Options, mut timings: Timings, package: Option<PackageInput
             return ExitCode::FAILURE;
         }
     }
-    let result = match &loaded {
-        Ok(loaded) => build(loaded, options, &mut timings, toolchain),
+    let result = match &mut loaded {
+        Ok(loaded) => build(
+            &mut loaded.core,
+            &loaded.metadata,
+            options,
+            &mut timings,
+            toolchain,
+        ),
         Err(_) => Err(Failure {
             code: 0,
             message: String::new(),
@@ -1007,7 +1107,7 @@ fn execute(options: &Options, mut timings: Timings, package: Option<PackageInput
     if let Err(failure) = &result
         && let Ok(loaded) = &loaded
     {
-        loaded.render(failure, options);
+        loaded.metadata.render(failure, options);
     }
     let artifact = result.as_ref().ok().and_then(|p| p.as_deref());
     let report = timings.report(options, result.is_ok(), artifact);

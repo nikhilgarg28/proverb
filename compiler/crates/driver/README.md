@@ -241,3 +241,107 @@ logical definitions and other non-function declarations as a shared environment.
 `abort!()` is available in source builds. It has type `!` and lowers to process
 termination in each backend. The compiler also supports `cfg!(...)` in selected
 manifest source and the existing logical `unfold!(...)` form.
+
+## Chapter 13 test execution
+
+`proverb test --chapter13` elaborates the generated report wrappers in their
+own modules. The compiler checks production and test feature unions before
+applying filters. It checks each report's two fields and retains the verified
+runtime interface for root selection. A selected static brings its stored
+function addresses into the executable closure.
+
+A Chapter 13 test can list the root permissions it needs, once each by
+value, just like `main`. For example, `#[test] fn check() needs(Abort) {
+assert(true); }` uses `std::perm::Abort`. The generated wrapper forwards
+those permissions and is checked as an ordinary caller. Calling the test
+from source still requires the declared permissions. Invalid roots fail
+even for an ignored or filtered test.
+
+From `compiler/`, build the driver with one of these optional features.
+
+```sh
+cargo build --release -p proverb-driver --features kv
+cargo build --release -p proverb-driver --features jitter
+```
+
+The first enables the [shared KV store](../../../jitter/store/src/lib.rs)
+without LLVM. The second also includes the [Jitter runtime](../../../jitter/README.md)
+on Linux x86-64 with LLVM 19. Set `PROVERB_KV_DIR` to a trusted, private
+directory on a local filesystem to persist intermediate and native artifacts.
+Keep LMDB locking enabled. Never replace, truncate or edit its files while
+the environment is open. A missing setting keeps compiler file caches and
+uses in-memory storage for Jitter. A failed cache open emits a warning.
+
+From a Proverb package, run these commands with the resulting driver on PATH.
+
+```sh
+export PROVERB_KV_DIR="$HOME/.cache/proverb/local"
+proverb test --chapter13 --verify-incremental --timings
+proverb test --jitter --timings
+proverb test --jitter --release --timings
+```
+
+`--jitter` selects Chapter 13 and Cranelift. Release keeps its specialization
+policy and requests optimized code. An existing matching executable takes
+precedence. Otherwise the driver checks the selected closure before it
+creates an image. Direct calls, unit, boolean, character, u32 and small
+struct and enum values are supported for a subset of operations. A target
+with a runtime binding, static data, indirect call, slot stack, explicit
+abort, assertion or other unsupported instruction uses AOT. So does
+`--no-run`. A failure after launch never causes an AOT retry.
+
+Look for `jitter-object` and `jitter-ir` in the timing report.
+`jitter-fallback` indicates selection of AOT before execution. A native
+hit skips the IR lookup. Checking and batch erasure still precede launch.
+The compiler supplies a pinned revision. Import checks use its declaration
+index. Only first demand constructs the local signature, type and import
+tables and fingerprints them with the instructions, without packing them. Jitter owns publication of the
+[packed IR](../codegen/README.md#packed-ir) in the shared store. Codegen
+decodes one record on an IR hit or after a cold compile. A native hit
+skips both packing and decoding. The `jitter-unit` counters distinguish
+eligible functions from the subset requested, and show the bytes packed
+and decoded. These counters exclude the earlier whole-target checks.
+The driver makes no persistent acceptance decisions from this store.
+
+### Repeated test requests
+
+Run `proverb test --session --timings` to keep a Chapter 13 compiler in
+memory. Add `--jitter` for lazy execution. The package, filters, target and
+profile come from the command line. Send one line containing `run` on
+standard input after saving an edit. Wait for a JSON line with
+`"event":"revision-complete"` before editing again. Its one-based revision
+number counts requests in this process. The `success` field covers all
+targets and tests. A failed check or test leaves the process ready for the
+next request. Closing standard input exits with the last request's status.
+
+A name filter such as `proverb test --session --timings parse` gives
+matching test declarations priority during typing, elaboration and
+Core checking. The driver uses the current declaration identities on
+each request. The `priority-dispatch` timing entry counts jobs dispatched
+with this priority across the three passes. A reused elaboration or
+proof needs no dispatch. The filter cannot remove a checking obligation
+or change which diagnostic appears first.
+
+Each request reads the manifests and sources again. Separate sessions
+check production and test feature unions before filtering. The driver
+keeps the term store, raw elaborated declarations, checked solutions,
+lowered instances and verified interface per target. Dropping a target
+releases its session. At 64 store layers the driver starts a fresh target
+session to bound the cost of searching past revisions. The driver checks
+the entire revision again on that request.
+The test image is new per request. Jitter shares a bounded in-memory
+artifact cache across requests by default. Set `PROVERB_KV_DIR` to
+retain artifacts across processes as well.
+
+With `--timings`, the completion event includes the ordered stage records.
+Look for `elaborated-decl` (client declarations), `checked-body` (client
+bodies), `erased-instance` (including library instances) and
+`verified-interface` (one per target). Reusing a declaration requires
+the same typed input, including source node numbers, the same elaboration
+environment and a compatible term store. Linking and signature filling
+still run. A rejected proof can leave raw declarations available for
+the next request without changing the last admitted bodies. A body hit
+still involves comparison and applying retained solutions. A changed
+body still incurs global validation, relinking and interface checks.
+An interface hit requires the identical immutable linked program and
+the same mapping from generated report functions to exported names.

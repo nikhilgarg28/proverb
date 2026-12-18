@@ -2,10 +2,12 @@
 mod entry;
 mod foreign;
 pub mod native_layout;
-pub use entry::{Entry, EntrySource, EntrySource13, Executable};
+pub use entry::{Entry, EntrySource, EntrySource13, Executable, validate_entry_roots};
+mod unit;
 mod verify;
 use proverb_erase::*;
 use std::collections::{BTreeMap, BTreeSet};
+pub use unit::{Unit, UnitPlan, UnitRequest};
 pub use verify::verify;
 
 #[derive(Clone, Debug)]
@@ -58,6 +60,35 @@ impl<'p> Interface<'p> {
     }
 }
 
+/// An immutable runtime program whose interface has passed validation.
+/// A test target owns this between discovery and selection of its roots.
+#[derive(Clone)]
+pub struct VerifiedProgram(std::sync::Arc<Program>);
+impl VerifiedProgram {
+    pub fn new(program: Program, threads: usize) -> Result<Self> {
+        Interface::new(&program, threads)?;
+        Ok(Self(program.into()))
+    }
+
+    /// Share the previous interface check only for the very same
+    /// immutable arena. A changed link must pass verification in full.
+    pub fn for_revision(
+        revision: &proverb_erase::chapter13::Revision<'_>,
+        previous: Option<&Self>,
+        threads: usize,
+    ) -> Result<Self> {
+        let ir = revision.ir();
+        if !previous.is_some_and(|p| std::sync::Arc::ptr_eq(ir, &p.0)) {
+            Interface::new(ir, threads)?;
+        }
+        Ok(Self(ir.clone()))
+    }
+
+    pub fn interface(&self) -> Interface<'_> {
+        Interface { program: &self.0 }
+    }
+}
+
 /// Immutable, verified IR and signature-checked runtime bindings. The borrow
 /// prevents either from changing between preparation and code generation.
 pub struct Prepared<'p> {
@@ -69,21 +100,25 @@ pub struct Prepared<'p> {
 }
 impl<'p> Prepared<'p> {
     pub fn new(program: &'p Program, options: &'p Options) -> Result<Self> {
-        Self::prepare(program, options, None)
+        Self::prepare(Interface::new(program, options.threads)?, options, None)
     }
 
     /// Verify the runtime program before selecting executable roots. Keep
     /// original IDs so different selections can share backend artifacts.
-    pub fn for_roots(program: &'p Program, options: &'p Options, roots: &[usize]) -> Result<Self> {
-        Self::prepare(program, options, Some(roots))
+    pub fn for_roots(
+        interface: Interface<'p>,
+        options: &'p Options,
+        roots: &[usize],
+    ) -> Result<Self> {
+        Self::prepare(interface, options, Some(roots))
     }
 
     fn prepare(
-        program: &'p Program,
+        interface: Interface<'p>,
         options: &'p Options,
         roots: Option<&[usize]>,
     ) -> Result<Self> {
-        Interface::new(program, options.threads)?;
+        let program = interface.program();
         let mut called = BTreeSet::new();
         let mut statics = roots.map(|_| BTreeSet::new());
         let selected = if let Some(roots) = roots {
@@ -103,10 +138,16 @@ impl<'p> Prepared<'p> {
                         todo.push(id);
                     }
                     Reference::Static(id) => {
-                        statics
-                            .as_mut()
-                            .expect("selected roots have a static set")
-                            .insert(id);
+                        // A dictionary stores addresses of methods and drop glue.
+                        // Their bodies may themselves reference further tables.
+                        if statics.as_mut().unwrap().insert(id) {
+                            for operand in &program.statics[id].init {
+                                if let Operand::Function(g) = operand {
+                                    called.insert(*g);
+                                    todo.push(*g);
+                                }
+                            }
+                        }
                     }
                 });
             }
@@ -118,6 +159,13 @@ impl<'p> Prepared<'p> {
                         called.insert(id);
                     }
                 });
+            }
+            for data in &program.statics {
+                for operand in &data.init {
+                    if let Operand::Function(id) = operand {
+                        called.insert(*id);
+                    }
+                }
             }
             None
         };
@@ -151,6 +199,18 @@ impl<'p> Prepared<'p> {
     }
     pub fn called(&self) -> &BTreeSet<usize> {
         &self.called
+    }
+
+    /// Walk a selected closure directly, without scanning unrelated functions.
+    pub fn emitted_functions(&self) -> impl Iterator<Item = usize> + '_ {
+        let all = if self.selected.is_none() {
+            self.program.functions.len()
+        } else {
+            0
+        };
+        (0..all)
+            .chain(self.selected.iter().flatten().copied())
+            .filter(|&i| self.program.functions[i].body.is_some() || self.called.contains(&i))
     }
 
     pub fn emits(&self, id: usize) -> bool {

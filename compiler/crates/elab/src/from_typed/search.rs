@@ -2867,6 +2867,39 @@ fn decider(goal: &c::TmTree) -> Option<(&'static str, &c::TmTree, &c::TmTree)> {
     }
 }
 
+/// During elaboration, parameters can still be de Bruijn indices.
+/// Ordinary search sees them only after opening those binders.
+pub(super) fn closed_computation(goal: &c::TmTree) -> bool {
+    !loose_bound(goal, 0) && closed(goal)
+}
+
+/// `logic.prove.procedure`: an explicit computation uses no local facts,
+/// rewrites or search. Two reads at the same site can still be reflexive
+/// despite their distinct current-value slots. Core checks the resulting
+/// certificate after filling the slots, including the decider's answer.
+pub(super) fn by_compute(goal: &c::TmTree) -> Option<c::TmTree> {
+    if closed_computation(goal)
+        && let Some(t) = compute(goal)
+    {
+        return Some(t);
+    }
+    let (head, levels, args) = spine(goal)?;
+    match (head, args.as_slice()) {
+        ("Eq", [ty, x, y]) if super::opening::same_site(x, y) => Some(apps(
+            c::tree::c("Eq.refl", levels),
+            [(*ty).clone(), (*x).clone()],
+        )),
+        ("Nat.le", [x, y]) if super::opening::same_site(x, y) => {
+            Some(c::tree::app(konst("Nat.le.refl"), (*x).clone()))
+        }
+        ("And", [p, q]) => Some(apps(
+            konst("And.intro"),
+            [(*p).clone(), (*q).clone(), by_compute(p)?, by_compute(q)?],
+        )),
+        _ => None,
+    }
+}
+
 /// A proof of the closed proposition `goal` by its deciders, when the
 /// prelude has one for its form: `True`, `And`, a comparison (`decider`),
 /// and the negation of a comparison, by the decider's `refute` lemma at

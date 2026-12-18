@@ -70,18 +70,27 @@ pub fn declaration_errors(
             if world.beside_std(f.file) {
                 continue;
             }
-            for body in checked.bodies[i].iter().chain(&checked.logical[i]) {
-                for (&at, call) in &body.calls {
-                    if untrusted.contains(&call.function) {
-                        errors.push((
-                            f.file,
-                            Diagnostic::new(
-                                crate::codes::UNTRUSTED_FOREIGN,
-                                "a call to an imported function requires a trusted declaration",
-                                world.file(f.file).parsed.tree.node(at).span(),
-                                "the import has no trust reason",
-                            ),
-                        ));
+            let mut check = |at, function| {
+                if untrusted.contains(&function) {
+                    errors.push((
+                        f.file,
+                        Diagnostic::new(
+                            crate::codes::UNTRUSTED_FOREIGN,
+                            "a call to an imported function requires a trusted declaration",
+                            world.file(f.file).parsed.tree.node(at).span(),
+                            "the import has no trust reason",
+                        ),
+                    ));
+                }
+            };
+            if let Some(calls) = &checked.exported_calls {
+                for &(at, function) in &calls[i] {
+                    check(at, function);
+                }
+            } else {
+                for body in checked.bodies[i].iter().chain(&checked.logical[i]) {
+                    for (&at, call) in &body.calls {
+                        check(at, call.function);
                     }
                 }
             }

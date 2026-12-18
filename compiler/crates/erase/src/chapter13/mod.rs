@@ -26,11 +26,17 @@
 //! Generic functions are specialized: every function with no type
 //! parameters is a root, and each call, function address or trait member
 //! call at closed type arguments asks for an instance. Instances are
-//! lowered one per work item, in rounds, and linked in the order they were
+//! lowered concurrently as discovered and linked in the order they were
 //! first asked for, so the output does not depend on the thread count.
 
 mod body;
+mod data;
 mod link;
+mod live;
+pub use live::{LiveSession, PendingRevision, Revision};
+mod request;
+pub use request::{DataRef, DataRequest, Erasure, LocalBody, LocalData, Request};
+pub use ty::RTy as RuntimeType;
 mod ty;
 
 use proverb_core::chapter13 as c;
@@ -47,6 +53,15 @@ pub(crate) fn unsupported(what: &str) -> Error {
     }
 }
 
+fn rejected(e: c::error::CoreError) -> Error {
+    Error {
+        kind: ErrorKind::Rejected,
+        function: (!e.decl.is_empty()).then(|| e.decl.clone()),
+        message: e.to_string(),
+        path: e.path.clone(),
+    }
+}
+
 /// A chapter 13 program the chapter 13 checker accepted. The constructor is
 /// the checking boundary: erasure reads only checked programs.
 pub struct Checked13<'p> {
@@ -55,13 +70,20 @@ pub struct Checked13<'p> {
 }
 
 impl<'p> Checked13<'p> {
+    /// Recheck a fully filled revision in a live session. Return the
+    /// number of local judgments retained from its last successful check.
+    pub fn in_session(
+        st: &'p mut proverb_store::terms::Store,
+        program: &'p c::Program,
+        session: &mut c::check::Session,
+        threads: usize,
+    ) -> std::result::Result<(Self, usize), c::error::CoreError> {
+        let reused = session.check(st, program, threads)?;
+        Ok((Self { st, program }, reused))
+    }
+
     pub fn new(st: &'p mut proverb_store::terms::Store, program: &'p c::Program) -> Result<Self> {
-        c::check::check_program(st, program).map_err(|e| Error {
-            kind: ErrorKind::Rejected,
-            function: (!e.decl.is_empty()).then(|| e.decl.clone()),
-            message: e.to_string(),
-            path: e.path.clone(),
-        })?;
+        c::check::check_program(st, program).map_err(rejected)?;
         Ok(Checked13 { st, program })
     }
 
@@ -73,9 +95,7 @@ impl<'p> Checked13<'p> {
         program: &'p mut c::Program,
         search: &dyn c::check::Search,
     ) -> std::result::Result<Self, c::error::CoreError> {
-        let fills = c::check::check_program_with(st, program, Some(search))?;
-        *program = std::mem::take(program).filled(st, &fills);
-        Ok(Checked13 { st, program })
+        Self::filling_parallel(st, program, search, None, 1)
     }
 
     /// [`Checked13::filling`] on a program after a library checked
@@ -88,11 +108,18 @@ impl<'p> Checked13<'p> {
         search: &dyn c::check::Search,
         library: Option<&c::kernel::LibraryKernel>,
     ) -> std::result::Result<Self, c::error::CoreError> {
-        let fills = match library {
-            Some(l) => c::check::check_program_over(st, program, Some(search), l)?,
-            None => c::check::check_program_with(st, program, Some(search))?,
-        };
-        *program = std::mem::take(program).filled(st, &fills);
+        Self::filling_parallel(st, program, search, library, 1)
+    }
+
+    /// As filling_after, with a bounded worker count for body checks.
+    pub fn filling_parallel(
+        st: &'p mut proverb_store::terms::Store,
+        program: &'p mut c::Program,
+        search: &dyn c::check::Search,
+        library: Option<&c::kernel::LibraryKernel>,
+        threads: usize,
+    ) -> std::result::Result<Self, c::error::CoreError> {
+        c::check::check_and_fill(st, program, search, library, threads)?;
         Ok(Checked13 { st, program })
     }
 
@@ -204,7 +231,7 @@ impl<'p> Cx<'p> {
 }
 
 /// A runtime function at closed type arguments.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Instance {
     pub(crate) name: String,
     pub(crate) types: Vec<c::Ty>,
@@ -435,17 +462,7 @@ pub fn erase_with(
     policy: Specialization,
     threads: usize,
 ) -> Result<Program> {
-    if checked
-        .program
-        .pointer_width
-        .is_some_and(|w| w != target.pointer_width.bits())
-    {
-        return Err(unsupported(
-            "a program checked for a different pointer width",
-        ));
-    }
-    let cx = Cx::new(checked.st, checked.program, target)?;
-    link::link(&cx, policy, threads)
+    Erasure::new(checked, target, policy)?.collect(threads)
 }
 
 #[cfg(test)]

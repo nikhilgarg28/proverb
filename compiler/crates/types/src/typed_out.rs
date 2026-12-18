@@ -372,6 +372,7 @@ struct Emit<'a> {
     path_index: HashMap<String, u32>,
     /// The language items among `paths` (`TypedDecl.langs`).
     langs: Vec<(t::PathId, String)>,
+    opened_bodies: Vec<t::PathId>,
     tys: Vec<t::Ty>,
     ty_index: HashMap<t::Ty, u32>,
     terms: Vec<t::Expr>,
@@ -497,6 +498,7 @@ impl<'a> Emit<'a> {
             paths: Vec::new(),
             path_index: HashMap::new(),
             langs: Vec::new(),
+            opened_bodies: Vec::new(),
             tys: Vec::new(),
             ty_index: HashMap::new(),
             terms: Vec::new(),
@@ -522,6 +524,7 @@ impl<'a> Emit<'a> {
         t::TypedDecl {
             lang,
             langs: self.langs,
+            opened_bodies: self.opened_bodies,
             path,
             paths: self.paths,
             file: file.0,
@@ -1128,7 +1131,7 @@ impl<'a> Emit<'a> {
         };
         let (mode, ty) = match written.kind() {
             K::ProofType => (t::Mode::Val, self.proof_ty(written)?),
-            _ => self.permission_ty(written, f, entry, None)?,
+            _ => self.permission_ty(written, f, entry)?,
         };
         let (token, name) = match entry.child(K::Ident) {
             Some(name) => (name, name.text(self.text)),
@@ -1137,36 +1140,15 @@ impl<'a> Emit<'a> {
         Ok((self.declare(token, name, ty, false), mode, ty))
     }
 
-    /// The permission of contract entry `entry` of `f`: the type the
-    /// signature gives it, with `f`'s parameters replaced by `args` at a
-    /// call. Reported at `at`.
-    fn permission_ty(
-        &mut self,
-        at: Node<'_>,
-        f: &FnSig,
-        entry: Node<'a>,
-        args: Option<&[t::TyId]>,
-    ) -> R<(t::Mode, t::TyId)> {
+    /// Lower the definition's written indices once in their own scope.
+    fn permission_ty(&mut self, at: Node<'_>, f: &FnSig, entry: Node<'a>) -> R<(t::Mode, t::TyId)> {
         let Some(e) = f.contract_tys.iter().find(|e| e.node == entry.index()) else {
             return unsupported(at, "a permission this stage did not type");
         };
         if matches!(self.view.kind(e.ty), Kind::Unknown | Kind::Error) {
             return unsupported(at, "a permission this stage did not type");
         }
-        // at a call, its type there, with the projections known there
-        // replaced by their values (`gen.assoc`)
-        let at_call = args.and_then(|_| {
-            let call = self.body.calls.get(&at.index())?;
-            call.contract.iter().find(|(node, _)| *node == e.node)
-        });
-        let ty = match at_call {
-            Some(&(_, ty)) => self.ty(at, ty)?,
-            None => self.ty_in(at, e.ty, args)?,
-        };
-        if args.is_some() {
-            // at a call, an index term is the callee's
-            return Ok((mode(e.mode), ty));
-        }
+        let ty = self.ty(at, e.ty)?;
         let written = entry
             .child(K::RefType)
             .and_then(|r| r.children().find(|c| crate::items::is_type_node(c.kind())))
@@ -1514,8 +1496,6 @@ impl<'a> Emit<'a> {
     /// (`fn.contract`): a hole for a proposition, a permission at its
     /// exact type.
     fn call_needs(&mut self, n: Node<'a>, sig: &'a FnSig, types: &[t::TyId]) -> R<Vec<t::Entry>> {
-        let file = self.resolved.world.file(sig.file);
-        let callee_decl = file.parsed.tree.node(sig.node);
         let mut out = Vec::new();
         let givens = match self.givens.take() {
             Some((at, slots)) if at == n.index() => slots,
@@ -1524,33 +1504,42 @@ impl<'a> Emit<'a> {
                 Vec::new()
             }
         };
-        for (i, entry) in crate::items::contract_entries(callee_decl, K::Needs).enumerate() {
+        for (i, entry) in sig.needs.iter().enumerate() {
             if let Some(&Some(given)) = givens.get(i) {
-                if entry.child(K::ProofType).is_none() {
+                if !entry.proof {
                     return unsupported(given, "a permission passed with `#`");
                 }
                 out.push(match given.kind() {
                     K::Hole => t::Entry::Hole,
                     _ => t::Entry::Given(Box::new(self.expr(given)?)),
                 });
-                continue;
-            }
-            if entry.child(K::If).is_some() {
+            } else if entry.conditional {
                 return unsupported(n, "a call of a function with a conditional entry");
-            }
-            let Some(written) = entry
-                .children()
-                .find(|c| crate::items::is_type_node(c.kind()))
-            else {
-                return unsupported(n, "a call of a function with an entry with no type");
-            };
-            out.push(match written.kind() {
-                K::ProofType => t::Entry::Hole,
-                _ => {
-                    let (mode, ty) = self.permission_ty(n, sig, entry, Some(types))?;
-                    t::Entry::Perm { ty, mode }
+            } else if entry.proof {
+                out.push(t::Entry::Hole);
+            } else {
+                let Some(slot) = entry.permission else {
+                    return unsupported(n, "a permission this stage did not type");
+                };
+                let e = &sig.contract_tys[slot];
+                if matches!(self.view.kind(e.ty), Kind::Unknown | Kind::Error) {
+                    return unsupported(n, "a permission this stage did not type");
                 }
-            });
+                // Projected types are resolved in the caller's context.
+                let ty = match self
+                    .body
+                    .calls
+                    .get(&n.index())
+                    .and_then(|c| c.contract.get(slot))
+                {
+                    Some(&ty) => self.ty(n, ty)?,
+                    None => self.ty_in(n, e.ty, Some(types))?,
+                };
+                out.push(t::Entry::Perm {
+                    ty,
+                    mode: mode(e.mode),
+                });
+            }
         }
         Ok(out)
     }
@@ -2716,26 +2705,9 @@ impl<'a> Emit<'a> {
             return unsupported(call, "a call this stage did not resolve");
         };
         let sig = &self.sigs.fns[target.0 as usize];
-        let file = self.resolved.world.file(sig.file);
-        let decl = file.parsed.tree.node(sig.node);
-        let slots = if let Some(list) = n.child(K::Args) {
-            list.children()
-                .filter(|c| !c.is_token())
-                .map(Some)
-                .collect()
-        } else if let Some(list) = n.child(K::NamedPerms) {
-            let labels: Vec<Option<&str>> = crate::items::contract_entries(decl, K::Needs)
-                .map(|e| e.child(K::Ident).map(|l| l.text(&file.text)))
-                .collect();
-            match crate::items::contract_labels(list, self.text, &labels) {
-                Ok(slots) => slots
-                    .into_iter()
-                    .map(|s| s.and_then(|e| e.children().find(|c| !c.is_token())))
-                    .collect(),
-                Err(_) => return unsupported(n, "`#` entries with wrong labels"),
-            }
-        } else {
-            return unsupported(n, "`#` with no entries");
+        let slots = match crate::check::contract_inputs(n, self.text, sig) {
+            Ok(slots) => slots,
+            Err(why) => return unsupported(n, why),
         };
         let was = self.givens.replace((call.index(), slots));
         let e = self.expr(call);
@@ -4649,6 +4621,52 @@ pub fn emit_perm(resolved: &Resolved, sigs: &Sigs, item: ItemId) -> R<t::TypedDe
     Ok(e.finish(path, it.file, it.node, kind))
 }
 
+/// Compiler classes are already checked on the type. The explicit
+/// structural model also requires no additional implementation
+/// (`gen.derive.model`). Every other trait request needs its own checked
+/// implementation (`gen.derive.impl`). Do not export an incomplete set of
+/// declarations while expansion of `derive impl` is unavailable.
+fn require_expanded_derives(
+    resolved: &Resolved,
+    sigs: &Sigs,
+    item: ItemId,
+    decl: Node<'_>,
+) -> R<()> {
+    let (file, node) = resolved.world.attributed(item);
+    let reader = crate::items::Reader::new(resolved);
+    let Some(list) = reader.node(file, node).child(K::Bounds) else {
+        return Ok(());
+    };
+    for bound in list.children().filter(|b| b.kind() == K::Bound) {
+        let Some(path) = bound.child(K::PathType) else {
+            continue;
+        };
+        let Some(token) = crate::items::last_segment(path) else {
+            continue;
+        };
+        if let Some(Def::Item(id)) = reader.def(file, token.index())
+            && resolved.world.item(id).kind == ItemKind::Interface
+            && (Some(id) != sigs.model_trait || bound.child(K::DeriveArgs).is_some())
+        {
+            // An open type may have its derive on the spec in another file.
+            let at = if file == resolved.world.item(item).file {
+                bound
+            } else {
+                decl
+            };
+            return unsupported(
+                at,
+                format!(
+                    "deriving `{}` for `{}`",
+                    bound.text(reader.text(file)),
+                    resolved.world.item(item).name
+                ),
+            );
+        }
+    }
+    Ok(())
+}
+
 pub fn emit_adt(
     resolved: &Resolved,
     sigs: &Sigs,
@@ -4660,6 +4678,7 @@ pub fn emit_adt(
     let it = world.item(item);
     let file = world.file(it.file);
     let decl = file.parsed.tree.node(it.node);
+    require_expanded_derives(resolved, sigs, item, decl)?;
     let empty = Body::default();
     let mut e = Emit::new(
         resolved,
@@ -4788,11 +4807,40 @@ fn implements_drop(sigs: &Sigs, item: ItemId) -> bool {
         .any(|i| matches!(&sigs.impls[i.0 as usize].interface, Some((_, n)) if n == "Drop"))
 }
 
+pub type Export = (u32, Result<t::TypedDecl, Unsupported>);
+
+/// Take the trees from this revision and release its per-expression
+/// typing state before elaboration. Non-functions still read the whole
+/// header environment. Both paths publish the same declaration order.
+pub fn into_trees(resolved: &Resolved, mut checked: crate::Checked) -> Vec<Export> {
+    let Some(functions) = checked.exported.take() else {
+        return emit_all(resolved, &checked);
+    };
+    with_functions(resolved, &checked, functions)
+}
+
+fn with_functions(
+    resolved: &Resolved,
+    checked: &crate::Checked,
+    functions: Vec<Export>,
+) -> Vec<Export> {
+    let mut trees: Vec<_> =
+        non_functions(resolved, checked, |file| !resolved.world.beside_std(file))
+            .into_iter()
+            .map(|(file, _, tree)| (file, tree))
+            .collect();
+    trees.extend(functions);
+    trees
+}
+
 /// The typed trees of every declaration of the packages that are not the
 /// standard library: structs and enums, then traits, by item; then `impl`
 /// blocks, then functions, in the order of the signatures. Each is a tree
 /// or why there is none.
 pub fn emit_all(resolved: &Resolved, checked: &crate::Checked) -> Vec<(u32, R<t::TypedDecl>)> {
+    if let Some(functions) = &checked.exported {
+        return with_functions(resolved, checked, functions.clone());
+    }
     emit_where(resolved, checked, |file| !resolved.world.beside_std(file))
         .into_iter()
         .map(|(file, _, tree)| (file, tree))
@@ -4820,7 +4868,7 @@ pub fn emit_std_named(
     emit_where(resolved, checked, |file| resolved.world.beside_std(file))
 }
 
-fn emit_where(
+fn non_functions(
     resolved: &Resolved,
     checked: &crate::Checked,
     wanted: impl Fn(FileId) -> bool,
@@ -4892,38 +4940,57 @@ fn emit_where(
             emit_perm(resolved, sigs, id),
         ));
     }
-    let empty = Body::default();
+    out
+}
+
+pub(super) fn function(
+    resolved: &Resolved,
+    sigs: &Sigs,
+    id: FnId,
+    body: Option<&Body>,
+) -> R<t::TypedDecl> {
+    if let Some(body) = body {
+        return emit_fn(resolved, sigs, body, id);
+    }
+    let f = &sigs.fns[id.0 as usize];
+    let has_body = resolved
+        .world
+        .file(f.file)
+        .parsed
+        .tree
+        .node(f.node)
+        .child(K::Block)
+        .is_some_and(|b| !crate::check::elided(b));
+    if has_body {
+        return Err(Unsupported {
+            node: f.node,
+            what: "a function whose body was not checked".into(),
+        });
+    }
+    emit_fn(resolved, sigs, &Body::default(), id)
+}
+
+fn emit_where(
+    resolved: &Resolved,
+    checked: &crate::Checked,
+    wanted: impl Fn(FileId) -> bool,
+) -> Vec<(u32, String, R<t::TypedDecl>)> {
+    let sigs = &checked.sigs;
+    let mut out = non_functions(resolved, checked, &wanted);
     for (i, f) in sigs.fns.iter().enumerate() {
         if f.restated_by.is_some() || !wanted(f.file) {
             continue;
         }
         let id = FnId(i as u32);
-        // `..` as a body is a body to come (std only): the declaration
-        // stands without one, as a primitive
-        let has_body = world
-            .file(f.file)
-            .parsed
-            .tree
-            .node(f.node)
-            .child(K::Block)
-            .is_some_and(|b| !crate::check::elided(b));
-        let checked_body = checked
+        let body = checked
             .bodies
             .get(i)
-            .and_then(|b| b.as_ref())
-            .or_else(|| checked.logical.get(i).and_then(|b| b.as_ref()));
-        let tree = match checked_body {
-            Some(body) => emit_fn(resolved, sigs, body, id),
-            None if !has_body => emit_fn(resolved, sigs, &empty, id),
-            None => Err(Unsupported {
-                node: f.node,
-                what: "a function whose body was not checked".into(),
-            }),
-        };
+            .and_then(Option::as_ref)
+            .or_else(|| checked.logical.get(i).and_then(Option::as_ref));
         out.push((
             f.file.0,
             format!("fn {}", fn_path(resolved, sigs, id)),
-            tree,
+            function(resolved, sigs, id, body),
         ));
     }
     out

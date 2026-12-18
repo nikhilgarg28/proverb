@@ -152,3 +152,272 @@ fn programs_erase_for_a_32_bit_target() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     eprintln!("{erased} erased, {records} type records");
 }
+
+#[test]
+fn live_edits_recheck_and_relower_only_the_changed_leaf() {
+    use proverb_codegen::VerifiedProgram;
+    use proverb_erase::chapter13::{LiveSession, Specialization::*, erase_with};
+    use proverb_target::{PointerWidth, Target};
+    use std::sync::Arc;
+    let mut st = c::new_store();
+    let mut fixture: Fixture = read(
+        &mut st,
+        &corpus().join("generic-runs-a-generic-enum-with-no-payload-gives-the-default.accept.json"),
+    );
+    let p = &mut fixture.program;
+    p.pointer_width = Some(64);
+    let sig = p.fns.iter().find(|(n, _)| n == "main").unwrap().1.clone();
+    let main = p.bodies.iter().position(|(n, _)| n == "main").unwrap();
+    p.fns.push(("leaf".into(), sig));
+    p.bodies.push(("leaf".into(), p.bodies[main].1.clone()));
+    p.bodies[main].1 = serde_json::from_value(serde_json::json!({
+        "var": {"x":"r","ty":{"int":{"width":64,"signed":true,"size":false}},"rest":{
+            "assign":{"p":{"loc":{"x":"r"}},"r":{"call":{
+                "f":{"callee":{"fn":{"g":"leaf"}},"types":[],"indices":[]},
+                "args":[],"binds":[],"apart":[],"largs":[]
+            }},"rest":{"ret":{"o":{"copy":{"p":{"loc":{"x":"r"}}}},"gives":[]}}}
+        }}
+    }))
+    .unwrap();
+    let mut p = fixture.program.after(c::prelude());
+    let leaf = p
+        .bodies
+        .iter()
+        .position(|(name, _)| name == "leaf")
+        .unwrap();
+    let mut session = LiveSession::default();
+    let target = Target::LITTLE_64;
+    let cold = session
+        .update(&mut st, &p, target, AlwaysSpecialize, 2)
+        .unwrap();
+    assert_eq!(cold.retained_instances, 0);
+    let total = cold.lowered_instances;
+    let first = VerifiedProgram::for_revision(&cold, None, 2).unwrap();
+    let pinned = cold.ir().clone();
+    let warm = session
+        .update(&mut st, &p, target, AlwaysSpecialize, 1)
+        .unwrap();
+    assert!(Arc::ptr_eq(warm.ir(), &pinned));
+    let judgments = p.bodies.len() + p.erased_fns.len();
+    assert_eq!(warm.retained_checks, judgments);
+    assert_eq!(
+        (warm.retained_instances, warm.lowered_instances),
+        (total, 0)
+    );
+    let second = VerifiedProgram::for_revision(&warm, Some(&first), 2).unwrap();
+    assert!(std::ptr::eq(
+        first.interface().program(),
+        second.interface().program()
+    ));
+
+    // Change a constant while preserving both the call graph and the ABI.
+    let mut edited =
+        c::terms::with_store(&mut st, || serde_json::to_value(&p.bodies[leaf].1).unwrap());
+    let literal = &mut edited["var"]["rest"]["assign"]["rest"]["var"]["rest"]["assign"]["r"]["call"]
+        ["args"][1]["val"]["o"]["const"]["c"]["int"]["value"];
+    assert_eq!(*literal, "1");
+    *literal = "2".into();
+    p.bodies[leaf].1 = c::terms::with_store(&mut st, || serde_json::from_value(edited).unwrap());
+    let updated = session
+        .update(&mut st, &p, target, AlwaysSpecialize, 3)
+        .unwrap();
+    assert_eq!(
+        (updated.retained_instances, updated.lowered_instances),
+        (total - 1, 1)
+    );
+    assert_eq!(updated.retained_checks, judgments - 1);
+    assert_ne!(updated.ir(), &pinned);
+    assert_eq!(
+        **updated.ir(),
+        erase_with(updated.checked(), target, AlwaysSpecialize, 1).unwrap()
+    );
+    let current = VerifiedProgram::for_revision(&updated, Some(&first), 2).unwrap();
+    assert_ne!(current.interface().program(), first.interface().program());
+    // The case fact is checked but erased. Both the shared generic
+    // function and the adapter must agree with a clean build.
+    let specialized = updated.ir().clone();
+    let generic = p.bodies.iter().position(|(n, _)| n == "get_or").unwrap();
+    let rename_fact = |body: &mut c::Stmt, name: &str| {
+        let c::Stmt::Case { h, .. } = body else {
+            panic!("expected the generic case")
+        };
+        *h = name.into();
+    };
+    rename_fact(&mut p.bodies[generic].1, "fresh_fact");
+    let proof = session
+        .update(&mut st, &p, target, AlwaysSpecialize, 1)
+        .unwrap();
+    assert_eq!(proof.retained_checks, judgments - 1);
+    assert_eq!(proof.lowered_instances, 1);
+    assert_eq!(proof.ir(), &specialized);
+    let last = proof.ir().clone();
+
+    let mut bad = p.clone();
+    bad.bodies[leaf].1 = c::Stmt::Ret {
+        o: c::Operand::Const {
+            c: c::Const::Bool { value: false },
+        },
+        gives: vec![],
+    };
+    assert!(
+        session
+            .update(&mut st, &bad, target, AlwaysSpecialize, 2)
+            .is_err()
+    );
+    let restored = session
+        .update(&mut st, &p, target, AlwaysSpecialize, 2)
+        .unwrap();
+    assert!(Arc::ptr_eq(&last, restored.ir()));
+    let other = Target {
+        pointer_width: PointerWidth::W32,
+        ..target
+    };
+    assert!(
+        session
+            .update(&mut st, &p, other, AlwaysSpecialize, 1)
+            .is_err()
+    );
+    let recovered = session
+        .update(&mut st, &p, target, AlwaysSpecialize, 2)
+        .unwrap();
+    assert_eq!(recovered.retained_instances, 0);
+    assert_eq!(recovered.ir(), &last);
+
+    let shared = session.update(&mut st, &p, target, AlwaysShare, 2).unwrap();
+    assert_eq!(shared.retained_instances, 0);
+    assert_eq!(
+        **shared.ir(),
+        erase_with(shared.checked(), target, AlwaysShare, 1).unwrap()
+    );
+    let original_shared = shared.ir().clone();
+    rename_fact(&mut p.bodies[generic].1, "another_fact");
+    let renamed = session.update(&mut st, &p, target, AlwaysShare, 2).unwrap();
+    assert_eq!(renamed.lowered_instances, 2);
+    assert_eq!(renamed.ir(), &original_shared);
+    assert_eq!(
+        **renamed.ir(),
+        erase_with(renamed.checked(), target, AlwaysShare, 1).unwrap()
+    );
+
+    // A changed declaration order can change the linked function numbers.
+    // Do not carry those numbers or a prior interface into the new revision.
+    let mut reordered = p.clone();
+    reordered.fns.make_mut().reverse();
+    let reordered = session
+        .update(&mut st, &reordered, target, AlwaysShare, 2)
+        .unwrap();
+    assert_eq!(reordered.retained_checks, 0);
+    assert_eq!(reordered.retained_instances, 0);
+    assert!(!Arc::ptr_eq(reordered.ir(), &original_shared));
+    assert_eq!(
+        **reordered.ir(),
+        erase_with(reordered.checked(), target, AlwaysShare, 1).unwrap()
+    );
+}
+
+/// Both declarations use hole 0 with different answers. Move their slots,
+/// then remove the obligation from one of them and compare to clean checks.
+#[test]
+fn live_fills_are_local_to_a_declaration_and_its_unfilled_body() {
+    use proverb_erase::chapter13::{LiveSession, Specialization::AlwaysSpecialize};
+    use proverb_target::Target;
+    use std::sync::Arc;
+
+    struct NoFacts;
+    impl c::check::Search for NoFacts {
+        fn solve(
+            &self,
+            _: &c::kernel::Kernel<'_>,
+            _: &mut Store,
+            _: &[(String, c::LogicalTy)],
+            _: &c::LogicalTy,
+        ) -> Option<c::Tm> {
+            panic!("a current value needs no proof search")
+        }
+    }
+    let mut st = c::new_store();
+    let text = include_str!(
+        "../../../../litmus-chapter13/holes-a-current-value-is-the-local-s-content.accept.json"
+    );
+    let mut source: Fixture = c::terms::with_store(&mut st, || serde_json::from_str(text).unwrap());
+    let other: Fixture = c::terms::with_store(&mut st, || {
+        serde_json::from_str(
+            &text
+                .replace("Bool.true", "Bool.false")
+                .replace(r#""value":true"#, r#""value":false"#),
+        )
+        .unwrap()
+    });
+    let p = &mut source.program;
+    let sig = p.fns.iter().find(|(n, _)| n == "main").unwrap().1.clone();
+    p.fns.push(("other".into(), sig));
+    p.bodies
+        .push(("other".into(), other.program.bodies[0].1.clone()));
+    let mut base = c::prelude().clone();
+    base.freeze();
+    let library = c::kernel::LibraryKernel::admit(&mut st, &base).unwrap();
+    let mut st = Store::over_sealed(Arc::new(st));
+    let mut session = LiveSession::with_search(NoFacts, Some(&library));
+    let mut previous = None;
+    let mut revision = p.clone().after(&base);
+    let offset = base.bodies.len();
+    for (i, expected_reuse) in [0, 2, 1, 2].into_iter().enumerate() {
+        let mut control = revision.clone();
+        let fresh =
+            Checked13::filling_after(&mut st, &mut control, &NoFacts, Some(&library)).unwrap();
+        let target = Target::LITTLE_64;
+        let reference =
+            proverb_erase::chapter13::erase_with(&fresh, target, AlwaysSpecialize, 1).unwrap();
+        let mut input = revision.clone();
+        let live = session
+            .update_and_fill(&mut st, &mut input, target, AlwaysSpecialize, 2)
+            .unwrap();
+        assert_eq!(live.retained_checks, expected_reuse);
+        assert_eq!(live.checked().program(), &control);
+        assert_eq!(**live.ir(), reference);
+        if expected_reuse == 2 {
+            assert!(Arc::ptr_eq(previous.as_ref().unwrap(), live.ir()));
+        }
+        previous = Some(live.ir().clone());
+        match i {
+            0 => revision.bodies.make_mut().swap(offset, offset + 1),
+            1 => {
+                // Replace the hole with its checked term in the input.
+                revision.bodies.make_mut()[offset] = control.bodies[offset].clone();
+                let mut bad = revision.clone();
+                bad.bodies.make_mut()[offset + 1].1 = c::Stmt::Ret {
+                    o: c::Operand::Const { c: c::Const::Unit },
+                    gives: vec![],
+                };
+                let original = bad.clone();
+                assert!(
+                    session
+                        .update_and_fill(&mut st, &mut bad, target, AlwaysSpecialize, 2)
+                        .is_err()
+                );
+                assert_eq!(bad, original);
+            }
+            _ => {}
+        }
+    }
+
+    // A diagnostic policy can stop a request between admission and
+    // lowering. The following no-op is relative to the abandoned program,
+    // so its IR cannot come from the revision before that edit.
+    revision.bodies[offset + 1].1 = other.program.bodies[0].1.clone();
+    let mut dropped = revision.clone();
+    let admission = session.check_and_fill(&mut st, &mut dropped, 2).unwrap();
+    assert_eq!(admission.retained_checks, 1);
+    drop(admission);
+    let target = Target::LITTLE_64;
+    let live = session
+        .update_and_fill(&mut st, &mut revision, target, AlwaysSpecialize, 1)
+        .unwrap();
+    assert_eq!(live.retained_checks, 2);
+    assert_eq!(live.retained_instances, 0);
+    assert_ne!(live.ir(), previous.as_ref().unwrap());
+    assert_eq!(
+        **live.ir(),
+        proverb_erase::chapter13::erase_with(live.checked(), target, AlwaysSpecialize, 1).unwrap()
+    );
+}

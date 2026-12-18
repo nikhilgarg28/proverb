@@ -9,7 +9,7 @@ use proverb_store::terms::Store;
 use proverb_types::typed_out;
 
 use crate::from_typed::{
-    Env, FnOrigins, elaborate, elaborate_program_after, elaborate_program_with_origins,
+    Env, FnOrigins, after_with_workers, elaborate, elaborate_program_with_origins,
 };
 
 /// Where a program stops before it is one chapter 13 program, and why.
@@ -44,23 +44,11 @@ pub fn chapter13_program(
     checked: &proverb_types::Checked,
     pointer_width: u32,
 ) -> Result<(c::Program, Vec<FnOrigins>), Stop> {
-    let mut decls = vec![];
-    for (_, tree) in typed_out::emit_all(resolved, checked) {
-        match tree {
-            Ok(d) => decls.push(d),
-            Err(why) => {
-                return Err(Stop {
-                    stage: "typed trees",
-                    why: why.what,
-                    diagnostic: None,
-                    internal: false,
-                });
-            }
-        }
-    }
+    let mut decls = own_trees(resolved, checked)?;
     // The list is the standard library's check, made once by its test
     // (`std_declarations`); a build takes it as given and elaborates the
     // standard library only as part of the program.
+    let source = Env::empty(pointer_width).source(&decls);
     for (_, path, tree) in typed_out::emit_std_named(resolved, checked) {
         if crate::std_coverage::listed(&path).is_some() {
             continue;
@@ -77,7 +65,7 @@ pub fn chapter13_program(
             }
         }
     }
-    let env = Env::of(st, pointer_width, &decls);
+    let env = source.with(st, &decls);
     elaborate_program_with_origins(st, &env, &decls).map_err(|e| Stop {
         stage: "elaboration",
         why: e.to_string(),
@@ -91,12 +79,24 @@ fn own_trees(
     resolved: &Resolved,
     checked: &proverb_types::Checked,
 ) -> Result<Vec<proverb_typed::TypedDecl>, Stop> {
-    let mut own = vec![];
-    for (_, tree) in typed_out::emit_all(resolved, checked) {
+    collect_trees(typed_out::emit_all(resolved, checked))
+}
+
+fn collect_trees(trees: Vec<typed_out::Export>) -> Result<Vec<proverb_typed::TypedDecl>, Stop> {
+    let mut own = Vec::with_capacity(trees.len());
+    for (file, tree) in trees {
         own.push(tree.map_err(|why| Stop {
             stage: "typed trees",
+            diagnostic: Some((
+                crate::from_typed::SourceError {
+                    file,
+                    code: 900,
+                    message: crate::from_typed::SourceMessage::Unsupported(why.what.clone().into()),
+                    help: "This construct has no Chapter 13 translation yet.".to_owned(),
+                },
+                proverb_typed::NodeId(why.node),
+            )),
             why: why.what,
-            diagnostic: None,
             internal: false,
         })?);
     }
@@ -162,10 +162,10 @@ pub fn std_library(
     let env = Env::of(st, pointer_width, &std);
     let (program, _) = elaborate_program_with_origins(st, &env, &std)
         .map_err(|e| format!("the standard library does not elaborate: {e}"))?;
-    let program = program.after(c::prelude());
-    let fills = c::check::check_program_with(st, &program, Some(&crate::from_typed::FactSearch))
+    let mut program = program.after(c::prelude());
+    crate::from_typed::fill_holes(st, &mut program)
         .map_err(|e| format!("the standard library does not check: {e}"))?;
-    Ok(program.filled(st, &fills))
+    Ok(program)
 }
 
 /// [`chapter13_program`] against `library`, the standard library as
@@ -180,9 +180,52 @@ pub fn chapter13_program_after(
     std_env: &Env,
     library: &c::Program,
 ) -> Result<(c::Program, Vec<FnOrigins>), Stop> {
-    let own = own_trees(resolved, checked)?;
-    let env = std_env.clone().with(st, &own);
-    elaborate_program_after(st, &env, &own, library).map_err(elaboration_stop)
+    elaborate_client(
+        st,
+        own_trees(resolved, checked)?,
+        Some(&checked.sigs.identities),
+        std_env,
+        library,
+        1.into(),
+        None,
+    )
+}
+
+/// Elaborate independent declarations against the same immutable environment.
+pub fn chapter13_program_parallel(
+    st: &mut Store,
+    resolved: &Resolved,
+    checked: proverb_types::Checked,
+    std_env: &Env,
+    library: &c::Program,
+    schedule: proverb_work::Schedule<'_>,
+    cache: Option<&mut crate::from_typed::ElaborationCache>,
+) -> Result<(c::Program, Vec<FnOrigins>), Stop> {
+    let identities = checked.sigs.identities.clone();
+    let own = collect_trees(typed_out::into_trees(resolved, checked))?;
+    elaborate_client(
+        st,
+        own,
+        Some(&identities),
+        std_env,
+        library,
+        schedule,
+        cache,
+    )
+}
+
+fn elaborate_client(
+    st: &mut Store,
+    own: Vec<proverb_typed::TypedDecl>,
+    identities: Option<&proverb_types::identity::Identities>,
+    std_env: &Env,
+    library: &c::Program,
+    schedule: proverb_work::Schedule<'_>,
+    cache: Option<&mut crate::from_typed::ElaborationCache>,
+) -> Result<(c::Program, Vec<FnOrigins>), Stop> {
+    let env = std_env.clone().source(&own).with(st, &own);
+    after_with_workers(st, &env, &own, library, schedule, identities, cache)
+        .map_err(elaboration_stop)
 }
 
 /// Each declaration of the standard library by its kind and canonical
@@ -419,6 +462,321 @@ fn uses_only_covered(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_single_surviving_arm_keeps_its_guard() {
+        for (body, valid) in [
+            ("if d == 0 { return 0; } n / d", true),
+            ("if d != 0 { } else { return 0; } n / d", true),
+            (
+                "if d == 0 { return 0; } if n == 0 { return 0; } (d / n) / d",
+                true,
+            ),
+            (
+                "let mut x = n; if d == 0 { return 0; } else { x = 1; } x / d",
+                true,
+            ),
+            ("let mut x = d; if x == 0 { x = 1; return 0; } n / x", true),
+            (
+                "let mut x = d; if x == 0 { return 0; } else { x = 0; } n / x",
+                false,
+            ),
+            ("if d == 0 { } n / d", false),
+            ("if d != 0 { return 0; } n / d", false),
+            ("let mut x = d; if x == 0 { return 0; } x = 0; n / x", false),
+        ] {
+            let text = format!("fn divide(n: u32, d: u32) -> u32 {{ {body} }}");
+            let resolved =
+                proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&text));
+            let checked = proverb_types::check_with_locals(&resolved, 1);
+            assert_eq!(resolved.errors(), 0, "{text}: {}", resolved.render());
+            assert_eq!(checked.errors(), 0, "{text}: {}", checked.render(&resolved));
+            let own = own_trees(&resolved, &checked).expect(&text);
+            let st = &mut c::new_store();
+            let env = Env::empty(64).source(&own).with(st, &own);
+            let (p, _) = elaborate_program_with_origins(st, &env, &own).expect(&text);
+            let mut program = p.after(c::prelude());
+            let verified = crate::from_typed::fill_holes(st, &mut program);
+            if valid {
+                assert!(verified.is_ok(), "{text}: {verified:?}");
+            } else {
+                assert_eq!(
+                    verified.unwrap_err().rule,
+                    c::error::Rule::ElabHole,
+                    "{text}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn locate_only_the_failed_certificate_in_a_rejected_definition() {
+        // Both definitions are rejected. In the second, the computation
+        // succeeds but proves a proposition other than the declared one.
+        for (rhs, blame) in [(3, true), (2, false)] {
+            let text = format!("logic fn bad() -> @(2 === 3) {{ prove!(2 === {rhs}) by compute }}");
+            let resolved =
+                proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&text));
+            let checked = proverb_types::check_with_locals(&resolved, 1);
+            let own = own_trees(&resolved, &checked).expect(&text);
+            let st = &mut c::new_store();
+            let env = Env::empty(64).source(&own).with(st, &own);
+            let (p, origins) = elaborate_program_with_origins(st, &env, &own).expect(&text);
+            let mut program = p.after(c::prelude());
+            let error = crate::from_typed::fill_holes(st, &mut program).unwrap_err();
+            assert_eq!(error.rule, c::error::Rule::SyntaxDecls);
+            let origin = origins.iter().find(|f| f.name == error.decl).unwrap();
+            assert_eq!(origin.failed_computation().is_some(), blame);
+        }
+    }
+
+    #[test]
+    fn named_computation_does_not_use_assumptions() {
+        for (text, valid) in [
+            ("fn same(x: u32) { prove!(x == x) by compute; }", true),
+            ("fn le(x: u32) { prove!(x <= x) by compute; }", true),
+            (
+                "fn pair(x: u32) { prove!(x == x && 2 < 3) by compute; }",
+                true,
+            ),
+            ("fn sum() { prove!(1 + 2 === 3) by compute; }", true),
+            ("fn wrong() { prove!(1 + 2 === 4) by compute; }", false),
+            ("fn wrong() { prove!(false) by compute; }", false),
+            (
+                "logic fn named(n: Nat) -> @(n === n) { prove!(n === n) by compute }",
+                true,
+            ),
+            (
+                "logic fn different(n: Nat, m: Nat, h: @(n === m)) -> @(n === m) { prove!(n === m) by compute }",
+                false,
+            ),
+            (
+                "fn from_fact(x: u32, y: u32) needs(@(x === y)) { prove!(x === y); }",
+                true,
+            ),
+            (
+                "fn from_fact(x: u32, y: u32) needs(@(x === y)) { prove!(x === y) by compute; }",
+                false,
+            ),
+            (
+                "logic fn hidden(n: Nat) -> Prop { n === n } logic fn use_it(n: Nat) -> @(hidden(n)) { prove!(hidden(n)) by compute }",
+                false,
+            ),
+        ] {
+            let resolved =
+                proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(text));
+            let checked = proverb_types::check_with_locals(&resolved, 1);
+            assert_eq!(resolved.errors(), 0, "{text}: {}", resolved.render());
+            assert_eq!(checked.errors(), 0, "{text}: {}", checked.render(&resolved));
+            let own = own_trees(&resolved, &checked).expect(text);
+            let st = &mut c::new_store();
+            let env = Env::empty(64).source(&own).with(st, &own);
+            let result = elaborate_program_with_origins(st, &env, &own);
+            match result {
+                Ok((p, _)) => {
+                    let mut program = p.after(c::prelude());
+                    let verified = crate::from_typed::fill_holes(st, &mut program);
+                    assert_eq!(verified.is_ok(), valid, "{text}: {verified:?}");
+                }
+                Err(e) => {
+                    assert!(!valid, "{text}: {e:?}");
+                    assert_eq!(
+                        e.diagnostic.as_ref().map(|d| d.code),
+                        Some(312),
+                        "{text}: {e:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn retained_declarations_match_clean_elaboration_in_source_order() {
+        use crate::from_typed::ElaborationCache;
+        let mut cache = ElaborationCache::default();
+        let mut st = c::new_store();
+        let mut run = |st: &mut Store, values: [u32; 5], reverse: bool, width, misses, pulled| {
+            let text = values
+                .iter()
+                .enumerate()
+                .map(|(i, v)| format!("fn item{i}() -> u32 {{ {v}u32 }}\n"))
+                .collect::<String>();
+            let resolved =
+                proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&text));
+            let checked = proverb_types::check_with_locals(&resolved, 1);
+            let mut own = own_trees(&resolved, &checked).unwrap();
+            assert_eq!(own.len(), 5);
+            if reverse {
+                own.reverse();
+            }
+            let env = Env::empty(width).source(&own).with(st, &own);
+            let depth = st.lineage().len();
+            let ids = &checked.sigs.identities;
+            let last = own.last().unwrap();
+            let key = ids
+                .of(proverb_resolve::FileId(last.file), last.node.0)
+                .unwrap();
+            let requests = proverb_work::Requests::default();
+            let _ticket = requests.request(key, proverb_work::Priority::Blocking);
+            let actual = after_with_workers(
+                st,
+                &env,
+                &own,
+                c::prelude(),
+                proverb_work::Schedule {
+                    threads: 3,
+                    requests: Some(&requests),
+                },
+                Some(ids),
+                Some(&mut cache),
+            )
+            .unwrap();
+            assert_eq!(cache.counts(), (own.len() - misses, misses));
+            assert_eq!(actual.1.last().unwrap().identity, Some(key));
+            assert_eq!(requests.dispatched(), pulled);
+            if misses == 0 {
+                assert_eq!(st.lineage().len(), depth);
+            }
+            // The single-threaded control has no requests and no cache,
+            // but must receive the same source identities and term arena.
+            // Compare both the program and every published origin.
+            let clean = after_with_workers(st, &env, &own, c::prelude(), 1.into(), Some(ids), None)
+                .unwrap();
+            assert_eq!(actual, clean);
+        };
+        run(&mut st, [1; 5], false, 64, 5, 1);
+        run(&mut st, [1; 5], true, 64, 0, 0);
+        run(&mut st, [2, 1, 2, 1, 2], false, 64, 3, 1);
+        run(&mut st, [2; 5], false, 64, 2, 0);
+        run(&mut st, [2; 5], false, 32, 5, 1);
+        run(&mut st, [2; 5], false, 32, 0, 0);
+        run(&mut c::new_store(), [2; 5], false, 32, 5, 1);
+    }
+
+    #[test]
+    fn only_named_bodies_get_equations_and_only_written_sites_use_them() {
+        use proverb_core::proof_kernel::unfold::equation_name;
+        let source = "
+            logic fn closed(n: Nat) -> Nat { n + 1 }
+            logic fn p(n: Nat) -> Prop { n < 10 }
+            logic fn open(n: Nat, h: @(p(n))) -> @(n < 10) {
+                let k: @(unfold!(p(n))) = h;
+                k
+            }
+        ";
+        for extra in [
+            "",
+            "logic fn implicit(n: Nat, h: @(p(n))) -> @(n < 10) { h }",
+        ] {
+            let text = format!("{source}{extra}");
+            let resolved =
+                proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&text));
+            let checked = proverb_types::check_with_locals(&resolved, 1);
+            let own = own_trees(&resolved, &checked).expect("typed trees");
+            let st = &mut c::new_store();
+            let env = Env::empty(64).source(&own).with(st, &own);
+            let (p, _) = elaborate_program_with_origins(st, &env, &own).expect("elaboration");
+            let closed = p
+                .definitions
+                .iter()
+                .find(|d| d.name == "example::closed")
+                .unwrap();
+            assert!(closed.opaque_body);
+            assert!(
+                !p.definitions
+                    .iter()
+                    .any(|d| d.name == equation_name(&closed.name))
+            );
+            assert!(
+                p.definitions
+                    .iter()
+                    .any(|d| d.name == equation_name("example::p"))
+            );
+            let mut program = p.after(c::prelude());
+            let result = crate::from_typed::fill_holes(st, &mut program);
+            if extra.is_empty() {
+                result.unwrap();
+            } else {
+                assert_eq!(result.unwrap_err().decl, "example::implicit");
+            }
+        }
+    }
+
+    #[test]
+    fn live_search_tracks_the_called_contract_across_source_edits() {
+        use crate::from_typed::FactSearch;
+        let st = &mut c::new_store();
+        let mut live = c::check::FillingSession::new(FactSearch, None);
+        let mut total = 0;
+        // The caller stays byte-for-byte unchanged on the bad edit.
+        for (i, (needs, arg, leaf)) in [
+            (true, true, true),
+            (true, true, false),
+            (false, true, false),
+            (true, true, false),
+            (false, false, false),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let text = format!(
+                "fn require(x: bool) needs(@(x === {needs})) {{}}
+                 fn call() {{ require({arg}); }}
+                 fn unrelated() -> bool {{ {leaf} }}"
+            );
+            let resolved =
+                proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&text));
+            let checked = proverb_types::check_with_locals(&resolved, 1);
+            let own = own_trees(&resolved, &checked).unwrap();
+            let env = Env::empty(64).source(&own).with(st, &own);
+            let (p, _) = elaborate_program_with_origins(st, &env, &own).unwrap();
+            let mut p = p.after(c::prelude());
+            let mut control = p.clone();
+            let fresh = c::check::check_and_fill(st, &mut control, &FactSearch, None, 1);
+            assert_eq!(fresh.is_err(), i == 2);
+            if fresh.is_ok() {
+                assert_ne!(control, p, "expected an actual proof hole");
+            }
+            let result = live.check_and_fill(st, &mut p, 2);
+            assert_eq!(result.as_ref().err(), fresh.as_ref().err());
+            assert_eq!(p, control);
+            match i {
+                0 => {
+                    assert_eq!(result.unwrap(), 0);
+                    total = p.bodies.len() + p.erased_fns.len();
+                }
+                1 => assert_eq!(result.unwrap(), total - 1),
+                2 => assert_eq!(result.unwrap_err().rule, c::error::Rule::ElabHole),
+                3 => assert_eq!(result.unwrap(), total),
+                4 => assert_eq!(result.unwrap(), 0),
+                _ => unreachable!(),
+            }
+        }
+    }
+
+    #[test]
+    fn an_unused_proof_binder_still_requires_evidence_at_an_opening() {
+        for code in [
+            "fn bad(x: u32) needs(@(unfold!(pred(x)) <= x)) {}",
+            "fn bad() { prove!(unfold!(pred(0)) === 0); }",
+        ] {
+            let source = format!("logic fn pred(n: Nat) -> Nat needs(@(1 <= n)) {{ n }} {code}");
+            let resolved =
+                proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&source));
+            let checked = proverb_types::check_with_locals(&resolved, 1);
+            let own = own_trees(&resolved, &checked).unwrap();
+            let st = &mut c::new_store();
+            let env = Env::empty(64).source(&own).with(st, &own);
+            match elaborate_program_with_origins(st, &env, &own) {
+                Err(e) => assert_eq!(e.diagnostic.unwrap().code, 312),
+                Ok((p, _)) => {
+                    let mut p = p.after(c::prelude());
+                    let err = crate::from_typed::fill_holes(st, &mut p).unwrap_err();
+                    assert_eq!(err.rule, c::error::Rule::ElabHole);
+                }
+            }
+        }
+    }
 
     /// A library's view extended with a program's declarations is the view
     /// of both together.

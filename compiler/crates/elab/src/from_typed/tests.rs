@@ -240,6 +240,7 @@ impl B {
         t::TypedDecl {
             lang: None,
             langs: vec![],
+            opened_bodies: vec![],
             path: me,
             paths: b.paths,
             file: 0,
@@ -632,6 +633,7 @@ fn point_and_shape() -> Vec<t::TypedDecl> {
     let p = t::TypedDecl {
         lang: None,
         langs: vec![],
+        opened_bodies: vec![],
         path: point,
         paths: b.paths.clone(),
         file: 0,
@@ -657,6 +659,7 @@ fn point_and_shape() -> Vec<t::TypedDecl> {
     let e = t::TypedDecl {
         lang: None,
         langs: vec![],
+        opened_bodies: vec![],
         path: shape,
         paths: b.paths,
         file: 0,
@@ -1139,6 +1142,7 @@ fn generic_opt() -> t::TypedDecl {
     t::TypedDecl {
         lang: None,
         langs: vec![],
+        opened_bodies: vec![],
         path: opt,
         paths: b.paths.clone(),
         file: 0,
@@ -1235,6 +1239,7 @@ fn a_field_of_a_generic_enum_type_is_dropped_with_its_struct() {
     let st = t::TypedDecl {
         lang: None,
         langs: vec![],
+        opened_bodies: vec![],
         path: slot,
         paths: b.paths.clone(),
         file: 0,
@@ -1437,6 +1442,7 @@ fn moving_a_struct_field_out_drops_the_others() {
     let st = t::TypedDecl {
         lang: None,
         langs: vec![],
+        opened_bodies: vec![],
         path: two,
         paths: b.paths.clone(),
         file: 0,
@@ -1501,6 +1507,7 @@ fn generic_choice() -> t::TypedDecl {
     t::TypedDecl {
         lang: None,
         langs: vec![],
+        opened_bodies: vec![],
         path,
         paths: b.paths.clone(),
         file: 0,
@@ -1771,6 +1778,7 @@ fn a_trait_and_its_implementation_reach_core() {
     decls.push(t::TypedDecl {
         lang: None,
         langs: vec![],
+        opened_bodies: vec![],
         path: me,
         paths: b.paths,
         file: 0,
@@ -1798,6 +1806,7 @@ fn a_trait_and_its_implementation_reach_core() {
     decls.push(t::TypedDecl {
         lang: None,
         langs: vec![],
+        opened_bodies: vec![],
         path: me,
         paths: b.paths,
         file: 0,
@@ -1848,6 +1857,7 @@ fn a_trait_and_its_implementation_reach_core() {
     decls.push(t::TypedDecl {
         lang: None,
         langs: vec![],
+        opened_bodies: vec![],
         path: me,
         paths: b.paths,
         file: 0,
@@ -2388,6 +2398,7 @@ fn a_model_supertrait_or_bound_asks_nothing() {
     decls.push(t::TypedDecl {
         lang: None,
         langs: vec![],
+        opened_bodies: vec![],
         path: me,
         paths: b.paths,
         file: 0,
@@ -2417,6 +2428,7 @@ fn a_model_supertrait_or_bound_asks_nothing() {
     decls.push(t::TypedDecl {
         lang: None,
         langs: vec![],
+        opened_bodies: vec![],
         path: me,
         paths: b.paths,
         file: 0,
@@ -3032,7 +3044,14 @@ fn abort_borrows_the_root_held() {
     let p = checks(&[stop_fn(true)]);
     assert_eq!(body_of(&p, "app::stop"), &c::Stmt::Abort { k: "ab".into() });
     let decls = [stop_fn(false)];
-    assert!(elab_program(&env(&decls), &decls).is_err());
+    let err = elab_program(&env(&decls), &decls).unwrap_err();
+    let d = err.diagnostic.unwrap();
+    assert_eq!(d.code, 224);
+    assert_eq!(
+        d.message.render("abort()"),
+        "no permission of type Abort is in scope for this call"
+    );
+    assert!(d.help.contains("&Abort"));
 }
 
 /// `#[derive(Logical)] struct Credits { n: Nat }`, or as `enum Opt<A> {
@@ -3097,6 +3116,7 @@ fn logical_adt(generic: bool) -> t::TypedDecl {
     t::TypedDecl {
         lang: None,
         langs: vec![],
+        opened_bodies: vec![],
         path,
         paths: b.paths,
         file: 0,
@@ -3359,6 +3379,7 @@ fn a_logic_match_on_a_recursive_type_skips_the_hypothesis() {
     let decl = t::TypedDecl {
         lang: None,
         langs: vec![],
+        opened_bodies: vec![],
         path,
         paths: b.paths.clone(),
         file: 0,
@@ -3444,6 +3465,7 @@ fn a_logical_field_of_a_runtime_struct_is_a_term() {
     let account_decl = t::TypedDecl {
         lang: None,
         langs: vec![],
+        opened_bodies: vec![],
         path,
         paths: b.paths.clone(),
         file: 0,
@@ -3524,6 +3546,7 @@ fn nats_decl() -> t::TypedDecl {
     t::TypedDecl {
         lang: None,
         langs: vec![],
+        opened_bodies: vec![],
         path,
         paths: b.paths,
         file: 0,

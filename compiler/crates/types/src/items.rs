@@ -192,7 +192,23 @@ pub struct TraitSig {
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct NeedSlot {
+    pub label: Option<String>,
+    pub span: Span,
+    pub proof: bool,
+    pub conditional: bool,
+    /// Index in FnSig::contract_tys. Absent for proof entries and for
+    /// entries whose type could not be lowered by this stage.
+    pub permission: Option<usize>,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct FnSig {
+    /// Prefix supplied by a trait or impl. Only the remaining parameters
+    /// can be written at a call of this function.
+    pub inherited_generics: usize,
+    /// Call interface, including named and positional proof slots.
+    pub needs: Vec<NeedSlot>,
     pub name: String,
     pub file: FileId,
     /// the declaration in the file's tree
@@ -4274,7 +4290,7 @@ fn function(
     let record_gives = record_entries(K::Gives);
     // every permission entry's type; what is wrong with one is reported
     // where it is checked, not here
-    let contract_tys = [K::Needs, K::Gives]
+    let contract_tys: Vec<_> = [K::Needs, K::Gives]
         .into_iter()
         .flat_map(|clause| contract_entries(n, clause).enumerate())
         .filter_map(|(position, entry)| {
@@ -4295,6 +4311,15 @@ fn function(
             })
         })
         .collect();
+    let needs = contract_entries(n, K::Needs)
+        .map(|entry| NeedSlot {
+            label: entry.child(K::Ident).map(|l| l.text(text).to_owned()),
+            span: entry.span(),
+            proof: entry.child(K::ProofType).is_some(),
+            conditional: entry.child(K::If).is_some(),
+            permission: contract_tys.iter().position(|e| e.node == entry.index()),
+        })
+        .collect();
     let unit_needs = contract_entries(n, K::Needs)
         .enumerate()
         .filter_map(|(position, entry)| {
@@ -4308,6 +4333,8 @@ fn function(
     let logical_tys = logical_tys(&mut lower, file, &generics);
     let id = FnId(sigs.fns.unrecorded().len() as u32);
     sigs.fns.push(FnSig {
+        inherited_generics: outer.len(),
+        needs,
         name: name.map_or_else(String::new, |n| n.text(text).to_string()),
         file,
         node: n.index(),

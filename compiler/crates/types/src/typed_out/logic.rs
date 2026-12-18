@@ -639,14 +639,16 @@ impl<'a> Emit<'a> {
             return unsupported(n, "a proof form with no proposition");
         };
         let by = parts.next().filter(|by| by.kind() != K::Hole);
-        if let Some(by) = by
-            && by.kind() == K::ComputeProof
-        {
-            return unsupported(by, "a named proof procedure");
-        }
+        let (compute, explicit) = match by {
+            Some(proc) if proc.kind() == K::ComputeProof => match proc.text(self.text) {
+                "compute" => (true, None),
+                _ => return unsupported(proc, "a named proof procedure"),
+            },
+            term => (false, term),
+        };
         let was = std::mem::replace(&mut self.logic, true);
         let prop = self.prop(p);
-        let proof = by.map(|by| self.term(by));
+        let proof = explicit.map(|proof| self.term(proof));
         self.logic = was;
         let prop = prop?;
         let id = t::TermId(self.terms.len() as u32);
@@ -663,6 +665,7 @@ impl<'a> Emit<'a> {
             return Ok(proof);
         }
         let kind = match n.kind() {
+            K::ProveExpr if compute => t::ExprKind::ByCompute(Box::new(prop)),
             K::ProveExpr => t::ExprKind::Prove(Box::new(prop)),
             _ => t::ExprKind::Assume(Box::new(prop)),
         };
@@ -685,11 +688,14 @@ impl<'a> Emit<'a> {
         let call = self.term(c);
         self.logic = was;
         let call = call?;
-        if !matches!(call.kind, t::ExprKind::Call { .. }) {
+        let t::ExprKind::Call { callee, .. } = &call.kind else {
             return unsupported(
                 c,
                 "`unfold!` of something other than a call of a logic function",
             );
+        };
+        if !self.opened_bodies.contains(&callee.item) {
+            self.opened_bodies.push(callee.item);
         }
         Ok(t::Expr {
             node: t::NodeId(n.index()),

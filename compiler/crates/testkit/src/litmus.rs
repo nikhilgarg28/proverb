@@ -1,5 +1,4 @@
-//! The rejected litmus programs, run through the stages as the compiler
-//! runs them, with every diagnostic each stage reports.
+//! Enumerate decided programs and collect the diagnostics for rejections.
 //!
 //! Shared by the test of litmus error marks (`tests/litmus_marks.rs`) and
 //! by `cargo xtask messages`, which reads every rendered diagnostic for
@@ -13,6 +12,21 @@ use proverb_resolve::{PackageSource, resolve};
 use proverb_syntax::{Diagnostic, Source, render_text};
 use proverb_types::check_with_locals;
 
+/// Each coded mark: its code and the line of the program it is about.
+pub fn marks(text: &str) -> Vec<(String, usize)> {
+    let mut out = Vec::new();
+    for (i, line) in text.lines().enumerate() {
+        let Some(at) = line.find("//~") else { continue };
+        let rest = &line[at + 3..];
+        let up = rest.chars().take_while(|c| *c == '^').count();
+        let rest = rest[up..].trim_start();
+        if let Some(code) = rest.strip_prefix("error[").and_then(|r| r.split_once(']')) {
+            out.push((code.0.to_string(), i + 1 - up));
+        }
+    }
+    out
+}
+
 /// The `litmus/` directory of the repository.
 pub fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus")
@@ -20,6 +34,15 @@ pub fn root() -> PathBuf {
 
 /// Every `*.reject.prvb` program under `litmus/`, in path order.
 pub fn rejected() -> Vec<PathBuf> {
+    programs(".reject.prvb")
+}
+
+/// Every `*.accept.prvb` program under `litmus/`, in path order.
+pub fn accepted() -> Vec<PathBuf> {
+    programs(".accept.prvb")
+}
+
+fn programs(suffix: &str) -> Vec<PathBuf> {
     let mut out = Vec::new();
     for topic in fs::read_dir(root()).unwrap() {
         let topic = topic.unwrap().path();
@@ -28,7 +51,7 @@ pub fn rejected() -> Vec<PathBuf> {
         }
         for file in fs::read_dir(&topic).unwrap() {
             let file = file.unwrap().path();
-            if file.to_string_lossy().ends_with(".reject.prvb") {
+            if file.to_string_lossy().ends_with(suffix) {
                 out.push(file);
             }
         }

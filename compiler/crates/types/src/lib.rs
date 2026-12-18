@@ -11,6 +11,7 @@ mod check;
 pub mod codes;
 mod coherence;
 mod defaults;
+mod exposure;
 mod finite;
 mod foreign;
 mod founded;
@@ -37,7 +38,7 @@ pub use ty::{HIDDEN_COPY, HIDDEN_LINEAR, HIDDEN_LOGICAL, IntTy, Kind, List, Std,
 
 use crate::ty::FastMap;
 use items::Reader;
-use proverb_resolve::{FileId, ItemId, Resolved, in_parallel};
+use proverb_resolve::{FileId, ItemId, Resolved};
 use proverb_syntax::{Diagnostic, Source, Span};
 
 /// What type checking found in one file.
@@ -56,11 +57,19 @@ pub struct Checked {
     /// the signatures every body was checked against
     pub sigs: Sigs,
     /// one per function of `sigs`: the types found in its body, if they
-    /// were kept and it has a body that was checked
+    /// were kept and it has a body that was checked. Empty when the
+    /// workers exported function trees directly.
     pub bodies: Vec<Option<Body>>,
+    /// Client function trees already exported by the body workers. Retain
+    /// their order and defer reporting any export failure until after all
+    /// type and declaration diagnostics.
+    exported: Option<Vec<typed_out::Export>>,
+    /// Export workers drop their type maps. Keep the same call sites used
+    /// for trait-import warnings for the later foreign declaration check.
+    exported_calls: Option<Vec<Vec<(u32, FnId)>>>,
     /// one per function of `sigs`: for a function whose body is not checked
     /// as runtime code, the types found in its signature's logical code,
-    /// if they were kept and it has any
+    /// if they were kept and it has any. Empty on direct export.
     pub logical: Vec<Option<Body>>,
     /// one per implementation of `sigs`, one per associated type of it:
     /// the types found in the logical code of its value, if they were kept
@@ -91,6 +100,11 @@ pub struct Incremental {
 }
 
 impl Checked {
+    /// Function trees handed off by the checking workers for this revision.
+    pub fn exported_functions(&self) -> usize {
+        self.exported.as_ref().map_or(0, Vec::len)
+    }
+
     /// The current revisions of recorded dependencies, for a later stage
     /// (RFC 0056); none without source artifact reuse.
     pub fn current<'a>(&'a self, resolved: &'a Resolved) -> Option<keys::Current<'a>> {
@@ -129,7 +143,7 @@ pub fn check(resolved: &Resolved, threads: usize) -> Checked {
         false,
         proverb_target::Target::host(),
         None,
-        true,
+        Bodies::All,
         None,
     )
     .0
@@ -144,7 +158,7 @@ pub fn check_with_locals(resolved: &Resolved, threads: usize) -> Checked {
         true,
         proverb_target::Target::host(),
         None,
-        true,
+        Bodies::All,
         None,
     )
     .0
@@ -157,7 +171,7 @@ pub fn check_for_target(
     locals: bool,
     target: proverb_target::Target,
 ) -> Checked {
-    run(resolved, threads, locals, target, None, true, None).0
+    run(resolved, threads, locals, target, None, Bodies::All, None).0
 }
 
 /// `check_for_target`, leaving the bodies of the standard library's
@@ -171,7 +185,16 @@ pub fn check_beside_checked_std(
     locals: bool,
     target: proverb_target::Target,
 ) -> Checked {
-    run(resolved, threads, locals, target, None, false, None).0
+    run(
+        resolved,
+        threads,
+        locals,
+        target,
+        None,
+        Bodies::Client,
+        None,
+    )
+    .0
 }
 
 /// What type checking finds of the standard library alone, to start each
@@ -214,7 +237,16 @@ pub fn check_beside_prefix(
     locals: bool,
     target: proverb_target::Target,
 ) -> Checked {
-    run(resolved, threads, locals, target, None, false, Some(prefix)).0
+    run(
+        resolved,
+        threads,
+        locals,
+        target,
+        None,
+        Bodies::Client,
+        Some(prefix),
+    )
+    .0
 }
 
 /// `check_for_target` for a program resolved after `std`'s prefix: the
@@ -227,7 +259,72 @@ pub fn check_with_prefix(
     locals: bool,
     target: proverb_target::Target,
 ) -> Checked {
-    run(resolved, threads, locals, target, None, true, Some(prefix)).0
+    run(
+        resolved,
+        threads,
+        locals,
+        target,
+        None,
+        Bodies::All,
+        Some(prefix),
+    )
+    .0
+}
+
+/// A subscriber to this revision's function trees. The callback runs on
+/// the producing worker. It may request another item, but must not block
+/// the worker waiting for it. All outputs are provisional until validation
+/// of the complete target, including non-function jobs and Core checking.
+#[derive(Clone, Copy)]
+pub struct ExportRequests<'a> {
+    pub priorities: &'a proverb_work::Requests,
+    /// Register interests after identities are known, before body dispatch.
+    pub indexed: Option<&'a (dyn Fn(&identity::Identities) + Sync)>,
+    pub ready: &'a (dyn Fn(identity::Identity, &proverb_typed::TypedDecl) + Sync),
+}
+
+/// Finish each client function's typed tree on the same worker that
+/// checked or replayed the body. The library supplies its own bodies.
+/// Consume this result with [`typed_out::into_trees`].
+pub fn check_for_export(
+    prefix: &TypesPrefix,
+    resolved: &Resolved,
+    threads: usize,
+    target: proverb_target::Target,
+    cache: Option<(&dyn replay::SourceCache, bool)>,
+) -> (Checked, SourceReuse) {
+    run(
+        resolved,
+        threads,
+        true,
+        target,
+        cache,
+        Bodies::Export(None),
+        Some(prefix),
+    )
+}
+
+impl ExportRequests<'_> {
+    /// Check with the same inputs and ordered result as `check_for_export`.
+    /// Requests affect only the scheduling of the current revision.
+    pub fn check(
+        self,
+        prefix: &TypesPrefix,
+        resolved: &Resolved,
+        threads: usize,
+        target: proverb_target::Target,
+        cache: Option<(&dyn replay::SourceCache, bool)>,
+    ) -> (Checked, SourceReuse) {
+        run(
+            resolved,
+            threads,
+            true,
+            target,
+            cache,
+            Bodies::Export(Some(self)),
+            Some(prefix),
+        )
+    }
 }
 
 /// Reuse clean declaration shards and body checks. Diagnostics are always
@@ -248,7 +345,7 @@ pub fn check_with_cache(
         true,
         target,
         Some((cache, verify)),
-        true,
+        Bodies::All,
         prefix,
     )
 }
@@ -296,18 +393,30 @@ fn body_context<'r>(
     }
 }
 
+#[derive(Clone, Copy)]
+enum Bodies<'a> {
+    All,
+    Client,
+    Export(Option<ExportRequests<'a>>),
+}
+
 fn run(
     resolved: &Resolved,
     threads: usize,
     locals: bool,
     target: proverb_target::Target,
     cache: Option<(&dyn replay::SourceCache, bool)>,
-    std_bodies: bool,
+    plan: Bodies<'_>,
     prefix: Option<&TypesPrefix>,
 ) -> (Checked, SourceReuse) {
     // whether a body is left unchecked: one of the standard library's,
     // when the caller reads none of them
-    let skipped = |file: FileId| !std_bodies && resolved.world.beside_std(file);
+    let stream = match plan {
+        Bodies::Export(stream) => stream,
+        _ => None,
+    };
+    let export = matches!(plan, Bodies::Export(_));
+    let skipped = |file: FileId| !matches!(plan, Bodies::All) && resolved.world.beside_std(file);
     let verify = cache.is_some_and(|(_, verify)| verify);
     let cache = cache.map(|(cache, _)| cache);
     // every declaration's identity: what stored results are filed under
@@ -321,6 +430,9 @@ fn run(
         }
         None => identity::Identities::new(&resolved.world),
     });
+    if let Some(indexed) = stream.and_then(|s| s.indexed) {
+        indexed(&identities);
+    }
     let table = cache.map(|_| replay::Revisions::new(resolved, target, identities.clone()));
     let incremental = cache.zip(table.as_ref());
     let (mut sigs, signatures, signatures_differ) = items::collect_with_cache(
@@ -341,16 +453,67 @@ fn run(
     let current = incremental.map(|(_, revisions)| {
         keys::Current::new(resolved, revisions, &sigs, layouts, cx.impl_equalities)
     });
-    let results = in_parallel(sigs.fns.len(), threads, |i| {
+    // These all read the same sealed signatures. Do not start three
+    // separate worker pools or dispatch bodies supplied by the prefix.
+    #[derive(Clone, Copy)]
+    enum Job {
+        Function(usize),
+        Associated(usize, usize),
+        Struct(ItemId),
+    }
+    let mut jobs = Vec::new();
+    for (i, f) in sigs.fns.iter().enumerate() {
+        if !skipped(f.file) {
+            jobs.push(Job::Function(i));
+        }
+    }
+    for (i, bound) in sigs.impls.iter().enumerate() {
+        if !skipped(bound.file) {
+            jobs.extend((0..bound.associated.len()).map(|k| Job::Associated(i, k)));
+        }
+    }
+    let mut struct_items: Vec<ItemId> = sigs
+        .adts
+        .iter()
+        .filter(|(_, s)| !skipped(s.file))
+        .map(|(&id, _)| id)
+        .collect();
+    struct_items.sort_by_key(|id| id.0);
+    jobs.extend(struct_items.into_iter().map(Job::Struct));
+    let route = |index: usize| {
+        let (file, node) = match jobs[index] {
+            Job::Function(i) => (sigs.fns[i].file, sigs.fns[i].node),
+            Job::Associated(i, _) => (sigs.impls[i].file, sigs.impls[i].node),
+            Job::Struct(id) => {
+                return identities
+                    .item_identity(id)
+                    .unwrap_or_else(|| identities.file(sigs.adts[&id].file));
+            }
+        };
+        identities
+            .of(file, node)
+            .unwrap_or_else(|| identities.file(file))
+    };
+    let work = |index: usize| {
+        let i = match jobs[index] {
+            Job::Function(i) => i,
+            Job::Associated(i, k) => {
+                return (
+                    check::check_associated(&cx, ImplId(i as u32), k),
+                    None,
+                    None,
+                    None,
+                    None,
+                );
+            }
+            Job::Struct(id) => return (check::check_struct(&cx, id), None, None, None, None),
+        };
         // the keys of the stored entry this body was reused from or added
         // as, for the stages after it (RFC 0056)
         let mut used: Option<Vec<keys::Key>> = None;
         let mut text: Option<replay::Revision> = None;
         let mut body = || {
             let id = FnId(i as u32);
-            if skipped(sigs.fns[i].file) {
-                return (check::FnResult::default(), None);
-            }
             let Some((cache, revisions)) = incremental else {
                 return (check::check_fn(&cx, id), None);
             };
@@ -454,6 +617,8 @@ fn run(
                     replay::encode_body(&sigs, &resolved.world, &revisions.identities, decl, &body)
                 && let Some(revision) = current.list(&keys)
             {
+                // The current read set need not be the last one written.
+                used = Some(keys.clone());
                 if !lists.contains(&keys) {
                     lists.push(keys);
                     if let Ok(bytes) = postcard::to_allocvec(&lists) {
@@ -468,31 +633,34 @@ fn run(
                 }
                 let at = replay::entry_at(content, revision);
                 cache.write("typed-body", archive, slot, at, wire);
-                used = lists.last().cloned();
             }
             (body, counted.then_some((key, Outcome::Computed)))
         };
-        let (result, status) = body();
-        (result, status, used, text)
-    });
-    let associated_results = in_parallel(sigs.impls.len(), threads, |i| {
-        if skipped(sigs.impls[i].file) {
-            return (0..sigs.impls[i].associated.len())
-                .map(|_| check::FnResult::default())
-                .collect();
+        let (mut result, status) = body();
+        // Keep export outside the recorded read set of type checking.
+        // A typed result can be reused across a change to its consumer.
+        let tree = (export
+            && sigs.fns[i].restated_by.is_none()
+            && result.diags.iter().all(|(_, d)| d.is_warning()))
+        .then(|| {
+            typed_out::function(
+                resolved,
+                &sigs,
+                FnId(i as u32),
+                result.body.as_ref().or(result.logical.as_ref()),
+            )
+        });
+        if export {
+            // Keep the call summary and diagnostics. No expression table
+            // needs to cross the worker boundary alongside the tree.
+            result.body = None;
+            result.logical = None;
         }
-        (0..sigs.impls[i].associated.len())
-            .map(|k| check::check_associated(&cx, ImplId(i as u32), k))
-            .collect::<Vec<_>>()
-    });
-    let mut struct_items: Vec<ItemId> = sigs.adts.keys().copied().collect();
-    struct_items.sort_by_key(|id| id.0);
-    let struct_results = in_parallel(struct_items.len(), threads, |i| {
-        if skipped(sigs.adts[&struct_items[i]].file) {
-            return check::FnResult::default();
+        if let (Some(stream), Some(Ok(tree))) = (stream, &tree) {
+            (stream.ready)(route(index), tree);
         }
-        check::check_struct(&cx, struct_items[i])
-    });
+        (result, status, used, text, tree)
+    };
     let mut files: Vec<FileTypes> = resolved
         .world
         .files
@@ -510,61 +678,87 @@ fn run(
     {
         files[file.0 as usize].diags.push(d);
     }
-    let mut bodies = Vec::with_capacity(results.len());
-    let mut logical = Vec::with_capacity(results.len());
-    let mut callees = Vec::with_capacity(results.len());
+    let count = sigs.fns.len();
+    let slots = if export { 0 } else { count };
+    let mut bodies: Vec<_> = (0..slots).map(|_| None).collect();
+    let mut logical: Vec<_> = (0..slots).map(|_| None).collect();
+    let mut exposures = exposure::Index::default();
+    let mut callees = vec![vec![]; count];
     let mut body_reuse = replay::Reuse::default();
     let mut revisions = if incremental.is_some() {
-        Vec::with_capacity(results.len())
+        vec![None; count]
     } else {
         vec![]
     };
     let mut differs = Vec::new();
-    let mut body_keys = Vec::with_capacity(results.len());
-    let mut contents = Vec::with_capacity(results.len());
-    for (i, (f, (r, status, used, text))) in sigs.fns.iter().zip(results).enumerate() {
-        body_keys.push(used);
-        contents.push(text);
-        match status {
-            Some((_, Outcome::Reused)) => body_reuse.record(true),
-            Some((_, Outcome::Computed)) => body_reuse.record(false),
-            Some((_, Outcome::Differs)) => {
-                body_reuse.record(true);
-                differs.push(FnId(i as u32));
-            }
-            _ => {}
-        }
-        if incremental.is_some() {
-            revisions.push(status.map(|(key, _)| key));
-        }
-        for (file, d) in r.diags {
-            files[file.0 as usize].diags.push(d);
-        }
-        files[f.file.0 as usize].locals.extend(r.locals);
-        bodies.push(r.body);
-        logical.push(r.logical);
-        callees.push(r.callees);
-    }
-    let mut associated = Vec::with_capacity(associated_results.len());
-    for results in associated_results {
-        let mut bodies = Vec::with_capacity(results.len());
-        for r in results {
-            for (file, d) in r.diags {
-                files[file.0 as usize].diags.push(d);
-            }
-            bodies.push(r.logical);
-        }
-        associated.push(bodies);
-    }
+    let mut body_keys = vec![None; count];
+    let mut contents = vec![None; count];
+    let mut associated: Vec<Vec<_>> = sigs
+        .impls
+        .iter()
+        .map(|imp| (0..imp.associated.len()).map(|_| None).collect())
+        .collect();
     let mut structs = FastMap::default();
-    for (item, r) in struct_items.iter().zip(struct_results) {
-        for (file, d) in r.diags {
-            files[file.0 as usize].diags.push(d);
-        }
-        if let Some(body) = r.logical {
-            structs.insert(*item, body);
-        }
-    }
+    let mut exported = export.then(Vec::new);
+    let schedule = proverb_work::Schedule {
+        threads,
+        requests: stream.map(|s| s.priorities),
+    };
+    schedule
+        .ordered(
+            jobs.len(),
+            route,
+            work,
+            |index, (r, status, used, text, tree)| {
+                for (file, d) in r.diags {
+                    files[file.0 as usize].diags.push(d);
+                }
+                match jobs[index] {
+                    Job::Associated(i, k) => associated[i][k] = r.logical,
+                    Job::Struct(item) => {
+                        if let Some(body) = r.logical {
+                            structs.insert(item, body);
+                        }
+                    }
+                    Job::Function(i) => {
+                        if let Some(trees) = &mut exported
+                            && sigs.fns[i].restated_by.is_none()
+                        {
+                            if let Some(tree) = tree {
+                                trees.push((sigs.fns[i].file.0, tree));
+                            } else {
+                                // No partial export may escape a typing error.
+                                exported = None;
+                            }
+                        }
+                        body_keys[i] = used;
+                        contents[i] = text;
+                        match status {
+                            Some((_, Outcome::Reused)) => body_reuse.record(true),
+                            Some((_, Outcome::Computed)) => body_reuse.record(false),
+                            Some((_, Outcome::Differs)) => {
+                                body_reuse.record(true);
+                                differs.push(FnId(i as u32));
+                            }
+                            _ => {}
+                        }
+                        if incremental.is_some() {
+                            revisions[i] = status.map(|(key, _)| key);
+                        }
+                        files[sigs.fns[i].file.0 as usize].locals.extend(r.locals);
+                        if !export {
+                            bodies[i] = r.body;
+                            logical[i] = r.logical;
+                        }
+                        exposures.record(FnId(i as u32), r.exposure);
+                        callees[i] = r.callees;
+                    }
+                }
+                Ok::<_, std::convert::Infallible>(())
+            },
+        )
+        .unwrap();
+    exposures.check(resolved, &sigs, &mut files);
     for (file, d) in unused_trait_imports(resolved, &sigs, &callees) {
         files[file.0 as usize].diags.push(d);
     }
@@ -583,6 +777,8 @@ fn run(
             files,
             sigs,
             bodies,
+            exported,
+            exported_calls: export.then_some(callees),
             logical,
             associated,
             structs,
@@ -781,6 +977,7 @@ fn reports(
         .chain(founded::requirements(reader, sigs))
         .chain(defaults::check(reader, sigs))
         .chain(foreign::types(reader, foreign))
+        .chain(foreign::trusted_roots(reader, sigs))
         .filter(|(file, _)| !sigs.done(*file))
         .collect()
 }

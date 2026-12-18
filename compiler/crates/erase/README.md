@@ -57,3 +57,76 @@ read and write the original storage, including across calls.
 Bindings use an undo journal across branches and loops. Only changes are
 saved for a control-flow exit; the local table is not copied at branches.
 The output order is the declaration order regardless of thread scheduling.
+
+## Chapter 13 item requests
+
+`chapter13::Erasure::new` takes a checked program, target and specialization
+policy. It builds the declaration and specialization indexes once. A
+non-generic runtime declaration can be requested with `root(name)`. Its
+`Request::lower` returns a `LocalBody` without lowering callees. Following a
+callee yields another request pinned to this environment. Callers can key
+work by the structured instance identity, including normalized runtime type
+arguments. A key alone gives no assurance that the defining inputs match.
+
+The local function's types, constructor indices, calls and static operands
+address its own tables. A data slot describes a named static, member table
+or type record. The batch collector uses the same lowering function and
+assigns program-wide numbers only at link time. It also expands witness
+tables and checks the whole erasure. Producing one local body never
+authorizes execution.
+
+Chapter 13 uses the same lowering for a single checked request and eager
+collection. The [scheduler](../work/src/lib.rs) publishes results in input
+order. On publication, the collector assigns each newly referenced instance
+its permanent index for this build. Workers can pick it up while earlier
+siblings finish. A recursive edge only records the existing index. No worker
+waits on its own dependency. Relocation runs as each result is published.
+Discovery errors still take precedence over relocation errors.
+
+Follow a local static operand through `LocalBody::data_requests`. Its
+`DataRequest::lower` returns a local initializer, runtime types and function
+imports. Size and alignment operands use that initializer's type slots.
+Function address operands refer to its imports, including witness thunks
+and record drop glue. Reading a table does not lower the functions it
+names. The batch collector consumes the same initializers and relocates
+them into its single data address space. Exact bounds distinguish member
+tables even when their rendered names coincide.
+
+### Live edits
+
+For fully filled Core, keep a `LiveSession` and call `update` with the
+current store, program, target, specialization policy and worker count.
+A successful `Revision` exposes checked Core and an immutable linked program.
+Clone the latter's `Arc` to keep a running image pinned across edits.
+
+For elaborated source with proof holes, use
+`LiveSession::with_search(search, library)` and call `update_and_fill`
+with each revision's unfilled program. Use deterministic search such as
+`proverb_elab::from_typed::FactSearch`. The session fixes the search and
+library for its lifetime. Start another session to change either. Each
+update validates the library prefix. Cached solutions belong to a specific
+declaration, its unfilled body and the store holding the terms. They are
+applied to the current body slots only after all checks succeed. On a
+check error the caller's program is unchanged. An erasure error leaves
+the checked solutions in the program. A strict session cannot see these
+cached results.
+
+Core still checks global constraints and compares declarations. A no-op
+retains the linked program. After a body edit we recompute forced
+specialization, reuse unchanged local instances with matching inputs and
+relink and verify the result. The threshold decision depends on the
+instance's own definition. Changing the declaration environment, store
+ancestry, target, policy or forced set prevents reuse of local instances.
+A rejected check leaves the last successful pair intact. If erasure fails
+after checking advances, discard the old IR before the next edit.
+
+This opt-in path retains both local and linked bodies, and copies local
+bodies for relocation. A one-shot CLI invocation still fills fresh holes
+against the selected library and goes through the ordinary collector.
+
+A caller that needs to report warnings or inspect checked signatures before
+lowering can use `check_and_fill` followed by `PendingRevision::erase`.
+A failed check preserves the previous revision. Dropping a successful
+admission before erasing it discards the previous IR because the next body
+delta will be relative to the newly admitted program. The ordinary
+`update_and_fill` entry performs both operations together.

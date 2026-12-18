@@ -1,0 +1,66 @@
+# Jitter
+
+Jitter is a standalone Rust workspace for demand-driven native execution.
+The engine currently targets Linux x86-64 and LLVM 19. The store builds
+independently. Neither crate depends on the Proverb compiler.
+
+## Build and test
+
+From this directory, use stable Rust with the LLVM 19 shared library on the
+linker and loader paths. The engine links libLLVM-19.so directly.
+
+```sh
+cargo build --locked -p jitter
+cargo test --locked --workspace
+cargo test --locked -p jitter-store
+cargo run --locked --features demo --example embed
+```
+
+The [embedding example](examples/embed.rs) runs two isolated calls and
+prints `main(20) = 42` and `main(0) = 7`. It uses an in-memory store.
+
+The [fixture CLI](../spikes/jitter/README.md) exercises the engine with a
+small unary language. Run its integration suite with
+`cargo test --locked --manifest-path ../spikes/jitter/Cargo.toml`.
+The optional `demo` feature provides the example compiler.
+
+## Embedding
+
+1. Pin an immutable [Revision](src/revision.rs) or construct a
+   [Program](src/lib.rs). Supply a symbol name, immutable input and
+   environment digest per function. Include all compilation dependencies,
+   including imported ABIs, in that input or environment.
+2. Implement [Compiler and Codegen](src/lib.rs). Give each a versioned
+   identity. Supply relocatable objects defining `jitter_body_NAME` and
+   importing `jitter_call_NAME`. Host entries take and return a single
+   unsigned 64-bit value. The embedding compiler owns signature agreement
+   for internal calls and must validate the revision before execution.
+3. Start a [Service](src/engine.rs) in a Tokio runtime. Pass its client
+   to a [Pool](src/isolate/mod.rs) and supply an executable that dispatches
+   `--image-worker` immediately after exec. The worker runs single-threaded
+   with a trusted host socket on stdin. Prepare an image, run individual
+   entries, then drop images before shutting the service down.
+4. Use [jitter-store](store/src/lib.rs) for storage. Open one LMDB handle
+   per private local cache directory and share it across compiler queries
+   and native requests. Give each stage a separate versioned namespace.
+   Keep transactions short and revalidate inputs before using cached results.
+   See the [storage contract](store/README.md). The engine omits LMDB by
+   default. Enable its `lmdb` feature to use `jitter::store::Lmdb`.
+
+Language-specific checks, report encoding and decisions about AOT fallback
+belong to the embedding driver. See the [Proverb adapter](../compiler/crates/driver/src/jit.rs)
+for a second consumer.
+
+## Packing and cache ownership
+
+On a native miss the host looks up the function's [IR slot](store/README.md#publishing-erased-ir).
+Return one complete record from `Compiler::compile`. The service publishes it
+to the same store as native objects. The compiler owns the record format and
+its identity. The store owns transactions and checksums. An eager producer
+can use the same slot without linking the execution engine.
+
+A backend that recognizes an incompatible or malformed record can attach
+`jitter::InvalidIr` as error context. Only a cached record with this marker
+triggers a fresh compiler request. Jitter releases the codegen permit first.
+An error on fresh input, a regular backend error or a guest failure propagates
+without retry.

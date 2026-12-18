@@ -94,10 +94,20 @@ fn filled_erased_step_replays_in_a_new_store_without_search() {
     let fills = c::check::check_program_with(&mut st, &full, Some(&Intro)).unwrap();
     assert_eq!(fills.len(), 1);
     let sealed = p.filled(&mut st, &fills);
-    let value = c::terms::with_store(&mut st, || serde_json::to_value(sealed).unwrap());
+    let value = c::terms::with_store(&mut st, || serde_json::to_value(&sealed).unwrap());
     let mut fresh = c::new_store();
     let replay = read(&mut fresh, value).after(c::prelude());
     c::check::check_program(&mut fresh, &replay).unwrap();
+    let mut live = c::check::Session::default();
+    let filled = sealed.after(c::prelude());
+    assert_eq!(live.check(&mut st, &filled, 2).unwrap(), 0);
+    assert_eq!(
+        live.check(&mut st, &filled, 1).unwrap(),
+        filled.bodies.len() + filled.erased_fns.len()
+    );
+    // Reintroducing the hole in the erased row invalidates the environment
+    // even when every ordinary body matches the last successful revision.
+    assert!(live.check(&mut st, &full, 2).is_err());
 }
 
 #[test]
@@ -190,4 +200,117 @@ fn cached_library_requires_its_declarations_and_store() {
     });
     let err = c::check::check_program_over(&mut st, &client, None, &library).unwrap_err();
     assert!(err.to_string().contains("no trait UnknownTrait"), "{err}");
+}
+
+#[test]
+fn live_reuse_requires_identical_interfaces_and_store_ancestry() {
+    let mut st = c::new_store();
+    let mut p = cycle();
+    let mut sig = p["fns"][0][1].clone();
+    sig["ret"] = json!({"owned":{"ty":"bool"}});
+    sig["needs"] = json!([]);
+    sig["params"] = json!([]);
+    sig["gives"] = json!([]);
+    sig["erased"] = json!(false);
+    let body = json!({"ret":{"o":{"const":{"c":{"bool":{"value":true}}}},"gives":[]}});
+    p["erasedFns"] = json!([]);
+    p["fns"] = json!([["a", sig], ["b", sig]]);
+    p["bodies"] = json!([["a", body], ["b", body]]);
+    let mut session = c::check::Session::default();
+    let check = |st: &mut Store, cache: &mut c::check::Session, p: Value, jobs| {
+        let p = read(st, p).after(c::prelude());
+        cache.check(st, &p, jobs)
+    };
+    assert_eq!(check(&mut st, &mut session, p.clone(), 2).unwrap(), 0);
+    let total = check(&mut st, &mut session, p.clone(), 1).unwrap();
+    assert!(total >= 2);
+    p["bodies"][1][1]["ret"]["o"]["const"]["c"]["bool"]["value"] = json!(false);
+    assert_eq!(
+        check(&mut st, &mut session, p.clone(), 2).unwrap(),
+        total - 1
+    );
+    let mut invalid = p.clone();
+    invalid["bodies"][0][1]["ret"]["o"]["const"]["c"] = json!("unit");
+    let err = check(&mut st, &mut session, invalid.clone(), 2).unwrap_err();
+    let eager = read(&mut st, invalid).after(c::prelude());
+    assert_eq!(err, c::check::check_program(&mut st, &eager).unwrap_err());
+    assert_eq!(check(&mut st, &mut session, p.clone(), 2).unwrap(), total);
+    let mut changed = p.clone();
+    changed["fns"][0][1]["ret"] = json!({"owned":{"ty":{"tuple":{"elems":[]}}}});
+    assert!(check(&mut st, &mut session, changed, 2).is_err());
+    // Reordering bodies preserves identity. A successful edit under a
+    // sealed extension must pin the new layer, even for a one-body delta.
+    p["bodies"].as_array_mut().unwrap().reverse();
+    assert_eq!(check(&mut st, &mut session, p.clone(), 1).unwrap(), total);
+    let base = std::sync::Arc::new(st);
+    let mut left = Store::over_sealed(base.clone());
+    let mut right = Store::over_sealed(base);
+    p["bodies"][0][1]["ret"]["o"]["const"]["c"]["bool"]["value"] = json!(true);
+    assert_eq!(
+        check(&mut left, &mut session, p.clone(), 1).unwrap(),
+        total - 1
+    );
+    assert_eq!(check(&mut left, &mut session, p.clone(), 1).unwrap(), total);
+    assert_eq!(check(&mut right, &mut session, p.clone(), 1).unwrap(), 0);
+    assert_eq!(check(&mut c::new_store(), &mut session, p, 2).unwrap(), 0);
+}
+
+#[test]
+fn requested_body_runs_first_but_cannot_change_the_first_rejection() {
+    use proverb_work::{Priority, Requests, Schedule};
+    use std::sync::Mutex;
+
+    #[derive(Default)]
+    struct Observe(Mutex<Vec<bool>>);
+    impl c::check::Search for Observe {
+        fn solve(
+            &self,
+            _: &c::kernel::Kernel<'_>,
+            st: &mut Store,
+            _: &[(String, c::LogicalTy)],
+            goal: &c::LogicalTy,
+        ) -> Option<c::Tm> {
+            let truth = c::LogicalTy::Ty {
+                r#type: c::terms::mk::c(st, "True", &[]),
+            };
+            self.0.lock().unwrap().push(*goal == truth);
+            None
+        }
+    }
+    let mut st = c::new_store();
+    let mut p = cycle();
+    let signature = |goal: &str| {
+        let mut sig = p["fns"][0][1].clone();
+        sig["ret"] = json!({"owned":{"ty":{"tuple":{"elems":[]}}}});
+        sig["gives"] = json!([["ok", {"ty":{"type":{"const":{"name":goal,"levels":[]}}}}]]);
+        sig
+    };
+    let body =
+        json!({"ret":{"o":{"const":{"c":"unit"}},"gives":[{"term":{"t":{"hole":{"id":0}}}}]}});
+    p["fns"] = json!([["first", signature("True")], ["second", signature("False")]]);
+    p["bodies"] = json!([["first", body], ["second", body]]);
+    p["erasedFns"] = json!([]);
+    let p = read(&mut st, p).after(c::prelude());
+    let serial =
+        c::check::check_parallel(&mut st, &p, Some(&Observe::default()), None, 1).unwrap_err();
+    assert_eq!(serial.decl, "first");
+    let requests = Requests::default();
+    let _ticket = requests.request([7; 32], Priority::Blocking);
+    for threads in [1, 4] {
+        let search = Observe::default();
+        let plan = c::check::BodySchedule {
+            schedule: Schedule {
+                threads,
+                requests: Some(&requests),
+            },
+            identity: &|name| (name == "second").then_some([7; 32]),
+        };
+        let error = c::check::check_parallel(&mut st, &p, Some(&search), None, plan).unwrap_err();
+        assert_eq!(error, serial);
+        let mut visits = search.0.into_inner().unwrap();
+        if threads > 1 {
+            visits.sort();
+        }
+        assert_eq!(visits, [false, true]);
+    }
 }

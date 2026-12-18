@@ -56,6 +56,7 @@ pub(super) struct Scope<'s> {
     /// In a logic fn's body: the fn, for structural recursion
     /// (`logic.fn.total.nested`).
     this: Option<This>,
+    recursive: bool,
     /// The induction hypotheses in scope: for a field bound by a `match` on
     /// parameter `p`, the binder (its position in `binders`) whose type is
     /// the fn at that field, and whether the hypothesis takes the other
@@ -68,6 +69,8 @@ pub(super) struct Scope<'s> {
     /// In a logic fn's body, the holes its calls leave to the search
     /// (`elab.hole`); elsewhere `None`, and a call must be given its proof.
     pub holes: Option<Vec<super::holes::Hole>>,
+    /// Proof sites of a logical definition, for errors during admission.
+    computations: Vec<(t::NodeId, c::TmTree)>,
     /// In a trait's logical member's signature, the trait: a call of one
     /// of its members at `Self` is that member's field of the interface
     /// (`core.check.trait`), named by [`field_var`].
@@ -76,6 +79,10 @@ pub(super) struct Scope<'s> {
     /// its proposition is the one expected there (a `match`, a block):
     /// taken by the next term lowered, so it reaches only that one.
     goal: Option<c::TmTree>,
+    pub(super) openings: Vec<super::opening::Opening>,
+    /// In a statement only, implicit needs of logical calls outside
+    /// binders. These must be checked even if unfolding removes the call.
+    pub(super) prerequisites: Option<Vec<(u32, c::TmTree)>>,
     /// The proofs a `rewrite` has bound again (`logic.rewrite.compare`):
     /// the local, the depth of `binders` it is bound at, and its rewritten
     /// proposition over the binders before it; the newest of a local is
@@ -191,11 +198,15 @@ impl<'s> Scope<'s> {
             binders: vec![],
             refined: vec![],
             this: None,
+            recursive: false,
             ih: vec![],
             next_id: None,
             holes: None,
+            computations: vec![],
             interface: None,
             goal: None,
+            openings: vec![],
+            prerequisites: None,
             rewritten: vec![],
         }
     }
@@ -223,7 +234,9 @@ impl<'s> Scope<'s> {
 
     fn under<T>(&mut self, b: Option<t::LocalId>, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         self.binders.push(b);
+        let outer = std::mem::take(&mut self.openings);
         let r = f(self);
+        self.openings = outer;
         self.binders.pop();
         r
     }
@@ -2501,6 +2514,21 @@ impl Types<'_> {
             // parameter) is its content, which is its own snapshot and
             // model (`types.logical.snapshot`): logic moves nothing.
             K::Use { place, .. } if self.logical_value(e.ty) => self.snapshot(place, s),
+            K::ByCompute(p) => {
+                let goal = self.term(p, s)?;
+                let Some(proof) = super::search::by_compute(&goal) else {
+                    return Err(super::Unsupported {
+                        node: p.node,
+                        construct: "a proof by compute",
+                        diagnostic: Some(super::SourceError::cannot_compute(self.d.file)),
+                        internal: false,
+                    });
+                };
+                if s.this.is_some() && super::search::closed_computation(&goal) {
+                    s.computations.push((p.node, goal));
+                }
+                Ok(proof)
+            }
             // A proof left to the search: `prove!(p)`, or `_` where a proof
             // of the expression's proposition is due (`elab.hole`).
             K::Prove(p) => {
@@ -2659,6 +2687,9 @@ impl Types<'_> {
     /// logic fn's body (`elab.hole`); `callee` names the fn whose `needs`
     /// it is, if any.
     fn hole(&self, node: t::NodeId, goal: c::TmTree, callee: &str, s: &mut Scope) -> R<c::TmTree> {
+        if let Some(proof) = s.openings.iter().find_map(|o| o.equation(&goal)) {
+            return Ok(proof);
+        }
         let Some(holes) = &mut s.holes else {
             // In a run-time body, a proof is a hole the checker's fill
             // pass gives the search, with the term it stands in; one under
@@ -2667,6 +2698,24 @@ impl Types<'_> {
             let Some(id) = s.next_id else {
                 return unsupported(node, "a proof left to find here");
             };
+            if !callee.is_empty()
+                && s.binders.is_empty()
+                && let Some(needs) = &mut s.prerequisites
+            {
+                let slot = if let Some((slot, _)) = needs
+                    .iter()
+                    .find(|(_, prior)| super::opening::same_site(prior, &goal))
+                {
+                    *slot
+                } else {
+                    s.next_id = Some(id + 1);
+                    needs.push((id, goal));
+                    id
+                };
+                return Ok(c::TmTree::Var {
+                    x: format!("$need{slot}"),
+                });
+            }
             s.next_id = Some(id + 1);
             return Ok(super::holes::written(goal, id));
         };
@@ -3130,12 +3179,11 @@ impl Types<'_> {
 
     /// `unfold!(f(args))` (`logic.unfold.application`, RFC 0046): the
     /// callee's body at the arguments, one layer (`opening::one_layer`).
-    /// It is the call's value by the kernel's conversion, which unfolds
-    /// `f` once, so a proof at the opened form is accepted at the call's
-    /// and back (`logic.unfold.open`); the type checker has already
-    /// checked that this declaration may open `f`.
+    /// The type checker checked access at this site. Retain evidence
+    /// for transporting proofs here, separately from the expanded term
+    /// that can cross a declaration boundary (`logic.unfold.open`).
     pub(super) fn unfold(&self, call: &t::Expr, s: &mut Scope) -> R<c::TmTree> {
-        let t::ExprKind::Call { callee, args, .. } = &call.kind else {
+        let t::ExprKind::Call { callee, needs, .. } = &call.kind else {
             return unsupported(call.node, "`unfold!` of something other than a call");
         };
         let path = self.d.path_of(callee.item);
@@ -3150,13 +3198,16 @@ impl Types<'_> {
                 .map_or(path, |f| f.as_str()),
             _ => path,
         };
-        let Some(super::LogicDef {
-            value,
-            holes,
-            fuel,
-            elided,
-            ..
-        }) = self.env.logic_fns.get(path)
+        let Some(
+            def @ super::LogicDef {
+                value,
+                holes,
+                fuel,
+                elided,
+                opaque,
+                ..
+            },
+        ) = self.env.logic_fns.get(path)
         else {
             return unsupported(
                 call.node,
@@ -3187,7 +3238,6 @@ impl Types<'_> {
                 "`unfold!` of a logic fn whose body has proofs to find",
             );
         }
-        let _ = args;
         let lhs = self.term(call, s)?;
         // The call's own spine, its generic arguments included.
         let mut spine = vec![];
@@ -3197,6 +3247,45 @@ impl Types<'_> {
             head = f;
         }
         spine.reverse();
+        if *opaque {
+            let equation = t_::c(
+                &proverb_core::proof_kernel::unfold::equation_name(path),
+                &[],
+            );
+            let mut body = super::opening::one_layer(self.env, head, value, spine.clone());
+            if !needs.is_empty() && (s.prerequisites.is_none() || !s.binders.is_empty()) {
+                // Beta reduction can drop an unused proof parameter. Keep
+                // the original application in a checked let so its needs
+                // remain due under exactly the same binders.
+                let Some(ty) = self.call_result(path, &lhs) else {
+                    return unsupported(call.node, "the type of an opened call with needs");
+                };
+                body = c::TmTree::LetE {
+                    ty: Box::new(ty),
+                    value: Box::new(lhs.clone()),
+                    body: Box::new(super::holes::shift(&body, 1)),
+                };
+            }
+            let proof = if def.recursive {
+                let Some(result) = self.call_result(path, &lhs) else {
+                    return unsupported(call.node, "the type of this recursive opening");
+                };
+                let Some(proof) =
+                    super::opening::recursive_equation(def, equation, head, spine, result, &body)
+                else {
+                    return unsupported(call.node, "this recursive opening");
+                };
+                proof
+            } else {
+                t_::apps(equation, spine)
+            };
+            s.openings.push(super::opening::Opening {
+                call: lhs,
+                body: body.clone(),
+                proof,
+            });
+            return Ok(body);
+        }
         Ok(super::opening::one_layer(self.env, head, value, spine))
     }
 
@@ -3535,6 +3624,7 @@ impl Types<'_> {
                     "a recursive call of a generic logic fn at other type arguments",
                 );
             }
+            s.recursive = true;
             return self.recursive_call(e, args, needs, s);
         }
         let generic = self.generic_args(e.node, path, callee, s.interface.as_deref())?;
@@ -4113,7 +4203,11 @@ impl Types<'_> {
                 (t::ExprKind::Hole, Some(goal)) => self.hole(tail.node, goal.clone(), "", s),
                 _ => {
                     s.goal = expect.cloned();
-                    self.term(tail, s)
+                    let value = self.term(tail, s)?;
+                    if let Some(goal) = expect {
+                        return Ok(self.transport(tail, value, goal, s));
+                    }
+                    Ok(value)
                 }
             };
         };
@@ -4137,7 +4231,7 @@ impl Types<'_> {
         else {
             return unsupported(tail.node, "this statement in logic");
         };
-        let value = self.term(e, s)?;
+        let mut value = self.term(e, s)?;
         let ty = match self.d.ty(e.ty) {
             // `let h: @P = e`: the proposition written
             t::Ty::Proof(_)
@@ -4147,7 +4241,9 @@ impl Types<'_> {
                 let t::Ty::Proof(p) = self.d.ty(*written) else {
                     unreachable!("matched above")
                 };
-                self.term(self.d.term(*p), s)?
+                let goal = self.term(self.d.term(*p), s)?;
+                value = self.transport(e, value, &goal, s);
+                goal
             }
             t::Ty::Proof(_) => self.proof_type(e, &value, s)?,
             _ => match self.entry_type(e.node, e.ty, s)? {
@@ -4164,6 +4260,34 @@ impl Types<'_> {
             value: Box::new(value),
             body: Box::new(body),
         })
+    }
+
+    /// Keep a proof unchanged unless its own source or its expected type
+    /// explicitly opens the required application. Core still checks the
+    /// resulting term against the expected type.
+    fn transport(
+        &self,
+        e: &t::Expr,
+        value: c::TmTree,
+        goal: &c::TmTree,
+        s: &mut Scope,
+    ) -> c::TmTree {
+        let n = s.openings.len();
+        if n == 0 {
+            return value;
+        }
+        let actual = self.proof_type(e, &value, s);
+        // Inferring the actual proposition grants no new openings.
+        s.openings.truncate(n);
+        if let Ok(actual) = actual
+            && let Some(term) = s
+                .openings
+                .iter()
+                .find_map(|o| o.cast(&actual, goal, &value))
+        {
+            return term;
+        }
+        value
     }
 
     /// `rewrite t => u using h; rest` where `G` is due (`logic.rewrite`):
@@ -4395,10 +4519,15 @@ impl Types<'_> {
         }
         // The result's type, over the parameters and proofs: a proof's
         // proposition (a lemma), or a logical type.
+        let mut return_openings = vec![];
         let ret = match self.d.ty(f.ret) {
             t::Ty::Proof(_) => {
                 let mut scope = new_scope();
-                match self.under_all(&locals, &mut scope, |s| self.entry_type(node, f.ret, s))? {
+                match self.under_all(&locals, &mut scope, |s| {
+                    let ty = self.entry_type(node, f.ret, s)?;
+                    return_openings = std::mem::take(&mut s.openings);
+                    Ok(ty)
+                })? {
                     (Entry::Ty(r#type), false) => r#type,
                     _ => return unsupported(node, "a logic fn returning a permission"),
                 }
@@ -4410,7 +4539,9 @@ impl Types<'_> {
             .rev()
             .fold(ret.clone(), |r, d| pi(d.clone(), r));
         let mut holes = vec![];
+        let mut computations = vec![];
         let mut fuel = None;
+        let mut recursive = false;
         let value = match (&f.body, &f.attrs.lang) {
             _ if !with_body => t_::c("True", &[]),
             (None, Some(item)) => match logic_lang_item(item) {
@@ -4448,9 +4579,12 @@ impl Types<'_> {
                 scope.holes = Some(vec![]);
                 // A lemma's proof is due at its proposition.
                 let expect = matches!(self.d.ty(f.ret), t::Ty::Proof(_)).then_some(&ret);
-                let lower_body = |s: &mut Scope| match &b.tail {
-                    Some(tail) => self.logic_stmts(&b.stmts, tail, expect, s),
-                    None => self.logic_block(b, s),
+                let lower_body = |s: &mut Scope| {
+                    s.openings.extend(return_openings);
+                    match &b.tail {
+                        Some(tail) => self.logic_stmts(&b.stmts, tail, expect, s),
+                        None => self.logic_block(b, s),
+                    }
                 };
                 let mut body = self.under_all(&locals, &mut scope, |s| match measure {
                     Some(_) => s.under(None, lower_body),
@@ -4463,7 +4597,9 @@ impl Types<'_> {
                 {
                     body = t_::int_of_nat(body);
                 }
+                recursive = scope.recursive;
                 holes = scope.holes.take().unwrap_or_default();
+                computations = scope.computations;
                 if let Some(measure) = measure {
                     let shape = super::fuel::Fuel {
                         domains: domains.clone(),
@@ -4503,8 +4639,23 @@ impl Types<'_> {
             ty,
             value,
             holes,
+            computations: (!computations.is_empty()).then(|| computations.into()),
             fuel,
             elided: with_body && f.body.is_none(),
+            opaque: !own
+                && self
+                    .env
+                    .source_logic
+                    .contains_key(self.d.path_of(self.d.path)),
+            arity: binders.len() + domains.len(),
+            recursive,
+            level: if matches!(self.d.ty(f.ret), t::Ty::Proof(_)) {
+                0
+            } else if f.type_params.is_empty() {
+                1
+            } else {
+                2
+            },
         })
     }
 

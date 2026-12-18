@@ -940,6 +940,7 @@ impl LibraryKernel {
 /// of the function being checked.
 pub struct Kernel<'p> {
     pub program: &'p Program,
+    functions: std::sync::Arc<crate::intern::FxMap<&'p str, &'p super::FnSig>>,
     /// Shared by the kernels [`Kernel::scoped`] makes: the program's
     /// definitions are admitted once.
     env: Rc<RefCell<Result<CheckedLogicEnv, Unadmitted>>>,
@@ -1890,16 +1891,14 @@ impl<'p> Impls<'p, '_> {
     }
 }
 
-impl<'p> Kernel<'p> {
-    /// The program's kernel, its definitions admitted in `st`, the store
-    /// its terms are in.
-    pub fn new(st: &mut Store, program: &'p Program) -> Kernel<'p> {
-        Self::from_admission(program, admit(st, program))
-    }
+/// Provisional admission during elaboration. Search receives only the
+/// current kernel view. Final checking builds its own admission independently.
+pub struct Admission<'p>(Kernel<'p>);
 
+impl<'p> Admission<'p> {
     /// Elaboration's search environment. Only the exact logical
     /// declarations of its base can be taken as already checked.
-    pub fn new_after(st: &mut Store, program: &'p Program, base: &Program) -> Kernel<'p> {
+    pub fn new_after(st: &mut Store, program: &'p Program, base: &Program) -> Self {
         let prefix_len = if program.definitions.starts_with(&base.definitions)
             && program.inductives.starts_with(&base.inductives)
             && program.reserved.starts_with(&base.reserved)
@@ -1908,7 +1907,38 @@ impl<'p> Kernel<'p> {
         } else {
             0
         };
-        Self::from_admission(program, admit_after(st, program, prefix_len))
+        Self(Kernel::from_admission(
+            program,
+            admit_after(st, program, prefix_len),
+        ))
+    }
+
+    /// Admit one more definition after the program's own: elaboration
+    /// admits a logic fn's definition once its proofs are found, for the
+    /// search of those after it. One not admitted leaves the environment
+    /// as it was. The checker's admission of the program stays independent
+    /// of this one.
+    pub fn admit_definition(&mut self, st: &mut Store, d: Definition) -> Result<(), String> {
+        let name = d.name.clone();
+        self.0.with_env(st, |e| {
+            e.admit(d)
+                .map_err(|e| format!("`{name}` is not admitted: {e}"))
+        })
+    }
+
+    pub fn view(&self) -> &Kernel<'p> {
+        &self.0
+    }
+    pub fn finish(self) -> Kernel<'p> {
+        self.0
+    }
+}
+
+impl<'p> Kernel<'p> {
+    /// The program's kernel, its definitions admitted in `st`, the store
+    /// its terms are in.
+    pub fn new(st: &mut Store, program: &'p Program) -> Kernel<'p> {
+        Self::from_admission(program, admit(st, program))
     }
 
     /// The caller verified the library prefix before deriving any types.
@@ -1928,8 +1958,14 @@ impl<'p> Kernel<'p> {
         program: &'p Program,
         env: Result<CheckedLogicEnv, Unadmitted>,
     ) -> Kernel<'p> {
+        let mut functions = crate::intern::FxMap::default();
+        for (name, sig) in program.fns.iter().chain(&program.trusted) {
+            // Preserve first-match behavior during provisional search.
+            functions.entry(name.as_str()).or_insert(sig);
+        }
         Kernel {
             program,
+            functions: std::sync::Arc::new(functions),
             env: Rc::new(RefCell::new(env)),
             held: Rc::default(),
             tele: Rc::default(),
@@ -1960,29 +1996,38 @@ impl<'p> Kernel<'p> {
         .scope_context(st)
     }
 
+    /// Fork only after global checks. Construct the non-Send telescope
+    /// and scoped views on the worker that owns them.
+    pub(super) fn worker(&self) -> impl FnOnce() -> Self + Send + use<'p> {
+        let program = self.program;
+        let functions = self.functions.clone();
+        let logic = self
+            .env
+            .borrow()
+            .as_ref()
+            .expect("admission checked before dispatch")
+            .fork();
+        move || Kernel {
+            program,
+            functions,
+            env: Rc::new(RefCell::new(Ok(logic))),
+            held: Rc::default(),
+            tele: Rc::default(),
+            scope: vec![],
+        }
+    }
+
     /// This kernel under the type parameters `scope`: the same admitted
     /// environment, not admitted again.
     pub fn scoped(&self, scope: Vec<TyParam>) -> Kernel<'p> {
         Kernel {
             program: self.program,
+            functions: self.functions.clone(),
             env: Rc::clone(&self.env),
             held: Rc::clone(&self.held),
             tele: Rc::clone(&self.tele),
             scope,
         }
-    }
-
-    /// Admit one more definition after the program's own: elaboration
-    /// admits a logic fn's definition once its proofs are found, for the
-    /// search of those after it. One not admitted leaves the environment
-    /// as it was. The checker's admission of the program stays independent
-    /// of this one.
-    pub fn admit_definition(&self, st: &mut Store, d: Definition) -> Result<(), String> {
-        let name = d.name.clone();
-        self.with_env(st, |e| {
-            e.admit(d)
-                .map_err(|e| format!("`{name}` is not admitted: {e}"))
-        })
     }
 
     /// Why the program's logical declarations are not admitted, and the
@@ -2051,9 +2096,6 @@ impl<'p> Kernel<'p> {
         self.impls().norm_ty(st, t)
     }
 
-    /// A signature with type parameters replaced by types, their logical
-    /// variables by terms, and the variables `indices` names by its terms
-    /// (`Kernel.substSig`).
     /// `sig` at a call's type arguments `types`, with each entry over a
     /// type not yet known settled where that type now is
     /// (`core.entry.held`); the call's substitution replaces the rest.
@@ -2075,24 +2117,21 @@ impl<'p> Kernel<'p> {
             true,
         );
         let mut out = sig.clone();
-        out.held = vec![];
-        out.needs = sig
-            .needs
-            .iter()
-            .map(|n| match lookup(&sig.held, n.name.as_str()) {
-                Some(t) => {
-                    let u = t.subst(st, &types, &s);
-                    let u = self.norm_ty(st, &u);
-                    let (n, still) = held_entry(u, n.clone());
-                    out.held.extend(still.map(|t| (n.name.clone(), t)));
-                    n
-                }
-                None => n.clone(),
-            })
-            .collect();
+        instantiate_needs(
+            st,
+            &mut out,
+            |st, t| {
+                let u = t.subst(st, &types, &s);
+                self.norm_ty(st, &u)
+            },
+            None,
+        );
         out
     }
 
+    /// A signature with type parameters replaced by types, their logical
+    /// variables by terms, and the variables `indices` names by its terms
+    /// (`Kernel.substSig`).
     pub fn subst_sig(
         &self,
         st: &mut Store,
@@ -2118,27 +2157,7 @@ impl<'p> Kernel<'p> {
             .iter()
             .map(|(x, (m, t))| (x.clone(), (*m, ty(st, t))))
             .collect();
-        out.held = vec![];
-        out.needs = sig
-            .needs
-            .iter()
-            .map(|n| {
-                let n = super::NeedsParam {
-                    ty: n.ty.subst(st, &s),
-                    after: n.after.as_ref().map(|a| a.subst(st, &s)),
-                    ..n.clone()
-                };
-                match lookup(&sig.held, n.name.as_str()) {
-                    Some(t) => {
-                        let t = ty(st, t);
-                        let (n, still) = held_entry(t, n);
-                        out.held.extend(still.map(|t| (n.name.clone(), t)));
-                        n
-                    }
-                    None => n,
-                }
-            })
-            .collect();
+        instantiate_needs(st, &mut out, ty, Some(&s));
         out.ret = match &sig.ret {
             super::FnResult::Owned { ty: t } => super::FnResult::Owned { ty: ty(st, t) },
             super::FnResult::Places { components } => super::FnResult::Places {
@@ -2773,7 +2792,34 @@ impl<'p> Kernel<'p> {
         out
     }
 
-    pub fn with_env<T>(
+    pub fn infer_in_context(
+        &self,
+        st: &mut Store,
+        domains: &[Term],
+        term: &Term,
+    ) -> Result<Term, String> {
+        self.with_env(st, |env| env.infer_in_context(domains, term))
+    }
+
+    pub fn whnf_in_context(
+        &self,
+        st: &mut Store,
+        domains: &[Term],
+        term: &Term,
+    ) -> Result<Term, String> {
+        self.with_env(st, |env| env.whnf_in_context(domains, term))
+    }
+
+    pub fn sort_in_context(
+        &self,
+        st: &mut Store,
+        domains: &[Term],
+        term: &Term,
+    ) -> Result<u32, String> {
+        self.with_env(st, |env| env.sort_in_context(domains, term))
+    }
+
+    fn with_env<T>(
         &self,
         st: &mut Store,
         f: impl FnOnce(&mut CheckedLogicEnv) -> Result<T, String>,
@@ -3631,10 +3677,7 @@ impl<'p> Kernel<'p> {
                 indices,
             } => return self.member_sig(st, r#trait, args, m, indices),
         };
-        if let Some(s) = lookup(&self.program.fns, g.as_str()) {
-            return Some(s.clone());
-        }
-        if let Some(s) = lookup(&self.program.trusted, g.as_str()) {
+        if let Some(&s) = self.functions.get(g.as_str()) {
             return Some(s.clone());
         }
         for r in &self.program.records {
@@ -4748,28 +4791,49 @@ fn ty_known(t: &Ty) -> bool {
     }
 }
 
+/// Instantiate each need together with its optional runtime subject.
+/// Direct calls defer logical substitution until their indices are known.
+/// Member signatures substitute both the input and the mutable post-state.
+fn instantiate_needs(
+    st: &mut Store,
+    sig: &mut super::FnSig,
+    ty: impl Fn(&mut Store, &Ty) -> Ty,
+    logical: Option<&[(String, Tm)]>,
+) {
+    let held = std::mem::take(&mut sig.held);
+    for n in &mut sig.needs {
+        if let Some(s) = logical {
+            n.ty = n.ty.subst(st, s);
+            n.after = n.after.as_ref().map(|a| a.subst(st, s));
+        }
+        if let Some(t) = lookup(&held, n.name.as_str())
+            && let Some(subject) = held_entry(ty(st, t), n)
+        {
+            sig.held.push((n.name.clone(), subject));
+        }
+    }
+}
+
 /// `core.entry.held`: a `needs` entry over the runtime type `t`, of type
 /// `held m` with `m` the model type of `t`, once `t` is replaced: a
 /// permission where `t` is a permission type, a logical value of the model
 /// type where `t` is known, and still opaque, with its type, otherwise.
-fn held_entry(t: Ty, n: super::NeedsParam) -> (super::NeedsParam, Option<Ty>) {
+fn held_entry(t: Ty, n: &mut NeedsParam) -> Option<Ty> {
     match (t, &n.ty) {
         (Ty::Logical { ty }, _) => {
-            let perm = matches!(ty, LogicalTy::Perm { .. } | LogicalTy::Root { .. });
-            (super::NeedsParam { ty, perm, ..n }, None)
+            n.perm = matches!(ty, LogicalTy::Perm { .. } | LogicalTy::Root { .. });
+            n.ty = ty;
+            None
         }
         (t, LogicalTy::Held { model }) if ty_known(&t) => {
-            let ty = LogicalTy::Ty { r#type: *model };
-            (
-                super::NeedsParam {
-                    ty,
-                    perm: false,
-                    ..n
-                },
-                None,
-            )
+            n.ty = LogicalTy::Ty { r#type: *model };
+            n.perm = false;
+            None
         }
-        (t, LogicalTy::Held { .. }) => (super::NeedsParam { perm: true, ..n }, Some(t)),
-        (t, _) => (n, Some(t)),
+        (t, LogicalTy::Held { .. }) => {
+            n.perm = true;
+            Some(t)
+        }
+        (t, _) => Some(t),
     }
 }

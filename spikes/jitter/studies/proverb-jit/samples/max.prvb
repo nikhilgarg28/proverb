@@ -1,0 +1,30 @@
+use std::logical::ModelOf;
+trait Order {
+    logic fn le(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop;
+    logic fn refl(a: ModelOf<Self>) -> @(Self::le(a,a));
+    fn compare(a: &Self, b: &Self) -> (r: bool)
+        gives(@((r === true ==> Self::le(a,b)) && (r === false ==> Self::le(b,a))));
+}
+impl Order for u32 {
+    logic fn le(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop {
+        a <= b
+    }
+    logic fn refl(a: ModelOf<Self>) -> @(Self::le(a,a)) {
+        rewrite Self::le(a,a) => (a <= a) using unfold!(Self::le(a,a));
+        _
+    }
+    fn compare(a: &u32, b: &u32) -> (r: bool)
+        gives(@((r === true ==> Self::le(a,b)) && (r === false ==> Self::le(b,a)))) {
+        rewrite Self::le(a,b) => (a <= b) using unfold!(Self::le(a,b));
+        rewrite Self::le(b,a) => (b <= a) using unfold!(Self::le(b,a));
+        a <= b
+    }
+}
+fn max<T: Copy + Order>(a: T,b: T) -> (r: T) gives(@(T::le(a,r) && T::le(b,r))) {
+    if <T as Order>::compare(&a,&b) { b } else { a }
+}
+fn main() -> u32 {
+    if max<u32>(0,0) == 0 && max<u32>(7,42) == 42 && max<u32>(42,7) == 42
+        && max<u32>(4294967295,42) == 4294967295
+        && max<u32>(42,4294967295) == 4294967295 { 42 } else { 0 }
+}
