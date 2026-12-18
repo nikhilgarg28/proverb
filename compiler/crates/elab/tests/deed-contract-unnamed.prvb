@@ -1,24 +1,24 @@
 use std::perm::{Asset, Deed};
 
-fn relay<R: ?Discard + Charter, k: Asset<R>>(data: u32) -> u32
-    needs(held: Deed<R>(k, R::empty()))
-    gives(Deed<R>(k, R::empty()))
+fn relay<R: ?Discard + Charter, k: Asset<R>, e: R>(data: u32) -> u32
+    needs(held: Deed<R, k, e>)
+    gives(Deed<R, k, e>)
 {
-    let valid = Deed<R>::validate(&held);
+    let valid = Deed::validate(&held);
     data
 }
 
-fn forward<R: ?Discard + Charter, k: Asset<R>>(data: u32) -> u32
-    needs(held: Deed<R>(k, R::empty()))
-    gives(Deed<R>(k, R::empty()))
+fn forward<R: ?Discard + Charter, k: Asset<R>, e: R>(data: u32) -> u32
+    needs(held: Deed<R, k, e>)
+    gives(Deed<R, k, e>)
 {
-    let value = relay<R, k>(data) # (held);
+    let value = relay<R, k, e>(data) # (held);
     value
 }
 
 fn main() -> u32 {
-    let (key, original) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
-    let data # returned = forward<Piece, key>(42) # (original);
-    let validity = Deed<Piece>::validate(&returned);
+    let (key, original) = Deed::create(Piece::empty(), Piece::valid_empty());
+    let data # returned = forward(42) # (original);
+    let validity = Deed::validate(&returned);
     data
 }

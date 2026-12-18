@@ -183,7 +183,7 @@ fn permission_indices_precede_fields_and_follow_their_use_site() {
     let source = "use std::perm::{Asset, Charter, Deed};
         #[derive(!Discard)]
         perm Right<R: ?Discard + Charter>(key: Asset<R>, stake: R) {
-            owned: Deed<R>(key, stake),
+            owned: Deed<R, key, stake>,
         }
         fn pass<R: ?Discard + Charter>(value: R, at: Asset<R>, right: Right<R>(at, value)) -> Right<R>(at, value) { right }";
     let resolved = resolve(PackageSource::from_example(source));
