@@ -43,3 +43,31 @@ def ambiguous := methods [] [1, 2]
 #guard (run ambiguous select).result == none
 
 end Lookup
+
+namespace Publication
+
+open Lookup
+
+def cached (env : Key → List Nat) : Job Key (List Nat) (Option Nat) where
+  query := select
+  saved := some (run env select)
+  origin _ h := ⟨env, Option.some.inj h⟩
+
+-- Slot zero must repeat lookup after an inherent method appears.
+-- Slot one is a live hit. Slot two has never been checked.
+def jobs (i : Fin 3) : Job Key (List Nat) (Option Nat) :=
+  match i.val with
+  | 0 => cached initial
+  | 1 => cached preferred
+  | _ => ⟨.done (some 7), none, by simp⟩
+
+def publish (done slots : List (Fin 3)) :=
+  (slots.mapM (buffer shadowed jobs done)).map fun rs => rs.map (·.result)
+
+#guard publish [2, 1, 1] [0, 1, 2] == none
+#guard publish [0, 1] [0, 1] == some [some 3, some 3]
+#guard publish [0, 1] [0, 1, 2] == none
+#guard publish [0, 2, 1] [0, 1, 2] == some [some 3, some 3, some 7]
+#guard publish [0, 2, 1] [0, 1, 2] == publish [2, 1, 0] [0, 1, 2]
+
+end Publication

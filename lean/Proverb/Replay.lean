@@ -78,4 +78,44 @@ theorem reduce_eq {A : Type} (now : K → V) (jobs : List (Job K V R))
       reduce (jobs.map fun j => run now j.query) := by
   rw [show update now = fun j : Job K V R => run now j.query from funext (update_eq now)]
 
+/-- Completed slots are listed newest first. Each slot identifies a job
+in this revision, even when two jobs have the same scheduling key.
+A job with no saved record represents fresh work. This models the
+observable result buffer, independently of worker and queue mechanics. -/
+def buffer {n : Nat} (now : K → V) (jobs : Fin n → Job K V R) :
+    List (Fin n) → Fin n → Option (Record K V R)
+  | [], _ => none
+  | i :: rest, j => if j = i then some (update now (jobs i)) else buffer now jobs rest j
+
+/-- A late or repeated completion cannot hide a gap at another slot.
+Every occupied slot contains the same record as a clean check. -/
+theorem buffer_eq {n : Nat} (now : K → V) (jobs : Fin n → Job K V R)
+    (done : List (Fin n)) (i : Fin n) :
+    buffer now jobs done i =
+      if i ∈ done then some (run now (jobs i).query) else none := by
+  induction done with
+  | nil => simp [buffer]
+  | cons j rest ih =>
+    by_cases h : i = j
+    · subst j
+      simp [buffer, update_eq]
+    · simp [buffer, h, ih]
+
+/-- Reading a prefix in publication order either encounters an unfinished
+slot or supplies exactly the clean prefix. This holds for every completion
+order and every mix of cache hits and worker results. -/
+theorem publish_eq {n : Nat} (now : K → V) (jobs : Fin n → Job K V R)
+    (done slots : List (Fin n)) :
+    slots.mapM (buffer now jobs done) =
+      if slots.all (fun i => decide (i ∈ done)) then
+        some (slots.map fun i => run now (jobs i).query)
+      else none := by
+  induction slots with
+  | nil => rfl
+  | cons i rest ih =>
+    by_cases h : i ∈ done
+    · simp [List.mapM_cons, buffer_eq, h, ih]
+      split <;> rfl
+    · simp [List.mapM_cons, buffer_eq, h]
+
 end Proverb.Replay
