@@ -41,17 +41,7 @@ pub const LOGICAL_CYCLE: Code = Code(326);
 /// equality
 pub const NOT_AN_EQUALITY: Code = Code(267);
 
-/// Only the Chapter 13 path emits these. Its diagnostic examples run
-/// in xtask and the CLI suite, outside the default pipeline UI tests.
-pub const CHAPTER13_ONLY: &[Code] = &[
-    GROWING_RECURSION,
-    UNCONSUMED_LINEAR,
-    NO_DECIDER,
-    LOGICAL_CYCLE,
-    RUNTIME_CALL_IN_LOGIC,
-];
-
-/// Every code emitted by this stage of the default pipeline.
+/// Every code elaboration reports.
 pub const ALL: &[Code] = &[
     PERMISSION_NOT_IN_SCOPE,
     CHARTER_STEP_TERM,
@@ -74,4 +64,6 @@ pub const ALL: &[Code] = &[
     NOT_EXHAUSTIVE,
     NO_DECIDER,
     LOGICAL_CYCLE,
+    NOT_AN_EQUALITY,
+    RUNTIME_CALL_IN_LOGIC,
 ];
