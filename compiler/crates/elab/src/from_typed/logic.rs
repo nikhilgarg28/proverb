@@ -6465,6 +6465,23 @@ fn logical_place(e: &t::Expr, s: &Scope) -> bool {
     }
 }
 
+/// A field path rooted at a parameter nothing has written yet, as the
+/// checker's content of it: the parameter's variable, projected.
+fn entry_field(e: &t::Expr, s: &Scope) -> Option<c::TmTree> {
+    match &e.kind {
+        t::ExprKind::Local(x) if s.entry.contains(x) => Some(c::TmTree::Var {
+            x: s.names[x.0 as usize].clone(),
+        }),
+        t::ExprKind::Field { base, field } => Some(c::TmTree::Field {
+            t: Box::new(entry_field(base, s)?),
+            f: field.clone(),
+        }),
+        t::ExprKind::Use { place, .. } => entry_field(place, s),
+        t::ExprKind::Deref { base, via: None } => entry_field(base, s),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod model_tests {
     use super::{finite_models, t_};
@@ -6502,22 +6519,5 @@ mod model_tests {
             let actual = finite_models(&models.iter().collect::<Vec<_>>());
             assert_eq!(actual, expected, "edges: {mask:09b}");
         }
-    }
-}
-
-/// A field path rooted at a parameter nothing has written yet, as the
-/// checker's content of it: the parameter's variable, projected.
-fn entry_field(e: &t::Expr, s: &Scope) -> Option<c::TmTree> {
-    match &e.kind {
-        t::ExprKind::Local(x) if s.entry.contains(x) => Some(c::TmTree::Var {
-            x: s.names[x.0 as usize].clone(),
-        }),
-        t::ExprKind::Field { base, field } => Some(c::TmTree::Field {
-            t: Box::new(entry_field(base, s)?),
-            f: field.clone(),
-        }),
-        t::ExprKind::Use { place, .. } => entry_field(place, s),
-        t::ExprKind::Deref { base, via: None } => entry_field(base, s),
-        _ => None,
     }
 }
