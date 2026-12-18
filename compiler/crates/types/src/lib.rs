@@ -1233,7 +1233,6 @@ pub(crate) fn snap_reduce<S: ty::Store>(
     match store.kind(arg) {
         k if k.logical() => Some(arg),
         Kind::Bool | Kind::Unknown | Kind::Error => Some(arg),
-        Kind::Std(Std::Deed, _) => Some(store.unit()),
         Kind::Adt(id, _) if logical_adt(id) => Some(arg),
         Kind::Param(i) if generics.get(i as usize).is_some_and(|g| g.logical) => Some(arg),
         // a model, `ModelOf<T>`, is logical (`types.logical.model`)
@@ -1279,7 +1278,6 @@ fn copy(sigs: &Sigs, generics: &[items::Generic], t: Ty) -> Option<bool> {
     match i.global_kind(t) {
         Kind::Int(_) | Kind::Float(_) | Kind::Bool | Kind::Char => Some(true),
         Kind::Std(Std::Ptr, _) | Kind::FnPtr(..) => Some(true),
-        Kind::Std(Std::Deed, _) => Some(false),
         Kind::Tuple(l) => i
             .global_list(l)
             .iter()
@@ -1308,9 +1306,6 @@ fn phantom(sigs: &Sigs, generics: &[items::Generic], t: Ty) -> Option<bool> {
             .try_fold(true, |all, c| c.map(|c| all && c)),
         Kind::Array(e, _) => phantom(sigs, generics, e),
         Kind::Associated(tr, ..) if Some(tr) == sigs.model_trait => Some(true),
-        // a deed is a sealed zero-sized permission: a `Phantom` struct of
-        // std once the library is switched over (RFC 0080 slice 4)
-        Kind::Std(Std::Deed, _) => Some(true),
         Kind::Adt(id, _) => sigs.adts.get(&id).map(|a| a.logical || a.phantom),
         Kind::Param(p) => generics
             .get(p as usize)
@@ -1389,7 +1384,7 @@ fn linear(sigs: &Sigs, t: Ty) -> Option<bool> {
     let i = &sigs.interner;
     match i.global_kind(t) {
         Kind::Int(_) | Kind::Float(_) | Kind::Bool | Kind::Char | Kind::Str => Some(false),
-        Kind::Std(Std::Ptr | Std::Deed, _) => Some(false),
+        Kind::Std(Std::Ptr, _) => Some(false),
         // a tuple or an array is linear when a part is
         Kind::Tuple(l) => {
             let mut any = Some(false);
@@ -1885,8 +1880,6 @@ pub(crate) fn show_in(
             }
         }
         Kind::Std(s, l) if list(l).is_empty() => s.name().to_string(),
-        // a permission, as it is written: `Alive(k)`
-        Kind::Std(Std::Alive, l) => format!("Alive({})", list(l).join(", ")),
         Kind::Std(s, l) => format!("{}<{}>", s.name(), list(l).join(", ")),
         Kind::Nat => "Nat".to_string(),
         Kind::LogicInt => "Int".to_string(),
