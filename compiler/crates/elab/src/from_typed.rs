@@ -29,6 +29,7 @@ use proverb_store::terms::Store;
 use proverb_typed as t;
 
 mod arrays;
+mod binding;
 mod common;
 
 /// The places a join point lists, as the core writes them: none of their

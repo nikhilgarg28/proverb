@@ -360,15 +360,8 @@ impl Walk<'_, '_> {
             l.push((x.clone(), search::prop(self.st, prop)));
         }
         let goal = search::prop(self.st, &goal);
-        let mut proof = search::solve_hole(id, self.k, self.st, &l, &goal)?;
-        for (x, prop, value) in facts.into_iter().rev() {
-            proof = c::TmTree::LetE {
-                ty: Box::new(prop),
-                value: Box::new(value),
-                body: Box::new(search::abstract_var(&proof, &x, 0)?),
-            };
-        }
-        Some(proof)
+        let proof = search::solve_hole(id, self.k, self.st, &l, &goal)?;
+        super::binding::lets(proof, facts)
     }
 
     fn all(&mut self, ts: &[c::TmTree]) -> Result<Vec<c::TmTree>, Unfilled> {
@@ -413,7 +406,7 @@ impl Walk<'_, '_> {
         let filled = self.term(&open);
         self.open.pop();
         self.l.pop();
-        search::abstract_var(&filled?, &x, 0).ok_or(Unfilled::Form)
+        super::binding::var(filled?, &x).ok_or(Unfilled::Form)
     }
 }
 
