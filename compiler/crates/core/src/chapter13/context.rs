@@ -380,7 +380,6 @@ impl State {
             .find(|e| e.0.push(RProj::Payload(e.1.clone())).prefix_of(p))
             .map(|e| (e.0.clone(), e.2))
     }
-
 }
 
 /// A join point's or loop's signature, with the state at its statement.

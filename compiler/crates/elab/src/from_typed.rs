@@ -37,7 +37,6 @@ mod common;
 fn listed_core(ls: Vec<(String, String)>) -> Vec<c::Listed> {
     ls.into_iter().map(c::Listed::from).collect()
 }
-mod contracts;
 mod fuel;
 mod holes;
 mod linear;
@@ -45,16 +44,13 @@ mod live;
 mod restate;
 pub(crate) use live::Replay;
 pub use live::{ElaborationCache, Exported};
+mod entries;
 mod logic;
 mod opening;
 mod order;
 mod ranges;
-mod records;
 mod results;
-mod roots;
 mod search;
-mod steps;
-pub use steps::PermStep;
 mod unused;
 
 use ranges::Values;
@@ -83,7 +79,6 @@ pub struct Member {
 pub struct StructFields {
     #[serde(default)]
     value_indices: usize,
-    permissions: bool,
     pub fields: Vec<(String, bool)>,
 }
 
@@ -154,10 +149,6 @@ pub struct Env {
     /// How many entries each function's `gives` has, by path: a call binds
     /// a name for each (`core.check.call`).
     pub gives: LayeredMap<String, GiveCounts>,
-    #[serde(default)]
-    indexed_contracts: LayeredMap<String, contracts::Contract>,
-    /// The functions that are the language item "abort", by path.
-    pub abort_fns: LayeredSet<String>,
     /// The accessors, by path: a call of one is a hold
     /// (`elab.accessor-extent`).
     #[serde(default)]
@@ -234,10 +225,6 @@ pub struct Env {
     /// (`core.check.bound`).
     #[serde(default)]
     pub bound: LayeredMap<String, String>,
-    /// Each permission step, by its path: what a call of it passes
-    /// (`fn.erase`).
-    #[serde(default)]
-    pub steps: LayeredMap<String, PermStep>,
     /// Each run-time struct's logical fields' types as trees, by its path:
     /// what its snapshot's shape reads them at, a type parameter `a`'s
     /// model type the variable `a::model` (`types.logical.model`).
@@ -286,7 +273,6 @@ impl Env {
         self.logic_fns.freeze();
         self.logic_types.freeze();
         self.gives.freeze();
-        self.abort_fns.freeze();
         self.accessors.freeze();
         self.tuple_accessors.freeze();
         self.unreachable_fns.freeze();
@@ -302,8 +288,6 @@ impl Env {
         self.trait_assocs.freeze();
         self.copy_assocs.freeze();
         self.bound.freeze();
-        self.steps.freeze();
-        self.indexed_contracts.freeze();
         self.logical_fields.freeze();
         self.own_models.freeze();
         self.own_model_fns.freeze();
@@ -314,7 +298,6 @@ impl Env {
     pub fn ids(&mut self, m: &mut dyn c::ids::Ids) {
         self.adts.0.iter_mut().for_each(|d| d.ids(m));
         self.adts.1.iter_mut().for_each(|d| d.ids(m));
-        self.steps.values_mut().for_each(|s| s.sig.ids(m));
     }
 }
 
@@ -324,10 +307,9 @@ pub(crate) fn bound_name(lang: &str) -> Option<String> {
     let name = match lang {
         "charter" => "Charter",
         "asset" => "Asset",
-        "deed" => "Deed",
         // the logical twin of array and slice contents (RFC 0031)
         "list" => "List",
-        _ => return lang.strip_prefix("deed.").map(|r| format!("Deed::{r}")),
+        _ => return None,
     };
     Some(name.to_string())
 }
@@ -464,7 +446,6 @@ pub fn drop_sig() -> c::FnSig {
         erased: false,
         intrinsic: Some(c::Intrinsic::Drop),
         closed: vec![],
-        held: vec![],
         module: None,
     }
 }
@@ -608,7 +589,6 @@ impl Env {
             logic_fns: LayeredMap::new(),
             logic_types: LayeredMap::new(),
             gives: LayeredMap::new(),
-            abort_fns: LayeredSet::new(),
             accessors: LayeredSet::new(),
             tuple_accessors: LayeredSet::new(),
             unreachable_fns: LayeredSet::new(),
@@ -618,8 +598,6 @@ impl Env {
             interfaces: LayeredMap::new(),
             simple_supers: LayeredMap::new(),
             bound: LayeredMap::new(),
-            steps: LayeredMap::new(),
-            indexed_contracts: LayeredMap::new(),
             logic_decls: LayeredSet::new(),
             impl_members: LayeredMap::new(),
             member_indices: LayeredMap::new(),
@@ -655,7 +633,6 @@ impl Env {
         let mut aggregates = Vec::new();
         let mut implementations = Vec::new();
         let mut traits = Vec::new();
-        let mut steps = Vec::new();
         let mut contracts = Vec::new();
         for d in decls {
             let path = d.path_of(d.path);
@@ -678,9 +655,6 @@ impl Env {
                     {
                         inputs.contracts.insert(path, (d, f));
                     }
-                    if f.attrs.lang.as_deref() == Some(ABORT) {
-                        env.abort_fns.insert(path.to_string());
-                    }
                     if f.attrs.lang.as_deref() == Some(UNREACHABLE) {
                         env.unreachable_fns.insert(path.to_string());
                     }
@@ -701,11 +675,7 @@ impl Env {
                             },
                         );
                     }
-                    if f.attrs.erased {
-                        steps.push((d, f));
-                        env.logic_generics
-                            .insert(path.to_string(), logic_generics(d, &f.type_params));
-                    } else if f.params.iter().any(|p| t::is_evidence(&d.tys, p.ty)) {
+                    if f.params.iter().any(|p| t::is_evidence(&d.tys, p.ty)) {
                         contracts.push((d, f));
                     }
                 }
@@ -961,13 +931,6 @@ impl Env {
             }
         };
         collect_witnesses(&mut env);
-        for (&path, &(d, f)) in &inputs.contracts {
-            if let Ok(Some(contract)) = contracts::Contract::collect(&env, d, f) {
-                env.indexed_contracts.insert(path.to_string(), contract);
-                env.logic_generics
-                    .insert(path.to_string(), logic_generics(d, &f.type_params));
-            }
-        }
         // Proof parameters for generic inference and folding written arguments.
         let mut fn_proofs = BTreeMap::new();
         for (d, f) in contracts {
@@ -1004,16 +967,11 @@ impl Env {
                         .iter()
                         .map(|f| (f.name.clone(), env.logical(d, f.ty)))
                         .collect();
-                    let permissions = s
-                        .fields
-                        .iter()
-                        .any(|f| Types::new(&env, d).is_permission(f.ty));
                     env.structs.insert(
                         path,
                         StructFields {
                             value_indices: s.indices.iter().filter(|i| !i.opaque).count(),
                             fields,
-                            permissions,
                         },
                     );
                     if let Some(f) = s.drop {
@@ -1073,21 +1031,6 @@ impl Env {
         // Only unresolved witnesses can depend on the receiver's field
         // shapes. Retry them with the newly available aggregate layouts.
         collect_witnesses(&mut env);
-        // What a call of each permission step passes, a record it takes
-        // or gives flattened along its fields' declared layout.
-        for (d, f) in steps {
-            let path = d.path_of(d.path).to_string();
-            let callee = f
-                .attrs
-                .lang
-                .as_deref()
-                .and_then(bound_name)
-                .unwrap_or_else(|| path.clone());
-            let names = signature_names(f);
-            if let Ok(step) = (Types::new(&env, d)).step(st, f, &names, callee) {
-                env.steps.insert(path, step);
-            }
-        }
         // A logic fn that does not lower keeps none, and its own
         // elaboration reports why. A logic fn is lowered after the logic
         // fns its declaration names, so a call meets the callee's
@@ -1462,7 +1405,6 @@ impl Elaborated {
             Elaborated::Bound(bs) => {
                 for (_, b) in bs {
                     match b {
-                        c::BoundDecl::Trusted { sig } => sig.ids(m),
                         c::BoundDecl::Trait { d } => d.ids(m),
                         c::BoundDecl::Inductive { .. } => {}
                     }
@@ -1601,17 +1543,10 @@ fn elaborate_with_reads(
         return unsupported(d.node, "a `where` bound on a type that is not a parameter");
     }
     match &d.kind {
-        // a trusted std rule bound to the prelude's by language item: its
-        // signature as written, for Core to check (`core.check.bound`)
-        t::DeclKind::Fn(f) if env.bound.contains_key(&name) => {
-            if !f.attrs.trusted || !f.attrs.erased || f.body.is_some() {
-                return unsupported(d.node, "a bound rule that is not trusted or has a body");
-            }
-            let sig = tys.step_sig(st, f, &local_names(f))?;
-            Ok(Elaborated::Bound(vec![(
-                env.bound[&name].clone(),
-                c::BoundDecl::Trusted { sig },
-            )]))
+        // the prelude binds types and traits only; its rules over them are
+        // std's own trusted fns (RFC 0080)
+        t::DeclKind::Fn(_) if env.bound.contains_key(&name) => {
+            unsupported(d.node, "a function bound to a prelude rule")
         }
         t::DeclKind::Fn(f) => {
             let Bindings {
@@ -1643,14 +1578,9 @@ fn elaborate_with_reads(
             }
             let mut strings = BTreeMap::new();
             let (body, origins, prims) = match &f.body {
-                Some(b) if f.attrs.erased => (
-                    Some(tys.step_body(st, f, &names, &sig, b)?),
-                    Origins::default(),
-                    BTreeMap::new(),
-                ),
                 Some(b) => {
                     let mut body = Body::new(st, tys, f, names, contract, &sig)?;
-                    let (mut s, chain) = body.run(b)?;
+                    let (s, chain) = body.run(b)?;
                     strings = body.strings;
                     let prims = body.prims;
                     (
@@ -1804,12 +1734,17 @@ fn elaborate_with_reads(
                 .fields
                 .iter()
                 .map(|f| {
-                    if !matches!(tys.d.ty(f.ty), t::Ty::Proof(_)) && !tys.is_permission(f.ty) {
+                    if !matches!(tys.d.ty(f.ty), t::Ty::Proof(_)) {
                         return Ok((f.name.clone(), tys.ty(st, d.node, f.ty)?));
                     }
                     let mut scope = logic::Scope::new(&logical, &modeled, &names);
-                    let (entry, _) = tys.entry_type(d.node, f.ty, &mut scope)?;
-                    Ok((f.name.clone(), c::Ty::Logical { ty: entry.core(st) }))
+                    let entry = tys.entry_type(d.node, f.ty, &mut scope)?;
+                    Ok((
+                        f.name.clone(),
+                        c::Ty::Logical {
+                            ty: logic::entry_core(st, &entry),
+                        },
+                    ))
                 })
                 .collect::<R<Vec<_>>>()?;
             let model = env.models.get(&name).map(|m| m.name.clone());
@@ -2598,7 +2533,6 @@ fn fill_definitions(
         traits: p.traits.clone(),
         impls: p.impls.clone(),
         fns: Default::default(),
-        trusted: p.trusted.clone(),
         erased_fns: p.erased_fns.clone(),
         bodies: Default::default(),
         statics: p.statics.clone(),
@@ -3299,12 +3233,9 @@ fn intrinsic_sig(
         let named: Vec<(&str, &c::Ty)> = params.iter().map(|q| (q.0.as_str(), &q.1.1)).collect();
         vec![c::NeedsParam {
             name: "h".to_string(),
-            mode: c::Mode::Val,
             ty: c::LogicalTy::Ty {
                 r#type: c::check::prim_bound(st, i, &named, ret)?,
             },
-            perm: false,
-            after: None,
         }]
     } else {
         vec![]
@@ -3325,7 +3256,6 @@ fn intrinsic_sig(
         erased: false,
         intrinsic: Some(i),
         closed: vec![],
-        held: vec![],
         module: None,
     };
     c::check::intrinsic_ok(i, &sig).then_some((name, sig))
@@ -3814,12 +3744,6 @@ impl Types<'_> {
                         }),
                     });
                 }
-                // a root permission is the root Core declares (`perm.root`)
-                if let Some(r) = self.root_of(id) {
-                    return Ok(c::Ty::Logical {
-                        ty: c::LogicalTy::Root { r },
-                    });
-                }
                 c::Ty::Named {
                     name: self.path(*path),
                     args: self.tys(st, node, args)?,
@@ -4007,391 +3931,6 @@ impl Types<'_> {
             })
     }
 
-    /// A permission step (`fn.erase`) as Core states its trusted rules:
-    /// each type parameter's model and its bounds' witnesses, then the
-    /// logical generics and the logical parameters, each a generic;
-    /// proofs and permissions taken are `needs`, the result's parts are
-    /// `gives`, and it returns nothing. A generic the signature never
-    /// names is left out: nothing at a call could give it.
-    fn step_sig(&self, st: &mut Store, f: &t::FnDecl, names: &[String]) -> R<c::FnSig> {
-        Ok(self.step(st, f, names, String::new())?.sig)
-    }
-
-    /// [`Self::step_sig`] with where a call finds each generic argument
-    /// and each parameter's place in it, as `callee` names the step.
-    pub(super) fn step(
-        &self,
-        st: &mut Store,
-        f: &t::FnDecl,
-        names: &[String],
-        callee: String,
-    ) -> R<steps::PermStep> {
-        use steps::Gen;
-        let node = self.d.node;
-        // each type parameter's model, then each bound's witness, as a
-        // call's `generic_args` gives them
-        let mut generic = vec![];
-        let mut from = vec![];
-        let mut type_slots = vec![];
-        let mut type_params = vec![];
-        for (i, q) in f.type_params.iter().enumerate() {
-            if self.step_type(i, q) {
-                type_slots.push(i);
-                type_params.extend(self.ty_params(st, node, std::slice::from_ref(q))?);
-                continue;
-            }
-            generic.push((
-                self.model_var(&q.name),
-                logic::Entry::Ty(c::TmTree::Sort { u: 1 }),
-            ));
-            from.push(Gen::Type(i));
-        }
-        let mut slot = f.type_params.len();
-        for (i, q) in f.type_params.iter().enumerate() {
-            for b in &q.bounds {
-                let tr = self.d.path_of(b.r#trait);
-                let Some(iface) = self.env.interfaces.get(tr) else {
-                    continue;
-                };
-                if !b.args.is_empty() || !iface.assocs.is_empty() {
-                    return unsupported(node, "a permission step with a bound of arguments");
-                }
-                let witness = slot;
-                slot += 1;
-                if type_slots.contains(&i) {
-                    continue;
-                }
-                generic.push((
-                    c::kernel::dict_name(&q.name, &self.core_name(tr)),
-                    logic::Entry::Ty(c::tree::apps(
-                        c::tree::c(&iface.name, &[]),
-                        [c::TmTree::Var {
-                            x: self.model_var(&q.name),
-                        }],
-                    )),
-                ));
-                from.push(Gen::Type(witness));
-            }
-        }
-        let (proofs, values) = proof_params(self.d, f);
-        // a step's parameters are logical values (and permissions, which
-        // no term names), each a generic or a `needs` entry
-        let mut logical = contract_locals(self.d, f);
-        logical.extend(values.iter().map(|p| p.local));
-        let modeled: Vec<t::LocalId> = vec![];
-        for (k, (x, default)) in f.generic.iter().enumerate() {
-            if default.is_some() {
-                return unsupported(node, "a default for a generic logical parameter");
-            }
-            let l = &f.locals[x.0 as usize];
-            generic.push((
-                names[x.0 as usize].clone(),
-                logic::Entry::Ty(self.logical_type(l.node, l.ty)?),
-            ));
-            from.push(Gen::Logical(k));
-        }
-        struct Need {
-            name: String,
-            mode: c::Mode,
-            ty: logic::Entry,
-            perm: bool,
-        }
-        let mut needs: Vec<Need> = vec![];
-        let mut slots: BTreeMap<t::LocalId, steps::Slot> = BTreeMap::new();
-        // generics a record's fields bring: kept though nothing names them
-        let mut fields_kept: Vec<String> = vec![];
-        // each record parameter's snapshot, read from its fields
-        let mut flat: Vec<(String, c::TmTree)> = vec![];
-        for p in &values {
-            let mut s = logic::Scope::new(&logical, &modeled, names);
-            let x = names[p.local.0 as usize].clone();
-            if let Some(fields) = self.record_fields(st, node, p.ty, &x, &mut s)? {
-                // A borrowed record is read as its snapshot: its logical
-                // fields are read, and it lends no permission (`fn.erase`).
-                let borrowed = p.mode != t::Mode::Val;
-                let mut slot = vec![];
-                for (name, ty) in fields {
-                    let field = name[x.len() + 1..].to_string();
-                    let Some(entry) = logic::Entry::of(st, &ty) else {
-                        return unsupported(node, "a record field of this type in a signature");
-                    };
-                    if matches!(ty, c::LogicalTy::Perm { .. } | c::LogicalTy::Root { .. }) {
-                        if borrowed {
-                            continue;
-                        }
-                        slot.push((field, steps::Slot::Need(needs.len())));
-                        needs.push(Need {
-                            name,
-                            mode: c::Mode::Val,
-                            ty: entry,
-                            perm: true,
-                        });
-                    } else {
-                        slot.push((field, steps::Slot::Generic(Some(name.clone()))));
-                        fields_kept.push(name.clone());
-                        generic.push((name, entry));
-                        from.push(Gen::Param);
-                    }
-                }
-                let named: Vec<String> = slot
-                    .iter()
-                    .filter(|(_, s)| matches!(s, steps::Slot::Generic(_)))
-                    .map(|(f, _)| f.clone())
-                    .collect();
-                let snapshot = self.flat_snapshot(node, p.ty, &|f| {
-                    named.iter().any(|g| g == f).then(|| c::TmTree::Var {
-                        x: format!("{x}.{f}"),
-                    })
-                })?;
-                flat.push((x.clone(), snapshot));
-                slots.insert(p.local, steps::Slot::Record(slot));
-                continue;
-            }
-            // a step's value over a type parameter is a logical value at
-            // its model, as any other value of the step is
-            let (ty, perm) = match self.entry_type(node, p.ty, &mut s)? {
-                (logic::Entry::Held(m), _) => (logic::Entry::Ty(m), false),
-                e => e,
-            };
-            if perm {
-                slots.insert(p.local, steps::Slot::Need(needs.len()));
-                needs.push(Need {
-                    name: names[p.local.0 as usize].clone(),
-                    mode: mode(p.mode),
-                    ty,
-                    perm,
-                });
-            } else if p.mode != t::Mode::Val {
-                return unsupported(
-                    node,
-                    "a permission step taking a logical value by reference",
-                );
-            } else {
-                let x = names[p.local.0 as usize].clone();
-                slots.insert(p.local, steps::Slot::Generic(Some(x.clone())));
-                generic.push((x, ty));
-                from.push(Gen::Param);
-            }
-        }
-        for p in &proofs {
-            let mut s = logic::Scope::new(&logical, &modeled, names);
-            let (ty, perm) = self.entry_type(node, p.ty, &mut s)?;
-            slots.insert(p.local, steps::Slot::Need(needs.len()));
-            needs.push(Need {
-                name: names[p.local.0 as usize].clone(),
-                mode: mode(p.mode),
-                ty,
-                perm,
-            });
-        }
-        // Contract entries follow ordinary parameters in both the
-        // signature and the call's logical arguments. A permission record
-        // is flattened, as a parameter is: each permission field an entry
-        // at the record's mode, each logical field a generic.
-        let mut entries = vec![];
-        for q in &f.needs {
-            let mut s = logic::Scope::new(&logical, &modeled, names);
-            let x = names[q.local.0 as usize].clone();
-            if let Some(fields) = self.record_fields(st, node, q.ty, &x, &mut s)? {
-                let mut slot = vec![];
-                for (name, ty) in fields {
-                    let field = name[x.len() + 1..].to_string();
-                    let Some(entry) = logic::Entry::of(st, &ty) else {
-                        return unsupported(node, "a record field of this type in a signature");
-                    };
-                    if matches!(ty, c::LogicalTy::Perm { .. } | c::LogicalTy::Root { .. }) {
-                        slot.push((field, steps::Slot::Need(needs.len())));
-                        needs.push(Need {
-                            name,
-                            mode: mode(q.mode),
-                            ty: entry,
-                            perm: true,
-                        });
-                    } else {
-                        slot.push((field, steps::Slot::Generic(Some(name.clone()))));
-                        fields_kept.push(name.clone());
-                        generic.push((name, entry));
-                        from.push(Gen::Param);
-                    }
-                }
-                let named: Vec<String> = slot
-                    .iter()
-                    .filter(|(_, s)| matches!(s, steps::Slot::Generic(_)))
-                    .map(|(f, _)| f.clone())
-                    .collect();
-                let snapshot = self.flat_snapshot(node, q.ty, &|f| {
-                    named.iter().any(|g| g == f).then(|| c::TmTree::Var {
-                        x: format!("{x}.{f}"),
-                    })
-                })?;
-                flat.push((x, snapshot));
-                entries.push(steps::Slot::Record(slot));
-                continue;
-            }
-            entries.push(steps::Slot::Need(needs.len()));
-            let (ty, perm) = self.entry_type(node, q.ty, &mut s)?;
-            if !perm && !matches!(self.d.ty(q.ty), t::Ty::Proof(_)) {
-                return unsupported(node, "a non-proof logical requirement on a permission step");
-            }
-            needs.push(Need {
-                name: names[q.local.0 as usize].clone(),
-                mode: mode(q.mode),
-                ty,
-                perm,
-            });
-        }
-        let parts: Vec<t::LocalId> = match f.result {
-            Some(l) => vec![l],
-            None if f.result_parts.is_empty() => vec![],
-            None => f.result_parts.clone(),
-        };
-        let mut gives = vec![];
-        let mut part_fields = vec![];
-        let mut in_scope = logical.clone();
-        let mut give = |this: &Self,
-                        st: &mut Store,
-                        gives: &mut Vec<(String, logic::Entry)>,
-                        x: String,
-                        ty: t::TyId,
-                        s: &mut logic::Scope|
-         -> R<()> {
-            if let Some(fields) = this.record_fields(st, node, ty, &x, s)? {
-                let mut named = vec![];
-                for (name, ty) in fields {
-                    let Some(entry) = logic::Entry::of(st, &ty) else {
-                        return unsupported(node, "a record field of this type in a signature");
-                    };
-                    named.push(name[x.len() + 1..].to_string());
-                    gives.push((name, entry));
-                }
-                part_fields.push(Some(steps::RecordPart {
-                    fields: named,
-                    ty: this.ty(st, node, ty)?,
-                    type_params: f.type_params.iter().map(|q| q.name.clone()).collect(),
-                }));
-                return Ok(());
-            }
-            gives.push((x, this.entry_type(node, ty, s)?.0));
-            part_fields.push(None);
-            Ok(())
-        };
-        for l in &parts {
-            let mut s = logic::Scope::new(&in_scope, &modeled, names);
-            let ty = f.locals[l.0 as usize].ty;
-            give(
-                self,
-                st,
-                &mut gives,
-                names[l.0 as usize].clone(),
-                ty,
-                &mut s,
-            )?;
-            in_scope.push(*l);
-        }
-        if parts.is_empty() && !matches!(self.d.ty(f.ret), t::Ty::Tuple(ts) if ts.is_empty()) {
-            let mut s = logic::Scope::new(&logical, &modeled, names);
-            give(self, st, &mut gives, "result".into(), f.ret, &mut s)?;
-        }
-        for g in &f.gives {
-            let mut s = logic::Scope::new(&in_scope, &modeled, names);
-            let (ty, perm) = self.entry_type(node, g.ty, &mut s)?;
-            if !perm && !matches!(self.d.ty(g.ty), t::Ty::Proof(_)) {
-                return unsupported(node, "a non-proof logical output on a permission step");
-            }
-            gives.push((names[g.local.0 as usize].clone(), ty));
-            in_scope.push(g.local);
-        }
-        // a generic the signature never names is no parameter of the rule:
-        // nothing at a call could give it
-        let named = |x: &str| {
-            let tm = |t: &c::TmTree| t.any_var(&|y| y == x);
-            let lt = |t: &logic::Entry| match t {
-                logic::Entry::Ty(t) => tm(t),
-                logic::Entry::Perm { indices, .. } => indices.iter().any(tm),
-                _ => true,
-            };
-            generic.iter().any(|(y, t)| y != x && lt(t))
-                || needs.iter().any(|n| lt(&n.ty))
-                || gives.iter().any(|(_, t)| lt(t))
-        };
-        // a value parameter is always one: the call passes it
-        let keep: Vec<bool> = generic
-            .iter()
-            .zip(&from)
-            .map(|((x, _), g)| matches!(g, Gen::Param) || fields_kept.contains(x) || named(x))
-            .collect();
-        let kept: Vec<(String, c::LogicalTy)> = generic
-            .iter()
-            .zip(&keep)
-            .filter(|(_, k)| **k)
-            .map(|((x, t), _)| (x.clone(), t.core(st)))
-            .collect();
-        // a record parameter read in the signature is read from its fields
-        let needs: Vec<c::NeedsParam> = needs
-            .into_iter()
-            .map(|n: Need| c::NeedsParam {
-                name: n.name,
-                mode: n.mode,
-                ty: n.ty.subst(&flat).core(st),
-                perm: n.perm,
-                after: None,
-            })
-            .collect();
-        let gives: Vec<(String, c::LogicalTy)> = gives
-            .into_iter()
-            .map(|(x, t)| (x, t.subst(&flat).core(st)))
-            .collect();
-        let from: Vec<Gen> = from
-            .into_iter()
-            .zip(&keep)
-            .filter(|(_, k)| **k)
-            .map(|(g, _)| g)
-            .collect();
-        let params = f
-            .params
-            .iter()
-            .map(|p| match slots.get(&p.local) {
-                Some(steps::Slot::Generic(Some(x))) if kept.iter().any(|(y, _)| y == x) => {
-                    steps::Slot::Generic(Some(x.clone()))
-                }
-                Some(steps::Slot::Need(i)) => steps::Slot::Need(*i),
-                Some(steps::Slot::Record(fields)) => steps::Slot::Record(fields.clone()),
-                _ => steps::Slot::Generic(None),
-            })
-            .collect();
-        Ok(steps::PermStep {
-            contract_outputs: f.gives.len(),
-            callee,
-            type_slots,
-            from,
-            params,
-            parts: part_fields,
-            entries: match entries.iter().all(|e| matches!(e, steps::Slot::Need(_))) {
-                true => vec![],
-                false => entries,
-            },
-            sig: c::FnSig {
-                type_params,
-                generic: kept,
-                params: vec![],
-                needs,
-                ret: c::FnResult::Owned { ty: c::Ty::unit() },
-                result: "result".into(),
-                gives,
-                results: 0,
-                scope_enter: None,
-                scope_exit: false,
-                c_abi: false,
-                drop_def: false,
-                erased: true,
-                intrinsic: None,
-                closed: vec![],
-                held: vec![],
-                module: None,
-            },
-        })
-    }
-
     /// A proof parameter has the same proposition in a caller's
     /// inference pattern and in the owner's leading Core needs entry.
     /// Carry the hole numbering across parameters in source order.
@@ -4402,10 +3941,7 @@ impl Types<'_> {
         holes: &mut Vec<holes::Hole>,
     ) -> R<c::TmTree> {
         scope.holes = Some(mem::take(holes));
-        let (logic::Entry::Ty(prop), false) = self.entry_type(self.d.node, p.ty, &mut scope)?
-        else {
-            unreachable!("proof_params selects only proofs");
-        };
+        let prop = self.entry_type(self.d.node, p.ty, &mut scope)?;
         *holes = scope.holes.take().unwrap_or_default();
         Ok(prop)
     }
@@ -4420,7 +3956,7 @@ impl Types<'_> {
     ) -> R<(c::FnSig, Vec<holes::Hole>)> {
         let node = self.d.node;
         if f.attrs.erased {
-            return Ok((self.step_sig(st, f, names)?, vec![]));
+            return unsupported(node, "a permission step");
         }
         // A trusted std fn with no body stays a Core fn with no body, as it
         // was before the typed tree said which are trusted; those bound to
@@ -4505,7 +4041,6 @@ impl Types<'_> {
         // Each entry may mention the parameters; `gives` also the result.
         let params_only = &modeled[..params.len()];
         let mut needs = vec![];
-        let mut held = vec![];
         let mut sig_holes = vec![];
         for p in &proofs {
             let prop = self.proof_pattern(
@@ -4515,12 +4050,9 @@ impl Types<'_> {
             )?;
             needs.push(c::NeedsParam {
                 name: names[p.local.0 as usize].clone(),
-                mode: mode(p.mode),
                 ty: c::LogicalTy::Ty {
                     r#type: c::tree::id(st, &prop),
                 },
-                perm: false,
-                after: None,
             });
         }
         for q in f.needs.iter().filter(|q| !self.value_entry(q.ty)) {
@@ -4529,21 +4061,15 @@ impl Types<'_> {
             }
             let mut s = logic::Scope::new(logical, params_only, names);
             s.holes = Some(mem::take(&mut sig_holes));
-            let (ty, perm) = self.entry_type(node, q.ty, &mut s)?;
+            let ty = self.entry_type(node, q.ty, &mut s)?;
             if !s.openings.is_empty() {
                 opened.insert(restate::Slot::Need(needs.len()), s.openings);
             }
-            if matches!(ty, logic::Entry::Held(_)) {
-                held.push((names[q.local.0 as usize].clone(), self.ty(st, node, q.ty)?));
-            }
-            let ty = ty.core(st);
+            let ty = logic::entry_core(st, &ty);
             sig_holes = s.holes.take().unwrap_or_default();
             needs.push(c::NeedsParam {
                 name: names[q.local.0 as usize].clone(),
-                mode: mode(q.mode),
                 ty,
-                perm,
-                after: None,
             });
         }
         // the logical results come first: the result's type and the later
@@ -4603,7 +4129,7 @@ impl Types<'_> {
                 }))
                 .collect();
             s.holes = Some(mem::take(&mut sig_holes));
-            let ty = self.entry_type(node, ty, &mut s)?.0.core(st);
+            let ty = logic::entry_core(st, &self.entry_type(node, ty, &mut s)?);
             if !s.openings.is_empty() {
                 opened.insert(restate::Slot::Give(gives.len()), s.openings);
             }
@@ -4657,7 +4183,6 @@ impl Types<'_> {
             erased: f.attrs.erased || f.attrs.erase,
             intrinsic,
             closed: vec![],
-            held,
             module: (!self.d.module.is_empty()).then(|| self.d.module.clone()),
         };
         // A runtime call assigns its owned slot to a place. Logical
@@ -4919,14 +4444,6 @@ type Closed = (c::Stmt, Vec<Origin>);
 
 /// A statement waiting for the rest of its block.
 enum Frame {
-    Put {
-        p: c::Place,
-        k: String,
-    },
-    Take {
-        p: c::Place,
-        k: String,
-    },
     Var {
         x: String,
         ty: c::Ty,
@@ -5270,8 +4787,6 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                     vec![],
                     chain,
                 ),
-                Frame::Put { p, k } => (c::Stmt::Put { p, k, rest }, vec![], chain),
-                Frame::Take { p, k } => (c::Stmt::Take { p, k, rest }, vec![], chain),
                 Frame::Destruct { p } => (c::Stmt::Destruct { p, rest }, vec![], chain),
                 Frame::Enter {
                     v,
@@ -5421,35 +4936,7 @@ fn ordered_entries(entries: &[t::Entry]) -> impl Iterator<Item = (usize, &t::Ent
         .chain(all().filter(move |(_, e)| !explicit(e)))
 }
 
-struct PermissionRequest<'a> {
-    ty: t::TyId,
-    requested: t::Mode,
-    exact: Option<&'a c::LogicalTy>,
-    erased: bool,
-    explicit: Option<t::LocalId>,
-}
-
 impl Types<'_> {
-    fn permission_inputs(&self, f: &t::FnDecl, sig: &c::FnSig) -> Vec<PermissionInput> {
-        let entries = self.contract_needs(f);
-        entries
-            .into_iter()
-            .zip(&sig.needs[sig.needs.len() - self.contract_needs(f).len()..])
-            .filter(|(q, _)| !matches!(self.d.ty(q.ty), t::Ty::Proof(_)))
-            .map(|(q, n)| PermissionInput {
-                name: n.name.clone(),
-                core: n.perm.then(|| n.ty.clone()),
-                local: q.local,
-                ty: q.ty,
-                mode: q.mode,
-                pinned: false,
-                holds: vec![],
-                level: 0,
-                unnamed: f.locals[q.local.0 as usize].name == "_",
-            })
-            .collect()
-    }
-
     /// Two types of the declaration are the same: one type, or a struct,
     /// enum or permission of one path whose arguments are the same and
     /// whose index terms are written alike (`Alive(k)` twice).
@@ -5481,119 +4968,6 @@ impl Types<'_> {
                     })
             }
             _ => false,
-        }
-    }
-
-    fn missing_root(&self, node: t::NodeId, root: c::RootPerm, mode: t::Mode) -> Unsupported {
-        let name = match root {
-            c::RootPerm::Abort => "Abort",
-            c::RootPerm::Heap => "Heap",
-            c::RootPerm::Globals => "Globals",
-        };
-        let borrow = match mode {
-            t::Mode::Val => "",
-            t::Mode::Shr => "&",
-            t::Mode::Mut => "&mut ",
-        };
-        Unsupported {
-            node,
-            construct: "a missing root permission".into(),
-            internal: false,
-            file: None,
-            diagnostic: Some(SourceError {
-                file: self.d.file,
-                code: crate::codes::PERMISSION_NOT_IN_SCOPE.0,
-                message: SourceMessage::MissingRoot(name),
-                help: format!(
-                    "Ask the caller for `{borrow}{name}` in this function's `needs` block."
-                ),
-            }),
-        }
-    }
-
-    /// Among exact matches, prefer the newest unnamed permission,
-    /// then the newest named one (fn.contract.find.choice). Earlier
-    /// arguments can share a borrow but reserve every exclusive use.
-    fn permission_input<'b>(
-        &self,
-        locals: &[t::LocalDecl],
-        perms: &mut Vec<PermissionInput>,
-        node: t::NodeId,
-        request: PermissionRequest<'_>,
-        used: impl Iterator<Item = &'b c::LArg> + Clone,
-    ) -> R<String> {
-        let PermissionRequest {
-            ty,
-            requested,
-            exact,
-            erased,
-            explicit,
-        } = request;
-        let found = perms
-            .iter()
-            .filter(|p| {
-                p.can_pass(locals, requested)
-                    && !(erased && p.pinned)
-                    && explicit.is_none_or(|l| l == p.local)
-                    && match (&p.core, exact) {
-                        (Some(have), Some(want)) => have == want,
-                        _ => self.same_ty(p.ty, ty),
-                    }
-                    && !used.clone().any(|a| {
-                        matches!(a,
-                            c::LArg::Perm { k, mode } if k == &p.name
-                                && !(requested == t::Mode::Shr && *mode == c::Mode::Shr)
-                        )
-                    })
-            })
-            .max_by_key(|p| p.unnamed);
-        if let Some(p) = found {
-            let local = p.local;
-            let name = p.name.clone();
-            if requested == t::Mode::Val {
-                perms.retain(|q| q.local != local);
-            }
-            return Ok(name);
-        }
-        if let Some(root) = self.root_of(ty) {
-            return Err(self.missing_root(node, root, requested));
-        }
-        // a permission that would match but is not declared `mut`
-        // (`values.local`): name it, as for a value
-        if requested == t::Mode::Mut
-            && let Some(p) = perms.iter().find(|p| {
-                p.available(requested)
-                    && explicit.is_none_or(|l| l == p.local)
-                    && match (&p.core, exact) {
-                        (Some(have), Some(want)) => have == want,
-                        _ => self.same_ty(p.ty, ty),
-                    }
-            })
-        {
-            return Err(self.immutable_permission(node, &locals[p.local.0 as usize].name));
-        }
-        Err(self.missing_permission(node))
-    }
-
-    /// An owned permission lent by `&mut` that is not declared `mut`.
-    fn immutable_permission(&self, node: t::NodeId, name: &str) -> Unsupported {
-        Unsupported {
-            node,
-            construct: "an immutable permission lent exclusively".into(),
-            internal: false,
-            file: None,
-            diagnostic: Some(SourceError {
-                file: self.d.file,
-                code: crate::codes::PERMISSION_NOT_IN_SCOPE.0,
-                message: SourceMessage::Plain(
-                    "the permission is not declared `mut`, so it cannot be lent by `&mut`",
-                ),
-                help: if name == "_" {
-                    "Name the permission and declare it `mut` where it is bound.".into()
-                } else {
-                    format!("Declare it `mut {name}` where it is bound.")
-                },
-            }),
         }
     }
 
@@ -5631,21 +5005,6 @@ impl Types<'_> {
             }),
         }
     }
-
-    fn missing_permission(&self, node: t::NodeId) -> Unsupported {
-        Unsupported {
-            node,
-            construct: "a missing permission".into(),
-            internal: false,
-            file: None,
-            diagnostic: Some(SourceError {
-                file: self.d.file,
-                code: crate::codes::PERMISSION_NOT_IN_SCOPE.0,
-                message: SourceMessage::Plain("no available permission matches the required type and passing mode"),
-                help: "Check the permission's indices and borrowing mode, or add the required permission to `needs`.".into(),
-            }),
-        }
-    }
 }
 
 /// What elaboration knows of the locals at a point: those in scope, in
@@ -5653,8 +5012,6 @@ impl Types<'_> {
 /// (`values.open.move`). A local in neither is moved-out or unavailable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Flow {
-    /// Implicit lookup can only use permissions available along this path.
-    perms: Vec<PermissionInput>,
     /// Immutable bindings declared without a value. True means assigned
     /// on at least one incoming path, even if moved out since then.
     once: BTreeMap<String, bool>,
@@ -5848,79 +5205,6 @@ struct ScopeExit {
     pin: c::Place,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct PermissionInput {
-    /// The source local survives a join under a fresh Core binder.
-    name: String,
-    core: Option<c::LogicalTy>,
-    local: t::LocalId,
-    ty: t::TyId,
-    mode: t::Mode,
-    level: usize,
-    unnamed: bool,
-    /// A lending scope pins its token. An erased call cannot take even
-    /// a shared loan of the pin (`core.check.enter.pinned`).
-    pinned: bool,
-    /// An accessor keeps each loan until the corresponding release.
-    holds: Vec<(String, c::Mode)>,
-}
-
-impl PermissionInput {
-    fn owned(
-        local: t::LocalId,
-        name: String,
-        ty: t::TyId,
-        core: c::LogicalTy,
-        level: usize,
-    ) -> Self {
-        Self {
-            level,
-            local,
-            name,
-            ty,
-            core: Some(core),
-            mode: t::Mode::Val,
-            unnamed: false,
-            pinned: false,
-            holds: vec![],
-        }
-    }
-
-    // Ownership permits a move, but an exclusive loan additionally
-    // requires a mutable binding. Reborrowing an existing exclusive
-    // loan does not require rebinding the parameter.
-    /// An exclusive loan needs a `&mut` permission or one declared `mut`
-    /// (`values.local`); an unnamed one has nowhere to write `mut` and is
-    /// lent like a temporary.
-    fn can_pass(&self, locals: &[t::LocalDecl], requested: t::Mode) -> bool {
-        self.available(requested)
-            && (requested != t::Mode::Mut
-                || self.mode == t::Mode::Mut
-                || self.unnamed
-                || locals[self.local.0 as usize].mutable)
-    }
-
-    fn available(&self, requested: t::Mode) -> bool {
-        let allowed = match requested {
-            t::Mode::Shr => true,
-            t::Mode::Mut => self.mode != t::Mode::Shr,
-            t::Mode::Val => self.mode == t::Mode::Val,
-        };
-        allowed
-            && self
-                .holds
-                .iter()
-                .all(|(_, mode)| requested == t::Mode::Shr && *mode == c::Mode::Shr)
-    }
-
-    fn take(perms: &mut Vec<Self>, local: t::LocalId) -> Option<Self> {
-        let i = perms
-            .iter()
-            .position(|p| p.local == local && p.available(t::Mode::Val))?;
-        Some(perms.remove(i))
-    }
-}
-
 struct Body<'a> {
     st: &'a mut Store,
     tys: Types<'a>,
@@ -5979,9 +5263,6 @@ struct Body<'a> {
     /// Locals a pattern binds by `&` or `&mut` (`ops.pat.modes`): each
     /// names the place it was bound from, as `p` itself would.
     aliases: BTreeMap<t::LocalId, c::Place>,
-    // Permission fields are places, not owned tokens. Their holds follow
-    // the ordinary alias scope. Keep the field indices for step inference.
-    permission_aliases: BTreeMap<t::LocalId, c::LogicalTy>,
     /// Temporaries an alias's place reads (a frozen index): they live to
     /// the end of the block, as the alias does, not to the end of the
     /// statement.
@@ -6008,9 +5289,6 @@ struct Body<'a> {
     /// about the result and the parameters alone (no `final` value): a
     /// join that carries the result to the return carries them too.
     result_gives: Option<ResultGives>,
-    /// The signature's type of a checked result split from the runtime
-    /// one (`$returned`), over the parameters' models at entry.
-    returned: Option<c::LogicalTy>,
     /// The temporary that holds the body's tail value, which it returns.
     result_temp: Option<String>,
     /// The body result's joins whose arms return instead, with the
@@ -6089,12 +5367,6 @@ fn agree(scope: &[String], arrivals: &[Flow]) -> Flow {
             }
         }
     }
-    // Callers check permission agreement before joining. Intersecting
-    // here would silently forget a permission moved on just one path.
-    let perms = arrivals
-        .first()
-        .map(|a| a.perms.clone())
-        .unwrap_or_default();
     // a write on any path is a write at the join
     let mut dirty: BTreeMap<t::LocalId, BTreeSet<String>> = BTreeMap::new();
     for flow in arrivals {
@@ -6103,7 +5375,6 @@ fn agree(scope: &[String], arrivals: &[Flow]) -> Flow {
         }
     }
     Flow {
-        perms,
         once,
         scope: scope.to_vec(),
         whole,
@@ -6323,13 +5594,12 @@ impl<'a> Body<'a> {
     fn loop_args(&mut self, i: usize) -> Vec<c::LArg> {
         let mut xs = self.loops[i].carry.clone();
         xs.extend(self.kept_names(i));
-        let mut args: Vec<_> = xs
+        let args: Vec<_> = xs
             .into_iter()
             .map(|x| c::LArg::Term {
                 t: self.id(&c::TmTree::Var { x }),
             })
             .collect();
-        args.extend(Self::permission_args(&self.seg.flow));
         args
     }
 
@@ -6426,7 +5696,6 @@ impl<'a> Body<'a> {
             None
         };
         let flow = Flow {
-            perms: tys.permission_inputs(f, sig),
             once: BTreeMap::new(),
             whole: params.iter().cloned().collect(),
             scope: params,
@@ -6460,16 +5729,10 @@ impl<'a> Body<'a> {
             next_id: 0,
             bounds: BTreeMap::new(),
             aliases: BTreeMap::new(),
-            permission_aliases: BTreeMap::new(),
             alias_temps: BTreeSet::new(),
             elements: vec![],
             gives: &f.gives,
             result_gives,
-            returned: sig
-                .gives
-                .iter()
-                .find(|(x, _)| x == "$returned")
-                .map(|(_, a)| a.clone()),
             result_temp: None,
             returning: BTreeMap::new(),
             giving: None,
@@ -6751,8 +6014,7 @@ impl<'a> Body<'a> {
         if self.tys.d.ty(e.ty) == &t::Ty::Never {
             return unsupported(e.node, "an accessor that does not return");
         }
-        let indices = self.call_indices(e.node, callee, args, needs)?;
-        let contract = self.applied_contract(e.node, callee, &indices)?;
+        let indices = self.call_indices(e.node, callee, args)?;
         let f = self.target_at(e.node, callee, indices)?;
         let (proofs, args): (Vec<&t::Expr>, Vec<&t::Expr>) = args
             .iter()
@@ -6765,7 +6027,7 @@ impl<'a> Body<'a> {
         }
         let mut args = self.args(&args)?;
         args.extend(self.value_args(e.node, needs)?);
-        largs.extend(self.entries(e.node, needs, &contract.needs)?);
+        largs.extend(self.entries(e.node, needs)?);
         let gives = self.tys.gives_count(&self.tys.path(callee.item));
         let binds = (0..gives.immediate).map(|_| self.fresh("given")).collect();
         let x = self.fresh(&HELD[1..]);
@@ -6896,24 +6158,6 @@ impl<'a> Body<'a> {
             if self.level > 0 {
                 self.scoped_facts.push((x, self.level));
             }
-        }
-        match &f {
-            Frame::HoldCall { x, largs, .. } => {
-                for arg in largs {
-                    if let c::LArg::Perm { k, mode } = arg
-                        && *mode != c::Mode::Val
-                        && let Some(input) = self.seg.flow.perms.iter_mut().find(|p| p.name == *k)
-                    {
-                        input.holds.push((x.clone(), *mode));
-                    }
-                }
-            }
-            Frame::Release { x, .. } => {
-                for p in &mut self.seg.flow.perms {
-                    p.holds.retain(|(h, _)| h != x);
-                }
-            }
-            _ => {}
         }
         if self.level > 0 {
             match &f {
@@ -7830,7 +7074,7 @@ impl<'a> Body<'a> {
             self.end_with(case, children);
             return Ok(());
         }
-        let (mut flow, listed) = self.merge(&base.scope, &arrivals, &written)?;
+        let (flow, listed) = self.merge(&base.scope, &arrivals, &written)?;
         let rest = (
             case,
             vec![Origin {
@@ -7839,11 +7083,6 @@ impl<'a> Body<'a> {
             }],
         );
         let params = self.join_proofs.remove(&j).unwrap_or_default();
-        let params = self
-            .permission_params(&mut flow)
-            .into_iter()
-            .chain(params)
-            .collect();
         self.push(Frame::Join {
             j,
             listed,
@@ -7997,10 +7236,6 @@ impl<'a> Body<'a> {
             .map(|l| (l.conts.len(), l.breaks.len()))
             .collect();
         let (out, arrivals) = paths(self)?;
-        // Check before inserting drops. A branch that moved a permission
-        // into a linear record would otherwise be diagnosed as discarding
-        // the record during cleanup, hiding the ownership disagreement.
-        self.check_permissions(&arrivals, false)?;
         let doomed = self.doomed_at(scope, &arrivals);
         if doomed.is_empty() {
             return Ok((out, arrivals));
@@ -8014,62 +7249,6 @@ impl<'a> Body<'a> {
         paths(self)
     }
 
-    /// Core keeps loans at a join but transfers each owned permission
-    /// through an explicit parameter. Use declaration order on both ends.
-    fn permission_args(flow: &Flow) -> impl Iterator<Item = c::LArg> + '_ {
-        flow.perms
-            .iter()
-            .filter(|p| p.mode == t::Mode::Val && p.core.is_some())
-            .map(|p| c::LArg::Perm {
-                k: p.name.clone(),
-                mode: c::Mode::Val,
-            })
-    }
-
-    fn permission_params(&mut self, flow: &mut Flow) -> Vec<(String, c::LogicalTy)> {
-        flow.perms
-            .iter_mut()
-            .filter_map(|p| {
-                if p.mode != t::Mode::Val {
-                    return None;
-                }
-                let ty = p.core.as_ref()?;
-                p.name = self.fresh("perm");
-                Some((p.name.clone(), ty.clone()))
-            })
-            .collect()
-    }
-
-    /// Only paths that reach this point participate. A loop head also
-    /// has its entry path, so a backedge must preserve its permissions.
-    fn check_permissions(&self, arrivals: &[Flow], backedge: bool) -> R<()> {
-        if arrivals.windows(2).any(|pair| {
-            pair[0]
-                .perms
-                .iter()
-                .map(|p| p.local)
-                .ne(pair[1].perms.iter().map(|p| p.local))
-        }) {
-            return Err(Unsupported {
-                node: self.at,
-                construct: "a permission available on only one path".into(),
-                internal: false,
-                file: None,
-                diagnostic: Some(SourceError {
-                    file: self.tys.d.file,
-                    code: crate::codes::PERMISSION_ON_ONE_PATH.0,
-                    message: SourceMessage::Plain(if backedge {
-                        "the next iteration must start with the same permissions"
-                    } else {
-                        "a permission is available on only one path"
-                    }),
-                    help: "Keep the same permissions on every path that continues.".into(),
-                }),
-            });
-        }
-        Ok(())
-    }
-
     /// The flow after a join of `arrivals` over the locals `base`: those
     /// whole at every arrival, and those open the same way at each
     /// (`values.open.join`); with the whole ones written on the way, each
@@ -8080,7 +7259,6 @@ impl<'a> Body<'a> {
         arrivals: &[Flow],
         written: &BTreeSet<String>,
     ) -> R<(Flow, Vec<(String, String)>)> {
-        self.check_permissions(arrivals, false)?;
         let flow = agree(base, arrivals);
         // A hold an alias names is a place too: one written on some path
         // takes the join's value like a local (`core.check.join`).
@@ -8243,11 +7421,6 @@ impl<'a> Body<'a> {
     /// blocks. The holds stay listed: each block forgets its own at its end.
     fn leave_scope(&mut self, level: usize) {
         self.release_aliases(level);
-        // Nested permissions cease to be candidates for implicit arguments
-        // and returns. Core still checks consumption of the actual binders.
-        if !self.ended() {
-            self.seg.flow.perms.retain(|p| p.level < level);
-        }
     }
 
     fn release_aliases(&mut self, level: usize) {
@@ -8302,14 +7475,6 @@ impl<'a> Body<'a> {
             } if self.tys.d.ty(e.ty) == &t::Ty::Never => {
                 self.expr_into(e, Dest::Discard)?;
             }
-            t::Stmt::Let {
-                pat,
-                init: Some(e),
-                els: None,
-                name: None,
-            } if self.tys.is_step_call(e) => {
-                self.step_call(e, Some(pat))?;
-            }
             // the call's logical results first, then its checked part
             t::Stmt::Let {
                 pat,
@@ -8349,17 +7514,6 @@ impl<'a> Body<'a> {
                 && t::is_evidence(&self.tys.d.tys, *ty) =>
             {
                 self.bind_output(*local, e)?;
-            }
-            t::Stmt::Let {
-                pat,
-                init: Some(e),
-                els: None,
-                name: None,
-            } if self.tys.is_permission(pat.ty) => {
-                self.bind_permission(pat, e)?;
-            }
-            t::Stmt::Expr(e) if self.tys.is_step_call(e) => {
-                self.step_call(e, None)?;
             }
             t::Stmt::Let {
                 pat:
@@ -8446,15 +7600,7 @@ impl<'a> Body<'a> {
                 let x = self.local(*local);
                 let ty = self.body_ty(pat.node, pat.ty)?;
                 self.declare(x.clone(), ty.clone());
-                if let Some(e) = init
-                    && self.holds_permissions(pat.ty)
-                    && steps::read_local(e).is_some()
-                    && self.ty(e)? != ty
-                {
-                    let have = self.ty(e)?;
-                    let r = self.reindex_record(pat, e, &have, &ty)?;
-                    self.write_at(pat.node, c::Place::Loc { x }, r);
-                } else if let Some(e) = init {
+                if let Some(e) = init {
                     self.expr_into(e, Dest::Place(c::Place::Loc { x }, pat.node))?;
                 } else if !self.locals[local.0 as usize].mutable {
                     self.seg.flow.once.insert(x, false);
@@ -8663,9 +7809,7 @@ impl<'a> Body<'a> {
         // a checked result: a proof alone is any proof expression
         if matches!(dest, Dest::SplitReturn)
             && let Some(layout) = self.split_result
-            && (steps::read_local(e).is_some()
-                || matches!(e.kind, K::Tuple(_))
-                || self.tys.is_step_call(e)
+            && (matches!(e.kind, K::Tuple(_))
                 || matches!(e.kind, K::Call { .. })
                 || (layout.tuple.is_none() && e.role == t::Role::Proof))
         {
@@ -8874,43 +8018,8 @@ impl<'a> Body<'a> {
                 }
                 Ok(())
             }
-            // `abort()` borrows the root permission `Abort` the function
-            // holds in its `needs` (`ops.abort.authority`,
-            // `core.check.abort`).
-            K::Abort => {
-                let held = self
-                    .seg
-                    .flow
-                    .perms
-                    .iter()
-                    .filter(|p| self.tys.root_of(p.ty) == Some(c::RootPerm::Abort))
-                    .max_by_key(|p| p.unnamed);
-                let Some(PermissionInput { name, .. }) = held else {
-                    return Err(self
-                        .tys
-                        .missing_root(e.node, c::RootPerm::Abort, t::Mode::Shr));
-                };
-                let k = name.clone();
-                if !self.ended() {
-                    self.end_with(c::Stmt::Abort { k }, vec![]);
-                }
-                Ok(())
-            }
-            // A call of the language item "abort" is Core's `abort &k`
-            // itself, `k` the permission its `needs` entry lends, so the
-            // path ends here (`core.check.abort`).
-            K::Call { callee, needs, .. }
-                if self.tys.env.abort_fns.contains(&self.tys.path(callee.item)) =>
-            {
-                let entries = self.entries(e.node, needs, &[])?;
-                let [c::LArg::Perm { k, .. }] = entries.as_slice() else {
-                    return unsupported(e.node, "an `abort` call without one permission");
-                };
-                if !self.ended() {
-                    self.end_with(c::Stmt::Abort { k: k.clone() }, vec![]);
-                }
-                Ok(())
-            }
+            // `abort` is std's function, an ordinary call (`ops.abort`)
+            K::Abort => unsupported(e.node, "`abort` without std's function"),
             // A call of the language item "unreachable" is Core's
             // `absurd p`: its proof of `False` ends the path
             // (`core.check.absurd`, `logic.unreachable`).
@@ -9186,7 +8295,6 @@ impl<'a> Body<'a> {
         self.end_to(self.loops[i].depth)?;
         self.loops[i].breaks.push(self.seg.flow.clone());
         let l = self.loops[i].l.clone();
-        args.extend(Self::permission_args(&self.seg.flow));
         self.end_with(c::Stmt::Break { l, args }, vec![]);
         Ok(())
     }
@@ -9439,12 +8547,7 @@ impl<'a> Body<'a> {
                 w1.union(&w2).cloned().collect(),
             )
         };
-        let (mut flow, listed) = self.merge(&base.scope, &arrivals, &written)?;
-        let params = self
-            .permission_params(&mut flow)
-            .into_iter()
-            .chain(params)
-            .collect();
+        let (flow, listed) = self.merge(&base.scope, &arrivals, &written)?;
         self.push(Frame::Join {
             j,
             listed,
@@ -9693,7 +8796,6 @@ impl<'a> Body<'a> {
         let l = self.fresh("l");
         let base = self.seg.flow.clone();
         let mut head = base.clone();
-        let head_permissions = self.permission_params(&mut head);
         let fresh = self.fresh;
         // the proofs of the kept bindings on entry: the body is run again
         // with a parameter for each kept binding it is found to assign
@@ -9741,7 +8843,6 @@ impl<'a> Body<'a> {
             r?;
             let mut seen = vec![head.clone()];
             seen.extend(cx.conts.iter().cloned());
-            self.check_permissions(&seen, true)?;
             let next = agree(&base.scope, &seen);
             let more: Vec<t::LocalId> = cx
                 .kept_written
@@ -9814,7 +8915,7 @@ impl<'a> Body<'a> {
                 _ => (x.clone(), self.fresh("v")),
             })
             .collect();
-        let (mut flow, exit_listed) = self.merge(&base.scope, &cx.breaks, &written)?;
+        let (flow, exit_listed) = self.merge(&base.scope, &cx.breaks, &written)?;
         // No `break` leaves the loop, so its exit takes a proof of `False`
         // that nothing can give, and the code after it is that dead end.
         let never = cx.breaks.is_empty().then(|| self.fresh("never"));
@@ -9859,9 +8960,6 @@ impl<'a> Body<'a> {
         };
         params.extend(kept_params);
         inits.extend(kept_inits);
-        params.extend(head_permissions);
-        inits.extend(Self::permission_args(&base));
-        exit_params.extend(self.permission_params(&mut flow));
         self.push(Frame::Loop {
             l,
             listed,
@@ -10106,7 +9204,7 @@ impl<'a> Body<'a> {
     /// A jump to `j`, with a hole for each proof it carries.
     fn jump(&mut self, j: String) -> c::Stmt {
         let n = self.join_proofs.get(&j).map_or(0, Vec::len);
-        let mut args: Vec<_> = (0..n)
+        let args: Vec<_> = (0..n)
             .map(|_| {
                 let id = self.next_id;
                 self.next_id += 1;
@@ -10115,7 +9213,6 @@ impl<'a> Body<'a> {
                 }
             })
             .collect();
-        args.splice(..0, Self::permission_args(&self.seg.flow));
         c::Stmt::Jump { j, args }
     }
 
@@ -10306,7 +9403,6 @@ impl<'a> Body<'a> {
         node: t::NodeId,
         callee: &t::Callee,
         args: &[t::Expr],
-        needs: &[t::Entry],
     ) -> R<Vec<c::TmTree>> {
         if !callee
             .logical
@@ -10316,17 +9412,8 @@ impl<'a> Body<'a> {
             return self.indices(callee);
         }
         let path = self.tys.path(callee.item);
-        let contract = self
-            .tys
-            .env
-            .indexed_contracts
-            .get(self.tys.d.path_of(callee.item));
-        let (generics, props): (&[String], &[c::TmTree]) = match self.tys.proof_patterns(&path) {
-            Some((names, props)) => (names, props),
-            None => match contract.and_then(|c| c.logical_names(callee.logical.len())) {
-                Some(names) => (names, &[]),
-                None => return unsupported(node, "a generic logical argument left to infer"),
-            },
+        let Some((generics, props)) = self.tys.proof_patterns(&path) else {
+            return unsupported(node, "a generic logical argument left to infer");
         };
         let mut solved: Vec<(String, Option<c::TmTree>)> = vec![];
         for (g, a) in generics.iter().zip(&callee.logical) {
@@ -10343,31 +9430,14 @@ impl<'a> Body<'a> {
             let parts = self.alias_parts();
             let mut s = logic::Scope::in_body(&self.contract, &self.names, self.next_id);
             s.parts = parts;
-            let (given, _) = self.tys.entry_type(a.node, a.ty, &mut s)?;
+            let r#type = self.tys.entry_type(a.node, a.ty, &mut s)?;
             self.next_id = s.next_id.unwrap_or(self.next_id);
-            if let logic::Entry::Ty(r#type) = given {
-                logic::first_order_match(pattern, &r#type, &mut solved);
-            }
-        }
-        if let Some(contract) = contract {
-            contract.infer_written(self.st, needs, &self.seg.flow.perms, &mut solved);
+            logic::first_order_match(pattern, &r#type, &mut solved);
         }
         solved
             .into_iter()
-            .map(|(name, t)| match t {
+            .map(|(_, t)| match t {
                 Some(t) => Ok(t),
-                None if contract.is_some_and(|c| c.required_index(&name)) => Err(Unsupported {
-                    node,
-                    construct: "an undetermined permission index".into(),
-                    internal: false,
-                    file: None,
-                    diagnostic: Some(SourceError {
-                        file: self.tys.d.file,
-                        code: crate::codes::PERMISSION_NOT_IN_SCOPE.0,
-                        message: SourceMessage::Plain("the call does not determine the required permission's logical index"),
-                        help: "Write the logical argument explicitly or pass a deed that determines it.".into(),
-                    }),
-                }),
                 None => unsupported(
                     node,
                     "a generic logical argument this call does not determine",
@@ -10700,20 +9770,10 @@ impl<'a> Body<'a> {
         })
     }
 
-    fn entries(
-        &mut self,
-        node: t::NodeId,
-        needs: &[t::Entry],
-        indexed: &[(usize, c::LogicalTy)],
-    ) -> R<Vec<c::LArg>> {
-        let mut out = vec![None; needs.len()];
-        for (slot, q) in ordered_entries(needs) {
-            if let t::Entry::Perm { ty, .. } = q
-                && self.tys.value_entry(*ty)
-            {
-                continue;
-            }
-            out[slot] = Some(match q {
+    fn entries(&mut self, node: t::NodeId, needs: &[t::Entry]) -> R<Vec<c::LArg>> {
+        let mut out = vec![];
+        for q in needs {
+            out.push(match q {
                 t::Entry::Given(p) => c::LArg::Term {
                     t: self.logic_id(p)?,
                 },
@@ -10724,71 +9784,22 @@ impl<'a> Body<'a> {
                         t: c::tree::id(self.st, &c::TmTree::Hole { id }),
                     }
                 }
-                // the unit permission holds nothing: its value
-                t::Entry::Perm { ty, .. } if matches!(self.tys.d.ty(*ty), t::Ty::Tuple(parts) if parts.is_empty()) => {
+                // a value entry is an ordinary argument (`value_args`)
+                t::Entry::Perm { ty, .. } if self.tys.value_entry(*ty) => continue,
+                // the unit holds nothing: its value
+                t::Entry::Perm { ty, .. }
+                    if matches!(self.tys.d.ty(*ty), t::Ty::Tuple(parts) if parts.is_empty()) =>
+                {
                     c::LArg::Term {
                         t: c::tree::id(self.st, &c::tree::c("PUnit.unit", &[1])),
                     }
                 }
-                // A shared entry of a type that is no permission type the
-                // core knows and is known (a `u32`) is a logical value of
-                // the callee's signature, as `entry_type` reads it: the
-                // caller's own entry of that type is passed as a term. One
-                // of a type not yet known is opaque and passed as a
-                // permission is (`core.entry.held`).
-                t::Entry::Perm {
-                    ty,
-                    mode: t::Mode::Shr,
-                    explicit,
-                } if !self.tys.perm_ty(*ty) && !self.tys.held_ty(*ty) => {
-                    let x = self.tys.permission_input(
-                        self.locals,
-                        &mut self.seg.flow.perms,
-                        node,
-                        PermissionRequest {
-                            ty: *ty,
-                            requested: t::Mode::Shr,
-                            exact: None,
-                            erased: false,
-                            explicit: *explicit,
-                        },
-                        out.iter().flatten(),
-                    )?;
-                    c::LArg::Term {
-                        t: c::tree::id(self.st, &c::TmTree::Var { x }),
-                    }
-                }
-                t::Entry::Perm {
-                    ty,
-                    mode: m,
-                    explicit,
-                } => {
-                    let mut scope = logic::Scope::new(&self.contract, &[], &self.names);
-                    let exact = match indexed.iter().find(|(i, _)| *i == slot) {
-                        Some((_, ty)) => ty.clone(),
-                        None => self.tys.entry_type(node, *ty, &mut scope)?.0.core(self.st),
-                    };
-                    let x = self.tys.permission_input(
-                        self.locals,
-                        &mut self.seg.flow.perms,
-                        node,
-                        PermissionRequest {
-                            ty: *ty,
-                            requested: *m,
-                            exact: Some(&exact),
-                            erased: false,
-                            explicit: *explicit,
-                        },
-                        out.iter().flatten(),
-                    )?;
-                    c::LArg::Perm {
-                        k: x,
-                        mode: mode(*m),
-                    }
+                t::Entry::Perm { .. } => {
+                    return unsupported(node, "a `needs` entry of this type");
                 }
             });
         }
-        Ok(out.into_iter().flatten().collect())
+        Ok(out)
     }
 
     /// A proof as a fact of the rest of the block: `prove!(P)` alone is a
@@ -11005,7 +10016,7 @@ impl<'a> Body<'a> {
                 };
             }
         }
-        self.entries(self.at, &entries, &[])
+        self.entries(self.at, &entries)
     }
 
     /// A logical term of the body, its current values numbered on.
@@ -11143,12 +10154,6 @@ impl<'a> Body<'a> {
     fn rval_with_result(&mut self, e: &t::Expr, result: Option<results::Output>) -> R<c::RVal> {
         use t::ExprKind as K;
         Ok(match &e.kind {
-            // A unit step can also be a tail expression, including at
-            // the end of a match arm. Core expects its logical arguments
-            // in permission slots even when no result is bound.
-            K::Call { .. } if self.tys.is_step_call(e) && result.is_none() => {
-                self.step_rval(e, vec![])?.0
-            }
             K::Lit(_) | K::Use { .. } | K::FnItem(_) => c::RVal::Use {
                 o: self.operand(e)?,
             },
@@ -11173,9 +10178,6 @@ impl<'a> Body<'a> {
             K::Struct { fields, base } => {
                 if base.is_some() {
                     return unsupported(e.node, "struct update syntax");
-                }
-                if self.holds_permissions(e.ty) {
-                    return self.construct_record(e, fields);
                 }
                 let ty = self.ty(e)?;
                 let c::Ty::Named { name, .. } = &ty else {
@@ -11231,8 +10233,7 @@ impl<'a> Body<'a> {
                 args,
                 needs,
             } => {
-                let indices = self.call_indices(e.node, callee, args, needs)?;
-                let contract = self.applied_contract(e.node, callee, &indices)?;
+                let indices = self.call_indices(e.node, callee, args)?;
                 let f = self.target_at(e.node, callee, indices)?;
                 // proof arguments first, as the callee's `needs` entries
                 let evidence = |a: &t::Expr| t::is_evidence(&self.tys.d.tys, a.ty);
@@ -11289,7 +10290,7 @@ impl<'a> Body<'a> {
                 })?;
                 let mut args = args;
                 args.extend(self.value_args(e.node, needs)?);
-                largs.extend(self.entries(e.node, needs, &contract.needs)?);
+                largs.extend(self.entries(e.node, needs)?);
                 let counts = self.tys.gives_count(&target);
                 // the logical results come first: the locals a pattern
                 // binds them to, or fresh names (`types.tuple.dependent`)
@@ -11315,26 +10316,6 @@ impl<'a> Body<'a> {
                     if self.tys.value_entry(g.ty) {
                         values.push(g);
                         value_slots.push(first + *slot);
-                        continue;
-                    }
-                    let slot = &(first + *slot);
-                    let Some(name) = binds.get_mut(*slot) else {
-                        return unsupported(e.node, "a permission outside the callee's outputs");
-                    };
-                    let mut scope = logic::Scope::new(&self.contract, &[], &self.names);
-                    let entry = match contract.gives.iter().find(|(i, _)| i == slot) {
-                        Some((_, ty)) => Some(ty.clone()),
-                        None => {
-                            let (entry, perm) = self.tys.entry_type(e.node, g.ty, &mut scope)?;
-                            perm.then(|| entry.core(self.st))
-                        }
-                    };
-                    if let Some(entry) = entry {
-                        *name = self.local(g.local);
-                        let mut held =
-                            PermissionInput::owned(g.local, name.clone(), g.ty, entry, self.level);
-                        held.unnamed = self.locals[g.local.0 as usize].name == "_";
-                        self.seg.flow.perms.push(held);
                     }
                 }
                 value_slots.sort_unstable();
@@ -11343,8 +10324,8 @@ impl<'a> Body<'a> {
                         binds.remove(slot);
                     }
                 }
-                self.bind_checked_output(e.node, result, contract.result, &mut binds)?;
-                let apart = (0..apart_pairs(&args, &largs))
+                self.bind_checked_output(e.node, result, &mut binds)?;
+                let apart = (0..apart_pairs(&args))
                     .map(|_| {
                         let id = self.next_id;
                         self.next_id += 1;
@@ -11916,9 +10897,9 @@ impl<'a> Body<'a> {
                     .filter(|(a, _)| a == j)
                     .map(|(_, f)| f.clone())
                     .collect();
-                let (mut flow, listed) = fx.merge(&inner.scope, &entries, &written)?;
+                let (flow, listed) = fx.merge(&inner.scope, &entries, &written)?;
                 let at = fx.at;
-                let mut params = fx.permission_params(&mut flow);
+                let mut params = vec![];
                 let child = Seg::new(flow);
                 let parent = mem::replace(&mut fx.seg, child);
                 fx.at = arms[i].node;
@@ -11974,13 +10955,8 @@ impl<'a> Body<'a> {
             self.seg.tail = Some(rest);
             return Ok(());
         }
-        let (mut flow, listed) = self.merge(&base.scope, &ends, &written)?;
+        let (flow, listed) = self.merge(&base.scope, &ends, &written)?;
         let params = self.join_proofs.remove(&end).unwrap_or_default();
-        let params = self
-            .permission_params(&mut flow)
-            .into_iter()
-            .chain(params)
-            .collect();
         self.push(Frame::Join {
             j: end,
             listed,
@@ -12060,8 +11036,8 @@ impl<'a> Body<'a> {
             let rest = if entries.is_empty() {
                 chain
             } else {
-                let (mut flow, listed) = fx.merge(&base.scope, &entries, &written)?;
-                let params = fx.permission_params(&mut flow);
+                let (flow, listed) = fx.merge(&base.scope, &entries, &written)?;
+                let params = vec![];
                 let child = Seg::new(flow);
                 let parent = mem::replace(&mut fx.seg, child);
                 let r = (|| {
@@ -12102,13 +11078,8 @@ impl<'a> Body<'a> {
             self.seg.tail = Some(rest);
             return Ok(());
         }
-        let (mut flow, listed) = self.merge(&base.scope, &ends, &written)?;
+        let (flow, listed) = self.merge(&base.scope, &ends, &written)?;
         let params = self.join_proofs.remove(&end).unwrap_or_default();
-        let params = self
-            .permission_params(&mut flow)
-            .into_iter()
-            .chain(params)
-            .collect();
         self.push(Frame::Join {
             j: end,
             listed,
@@ -12274,8 +11245,8 @@ impl<'a> Body<'a> {
                     self.seg.tail = Some(tree);
                     return Ok(());
                 }
-                let (mut flow, listed) = self.merge(&scope, &entries, &written)?;
-                let params = self.permission_params(&mut flow);
+                let (flow, listed) = self.merge(&scope, &entries, &written)?;
+                let params = vec![];
                 self.push(Frame::Join {
                     j: jc,
                     listed,
@@ -12302,7 +11273,7 @@ impl<'a> Body<'a> {
                 self.end_with(
                     c::Stmt::Jump {
                         j: els.clone(),
-                        args: Self::permission_args(&self.seg.flow).collect(),
+                        args: vec![],
                     },
                     vec![],
                 );
@@ -12356,24 +11327,6 @@ impl<'a> Body<'a> {
         let (place, by_value) = self.matched(init)?;
         if self.ended() {
             return Ok(());
-        }
-        if by_value
-            && els.is_none()
-            && name.is_none()
-            && self.holds_permissions(init.ty)
-            && let t::PatKind::Struct { fields, .. } = &pat.kind
-        {
-            return self.destruct_record(
-                Col {
-                    place,
-                    by_value,
-                    ty: init.ty,
-                    pat,
-                    known: None,
-                    copied: false,
-                },
-                fields,
-            );
         }
         // A simple reference binding always succeeds. Emit the borrow
         // here, outside any decision-tree join, so it surrounds the
@@ -12466,15 +11419,10 @@ impl<'a> Body<'a> {
             self.seg.tail = Some(tree);
             return Ok(());
         }
-        let (mut flow, listed) = self.merge(&scope, &entries, &written)?;
+        let (flow, listed) = self.merge(&scope, &entries, &written)?;
         // `h: let p = e else {..};`: each path where `p` matched passes
         // the proof that it did (`ops.match.named.let`)
         let params = self.named_params(name.map(|h| (h, true)), pat.node)?;
-        let params = self
-            .permission_params(&mut flow)
-            .into_iter()
-            .chain(params)
-            .collect();
         self.push(Frame::Join {
             j: jk,
             listed,
@@ -13242,7 +12190,7 @@ impl<'a> Body<'a> {
                         };
                         fx.end_to(depth)?;
                         arrivals.push((j.clone(), fx.seg.flow.clone()));
-                        let args = Self::permission_args(&fx.seg.flow).chain(args).collect();
+                        let args = args.into_iter().collect();
                         fx.end_with(c::Stmt::Jump { j: j.clone(), args }, vec![]);
                     }
                 }
@@ -13842,7 +12790,7 @@ fn mentions(p: &c::Place, x: &str) -> bool {
 /// (`core.check.apart`): pairs not both shared whose paths first part at
 /// two elements or ranges of one sequence, in the checker's order. Each
 /// is a hole the checker hands to search with the wanted proposition.
-fn apart_pairs(args: &[c::Arg], largs: &[c::LArg]) -> usize {
+fn apart_pairs(args: &[c::Arg]) -> usize {
     let mut uses: Vec<(&c::Place, bool)> = vec![];
     for a in args {
         match a {
@@ -13857,11 +12805,6 @@ fn apart_pairs(args: &[c::Arg], largs: &[c::LArg]) -> usize {
             c::Arg::Mut { p } => uses.push((p, true)),
             c::Arg::Shrs { ps } => uses.extend(ps.iter().map(|p| (p, false))),
             c::Arg::Muts { ps } => uses.extend(ps.iter().map(|p| (p, true))),
-        }
-    }
-    for a in largs {
-        if let c::LArg::Place { p, exclusive } = a {
-            uses.push((p, *exclusive));
         }
     }
     let mut n = 0;
