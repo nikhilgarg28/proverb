@@ -23,6 +23,6 @@ Try changing the inputs in the [contract exercise](../../website/templates/play.
 
 ## Read the actual program
 
-The [generic maximum test](../../compiler/crates/elab/tests/generic-max-u32.prvb) chooses an input in each branch. Its declared guarantee uses an ordering trait and gives the caller two ordering facts. In the [Tour](../../website/templates/tour.html) you can inspect the implementation and run it.
+The [maximum program](maximum/src/main.prvb) chooses an input in each branch. Its signature promises both inequalities and the fact that the result is one of the inputs. In the [Tour](../../website/templates/tour.html) you can inspect the implementation and run it.
 
 The distinction matters whenever you publish a function. Callers build on what the signature promises. If a caller depends on something stronger, make that dependency explicit.
