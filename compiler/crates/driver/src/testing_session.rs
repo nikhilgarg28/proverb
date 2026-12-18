@@ -156,12 +156,7 @@ impl Target<'_> {
         };
         let mut identities = proverb_core::intern::FxMap::default();
         if schedule.requests.is_some() {
-            identities.extend(
-                source
-                    .origins
-                    .iter()
-                    .filter_map(|o| Some((o.name.as_str(), o.identity?))),
-            );
+            identities.extend(source.origins.iter().flat_map(|o| o.scheduling_keys()));
         }
         let plan = proverb_core::chapter13::check::BodySchedule {
             schedule,

@@ -2303,6 +2303,16 @@ fn failed_annotation(
 }
 
 impl FnOrigins {
+    /// A pull on a method also requests its generated contract adapter.
+    /// The two bodies share scheduling priority, never artifact identity.
+    pub fn scheduling_keys(
+        &self,
+    ) -> impl Iterator<Item = (&str, proverb_types::identity::Identity)> {
+        std::iter::once(self.name.as_str())
+            .chain(self.contract.iter().map(|c| c.name.as_str()))
+            .filter_map(|name| Some((name, self.identity?)))
+    }
+
     pub(crate) fn failed_annotation(
         &self,
         term: &proverb_core::proof_kernel::Term,
