@@ -1280,6 +1280,25 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
 
     /// The fields of a struct value as arguments for the sibling names its
     /// field types mention.
+    /// The whole value `w` of type `t`, with fields `fs`, opened one level
+    /// (`core.check.unpack`).
+    fn opened_whole(&mut self, w: &Tm, t: &Ty, fs: &[(String, Ty)]) -> Content {
+        let k = self.k;
+        let sib = self.siblings(w, fs);
+        Content::Opened(
+            fs.iter()
+                .map(|e| {
+                    (
+                        e.0.clone(),
+                        k.subst_ty(self.st, &sib, &e.1),
+                        Content::Whole(k.part(self.st, w, &RProj::Field(e.0.clone()))),
+                    )
+                })
+                .collect(),
+            k.linear(t),
+        )
+    }
+
     fn siblings(&mut self, t: &Tm, fs: &[(String, Ty)]) -> Inst {
         Inst {
             types: vec![],
@@ -1884,11 +1903,6 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         "the permission {p} has another type"
                     );
                     need!(
-                        !s.pinned(p),
-                        Rule::CheckEnterPinned,
-                        "the pinned permission {p} is passed by value"
-                    );
-                    need!(
                         !s.perm_held(p, false),
                         Rule::CheckHold,
                         "the permission {p} is held"
@@ -1917,11 +1931,6 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         Rule::CheckCall,
                         Cause::PermissionType,
                         "the permission {p} has another type"
-                    );
-                    need!(
-                        !fs.erased || !s.pinned(p),
-                        Rule::CheckEnterPinned,
-                        "the pinned permission {p} is an argument of an erased call"
                     );
                     need!(
                         !s.perm_held(p, true),
@@ -1956,11 +1965,6 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         Rule::CheckCall,
                         Cause::PermissionType,
                         "the permission {p} has another type"
-                    );
-                    need!(
-                        !fs.erased || !s.pinned(p),
-                        Rule::CheckEnterPinned,
-                        "the pinned permission {p} is an argument of an erased call"
                     );
                     need!(
                         !s.perm_held(p, false),
@@ -2196,11 +2200,6 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         "the permission {p} has another type"
                     );
                     need!(
-                        !s.pinned(p),
-                        Rule::CheckEnterPinned,
-                        "the pinned permission {p} is an argument of a jump or return"
-                    );
-                    need!(
                         !s.perm_held(p, false),
                         Rule::CheckHold,
                         "the permission {p} is held"
@@ -2249,14 +2248,6 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         s.perms
             .iter()
             .all(|e| e.1.lent.is_some() || !self.k.is_linear(&e.1.ty))
-    }
-
-    /// `NoLinearAtJump`: as [`Self::no_linear`], but a permission pinned to
-    /// a hold in force stays, as the hold does (`core.check.join`).
-    fn no_linear_at_jump(&mut self, s: &State) -> bool {
-        s.perms
-            .iter()
-            .all(|e| e.1.lent.is_some() || s.pinned(&e.0) || !self.k.is_linear(&e.1.ty))
     }
 
     /// `Mergeable`.
@@ -2400,7 +2391,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             }
         };
         need!(
-            self.no_linear_at_jump(&s2),
+            self.no_linear(&s2),
             Rule::CheckReturn,
             Cause::NoDrop,
             "a linear permission is left in L at a jump"
@@ -2433,7 +2424,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         need!(
             s2.kept_perms() == sig.base.kept_perms(),
             Rule::CheckJoin,
-            "a lent or pinned permission differs from its state at the join point"
+            "a lent permission differs from its state at the join point"
         );
         self.record_diffs(
             j,
@@ -2956,47 +2947,35 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 };
                 let mut unpinned;
                 let s = if fs.scope_exit {
-                    // `RValOk.exitCall`
+                    // `RValOk.exitCall`: `f(&x, move q)` for the hold `x`
+                    // whose pinned place is `q`.
                     let [
                         Arg::Shr {
                             p: Place::Loc { x },
+                        },
+                        Arg::Val {
+                            o: Operand::Move { p: q },
                         },
                     ] = args.as_slice()
                     else {
                         fail!(
                             Rule::CheckEnterPinned,
-                            "exit is called with &x for the hold"
-                        )
-                    };
-                    let [
-                        LArg::Perm {
-                            k: pin,
-                            mode: Mode::Val,
-                        },
-                    ] = largs.as_slice()
-                    else {
-                        fail!(
-                            Rule::CheckEnterPinned,
-                            "exit takes the pinned permission by value"
+                            "exit is called with &x for the hold and the pinned place moved"
                         )
                     };
                     let Some(h) = s.holds.iter().find(|h| h.name == *x) else {
                         fail!(Rule::CheckEnterPinned, "{x} is not a hold")
                     };
+                    let (rq, _, _) = self.place(s, q)?;
                     need!(
                         h.entered
-                            && h.pinned.as_ref() == Some(pin)
+                            && h.pinned.as_ref() == Some(&rq)
                             && h.exit_fn.as_ref() == Some(f),
                         Rule::CheckEnterPinned,
-                        "the permission is not the one pinned to this hold, or the function is not its exit"
+                        "the place is not the one pinned to this hold, or the function is not its exit"
                     );
-                    need!(
-                        lookup(&s.perms, pin.as_str()).is_some(),
-                        Rule::CheckCall,
-                        "no permission {pin} in L"
-                    );
-                    // Only this call may consume the pin. Its signature and
-                    // logical obligations still check like any other call.
+                    // Only this call may move the pinned place. Its signature
+                    // and logical obligations still check like any other call.
                     unpinned = s.clone();
                     for h in &mut unpinned.holds {
                         if h.name == *x {
@@ -4020,11 +3999,6 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     "the permission {name} is borrowed"
                 );
                 need!(
-                    !s.pinned(name),
-                    Rule::CheckEnterPinned,
-                    "the pinned permission {name} is put in a place"
-                );
-                need!(
                     !s.perm_held(name, false),
                     Rule::CheckHold,
                     "the permission {name} is held"
@@ -4105,25 +4079,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     "the place is held, or is not exclusive"
                 );
                 let opened = match c {
-                    Content::Whole(w) => {
-                        let sib = self.siblings(&w, &fs);
-                        Content::Opened(
-                            fs.iter()
-                                .map(|e| {
-                                    (
-                                        e.0.clone(),
-                                        k.subst_ty(self.st, &sib, &e.1),
-                                        Content::Whole(k.part(
-                                            self.st,
-                                            &w,
-                                            &RProj::Field(e.0.clone()),
-                                        )),
-                                    )
-                                })
-                                .collect(),
-                            k.linear(&t),
-                        )
-                    }
+                    Content::Whole(w) => self.opened_whole(&w, &t, &fs),
                     Content::Moved => Content::Opened(
                         fs.into_iter().map(|e| (e.0, e.1, Content::Moved)).collect(),
                         false,
@@ -4318,11 +4274,6 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     pv.lent.is_none(),
                     Rule::AnyConstruct,
                     "the permission {name} is borrowed"
-                );
-                need!(
-                    !s.pinned(name),
-                    Rule::CheckEnterPinned,
-                    "the pinned permission {name} is hidden in a trait value"
                 );
                 need!(
                     !s.perm_held(name, false),
@@ -4965,7 +4916,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     Rule::CheckHold,
                     "a &mut hold of a place that is not exclusive"
                 );
-                let held: Vec<(RPlace, Mode)> = s.held().cloned().collect();
+                let held: Vec<(RPlace, Mode)> = s.held().map(|(p, m)| (p.clone(), m)).collect();
                 let left = self.apart_from(&s, &(rp.clone(), mode_of(*exclusive)), &held, apart)?;
                 need!(
                     left.is_empty(),
@@ -5146,23 +5097,38 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     },
                 ));
                 s0.logic.push((v.clone(), k.snap(self.st, &r)));
-                let names = std::iter::once(pin)
-                    .chain(facts)
-                    .cloned()
-                    .collect::<Vec<_>>();
-                let (mut s1, _) = self.gives(s0, inst, &names, &fs.gives[n..])?;
+                let (mut s1, _) = self.gives(s0, inst, facts, &fs.gives[n..])?;
+                let (pinned, _, _) = self.place(&s1, pin)?;
                 need!(
-                    lookup(&s1.perms, pin.as_str()).is_some(),
+                    pinned.root == Root::Loc(v.clone()),
                     Rule::CheckEnter,
-                    "enter does not give a permission"
+                    "the pinned place is not a part of the result"
                 );
+                // A pinned field leaves the result open, so the exit call
+                // can move it out without opening a held place.
+                match pinned.path.as_slice() {
+                    [] => {}
+                    [RProj::Field(_)] => {
+                        let Some(fs) = k.fields_of(self.st, &r) else {
+                            fail!(Rule::CheckEnter, "the result has no fields")
+                        };
+                        self.unsealed(&r, OPENED_SEALED)?;
+                        let w = var(self.st, v);
+                        let opened = self.opened_whole(&w, &r, &fs);
+                        s1 = s1.set_content(v, opened);
+                    }
+                    _ => fail!(
+                        Rule::CheckEnter,
+                        "the pinned place is the result or one of its fields"
+                    ),
+                }
                 let mut target = f.clone();
                 target.callee = super::Callee::Fn { g: exit.clone() };
                 target.indices.push(var(self.st, key));
                 for h in &mut s1.holds {
                     if h.name == *x {
                         h.entered = true;
-                        h.pinned = Some(pin.clone());
+                        h.pinned = Some(pinned.clone());
                         h.exit_fn = Some(target.clone());
                     }
                 }
