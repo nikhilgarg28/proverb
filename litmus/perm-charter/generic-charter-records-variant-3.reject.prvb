@@ -1,3 +1,7 @@
+//~ question: Do generic charter deed records keep the selected witness and asset (a record without the charter bound)?
+//~ spec: perm.charter, perm.record
+//~ rfc: 0080
+
 use std::perm::Charter;
 
 #[derive(Logical, Copy)]
@@ -73,15 +77,15 @@ impl Charter for Alternate {
 }
 
 #[derive(!Discard)]
-struct Wrapped<R: ?Discard + Charter> {
+struct Wrapped<R: ?Discard> {
     asset: Asset<R>,
-    owned: Deed<R>(asset, R::empty()),
+    e: R, et: @(e === R::empty()), owned: Deed<R, asset, e>, //~ error[P0203]: no declared bound of `R` supplies the member `empty`
     value: u32,
 }
 
 fn make_wrapped<R: ?Discard + Charter>(value: u32) -> Wrapped<R> {
-    let (asset, owned) = Deed<R>::create(R::empty(), R::valid_empty());
-    let wrapped = Wrapped { asset, owned, value };
+    let (asset, owned) = Deed::create(R::empty(), R::valid_empty());
+    let wrapped = Wrapped { e: R::empty(), et: _, asset, owned, value };
     wrapped
 }
 
@@ -90,9 +94,9 @@ fn relay<R: ?Discard + Charter>(record: Wrapped<R>) -> Wrapped<R> {
 }
 
 fn unpack<R: ?Discard + Charter>(record: Wrapped<R>) -> u32 {
-    let Wrapped { asset, owned, value } = record;
-    let deed: Deed<R>(asset, R::empty()) = owned;
-    let valid = Deed<R>::validate(&deed);
+    let Wrapped { e, et, asset, owned, value } = record;
+    let e1: R = R::empty(); let deed: Deed<R, asset, e1> = owned by _;
+    let valid = Deed::validate(&deed);
     value
 }
 
@@ -105,4 +109,3 @@ fn main() -> u32 {
     let expected = unpack<Alternate>(other);
     if expected == 13u32 { answer } else { 0 }
 }
-

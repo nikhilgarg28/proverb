@@ -1,3 +1,7 @@
+//~ question: Does a logical wrapper keep the index in its declared type (a program with `Piece`, `unique`, `join`) (the wrapper indexed by a number)?
+//~ spec: perm.index-eq, types.param.logical
+//~ rfc: 0080
+
 use std::perm::Charter;
 
 #[derive(Logical, Copy)]
@@ -39,31 +43,24 @@ logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::joi
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
 use std::perm::{Asset, Deed};
 
-#[derive(!Discard)]
-perm Right(key: Nat) {
-    asset: Asset<Piece>,
-    owned: Deed<Piece>(asset, Piece::empty()),
+#[derive(Phantom, !Discard)]
+struct Right<k: Asset<Piece>> {
+    e: Piece, et: @(e === Piece::empty()), owned: Deed<Piece, k, e>,
 }
 
-fn forward<k: Nat>(right: Right(k)) -> Right(k) {
+fn forward<k: Asset<Piece>>(right: Right<k>) -> (out: Right<k>) {
     right
 }
 
-fn observe<k: Nat>(right: Right(k)) -> u32 {
-    let Right { asset, owned } = right;
-    let validity = Deed<Piece>::validate(&owned);
+fn observe<k: Asset<Piece>>(right: Right<k>) -> u32 {
+    let Right { e, et, owned } = right;
+    let validity = Deed::validate(&owned);
     42
 }
 
-fn check_borrow<k: Nat>(right: &Right(k)) {
-    let valid = Deed<Piece>::validate(&right.owned);
-}
-
 fn main() -> u32 {
-    let (asset, owned) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
-    let right: Right(7) = Right { asset, owned };
-    let right = forward<7>(right);
-    check_borrow<7>(&right);
-    observe<7>(right)
+    let (k, owned) = Deed::create(Piece::empty(), Piece::valid_empty());
+    let right: Right<7> = Right { e: Piece::empty(), et: _, owned }; //~ error[P0200]: mismatched types
+    let right = forward<k>(right);
+    observe<k>(right)
 }
-

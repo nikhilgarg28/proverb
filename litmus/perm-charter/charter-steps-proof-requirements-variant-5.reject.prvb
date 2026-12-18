@@ -1,3 +1,7 @@
+//~ question: Do erased charter steps check their proof requirements (`(answer` written as `{held: &deed, evidence: answer` and `, &deed)` written as `}`) (written evidence for another count)?
+//~ spec: perm.charter, fn.contract.discharge
+//~ rfc: 0080
+
 use std::perm::Charter;
 
 #[derive(Logical, Copy)]
@@ -39,36 +43,23 @@ logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::joi
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
 use std::perm::{Asset, Deed};
 
-logic fn carry<k: Asset<Piece>>()
-    needs(held: Deed<Piece>(k, Piece::empty()))
-    gives(valid: @(Piece::valid(Piece::empty())), returned: Deed<Piece>(k, Piece::empty()))
+logic fn answer() -> @(42 === 42) { _ }
+
+#[attr(Erase)] fn confirm<k: Asset<Piece>, n: Nat, e: Piece>() -> @(n === 42)
+    needs(@(e === Piece::empty()), evidence: @(n === 42), held: &Deed<Piece, k, e>)
 {
-    let checked = Deed<Piece>::validate(&held);
+    evidence
 }
 
-logic fn replay<k: Asset<Piece>>() -> @(Piece::valid(Piece::empty()))
-    needs(held: &Deed<Piece>(k, Piece::empty()), valid: @(Piece::valid(Piece::empty())))
-{
-    valid
-}
-
-logic fn relay<k: Asset<Piece>>() -> @(Piece::valid(Piece::empty()))
-    needs(held: Deed<Piece>(k, Piece::empty()))
-{
-    let _ # {returned: owned} = carry<k>() # {held: held};
-    replay<k>() # {held: &owned}
-}
-
-logic fn inspect<k: Asset<Piece>>(held: &Deed<Piece>(k, Piece::empty()))
-    gives(valid: @(Piece::valid(Piece::empty())))
-{
-    let checked = Deed<Piece>::validate(&held);
+#[attr(Erase)] fn relay<k: Asset<Piece>, n: Nat, e: Piece>(
+    evidence: @(n === 42), held: &Deed<Piece, k, e>
+) -> @(n === 42) needs(@(e === Piece::empty())) {
+    confirm<k, n, e>() # {held: &held}
 }
 
 fn main() -> u32 {
-    let (key, deed) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
-    inspect<key>(&deed);
-    let checked = replay<key>() # {held: &deed};
+    let (key, deed) = Deed::create(Piece::empty(), Piece::valid_empty());
+    let e1: Piece = Piece::empty(); let first = confirm<key, 41, e1>() # {held: &deed, evidence: answer()}; //~ error[P0200]: the term does not have the expected logical type
+    let e: Piece = Piece::empty(); let second = relay<key, 42, e>(first, &deed);
     42
 }
-

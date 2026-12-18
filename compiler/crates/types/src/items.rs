@@ -2185,7 +2185,17 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             let item = self.reader.item(id);
             let declaration = self.reader.node(item.file, item.node);
             let Some(indices) = declaration.child(K::Params) else {
-                return self.unknown();
+                // a type without value indices takes its logical arguments
+                // between `<` and `>` (`types.param.index`)
+                return self.error(
+                    Diagnostic::new(
+                        codes::WRONG_COUNT,
+                        format!("`{}` takes no value indices", item.name),
+                        arguments.span(),
+                        "remove these indices",
+                    )
+                    .help("write its logical arguments with its other generic arguments, between `<` and `>`"),
+                );
             };
             if item.kind != ItemKind::Struct || !declared_class(self.reader, id).logical {
                 return self.unknown();
