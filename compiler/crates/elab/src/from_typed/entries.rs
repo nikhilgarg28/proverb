@@ -6,7 +6,23 @@ impl Types<'_> {
     /// or part of the result, erased only when its type is. A
     /// proposition is not.
     pub(super) fn value_entry(&self, ty: t::TyId) -> bool {
-        matches!(self.d.ty(ty), t::Ty::Adt { .. })
+        !t::is_evidence(&self.d.tys, ty)
+            && !matches!(
+                self.d.ty(ty),
+                t::Ty::Arrow { .. }
+                    | t::Ty::Nat
+                    | t::Ty::IntLogic
+                    | t::Ty::Prop
+                    | t::Ty::Proof(_)
+                    | t::Ty::Snap(_)
+                    | t::Ty::Infer
+            )
+    }
+
+    /// Whether `ty` is the unit, which a call supplies when its entry is
+    /// omitted (`fn.contract.unit`).
+    pub(super) fn unit_entry(&self, ty: t::TyId) -> bool {
+        matches!(self.d.ty(ty), t::Ty::Tuple(parts) if parts.is_empty())
     }
 
     /// The entries of `f`'s `needs` that stay Core `needs` entries, in
