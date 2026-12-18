@@ -376,7 +376,7 @@ fn logic_fns_read_borrowed_records_as_snapshots() {
         ),
         "P0230",
     );
-    // a record in `needs` is `Fungible` (`fn.contract.fungible`)
+    // A record in `needs` requires Fungible evidence at its declaration (M1-902).
     rejects(
         &format!(
             "{PIECE}{COUNTED}
@@ -388,7 +388,7 @@ fn logic_fns_read_borrowed_records_as_snapshots() {
             }}
             fn main() -> u32 {{ 1 }}"
         ),
-        "P0200",
+        "P0266",
     );
 }
 
