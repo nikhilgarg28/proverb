@@ -15,7 +15,7 @@ from markupsafe import Markup
 from model import ROOT, SITE, chapters, document, examples, files, measurements, read
 
 REPO = "https://github.com/nikhilgarg28/proverb"
-MAX = "website/content/generic-max-u32.prvb"
+MAX = "compiler/crates/elab/tests/generic-max-u32.prvb"
 RUNTIME = "perf/runtime/log.jsonl"
 NAV = ["Tour", "Reference", "Trust", "Performance", "Essays", "Roadmap"]
 
