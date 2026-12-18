@@ -49,6 +49,10 @@ pub(super) struct Scope<'s> {
     /// component of the result's snapshot.
     pub parts: Vec<(t::LocalId, c::TmTree)>,
     binders: Vec<Option<t::LocalId>>,
+    /// The binders among `binders` that stand for a tuple's components:
+    /// snapshots, whose model a term takes as of a run-time local's
+    /// (`types.tuple.dependent`), where a logic binder is a model already.
+    components: Vec<t::LocalId>,
     /// In an explicit primitive proof the positive pointer width is
     /// abstracted over its predecessor. None selects the target width.
     pub(super) width_predecessor: Option<c::TmTree>,
@@ -290,6 +294,7 @@ impl<'s> Scope<'s> {
             names,
             parts: vec![],
             binders: vec![],
+            components: vec![],
             width_predecessor: None,
             refined: vec![],
             this: None,
@@ -337,6 +342,12 @@ impl<'s> Scope<'s> {
     /// variable `n - 1 - j` (`types.tuple.dependent`).
     pub(super) fn components(&mut self, names: &[Option<t::LocalId>]) {
         self.binders.extend_from_slice(names);
+        self.components.extend(names.iter().flatten());
+    }
+
+    /// Whether `x` is a tuple's component bound here: a snapshot.
+    fn is_component(&self, x: t::LocalId) -> bool {
+        self.components.contains(&x) && self.binders.contains(&Some(x))
     }
 
     /// How many binders stand around the term being read.
@@ -2654,6 +2665,7 @@ impl Types<'_> {
         let goal = s.goal.take();
         match &e.kind {
             K::Lit(l) => self.lit(e, l),
+            K::Local(x) if s.is_component(*x) && !self.logical_value(e.ty) => self.model(e, s),
             K::Local(x) => {
                 if let Some(v) = s.local_at(*x) {
                     return Ok(v);
@@ -3361,6 +3373,7 @@ impl Types<'_> {
             place = p;
         }
         if let t::ExprKind::Local(x) = &place.kind
+            && !s.is_component(*x)
             && let Some(v) = s.local_at(*x)
         {
             return Ok(v);
@@ -3962,6 +3975,8 @@ impl Types<'_> {
         match &e.kind {
             K::Use { place, .. } => self.snapshot(place, s),
             K::Final(x) => self.final_snapshot(e, *x, s).map(|(_, at)| at),
+            // a tuple's earlier component, bound where its later ones stand
+            K::Local(x) if s.is_component(*x) => Ok(s.local_at(*x).expect("bound")),
             K::Local(x) if s.parts.iter().any(|(p, _)| p == x) => Ok(s
                 .parts
                 .iter()
@@ -6449,7 +6464,9 @@ fn tests_a_shape(p: &t::Pat) -> bool {
 /// parameter `a: (Nat, Nat)`).
 fn logical_place(e: &t::Expr, s: &Scope) -> bool {
     match &e.kind {
-        t::ExprKind::Local(x) => s.binders.contains(&Some(*x)) || s.logical.contains(x),
+        t::ExprKind::Local(x) => {
+            (s.binders.contains(&Some(*x)) && !s.is_component(*x)) || s.logical.contains(x)
+        }
         t::ExprKind::Field { base, .. } => logical_place(base, s),
         _ => false,
     }
