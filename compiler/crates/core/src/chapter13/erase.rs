@@ -5,7 +5,7 @@
 
 use super::check::{Chk, CoreError, Rule};
 use super::kernel::{Kernel, lookup};
-use super::{Arg, Callee, FnResult, FnSig, LArg, Operand, Place, RVal, Stmt};
+use super::{Arg, Callee, FnResult, FnSig, Operand, Place, RVal, Stmt};
 use proverb_store::terms::Store;
 
 macro_rules! need {
@@ -39,12 +39,6 @@ fn arg_ok(a: &Arg) -> bool {
         Arg::Val { o } => operand_ok(o),
         Arg::Shr { p } | Arg::Mut { p } => place_ok(p),
         Arg::Shrs { ps } | Arg::Muts { ps } => ps.iter().all(place_ok),
-    }
-}
-
-fn larg_ok(a: &LArg) -> bool {
-    match a {
-        _ => true,
     }
 }
 
@@ -91,7 +85,7 @@ fn erased_rval(k: &Kernel<'_>, st: &mut Store, r: &RVal) -> Chk<()> {
     match r {
         RVal::Term { .. } => Ok(()),
         RVal::Use { o } | RVal::Transport { o, .. } => no_static(operand_ok(o)),
-        RVal::Call { f, args, largs, .. } => {
+        RVal::Call { f, args, .. } => {
             let Some(fs) = k.sig(st, &f.callee) else {
                 return Err(super::check::no_sig(&f.callee));
             };
@@ -100,7 +94,7 @@ fn erased_rval(k: &Kernel<'_>, st: &mut Store, r: &RVal) -> Chk<()> {
                 Rule::FnEraseBody,
                 "a call of a function that is not erased"
             );
-            no_static(args.iter().all(arg_ok) && largs.iter().all(larg_ok))
+            no_static(args.iter().all(arg_ok))
         }
         RVal::CallPtr { .. } => Err(CoreError::new(
             Rule::FnEraseBody,
@@ -167,8 +161,8 @@ pub fn erased_body(k: &Kernel<'_>, st: &mut Store, s: &Stmt) -> Chk<()> {
             erased_body(k, st, body)?;
             erased_body(k, st, rest)
         }
-        Stmt::Jump { args, .. } => no_static(args.iter().all(larg_ok)),
-        Stmt::Ret { o, gives } => no_static(operand_ok(o) && gives.iter().all(larg_ok)),
+        Stmt::Jump { .. } => Ok(()),
+        Stmt::Ret { o, .. } => no_static(operand_ok(o)),
         Stmt::Loop { .. } | Stmt::Continue { .. } | Stmt::Break { .. } => Err(CoreError::new(
             Rule::FnEraseBody,
             "a loop in an erased body",

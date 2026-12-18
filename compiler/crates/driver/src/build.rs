@@ -413,10 +413,6 @@ fn chapter13_report(
         serde_json::to_string(sig).expect("a checked signature serializes in its store")
     };
     let mut assumptions = Vec::new();
-    for (name, sig) in &program.trusted {
-        assumptions
-            .push(json!({"name": name, "kind": "trusted", "signature_json": signature(sig), "source": declared_at(name)}));
-    }
     let mut grants = Vec::new();
     for (name, sig) in &program.fns {
         if Some(name.as_str()) == entry {

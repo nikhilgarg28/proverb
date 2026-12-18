@@ -410,7 +410,7 @@ mod tests {
 
     fn program(v: serde_json::Value) -> Program {
         let mut base = json!({"definitions": [], "structs": [], "enums": [], "traits": [],
-            "impls": [], "perms": [], "records": [], "fns": [], "trusted": [],
+            "impls": [], "fns": [],
             "erasedFns": [], "bodies": []});
         for (k, x) in v.as_object().unwrap() {
             base[k] = x.clone();
