@@ -363,7 +363,7 @@ pub fn growth(
     );
     let help = "Keep the type argument unchanged on the recursive path, or move the changing part into a value.";
     if let Some(origin) = origins.iter().find(|o| o.name == growth.function) {
-        let node = origin.origins.node_at(&growth.path).unwrap_or(origin.decl);
+        let node = origin.origins.value_at(&growth.path).unwrap_or(origin.decl);
         let span = resolved.world.files[origin.file as usize]
             .parsed
             .tree

@@ -1,0 +1,10 @@
+struct Wrap<T> { value: T }
+
+fn recurse<T>(again: bool, x: T) -> u32 {
+    let result = if again {
+        recurse(again, Wrap { value: x })
+    } else {
+        0
+    };
+    result
+}

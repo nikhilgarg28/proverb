@@ -1,0 +1,8 @@
+exit: 1
+error[P0237]: recursive calls can grow the type argument for `T` without bound
+ --> app/main.prvb:5:9
+  |
+5 |         recurse(again, Wrap { value: x })
+  |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this call grows the type on a recursive path
+help: Keep the type argument unchanged on the recursive path, or move the changing part into a value.
+

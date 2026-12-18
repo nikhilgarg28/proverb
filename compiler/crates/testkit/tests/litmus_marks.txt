@@ -179,7 +179,7 @@ gen-impl/unused-false-implementation.reject.prvb:4 P0312: reported
 gen-instance/argument-not-copy.reject.prvb:12 P0225: reported
 gen-instance/unequal-keys-miss-bound.reject.prvb:17 P0225: reported
 gen-param/field-of-parameter.reject.prvb:8 P0203: reported
-gen-recursion/growing-argument.reject.prvb:9 P0237: wrong: reported on line 8
+gen-recursion/growing-argument.reject.prvb:9 P0237: reported
 gen-recursion/interface-argument-grows.reject.prvb:13 P0237: reported
 gen-recursion/member-argument-grows.reject.prvb:16 P0237: reported
 gen-trait/bound-equality-contract-variant-2.reject.prvb:13 P0112: reported

@@ -4927,6 +4927,9 @@ fn mode(m: t::Mode) -> c::Mode {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Origin {
     pub node: t::NodeId,
+    /// The expression producing an assigned value. The destination can
+    /// belong to an enclosing let, assignment or branching expression.
+    value: t::NodeId,
     pub children: Vec<Vec<Origin>>,
 }
 
@@ -4943,16 +4946,24 @@ impl Origins {
     /// `n`th statement of the chain, `[n, i, ..]` the rest of the path in
     /// the `i`th chain statement `n` holds.
     pub fn node_at(&self, path: &[u32]) -> Option<t::NodeId> {
+        self.origin_at(path).map(|o| o.node)
+    }
+
+    pub(crate) fn value_at(&self, path: &[u32]) -> Option<t::NodeId> {
+        self.origin_at(path).map(|o| o.value)
+    }
+
+    fn origin_at(&self, path: &[u32]) -> Option<&Origin> {
         let mut chain = &self.chain;
         let mut path = path;
         loop {
             let (n, rest) = path.split_first()?;
             let o = chain.get(*n as usize)?;
             let Some((i, more)) = rest.split_first() else {
-                return Some(o.node);
+                return Some(o);
             };
             if more.is_empty() {
-                return Some(o.node);
+                return Some(o);
             }
             chain = o.children.get(*i as usize)?;
             path = more;
@@ -4980,6 +4991,7 @@ enum Frame {
     Assign {
         p: c::Place,
         r: c::RVal,
+        value: t::NodeId,
     },
     End {
         x: String,
@@ -5279,9 +5291,13 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
         .rev()
         .fold(tail, |(rest, chain), (node, f)| {
             let rest = Box::new(rest);
+            let value = match &f {
+                Frame::Assign { value, .. } => *value,
+                _ => node,
+            };
             let (stmt, children, chain) = match f {
                 Frame::Var { x, ty } => (c::Stmt::Var { x, ty, rest }, vec![], chain),
-                Frame::Assign { p, r } => (c::Stmt::Assign { p, r, rest }, vec![], chain),
+                Frame::Assign { p, r, .. } => (c::Stmt::Assign { p, r, rest }, vec![], chain),
                 Frame::End { x } => (c::Stmt::EndE { x, rest }, vec![], chain),
                 Frame::Clear { p } => (c::Stmt::Clear { p, rest }, vec![], chain),
                 Frame::Unpack { p } => (c::Stmt::Unpack { p, rest }, vec![], chain),
@@ -5443,7 +5459,11 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                     vec![],
                 ),
             };
-            let mut out = vec![Origin { node, children }];
+            let mut out = vec![Origin {
+                node,
+                value,
+                children,
+            }];
             out.extend(chain);
             (stmt, out)
         })
@@ -6884,6 +6904,7 @@ impl<'a> Body<'a> {
             s,
             vec![Origin {
                 node: self.at,
+                value: self.at,
                 children,
             }],
         ));
@@ -6982,6 +7003,11 @@ impl<'a> Body<'a> {
     }
 
     fn write(&mut self, p: c::Place, r: c::RVal) {
+        self.write_at(self.at, p, r);
+    }
+
+    fn write_at(&mut self, at: t::NodeId, p: c::Place, r: c::RVal) {
+        let value = mem::replace(&mut self.at, at);
         if let Some(x) = root(&p) {
             let x = x.to_string();
             if matches!(p, c::Place::Loc { .. }) {
@@ -6990,7 +7016,8 @@ impl<'a> Body<'a> {
             }
             self.wrote(x);
         }
-        self.push(Frame::Assign { p, r });
+        self.push(Frame::Assign { p, r, value });
+        self.at = value;
     }
 
     /// `p` with the index of its outermost element step read into a fresh
@@ -7136,12 +7163,6 @@ impl<'a> Body<'a> {
             .collect()
     }
 
-    fn write_at(&mut self, at: t::NodeId, p: c::Place, r: c::RVal) {
-        let outer = mem::replace(&mut self.at, at);
-        self.write(p, r);
-        self.at = outer;
-    }
-
     fn end(&mut self, x: &str) -> R<()> {
         self.drop_local(x)?;
         self.seg.flow.scope.retain(|y| y != x);
@@ -7211,6 +7232,7 @@ impl<'a> Body<'a> {
             apart: vec![],
         };
         self.push(Frame::Assign {
+            value: self.at,
             p: c::Place::Loc { x: u.clone() },
             r: call,
         });
@@ -7717,6 +7739,7 @@ impl<'a> Body<'a> {
                 c::Stmt::Absurd { t },
                 vec![Origin {
                     node,
+                    value: node,
                     children: vec![],
                 }],
             );
@@ -7838,6 +7861,7 @@ impl<'a> Body<'a> {
             case,
             vec![Origin {
                 node: self.at,
+                value: self.at,
                 children,
             }],
         );
@@ -9423,6 +9447,7 @@ impl<'a> Body<'a> {
                     case,
                     vec![Origin {
                         node: self.at,
+                        value: self.at,
                         children,
                     }],
                 ),
@@ -11746,6 +11771,7 @@ impl<'a> Body<'a> {
                     },
                     vec![Origin {
                         node,
+                        value: node,
                         children: vec![body.1, rest.1],
                     }],
                 );
@@ -11884,6 +11910,7 @@ impl<'a> Body<'a> {
                     },
                     vec![Origin {
                         node: fx.at,
+                        value: fx.at,
                         children: vec![body.1, chain.1],
                     }],
                 )
