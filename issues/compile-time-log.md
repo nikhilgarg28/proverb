@@ -35,3 +35,33 @@ The owner accepted decisions T1 to T5 of [design/performance.md](../design/perfo
 `cargo xtask bench-gate` builds the base beside the working tree and compares instruction counts on the same machine. Continuous integration runs it on every pull request with a limit of 5%; the label `compile-time-change` skips it.
 
 Not done: per-stage figures, since there is one stage; and budgets, which the record says are set once there is a first measurement. The first measurement is now in the log.
+
+### 2026-12-18 · PR #273 · Multiple bodies for one declaration
+
+In a fixed pass a single duplicate used to disable reverse lookup for
+every request. In 4b9ec89ea the dispatcher keeps pending positions in
+publication order and resumes at the next sibling. In 1a846d119 the index
+uses the first eight bytes of an identity as a bucket. Dispatch still
+checks the complete identity. This index is private to the pass and
+cannot authorize reuse. Cancellation and renewal restart the lookup
+without dispatching a job twice. A generated contract adapter has its
+own runtime symbol and shares the source method's scheduling key.
+
+The following probe includes building the index. Run one optimized
+Rust process per cell with Callgrind, one worker, 100,000 pending slots,
+and a blocking request for slot 99,998. Reserve the index, insert all
+keys in order, and stop on the first publication. In the second row the
+last slot repeats its predecessor's key. For slot i the four little-endian
+words of the key are (i + 100000 × j) times 0x517c_c1b7_2722_0a95 modulo
+2⁶⁴, rotated left by 8 × j bits for j from 0 through 3. Both indexes
+use the compiler's FxHasher. The instruction counts cover the whole probe,
+including input construction. They do not predict package speedups.
+
+| Keys | Original instructions | Full-key groups | Prefix buckets | Identity checks before first publication |
+| --- | ---: | ---: | ---: | ---: |
+| Unique | 11,496,286 | 14,819,940 | 10,633,628 | 1 → 1 |
+| Last two share a declaration | 19,332,766 | 14,821,348 | 10,634,998 | 100,000 → 2 |
+
+The scheduler tests force a prefix collision and renew an interest during
+lookup. The elaborator test pulls a method and its contract adapter, then
+compares the filled program with the serial result.
