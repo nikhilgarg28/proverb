@@ -2866,8 +2866,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// In logical code, whether a value of type `found` may stand where a
     /// value of `expected` is: a runtime value stands for its model
     /// (`types.logical.model.structural`), part by part in a tuple. The
-    /// model of a runtime struct, enum, array, slice or parameter is not
-    /// computed here yet, so such a value stands for any.
+    /// fallback for unresolved models must not conflate distinct logical
+    /// parameters or structural models of different declarations.
     fn stands_for(&mut self, found: Ty, expected: Ty) -> bool {
         let (found, expected) = (self.shallow(found), self.shallow(expected));
         match (self.tys.kind(found), self.tys.kind(expected)) {
@@ -2882,6 +2882,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     })
             }
             (Kind::Adt(id, _), _) => self.cx.sigs.adts.get(&id).is_some_and(|a| !a.logical),
+            (Kind::Param(i), Kind::Param(j)) => {
+                let logical = |p: u32| self.f.generics.get(p as usize).is_some_and(|g| g.logical);
+                i == j || !(logical(i) && logical(j))
+            }
+            (Kind::Associated(..), Kind::Associated(..)) => {
+                match (self.model_view(found), self.model_view(expected)) {
+                    (Some((i, _, View::Model)), Some((j, _, View::Model))) => i == j,
+                    _ => true,
+                }
+            }
             (Kind::Array(..) | Kind::Slice(_) | Kind::Param(_) | Kind::Associated(..), _) => true,
             _ => false,
         }

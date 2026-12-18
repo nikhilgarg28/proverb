@@ -493,10 +493,35 @@ def byModel : Ty → Ty → Bool
   | .int _, .logicInt | .nat, .logicInt | .bool, .prop => true
   | _, _ => false
 
+/-- `<S<A..> as Model>::M` for a runtime struct or enum `S` whose model is
+structural (`types.logical.model.structural`, RFC 0044 T6): `S`'s key and
+arguments. -/
+def modelView (t : Ty) : B (Option (String × List Ty × View)) := do
+  let w := (← read).w
+  match ← shallow (← resolvedType t) with
+  -- likewise `Snap<S<A..>>`, `S`'s parts at their snapshots
+  | .snap r =>
+    match ← shallow r with
+    | .adt k ts =>
+      match w.adts[k]? with
+      | some a => return if hasClass w a.file a.node "Logical" then none else some (k, ts, .snap)
+      | none => return none
+    | _ => return none
+  | .assoc key _ [r] =>
+    if w.lang.get? "model" != some key then return none
+    match ← shallow r with
+    | .adt k ts =>
+      match w.adts[k]? with
+      | some a => return if hasClass w a.file a.node "Logical" then none else some (k, ts, .model)
+      | none => return none
+    | _ => return none
+  | _ => return none
+
 /-- In logical code, whether a value of type `found` may stand where a value
 of `expected` is: a runtime value stands for its model, part by part in a
-tuple. The model of a runtime struct, enum, array, slice or parameter is
-not computed here yet, so such a value stands for any. -/
+tuple. Two logical parameters or structural models with different
+declarations already have distinct types. Other unresolved projections
+may still require checking during elaboration. -/
 partial def standsFor (found expected : Ty) : B Bool := do
   let found ← shallow found
   let expected ← shallow expected
@@ -512,6 +537,14 @@ partial def standsFor (found expected : Ty) : B Bool := do
   | .adt k _, _ =>
     let w := (← read).w
     return (w.adts[k]?).any fun a => !hasClass w a.file a.node "Logical"
+  | .param i, .param j =>
+    let sc ← scope
+    let logical := genericLogical (← read).w sc.file
+    return i == j || !((sc.generics[i]?).any logical && (sc.generics[j]?).any logical)
+  | .assoc .., .assoc .. =>
+    match ← modelView found, ← modelView expected with
+    | some (i, _, .model), some (j, _, .model) => return i == j
+    | _, _ => return true
   | .array .., _ | .slice _, _ | .param _, _ | .assoc .., _ => return true
   | _, _ => return false
 
@@ -609,30 +642,6 @@ def logicMember (n : Nat) (item : String) (operands : List Ty) : B (Option Ty) :
 /-- Fresh variables for the generic parameters of a declaration. -/
 def instantiate (gens : Array Generic) : B (Array Ty) :=
   gens.mapM fun _ => fresh
-
-/-- `<S<A..> as Model>::M` for a runtime struct or enum `S` whose model is
-structural (`types.logical.model.structural`, RFC 0044 T6): `S`'s key and
-arguments. -/
-def modelView (t : Ty) : B (Option (String × List Ty × View)) := do
-  let w := (← read).w
-  match ← shallow (← resolvedType t) with
-  -- likewise `Snap<S<A..>>`, `S`'s parts at their snapshots
-  | .snap r =>
-    match ← shallow r with
-    | .adt k ts =>
-      match w.adts[k]? with
-      | some a => return if hasClass w a.file a.node "Logical" then none else some (k, ts, .snap)
-      | none => return none
-    | _ => return none
-  | .assoc key _ [r] =>
-    if w.lang.get? "model" != some key then return none
-    match ← shallow r with
-    | .adt k ts =>
-      match w.adts[k]? with
-      | some a => return if hasClass w a.file a.node "Logical" then none else some (k, ts, .model)
-      | none => return none
-    | _ => return none
-  | _ => return none
 
 /-- The arguments of struct or enum `key` built or matched where `exp` is
 expected: those of its structural model if `exp` is one, with `true`;

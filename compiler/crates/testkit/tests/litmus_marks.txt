@@ -351,7 +351,7 @@ logic-fn/final-semicolon-no-result.reject.prvb:4 P0200: reported
 logic-fn/helper-cycles-across-files.reject.prvb:6 P0312: reported
 logic-fn/higher-order-calls-not-cycles-variant-2.reject.prvb:4 P0300: reported
 logic-fn/higher-order-calls-not-cycles.reject.prvb:4 P0300: reported
-logic-fn/higher-order-parameter-domains.reject.prvb:4 P0200: core rejects
+logic-fn/higher-order-parameter-domains.reject.prvb:4 P0200: reported
 logic-fn/logical-body-abstract-type.reject.prvb:4 P0200: reported
 logic-fn/logical-conditionals-branch-facts-variant-2.reject.prvb:4 P0312: not yet: a rewrite where what is to be proved is not known
 logic-fn/logical-conditionals-branch-facts-variant-3.reject.prvb:4 P0200: reported
@@ -881,10 +881,10 @@ types-logical/model-observations-visibility-variant-2.reject.prvb:8 P0204: repor
 types-logical/model-observations-visibility-variant-4.reject.prvb:8 P0204: reported
 types-logical/model-observations-visibility-variant-7.reject.prvb:8 P0204: reported
 types-logical/model-observations-visibility-variant-8.reject.prvb:8 P0204: reported
-types-logical/model-observers-fixed-variant-2.reject.prvb:4 P0200: core rejects
+types-logical/model-observers-fixed-variant-2.reject.prvb:4 P0200: reported
 types-logical/model-observers-fixed-variant-3.reject.prvb:4 P0312: reported
 types-logical/model-observers-fixed-variant-4.reject.prvb:34 P0200: reported
-types-logical/model-observers-fixed.reject.prvb:4 P0200: core rejects
+types-logical/model-observers-fixed.reject.prvb:4 P0200: reported
 types-logical/models-resolved-place-variant-3.reject.prvb:7 P0204: reported
 types-logical/models-resolved-place-variant-4.reject.prvb:22 P0200: reported
 types-logical/nested-through-negative.reject.prvb:9 P0239: reported

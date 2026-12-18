@@ -128,6 +128,7 @@ logic-facts/helper-identity-statement-proofs-variant-2.reject.prvb: P0255
 logic-facts/helper-identity-statement-proofs-variant-4.reject.prvb: P0255
 logic-fn/final-semicolon-no-result-variant-2.reject.prvb: P0200
 logic-fn/final-semicolon-no-result.reject.prvb: P0200
+logic-fn/higher-order-parameter-domains.reject.prvb: P0200
 logic-fn/logical-body-abstract-type.reject.prvb: P0200
 logic-fn/logical-conditionals-branch-facts-variant-3.reject.prvb: P0200
 logic-fn/logical-conditionals-branch-facts-variant-5.reject.prvb: P0200 P0200
@@ -519,6 +520,8 @@ types-logical/model-observations-visibility-variant-2.reject.prvb: P0204
 types-logical/model-observations-visibility-variant-4.reject.prvb: P0204
 types-logical/model-observations-visibility-variant-7.reject.prvb: P0204
 types-logical/model-observations-visibility-variant-8.reject.prvb: P0204
+types-logical/model-observers-fixed-variant-2.reject.prvb: P0200
+types-logical/model-observers-fixed.reject.prvb: P0200
 types-logical/models-resolved-place-variant-3.reject.prvb: P0204
 types-logical/nested-through-negative.reject.prvb: P0239
 types-logical/opaque-fields-visibility-variant-2.reject.prvb: P0200
