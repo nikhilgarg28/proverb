@@ -8,7 +8,7 @@
 
 use super::{Emit, R, fn_path, unsupported};
 use crate::items::Mode;
-use crate::ty::{Kind, Std};
+use crate::ty::Kind;
 use crate::{FnSig, GenericKind};
 use proverb_resolve::Def;
 use proverb_syntax::{Kind as K, Node};
@@ -186,11 +186,6 @@ impl<'a> Emit<'a> {
                     .collect::<R<Vec<_>>>()?;
                 return Ok(self.intern(t::Ty::Tuple(parts)));
             }
-        }
-        if let Kind::Std(Std::Deed, l) = self.view.kind(ty) {
-            let charter = self.ty(syntax, self.view.list(l)[0])?;
-            let path = self.lang_path("deed");
-            return self.indexed_ty(syntax, path, vec![charter], vec![]);
         }
         if let Some(id) = self.written_logical_args(syntax, ty)? {
             return Ok(id);
@@ -1394,14 +1389,10 @@ impl<'a> Emit<'a> {
             let lang = self.sigs.unreachable;
             lang.and_then(|id| self.sigs.fn_of_item.get(&id)) == Some(&c.function)
         });
-        if (!sig.logic || sig.step()) && !unreachable {
+        if !sig.logic && !unreachable {
             let mut error =
                 super::Unsupported::new(n.index(), "a call of a runtime function in logical code");
-            error.problem = Some(if sig.step() {
-                super::SourceProblem::PermissionStepAsTerm
-            } else {
-                super::SourceProblem::RuntimeCallInLogic
-            });
+            error.problem = Some(super::SourceProblem::RuntimeCallInLogic);
             return Err(error);
         }
         let mut written: Vec<Node<'a>> = Vec::new();
