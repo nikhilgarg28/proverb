@@ -457,3 +457,45 @@ type and foreign checks for both targets, verified one body per target
 and reused the runtime bridge slots and selected closure. This removes
 most publication time. The runs show no end-to-end speedup. Type checking
 still took 256.5 ms AOT and 246.4 ms Jitter across the two targets.
+
+### M3-05 · Ordered header reads and borrowed signature payloads
+
+Repeat the warm 1,000-function AOT Callgrind protocol above on 987c1533c
+and with the cursor and decoder changes. The first revision prepared the
+library before instrumentation. Both runs checked reports 10001 and 10002.
+One dump per binary, same Valgrind brk warning. Inclusive rows overlap.
+
+| Scope | Before | After |
+| --- | ---: | ---: |
+| Revisions::new | 20,257,578 | 17,495,815 |
+| Shard::lookup | 10,317,832 | 8,466,442 |
+| items::collect_with_cache | 29,456,472 | 27,500,571 |
+| proverb_types::run | 124,173,525 | 118,942,096 |
+| Whole dump | 393,123,977 | 388,200,701 |
+
+Type checking used 4.2% fewer instructions and the full dump 1.3% fewer.
+The cursor relies on the resolver sorting uses by syntax index. The
+portable bytes, identity remapping and dependency checks are unchanged.
+
+Repeat the 10,000-function edit sequence from M5-08. The type column
+sums type checking of both targets per request. Warm medians in ms.
+
+| Mode | Earlier type | Current type | Earlier first report | Current first report |
+| --- | ---: | ---: | ---: | ---: |
+| AOT | 256.54 | 233.45 | 495.74 | 431.63 |
+| Jitter | 246.45 | 229.24 | 470.21 | 437.79 |
+
+Both runs checked all 42 reports and retained the type table, foreign
+interface, bridge slots and runtime closure on all 40 edits. Host variance
+affects wall time. The instruction measurements above better isolate the
+type change.
+
+The small release benchmark in perf/log.jsonl measures cold backend
+preparation, including the M5 verifier changes. Its generated workload
+does not exercise signature replay. The last earlier record at 658cab17d
+measured 0.198 ms serial and 0.374 ms with automatic parallelism. The new
+record measured 0.185 and 0.532 ms during concurrent profiling. A separate
+record after the suites finished measured 0.183 and 0.356 ms. In three
+quiet repeats the serial display read 0.18 ms each time and the parallel
+display read 0.36, 0.36 and 0.51 ms. Core instructions in the quiet
+record were 655,583,240 versus 656,132,832 in the earlier record.

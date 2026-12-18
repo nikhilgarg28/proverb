@@ -202,6 +202,24 @@ fn uses_in(uses: &[Use], start: u32, end: u32) -> &[Use] {
     &uses[from..to]
 }
 
+/// Projection visits tokens in syntax order. Consume each binding once,
+/// skipping bindings in omitted function bodies. Multiple resolutions can
+/// share a token. Independent projections still use random access.
+struct HeaderUses<'a>(&'a [Use]);
+
+impl<'a> HeaderUses<'a> {
+    fn take(&mut self, start: u32, end: u32) -> &'a [Use] {
+        while self.0.first().is_some_and(|u| u.at < start) {
+            self.0 = &self.0[1..];
+        }
+        let rest = self.0;
+        while self.0.first().is_some_and(|u| u.at < end) {
+            self.0 = &self.0[1..];
+        }
+        &rest[..rest.len() - self.0.len()]
+    }
+}
+
 /// How a revision names what a name resolves to: by number, for the
 /// stages still keyed by numbering, or by identity (RFC 0056), for what
 /// is compared across builds.
@@ -279,7 +297,7 @@ fn by_identity(hash: &mut Hasher, def: Def, identities: &Identities, world: &Wor
 fn project(
     node: Node<'_>,
     text: &str,
-    uses: &[Use],
+    uses: &mut HeaderUses<'_>,
     anchor: u32,
     semantic: &mut Hasher,
     dependencies: &mut Vec<ItemId>,
@@ -294,7 +312,7 @@ fn project(
     semantic.update(&[0, node.kind() as u8]);
     if node.is_token() {
         bytes(semantic, node.text(text).as_bytes());
-        let uses = uses_in(uses, node.index(), node.end_index());
+        let uses = uses.take(node.index(), node.end_index());
         let count = (uses.len() as u64).to_le_bytes();
         semantic.update(&count);
         for name in uses {
@@ -531,6 +549,7 @@ impl Revisions {
                 continue;
             }
             let names = &resolved.files[index];
+            let mut uses = HeaderUses(&names.uses);
             for decl in file.parsed.tree.root().children() {
                 if decl.kind() == Kind::TraitItem
                     && let Some(members) = decl.child(Kind::ItemList)
@@ -554,7 +573,7 @@ impl Revisions {
                 project(
                     decl,
                     &file.text,
-                    &names.uses,
+                    &mut uses,
                     decl.index(),
                     &mut header,
                     &mut dependencies,
@@ -590,7 +609,7 @@ impl Revisions {
                 project(
                     decl,
                     &file.text,
-                    &names.uses,
+                    &mut HeaderUses(uses_in(&names.uses, index, decl.end_index())),
                     index,
                     &mut header,
                     &mut shared_headers,
@@ -1437,12 +1456,14 @@ impl<'a> Shard<'a> {
     }
 
     fn decode(&self, wire: &[u8]) -> Option<Sigs> {
-        let (table, payload): (Vec<(bool, Identity)>, Vec<u8>) = postcard::from_bytes(wire).ok()?;
+        // Postcard encodes a byte slice and a Vec<u8> identically. Borrow
+        // the inner message while remapping its file and item identities.
+        let (table, payload): (Vec<(bool, Identity)>, &[u8]) = postcard::from_bytes(wire).ok()?;
         let reader = IdReader {
             identities: self.identities.clone(),
             table,
         };
-        proverb_resolve::package::codec::with(reader, || postcard::from_bytes(&payload).ok()).0
+        proverb_resolve::package::codec::with(reader, || postcard::from_bytes(payload).ok()).0
     }
 }
 
@@ -1528,4 +1549,35 @@ fn revision_hash_matches_blake3_across_block_boundaries() {
             assert_eq!(hash.finalize(), expected, "len={len}, width={width}");
         }
     }
+}
+
+#[test]
+fn ordered_header_bindings_match_independent_ranges() {
+    let uses = [0, 3, 3, 4, 7, 8, 12, 12, 18].map(|at| Use {
+        at,
+        def: Def::Member,
+    });
+    let mut outer = HeaderUses(&uses);
+    // Omit a block with local functions, then resume at the next header.
+    for (start, end) in [(0, 1), (1, 2), (3, 4), (12, 13), (14, 15), (18, 19)] {
+        let actual = outer.take(start, end);
+        let expected = uses_in(&uses, start, end);
+        assert_eq!(actual.len(), expected.len());
+        assert_eq!(actual.as_ptr(), expected.as_ptr());
+    }
+    let mut local = HeaderUses(uses_in(&uses, 4, 12));
+    assert_eq!(local.take(7, 8)[0].at, 7);
+    assert_eq!(local.take(8, 9)[0].at, 8);
+    assert!(local.take(12, 13).is_empty());
+}
+
+#[test]
+fn signature_payload_borrows_the_existing_postcard_encoding() {
+    let table = vec![(true, [1u8; 32]), (false, [2u8; 32])];
+    let payload = (0..=255u8).collect::<Vec<_>>();
+    let wire = postcard::to_allocvec(&(&table, &payload)).unwrap();
+    let (names, decoded): (Vec<(bool, Identity)>, &[u8]) = postcard::from_bytes(&wire).unwrap();
+    assert_eq!(names, table);
+    assert_eq!(decoded, payload);
+    assert!(wire.as_ptr_range().contains(&decoded.as_ptr()));
 }
