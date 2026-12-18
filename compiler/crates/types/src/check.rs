@@ -5247,8 +5247,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 // argument is the part given for it here
                 // (`types.tuple.dependent`)
                 let dependent;
+                let mut stated = None;
                 let exp = match exp {
                     Some(e) if Self::mentions(&self.tys, e.ty, Named::Result) => {
+                        stated = Some(e.ty);
                         let values: Vec<Ty> =
                             parts.iter().map(|&p| self.value_argument(p)).collect();
                         dependent = Exp {
@@ -5289,7 +5291,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let l = self.tys.mk_list(&tys);
                 let t = self.mk(Kind::Tuple(l));
                 self.expect(n, t, exp);
-                t
+                // the tuple has the dependent type it was checked against,
+                // whose later parts name the earlier ones, not the locals of
+                // the body that gave them (`types.tuple.dependent`)
+                stated.unwrap_or(t)
             }
             // `[a, b]` where an array is expected: each element where its
             // element type is expected
