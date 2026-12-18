@@ -43,6 +43,7 @@ import Proverb.CoreSpec.Integers
 import Proverb.CoreSpec.Lists
 import Proverb.CoreSpec.KernelLitmus
 import Proverb.CoreSpec.PrimRunLitmus
+import Proverb.CoreSpec.Fuzz
 import Proverb.CoreSpec.GenericRunLitmus
 import Proverb.CoreSpec.TraitValueLitmus
 import Proverb.CoreSpec.Export

@@ -517,10 +517,16 @@ impl Lower<'_> {
                             let nonnegative = self.expr(format!("icmp sge {cty} {}, 0", b.v));
                             self.require(&nonnegative, 13);
                         }
-                        let n = if cty == "i64" {
-                            b.v.clone()
-                        } else {
-                            self.expr(format!("zext {cty} {} to i64", b.v))
+                        let n = match cty.as_str() {
+                            "i64" => b.v.clone(),
+                            // A 128-bit count past 64 bits is past every
+                            // width: it shifts like `bits`.
+                            "i128" => {
+                                let wide = self.expr(format!("icmp uge i128 {}, {bits}", b.v));
+                                let low = self.expr(format!("trunc i128 {} to i64", b.v));
+                                self.expr(format!("select i1 {wide}, i64 {bits}, i64 {low}"))
+                            }
+                            _ => self.expr(format!("zext {cty} {} to i64", b.v)),
                         };
                         let big = self.expr(format!("icmp uge i64 {n}, {bits}"));
                         let clamped = self.expr(format!("select i1 {big}, i64 0, i64 {n}"));
