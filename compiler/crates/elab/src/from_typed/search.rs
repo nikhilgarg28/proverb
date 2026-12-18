@@ -927,7 +927,8 @@ fn only_value(s: &c::ShapeTree) -> Option<c::TmTree> {
                 .map(|(_, f)| only_value(f))
                 .collect::<Option<_>>()?,
         }),
-        c::ShapeTree::Enum { .. } => None,
+        // a proof is not a value of data: no one value stands for it
+        c::ShapeTree::Enum { .. } | c::ShapeTree::Proof { .. } => None,
     }
 }
 
