@@ -92,8 +92,9 @@ impl<C: ?Discard + Charter, prior: Asset<C>, old: C> Deed<C, prior, old> {
 
     #[attr(Erase)]
     pub trusted "Split separates a combined stake" fn split(
-        a: C, b: C, deed: Deed<C, prior, old>, whole: @(old === C::join(a, b))
-    ) -> (left: Deed<C, prior, a>, right: Deed<C, prior, b>);
+        a: C, b: C, deed: Deed<C, prior, old>
+    ) -> (left: Deed<C, prior, a>, right: Deed<C, prior, b>)
+        needs(whole: @(old === C::join(a, b)));
 
     #[attr(Erase)]
     pub trusted "Join combines two owned stakes at one asset" fn join<other: C>(
