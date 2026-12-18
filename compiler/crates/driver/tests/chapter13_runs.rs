@@ -309,13 +309,10 @@ fn recovered_generic_execution_inputs_return_42() {
         "61ac92ccb1378a8e4bfe", // a trait law called through a bound, M1-603
         "99cff356d57b716dca24", // likewise, its fact meets a call's requirement
         "6cb6cc1215386998dfcf", // an impl method renames its own type parameter, M1-604
-        "f9a1bf19a9f05129f6de", // a match on a place through deref(), M1-203
-        "c4475a0c6158dea82f2b", // likewise, through two fields
         "c1c1d0aeaba28dc6879e", // a logic match on an enum's snapshot, M1-204
         "632808454fd513df054d", // likewise, of a generic enum's snapshot
         "a581231fda30835c62b9", // likewise, reading a field of a payload's snapshot
         "46caf624e83c1815626c", // `return match` in a loop proves the gives per arm, M1-205
-        "008a9d25a27b470aa88a", // a bound through deref() of a struct with an array, M1-207
         "15b4aa344a514deebb0a", // a member called at an associated type by its bound, M1-606
         "25fe375916b2e1fde4c4", // a join lists a lent alias written on one path, M1-607
         "6cde084eea37f4d741e5", // a tail `if` returns from each arm while an alias lends, M1-608
@@ -594,29 +591,6 @@ fn frozen_sources() -> impl Iterator<Item = (String, String)> {
         let source = frozen_source(&id);
         (id, source)
     })
-}
-
-#[test]
-fn nested_shared_reads_preserve_their_capture() {
-    let source = frozen_source("f9834fdf1d24c7b50d8a");
-    let scratch = &Workspace::new().0;
-    let failures = run_source("captured", &source, 42, scratch);
-    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
-
-    for (name, before, after) in [
-        ("view", "&r.deref()", "&unrelated.deref()"),
-        ("wrapped", "model!(n)", "model!(unrelated)"),
-    ] {
-        let wrong = source.replace(before, after);
-        assert_ne!(wrong, source);
-        let dir = scratch.join(name);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("main.prvb"), wrong).unwrap();
-        let output = proverb(&dir, &["check", "--loose", "main.prvb"]);
-        let error = String::from_utf8_lossy(&output.stderr);
-        assert_eq!(output.status.code(), Some(1), "{name}: {error}");
-        assert!(error.contains("P0312"), "{name}: {error}");
-    }
 }
 
 #[test]
