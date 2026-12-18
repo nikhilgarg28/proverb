@@ -1,0 +1,8 @@
+exit: 1
+error[P0200]: expected `A`, found `B`
+ --> app/main.prvb:1:90
+  |
+1 | logic fn mixed_arguments<A: Logical + Copy, B: Logical + Copy>(f: A -> B, x: B) -> B { f(x) }
+  |                                                                                          ^ this is `B`
+  |                                                                                          - the function's parameter type
+
