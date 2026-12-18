@@ -147,6 +147,7 @@ logic-match-refine/enum-matches-evidence-variant-11.reject.prvb: P0200
 logic-match-refine/enum-matches-evidence-variant-12.reject.prvb: P0209
 logic-match-refine/enum-matches-evidence-variant-2.reject.prvb: P0241
 logic-match-refine/enum-matches-evidence-variant-3.reject.prvb: P0201
+logic-match-refine/enum-matches-evidence-variant-4.reject.prvb: P0200
 logic-match-refine/enum-matches-evidence-variant-8.reject.prvb: P0200
 logic-prop/biconditional-both-directions-variant-4.reject.prvb: P0200 P0200
 logic-rewrite/snapshot-rewrite-dependent-fields-variant-2.reject.prvb: P0201
