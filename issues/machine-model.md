@@ -116,3 +116,12 @@ value (as `values.element.move` does for elements, so the books hold while
 the destructor runs); `replace` lowers to the loads and stores it needs.
 Codex suggests the first Lean proof replace a heap value that holds a
 Grant and has a destructor.
+
+Codex's later reviews (sixth to ninth, `b02f7e7` to `c462fd06`, with the
+Lean model on PR 272) led to `mach.assign` for every assignment (D144),
+`Place::value` taking a proof of `ready`, the two-layer split (D146),
+typed bulk operations counted in elements (D145), writes that overwrite
+copyable records (D147), and `Step.lowers` with result agreement. The
+ninth review approves the two layers and the Lean milestone; its two
+wording fixes (a copy never duplicates a Share or a linear resource;
+`store` overwrites copyable records only) are in.

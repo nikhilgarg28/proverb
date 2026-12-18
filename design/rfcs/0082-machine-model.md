@@ -148,7 +148,7 @@ ghost record:
   stay distinct. `copy` carries each source element's ghost record to the
   matching destination element, so the copy reads back as the source did;
   it faults unless those records are copyable (nothing linear, no Share),
-  so a value with logical parts is never duplicated. `move` carries the
+  so a copy never duplicates a Share or a linear resource. `move` carries the
   records and clears them at the source. `write_bytes` gives each element
   the type's ghost part when the type has no logical part (an integer, a
   struct of them), and none otherwise; bytes that do not decode as a `T`
@@ -269,7 +269,7 @@ The two are stated with logical operations, not with the machine's own:
 | `observe<T>(m, a)` (logic only) | `Snap<T>`: the bytes decoded with the ghost record | none |
 | `load<T>(a)` | `T` | a copy, for an eligible type |
 | `take<T>(a)` | `T` | moves out, clears the record |
-| `store<T>(a, v)` | `()` | moves in, needs an empty record |
+| `store<T>(a, v)` | `()` | moves in; every record it overwrites must be copyable |
 | `replace<T>(a, v)` | the old `T` | `take` then `store` |
 
 `observe` is a logical function of the model: it never runs, so it can see
