@@ -608,6 +608,12 @@ impl Fx<'_, '_> {
         Ok(())
     }
 
+    /// The target is the `abort` intrinsic (`Intrinsic::Abort`).
+    fn aborts(&self, f: &c::Target) -> bool {
+        matches!(&f.callee, Callee::Fn { g }
+            if self.cx.fns.get(g.as_str()).is_some_and(|s| s.intrinsic == Some(c::Intrinsic::Abort)))
+    }
+
     /// The call's value, or nothing for a call of an erased function.
     fn call(&mut self, f: &c::Target, args: &[CArg]) -> Result<Option<Value>> {
         // An erased member has no table slot. Its declaration settles
@@ -1383,6 +1389,15 @@ impl Fx<'_, '_> {
                     let t = self.close(ty);
                     self.bind_local(x, t)?;
                     rest
+                }
+                // `abort(&a)` ends the run: nothing after it runs, and its
+                // result, of type `!`, is never written
+                c::Stmt::Assign {
+                    r: c::RVal::Call { f, .. },
+                    ..
+                } if self.aborts(f) => {
+                    out.push(self.emit(Stmt::Abort));
+                    return Ok(None);
                 }
                 c::Stmt::Assign { p, r, rest } => {
                     self.assign(p, r, out)?;
