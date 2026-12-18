@@ -6307,6 +6307,10 @@ fn chapter13_jitter_and_aot_agree_on_selected_reports_and_fallback() {
         let (out, rows) = failing_reports(&w, opts);
         let log = text(&out);
         assert!(rows.iter().any(|r| r["code"] == 37), "{log}");
+        let counts: Vec<_> = stage_counts(&log, "erased-instance").collect();
+        assert_eq!(counts.len(), 2, "{log}");
+        assert_eq!(counts[0].0, 0);
+        assert!(counts[1].0 > 0 && counts[1].1 > 0, "{counts:?}");
         (log, rows)
     };
     let (log, lazy) = run(&["--jitter", "--release", "-j", "2"]);
@@ -6316,7 +6320,8 @@ fn chapter13_jitter_and_aot_agree_on_selected_reports_and_fallback() {
         shared_log.contains("jitter-object") && !shared_log.contains("jitter-fallback"),
         "{shared_log}"
     );
-    let (_, eager) = run(&["-j", "1"]);
+    let (verified, eager) = run(&["-j", "1", "--verify-incremental"]);
+    assert!(verified.contains("verify-erasure"), "{verified}");
     assert_eq!(lazy, eager);
     assert_eq!(shared, eager);
 

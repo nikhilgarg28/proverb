@@ -141,7 +141,10 @@ the checked solutions in the program. A strict session cannot see these
 cached results.
 
 Independent filling sessions may pass a common `LibraryInstances` to
-`PendingRevision::erase_with_library`. The first successful link publishes
+`PendingRevision::erase_with_library`. One-shot callers can use
+`LibraryInstances::collect` with the same cache. Each link owns its dense
+indices. A failed link leaves the cache unchanged.
+The first successful link publishes
 local bodies for monomorphic roots of the admitted library. A sibling
 can reuse a body only in the same store lineage, with an unchanged library
 prefix, target, specialization policy, runtime type and implementation

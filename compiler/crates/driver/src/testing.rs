@@ -6,6 +6,7 @@ use crate::manifest::Resolution;
 use crate::package_graph::PackageGraph;
 use crate::pipeline::{self, Chapter13, Failure, Metadata, PackageInput, Result};
 use crate::timings::Timings;
+use proverb_erase::chapter13::LibraryInstances;
 use proverb_resolve::Resolved;
 use proverb_syntax::{Kind, Node, Span, parse_module};
 use proverb_types::Checked;
@@ -659,6 +660,10 @@ fn run(
     if let Some(session) = live.as_deref_mut() {
         session.retain(production.iter().chain(&targets));
     }
+    // A batch has no live target state. Keep only library-local bodies
+    // across targets and release them before running any guests.
+    let library =
+        (live.is_none() && production.len() + targets.len() > 1).then(std::cell::OnceCell::new);
     if !production.is_empty() {
         let graph = PackageGraph::load(&production, &resolution)?;
         for (root, config) in production.iter().enumerate() {
@@ -674,6 +679,7 @@ fn run(
                 config,
                 timings,
                 live.as_deref_mut(),
+                library.as_ref(),
             )?;
         }
     }
@@ -698,9 +704,11 @@ fn run(
             config,
             timings,
             live.as_deref_mut(),
+            library.as_ref(),
         )?;
         plans.push((&loaded.metadata, &*config, &*directory, checked));
     }
+    drop(library);
     let count = plans
         .iter()
         .map(|(loaded, _, _, _)| loaded.tests.iter().filter(|t| flags.matches(t)).count())
@@ -892,6 +900,7 @@ fn check(
     options: &Options,
     timings: &mut Timings,
     live: Option<&mut session::Session<'_>>,
+    batch: Option<&std::cell::OnceCell<LibraryInstances>>,
 ) -> Result<proverb_codegen::VerifiedProgram> {
     // Diagnose invalid declarations before the generated call can
     // fail (e.g. trying to forward the same root twice). The bridge
@@ -933,16 +942,25 @@ fn check(
         &mut input.program,
     )?;
     validate(checked.program())?;
-    let mut ir = timings
-        .measure("test-erase", || {
-            proverb_erase::chapter13::erase_with(
-                &checked,
-                options.target,
-                options.specialization(),
-                options.threads,
-            )
-        })
-        .map_err(|e| backend_error(e.to_string()))?;
+    let policy = options.specialization();
+    let library = batch.and_then(|slot| {
+        let kernel = input.source.library_kernel.as_ref()?;
+        Some(slot.get_or_init(|| LibraryInstances::new(kernel.clone(), options.target, policy)))
+    });
+    let fresh =
+        |threads| proverb_erase::chapter13::erase_with(&checked, options.target, policy, threads);
+    let erased = timings.measure("test-erase", || match library {
+        Some(cache) => cache.collect(&checked, options.target, policy, options.threads),
+        None => fresh(options.threads).map(|ir| (ir, 0)),
+    });
+    if options.verify_incremental && library.is_some() {
+        let reference = timings.measure("verify-erasure", || fresh(1));
+        if erased.as_ref().map(|(ir, _)| ir) != reference.as_ref() {
+            return Err(Failure::mismatch("runtime program"));
+        }
+    }
+    let (mut ir, hits) = erased.map_err(|e| backend_error(e.to_string()))?;
+    timings.reuse("erased-instance", hits, ir.functions.len() - hits);
     publish_reports(&mut ir, &loaded.tests)?;
     timings
         .measure("test-verify-interface", || {

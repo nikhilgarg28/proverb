@@ -263,6 +263,13 @@ applying filters. It checks each report's two fields and retains the verified
 runtime interface for root selection. A selected static brings its stored
 function addresses into the executable closure.
 
+Within one test command, compatible production and test targets share
+lowered library functions. Each target still checks Core and verifies
+its own linked interface. The driver releases the batch cache before
+launching tests. Use `--timings` to inspect the per-target
+`erased-instance` counts or `--verify-incremental` to compare the batch
+link result, including errors, against a fresh serial run.
+
 A Chapter 13 test can list the root permissions it needs, once each by
 value, just like `main`. For example, `#[test] fn check() needs(Abort) {
 assert(true); }` uses `std::perm::Abort`. The generated wrapper forwards

@@ -773,3 +773,25 @@ These small predicates saw no end-to-end speedup. Portable decoding,
 resolution and admission still have costs. Peak driver memory was
 154,704 and 154,420 KiB. The cold small Core check executed 655,992,319
 instructions versus 655,815,475.
+
+### M5-12 · One-shot test targets
+
+Compared ad6962a3e with batch sharing in release drivers, alternating
+order for 16 edits after one warmup per driver and mode. Each edit changed
+a scalar static read through two functions. Each fresh process ran
+`test --timings -j 2` with its own driver's warm sysroot and KV directory.
+All 68 JSON reports had the expected changed error code. Every candidate
+production target lowered 561 functions and every test target reused 559
+and lowered nine. Previously both targets lowered all their functions.
+
+| Median, ms | Before | After |
+|---|---:|---:|
+| AOT erasure, both targets | 8.67 | 8.37 |
+| Jitter erasure, both targets | 8.98 | 8.59 |
+| AOT command | 232.96 | 230.15 |
+| Jitter command | 230.27 | 229.88 |
+
+The first link now saves copies and tracks dependencies. Both links still
+relocate every function. The wall time changes are too small to establish
+a user-visible speedup. The small cold Core check executed 655,991,534
+instructions versus 655,992,319.

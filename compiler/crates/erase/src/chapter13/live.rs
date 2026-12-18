@@ -63,37 +63,84 @@ impl LibraryInstances {
         .then_some(base)
     }
 
-    fn publish(&self, cx: &Cx<'_>, base: &c::Program, slots: &[Slot]) {
-        self.roots.get_or_init(|| {
-            let count = base.fns.len();
-            // Every successful static read registers a named relocation,
-            // including string slices that embed the initializer length.
-            let local_data = |data: &super::body::Data| match data {
+    // The same eligibility test guards both batch and live publication.
+    fn exportable(cx: &Cx<'_>, base: &c::Program, input: &Instance, body: &Lowered) -> bool {
+        let Some(&i) = cx.fn_ids.get(input.name.as_str()) else {
+            return false;
+        };
+        // Even an erased call can read a signature. A negative read can
+        // acquire an answer in another target. Every successful static read
+        // registers a relocation, including embedded string lengths.
+        let n = base.fns.len();
+        i < n
+            && body.reads.iter().all(|id| id.is_some_and(|id| id < n))
+            && body.slots.data.iter().all(|data| match data {
                 super::body::Data::Static(name) => base.statics.iter().any(|d| d.name == *name),
                 super::body::Data::Table(_) => true,
-            };
-            slots
-                .iter()
-                .filter_map(|slot| {
-                    let e = &slot.entry;
-                    let name = e.input.name.as_str();
-                    let i = *cx.fn_ids.get(name)?;
-                    // Even an erased call can read a signature. A negative
-                    // read can acquire an answer in the other target.
-                    if i >= count
-                        || e.body
-                            .reads
-                            .iter()
-                            .any(|id| id.is_none_or(|id| id >= count))
-                        || !e.body.slots.data.iter().all(local_data)
-                        || Instance::root(name, &cx.p.fns[i].1)? != e.input
-                    {
-                        return None;
-                    }
-                    Some((name.to_owned(), e.clone()))
-                })
-                .collect()
-        });
+            })
+            && Instance::root(&input.name, &base.fns[i].1).as_ref() == Some(input)
+    }
+
+    /// Collect a one-shot target. Share only closed library roots, keeping
+    /// client functions and link state out of the cache. Return the number
+    /// of local functions reused. All imports are linked in this target.
+    pub fn collect(
+        &self,
+        checked: &Checked13<'_>,
+        target: Target,
+        policy: Specialization,
+        threads: usize,
+    ) -> Result<(Program, usize)> {
+        use super::body::LocalSlots;
+        enum Source<'a> {
+            Local(LocalSlots),
+            Candidate(Arc<Entry>),
+            Hit(&'a LocalSlots),
+        }
+        let mut plan = Erasure::new(checked, target, policy)?;
+        let Some(base) = self.prefix(&plan.cx, policy) else {
+            return Ok((plan.collect(threads)?, 0));
+        };
+        let roots = self.roots.get();
+        plan.cx.track_reads = roots.is_none();
+        let cx = &plan.cx;
+        let mut pending = FxMap::default();
+        let mut hits = 0;
+        let (ir, _) = link::link_with(
+            cx,
+            link::Roots::All(None),
+            threads.into(),
+            |input| {
+                if let Some(old) = roots.and_then(|r| r.get(&input.name))
+                    && old.input == input
+                {
+                    return Ok((old.body.function.clone(), Source::Hit(&old.body.slots)));
+                }
+                let body = link::lower_one(cx, policy, &input)?;
+                if roots.is_none() && Self::exportable(cx, base, &input, &body) {
+                    Ok((
+                        body.function.clone(),
+                        Source::Candidate(Arc::new(Entry { input, body })),
+                    ))
+                } else {
+                    Ok((body.function, Source::Local(body.slots)))
+                }
+            },
+            |source| match source {
+                Source::Local(slots) => slots,
+                Source::Candidate(entry) => &entry.body.slots,
+                Source::Hit(slots) => slots,
+            },
+            |source, _| match source {
+                Source::Candidate(entry) => {
+                    pending.insert(entry.input.name.clone(), entry);
+                }
+                Source::Hit(_) => hits += 1,
+                Source::Local(_) => {}
+            },
+        )?;
+        self.roots.get_or_init(|| pending);
+        Ok((ir, hits))
     }
 }
 
@@ -601,7 +648,14 @@ impl<'p> PendingRevision<'_, 'p> {
             },
         )?;
         if let Some((cache, base)) = shared {
-            cache.publish(cx, base, &slots);
+            cache.roots.get_or_init(|| {
+                slots
+                    .iter()
+                    .map(|s| &s.entry)
+                    .filter(|e| LibraryInstances::exportable(cx, base, &e.input, &e.body))
+                    .map(|e| (e.input.name.clone(), e.clone()))
+                    .collect()
+            });
         }
         let ir = Arc::new(ir);
         let linked_instances = slots.len();

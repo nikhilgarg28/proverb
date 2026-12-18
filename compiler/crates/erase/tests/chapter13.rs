@@ -1674,6 +1674,7 @@ fn share_only_frozen_roots_between_sibling_targets() {
     let kernel = Arc::new(c::kernel::LibraryKernel::admit(&mut st, &base).unwrap());
     let sealed = Arc::new(st);
     let target = Target::LITTLE_64;
+    let batch = LibraryInstances::new(kernel.clone(), target, AlwaysSpecialize);
     let cache = LibraryInstances::new(kernel, target, AlwaysSpecialize);
     let run = |store: &Arc<Store>, mut p: Program, target, policy| {
         let mut st = Store::over_sealed(store.clone());
@@ -1707,8 +1708,36 @@ fn share_only_frozen_roots_between_sibling_targets() {
         .unwrap()
         .1
         .clone();
+    // An invalid runtime binding can fail after the library roots
+    // have been lowered. A failed link must never seed the next target.
+    let mut bad = base.clone();
+    bad.fns.push(("std::lifetime::read".into(), sig.clone()));
+    let reject = || {
+        let mut st = Store::over_sealed(sealed.clone());
+        let checked = Checked13::new(&mut st, &bad).unwrap();
+        let clean = erase_with(&checked, target, AlwaysSpecialize, 1).unwrap_err();
+        assert_eq!(
+            batch
+                .collect(&checked, target, AlwaysSpecialize, 2)
+                .unwrap_err(),
+            clean
+        );
+    };
+    let collect = |library: &LibraryInstances, p: &Program, policy| {
+        let mut st = Store::over_sealed(sealed.clone());
+        let checked = Checked13::new(&mut st, p).unwrap();
+        let (ir, hits) = library.collect(&checked, target, policy, 2).unwrap();
+        assert_eq!(ir, erase_with(&checked, target, policy, 1).unwrap());
+        hits
+    };
+    reject();
+    assert_eq!(collect(&batch, &base, AlwaysSpecialize), 0);
+    reject();
     client.fns.push(("client".into(), sig));
     client.bodies.push(("client".into(), body));
+    assert_eq!(collect(&batch, &client, AlwaysSpecialize), roots);
+    assert_eq!(collect(&cache, &client, AlwaysSpecialize), roots);
+    assert_eq!(collect(&batch, &client, AlwaysShare), 0);
     assert_eq!(
         run(&sealed, client.clone(), target, AlwaysSpecialize),
         (roots, 1)
@@ -1734,6 +1763,7 @@ fn share_only_frozen_roots_between_sibling_targets() {
     client.statics[0].init = c::Const::Str {
         value: "longer string".into(),
     };
+    assert_eq!(collect(&batch, &client, AlwaysSpecialize), 0);
     assert_eq!(run(&sealed, client, target, AlwaysSpecialize).0, 0);
     let (other, independent) = fixture();
     assert_eq!(
