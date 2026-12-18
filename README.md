@@ -12,6 +12,8 @@ native executions are compared with it. The plan for the compiler is in
 [design/compiler.md](design/compiler.md), and what its errors must look
 like in [design/diagnostics.md](design/diagnostics.md).
 
+[Tour](https://nikhilgarg.net/proverb/tour/) · [Language reference](https://nikhilgarg.net/proverb/reference/) · [Performance](https://nikhilgarg.net/proverb/performance/)
+
 ## What Proverb is
 
 - No garbage collector, no `async`, no `unsafe`.
@@ -45,6 +47,7 @@ Two rules shape the design:
 | `lean/` | The Lean model of the core |
 | `compiler/` | The compiler and the repository's checks |
 | [jitter/](jitter/README.md) | Standalone demand-driven native execution engine and shared artifact store |
+| [website/](website/README.md) | Static website generator, local preview and publishing instructions |
 | `examples/` | Larger programs from the design studies |
 
 Anyone changing the repository starts with [AGENTS.md](AGENTS.md).
@@ -127,3 +130,7 @@ Source files end in `.prvb`. Packages and handles use `proverb-lang`.
 The LLVM backend needs the LLVM 19 shared library (`libllvm19` on Debian/Ubuntu).
 See [its README](compiler/crates/backend_llvm/README.md) for installation,
 optimization policy, ABI support and limitations.
+
+## License
+
+Proverb is available under the [MIT License](LICENSE).

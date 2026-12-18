@@ -56,7 +56,7 @@ fn forward<key: Asset<Piece>, e: Piece>(data: u32) -> u32
 
 fn main() -> u32 {
     let (key, deed) = Deed::create(Piece::empty(), Piece::valid_empty());
-    let value = forward(42); //~ error[P0224]: the permission is not declared `mut`, so it cannot be lent by `&mut`
+    let value = forward(42) # (_, &mut deed); //~ error[P0210]: `deed` is not declared `mut`, so `deed` cannot be borrowed by `&mut`
     let validity = Deed::validate(&deed);
     value
 }

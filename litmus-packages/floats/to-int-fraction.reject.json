@@ -1,0 +1,16 @@
+{
+  "question": "Does `as` convert a float with a fractional part to an integer?",
+  "spec": [
+    "ops.float.convert"
+  ],
+  "rfc": "0060",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn count(x: f64) -> i32\n    needs(@(0.0 <= x && x < 100.0))\n{ x as i32 }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "x as i32"
+  }
+}

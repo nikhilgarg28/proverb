@@ -1,0 +1,12 @@
+{
+  "question": "Is Total<f64> Ord?",
+  "spec": [
+    "gen.std.float"
+  ],
+  "rfc": "0060",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::float::Total;\nuse std::cmp::Ordering;\nfn largest<T: Ord + Copy>(a: T, b: T) -> T { match a.cmp(&b) { Ordering::Less => b, _ => a } }\nfn f(x: f64, y: f64) -> Total<f64> { largest(Total(x), Total(y)) }\n"
+  }
+}

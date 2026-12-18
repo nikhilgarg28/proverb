@@ -1,0 +1,13 @@
+{
+  "question": "Are subnormal results kept, not flushed to zero?",
+  "spec": [
+    "ops.float.env",
+    "core.check.float"
+  ],
+  "rfc": "0060",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn two_ulps() -> (r: f64) gives(@(as_nat(snap!(r)) === 2)) {\n    let s = f64::from_bits(1);\n    s + s\n}\n"
+  }
+}

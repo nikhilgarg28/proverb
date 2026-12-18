@@ -544,7 +544,7 @@ Needs milestone M1 finished and RFC 0080 built (with `Deed` renamed
 | 1a | Lean: move `Machine`, `Corp`, `Heap` from the spike into `lean/Proverb/Machine/`; `encode`/`decode` with union tags and the round-trip law; give `CoreSpec/Exec` a byte memory so the interpreter runs the operations; `stakes`; adequacy and the `via` theorem; first worked proof: replacing a heap value that holds a Grant and has a destructor | this RFC | 12-18 |
 | 1b | Core: intrinsics for the operations and `via`, their signature checks in Lean and Rust with differential tests; lowering in the C, Cranelift and LLVM backends | 1a | 15-25 |
 | 1c | `foundation` crate: `Charter` and `Share` moved in, `Mem`, `Corp`, `corp_asset`, `exchange`, `reads`/`writes`, `stakes`, `Place`/`PlaceMut`, `via` | RFC 0080 build, 1b | 10-15 |
-| 1d | Opaque layout in the compiler: `size_of`/`align_of`, generated `encode`/`decode` | 1a, 1b | 8-12 |
+| 1d | Opaque layout in the compiler: `size_of`/`align_of` as Core intrinsics and as opaque logic functions with their facts (the alignment is a power of two and divides the size); generated `encode`/`decode` wait for phase 2 (D167) | 1a, 1b | 6-9 |
 | 1e | Environment: the `env.birth` module check, birth and retire; std's system allocator binding | 1c | 4-6 |
 | 1f | std `Heap`: `Grant`, its books, `Place` impls, `init`/`take`/`halves`/`whole`/`try_alloc`/`alloc`/`free` as checked code; the root `Heap` becomes the Corp | 1c, 1d, 1e | 15-25 |
 | 1g | Lending a `Grant` as chapter 10's `Ref<k, T>`/`RefMut<k, T>` | 1f | 8-12 |
@@ -674,10 +674,10 @@ generalizes to several Corps with tagged blocks.
 The decision issue lists them with recommendations:
 
 - **Q1.** The spelling of the `Place` and `Corp` obligations (law members
-  as above, or contracts on hidden members). Blocks 1c.
+  as above, or contracts on hidden members). Decided 2026-12-18 (D165): as above.
 - **Q2.** Whether `stakes` is the right way to stop an implementation
   claiming stakes it does not own, or whether `Place` should name a field.
-  Blocks 1c.
+  Decided 2026-12-18 (D166): as above.
 - **Q3.** How a program names its allocator (the `Allocator` trait with
   Heap, or a `#[global_allocator]`-style item). Blocks 1e.
 - **Q4.** The range permission `Vec` needs (a `Grant` over `n` cells, with
@@ -685,7 +685,7 @@ The decision issue lists them with recommendations:
 - **Q5.** Whether a Corp's Shares are RFC 0080's `Share` at a reserved
   asset, with `update` refused there and books that survive a dropped
   stake (as above), or a separate sealed type of `foundation`, which could
-  be linear. Blocks 1c.
+  be linear. Decided 2026-12-18 (D164): as above.
 - **Q6.** Whether the root permission `Heap` and the Heap Corp are one type
   (as above). Blocks 1f.
 - **Q7.** Decided 2026-12-18: every assignment installs the new value,

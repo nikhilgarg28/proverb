@@ -1250,6 +1250,11 @@ partial def typeErrors (w : World) (fi : Nat) (n : Nat) (scope : Option TyScope 
               ((argNodes f gargs).size != 1 ||
                 ((f.child n "ValueArgs" |>.map f.nodes).getD #[]).size != 2) then
             acc := acc.push ("P0201", n)
+          -- the lifetime capability takes exactly one key, written as a
+          -- value argument (`Alive(k)`); generic arguments supply none
+          if isLang w (.item key) "alive" &&
+              ((f.child n "ValueArgs" |>.map f.nodes).getD #[]).size != 1 then
+            acc := acc.push ("P0201", n)
     -- inside a trait value type, its binders are in scope
     if let some form := anyFormOf w fi n then
       let params := (f.nodes form).filter (f.kind · == "Param")
@@ -1347,6 +1352,17 @@ def modeTy (w : World) (sc : TyScope) (n : Nat) : Mode × Ty :=
     let m := if f.has n "Mut" then Mode.mut else .shr
     (m, readTy w sc (f.nodes n)[0]!)
   else (.val, readTy w sc n)
+
+/-- A contract entry of type `()`, by value or borrowed (`fn.contract.unit`):
+its mode, or none for any other entry. A conditional entry is not one. -/
+def unitNeed (f : SFile) (entry : Nat) : Option Mode := do
+  if f.has entry "If" then none
+  let reference := f.child entry "RefType"
+  let tuple ← f.child (reference.getD entry) "TupleType"
+  if !(f.nodes tuple).isEmpty then none
+  return match reference with
+    | some r => if f.has r "Mut" then .mut else .shr
+    | none => .val
 
 /-! ## Signatures -/
 

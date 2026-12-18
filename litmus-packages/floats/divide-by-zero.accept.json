@@ -1,0 +1,12 @@
+{
+  "question": "Does float division by zero need no proof?",
+  "spec": [
+    "ops.float.prims"
+  ],
+  "rfc": "0060",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn inv(x: f64) -> f64 { 1.0 / x }\n"
+  }
+}

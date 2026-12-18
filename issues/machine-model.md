@@ -28,11 +28,11 @@ Order: up to Heap first, then transmute, then threads.
 
 ## Open
 
-- **Q1. Spelling of the `Place` and `Corp` obligations.** Recommended: logic
+- **Q1. Spelling of the `Place` and `Corp` obligations.** Decided 2026-12-18 20:38Z (card, D165): the recommendation. Was recommended: logic
   members returning proofs (`load_ok`, `store_ok`, `books_empty`, ...), as
   in the RFC. Alternative: contracts on hidden runtime members. Blocks
   step 1c.
-- **Q2. How an implementation's stake is bounded.** Recommended: `stakes<C>`,
+- **Q2. How an implementation's stake is bounded.** Decided 2026-12-18 20:39Z (card, D166): the recommendation. Was recommended: `stakes<C>`,
   computed by the compiler from the Shares the type owns, never looking
   inside a `Snap`, logical or proof field. Alternative: `Place` names one
   field that holds the Share. Blocks step 1c.
@@ -42,7 +42,7 @@ Order: up to Heap first, then transmute, then threads.
   step 1e.
 - **Q4. The range permission for `Vec`.** Recommended: `Grants<T, a, n, f>`
   with state `Seq<Snap<Slot<T>>>`, split and joined by index. Blocks step 1h.
-- **Q5. What a Corp's Shares are.** Recommended: RFC 0080's `Share` at one
+- **Q5. What a Corp's Shares are.** Decided 2026-12-18 20:38Z (card, D164): the recommendation. Was recommended: RFC 0080's `Share` at one
   reserved asset per Corp (`corp_asset<C>()`), where `create` never lands
   and `update` is replaced by a books-preserving `exchange`. Shares stay
   affine (RFC 0080 D25), so books must hold when part of the stake is
@@ -118,10 +118,10 @@ Codex suggests the first Lean proof replace a heap value that holds a
 Grant and has a destructor.
 
 Codex's later reviews (sixth to ninth, `b02f7e7` to `c462fd06`, with the
-Lean model on PR 272) led to `mach.assign` for every assignment (D144),
-`Place::value` taking a proof of `ready`, the two-layer split (D146),
-typed bulk operations counted in elements (D145), writes that overwrite
-copyable records (D147), and `Step.lowers` with result agreement. The
+Lean model on PR 272) led to `mach.assign` for every assignment (D160),
+`Place::value` taking a proof of `ready`, the two-layer split (D162),
+typed bulk operations counted in elements (D161), writes that overwrite
+copyable records (D163), and `Step.lowers` with result agreement. The
 ninth review approves the two layers and the Lean milestone; its two
 wording fixes (a copy never duplicates a Share or a linear resource;
 `store` overwrites copyable records only) are in.

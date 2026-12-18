@@ -1,0 +1,12 @@
+{% macro icon(id) -%}<svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#{{ id }}"/></svg>{%- endmacro %}
+{% macro tools(source='') %}
+{% if source %}<a class="ln" href="{{blob}}{{source}}">Source ↗</a>{% endif %}
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false">{{icon("contrast")}}</button>
+<button class="grab" title="Copy code" aria-label="Copy code">{{icon("duplicate")}}</button>
+{% endmacro %}
+{% macro code(text,label="Example",source="",opened=true) %}
+<details class="ex" {% if opened %}open{% endif %}>
+<summary>{{icon("chevron")}}{{label}}</summary>
+<div class="slip"><pre>{{text.rstrip()}}</pre><div class="copytools">{{tools(source)}}</div></div>
+</details>
+{% endmacro %}

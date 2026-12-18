@@ -1,0 +1,39 @@
+{% from "macros.html" import icon, tools, code %}
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}} · Proverb</title>
+<meta name="description" content="{% if template=='home' %}A systems language with proofs. Explore checked contracts, ownership through permissions and native code in Proverb.{% else %}{{title}} · {{tab}} · Proverb, a systems language with proofs.{% endif %}">
+<link rel="icon" href="{{root}}assets/tape-mark.svg">
+<link rel="stylesheet" href="{{root}}assets/site.css">
+<script defer src="{{root}}assets/proverbSearch.js"></script>
+{% if template == "performance" %}<script defer src="{{root}}assets/proverbHistory.js"></script>{% endif %}
+<script defer src="{{root}}assets/site.js"></script>
+</head>
+<body data-root="{{root}}" data-page="{{template}}" data-rev="{{rev}}">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+{% macro brand() %}<a href="{{root}}" class="brand"><img src="{{root}}assets/tape-mark.svg" alt="">Proverb</a>{% endmacro %}
+<header><nav class="wide nav">{{brand()}}
+{% for item in nav %}<a class="desktop {{'active' if item==tab}}" href="{{root}}{{item|lower}}/">{{item}}</a>{% endfor %}
+<button class="find" aria-label="Search Proverb">{{icon("lens")}}</button>
+<a class="desktop" href="{{repo}}">GitHub ↗</a>
+<a class="go" href="{{root}}playground/">Playground {{icon("arrow")}}</a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+{% block content %}{% endblock %}
+<footer><div class="wrap spread"><div class="row">{{brand()}} <small>Developer preview</small></div><div class="links">
+<a href="{{root}}install/">Install</a><a href="{{blob}}LICENSE">MIT license</a><a href="{{root}}reference/">Reference</a>
+<a href="{{repo}}/commit/{{rev}}">{{rev[:8]}} ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

@@ -2,7 +2,9 @@
   "question": "Does an annotated try block wrap its unwrapped tail?",
   "spec": [
     "ops.try.block",
-    "ops.try.target"
+    "ops.try.target",
+    "syntax.expr",
+    "syntax.stmt"
   ],
   "rfc": "0002",
   "entry": "app",

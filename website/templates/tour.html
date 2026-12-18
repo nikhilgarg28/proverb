@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block content %}<main class="lesson"><small>Tour</small>
+<h1>A promise in the signature</h1>
+<p>Read this function from the caller’s point of view. You give it an unsigned integer. What do you know about the one you get back?</p>
+{{code(read("website/content/identity.prvb"),"identity.prvb","website/content/identity.prvb")}}
+<p>The name <code>r</code> stands for the result. The <a href="{{root}}{{rule('fn.contract')}}">gives clause</a> says that <code>r</code> equals the input. Replace the body with <code>{ 0 }</code> and the promise fails for every nonzero input.</p>
+<h2>What the caller owes</h2>
+<p>A function can ask for evidence, too. Here’s a boundary case from the language specification.</p>
+{% set path="litmus/fn-contract/index-by-needs.accept.prvb" %}
+{{code(read(path).split("\n\n",1)[1],"Expected acceptance",path)}}
+<p>The index operation depends on the fact that <code>i</code> is in bounds. The caller must supply that fact. Read <a href="{{root}}{{rule('fn.contract.discharge')}}">how a call meets a contract</a> for the lookup rules. This case describes intended behavior.</p>
+<h2>Run a complete program</h2>
+<p>Could <code>max(2, 5)</code> return <code>6</code>? The two inequalities alone would allow it. The last clause requires the result to equal one of the inputs. Each branch returns an input and the comparison tells us which one is larger.</p>
+{{code(read(maximum).split("#[cfg(test)]")[0].strip(),"main.prvb",maximum)}}
+<p>After <a href="{{root}}install/">building the compiler</a>, run this from the repository root with a C compiler on your path.</p>
+{{code('proverb run --manifest-path website/content/maximum/Proverb.toml --backend c\necho $?','Shell')}}
+<p>The program returns <code>42</code> as its exit status. The second command prints that number.</p>
+<p><a href="{{root}}playground/">Explore the contract →</a></p>
+</main>{% endblock %}

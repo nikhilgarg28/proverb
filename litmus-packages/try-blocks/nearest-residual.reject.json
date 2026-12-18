@@ -1,0 +1,19 @@
+{
+  "question": "Is a residual rejected when it matches only the outer destination?",
+  "spec": [
+    "ops.try.control",
+    "ops.try.residual"
+  ],
+  "rfc": "0002",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn f(input: Result<u32, u32>) -> Result<u32, u32> {\n    try {\n        let inner: Result<u32, bool> = try { input? };\n        match inner { Ok(x) => x, Err(_) => 0u32 }\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0002 try-block grammar is not implemented; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "ResultResidual<u32> does not match ResultResidual<bool>"
+  }
+}

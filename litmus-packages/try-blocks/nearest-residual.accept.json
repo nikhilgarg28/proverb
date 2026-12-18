@@ -1,0 +1,15 @@
+{
+  "question": "Can the inner destination choose its own error type independently of the outer one?",
+  "spec": [
+    "ops.try.control",
+    "ops.try.residual"
+  ],
+  "rfc": "0002",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn f(input: Result<u32, bool>) -> Result<u32, u32> {\n    try {\n        let inner: Result<u32, bool> = try { input? };\n        match inner { Ok(x) => x, Err(_) => 0u32 }\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0002 try-block grammar is not implemented; this is paper source."
+  }
+}

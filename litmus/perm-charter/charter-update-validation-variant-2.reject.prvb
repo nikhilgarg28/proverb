@@ -114,7 +114,7 @@ fn main() -> u32 {
     let (at, whole) = Deed::create(
         Flag::join(Flag::Off, Flag::On), Flag::any_valid(Flag::join(Flag::Off, Flag::On))
     );
-    let (left, right) = Deed::split(Flag::Off, Flag::On, whole);
+    let (left, right) = Deed::split(Flag::Off, Flag::On, whole, _);
     let different = prove(Flag::Off !== Flag::On) by distinct;
     let valid = Deed::validate_two(&left, &right, different);
     prove(Flag::valid(Flag::join(Flag::Off, Flag::On))) by valid;
