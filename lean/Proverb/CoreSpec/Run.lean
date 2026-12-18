@@ -114,6 +114,7 @@ def close (P : Kernel.Program) (fr : Frame) (T : Kernel.Ty) : Kernel.Ty :=
 
 /-- The variants of an enum type with their payloads. -/
 def variantsOf (P : Kernel.Program) : Kernel.Ty → Option (List (String × List Kernel.Ty))
+  | .never => some []
   | .named n ts _ => do
     let d ← P.enums.find? (·.name == n)
     d.variantsAt P (image P) ts
@@ -333,6 +334,10 @@ partial def prim (i : Intrinsic) (R : Kernel.Ty) (ins : List Kernel.Ty) (operand
     M (List Cell) := do
   -- The total operations on bits and bytes, by the operand's type.
   match i, ins, operands with
+  -- Float cells carry the unsigned encoding, including every NaN payload.
+  | .charFrom, [_], [[.int n]] => return [.char n.toNat]
+  | .charCode, [_], [[.char n]] => return [.int n]
+  | .floatBits, [_], [[.int bits]] => return [.int bits]
   | .bits op, .int w s _ :: _, [.int a] :: rest =>
     let n := match rest with | [[.int n]] => n | _ => 0
     return [.int (Prim.bitsOp op w s a n)]
@@ -433,6 +438,7 @@ partial def call (P : Kernel.Program) (fr : Frame) (f : Target KTm KTy) (args : 
   return some (← callFn P g types bs)
 
 partial def value (P : Kernel.Program) (fr : Frame) : RVal KTm KTy → M (List Cell)
+  | .term _ => pure []
   | .use o => operand P fr o
   | .call f args _ _ _ => do
     match ← call P fr f args with
@@ -516,7 +522,7 @@ partial def exec (P : Kernel.Program) (fr : Frame) : Stmt KTm KTy → M Flow
     | some (.retPlaces bs) =>
       exec P { fr with names := (x, .parts bs (.tuple [])) :: fr.names } s
     | _ => stuck "an accessor that yields no place"
-  | .enter v f x _ _ s => do
+  | .enter v f x _ _ _ s => do
     let b ← place P fr (.loc v)
     let cs ← value P fr (.call f [.shr (.loc x)] [] [] [])
     if !cs.isEmpty then write P b cs

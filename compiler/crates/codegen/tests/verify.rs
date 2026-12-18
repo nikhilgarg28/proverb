@@ -74,6 +74,27 @@ fn statement(s: Stmt, expected: &str) {
     rejected(|p| p.functions[0].statements[0] = s, expected);
 }
 #[test]
+fn validates_parameter_slots_before_reading_a_static_method_signature() {
+    rejected(
+        |p| {
+            p.functions[0].params.push(Param {
+                local: LocalId(99),
+                mode: Mode::Value,
+            });
+            let ty = TypeId(p.types.len());
+            p.types
+                .push(Type::FnPtr(vec![(Mode::Value, TypeId(0))], TypeId(0)));
+            p.statics.push(Static {
+                name: "method".into(),
+                ty,
+                init: vec![Operand::Function(0)],
+            });
+        },
+        "parameter has unknown local",
+    );
+}
+
+#[test]
 fn diagnoses_type_tables_and_layout_cycles() {
     verify(&program(), 4).unwrap();
     rejected(|p| p.types.push(Type::U32), "duplicate interned type");
@@ -660,4 +681,81 @@ fn finite_integer_primitive_signatures_are_verified() {
         }
         assert!(verify(&p, 1).unwrap_err().contains("type mismatch"));
     }
+}
+
+#[test]
+fn unbound_declarations_do_not_hide_bad_binding_signatures() {
+    use proverb_codegen::{Binding, Interface, PreparationError};
+    let mut p = program();
+    for name in ["missing", "supplied"] {
+        let mut helper = p.functions[0].clone();
+        helper.name = name.into();
+        helper.body = None;
+        helper.statements.clear();
+        p.functions.push(helper);
+    }
+    p.functions[0].statements = vec![
+        Stmt::Assign(Place::local(LocalId(0)), Value::Call(1, vec![])),
+        Stmt::Assign(Place::local(LocalId(0)), Value::Call(2, vec![])),
+        Stmt::Return(Operand::Read(Place::local(LocalId(0)))),
+        Stmt::Block(vec![StmtId(0), StmtId(1), StmtId(2)]),
+    ];
+    p.functions[0].body = Some(StmtId(3));
+    let interface = Interface::new(&p, 1).unwrap();
+    let mut options = Options::default();
+    assert!(matches!(
+        Prepared::for_roots(interface, &options, &[0]),
+        Err(PreparationError::MissingBinding(name)) if name == "missing"
+    ));
+    options.bindings.insert("supplied".into(), Binding::ReadU32);
+    assert!(matches!(
+        Prepared::for_roots(interface, &options, &[0]),
+        Err(PreparationError::Invalid(message)) if message.contains("supplied")
+    ));
+}
+
+#[test]
+fn published_bodies_depend_on_their_code_and_the_types_of_imports() {
+    use proverb_codegen::VerifiedProgram;
+    let mut p = program();
+    let mut callee = p.functions[0].clone();
+    callee.name = "callee".into();
+    callee.params.push(Param {
+        mode: Mode::Value,
+        local: LocalId(0),
+    });
+    p.functions.push(callee);
+    p.statics.push(Static {
+        name: "input".into(),
+        ty: TypeId(0),
+        init: vec![Operand::U32(11)],
+    });
+    p.functions[0].statements[0] = Stmt::Assign(
+        Place::local(LocalId(0)),
+        Value::Call(1, vec![Arg::Value(Operand::Read(Place::static_(0)))]),
+    );
+    let old = VerifiedProgram::new(p.clone(), 1).unwrap();
+    let publish = |p: Program| VerifiedProgram::publish(p.into(), Some(&old), 3);
+    let reject = |p: Program| {
+        let expected = VerifiedProgram::new(p.clone(), 1).err().unwrap();
+        assert_eq!(publish(p).err().unwrap(), expected);
+    };
+    let mut edited = p.clone();
+    edited.functions[1].statements[0] = Stmt::Return(Operand::U32(17));
+    assert_eq!(publish(edited.clone()).unwrap().1, 1);
+    edited.functions[1].statements[0] = Stmt::Return(Operand::Bool(true));
+    reject(edited);
+
+    let mut changed = p.clone();
+    changed.functions[1].locals[0].ty = TypeId(1);
+    reject(changed);
+    let mut changed = p.clone();
+    changed.functions[1].params[0].local = LocalId(100);
+    reject(changed);
+    p.statics[0].init[0] = Operand::U32(12);
+    assert_eq!(publish(p.clone()).unwrap().1, 2);
+    p.statics[0].init[0] = Operand::Bool(false);
+    reject(p.clone());
+    p.statics[0].ty = TypeId(1);
+    reject(p);
 }

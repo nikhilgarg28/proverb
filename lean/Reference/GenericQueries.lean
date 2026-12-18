@@ -142,6 +142,15 @@ private def associatedClass (w : World) (fi n : Nat) : Bool × Bool := Id.run do
     | _ => pure ()
   return (copy,discard)
 
+/-- A query with no witness for logicalness can check a concrete receiver
+before encoding its head. A tuple includes the empty tuple. Nominal types
+and parameters would require evidence outside this query. -/
+private partial def logicalReceiver : Ty → Bool
+  | .nat | .logicInt | .prop => true
+  | .tuple ts => ts.all logicalReceiver
+  | .adt k [] => ["Abort", "Heap", "Globals"].contains k
+  | _ => false
+
 private def readTrait (w : World) (key : String) : Build Unit := do
   let some (fi,n) := w.locate key | throw "trait declaration is unavailable"
   let tf := w.files[fi]!
@@ -154,12 +163,20 @@ private def readTrait (w : World) (key : String) : Build Unit := do
     key,receiver := .param 0
     arguments := (Array.range gs.size).map (fun i => .param (i+1))}
   let sc : TyScope := {file := fi,generics := #[selfParam] ++ gs,selfTy := some (.param 0),traitContext := some selfApp}
+  let mut logicalSelf := false
+  let mut supers := #[]
   for b in (((f.child n "Bounds").map f.nodes).getD #[]) do
-    let name := ((f.child b "PathType").bind (fun p => (segments f p).1.back?)).bind (fun t => tf.names[t]?)
+    let path := f.child b "PathType"
+    let name := (path.bind (fun p => (segments f p).1.back?)).bind (fun t => tf.names[t]?)
     match name with
+    | some (.builtin _ "Logical") =>
+      if f.has b "Question" || f.has b "Bang" || path.any (fun p => (f.nodes p).any
+          (fun c => f.kind c == "ValueArgs" || (f.child c "GenericArgs").isSome)) then
+        throw "unrepresented Logical requirement"
+      logicalSelf := true
     | some (.builtin ..) | some (.planned ..) => throw "unrepresented trait Self class requirement"
-    | _ => pure ()
-  let inherited ← bounds w sc (.param 0) (((f.child n "Bounds").map f.nodes).getD #[]) true
+    | _ => supers := supers.push b
+  let inherited ← bounds w sc (.param 0) supers true
   -- a `where` bound on another receiver (`where ModelOf<Self>:
   -- PartialOrder`) is checked of each implementation by its own rule
   -- (`core.check.impl.founded`) and assumed where the trait is
@@ -202,6 +219,9 @@ private def readTrait (w : World) (key : String) : Build Unit := do
       let sc : TyScope := {file := source,generics := gs,selfTy := none}
       let some selfNode := ts[1]? | throw "missing implementation receiver"
       let receiver := readTy w sc selfNode
+      -- Check every candidate, even one unrelated to the selected type.
+      if logicalSelf && !logicalReceiver receiver then
+        throw "unrepresented logical receiver"
       -- omitted arguments take the trait's defaults, as `impl Sum for Nat`
       -- is `impl Sum<Nat> for Nat`
       let arguments := readTraitArguments w sc key (argNodes f (segments f path).2) receiver
@@ -345,7 +365,8 @@ def build (w : World) (types : List Ty) (scope : TyScope) (declared : Array Trai
   if requiresItself state.program then throw "a trait requires itself"
   -- an associated type defined against its rule is not worked out
   -- (`core.check.impl.founded.assoc`, reported as `P0236`)
-  if state.program.traits.any (fun t => w.invalidAssociated.any (traitName · == t.name)) then
+  let some rejected := w.invalidAssociated | throw "implementation forms have not been checked"
+  if state.program.traits.any (fun t => rejected.any (traitName · == t.name)) then
     throw "an associated type defined against its rule"
   Proverb.Generics.checkDeclarations state.program
   return (state.program,s,args,goals)
@@ -422,8 +443,8 @@ def protocolMember (w : World) (scope : TyScope) (bounds : Array TraitApplicatio
 
 /-- For short method lookup, compare all ancestor applications in the validated
 trait graph. Keep the type arguments that distinguish two instances. -/
-private partial def methodHeaders (w : World) (pending seen : List String) : Build Unit := do
-  let key :: rest := pending | return
+private partial def methodHeaders (w : World) (pending seen : List String) : Build Bool := do
+  let key :: rest := pending | return true
   if seen.contains key then return ← methodHeaders w rest seen
   let some (fi,n) := w.locate key | throw "trait declaration unavailable"
   let f := w.files[fi]!.src
@@ -437,7 +458,7 @@ private partial def methodHeaders (w : World) (pending seen : List String) : Bui
   let sc : TyScope := {
     file := fi, generics := #[selfParam] ++ gs
     selfTy := some (.param 0), traitContext := some selfApp}
-  if (f.child n "WhereClause").isSome then throw "unrepresented trait prerequisites"
+  if (f.child n "WhereClause").isSome then return false
   for g in sc.generics do
     for b in g.boundNodes do
       let some path := f.child b "PathType" | continue
@@ -470,6 +491,26 @@ private partial def closeBounds (p : Proverb.Program) :
             (d.indices.zip b.indices))
       closeBounds p (rest ++ more) (b :: seen)
 
+/-- A where clause can put a bound on a different receiver. Instantiate
+each prerequisite in the scope of its own trait, preserving those receivers
+and the order of the original bounds. -/
+private def closeSourceBounds (w : World) (roots : Array TraitApplication) :
+    Except String (Array TraitApplication) := do
+  let mut out := roots
+  for i in [:256] do
+    if h : i < out.size then
+      if out.size > 256 then throw "requirements without end"
+      let b := out[i]
+      let args := #[b.receiver] ++ b.arguments
+      for parent in traitRequirements w b.key do
+        let app := {parent with
+          receiver := parent.receiver.subst args
+          arguments := parent.arguments.map (·.subst args)}
+        if !out.contains app then out := out.push app
+    else return out
+  if out.size > 256 then throw "requirements without end"
+  return out
+
 def methodBounds (w : World) (scope : TyScope) (roots : Array TraitApplication) :
     Except String (Array TraitApplication) := do
   let hasParents := roots.any fun root => (w.locate root.key).any fun (fi,n) =>
@@ -477,7 +518,7 @@ def methodBounds (w : World) (scope : TyScope) (roots : Array TraitApplication) 
     let f := tf.src
     let nodes := ((f.child n "Bounds").map f.nodes).getD #[] ++
       (genericsOf w fi n).flatMap (·.boundNodes)
-    nodes.any fun b =>
+    (f.child n "WhereClause").isSome || nodes.any fun b =>
       let name := ((f.child b "PathType").bind (fun p => (segments f p).1.back?)).bind (fun t => tf.names[t]?)
       match name with
       | some (.item k) => w.kinds[k]? == some "TraitItem"
@@ -485,10 +526,9 @@ def methodBounds (w : World) (scope : TyScope) (roots : Array TraitApplication) 
   if !hasParents then return roots
   let traitScope := scope.traitContext.any (fun a => a.receiver == .param 0 &&
     scope.generics[0]?.any (·.name == "Self"))
-  let run : Build (List Proverb.TraitApplication) := do
-    methodHeaders w (roots.toList.map (·.key)) []
-    roots.toList.mapM (application traitScope)
-  let (applications,state) ← run.run {}
+  let (simple,state) ← (methodHeaders w (roots.toList.map (·.key)) []).run {}
+  unless simple do return ← closeSourceBounds w roots
+  let (applications,state) ← (roots.toList.mapM (application traitScope)).run state
   let mut out := #[]
   for bound in ← closeBounds state.program applications [] do
     let some key := bound.name.dropPrefix? "source trait " | throw "unknown source trait"
@@ -567,24 +607,48 @@ def comparisonPrerequisites (w : World) (scope : TyScope) (candidate : TraitInst
     receiver := b.receiver.subst subst, arguments := b.arguments.map (·.subst subst)}
   return ((args.zip ps).map (fun (t,p) => (t,p.copy,p.discard)), required)
 
+private def applicationRequirements (w : World) (scope : TyScope) (declared : Array TraitApplication)
+    (calleeScope : TyScope) (traitScope : Bool) (requirements : Array TraitApplication)
+    (actual : Array Ty) : Except String (Option RequirementFailure) := do
+  let validate : Build Unit := do discard <| genericBounds w calleeScope traitScope
+  discard <| validate.run {}
+  let ps ← parameters w calleeScope.file calleeScope.generics
+  let ps := ps.zipIdx.map fun (p,i) => {p with discard := if traitScope && i == 0 then false else p.discard}
+  let arguments := actual.toList.zip ps |>.map fun (t,p) => (t,p.copy,p.discard)
+  -- every type meets `Model` (`types.logical.model`): it asks nothing
+  let required := (requirements.filter fun b => w.lang.get? "model" != some b.key).map fun b => {b with
+    receiver := b.receiver.subst actual,arguments := b.arguments.map (·.subst actual)}
+  -- A bound on a caller parameter already supplies its dictionary. Looking
+  -- for concrete implementations here would pull unrelated declarations
+  -- into the query. Still check the actual types and their class constraints.
+  let pending := required.filter fun goal =>
+    match goal.receiver with
+    | .param _ => !goal.arguments.isEmpty || !declared.contains goal
+    | _ => true
+  checkRequirements w scope declared arguments pending
+
 def callRequirements (w : World) (scope : TyScope) (declared : Array TraitApplication)
     (callee : FnSig) (actual : Array Ty) : Except String (Option RequirementFailure) := do
   if actual.size != callee.generics.size then throw "unresolved generic argument count"
   if (w.files[callee.file]!.src.child callee.node "WhereClause").isSome then
     throw "unrepresented function prerequisites"
+  -- Preserve the full declaration and inferred arguments. Only the
+  -- ordinary requirement query can omit unused receiver value indices.
+  let arity := callee.generics.size - callee.unusedIndices
   let calleeScope : TyScope := {
-    file := callee.file,generics := callee.generics
+    file := callee.file,generics := callee.generics.extract 0 arity
     selfTy := callee.owner,traitContext := callee.traitContext}
   let traitScope := callee.traitOwner.isSome
-  let validate : Build Unit := do discard <| genericBounds w calleeScope traitScope
-  discard <| validate.run {}
-  let ps ← parameters w callee.file callee.generics
-  let ps := ps.zipIdx.map fun (p,i) => {p with discard := if traitScope && i == 0 then false else p.discard}
-  let arguments := actual.toList.zip ps |>.map fun (t,p) => (t,p.copy,p.discard)
-  -- every type meets `Model` (`types.logical.model`): it asks nothing
-  let required := (callee.bounds.filter fun b => w.lang.get? "model" != some b.key).map fun b => {b with
-    receiver := b.receiver.subst actual,arguments := b.arguments.map (·.subst actual)}
-  checkRequirements w scope declared arguments required
+  applicationRequirements w scope declared calleeScope traitScope callee.bounds (actual.extract 0 arity)
+
+/-- Check the supplied arguments independently of the nominal's field representation.
+For example the implicit Discard requirement applies even to an empty enum. -/
+def nominalRequirements (w : World) (scope : TyScope) (declared : Array TraitApplication)
+    (a : Adt) (actual : Array Ty) : Except String (Option RequirementFailure) := do
+  if actual.size != a.generics.size || (w.files[a.file]!.src.child a.node "WhereClause").isSome then
+    throw "unrepresented nominal requirements"
+  let sc : TyScope := {file := a.file, generics := a.generics, selfTy := none}
+  applicationRequirements w scope declared sc false (boundsOf w sc) actual
 
 #guard (decode false (.named (atomName "usize"))).toOption == some (.int "usize")
 #guard (decode false (.named (atomName "u64"))).toOption == some (.int "u64")

@@ -1,0 +1,6 @@
+[package]
+name = "proverb-unify"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+description = "First-order unification for declaration coherence and finite instantiation"

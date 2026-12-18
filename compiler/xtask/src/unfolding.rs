@@ -1,7 +1,7 @@
 //! Compare module/receiver body authority on resolved identities. This is a
 //! policy comparison, not proof of source-to-core preservation.
-use proverb_elab::logical_access::{Constructor, Context, permits};
 use proverb_resolve::{ModuleId, PackageSource, resolve};
+use proverb_types::logical_access::{Constructor, Context, access};
 use serde_json::json;
 use std::{fs, path::Path, process::Command};
 
@@ -26,15 +26,23 @@ pub fn compare(root: &Path) -> bool {
         None,
         Some(Constructor::Declaration(7)),
         Some(Constructor::Declaration(8)),
-        Some(Constructor::Primitive(7)),
+        Some(Constructor::Integer(proverb_types::IntTy::Usize)),
+        Some(Constructor::Float(32)),
         Some(Constructor::Tuple(0)),
         Some(Constructor::Tuple(2)),
     ];
     let receiver = |r: Option<Constructor>| match r {
         None => serde_json::Value::Null,
         Some(Constructor::Declaration(id)) => json!({"declaration":{"id":id}}),
-        Some(Constructor::Primitive(id)) => json!({"primitive":{"id":id}}),
         Some(Constructor::Tuple(arity)) => json!({"tuple":{"arity":arity}}),
+        // The reference needs only distinct identities within this sample.
+        Some(primitive) => {
+            let id = receivers
+                .iter()
+                .position(|r| *r == Some(primitive))
+                .unwrap();
+            json!({"primitive":{"id":id}})
+        }
     };
     let mut requests = vec![];
     let mut expected = vec![];
@@ -46,17 +54,20 @@ pub fn compare(root: &Path) -> bool {
                 "caller":{"module":caller,"receiver":receiver(c)},
                 "owner":{"module":owner,"receiver":receiver(o)},
                 "explicitBody":true,"checkedPure":true,"namedCall":true}));
-                    expected.push(permits(
-                        world,
-                        Context {
-                            module: ModuleId(caller as u32),
-                            receiver: c,
-                        },
-                        Context {
-                            module: ModuleId(owner as u32),
-                            receiver: o,
-                        },
-                    ));
+                    expected.push(
+                        access(
+                            world,
+                            Context {
+                                module: ModuleId(caller as u32),
+                                receiver: c,
+                            },
+                            Context {
+                                module: ModuleId(owner as u32),
+                                receiver: o,
+                            },
+                        )
+                        .is_ok(),
+                    );
                 }
             }
         }

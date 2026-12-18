@@ -1,0 +1,18 @@
+#[intrinsic(float_bits)]
+fn op(a0: u64) -> (result: val f64);
+
+#[intrinsic(float_bits)]
+fn op2(a0: f64) -> (result: val u64);
+
+#[intrinsic(eq)]
+fn eq(a0: u64, a1: u64) -> (result: val bool);
+
+fn main() -> (result: val bool) {
+    var r: f64;
+    r := op(9223372036854775808u64);
+    var s: u64;
+    s := op2(copy r);
+    var b: bool;
+    b := eq(copy s, 9223372036854775808u64);
+    return (copy b)
+}

@@ -2,6 +2,8 @@
 // so that library code relies on it by proof (`gen.std.logical`). In a
 // contract, `a == b` is the model's equivalence (`logic.eq.equiv`).
 
+use std::logical::{ModelOf, PartialEquiv, Equiv};
+
 pub enum Ordering {
     Less,
     Equal,
@@ -10,7 +12,8 @@ pub enum Ordering {
 
 // `a == b` calls `eq` and `a != b` calls `ne` (`ops.trait.compare`, RFC
 // 0037). `ne` is provided and is not overridden.
-pub trait PartialEq: Model {
+#[attr(Lang { item: "cmp.partial_eq" })]
+pub trait PartialEq: Model where ModelOf<Self>: PartialEquiv {
     fn eq(&self, other: &Self) -> (r: bool)
         gives(@(r <==> self == other));
     fn ne(&self, other: &Self) -> (r: bool)
@@ -18,12 +21,14 @@ pub trait PartialEq: Model {
     { !self.eq(&other) }
 }
 
-pub trait Eq: PartialEq {}
+#[attr(Lang { item: "cmp.eq" })]
+pub trait Eq: PartialEq where ModelOf<Self>: Equiv {}
 
 // `a < b` calls `lt`, and `<=`, `>`, `>=` call `le`, `gt`, `ge`
 // (`ops.trait.compare`). They are provided from `partial_cmp` and are not
 // overridden; `PartialOrd` names no order on the model yet, so they state
 // nothing more than `partial_cmp` does.
+#[attr(Lang { item: "cmp.partial_ord" })]
 pub trait PartialOrd: PartialEq {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>);
     fn lt(&self, other: &Self) -> bool {
@@ -40,6 +45,7 @@ pub trait PartialOrd: PartialEq {
     }
 }
 
+#[attr(Lang { item: "cmp.ord" })]
 pub trait Ord: Eq {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(@(match r { Ordering::Equal => self == other, _ => !(self == other) }));

@@ -10,6 +10,7 @@ fn main() -> u32 {
 
 // file: std/cmp/lib.prvb
 // A runtime fixture for checking conditional dictionary selection.
+#[attr(Lang { item: "cmp.partial_eq" })]
 pub trait PartialEq {
     fn eq(&self, other: &Self) -> bool;
 }

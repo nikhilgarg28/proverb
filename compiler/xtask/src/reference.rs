@@ -5,7 +5,7 @@
 //! what the stage reads as JSON, runs the Lean reference on it, and
 //! compares what it answers with what the compiler's stage makes of the
 //! same input. Each reference reads the compiler's output of the stage
-//! before: name resolution reads the parse trees, and type checking reads
+//! before: name resolution reads the expanded trees, and type checking reads
 //! them with what the compiler's resolver made of them. The answers are
 //! compared in one written form, the same for both sides, element by
 //! element of each file's tree:
@@ -171,12 +171,37 @@ fn corpus(root: &Path) -> Vec<Case> {
 }
 
 /// A package, its files with their trees, as the reference reads them.
-fn package_json(p: &PackageSource, kinds: &mut Vec<(&'static str, bool)>) -> Value {
+fn package_json(
+    p: &PackageSource,
+    kinds: &mut Vec<(&'static str, bool)>,
+    world: Option<&World>,
+) -> Value {
     let files: Vec<Value> = p
         .files
         .iter()
         .map(|(path, text)| {
-            let parsed = proverb_syntax::parse(text);
+            // A token index only has meaning in the tree that assigned it.
+            // Share syntax after selection and expansion, never the answers
+            // of the stage under comparison. The common std input is raw.
+            let selected = world.and_then(|w| {
+                w.files.iter().enumerate().find_map(|(i, f)| {
+                    let module = w.module(f.module);
+                    if w.packages[module.package.0 as usize].name != p.name
+                        || file_key(w, FileId(i as u32)).1 != *path
+                    {
+                        return None;
+                    }
+                    Some((f.text.as_str(), &f.parsed))
+                })
+            });
+            let raw;
+            let (text, parsed) = match selected {
+                Some(selected) => selected,
+                None => {
+                    raw = proverb_syntax::parse(text);
+                    (text.as_str(), &raw)
+                }
+            };
             let mut elems = Vec::with_capacity(parsed.tree.len() * 4);
             for n in parsed.tree.all() {
                 let name = n.kind().name();
@@ -248,8 +273,8 @@ fn input(cases_in: &[Case], resolved: &[Resolved], stage: Stage) -> Value {
         usize::BITS
     });
     let standard32 = standard_for(32);
-    let std = package_json(&standard, &mut kinds);
-    let std32 = package_json(&standard32, &mut kinds);
+    let std = package_json(&standard, &mut kinds, None);
+    let std32 = package_json(&standard32, &mut kinds, None);
     let cases: Vec<Value> = cases
         .iter()
         .zip(resolved)
@@ -263,7 +288,7 @@ fn input(cases_in: &[Case], resolved: &[Resolved], stage: Stage) -> Value {
                     // replacement must remain the input to both implementations.
                     stage != Stage::Types || !p.standard || p.name != shared.name || p.files != shared.files
                 })
-                .map(|p| package_json(p, &mut kinds))
+                .map(|p| package_json(p, &mut kinds, Some(&r.world)))
                 .collect();
             let mut case =
                 json!({ "name": c.name, "packages": packages, "pointer_bits": c.pointer_bits, "alone": c.packages.is_empty() || c.packages.iter().all(|p| p.standard) });
@@ -933,6 +958,35 @@ fn compare_target(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn references_see_the_expanded_declaration_indices() {
+        let source = "#[derive(PartialEq)] struct Tag { id: u32 }";
+        let packages = PackageSource::from_example(source);
+        let r = proverb_resolve::resolve(packages.clone());
+        let file = r
+            .world
+            .files
+            .iter()
+            .find(|f| f.expansion.is_some())
+            .expect("the fixture should expand an implementation");
+        let cases = [Case {
+            name: "derived".into(),
+            pointer_bits: 64,
+            packages,
+        }];
+        for stage in [Stage::Resolve, Stage::Types] {
+            let input = input(&cases, std::slice::from_ref(&r), stage);
+            let trees = input["cases"][0]["packages"].as_array().unwrap();
+            let app = trees.iter().find(|p| p["standard"] == false).unwrap();
+            let tree = &app["files"][0];
+            assert_eq!(
+                tree["elems"].as_array().unwrap().len(),
+                file.parsed.tree.len() * 4
+            );
+            assert_eq!(tree["text"], file.text);
+        }
+    }
+
     #[test]
     fn comparison_keeps_replacement_standard_sources() {
         let custom = PackageSource {

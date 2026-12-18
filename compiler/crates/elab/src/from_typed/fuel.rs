@@ -718,7 +718,7 @@ impl Cong<'_> {
     fn lowered(&mut self, t: &c::TmTree) -> Result<proverb_core::proof_kernel::Term, Refused> {
         let names: Vec<String> = self.ctx.iter().map(|(x, _)| x.clone()).collect();
         let t = c::tree::id(self.st, t);
-        lower_under(self.st, &names, t).map_err(|_| "a term the kernel does not represent")
+        lower_under(self.st, &names, t).map_err(|_| "a term the proof checker does not represent")
     }
 
     fn domains(&mut self) -> Result<Vec<proverb_core::proof_kernel::Term>, Refused> {
@@ -728,7 +728,7 @@ impl Cong<'_> {
             let d = c::tree::id(self.st, d);
             out.push(
                 lower_under(self.st, &names[..i], d)
-                    .map_err(|_| "a binder the kernel does not represent")?,
+                    .map_err(|_| "a binder the proof checker does not represent")?,
             );
         }
         Ok(out)
@@ -751,7 +751,7 @@ impl Cong<'_> {
         let t = self.lowered(&with_rec(t, &self.r1))?;
         let ty = self
             .kernel
-            .with_env(self.st, |env| env.infer_in_context(&doms, &t))
+            .infer_in_context(self.st, &doms, &t)
             .map_err(|_| "a term whose type is not inferred")?;
         Ok(self.back(&ty))
     }
@@ -761,7 +761,7 @@ impl Cong<'_> {
         let t = self.lowered(t)?;
         let w = self
             .kernel
-            .with_env(self.st, |env| env.whnf_in_context(&doms, &t))
+            .whnf_in_context(self.st, &doms, &t)
             .map_err(|_| "a type not reduced")?;
         Ok(self.back(&w))
     }
@@ -770,7 +770,7 @@ impl Cong<'_> {
         let doms = self.domains()?;
         let t = self.lowered(ty)?;
         self.kernel
-            .with_env(self.st, |env| env.sort_in_context(&doms, &t))
+            .sort_in_context(self.st, &doms, &t)
             .map_err(|_| "a type whose universe is not inferred")
     }
 

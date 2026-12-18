@@ -971,9 +971,18 @@ impl P<'_> {
             self.list_here(
                 RParen,
                 "the names",
-                |p| p.at_any(&[Ident, Underscore]),
-                P::bump,
+                |p| p.at_any(&[Ident, Underscore]) || (p.at(Mut) && p.nth(1) == Ident),
+                |p| {
+                    // `mut r`: a name its scope may lend by `&mut`
+                    if p.at(Mut) {
+                        p.bump();
+                    }
+                    p.bump();
+                },
             );
+        } else if self.at(Mut) && self.nth(1) == Ident {
+            self.bump();
+            self.bump();
         } else if !self.eat(Ident) && !self.eat(Underscore) {
             self.expected("a name, or names in parentheses, after `#`");
         }

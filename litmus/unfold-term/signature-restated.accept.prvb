@@ -11,7 +11,7 @@ impl Iterator for Countdown {
     type Item = usize;
     type Needs = ();
     logic fn step(b: ModelOf<Self>, item: ModelOf<Option<usize>>, a: ModelOf<Self>) -> Prop {
-        if b.n === 0 { item === None && a === b }
+        if decide!(b.n === 0) { item === None && a === b }
         else { item === Some(b.n) && a.n + 1 === b.n }
     }
     logic fn within(o: ModelOf<Self>, n: ModelOf<Self>) -> Prop { n.n <= o.n }

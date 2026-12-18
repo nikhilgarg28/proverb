@@ -452,3 +452,111 @@ fn resolving_beside_the_prefix_is_resolving_with_the_library() {
         }
     }
 }
+
+#[test]
+fn comparison_derives_do_not_depend_on_file_order() {
+    let files = "// file: a.prvb
+        #[model(derive(PartialEquiv, Equiv))]
+        struct Item<T> { value: T }
+// file: b.prvb
+        #[model(derive(PartialEquiv))]
+        struct Other { value: u32 }";
+    let collect = |swapped| {
+        let mut sources = PackageSource::from_example(files);
+        if swapped {
+            sources[0].files.reverse();
+        }
+        let resolved = resolve(sources);
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let mut generated = resolved
+            .world
+            .files
+            .iter()
+            .filter(|file| file.expansion.is_some())
+            .map(|file| (&file.path, &file.text))
+            .collect::<Vec<_>>();
+        generated.sort();
+        assert_eq!(generated.len(), 2);
+        generated
+            .into_iter()
+            .map(|(_, text)| text.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(collect(false), collect(true));
+}
+
+#[test]
+fn spelling_suggestions_count_characters_on_both_sides() {
+    for (candidate, written, suggest) in [
+        ("cat", "cats", false),
+        ("cât", "câts", false),
+        ("câts", "cât", false),
+        ("câts", "câst", true),
+        ("cats", "ctas", true),
+    ] {
+        let source = format!("fn f({candidate}: u32) -> u32 {{ {written} }}");
+        let resolved = resolve(PackageSource::from_example(&source));
+        let rendered = resolved.render();
+        assert_eq!(resolved.errors(), 1, "{rendered}");
+        assert_eq!(
+            rendered.contains(&format!("a name in scope is `{candidate}`")),
+            suggest,
+            "{rendered}"
+        );
+    }
+}
+
+#[test]
+fn comparison_macro_follows_a_renamed_language_item() {
+    use proverb_syntax::Kind;
+    let mut sources = PackageSource::from_example(
+        "use std::cmp::Same as Equal;
+         trait Marker {}
+         #[derive(Equal)] struct Pair<T: Marker // keep the bound
+             = u32> { first: T, second: T }",
+    );
+    sources.insert(
+        0,
+        PackageSource {
+            name: "std".into(),
+            standard: true,
+            shown_under: String::new(),
+            files: vec![(
+                "cmp/cmp.prvb".into(),
+                r#"#[attr(Lang { item: "cmp.partial_eq" })]
+               pub trait Same { fn eq(&self, other: &Self) -> bool; }"#
+                    .into(),
+            )],
+        },
+    );
+    let resolved = resolve(sources);
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let file = resolved
+        .world
+        .files
+        .iter()
+        .find(|f| f.expansion.is_some())
+        .unwrap();
+    let item = file.parsed.tree.root().child(Kind::ImplItem).unwrap();
+    let parameter = item
+        .child(Kind::Generics)
+        .unwrap()
+        .child(Kind::GenericParam)
+        .unwrap();
+    assert!(parameter.child(Kind::Eq).is_none());
+    assert_eq!(
+        parameter
+            .child(Kind::Bounds)
+            .unwrap()
+            .children()
+            .filter(|c| c.kind() == Kind::Bound)
+            .count(),
+        2
+    );
+    let method = item
+        .child(Kind::ItemList)
+        .unwrap()
+        .child(Kind::FnItem)
+        .unwrap();
+    assert_eq!(method.child(Kind::Ident).unwrap().text(&file.text), "eq");
+}

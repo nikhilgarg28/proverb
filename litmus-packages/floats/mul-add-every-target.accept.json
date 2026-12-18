@@ -1,0 +1,13 @@
+{
+  "question": "Is mul_add exact on every target, with or without an FMA instruction?",
+  "spec": [
+    "ops.float.routines",
+    "ops.float.prims"
+  ],
+  "rfc": "0060",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "// (1 + 2^-27) * (1 - 2^-27) - 1 is -2^-54 rounded once, and 0 if the product were rounded first\nfn fused() -> (r: f64)\n    gives(@(as_nat(snap!(r)) === 13587360075776786432))\n{ 1.000000007450580596923828125f64.mul_add(0.999999992549419403076171875, -1.0) }\n"
+  }
+}

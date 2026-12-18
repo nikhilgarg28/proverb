@@ -1,0 +1,12 @@
+{
+  "question": "Does round_from convert u64 to f64 by rounding?",
+  "spec": [
+    "ops.float.convert"
+  ],
+  "rfc": "0060",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn wide(x: u64) -> f64 { f64::round_from(x) }\n"
+  }
+}

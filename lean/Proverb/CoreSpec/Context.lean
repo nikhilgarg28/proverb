@@ -273,7 +273,9 @@ structure Logic (Tm LT : Type) where
   part : Tm → RProj Tm → Tm
   /-- A value of the type given with the part at one step of a path, `x`,
   replaced by `f x`: `t{f := f t.f}` at a field, the list with its element
-  at `i` so replaced at an element (`core.check.call.part`). -/
+  at `i` so replaced at an element, and at a payload a case on `t` whose arm
+  for that variant rebuilds it from `f` of its payload and whose other arms
+  rebuild their variant unchanged (`core.check.call.part`). -/
   withPart : CTy Tm LT → Tm → RProj Tm → (Tm → Tm) → Tm
   /-- `len(&p)` of a slice of content `t`: its length, a `usize`
   (`core.check.len`). -/
@@ -321,6 +323,9 @@ structure Logic (Tm LT : Type) where
   primValue : Intrinsic → List (String × CTy Tm LT) → CTy Tm LT → List String → Option Tm
   /-- `A := t`: the type of a variable defined as `t` (`core.ctx`). -/
   defined : LT → Tm → LT
+  /-- Two terms the kernel converts to each other, given `L`
+  (`core.check.join`). -/
+  same : List (String × LT) → Tm → Tm → Prop := fun _ t u => t = u
   /-- `@(i < len)` (`core.check.element`). -/
   inBounds : Tm → Tm → LT
   /-- `@(lo <= hi && hi <= len)` -/
@@ -414,9 +419,6 @@ structure Decls (Tm LT : Type) where
   /-- A static that is not `static mut`: its type and the term of its
   initializer (`core.check.static`). -/
   statics : String → Option (CTy Tm LT × Tm)
-  /-- For a function implementing `Scope::enter`, the function the same
-  implementation names for `exit` (`core.check.enter.pinned`). -/
-  exitOf : Target Tm LT → Option (Target Tm LT)
   /-- The width of `usize` on the target (`core.syntax.types`). -/
   usize : Nat
   /-- A complete type for the C ABI (`core.check.foreign`). -/
@@ -648,7 +650,7 @@ structure State (Tm LT : Type) where
 the plain locals that merge as unavailable (`core.check.join`,
 `core.check.loop`). -/
 structure JoinSig (Tm LT : Type) where
-  listed : List (String × String)
+  listed : List (Listed Tm)
   params : List (String × LT)
   base : State Tm LT
   unavailable : List String := []

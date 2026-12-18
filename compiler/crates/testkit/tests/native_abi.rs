@@ -1,125 +1,72 @@
-use proverb_core::*;
-use proverb_erase::{Checked, erase};
+//! Check the actual source-to-C ABI, including trusted imports.
+use proverb_erase::chapter13::{Erasure, Foreign, Specialization};
+use proverb_target::Target;
+use proverb_testkit::checked;
 use proverb_testkit::{run_c, run_c_with_objects, test_options};
+use std::fmt::Write;
 
-fn function(name: &str, params: Vec<Param>, ret: Ty, body: Option<Stmt>) -> FnDecl {
-    FnDecl {
-        trusted: None,
-        intrinsic: None,
-        permission_step: false,
-        deed_contract: None,
-        lresults: vec![],
-        ret_mode: Mode::Val,
-        typed_postcondition: None,
-        name: name.into(),
-        linkage: Linkage::Export(name.into()),
-        params,
-        ret,
-        body,
-        lparams: vec![],
-        needs: vec![],
-        needs_p: vec![],
-        gives: vec![],
-        gives_p: vec![],
+fn compile(source: &str) -> proverb_erase::Program {
+    let target = Target::host();
+    checked::with_program(source, target, |checked, _| {
+        // Export just this test package, leaving the library private.
+        let mut foreign = Foreign::default();
+        let p = checked.program();
+        for (name, sig) in &p.fns {
+            if sig.c_abi
+                && let Some(symbol) = name.strip_prefix("example::")
+                && p.bodies.iter().any(|(n, _)| n == name)
+            {
+                foreign.functions.insert(name.clone(), symbol.into());
+            }
+        }
+        for item in &p.structs {
+            if item.c_abi
+                && let Some(symbol) = item.name.strip_prefix("example::")
+            {
+                foreign
+                    .structs
+                    .push((item.name.clone(), Some(symbol.into())));
+            }
+        }
+        Erasure::new(&checked, target, Specialization::AlwaysSpecialize)
+            .unwrap()
+            .collect_foreign(1, &foreign)
+            .unwrap()
+    })
+    .unwrap()
+}
+
+fn record(name: &str, fields: usize) -> String {
+    let mut source = format!("#[derive(Copy)] pub extern struct {name} {{");
+    for i in 0..fields {
+        write!(source, "pub field{i}: u32, ").unwrap();
     }
+    source.push_str("}\n");
+    source
 }
-fn copy(name: &str) -> Operand {
-    Operand::Copy(Place::Loc(name.into()))
-}
-fn param(name: &str, ty: Ty) -> Param {
-    Param {
-        name: name.into(),
-        mode: Mode::Val,
-        ty,
-    }
-}
-fn abi_program() -> (Program, String) {
-    let mut p = Program {
-        logical_definitions: vec![],
-        generics: Default::default(),
-        target: None,
-        scopes: vec![],
-        statics: vec![],
-        type_exports: vec![],
-        structs: vec![],
-        enums: vec![],
-        perms: vec![],
-        fns: vec![],
-    };
+
+fn abi_program() -> (String, String) {
+    let mut source = String::new();
     let mut caller = String::from("#include <stdio.h>\nint main(void) {\n");
     // One and two INTEGER eightbytes, memory returns, memory arguments, and
     // whole-aggregate spill when earlier arguments exhaust the GPR budget.
     for fields in 1..=6 {
         let name = format!("Record{fields}");
-        let ty = Ty::Named(name.clone());
-        p.structs.push(StructDecl {
-            representation: proverb_core::syntax::StructRepresentation::Ordinary,
-            model_origin: None,
-            linear: false,
-            invariants: vec![],
-            name: name.clone(),
-            linkage: Linkage::Export(name.clone()),
-            copy: true,
-            plain: true,
-            fields: (0..fields)
-                .map(|i| (format!("field{i}"), Ty::Int(32)))
-                .collect(),
-        });
+        source.push_str(&record(&name, fields));
         for prefix in 0..=8 {
             let f = format!("combine{fields}with{prefix}");
-            let mut params = (0..prefix)
-                .map(|i| param(&format!("before{i}"), Ty::Int(32)))
-                .collect::<Vec<_>>();
-            params.push(param("value", ty.clone()));
-            params.push(param("after", Ty::Int(32)));
-            let mut body = vec![
-                Stmt::Var("sum".into(), Ty::Int(32)),
-                Stmt::Assign(
-                    Place::Loc("sum".into()),
-                    RVal::Prim(
-                        "add".into(),
-                        Operand::Copy(Place::Field("value".into(), "field0".into())),
-                        copy("after"),
-                    ),
-                ),
-            ];
-            let mut sum = "sum".to_string();
+            write!(source, "pub extern fn {f}(").unwrap();
             for i in 0..prefix {
-                let next = format!("sum{i}");
-                body.push(Stmt::Var(next.clone(), Ty::Int(32)));
-                body.push(Stmt::Assign(
-                    Place::Loc(next.clone()),
-                    RVal::Prim("add".into(), copy(&sum), copy(&format!("before{i}"))),
-                ));
-                sum = next;
+                write!(source, "before{i}: u32, ").unwrap();
             }
-            body.extend([
-                Stmt::Var("out".into(), ty.clone()),
-                Stmt::Assign(
-                    Place::Loc("out".into()),
-                    RVal::Struct(
-                        name.clone(),
-                        (0..fields)
-                            .map(|i| {
-                                (
-                                    format!("field{i}"),
-                                    if i == 0 {
-                                        copy(&sum)
-                                    } else {
-                                        Operand::Copy(Place::Field(
-                                            "value".into(),
-                                            format!("field{i}"),
-                                        ))
-                                    },
-                                )
-                            })
-                            .collect(),
-                    ),
-                ),
-                Stmt::Ret(Operand::Move(Place::Loc("out".into())), vec![]),
-            ]);
-            p.fns
-                .push(function(&f, params, ty.clone(), Some(Stmt::Block(body))));
+            write!(source,"value: {name}, after: u32) -> {name} {{ {name} {{ field0: value.field0.wrapping_add(after)").unwrap();
+            for i in 0..prefix {
+                write!(source, ".wrapping_add(before{i})").unwrap();
+            }
+            for i in 1..fields {
+                write!(source, ", field{i}: value.field{i}").unwrap();
+            }
+            source.push_str(" } }\n");
             let values = (0..fields)
                 .map(|i| (11 + i).to_string())
                 .collect::<Vec<_>>()
@@ -140,30 +87,17 @@ fn abi_program() -> (Program, String) {
             caller.push_str("}\n");
         }
     }
-    p.structs.push(StructDecl {
-        representation: proverb_core::syntax::StructRepresentation::Ordinary,
-        model_origin: None,
-        linear: false,
-        invariants: vec![],
-        name: "Flags".into(),
-        linkage: Linkage::Export("Flags".into()),
-        copy: true,
-        plain: true,
-        fields: ["a", "b", "c"].map(|n| (n.into(), Ty::Bool)).to_vec(),
-    });
-    p.fns.push(function(
-        "flags",
-        vec![param("x", Ty::Named("Flags".into()))],
-        Ty::Named("Flags".into()),
-        Some(Stmt::Ret(copy("x"), vec![])),
-    ));
+    source.push_str(
+        "#[derive(Copy)] pub extern struct Flags { pub a: bool, pub b: bool, pub c: bool }
+        pub extern fn flags(x: Flags) -> Flags { x }",
+    );
     caller.push_str("{ Flags f = flags((Flags){true, false, true}); if (!f.a || f.b || !f.c) return 3; }\nputs(\"ABI OK\"); return 0; }\n");
-    (p, caller)
+    (source, caller)
 }
 #[test]
 fn aggregate_c_abi_matches_c_across_register_and_stack_boundaries() {
     let (p, caller) = abi_program();
-    let ir = erase(&Checked::new(&p).unwrap(), 1).unwrap();
+    let ir = compile(&p);
     let header = proverb_backend_c::header(&ir).unwrap();
     let options = test_options();
     let source = format!(
@@ -192,118 +126,26 @@ fn aggregate_c_abi_matches_c_across_register_and_stack_boundaries() {
 #[test]
 fn trusted_c_bindings_return_small_and_large_aggregates() {
     for fields in [1, 3, 6] {
-        let ty = Ty::Named("Record".into());
-        let mut imported = function(
-            "foreign_echo",
-            vec![param("x", ty.clone())],
-            ty.clone(),
-            None,
-        );
-        imported.linkage = Linkage::Internal;
-        imported.trusted = Some("test C aggregate binding".into());
-        let mut p = Program {
-            logical_definitions: vec![],
-            generics: Default::default(),
-            target: None,
-            scopes: vec![],
-            statics: vec![],
-            type_exports: vec![],
-            perms: vec![],
-            enums: vec![],
-            structs: vec![StructDecl {
-                representation: proverb_core::syntax::StructRepresentation::Ordinary,
-                model_origin: None,
-                linear: false,
-                invariants: vec![],
-                name: "Record".into(),
-                linkage: Linkage::Export("Record".into()),
-                copy: true,
-                plain: true,
-                fields: (0..fields)
-                    .map(|i| (format!("field{i}"), Ty::Int(32)))
-                    .collect(),
-            }],
-            fns: vec![
-                imported,
-                function(
-                    "echo",
-                    vec![param("x", ty.clone())],
-                    ty.clone(),
-                    Some(Stmt::Block(vec![
-                        Stmt::Var("out".into(), ty.clone()),
-                        Stmt::Assign(
-                            Place::Loc("out".into()),
-                            RVal::Call(
-                                "foreign_echo".into(),
-                                vec![Arg::Val(copy("x"))],
-                                vec![],
-                                vec![],
-                            ),
-                        ),
-                        Stmt::Ret(Operand::Move(Place::Loc("out".into())), vec![]),
-                    ])),
-                ),
-            ],
-        };
-        // The nested record begins at byte 4, so its address cannot carry
-        // the eight-byte alignment required by a native stack-argument copy.
-        p.structs.push(StructDecl {
-            representation: proverb_core::syntax::StructRepresentation::Ordinary,
-            model_origin: None,
-            linear: false,
-            invariants: vec![],
-            name: "Outer".into(),
-            linkage: Linkage::Export("Outer".into()),
-            copy: true,
-            plain: true,
-            fields: vec![
-                ("prefix".into(), Ty::Int(32)),
-                ("record".into(), ty.clone()),
-            ],
-        });
-        p.fns.push(function(
-            "nested",
-            vec![param("x", Ty::Named("Outer".into()))],
-            ty.clone(),
-            Some(Stmt::Block(vec![
-                Stmt::Var("out".into(), ty.clone()),
-                Stmt::Assign(
-                    Place::Loc("out".into()),
-                    RVal::Call(
-                        "foreign_echo".into(),
-                        vec![Arg::Val(Operand::Copy(Place::Field(
-                            "x".into(),
-                            "record".into(),
-                        )))],
-                        vec![],
-                        vec![],
-                    ),
-                ),
-                Stmt::Ret(Operand::Move(Place::Loc("out".into())), vec![]),
-            ])),
-        ));
-        // Multiple declarations may bind the same C implementation.
-        let mut alias = p.fns[0].clone();
-        alias.name = "foreign_echo_alias".into();
-        let mut forward = p.fns[1].clone();
-        forward.name = "echo_alias".into();
-        forward.linkage = Linkage::Export("echo_alias".into());
-        let Some(Stmt::Block(statements)) = &mut forward.body else {
-            unreachable!()
-        };
-        let Stmt::Assign(_, RVal::Call(name, ..)) = &mut statements[1] else {
-            unreachable!()
-        };
-        *name = alias.name.clone();
-        p.fns.extend([alias, forward]);
-        let ir = erase(&Checked::new(&p).unwrap(), 1).unwrap();
+        // The nested record starts at byte four, below stack-argument alignment.
+        let source = record("Record", fields)
+            + r#"
+#[derive(Copy)] pub extern struct Outer { pub prefix: u32, pub record: Record }
+use "echo.h" {
+    trusted "test C aggregate binding" fn foreign_echo(x: Record) -> Record;
+    trusted "test C aggregate binding" fn foreign_echo_alias(x: Record) -> Record;
+}
+pub extern fn echo(x: Record) -> Record { foreign_echo(x) }
+pub extern fn echo_alias(x: Record) -> Record { foreign_echo_alias(x) }
+pub extern fn nested(x: Outer) -> Record { foreign_echo(x.record) }
+ "#;
+        let ir = compile(&source);
         let mut options = test_options();
         options.bindings.insert(
-            "foreign_echo".into(),
+            "example::foreign_echo".into(),
             proverb_backend_c::Binding::External("foreign_echo".into()),
         );
         options.bindings.insert(
-            "foreign_echo_alias".into(),
+            "example::foreign_echo_alias".into(),
             proverb_backend_c::Binding::External("foreign_echo".into()),
         );
         let source = format!(

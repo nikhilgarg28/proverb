@@ -1,0 +1,7 @@
+//~ question: Is a bare runtime type parameter rejected in a logical signature, even with Copy?
+//~ spec: logic.fn.model
+//~ rfc: 0079
+
+logic fn first<T: Copy>(x: T) -> T { x } //~ error[P0225]: `T` is a run-time type parameter in a logical signature
+
+fn main() {}

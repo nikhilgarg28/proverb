@@ -28,7 +28,7 @@ impl Iterator for Range<{T}> {
     type Item = {T};
     type Needs = ();
     logic fn step(b: ModelOf<Self>, item: ModelOf<Option<{T}>>, a: ModelOf<Self>) -> Prop {
-        if b.start < b.end {
+        if decide!(b.start < b.end) {
             item === Some(b.start) && a.start === b.start + 1 && a.end === b.end
         } else {
             item === None && a === b

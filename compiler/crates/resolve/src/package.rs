@@ -295,6 +295,20 @@ pub struct File {
     pub path: String,
     pub text: String,
     pub parsed: Parsed,
+    /// What derives generated after the written text, and where each
+    /// generated item comes from.
+    pub expansion: Option<proverb_syntax::Expansion>,
+    /// Source Bound nodes whose entire derive request generated items,
+    /// in syntax order. A neighboring expansion does not cover a request.
+    pub expanded_derives: Box<[u32]>,
+}
+
+impl File {
+    /// The file as diagnostics show it: the written text only, with
+    /// generated places shown where they come from.
+    pub fn source(&self) -> proverb_syntax::Source<'_> {
+        proverb_syntax::Source::expanded(&self.path, &self.text, self.expansion.as_ref())
+    }
 }
 
 #[derive(Clone)]
@@ -775,6 +789,8 @@ impl World {
                     path: shown,
                     text,
                     parsed: parsed.pop().expect("one parse per file"),
+                    expansion: None,
+                    expanded_derives: Box::default(),
                 });
                 world.declare(id);
             }
@@ -800,6 +816,17 @@ impl World {
     /// The declaration of `std` that is the language item `name`.
     pub fn lang_item(&self, name: &str) -> Option<ItemId> {
         self.lang.get(name).copied()
+    }
+
+    /// The logical comparison trait identified by a standard library declaration.
+    pub fn model_relation(&self, id: ItemId) -> Option<&'static str> {
+        ["logic.partial_equiv", "logic.equiv"]
+            .into_iter()
+            .find(|name| self.is_lang(id, name))
+    }
+
+    pub fn is_model_relation(&self, id: ItemId) -> bool {
+        self.model_relation(id).is_some()
     }
 
     /// Whether an item is the language item `name` (`mod.std.lang`).
@@ -1220,21 +1247,33 @@ impl World {
 
     /// Whether the referenced declaration admits all callers of the signature.
     pub fn visibility_covers(&self, referenced: &Item, signature: Vis, file: FileId) -> bool {
+        self.visibility_scope_covers(referenced.vis, referenced.module, signature, file)
+    }
+
+    /// Fields and associated functions have a declaring module and a
+    /// visibility, but no standalone item in the module's name table.
+    pub fn visibility_scope_covers(
+        &self,
+        vis: Vis,
+        module: ModuleId,
+        signature: Vis,
+        file: FileId,
+    ) -> bool {
         let declaring = self.file(file).module;
-        let other = self.organized_modules.contains_key(&referenced.module);
+        let other = self.organized_modules.contains_key(&module);
         if !self.organized_modules.contains_key(&declaring) || !other {
-            return referenced.vis >= signature;
+            return vis >= signature;
         }
 
         let mut path = self.module(declaring).path.as_slice();
         match signature {
-            Vis::Public => return referenced.vis == Vis::Public,
+            Vis::Public => return vis == Vis::Public,
             Vis::Package => path = &path[..1],
             Vis::Ancestor(levels) => path = &path[..path.len() - levels],
             Vis::Module | Vis::File => {}
         }
         let caller = self.module_at_path(self.module(declaring).package, &path[1..]);
-        self.module_scope_permits(referenced.vis, referenced.module, caller)
+        self.module_scope_permits(vis, module, caller)
     }
 
     fn module_at_path(&self, package: PackageId, path: &[String]) -> ModuleId {

@@ -362,10 +362,13 @@ pub(super) fn lower_for_certificate<'source>(
 
 pub(crate) fn deed_path(resolved: &Resolved, file: FileId, path: Node<'_>) -> bool {
     path.kind() == K::PathType
-        && path.children().filter(|n| n.kind() == K::PathSeg).last()
+        && path
+            .children()
+            .filter(|n| n.kind() == K::PathSeg)
+            .last()
             .and_then(|s| s.child(K::Ident))
             .and_then(|name| resolved_at(resolved, file, name.index()))
-            .is_some_and(|def| matches!(def, Def::Item(id) if resolved.world.is_std_item(id, "perm", "Deed")))
+            .is_some_and(|def| matches!(def, Def::Item(id) if resolved.world.is_lang(id, "deed")))
 }
 
 pub(crate) fn deed(checked: &Checked, ty: proverb_types::Ty) -> bool {
@@ -539,10 +542,7 @@ pub(crate) fn runtime_parameter(
         kind if kind.logical() => false,
         Kind::Adt(id, _) => !checked.sigs.adts[&id].logical,
         Kind::Param(_) => !function.bounds.iter().any(|bound| {
-            bound.receiver == ty
-                && resolved
-                    .world
-                    .is_std_item(bound.interface, "perm", "Charter")
+            bound.receiver == ty && resolved.world.is_lang(bound.interface, "charter")
         }),
         _ => true,
     }
@@ -608,7 +608,7 @@ pub(super) fn primitive_path(cx: &Context<'_>, segments: &[Node<'_>]) -> bool {
     Primitive::named(name).is_some()
         && resolved_at(cx.resolved, cx.file, member.index()) == Some(Def::Member)
         && matches!(resolved_at(cx.resolved, cx.file, receiver.index()), Some(Def::Item(id))
-            if cx.resolved.world.is_std_item(id, "perm", "Deed"))
+            if cx.resolved.world.is_lang(id, "deed"))
         && cx.checked.sigs.fns.iter().any(|f| {
             f.name == name
                 && Primitive::of(cx.resolved, cx.checked, f).is_some()
@@ -686,7 +686,7 @@ pub(super) fn deed_type(cx: &mut Context<'_>, path: Node<'_>) -> Result<DeedType
         .interfaces
         .keys()
         .copied()
-        .find(|id| cx.resolved.world.is_std_item(*id, "perm", "Charter"))
+        .find(|id| cx.resolved.world.is_lang(*id, "charter"))
         .ok_or_else(|| unsupported(*charter, "a deed carrier without checked Charter laws"))?;
     cx.traits.witness(cx, &receiver, charter_trait, *charter)?;
     let carrier = carrier(cx, &receiver)
@@ -696,12 +696,7 @@ pub(super) fn deed_type(cx: &mut Context<'_>, path: Node<'_>) -> Result<DeedType
         .names
         .logical_types
         .iter()
-        .find_map(|(id, name)| {
-            cx.resolved
-                .world
-                .is_std_item(*id, "perm", "Asset")
-                .then_some(name)
-        })
+        .find_map(|(id, name)| cx.resolved.world.is_lang(*id, "asset").then_some(name))
         .ok_or_else(|| unsupported(path, "a deed whose asset type is unavailable"))?;
     let asset = cx.logical_value(*asset, &app(c(loc), model.clone()), *asset)?;
     let stake = cx.logical_value(*stake, &model, *stake)?;
@@ -2663,7 +2658,7 @@ pub(crate) fn concrete_fungible_law(resolved: &Resolved, checked: &Checked, f: &
         && f.name == "same"
         && f.owner.is_some_and(|owner| {
             matches!(checked.sigs.impls[owner.0 as usize].interface,
-                Some((Def::Item(id), _)) if resolved.world.is_std_item(id, "perm", "Fungible"))
+                Some((Def::Item(id), _)) if resolved.world.is_lang(id, "fungible"))
         })
 }
 

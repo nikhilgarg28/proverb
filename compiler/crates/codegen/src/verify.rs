@@ -5,9 +5,72 @@ use std::collections::{HashMap, HashSet};
 /// not re-prove ownership, initialization, contracts or pointer validity: only
 /// checked core may be erased. An error here is a compiler invariant failure.
 pub fn verify(p: &Program, threads: usize) -> Result<()> {
-    verify_program(p, threads).map_err(|e| format!("invalid runtime IR: {e}"))
+    verify_after(p, None, None, threads).map(|_| ())
 }
-fn verify_program(p: &Program, threads: usize) -> Result<()> {
+
+pub(super) fn verify_after(
+    p: &Program,
+    previous: Option<&VerifiedProgram>,
+    patch: Option<&proverb_erase::chapter13::LinkedPatch>,
+    threads: usize,
+) -> Result<usize> {
+    verify_program(p, threads, false, previous, patch)
+        .map_err(|e| format!("invalid runtime IR: {e}"))
+}
+pub(super) fn verify_unit(unit: &Unit, threads: usize) -> Result<()> {
+    verify_program(unit.program(), threads, true, None, None)
+        .map(|_| ())
+        .map_err(|e| format!("invalid native unit: {e}"))
+}
+
+fn parameters(f: &Function) -> impl Iterator<Item = (Mode, TypeId)> + '_ {
+    f.params.iter().map(|a| (a.mode, f.locals[a.local.0].ty))
+}
+
+fn same_signature(a: &Function, b: &Function) -> bool {
+    a.result == b.result && parameters(a).eq(parameters(b))
+}
+
+// Body verification reads types and projections, static types and callable
+// signatures by dense index. Initializers and foreign publication have
+// their own checks. Both arenas must have validated parameter slots first.
+fn same_body_inputs(old: &Program, p: &Program) -> bool {
+    old.target == p.target
+        && old.types == p.types
+        && old.structs == p.structs
+        && old.enums == p.enums
+        && old
+            .statics
+            .iter()
+            .map(|s| s.ty)
+            .eq(p.statics.iter().map(|s| s.ty))
+        && old.functions.len() == p.functions.len()
+        && old
+            .functions
+            .iter()
+            .zip(&p.functions)
+            .all(|(a, b)| same_signature(a, b))
+}
+
+fn verify_program(
+    p: &Program,
+    threads: usize,
+    imports: bool,
+    previous: Option<&VerifiedProgram>,
+    patch: Option<&proverb_erase::chapter13::LinkedPatch>,
+) -> Result<usize> {
+    if p.generated_symbols
+        .last_key_value()
+        .is_some_and(|(&id, _)| id >= p.functions.len())
+    {
+        return Err("generated symbol without a function".into());
+    }
+    if p.generated_data
+        .last_key_value()
+        .is_some_and(|(&id, _)| id >= p.statics.len())
+    {
+        return Err("generated symbol without a static".into());
+    }
     let mut types = HashMap::with_capacity(p.types.len());
     for (i, t) in p.types.iter().enumerate() {
         if types.insert(t, TypeId(i)).is_some() {
@@ -119,49 +182,12 @@ fn verify_program(p: &Program, threads: usize) -> Result<()> {
             }
         }
     }
-    // Static initializers are closed constants in the represented fragment.
-    let empty = Function {
-        name: String::new(),
-        linkage: Linkage::Internal,
-        params: vec![],
-        result: types[&Type::Unit],
-        locals: vec![],
-        body: None,
-        statements: vec![],
-    };
-    let constants = Verify {
-        p,
-        f: &empty,
-        types: &types,
-    };
-    for s in &p.statics {
-        valid_ty(s.ty)?;
-        // A static holds closed constants: one scalar, the elements of an
-        // array, or the fields of a struct, each a constant or a function
-        // address (a member table of a shared generic body).
-        if s.init.iter().any(|o| matches!(o, Operand::Read(_))) {
-            return Err(format!(
-                "{}: static initializer is not a closed constant",
-                s.name
-            ));
-        }
-        let parts: Vec<TypeId> = match p.types[s.ty.0] {
-            Type::Array(t, n) => vec![t; n as usize],
-            Type::Struct(i) => p.structs[i].fields.iter().map(|f| f.ty).collect(),
-            _ => vec![s.ty],
-        };
-        if s.init.len() != parts.len() {
-            return Err(format!(
-                "{}: static initializer length differs from its type",
-                s.name
-            ));
-        }
-        for (o, t) in s.init.iter().zip(parts) {
-            constants.expect(constants.operand(o)?, t)?;
-        }
-    }
-    // Validate every declaration first: calls can refer forward to any function.
-    for f in &p.functions {
+    // Static method tables and calls both refer to parameter slots.
+    // A local patch retains all other declarations against the same
+    // type table. Check every new signature before looking up addresses.
+    let slots = patch.map(|change| change.functions.as_slice());
+    for job in 0..slots.map_or(p.functions.len(), <[usize]>::len) {
+        let f = &p.functions[slots.map_or(job, |ids| ids[job])];
         valid_ty(f.result)?;
         for l in &f.locals {
             valid_ty(l.ty)?;
@@ -186,7 +212,80 @@ fn verify_program(p: &Program, threads: usize) -> Result<()> {
             ));
         }
     }
-    for result in map_items(p.functions.len(), threads, |id| {
+    // Static initializers are closed constants in the represented fragment.
+    let empty = Function {
+        name: String::new(),
+        linkage: Linkage::Internal,
+        params: vec![],
+        result: types[&Type::Unit],
+        locals: vec![],
+        body: None,
+        statements: vec![],
+    };
+    let constants = Verify {
+        p,
+        f: &empty,
+        types: &types,
+    };
+    for s in &p.statics {
+        valid_ty(s.ty)?;
+        // Only a unit bound to a verified recipe may import image data.
+        if imports {
+            if !s.init.is_empty() {
+                return Err(format!("{}: image import has an initializer", s.name));
+            }
+            continue;
+        }
+        // A static holds closed constants: one scalar, the elements of an
+        // array, or the fields of a struct, each a constant or a function
+        // address (a member table of a shared generic body).
+        if s.init.iter().any(|o| matches!(o, Operand::Read(_))) {
+            return Err(format!(
+                "{}: static initializer is not a closed constant",
+                s.name
+            ));
+        }
+        let parts: Vec<TypeId> = match p.types[s.ty.0] {
+            Type::Array(t, n) => vec![t; n as usize],
+            Type::Struct(i) => p.structs[i].fields.iter().map(|f| f.ty).collect(),
+            _ => vec![s.ty],
+        };
+        if s.init.len() != parts.len() {
+            return Err(format!(
+                "{}: static initializer length differs from its type",
+                s.name
+            ));
+        }
+        for (o, t) in s.init.iter().zip(parts) {
+            constants.expect(constants.operand(o)?, t)?;
+        }
+    }
+    // Keep the original diagnostic order. The cold path needs no index list.
+    let dirty = if let Some(change) = patch {
+        // The exact predecessor passed verification. A change to any
+        // relocated signature still requires checking all callers.
+        change
+            .replaced()
+            .all(|(i, old)| same_signature(old, &p.functions[i]))
+            .then_some(std::borrow::Cow::Borrowed(change.functions.as_slice()))
+    } else {
+        previous
+            .map(|v| &*v.program)
+            .filter(|old| same_body_inputs(old, p))
+            .map(|old| {
+                std::borrow::Cow::Owned(
+                    old.functions
+                        .iter()
+                        .zip(&p.functions)
+                        .enumerate()
+                        .filter_map(|(i, (a, b))| (a != b).then_some(i))
+                        .collect::<Vec<_>>(),
+                )
+            })
+    };
+    let jobs = dirty.as_ref().map_or(p.functions.len(), |ids| ids.len());
+    for result in map_items(jobs, threads, |job| {
+        let id = dirty.as_ref().map_or(job, |d| d[job]);
         let f = &p.functions[id];
         Verify {
             p,
@@ -198,7 +297,7 @@ fn verify_program(p: &Program, threads: usize) -> Result<()> {
     }) {
         result?;
     }
-    Ok(())
+    Ok(p.functions.len() - jobs)
 }
 struct Verify<'a> {
     p: &'a Program,
@@ -304,13 +403,7 @@ impl Verify<'_> {
                     .functions
                     .get(id)
                     .ok_or_else(|| format!("unknown function {id}"))?;
-                self.ty(Type::FnPtr(
-                    f.params
-                        .iter()
-                        .map(|a| (a.mode, f.locals[a.local.0].ty))
-                        .collect(),
-                    f.result,
-                ))
+                self.ty(f.pointer_type())
             }
             Operand::Read(ref p) => self.place(p),
             Operand::U32(_) => self.ty(Type::U32),
@@ -552,10 +645,7 @@ impl Verify<'_> {
                     .functions
                     .get(*id)
                     .ok_or_else(|| format!("unknown function {id}"))?;
-                self.arguments(
-                    args,
-                    f.params.iter().map(|a| (a.mode, f.locals[a.local.0].ty)),
-                )?;
+                self.arguments(args, parameters(f))?;
                 Ok(f.result)
             }
             Value::Struct(id, fields) => {

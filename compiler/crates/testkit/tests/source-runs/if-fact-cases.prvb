@@ -10,10 +10,10 @@ struct R {
 }
 
 logic fn step_within(o: R, b: R, a: R, w: @(o.s <= b.s && b.e === o.e),
-    st: @(if b.s < b.e { a.s === b.s + 1 && a.e === b.e } else { a === b }))
+    st: @(if decide!(b.s < b.e) { a.s === b.s + 1 && a.e === b.e } else { a === b }))
     -> @(o.s <= a.s && a.e === o.e) { _ }
 
-logic fn below(b: R, a: R, st: @(if b.s < b.e { a.s === b.s + 1 } else { a.s === b.s }), h: @(b.s < b.e))
+logic fn below(b: R, a: R, st: @(if decide!(b.s < b.e) { a.s === b.s + 1 } else { a.s === b.s }), h: @(b.s < b.e))
     -> @(a.s <= b.e) { _ }
 
 logic fn absurd(b: R, a: R, x: @(!(b.s < b.e)), h: @(b.s < b.e)) -> @(a.s <= b.e) { _ }

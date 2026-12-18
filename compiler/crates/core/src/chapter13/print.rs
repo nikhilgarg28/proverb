@@ -535,6 +535,7 @@ fn call(st: &Store, f: &Target, args: &[Arg], largs: &[LArg], bs: &[String], ap:
 
 pub fn rval(st: &Store, r: &RVal) -> String {
     match r {
+        RVal::Term { value } => format!("term {}", term(st, value)),
         RVal::Use { o } => operand(st, o),
         RVal::Call {
             f,
@@ -620,14 +621,18 @@ fn any_built(st: &Store, t: &Ty, witnesses: &[Ty], logical: &[Tm]) -> String {
     )
 }
 
-/// `[x -> v, ..]`, nothing when nothing is listed.
-fn listed(xs: &[(String, String)]) -> String {
+/// `[x -> v, ..]`, with `x -> v := t` for a defined variable, nothing
+/// when nothing is listed.
+fn listed(st: &Store, xs: &[super::Listed]) -> String {
     if xs.is_empty() {
         String::new()
     } else {
         format!(
             "[{}]",
-            commas(xs.iter().map(|(x, v)| format!("{x} -> {v}")))
+            commas(xs.iter().map(|l| match &l.value {
+                None => format!("{} -> {}", l.place, l.var),
+                Some(t) => format!("{} -> {} := {}", l.place, l.var, term(st, t)),
+            }))
         )
     }
 }
@@ -741,7 +746,7 @@ pub fn stmt(st: &Store, out: &mut String, d: usize, mut s: &Stmt) {
                 line(
                     out,
                     d,
-                    &format!("join {j}{}{} = {{", listed(ls), params(st, ps)),
+                    &format!("join {j}{}{} = {{", listed(st, ls), params(st, ps)),
                 );
                 stmt(st, out, d + 1, body);
                 line(out, d, "} in");
@@ -775,8 +780,8 @@ pub fn stmt(st: &Store, out: &mut String, d: usize, mut s: &Stmt) {
                     d,
                     &format!(
                         "loop {l}{}({ps}) exit {}{} {{",
-                        listed(ls),
-                        listed(exit_listed),
+                        listed(st, ls),
+                        listed(st, exit_listed),
                         params(st, exit_params)
                     ),
                 );
@@ -865,9 +870,19 @@ pub fn stmt(st: &Store, out: &mut String, d: usize, mut s: &Stmt) {
                 x,
                 key,
                 pin,
+                facts,
                 rest,
             } => (
-                format!("enter {v} := {}(&{x}) -> ({key}, {pin});", target(st, f)),
+                format!(
+                    "enter {v} := {}(&{x}) -> ({});",
+                    target(st, f),
+                    std::iter::once(key)
+                        .chain(std::iter::once(pin))
+                        .chain(facts)
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
                 rest,
             ),
             Stmt::AnyHold {
@@ -1009,6 +1024,9 @@ fn intrinsic(i: Intrinsic) -> String {
             CmpOp::Ge => "ge",
         }
         .into(),
+        Intrinsic::CharFrom => "char_from".into(),
+        Intrinsic::CharCode => "char_code".into(),
+        Intrinsic::FloatBits => "float_bits".into(),
         Intrinsic::Not => "not".into(),
         Intrinsic::Neg { mode: m } => format!("neg {}", op_mode(m)),
         Intrinsic::Convert { mode: m } => format!("convert {}", op_mode(m)),
@@ -1042,7 +1060,13 @@ fn flags(s: &FnSig) -> String {
     for (on, attr) in [
         (s.erased, "#[erased]".to_string()),
         (intrinsic.is_some(), intrinsic.unwrap_or_default()),
-        (s.scope_enter, "#[scope_enter]".into()),
+        (
+            s.scope_enter.is_some(),
+            format!(
+                "#[scope_enter({})]",
+                s.scope_enter.as_deref().unwrap_or_default()
+            ),
+        ),
         (s.scope_exit, "#[scope_exit]".into()),
         (s.c_abi, "#[c_abi]".into()),
         (s.drop_def, "#[drop_def]".into()),
@@ -1112,11 +1136,12 @@ fn drop_attr(drop: &Option<String>) -> String {
 
 fn struct_decl(st: &Store, s: &StructDecl) -> String {
     format!(
-        "{}{}{}{}struct {}{} {{ {} }}\n",
+        "{}{}{}{}{}struct {}{} {{ {} }}\n",
         if s.plain { "#[plain]\n" } else { "" },
         if s.linear { "#[linear]\n" } else { "" },
         if s.copy { "#[copy]\n" } else { "" },
         drop_attr(&s.drop),
+        if s.c_abi { "#[c_abi]\n" } else { "" },
         s.name,
         generics(
             s.type_params.iter().map(|x| ty_param(st, x)).collect(),
@@ -1135,8 +1160,9 @@ fn enum_decl(st: &Store, e: &EnumDecl) -> String {
         }
     });
     format!(
-        "{}{}{}enum {}{} {{ {} }}\n",
+        "{}{}{}{}enum {}{} {{ {} }}\n",
         if e.plain { "#[plain]\n" } else { "" },
+        if e.linear { "#[linear]\n" } else { "" },
         if e.copy { "#[copy]\n" } else { "" },
         drop_attr(&e.drop),
         e.name,
@@ -1172,7 +1198,24 @@ fn trait_decl(st: &Store, t: &TraitDecl) -> String {
         &format!("interface := {};", term(st, &t.interface)),
     );
     for n in &t.assocs {
-        line(&mut out, 1, &format!("type {n};"));
+        let mut bounds = vec![];
+        if t.maybe_linear_assocs.contains(n) {
+            bounds.push("?Discard".to_string());
+        }
+        if t.copy_assocs.contains(n) {
+            bounds.push("Copy".to_string());
+        }
+        for (name, b) in &t.assoc_bounds {
+            if name == n {
+                bounds.push(bound(st, b));
+            }
+        }
+        let sep = if bounds.is_empty() { "" } else { ": " };
+        line(
+            &mut out,
+            1,
+            &format!("type {n}{sep}{};", bounds.join(" + ")),
+        );
     }
     for (m, s) in &t.members {
         for l in format!("{};", signature(st, "fn", m, s)).split('\n') {

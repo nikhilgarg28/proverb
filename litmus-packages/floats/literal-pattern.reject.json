@@ -1,0 +1,16 @@
+{
+  "question": "Is a float literal a pattern?",
+  "spec": [
+    "ops.float.pattern"
+  ],
+  "rfc": "0060",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn is_zero(x: f64) -> bool {\n    match x { 0.0 => true, _ => false }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "float literal"
+  }
+}

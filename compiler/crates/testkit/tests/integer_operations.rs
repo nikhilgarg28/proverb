@@ -1,56 +1,9 @@
-//! Source operations, including dictionary bodies, compared across all backends.
-use proverb_core::generics::specialize::Specialized;
-use proverb_resolve::{PackageSource, resolve};
-
-fn elaborate(text: &str) -> proverb_core::Program {
-    let resolved = resolve(vec![PackageSource {
-        name: "integer_operations".into(),
-        standard: false,
-        shown_under: "integer_operations".into(),
-        files: vec![("main.prvb".into(), text.into())],
-    }]);
-    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
-    let checked = proverb_types::check_with_locals(&resolved, 1);
-    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
-    let output = proverb_elab::elaborate(&resolved, &checked, 1);
-    assert!(output.diags.is_empty(), "{}", output.render(&resolved));
-    proverb_core::check_program(&output.program).unwrap();
-    output.program
-}
+#[path = "common/source.rs"]
+mod source;
+use source::compare as compare_with_c_portable;
 
 fn compare(source: &str, expected: &str) {
     compare_with_c_portable(source, expected, false);
-}
-
-fn compare_with_c_portable(source: &str, expected: &str, portable_int128: bool) {
-    let original = elaborate(source);
-    let specialized = Specialized::new(&original).unwrap();
-    for program in [&original, specialized.program()] {
-        for optimize in [false, true] {
-            assert_eq!(
-                proverb_testkit::run_program(program, optimize, true).unwrap(),
-                expected,
-                "C optimize={optimize}"
-            );
-            if portable_int128 {
-                assert_eq!(
-                    proverb_testkit::run_program_portable_int128(program, optimize, true).unwrap(),
-                    expected,
-                    "portable C optimize={optimize}"
-                );
-            }
-            assert_eq!(
-                proverb_testkit::run_cranelift(program, optimize).unwrap(),
-                expected,
-                "Cranelift optimize={optimize}"
-            );
-            assert_eq!(
-                proverb_testkit::run_llvm(program, optimize).unwrap(),
-                expected,
-                "LLVM optimize={optimize}"
-            );
-        }
-    }
 }
 
 #[test]
@@ -58,21 +11,31 @@ fn integer_operations_from_source() {
     compare(
         r#"
 struct Word { value: u32 }
-fn bits<T>(owner: &T, x: u32, count: u32) -> u32 {
-    assert(count < 32);
-    ((x << count) | (x >> count)) ^ !x
+fn trim_word(word: &mut Word) needs(&Abort) {
+    assert(word.value == 508);
+    word.value <<= 1;
+    word.value >>= 2;
+    word.value %= 31;
 }
-fn modulo_shift(n: u32) -> u32 { 1u32 << (n % 32) }
-fn ackermann(n: u32) -> u32 {
+fn trim(n: &mut u32) needs(&Abort) {
+    assert(n == 508);
+    n <<= 1; n >>= 2; n %= 31;
+}
+fn bits<T>(owner: &T, x: u32, count: u32) -> u32 needs(&Abort) {
+    assert(count < 32);
+    ((x.wrapping_shl(count)) | (x >> count)) ^ !x
+}
+fn modulo_shift(n: u32) -> u32 { 1u32.wrapping_shl(n % 32) }
+fn ackermann(n: u32) -> u32 needs(&Abort) {
     assert(n < 13);
-    (8u32 << n) - 3
+    8u32.wrapping_shl(n).wrapping_sub(3)
 }
 fn reset(n: &mut u32) -> u32 { n = 0; 1 }
 fn parity(n: u32) -> bool { (n & 1) == (n % 2) }
 fn remainder(n: u32, divisor: u32) -> u32 {
     if divisor != 0 { n % divisor } else { 0 }
 }
-fn main() -> u32 {
+fn main() -> u32 needs(Abort) {
     let mut before = 8u32;
     let saved = before | reset(&mut before);
     assert(saved == 9);
@@ -85,8 +48,8 @@ fn main() -> u32 {
     assert(remainder(17, 0) == 0);
     assert(parity(4294967295));
     assert((1u32 << 31) == 2147483648);
-    assert((2147483648u32 << 1) == 0);
-    assert((4294967295u32 << 1) == 4294967294);
+    assert((2147483648u32.wrapping_shl(1)) == 0);
+    assert((4294967295u32.wrapping_shl(1)) == 4294967294);
     assert((2147483648u32 >> 31) == 1);
     assert(!0u32 == 4294967295);
     assert(!4294967295u32 == 0);
@@ -94,15 +57,13 @@ fn main() -> u32 {
     word.value &= 255;
     word.value |= 256;
     word.value ^= 3;
-    word.value <<= 1;
-    word.value >>= 2;
-    word.value %= 31;
+    trim_word(&mut word);
     assert(word.value == 6);
     let mut n = 4294967295u32;
-    n &= 255; n |= 256; n ^= 3; n <<= 1; n >>= 2; n %= 31;
+    n &= 255; n |= 256; n ^= 3; trim(&mut n);
     assert(n == word.value);
     let mut alias = &mut word.value;
-    alias <<= 1;
+    assert(alias == 6); alias <<= 1;
     assert(alias == 12);
     let yes = true; let no = false;
     assert(bits(&yes, 2147483648, 31) == 2147483646);
@@ -118,8 +79,8 @@ fn main() -> u32 {
 fn boolean_bits_are_eager_and_keep_boolean_results() {
     compare(
         r#"
-fn tick(count: &mut u32, value: bool) -> bool { count = count + 1; value }
-fn main() -> u32 {
+fn tick(count: &mut u32, value: bool) -> bool { count = count.wrapping_add(1); value }
+fn main() -> u32 needs(Abort) {
     let mut count = 0u32;
     assert(!(false & tick(&mut count, true)));
     assert(true | tick(&mut count, false));
@@ -141,8 +102,8 @@ fn main() -> u32 {
 #[test]
 fn explicit_checks_abort_before_invalid_operations() {
     for source in [
-        "fn shift(n: u32) -> u32 { assert(n < 32); 1u32 << n } fn main() -> u32 { shift(32) }",
-        "fn rem(d: u32) -> u32 { assert(d != 0); 7u32 % d } fn main() -> u32 { rem(0) }",
+        "fn shift(n: u32) -> u32 needs(Abort) { assert(n < 32); 1u32.wrapping_shl(n) } fn main() -> u32 needs(Abort) { shift(32) }",
+        "fn rem(d: u32) -> u32 needs(Abort) { assert(d != 0); 7u32 % d } fn main() -> u32 needs(Abort) { rem(0) }",
     ] {
         compare(source, "aborts");
     }
@@ -163,20 +124,34 @@ fn all_integer_widths_signedness_and_target_types() {
         let last = bits - 1;
         let sign_checks = if signed {
             format!(
-                "let neg: {ty} = -43; assert(neg / 2 == -21); assert(neg % 2 == -1); assert(neg / -2 == 21); assert(neg % -2 == -1); assert(neg >> 1 == -22); assert(-neg == 43); assert(!neg == 42); assert(neg < 0); assert(neg != 0); assert(neg == -43); assert((neg << 1) == -86); assert((lo >> {last}u32) == -1); assert((lo << 1u32) == 0); assert((1{ty} << {last}u32) == lo);"
+                "let neg: {ty} = -43; assert(neg / 2 == -21); assert(neg % 2 == -1); assert(neg / -2 == 21); assert(neg % -2 == -1); assert(neg >> 1 == -22); assert(-neg == 43); assert(!neg == 42); assert(neg < 0); assert(neg != 0); assert(neg == -43); assert((neg << 1) == -86); assert((lo >> {last}u32) == -1); assert((lo.wrapping_shl(1u32)) == 0); assert((1{ty}.wrapping_shl({last}u32)) == lo);"
             )
         } else {
             format!(
-                "assert(!0{ty} == {max}); assert((hi << 1) == {minus});",
+                "assert(!0{ty} == {max}); assert((hi.wrapping_shl(1)) == {minus});",
                 minus = max - 1
             )
         };
         compare(
             &format!(
                 r#"
-fn id<T: Copy>(x: T) -> T {{ x }}
-fn math<T>(owner: &T, x: {ty}) -> {ty} {{ let mut a = x; a += 1; a *= 2; a -= 2; a /= 2; a %= 100; a <<= 1; a >>= 1; a &= 63; a |= 0; a ^= 0; a }}
-fn main() -> u32 {{
+fn id<T: Copy>(x: T) -> (r: T) gives(@(r === x)) {{ x }}
+// Two functions: one chain of every compound operator would take more
+// facts than `linear` considers (`logic.hole.linear.facts`).
+fn arith(x: {ty}) -> (r: {ty}) needs(&Abort, @(x === 42)) gives(@(r === 42)) {{
+    let mut a = x;
+    a += 1; assert(a == 43);
+    a *= 2; assert(a == 86);
+    a -= 2; a /= 2; a %= 100; assert(a == 42);
+    a
+}}
+fn math<T>(owner: &T, x: {ty}) -> {ty} needs(&Abort, @(x === 42)) {{
+    let mut a = arith(x);
+    a <<= 1; a >>= 1;
+    a &= 63; a |= 0; a ^= 0;
+    a
+}}
+fn main() -> u32 needs(Abort) {{
     let hi: {ty} = {max}; let lo: {ty} = {min};
     let owner = true; assert(math(&owner, id(42{ty})) == 42); assert((hi >> {last}u32) == {top});
     assert((lo | hi) == {all}); assert((hi ^ hi) == 0); assert((hi & 1) == 1);
@@ -206,18 +181,22 @@ fn checked_arithmetic_aborts_at_every_width() {
         };
         let max = (1i128 << (bits - u32::from(signed))) - 1;
         let min = if signed { -(1i128 << (bits - 1)) } else { 0 };
+        let checked = |op: &str| format!("let (r, overflow) = {op}; assert(!overflow); r");
         let mut expressions = vec![
-            format!("x + 1{ty}"),
-            format!("y - 1{ty}"),
-            format!("x * 2{ty}"),
+            checked("x.overflowing_add(1)"),
+            checked("y.overflowing_sub(1)"),
+            checked("x.overflowing_mul(2)"),
         ];
         if signed {
-            expressions.extend([format!("y / -1{ty}"), "-y".into()]);
+            expressions.extend([
+                format!("assert(y != {min}); y / -1"),
+                format!("assert(y != {min}); -y"),
+            ]);
         }
         for expression in expressions {
             compare(
                 &format!(
-                    "fn f(x: {ty}, y: {ty}) -> {ty} {{ {expression} }} fn main() -> {ty} {{ f({max}, {min}) }}"
+                    "fn f(x: {ty}, y: {ty}) -> {ty} needs(Abort) {{ {expression} }} fn main() -> {ty} needs(Abort) {{ f({max}, {min}) }}"
                 ),
                 "aborts",
             );
@@ -231,8 +210,8 @@ fn arithmetic_reads_the_left_operand_before_rhs_effects() {
         compare(
             &format!(
                 r#"
-fn reset(x: &mut {ty}) -> {ty} {{ x = 100; 2 }}
-fn main() -> u32 {{
+fn reset(x: &mut {ty}) -> (r: {ty}) gives(@(r === 2)) {{ x = 100; 2 }}
+fn main() -> u32 needs(Abort) {{
   let mut x: {ty} = 40;
   assert(x + reset(&mut x) == 42);
   x = 40; x += reset(&mut x); assert(x == 42);
@@ -256,17 +235,17 @@ fn wide_integer_arithmetic_preserves_both_limbs() {
     compare_with_c_portable(
         r#"
 struct Wide { n: u128 }
-fn from_copy<T: Copy>(n: T) -> T { n }
-fn divide(n: u128, d: u128) -> u128 {
+fn from_copy<T: Copy>(n: T) -> (r: T) gives(@(r === n)) { n }
+fn divide(n: u128, d: u128) -> u128 needs(&Abort) {
     assert(d != 0);
-    n / d + n % d
+    (n / d).wrapping_add(n % d)
 }
-fn signed_ops(n: i128, d: i128) -> i128 {
+fn signed_ops(n: i128, d: i128) -> i128 needs(&Abort) {
     assert(d != 0);
     assert(d != -1);
-    n / d + n % d
+    (n / d).wrapping_add(n % d)
 }
-fn main() -> u128 {
+fn main() -> u128 needs(Abort) {
     let high = 1u128 << 127;
     let mut x = Wide { n: from_copy(0xffff_ffff_ffff_ffff_ffff_ffff_ffff_ffffu128) };
     assert(x.n > high);
@@ -274,13 +253,14 @@ fn main() -> u128 {
     assert(signed_ops(-18446744073709551617, -2) == 9223372036854775807);
     let min = -170141183460469231731687303715884105728i128;
     assert((min >> 127) == -1);
-    assert((1i128 << 127) == min);
-    assert(min * 1 == min);
+    assert((1i128.wrapping_shl(127)) == min);
+    let (product, overflow) = min.overflowing_mul(1);
+    assert(!overflow); assert(product == min);
     assert((!min) == 170141183460469231731687303715884105727);
     assert((!x.n) == 0);
     x.n ^= 3;
     x.n |= 1;
-    x.n += 2;
+    assert(x.n == 340282366920938463463374607431768211453); x.n += 2;
     x.n
 }
 "#,
@@ -309,10 +289,16 @@ fn wide_checked_operations_abort_without_wrapping() {
             "/",
         ),
     ] {
-        let guard = if op == "/" { "assert(b != 0);" } else { "" };
+        let expression = match op {
+            "/" => "assert(b != 0); if b == -1 { assert(a != -170141183460469231731687303715884105728); a / b } else { a / b }".to_string(),
+            op => {
+                let method = match op { "+" => "add", "-" => "sub", "*" => "mul", _ => unreachable!() };
+                format!("let (r, overflow) = a.overflowing_{method}(b); assert(!overflow); r")
+            }
+        };
         compare_with_c_portable(
             &format!(
-                "fn f(a: {ty}, b: {ty}) -> {ty} {{ {guard} a {op} b }} fn main() -> {ty} {{ f({lhs}, {rhs}) }}"
+                "fn f(a: {ty}, b: {ty}) -> {ty} needs(Abort) {{ {expression} }} fn main() -> {ty} needs(Abort) {{ f({lhs}, {rhs}) }}"
             ),
             "aborts",
             true,
@@ -325,25 +311,25 @@ fn portable_wide_arithmetic_matches_full_width_oracles() {
     use std::fmt::Write;
     let mut source = String::from(
         r#"
-fn unsigned_div(a: u128, b: u128, quotient: u128, remainder: u128) {
+fn unsigned_div(a: u128, b: u128, quotient: u128, remainder: u128) needs(&Abort) {
     assert(b != 0);
     assert(a / b == quotient);
     assert(a % b == remainder);
 }
-fn signed_div(a: i128, b: i128, quotient: i128, remainder: i128) {
+fn signed_div(a: i128, b: i128, quotient: i128, remainder: i128) needs(&Abort) {
     assert(b != 0);
     assert(b != -1);
     assert(a / b == quotient);
     assert(a % b == remainder);
 }
-fn product(a: u128, b: u128, expected: u128) { assert(a * b == expected); }
-fn shifts(a: u128, b: i128, n: u32, left: u128, right: u128, arithmetic: i128) {
+fn product(a: u128, b: u128, expected: u128) needs(&Abort) { let (p, overflow) = a.overflowing_mul(b); assert(!overflow); assert(p == expected); }
+fn shifts(a: u128, b: i128, n: u32, left: u128, right: u128, arithmetic: i128) needs(&Abort) {
     assert(n < 128);
-    assert(a << n == left);
+    assert(a.wrapping_shl(n) == left);
     assert(a >> n == right);
     assert(b >> n == arithmetic);
 }
-fn main() -> u32 {
+fn main() -> u32 needs(Abort) {
 "#,
     );
     let mut seed = 127_841u64;
@@ -395,52 +381,5 @@ fn main() -> u32 {
         .unwrap();
     }
     source.push_str("    42\n}\n");
-    let program = elaborate(&source);
-    for optimize in [false, true] {
-        assert_eq!(
-            proverb_testkit::run_program_portable_int128(&program, optimize, true).unwrap(),
-            "returns 42"
-        );
-    }
-}
-
-#[test]
-fn public_headers_and_trusted_bindings_keep_wide_layouts_private() {
-    let source = elaborate(
-        r#"
-fn wide() -> u128 { 18446744073709551616u128 }
-pub extern fn answer() -> u32 { if wide() == 18446744073709551616u128 { 42 } else { 0 } }
-"#,
-    );
-    let mut ir = proverb_erase::erase(&proverb_erase::Checked::new(&source).unwrap(), 1).unwrap();
-    let header = proverb_backend_c::header(&ir).unwrap();
-    assert!(header.contains("uint32_t answer(void)"));
-    for private in ["pv_i128", "pv_u128", "PROVERB_FORCE_PORTABLE_INT128"] {
-        assert!(!header.contains(private), "{header}");
-    }
-    let c = proverb_backend_c::emit(&ir, &proverb_backend_c::Options::default()).unwrap();
-    let c = format!(
-        r#"
-#undef __SIZEOF_INT128__
-{c}
-#ifdef PV_HAS_NATIVE_INT128
-#error "private selection macro escaped"
-#endif
-int main(void) {{ puts(answer() == 42 ? "correct" : "incorrect"); return 0; }}
-"#
-    );
-    assert_eq!(proverb_testkit::run_c(&c, true, true).unwrap(), "correct");
-    let wide = ir.functions.iter_mut().find(|f| f.name == "wide").unwrap();
-    wide.body = None;
-    wide.statements.clear();
-    let mut options = proverb_backend_c::Options::default();
-    options.bindings.insert(
-        "wide".into(),
-        proverb_backend_c::Binding::External("host_wide".into()),
-    );
-    let err = proverb_backend_c::emit(&ir, &options).unwrap_err();
-    assert!(
-        err.contains("private 128-bit integer representation"),
-        "{err}"
-    );
+    compare_with_c_portable(&source, "returns 42", true);
 }

@@ -53,7 +53,7 @@ pub(crate) fn scope_key(node: u32) -> String {
 }
 
 pub(crate) fn alive_item(resolved: &Resolved, id: proverb_resolve::ItemId) -> bool {
-    resolved.world.is_std_item(id, "lifetime", "Alive")
+    resolved.world.is_lang(id, "alive")
 }
 
 // Only a shared, unconditional input can be split. A named tuple needs a
@@ -202,9 +202,8 @@ pub(crate) fn contract(
                     .chain(&signature.logical_results)
                     .find(|g| {
                         g.decl == local.decl
-                            && g.opaque_index.is_some_and(|ty| {
-                                resolved.world.is_std_item(ty, "lifetime", "Lifetime")
-                            })
+                            && g.opaque_index
+                                .is_some_and(|ty| resolved.world.is_lang(ty, "lifetime"))
                     }),
                 _ => None,
             });

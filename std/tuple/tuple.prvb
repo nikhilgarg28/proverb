@@ -6,7 +6,15 @@
 // are lexicographic, deciding at the first component that differs.
 
 use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};
+use std::logical::{PartialEquiv, Equiv};
 use std::option::Option;
+
+impl PartialEquiv for () {
+    logic fn equiv(a: Self, b: Self) -> Prop
+    {
+        a === b
+    }
+}
 
 impl PartialEq for () {
     fn eq(&self, other: &Self) -> (r: bool)
@@ -16,6 +24,7 @@ impl PartialEq for () {
     }
 }
 
+impl Equiv for () {}
 impl Eq for () {}
 
 impl PartialOrd for () {
@@ -33,6 +42,13 @@ impl Ord for () {
     }
 }
 
+impl<A0: ?Discard + PartialEquiv> PartialEquiv for (A0,) {
+    logic fn equiv(a: Self, b: Self) -> Prop
+    {
+        a.0 == b.0
+    }
+}
+
 impl<A0: ?Discard + PartialEq> PartialEq for (A0,) {
     fn eq(&self, other: &Self) -> (r: bool)
         gives(@(r <==> self == other))
@@ -45,6 +61,7 @@ impl<A0: ?Discard + PartialEq> PartialEq for (A0,) {
     }
 }
 
+impl<A0: ?Discard + Equiv> Equiv for (A0,) {}
 impl<A0: ?Discard + Eq> Eq for (A0,) {}
 
 impl<A0: ?Discard + PartialOrd> PartialOrd for (A0,) {
@@ -70,6 +87,14 @@ impl<A0: ?Discard + Ord> Ord for (A0,) {
     }
 }
 
+impl<A0: ?Discard + PartialEquiv, A1: ?Discard + PartialEquiv> PartialEquiv for (A0, A1) {
+    logic fn equiv(a: Self, b: Self) -> Prop
+    {
+        a.0 == b.0
+            && a.1 == b.1
+    }
+}
+
 impl<A0: ?Discard + PartialEq, A1: ?Discard + PartialEq> PartialEq for (A0, A1) {
     fn eq(&self, other: &Self) -> (r: bool)
         gives(@(r <==> self == other))
@@ -83,6 +108,7 @@ impl<A0: ?Discard + PartialEq, A1: ?Discard + PartialEq> PartialEq for (A0, A1) 
     }
 }
 
+impl<A0: ?Discard + Equiv, A1: ?Discard + Equiv> Equiv for (A0, A1) {}
 impl<A0: ?Discard + Eq, A1: ?Discard + Eq> Eq for (A0, A1) {}
 
 impl<A0: ?Discard + PartialOrd, A1: ?Discard + PartialOrd> PartialOrd for (A0, A1) {
@@ -115,6 +141,19 @@ impl<A0: ?Discard + Ord, A1: ?Discard + Ord> Ord for (A0, A1) {
 }
 
 impl<
+    A0: ?Discard + PartialEquiv,
+    A1: ?Discard + PartialEquiv,
+    A2: ?Discard + PartialEquiv,
+> PartialEquiv for (A0, A1, A2) {
+    logic fn equiv(a: Self, b: Self) -> Prop
+    {
+        a.0 == b.0
+            && a.1 == b.1
+            && a.2 == b.2
+    }
+}
+
+impl<
     A0: ?Discard + PartialEq,
     A1: ?Discard + PartialEq,
     A2: ?Discard + PartialEq,
@@ -132,6 +171,11 @@ impl<
     }
 }
 
+impl<
+    A0: ?Discard + Equiv,
+    A1: ?Discard + Equiv,
+    A2: ?Discard + Equiv,
+> Equiv for (A0, A1, A2) {}
 impl<
     A0: ?Discard + Eq,
     A1: ?Discard + Eq,
@@ -182,6 +226,21 @@ impl<
 }
 
 impl<
+    A0: ?Discard + PartialEquiv,
+    A1: ?Discard + PartialEquiv,
+    A2: ?Discard + PartialEquiv,
+    A3: ?Discard + PartialEquiv,
+> PartialEquiv for (A0, A1, A2, A3) {
+    logic fn equiv(a: Self, b: Self) -> Prop
+    {
+        a.0 == b.0
+            && a.1 == b.1
+            && a.2 == b.2
+            && a.3 == b.3
+    }
+}
+
+impl<
     A0: ?Discard + PartialEq,
     A1: ?Discard + PartialEq,
     A2: ?Discard + PartialEq,
@@ -201,6 +260,12 @@ impl<
     }
 }
 
+impl<
+    A0: ?Discard + Equiv,
+    A1: ?Discard + Equiv,
+    A2: ?Discard + Equiv,
+    A3: ?Discard + Equiv,
+> Equiv for (A0, A1, A2, A3) {}
 impl<
     A0: ?Discard + Eq,
     A1: ?Discard + Eq,
@@ -260,6 +325,23 @@ impl<
 }
 
 impl<
+    A0: ?Discard + PartialEquiv,
+    A1: ?Discard + PartialEquiv,
+    A2: ?Discard + PartialEquiv,
+    A3: ?Discard + PartialEquiv,
+    A4: ?Discard + PartialEquiv,
+> PartialEquiv for (A0, A1, A2, A3, A4) {
+    logic fn equiv(a: Self, b: Self) -> Prop
+    {
+        a.0 == b.0
+            && a.1 == b.1
+            && a.2 == b.2
+            && a.3 == b.3
+            && a.4 == b.4
+    }
+}
+
+impl<
     A0: ?Discard + PartialEq,
     A1: ?Discard + PartialEq,
     A2: ?Discard + PartialEq,
@@ -281,6 +363,13 @@ impl<
     }
 }
 
+impl<
+    A0: ?Discard + Equiv,
+    A1: ?Discard + Equiv,
+    A2: ?Discard + Equiv,
+    A3: ?Discard + Equiv,
+    A4: ?Discard + Equiv,
+> Equiv for (A0, A1, A2, A3, A4) {}
 impl<
     A0: ?Discard + Eq,
     A1: ?Discard + Eq,
@@ -349,6 +438,25 @@ impl<
 }
 
 impl<
+    A0: ?Discard + PartialEquiv,
+    A1: ?Discard + PartialEquiv,
+    A2: ?Discard + PartialEquiv,
+    A3: ?Discard + PartialEquiv,
+    A4: ?Discard + PartialEquiv,
+    A5: ?Discard + PartialEquiv,
+> PartialEquiv for (A0, A1, A2, A3, A4, A5) {
+    logic fn equiv(a: Self, b: Self) -> Prop
+    {
+        a.0 == b.0
+            && a.1 == b.1
+            && a.2 == b.2
+            && a.3 == b.3
+            && a.4 == b.4
+            && a.5 == b.5
+    }
+}
+
+impl<
     A0: ?Discard + PartialEq,
     A1: ?Discard + PartialEq,
     A2: ?Discard + PartialEq,
@@ -372,6 +480,14 @@ impl<
     }
 }
 
+impl<
+    A0: ?Discard + Equiv,
+    A1: ?Discard + Equiv,
+    A2: ?Discard + Equiv,
+    A3: ?Discard + Equiv,
+    A4: ?Discard + Equiv,
+    A5: ?Discard + Equiv,
+> Equiv for (A0, A1, A2, A3, A4, A5) {}
 impl<
     A0: ?Discard + Eq,
     A1: ?Discard + Eq,
@@ -449,6 +565,27 @@ impl<
 }
 
 impl<
+    A0: ?Discard + PartialEquiv,
+    A1: ?Discard + PartialEquiv,
+    A2: ?Discard + PartialEquiv,
+    A3: ?Discard + PartialEquiv,
+    A4: ?Discard + PartialEquiv,
+    A5: ?Discard + PartialEquiv,
+    A6: ?Discard + PartialEquiv,
+> PartialEquiv for (A0, A1, A2, A3, A4, A5, A6) {
+    logic fn equiv(a: Self, b: Self) -> Prop
+    {
+        a.0 == b.0
+            && a.1 == b.1
+            && a.2 == b.2
+            && a.3 == b.3
+            && a.4 == b.4
+            && a.5 == b.5
+            && a.6 == b.6
+    }
+}
+
+impl<
     A0: ?Discard + PartialEq,
     A1: ?Discard + PartialEq,
     A2: ?Discard + PartialEq,
@@ -474,6 +611,15 @@ impl<
     }
 }
 
+impl<
+    A0: ?Discard + Equiv,
+    A1: ?Discard + Equiv,
+    A2: ?Discard + Equiv,
+    A3: ?Discard + Equiv,
+    A4: ?Discard + Equiv,
+    A5: ?Discard + Equiv,
+    A6: ?Discard + Equiv,
+> Equiv for (A0, A1, A2, A3, A4, A5, A6) {}
 impl<
     A0: ?Discard + Eq,
     A1: ?Discard + Eq,
@@ -560,6 +706,29 @@ impl<
 }
 
 impl<
+    A0: ?Discard + PartialEquiv,
+    A1: ?Discard + PartialEquiv,
+    A2: ?Discard + PartialEquiv,
+    A3: ?Discard + PartialEquiv,
+    A4: ?Discard + PartialEquiv,
+    A5: ?Discard + PartialEquiv,
+    A6: ?Discard + PartialEquiv,
+    A7: ?Discard + PartialEquiv,
+> PartialEquiv for (A0, A1, A2, A3, A4, A5, A6, A7) {
+    logic fn equiv(a: Self, b: Self) -> Prop
+    {
+        a.0 == b.0
+            && a.1 == b.1
+            && a.2 == b.2
+            && a.3 == b.3
+            && a.4 == b.4
+            && a.5 == b.5
+            && a.6 == b.6
+            && a.7 == b.7
+    }
+}
+
+impl<
     A0: ?Discard + PartialEq,
     A1: ?Discard + PartialEq,
     A2: ?Discard + PartialEq,
@@ -587,6 +756,16 @@ impl<
     }
 }
 
+impl<
+    A0: ?Discard + Equiv,
+    A1: ?Discard + Equiv,
+    A2: ?Discard + Equiv,
+    A3: ?Discard + Equiv,
+    A4: ?Discard + Equiv,
+    A5: ?Discard + Equiv,
+    A6: ?Discard + Equiv,
+    A7: ?Discard + Equiv,
+> Equiv for (A0, A1, A2, A3, A4, A5, A6, A7) {}
 impl<
     A0: ?Discard + Eq,
     A1: ?Discard + Eq,
@@ -682,6 +861,31 @@ impl<
 }
 
 impl<
+    A0: ?Discard + PartialEquiv,
+    A1: ?Discard + PartialEquiv,
+    A2: ?Discard + PartialEquiv,
+    A3: ?Discard + PartialEquiv,
+    A4: ?Discard + PartialEquiv,
+    A5: ?Discard + PartialEquiv,
+    A6: ?Discard + PartialEquiv,
+    A7: ?Discard + PartialEquiv,
+    A8: ?Discard + PartialEquiv,
+> PartialEquiv for (A0, A1, A2, A3, A4, A5, A6, A7, A8) {
+    logic fn equiv(a: Self, b: Self) -> Prop
+    {
+        a.0 == b.0
+            && a.1 == b.1
+            && a.2 == b.2
+            && a.3 == b.3
+            && a.4 == b.4
+            && a.5 == b.5
+            && a.6 == b.6
+            && a.7 == b.7
+            && a.8 == b.8
+    }
+}
+
+impl<
     A0: ?Discard + PartialEq,
     A1: ?Discard + PartialEq,
     A2: ?Discard + PartialEq,
@@ -711,6 +915,17 @@ impl<
     }
 }
 
+impl<
+    A0: ?Discard + Equiv,
+    A1: ?Discard + Equiv,
+    A2: ?Discard + Equiv,
+    A3: ?Discard + Equiv,
+    A4: ?Discard + Equiv,
+    A5: ?Discard + Equiv,
+    A6: ?Discard + Equiv,
+    A7: ?Discard + Equiv,
+    A8: ?Discard + Equiv,
+> Equiv for (A0, A1, A2, A3, A4, A5, A6, A7, A8) {}
 impl<
     A0: ?Discard + Eq,
     A1: ?Discard + Eq,
@@ -815,6 +1030,33 @@ impl<
 }
 
 impl<
+    A0: ?Discard + PartialEquiv,
+    A1: ?Discard + PartialEquiv,
+    A2: ?Discard + PartialEquiv,
+    A3: ?Discard + PartialEquiv,
+    A4: ?Discard + PartialEquiv,
+    A5: ?Discard + PartialEquiv,
+    A6: ?Discard + PartialEquiv,
+    A7: ?Discard + PartialEquiv,
+    A8: ?Discard + PartialEquiv,
+    A9: ?Discard + PartialEquiv,
+> PartialEquiv for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9) {
+    logic fn equiv(a: Self, b: Self) -> Prop
+    {
+        a.0 == b.0
+            && a.1 == b.1
+            && a.2 == b.2
+            && a.3 == b.3
+            && a.4 == b.4
+            && a.5 == b.5
+            && a.6 == b.6
+            && a.7 == b.7
+            && a.8 == b.8
+            && a.9 == b.9
+    }
+}
+
+impl<
     A0: ?Discard + PartialEq,
     A1: ?Discard + PartialEq,
     A2: ?Discard + PartialEq,
@@ -846,6 +1088,18 @@ impl<
     }
 }
 
+impl<
+    A0: ?Discard + Equiv,
+    A1: ?Discard + Equiv,
+    A2: ?Discard + Equiv,
+    A3: ?Discard + Equiv,
+    A4: ?Discard + Equiv,
+    A5: ?Discard + Equiv,
+    A6: ?Discard + Equiv,
+    A7: ?Discard + Equiv,
+    A8: ?Discard + Equiv,
+    A9: ?Discard + Equiv,
+> Equiv for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9) {}
 impl<
     A0: ?Discard + Eq,
     A1: ?Discard + Eq,
@@ -959,6 +1213,35 @@ impl<
 }
 
 impl<
+    A0: ?Discard + PartialEquiv,
+    A1: ?Discard + PartialEquiv,
+    A2: ?Discard + PartialEquiv,
+    A3: ?Discard + PartialEquiv,
+    A4: ?Discard + PartialEquiv,
+    A5: ?Discard + PartialEquiv,
+    A6: ?Discard + PartialEquiv,
+    A7: ?Discard + PartialEquiv,
+    A8: ?Discard + PartialEquiv,
+    A9: ?Discard + PartialEquiv,
+    A10: ?Discard + PartialEquiv,
+> PartialEquiv for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10) {
+    logic fn equiv(a: Self, b: Self) -> Prop
+    {
+        a.0 == b.0
+            && a.1 == b.1
+            && a.2 == b.2
+            && a.3 == b.3
+            && a.4 == b.4
+            && a.5 == b.5
+            && a.6 == b.6
+            && a.7 == b.7
+            && a.8 == b.8
+            && a.9 == b.9
+            && a.10 == b.10
+    }
+}
+
+impl<
     A0: ?Discard + PartialEq,
     A1: ?Discard + PartialEq,
     A2: ?Discard + PartialEq,
@@ -992,6 +1275,19 @@ impl<
     }
 }
 
+impl<
+    A0: ?Discard + Equiv,
+    A1: ?Discard + Equiv,
+    A2: ?Discard + Equiv,
+    A3: ?Discard + Equiv,
+    A4: ?Discard + Equiv,
+    A5: ?Discard + Equiv,
+    A6: ?Discard + Equiv,
+    A7: ?Discard + Equiv,
+    A8: ?Discard + Equiv,
+    A9: ?Discard + Equiv,
+    A10: ?Discard + Equiv,
+> Equiv for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10) {}
 impl<
     A0: ?Discard + Eq,
     A1: ?Discard + Eq,
@@ -1114,6 +1410,37 @@ impl<
 }
 
 impl<
+    A0: ?Discard + PartialEquiv,
+    A1: ?Discard + PartialEquiv,
+    A2: ?Discard + PartialEquiv,
+    A3: ?Discard + PartialEquiv,
+    A4: ?Discard + PartialEquiv,
+    A5: ?Discard + PartialEquiv,
+    A6: ?Discard + PartialEquiv,
+    A7: ?Discard + PartialEquiv,
+    A8: ?Discard + PartialEquiv,
+    A9: ?Discard + PartialEquiv,
+    A10: ?Discard + PartialEquiv,
+    A11: ?Discard + PartialEquiv,
+> PartialEquiv for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11) {
+    logic fn equiv(a: Self, b: Self) -> Prop
+    {
+        a.0 == b.0
+            && a.1 == b.1
+            && a.2 == b.2
+            && a.3 == b.3
+            && a.4 == b.4
+            && a.5 == b.5
+            && a.6 == b.6
+            && a.7 == b.7
+            && a.8 == b.8
+            && a.9 == b.9
+            && a.10 == b.10
+            && a.11 == b.11
+    }
+}
+
+impl<
     A0: ?Discard + PartialEq,
     A1: ?Discard + PartialEq,
     A2: ?Discard + PartialEq,
@@ -1149,6 +1476,20 @@ impl<
     }
 }
 
+impl<
+    A0: ?Discard + Equiv,
+    A1: ?Discard + Equiv,
+    A2: ?Discard + Equiv,
+    A3: ?Discard + Equiv,
+    A4: ?Discard + Equiv,
+    A5: ?Discard + Equiv,
+    A6: ?Discard + Equiv,
+    A7: ?Discard + Equiv,
+    A8: ?Discard + Equiv,
+    A9: ?Discard + Equiv,
+    A10: ?Discard + Equiv,
+    A11: ?Discard + Equiv,
+> Equiv for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11) {}
 impl<
     A0: ?Discard + Eq,
     A1: ?Discard + Eq,

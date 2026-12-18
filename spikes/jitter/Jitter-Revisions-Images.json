@@ -1,0 +1,27 @@
+{
+  "common_functions": 63,
+  "functions_per_template": 64,
+  "native_emissions": 71,
+  "stats": [
+    {
+      "sum_private_kib": 1460,
+      "sum_pss_kib": 5642,
+      "templates": 1
+    },
+    {
+      "sum_private_kib": 1552,
+      "sum_pss_kib": 7842,
+      "templates": 2
+    },
+    {
+      "sum_private_kib": 3104,
+      "sum_pss_kib": 10556,
+      "templates": 4
+    },
+    {
+      "sum_private_kib": 6208,
+      "sum_pss_kib": 14464,
+      "templates": 8
+    }
+  ]
+}

@@ -731,7 +731,24 @@ pub fn fill(st: &mut Store, t: TmId, fs: &[(u32, TmId)]) -> TmId {
     TmId(st.rewrite(
         t.0,
         &|i| !i.has_hole() && !i.has_now(),
-        &mut |_, n| {
+        &mut |st, n| {
+            // Read the component of a known current value directly, like
+            // Kernel::part. A dependent sibling can mention fields which
+            // cannot be reconstructed as a standalone product in logic.
+            // Only a checked current value qualifies, never a written term.
+            if n.tag == tag::FIELD
+                && let View::Now { id, .. } = st.tm_view(TmId(Id(n.ops[0])))
+                && let Some((_, value)) = fs.iter().find(|(i, _)| *i == id)
+                && let View::Record { s, values } = st.tm_view(*value)
+                && let ShapeView::Record { fields, .. } = st.shape_view(s)
+            {
+                return st
+                    .parts_items(fields)
+                    .iter()
+                    .zip(st.tms_items(values))
+                    .find(|((name, _), _)| *name == Sym(n.ops[1]))
+                    .map(|(_, t)| t.0);
+            }
             (n.tag == tag::HOLE || n.tag == tag::NOW)
                 .then(|| fs.iter().find(|(i, _)| *i == n.ops[0]).map(|(_, v)| v.0))
                 .flatten()
@@ -960,14 +977,7 @@ thread_local! {
 /// store (a library's file), in a format that is not self-describing. An
 /// id read back must name a node of its sort in `st`.
 pub fn with_ids<R>(st: &mut Store, f: impl FnOnce() -> R) -> R {
-    struct Reset(bool);
-    impl Drop for Reset {
-        fn drop(&mut self) {
-            SERDE_IDS.with(|c| c.set(self.0));
-        }
-    }
-    let _reset = Reset(SERDE_IDS.with(|c| c.replace(true)));
-    with_store(st, f)
+    lend(st, true, f)
 }
 
 /// Whether ids are read and written as numbers ([`with_ids`]).
@@ -1002,18 +1012,27 @@ fn stored_id(n: u32, sort: proverb_store::terms::Sort) -> Result<Id, String> {
 /// deserializes (interned in `st`). The store moves in for the call and
 /// back out after, also when `f` panics.
 pub fn with_store<R>(st: &mut Store, f: impl FnOnce() -> R) -> R {
+    lend(st, false, f)
+}
+
+// The encoding belongs to the lent store. In particular, a portable tree
+// written while encoding a library must never inherit its numeric ID mode.
+fn lend<R>(st: &mut Store, numeric: bool, f: impl FnOnce() -> R) -> R {
     struct Restore<'a> {
         st: &'a mut Store,
         outer: Option<Store>,
+        numeric: bool,
     }
     impl Drop for Restore<'_> {
         fn drop(&mut self) {
+            SERDE_IDS.with(|c| c.set(self.numeric));
             let lent = SERDE_STORE.with(|c| c.replace(self.outer.take()));
             *self.st = lent.expect("the lent store is back");
         }
     }
     let outer = SERDE_STORE.with(|c| c.replace(Some(std::mem::take(st))));
-    let _restore = Restore { st, outer };
+    let numeric = SERDE_IDS.with(|c| c.replace(numeric));
+    let _restore = Restore { st, outer, numeric };
     f()
 }
 
@@ -1105,6 +1124,28 @@ mod tests {
     use proverb_store::Bytes;
     use proverb_store::terms::Frozen;
     use std::sync::Arc;
+
+    #[test]
+    fn current_field_reads_select_a_checked_component_only() {
+        let st = &mut Store::new();
+        let nat = mk::c(st, "Nat", &[]);
+        let scalar = mk::scalar(st, nat);
+        let shape = mk::record_shape(st, "Pair", &[("a".into(), scalar), ("b".into(), scalar)]);
+        let a = mk::nat(st, 7);
+        let b = mk::nat(st, 42);
+        let pair = mk::record(st, shape, &[a, b]);
+        let now = mk::now(st, 0, "p");
+        let read = mk::field(st, now, "b");
+        assert_eq!(fill(st, read, &[(0, pair)]), b);
+        assert_eq!(fill(st, read, &[(1, pair)]), read);
+        let written = mk::field(st, pair, "b");
+        assert_eq!(fill(st, written, &[(0, pair)]), written);
+        let missing = mk::field(st, now, "missing");
+        assert_eq!(
+            fill(st, missing, &[(0, pair)]),
+            mk::field(st, pair, "missing")
+        );
+    }
 
     /// Every term of the exported chapter 13 corpus.
     pub(crate) fn corpus_terms() -> Vec<Tm> {
@@ -1211,6 +1252,28 @@ mod tests {
         assert_eq!(text, serde_json::to_string(&vec![t.clone(), t]).unwrap());
         let back: Vec<TmId> = with_store(&mut st, || serde_json::from_str(&text).unwrap());
         assert_eq!(back, vec![id, id]);
+    }
+
+    #[test]
+    fn nested_encodings_restore_both_store_and_mode() {
+        let mut a = Store::new();
+        let mut b = Store::new();
+        let first = mk::var(&mut a, "first");
+        let second = mk::var(&mut b, "second");
+        let encode = |id| serde_json::to_string(&id).unwrap();
+        let expected = with_store(&mut b, || encode(second));
+        with_ids(&mut a, || {
+            let numeric = encode(first);
+            assert_ne!(numeric, expected);
+            assert_eq!(with_store(&mut b, || encode(second)), expected);
+            assert_eq!(encode(first), numeric);
+        });
+        with_store(&mut a, || {
+            let tree = encode(first);
+            assert_ne!(tree, expected);
+            with_ids(&mut b, || assert!(as_ids()));
+            assert_eq!(encode(first), tree);
+        });
     }
 
     #[test]

@@ -42,10 +42,32 @@ pub fn explicit_layout_file(path: &str) -> bool {
     matches!(path, "lib.prvb" | "prim.prvb")
 }
 
+/// The C type names of `std::ffi` as the target's C model has them. The
+/// shipped file is written for signed `char` and a 64-bit `long`; a
+/// supplied replacement keeps its own declarations.
+fn c_types(files: &mut [(String, String)], c: proverb_target::CModel) {
+    use proverb_target::CLong;
+    let Some((path, source)) = files.iter_mut().find(|(p, _)| p == "ffi/ffi.prvb") else {
+        return;
+    };
+    if !FILES.iter().any(|(p, s)| p == path && s == source) {
+        return;
+    }
+    if !c.char_signed {
+        *source = source.replace("pub type c_char = i8;", "pub type c_char = u8;");
+    }
+    if c.long == CLong::I32 {
+        *source = source
+            .replace("pub type c_long = i64;", "pub type c_long = i32;")
+            .replace("pub type c_ulong = u64;", "pub type c_ulong = u32;");
+    }
+}
+
 /// Target specialization preserves source file/declaration names.
 /// Size-typed declarations stay nominal; native byte contracts follow endian.
 pub fn specialize(files: &mut [(String, String)], target: proverb_target::Target) {
     use proverb_target::{Endian, PointerWidth};
+    c_types(files, target.c);
     if target.pointer_width == PointerWidth::W64 && target.endian == Endian::Little {
         return;
     }

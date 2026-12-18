@@ -1,8 +1,8 @@
 pub trait Assurance {
-    type Token: ?Discard;
-    type Bound<p: Prop>;
+    type Token: ?Discard + Fungible;
+    type Bound<p: Prop>: Fungible;
 }
-
+use std::perm::Fungible;
 pub struct Proved {}
 
 impl Assurance for Proved {

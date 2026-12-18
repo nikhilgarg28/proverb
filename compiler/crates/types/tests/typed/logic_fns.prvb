@@ -2,8 +2,8 @@ logic fn double(n: Nat) -> Nat { n + n }
 
 #[decreases(w)]
 logic fn count(a: Int, w: Nat) -> Nat {
-    if w === 0 { 0 }
-    else if a % 2 === 0 { count(a / 2, w - 1) }
+    if decide!(w === 0) { 0 }
+    else if decide!(a % 2 === 0) { count(a / 2, w - 1) }
     else { 1 + count((a - 1) / 2, w - 1) }
 }
 
@@ -16,11 +16,11 @@ logic fn positive(n: Int) -> Prop { n > 0 }
 
 fn caller(x: u32) -> u32 needs(@(double(x) < 100)) { x }
 
-pub trait Grow<T> {
+pub trait Grow<T: Logical + Copy>: Logical {
     logic fn grow(a: Self) -> T;
 }
 impl Grow<Nat> for Nat { logic fn grow(a: Nat) -> Nat { a } }
-pub logic fn grow<A: Grow<B>, B>(a: A) -> B { A::grow(a) }
+pub logic fn grow<A: Grow<B> + Copy, B: Logical + Copy>(a: A) -> B { A::grow(a) }
 
 // a runtime value passed for a generic parameter is its model: `A` is `Nat`
 fn grown(x: u8) -> u8 gives(@(grow(x) === x)) { x }
@@ -32,11 +32,11 @@ logic fn double_eq(n: Nat) -> @(double(n) === unfold!(double(n))) { _ }
 // a `bool` where a proposition is expected is `b === true`: at a result,
 // and at each branch of a conditional proposition
 logic fn always(a: Nat) -> Prop { true }
-logic fn zero_or(a: Nat, b: bool) -> Prop { if a === 0 { b } else { false } }
+logic fn zero_or(a: Nat, b: bool) -> Prop { if decide!(a === 0) { b } else { false } }
 
 // `#[decreases(e)]`: the measure is logical code over the parameters
 // (`logic.fn.total`)
 #[decreases(w)]
 logic fn halvings(a: Int, w: Nat) -> Nat {
-    if w === 0 { 0 } else { 1 + halvings(a / 2, w - 1) }
+    if decide!(w === 0) { 0 } else { 1 + halvings(a / 2, w - 1) }
 }
