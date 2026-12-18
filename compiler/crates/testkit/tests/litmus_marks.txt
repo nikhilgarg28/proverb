@@ -454,7 +454,7 @@ logic-rewrite/equation-wrong-rewrite-variant-2.reject.prvb:4 P0312: reported
 logic-rewrite/equation-wrong-rewrite-variant-3.reject.prvb:4 P0200: wrong: reports P0312
 logic-rewrite/equation-wrong-rewrite-variant-4.reject.prvb:4 P0312: reported
 logic-rewrite/equation-wrong-rewrite-variant-5.reject.prvb:4 P0312: reported
-logic-rewrite/equation-wrong-rewrite.reject.prvb:4 P0200: not yet: this type
+logic-rewrite/equation-wrong-rewrite.reject.prvb:4 P0200: wrong: reports P0312
 logic-rewrite/snapshot-rewrite-dependent-fields-variant-2.reject.prvb:61 P0312: stopped: P0100 on line 49
 logic-unreachable/diverging-initializers-variant-2.reject.prvb:4 P0200: reported
 logic-unreachable/diverging-initializers-variant-3.reject.prvb:4 P0200: reported
@@ -607,10 +607,10 @@ perm-charter/charter-steps-shared-state-variant-2.reject.prvb:61 P0312: stopped:
 perm-charter/charter-steps-shared-state-variant-4.reject.prvb:73 P0312: stopped: P0100 on line 49
 perm-charter/charter-steps-transfer-records-variant-2.reject.prvb:75 P0310: stopped: P0100 on line 49
 perm-charter/charter-steps-transfer-records-variant-3.reject.prvb:52 P0200: reported
-perm-charter/charter-update-validation-variant-2.reject.prvb:123 P0200: not yet: a call the compiler could not resolve to a function
-perm-charter/charter-update-validation-variant-3.reject.prvb:119 P0200: not yet: a call the compiler could not resolve to a function
+perm-charter/charter-update-validation-variant-2.reject.prvb:123 P0200: not yet: this name as a value
+perm-charter/charter-update-validation-variant-3.reject.prvb:119 P0200: reported
 perm-charter/charter-validation-snapshot-variant-2.reject.prvb:57 P0200: reported
-perm-charter/combined-validation-proof-variant-2.reject.prvb:118 P0200: not yet: a call the compiler could not resolve to a function
+perm-charter/combined-validation-proof-variant-2.reject.prvb:118 P0200: not yet: this name as a value
 perm-charter/erased-charter-snapshots-variant-2.reject.prvb:60 P0230: stopped: P0100 on line 49
 perm-charter/generic-charter-records-variant-2.reject.prvb:89 P0312: stopped: P0100 on line 82
 perm-charter/inherent-charter-contract-variant-2.reject.prvb:67 P0312: stopped: P0100 on line 49
@@ -689,9 +689,9 @@ perm-deed/wrapper-index-apart-from-asset-variant-4.reject.prvb:71 P0200: stopped
 perm-deed/wrapper-index-apart-from-asset-variant-5.reject.prvb:70 P0200: stopped: P0100 on line 49
 perm-deed/wrapper-keeps-declared-index-variant-3.reject.prvb:65 P0200: stopped: P0100 on line 48
 perm-deed/wrapper-keeps-declared-index-variant-4.reject.prvb:52 P0200: reported
-perm-deed/wrapper-keeps-declared-index-variant-6.reject.prvb:65 P0200: stopped: P0100 on line 48
+perm-deed/wrapper-keeps-declared-index-variant-6.reject.prvb:65 P0200: reported
 perm-deed/wrapper-keeps-declared-index-variant-7.reject.prvb:64 P0312: stopped: P0100 on line 48
-perm-deed/wrapper-keeps-declared-index-variant-8.reject.prvb:65 P0312: stopped: P0100 on line 48
+perm-deed/wrapper-keeps-declared-index-variant-8.reject.prvb:65 P0312: wrong: reports P0200
 perm-deed/wrapper-keeps-declared-index-variant-9.reject.prvb:73 P0312: stopped: P0100 on line 48
 perm-fungible/concrete-fungible-law-records-variant-2.reject.prvb:54 P0200: wrong: reported on line 78
 perm-fungible/concrete-fungible-law-records.reject.prvb:71 P0200: wrong: reported on line 79
