@@ -1,6 +1,6 @@
 # RFC 0060: Floating-point numbers, end to end
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/floats.md
 - **Supersedes:** none
 

@@ -1333,17 +1333,6 @@ def modeTy (w : World) (sc : TyScope) (n : Nat) : Mode × Ty :=
     (m, readTy w sc (f.nodes n)[0]!)
   else (.val, readTy w sc n)
 
-/-- A contract entry of type `()`, by value or borrowed (`fn.contract.unit`):
-its mode, or none for any other entry. A conditional entry is not one. -/
-def unitNeed (f : SFile) (entry : Nat) : Option Mode := do
-  if f.has entry "If" then none
-  let reference := f.child entry "RefType"
-  let tuple ← f.child (reference.getD entry) "TupleType"
-  if !(f.nodes tuple).isEmpty then none
-  return match reference with
-    | some r => if f.has r "Mut" then .mut else .shr
-    | none => .val
-
 /-! ## Signatures -/
 
 def adtKinds : List String := ["StructItem", "EnumItem", "UnionItem"]
