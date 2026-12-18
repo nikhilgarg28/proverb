@@ -142,8 +142,8 @@ partial def ty : CTy KTm KTy → String
   | .array t (.param n) => "[" ++ ty t ++ "; " ++ n ++ "]"
   | .slice t => "[" ++ ty t ++ "]"
   | .str => "str"
-  | .tuple [t] => "(" ++ ty t ++ ",)"
-  | .tuple ts => "(" ++ commas (ts.map ty) ++ ")"
+  | .tuple [t] .. => "(" ++ ty t ++ ",)"
+  | .tuple ts .. => "(" ++ commas (ts.map ty) ++ ")"
   | .named n args is => n ++ generics (args.map ty) (is.map term)
   | .fnPtr ms ps r => "fn(" ++ commas ((ms.zip ps).map fun (m, p) => mode m ++ ty p) ++ ") -> " ++ ty r
   | .externFn ps r => "extern fn(" ++ commas (ps.map ty) ++ ") -> " ++ ty r
@@ -235,7 +235,7 @@ def rval : RVal KTm KTy → String
         | [] => " " ++ commas rt
         | _ => " " ++ commas rt ++ "; " ++ commas lt) ++ " }"
   | .variant t v fs ls => ty t ++ "::" ++ v ++ groups (fs.map operand) (ls.map term)
-  | .tuple [o] => "(" ++ operand o ++ ",)"
+  | .tuple [o] .. => "(" ++ operand o ++ ",)"
   | .tuple os .. => "(" ++ commas (os.map operand) ++ ")"
   | .array t os => "array<" ++ ty t ++ ">[" ++ commas (os.map operand) ++ "]"
   | .repeated o n => "[" ++ operand o ++ "; " ++ toString n ++ "]"

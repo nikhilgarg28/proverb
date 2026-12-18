@@ -2147,6 +2147,48 @@ def returnedResultCases : List TraitCase :=
     -- the result's type names another value than the one given
     case_ "c" "core.check.return" ]
 
+/-- Dependent tuples (`types.tuple.dependent`, RFC 0081): `struct Tag<; i>
+{ b: bool }` and the tuple type `(k: Nat, Tag<; k>)`, with `@(k = k)`
+appended when `proof`: inside element `i`, `bound j` is element `i-1-j`.
+`fn main<; a: Nat, c: Nat>(x: Tag<; a>) -> ty { r := (move x; given) as
+ty; return move r }` builds one; `fn main<; a: Nat>(p: ty) { destruct p;
+bind k := p.0; t := move p.1 by (refl k) as Moved<; k>; clear t; return
+() }` opens one. -/
+def depTupleCases : List TraitCase :=
+  let nat := c "Nat"
+  let tag : StructDecl := { name := "Tag", indices := ["i"], fields := [("b", .bool)], plain := true }
+  let other : StructDecl := { tag with name := "Other" }
+  let tup (proof : Bool) : Ty :=
+    .tuple ([.logical (.ty nat), .named "Tag" [] [.bound 0]] ++
+      (if proof then [.logical (.ty (eq nat (.bound 1) (.bound 1)))] else []))
+      (if proof then [2] else [])
+  let refl (x : String) : KTm := apps (c "Eq.refl" [1]) [nat, .var x]
+  let generic := [("a", KTy.ty nat), ("c", .ty nat)]
+  let make (name : String) (proof : Bool) (given : String) (typed : Bool) (expect : String) : TraitCase :=
+    { name, structs := [tag, other], expect
+      sig := { generic, params := [("x", .val, .named "Tag" [] [.var "a"])], ret := .owned (tup proof) }
+      body := .var "r" (tup proof) (.assign (loc "r")
+        (.tuple [.move (loc "x")] (if typed then some (tup proof) else none)
+          ([.var given] ++ (if proof then [refl given] else [])))
+        (.ret (.move (loc "r")) [])) }
+  let take (name : String) (proof : Bool) (moved : String) (expect : String) : TraitCase :=
+    let to : Ty := .named moved [] [.var "k"]
+    { name, structs := [tag, other], expect
+      sig := { generic := [("a", .ty nat)], params := [("p", .val, tup proof)] }
+      body := .destruct (loc "p") (.bind "k" (.field (loc "p") "0") (.var "t" to
+        (.assign (loc "t") (.transport (.move (.field (loc "p") "1")) to [refl "k"])
+          (.clear (loc "t") (.ret (.const .unit) []))))) }
+  [ make "a dependent tuple built at its type" false "a" true "ok",
+    make "a dependent tuple with a proof built at its type" true "a" true "ok",
+    -- the tag's index is not the logical component given
+    make "a component's operand is not at the type the components before it give" false "c" true
+      "types.tuple.dependent",
+    make "logical components without the literal's type" false "a" false "types.tuple.dependent",
+    take "a dependent tuple opened, its second component at the first" false "Tag" "ok",
+    take "a dependent tuple with a proof opened" true "Tag" "ok",
+    -- an opened component keeps its type
+    take "an opened component moved to another type" false "Other" "logic.transport" ]
+
 /-- A `Drop` implementation's `drop` (`core.check.drop-def`):
 `struct Hold<T: Flag> { v: T }` with `impl<T: Flag> Drop for Hold<T>`,
 whose `drop` must take the type's own parameters with the bounds the
@@ -3066,6 +3108,7 @@ def programs (base : Program) : List (String × Program) :=
   erasedPhantomCases.map (fun t => (s!"erased Phantom values, {t.name}", traitProgram P t)) ++
   bindCases.map (fun t => (s!"binds, {t.name}", traitProgram P t)) ++
   returnedResultCases.map (fun t => (s!"returned logical results, {t.name}", traitProgram P t)) ++
+  depTupleCases.map (fun t => (s!"dependent tuples, {t.name}", traitProgram P t)) ++
   dropDefCases.map (fun t => (s!"drop definitions, {t.name}", traitProgram P t)) ++
   listCases.map (fun t => (s!"array contents, {t.name}", traitProgram P t)) ++
   boundCases.map (fun t => (s!"bound declarations, {t.name}", traitProgram P t)) ++

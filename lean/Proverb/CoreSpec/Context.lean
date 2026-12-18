@@ -91,7 +91,7 @@ def CTy.subst (types : List (String × CTy Tm LT)) (tm : Tm → Tm) (lt : LT →
   | .ptr t => .ptr (subst types tm lt t)
   | .array t n => .array (subst types tm lt t) n
   | .slice t => .slice (subst types tm lt t)
-  | .tuple ts => .tuple (substAll types tm lt ts)
+  | .tuple ts ps => .tuple (substAll types tm lt ts) ps
   | .named n ts is => .named n (substAll types tm lt ts) (is.map tm)
   | .fnPtr ms ps r => .fnPtr ms (substAll types tm lt ps) (subst types tm lt r)
   | .externFn ps r => .externFn (substAll types tm lt ps) (subst types tm lt r)
@@ -130,7 +130,7 @@ def CTy.instAny (d : Nat) (tys : List (CTy Tm LT)) (tm : Nat → Tm → Tm) (lt 
   | .ptr t => .ptr (instAny d tys tm lt t)
   | .array t n => .array (instAny d tys tm lt t) n
   | .slice t => .slice (instAny d tys tm lt t)
-  | .tuple ts => .tuple (instAll d tys tm lt ts)
+  | .tuple ts ps => .tuple (instAll d tys tm lt ts) ps
   | .named n ts is => .named n (instAll d tys tm lt ts) (is.map (tm d))
   | .fnPtr ms ps r => .fnPtr ms (instAll d tys tm lt ps) (instAny d tys tm lt r)
   | .externFn ps r => .externFn (instAll d tys tm lt ps) (instAny d tys tm lt r)
@@ -164,12 +164,52 @@ termination_by structural bs => bs
 end
 
 mutual
+/-- A runtime type with `tm d` and `lt d` applied to the terms and logical
+types in it, `d` the number of term binders they stand under: element `i`
+of a tuple is under the binders of the `i` elements before it
+(`types.tuple.dependent`). -/
+def CTy.mapAt (tm : Nat → Tm → Tm) (lt : Nat → LT → LT) (d : Nat) : CTy Tm LT → CTy Tm LT
+  | .ptr t => .ptr (mapAt tm lt d t)
+  | .array t n => .array (mapAt tm lt d t) n
+  | .slice t => .slice (mapAt tm lt d t)
+  | .tuple ts ps => .tuple (mapTuple tm lt d ts) ps
+  | .named n ts is => .named n (mapAll tm lt d ts) (is.map (tm d))
+  | .fnPtr ms ps r => .fnPtr ms (mapAll tm lt d ps) (mapAt tm lt d r)
+  | .externFn ps r => .externFn (mapAll tm lt d ps) (mapAt tm lt d r)
+  | .assoc i n ts is => .assoc i n (mapAll tm lt d ts) (is.map (tm d))
+  | .logical A => .logical (lt d A)
+  | .any bs ls b => .any (mapBinders tm lt d bs) (ls.map (lt d)) (mapAt tm lt d b)
+  | t => t
+termination_by structural t => t
+def CTy.mapTuple (tm : Nat → Tm → Tm) (lt : Nat → LT → LT) (d : Nat) :
+    List (CTy Tm LT) → List (CTy Tm LT)
+  | [] => []
+  | t :: ts => mapAt tm lt d t :: mapTuple tm lt (d + 1) ts
+termination_by structural ts => ts
+def CTy.mapAll (tm : Nat → Tm → Tm) (lt : Nat → LT → LT) (d : Nat) :
+    List (CTy Tm LT) → List (CTy Tm LT)
+  | [] => []
+  | t :: ts => mapAt tm lt d t :: mapAll tm lt d ts
+termination_by structural ts => ts
+def CTy.mapBinders (tm : Nat → Tm → Tm) (lt : Nat → LT → LT) (d : Nat) :
+    List (List (String × List (CTy Tm LT)) × Bool) → List (List (String × List (CTy Tm LT)) × Bool)
+  | [] => []
+  | (bs, m) :: rest => (mapBounds tm lt d bs, m) :: mapBinders tm lt d rest
+termination_by structural bs => bs
+def CTy.mapBounds (tm : Nat → Tm → Tm) (lt : Nat → LT → LT) (d : Nat) :
+    List (String × List (CTy Tm LT)) → List (String × List (CTy Tm LT))
+  | [] => []
+  | (i, args) :: rest => (i, mapAll tm lt d args) :: mapBounds tm lt d rest
+termination_by structural bs => bs
+end
+
+mutual
 /-- The logical indices of a type, at any depth, in order: those of each
 named and associated type, after those of its arguments
 (`logic.transport`). A trait value type's are not read. -/
 def CTy.indicesOf : CTy Tm LT → List Tm
   | .ptr t | .array t _ | .slice t => indicesOf t
-  | .tuple ts => indicesOfAll ts
+  | .tuple ts .. => indicesOfAll ts
   | .named _ ts is | .assoc _ _ ts is => indicesOfAll ts ++ is
   | .fnPtr _ ps r | .externFn ps r => indicesOfAll ps ++ indicesOf r
   | _ => []
@@ -194,7 +234,7 @@ def CTy.putIndices : CTy Tm LT → List Tm → CTy Tm LT × List Tm
   | .ptr t, vs => let (t, vs) := putIndices t vs; (.ptr t, vs)
   | .array t n, vs => let (t, vs) := putIndices t vs; (.array t n, vs)
   | .slice t, vs => let (t, vs) := putIndices t vs; (.slice t, vs)
-  | .tuple ts, vs => let (ts, vs) := putIndicesAll ts vs; (.tuple ts, vs)
+  | .tuple ts ps, vs => let (ts, vs) := putIndicesAll ts vs; (.tuple ts ps, vs)
   | .named n ts is, vs =>
     let (ts, vs) := putIndicesAll ts vs
     let (is, vs) := replaceFront is vs
@@ -244,7 +284,7 @@ logical variable `a` occurs in a term or logical type in it, as `tm` and
 `lt` decide (`core.any.witness`, `core.any.exit`). -/
 def CTy.mentions (a : String) (tm : Tm → Bool) (lt : LT → Bool) : CTy Tm LT → Bool
   | .ptr t | .array t _ | .slice t => mentions a tm lt t
-  | .tuple ts => mentionsAll a tm lt ts
+  | .tuple ts .. => mentionsAll a tm lt ts
   | .named _ ts is | .assoc _ _ ts is => mentionsAll a tm lt ts || is.any tm
   | .fnPtr _ ps r | .externFn ps r => mentionsAll a tm lt ps || mentions a tm lt r
   | .param b => a == b
@@ -526,9 +566,13 @@ structure Decls (Tm LT : Type) where
   norm : CTy Tm LT → CTy Tm LT := id
 
 /-- The fields of a struct type, or the components of a tuple by position. -/
-def Decls.fieldsOf (D : Decls Tm LT) : CTy Tm LT → Option (List (String × CTy Tm LT))
-  | .tuple Us => some (Us.mapIdx fun i U => (toString i, U))
-  | T => D.fields T
+def Decls.fieldsOf (D : Decls Tm LT) (T : CTy Tm LT) : Option (List (String × CTy Tm LT)) :=
+  -- the declarations open a dependent tuple's components to their
+  -- siblings' names (`types.tuple.dependent`); a tuple they do not know is
+  -- one whose components mention none of the others
+  (D.fields T).orElse fun _ => match T with
+    | .tuple Us .. => some (Us.mapIdx fun i U => (toString i, U))
+    | _ => none
 
 /-! ## Contexts (`core.ctx`) -/
 

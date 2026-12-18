@@ -409,6 +409,23 @@ inductive TransportSteps (from_ : CTy Tm LT) (dst : List Tm) (cast : Bool) :
         (S.addLogic [(x, K.defined (K.snap (from_.withIndices (now.set i b))) v)]) w' S' →
       TransportSteps from_ dst cast ((i, p) :: rest) now w S w' S'
 
+/-- `types.tuple.dependent`: the components `fs` of a dependent tuple, in
+order, each at its type with the values before it in place of their
+names, as a struct's fields: a logical component's term has its type
+where the operands have been read (`S1`), a runtime component's operand
+(its type and value in `rt`) converts to it. `vs` are the values in order. -/
+inductive TupleComps (S S1 : State Tm LT) : Inst Tm LT → List (String × CTy Tm LT) →
+    List (CTy Tm LT × Tm) → List Tm → List Tm → Prop
+  | nil {σ} : TupleComps S S1 σ [] [] [] []
+  | logical {σ f U fs rt e ls vs A} :
+      K.substTy σ U = .logical A → K.hasType S1.logic e A →
+      TupleComps S S1 (σ.bind f e) fs rt ls vs →
+      TupleComps S S1 σ ((f, U) :: fs) rt (e :: ls) (e :: vs)
+  | runtime {σ f U fs V e rt ls vs} :
+      (K.substTy σ U).isLogical = false → K.convTy S.logic [] V (K.substTy σ U) →
+      TupleComps S S1 (σ.bind f e) fs rt ls vs →
+      TupleComps S S1 σ ((f, U) :: fs) ((V, e) :: rt) ls (e :: vs)
+
 /-- The right-hand side of `p := r`: its type, its value, and the state it
 leaves (`core.check.assign`). -/
 inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm LT → Prop
@@ -489,6 +506,14 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
       RValOk S (.variant ty v os lts) ty (K.variant ty v (mergePayload Us ts lts)) S1
   | tuple {S S1 os Ts ts} :
       OperandsOk K D S os Ts ts S1 → RValOk S (.tuple os none []) (.tuple Ts) (K.tuple (.tuple Ts) ts) S1
+  /-- `types.tuple.dependent`: a tuple literal that gives its type, each
+  component checked at its type with the values before it substituted. -/
+  | tupleDep {S S1 os Ts ts Us ps ls fs vs} :
+      OperandsOk K D S os Ts ts S1 →
+      Ts.length = (Us.filter fun U => !U.isLogical).length → ls.length + Ts.length = Us.length →
+      D.fieldsOf (.tuple Us ps) = some fs →
+      TupleComps K S S1 {} fs (Ts.zip ts) ls vs →
+      RValOk S (.tuple os (some (.tuple Us ps)) ls) (.tuple Us ps) (K.tuple (.tuple Us ps) vs) S1
   | array {S S1 U os Ts ts} :
       OperandsOk K D S os Ts ts S1 → (∀ T ∈ Ts, K.convTy S.logic [] T U) →
       RValOk S (.array U os) (.array U (.lit os.length)) (K.array U ts) S1
