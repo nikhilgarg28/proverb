@@ -1,3 +1,7 @@
+//~ question: Does a deed helper pass its logical generic index through (the returned deed keeps its asset)?
+//~ spec: perm.deed, types.param.logical
+//~ rfc: 0080
+
 use std::perm::Charter;
 
 #[derive(Logical, Copy)]
@@ -39,22 +43,35 @@ logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::joi
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
 use std::perm::{Asset, Deed};
 
-#[derive(Logical, !Discard)]
-struct PackedRight {
-    key: Asset<Piece>,
-    count: Nat,
-    check: @(count === 42),
-    deed: Deed<Piece>(key, Piece::empty()),
+#[attr(Erase)] fn carry<R: ?Discard + Charter, k: Asset<R>, e: R>(owned: Deed<R, k, e>)
+    -> Deed<R, k, e> needs(@(e === R::empty())) {
+    owned
 }
 
-logic fn count_is_42() -> @(42 === 42) { _ }
+#[attr(Erase)] fn forward<R: ?Discard + Charter, k: Asset<R>, e: R>(owned: Deed<R, k, e>)
+    -> Deed<R, k, e> needs(@(e === R::empty())) {
+    carry(owned)
+}
 
-fn main() -> u32 {
-    let (key, deed) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
-    let right = PackedRight { key, count: 42, check: count_is_42(), deed };
-    let valid = Deed<Piece>::validate(&right.deed);
-    let PackedRight { key, count, check, deed } = right;
-    let still_valid = Deed<Piece>::validate(&deed);
+fn relay<R: ?Discard + Charter, k: Asset<R>, e: R>(data: u32, owned: Deed<R, k, e>)
+    -> (answer: u32, back: Deed<R, k, e>) needs(@(e === R::empty())) {
+    let carried = forward(owned);
+    (data, carried)
+}
+
+fn observe<k: Asset<Piece>, e: Piece>(owned: Deed<Piece, k, e>) -> u32 needs(@(e === Piece::empty())) {
+    let valid = Deed::validate(&owned);
     42
 }
 
+fn observe_both<k: Asset<Piece>, e: Piece>(first: Deed<Piece, k, e>, second: Deed<Piece, k, e>) -> u32 {
+    42
+}
+
+fn main() -> u32 {
+    let (place, original) = Deed::create(Piece::empty(), Piece::valid_empty());
+    let (other, spare) = Deed::create(Piece::empty(), Piece::valid_empty());
+    let (answer, carried) = relay(42, original);
+    let observed = observe_both(carried, spare); //~ error[P0200]: mismatched types
+    answer
+}

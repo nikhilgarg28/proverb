@@ -1679,7 +1679,16 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 (Some(Arg::Shr { p: place }), Some((x, (Mode::Shr, p)))) => {
                     let (rp, t, c) = self.place(&s, place)?;
                     let Content::Whole(v) = c else {
-                        fail!(Rule::CheckCall, "the place passed for {x} is not whole")
+                        let cause = if c.partly_moved() {
+                            Cause::PartlyMoved
+                        } else {
+                            Cause::UnavailableMove
+                        };
+                        return Err(CoreError::new(
+                            Rule::CheckCall,
+                            format!("the place passed for {x} is not whole"),
+                        )
+                        .because(cause));
                     };
                     need!(
                         self.can_read(&s, &rp),
@@ -1697,7 +1706,16 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 (Some(Arg::Mut { p: place }), Some((x, (Mode::Mut, p)))) => {
                     let (rp, t, c) = self.place(&s, place)?;
                     let Content::Whole(v) = c else {
-                        fail!(Rule::CheckCall, "the place passed for {x} is not whole")
+                        let cause = if c.partly_moved() {
+                            Cause::PartlyMoved
+                        } else {
+                            Cause::UnavailableMove
+                        };
+                        return Err(CoreError::new(
+                            Rule::CheckCall,
+                            format!("the place passed for {x} is not whole"),
+                        )
+                        .because(cause));
                     };
                     need!(
                         self.can_write(&s, &rp),

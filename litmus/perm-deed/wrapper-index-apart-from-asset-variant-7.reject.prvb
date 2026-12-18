@@ -1,3 +1,7 @@
+//~ question: Does a logical wrapper check its index apart from its deed's asset (a program with `Piece`, `unique`, `join`) (a returned wrapper bound at another index)?
+//~ spec: perm.index-eq, perm.deed
+//~ rfc: 0080
+
 use std::perm::Charter;
 
 #[derive(Logical, Copy)]
@@ -39,25 +43,30 @@ logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::joi
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
 use std::perm::{Asset, Deed};
 
-#[derive(!Discard)]
-perm Right(k: Asset<Piece>) {
-    owned: Deed<Piece>(k, Piece::empty()),
+#[derive(Phantom, !Discard)]
+struct Right<key: Nat> {
+    asset: Asset<Piece>,
+    e: Piece, et: @(e === Piece::empty()), owned: Deed<Piece, asset, e>,
 }
 
-fn forward<k: Asset<Piece>>(right: Right(k)) -> (out: Right(k)) {
+fn forward<k: Nat>(right: Right<k>) -> Right<k> {
     right
 }
 
-fn observe<k: Asset<Piece>>(right: Right(k)) -> u32 {
-    let Right { owned } = right;
-    let validity = Deed<Piece>::validate(&owned);
+fn observe<k: Nat>(right: Right<k>) -> u32 {
+    let Right { e, et, asset, owned } = right;
+    let validity = Deed::validate(&owned);
     42
 }
 
-fn main() -> u32 {
-    let (k, owned) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
-    let right: Right(k) = Right { owned };
-    let right = forward<k>(right);
-    observe<k>(right)
+fn check_borrow<k: Nat>(right: &Right<k>) {
+    let valid = Deed::validate(&right.owned);
 }
 
+fn main() -> u32 {
+    let (asset, owned) = Deed::create(Piece::empty(), Piece::valid_empty());
+    let right: Right<7> = Right { e: Piece::empty(), et: _, asset, owned };
+    let right: Right<8> = forward<7>(right); //~ error[P0200]: expected `Right<8>`, found `Right<7>`
+    check_borrow<7>(&right);
+    observe<7>(right)
+}

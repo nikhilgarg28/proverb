@@ -182,10 +182,10 @@ fn permission_indices_precede_fields_and_follow_their_use_site() {
     use proverb_typed::{DeclKind, ExprKind, LocalId, Ty};
     let source = "use std::perm::{Asset, Charter, Deed};
         #[derive(!Discard)]
-        perm Right<R: ?Discard + Charter>(key: Asset<R>, stake: R) {
+        struct Right<R: ?Discard + Charter, key: Asset<R>, stake: R> {
             owned: Deed<R, key, stake>,
         }
-        fn pass<R: ?Discard + Charter>(value: R, at: Asset<R>, right: Right<R>(at, value)) -> Right<R>(at, value) { right }";
+        fn pass<R: ?Discard + Charter>(value: R, at: Asset<R>, right: Right<R, at, value>) -> Right<R, at, value> { right }";
     let resolved = resolve(PackageSource::from_example(source));
     assert_eq!(resolved.errors(), 0, "{}", resolved.render());
     let checked = check_beside_checked_std(&resolved, 1, true, proverb_target::Target::host());
@@ -206,7 +206,7 @@ fn permission_indices_precede_fields_and_follow_their_use_site() {
         match &d.kind {
             DeclKind::Struct(s) => {
                 assert_eq!(s.indices.len(), 2);
-                assert_eq!(s.locals.len(), 3);
+                assert_eq!(s.locals.len(), 2);
                 check_indices(s.fields[0].ty, [0, 1]);
                 seen += 1;
             }
@@ -224,7 +224,7 @@ fn permission_indices_precede_fields_and_follow_their_use_site() {
         }
     }
     assert_eq!(seen, 2);
-    let bad = source.replace("right: Right<R>(at, value)", "right: Right<R>(value, at)");
+    let bad = source.replace("right: Right<R, at, value>", "right: Right<R, value, at>");
     let resolved = resolve(PackageSource::from_example(&bad));
     let checked = check_beside_checked_std(&resolved, 1, true, proverb_target::Target::host());
     assert!(

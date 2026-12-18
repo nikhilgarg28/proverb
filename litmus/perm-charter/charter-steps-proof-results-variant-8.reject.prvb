@@ -1,3 +1,7 @@
+//~ question: Do erased charter steps supply checked proof results (written evidence of another proposition)?
+//~ spec: perm.charter, fn.contract.return
+//~ rfc: 0080
+
 use std::perm::Charter;
 
 #[derive(Logical, Copy)]
@@ -39,26 +43,30 @@ logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::joi
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
 use std::perm::{Asset, Deed};
 
-#[derive(Logical, !Discard)]
-struct Right {
-    asset: Asset<Piece>,
-    owned: Deed<Piece>(asset, Piece::empty()),
+logic fn wrong() -> @(42 === 42) { _ }
+
+#[attr(Erase)] fn carry<k: Asset<Piece>, e: Piece>()
+    needs(@(e === Piece::empty()), held: Deed<Piece, k, e>)
+    gives(valid: @(Piece::valid(Piece::empty())), returned: Deed<Piece, k, e>)
+{
+    let checked = Deed::validate(&held);
 }
 
-fn establish() -> (data: u32, right: Right) {
-    let (asset, owned) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
-    let right = Right { asset, owned };
-    (42, right)
+#[attr(Erase)] fn replay<k: Asset<Piece>, e: Piece>() -> @(Piece::valid(Piece::empty()))
+    needs(@(e === Piece::empty()), held: &Deed<Piece, k, e>, valid: @(Piece::valid(Piece::empty())))
+{
+    valid
 }
 
-fn observe(right: Right) -> u32 {
-    let Right { asset, owned } = right;
-    let valid = Deed<Piece>::validate(&owned);
-    42
+#[attr(Erase)] fn relay<k: Asset<Piece>, e: Piece>() -> @(Piece::valid(Piece::empty()))
+    needs(@(e === Piece::empty()), held: Deed<Piece, k, e>)
+{
+    let _ # {valid: certified, returned: owned} = carry() # {held: held};
+    replay() # {held: &owned, valid: wrong()} //~ error[P0200]: the term does not have the expected logical type
 }
 
 fn main() -> u32 {
-    let (data, right) = establish();
-    observe(right)
+    let (key, deed) = Deed::create(Piece::empty(), Piece::valid_empty());
+    let checked = relay() # {held: deed};
+    42
 }
-

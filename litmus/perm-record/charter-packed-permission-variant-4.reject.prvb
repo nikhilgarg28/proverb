@@ -1,3 +1,7 @@
+//~ question: Does a packed permission record check and run (a renamed proof field used for another fact)?
+//~ spec: perm.record, perm.fields
+//~ rfc: 0080
+
 use std::perm::Charter;
 
 #[derive(Logical, Copy)]
@@ -39,25 +43,22 @@ logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::joi
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
 use std::perm::{Asset, Deed};
 
-#[derive(!Discard)]
-perm Right<R: ?Discard + Charter>(k: Asset<R>) {
-    owned: Deed<R>(k, R::empty()),
+#[derive(Logical, !Discard)]
+struct PackedRight {
+    key: Asset<Piece>,
+    count: Nat,
+    check: @(count === 42),
+    e: Piece, et: @(e === Piece::empty()), deed: Deed<Piece, key, e>,
 }
 
-fn forward<R: ?Discard + Charter, k: Asset<R>>(right: Right<R>(k)) -> (out: Right<R>(k)) {
-    right
-}
-
-fn observe<R: ?Discard + Charter, k: Asset<R>>(right: Right<R>(k)) -> u32 {
-    let Right { owned } = right;
-    let validity = Deed<R>::validate(&owned);
-    42
-}
+logic fn count_is_42() -> @(42 === 42) { _ }
 
 fn main() -> u32 {
-    let (k, owned) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
-    let right: Right<Piece>(k) = Right { owned };
-    let right = forward<Piece, k>(right);
-    observe<Piece, k>(right)
+    let (key, deed) = Deed::create(Piece::empty(), Piece::valid_empty());
+    let right = PackedRight { e: Piece::empty(), et: _, check: count_is_42(), count: 42, key, deed };
+    let valid = Deed::validate(&right.deed);
+    let PackedRight { e, et, key, count: n, check: proof, deed } = right;
+    prove(n === 43) by proof; //~ error[P0200]: the term does not have the expected logical type
+    let still_valid = Deed::validate(&deed);
+    42
 }
-

@@ -21,6 +21,12 @@ impl Types<'_> {
         f.needs.iter().filter(|q| !self.value_entry(q.ty)).collect()
     }
 
+    /// The value entries of `f`'s `gives`, in order: the parts of its
+    /// result after the written one.
+    pub(super) fn value_gives<'f>(&self, f: &'f t::FnDecl) -> Vec<&'f t::Give> {
+        f.gives.iter().filter(|g| self.value_entry(g.ty)).collect()
+    }
+
     pub(super) fn is_permission(&self, ty: t::TyId) -> bool {
         matches!(self.d.ty(ty), t::Ty::Adt { path, .. } if {
             let path = self.d.path_of(*path);
@@ -307,7 +313,7 @@ impl Body<'_> {
             return unsupported(pat.node, "this permission binding");
         };
         if matches!(e.kind, t::ExprKind::Call { .. }) {
-            let r = self.rval_with_result(e, Some(local))?;
+            let r = self.rval_with_result(e, Some(results::Output::Local(local)))?;
             if !self.ended() {
                 let x = self.temp(c::Ty::unit());
                 self.write_at(e.node, c::Place::Loc { x }, r);
@@ -444,7 +450,7 @@ impl Body<'_> {
         let written = self.locals[bundle.local.0 as usize].ty;
         let ty = match (&bundle.ty, self.tys.d.ty(written)) {
             (Some(ty), t::Ty::Adt { indices, .. }) if indices.is_empty() => ty.clone(),
-            _ => self.tys.ty(self.st, node, written)?,
+            _ => self.body_ty(node, written)?,
         };
         self.declare(x.clone(), ty);
         let p = c::Place::Loc { x };
@@ -525,7 +531,7 @@ impl Body<'_> {
         // binding does not write
         let ty = match &col.place {
             c::Place::Loc { x } if let Some(ty) = self.owned.get(x) => ty.clone(),
-            _ => self.tys.ty(self.st, col.pat.node, col.ty)?,
+            _ => self.body_ty(col.pat.node, col.ty)?,
         };
         let declared = self.fields_of(&ty)?;
         let Some(snapshot) = self.place_snapshot(&col.place) else {
