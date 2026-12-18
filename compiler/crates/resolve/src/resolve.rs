@@ -28,6 +28,9 @@ pub enum LocalKind {
     Held,
     /// a named result, in what the function gives
     Result,
+    /// an earlier component of a tuple type, in the type of a later one
+    /// (`types.tuple.dependent`)
+    Component,
     /// a type or constant of the trait or implementation around
     Associated,
     /// a declaration inside a block
@@ -50,6 +53,7 @@ impl LocalKind {
             LocalKind::Field => "field",
             LocalKind::Held => "permission or proof",
             LocalKind::Result => "result",
+            LocalKind::Component => "tuple component",
             LocalKind::Associated => "associated name",
             LocalKind::Nested => "nested declaration",
             LocalKind::SelfValue => "`self`",
@@ -3849,6 +3853,13 @@ impl<'w> R<'w> {
                         self.walk(c);
                     }
                 }
+            }
+            Kind::TupleType if n.child(Kind::Param).is_some() => {
+                // a named component is seen by the types after it, and
+                // nowhere else (`types.tuple.dependent`)
+                let scope = self.locals.len();
+                self.params(n, LocalKind::Component);
+                self.leave(scope);
             }
             Kind::ProofType => {
                 for c in n.children() {
