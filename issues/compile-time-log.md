@@ -93,3 +93,18 @@ The single-thread small Chapter 13 checker measured 656,116,829 instructions
 before sharing record signatures and collecting admission nodes directly,
 and 655,851,233 afterward (−0.04%, including the SelectVal fix). This
 workload measures the general pass cost. It does not isolate records.
+
+### 2026-12-18 · PR #273 · Linear search plans
+
+A package with twelve u32 parameters, eleven adjacent strict inequalities
+and a single explicit linear proof of the first versus the last took
+28.69 ms without KV and 27.12 ms with a warm plan (median Chapter 13
+check, c73b34982). Each pair ran in separate processes on CPU 1 with
+the same release binary, alternating order. Discard the first two of
+twelve pairs. This includes proof checking and excludes startup.
+
+An earlier trial computed the compiler identity for loose files solely to
+access plans. That raised the loose median from 30.75 to 45.23 ms.
+Restricting plans to existing package caches gave loose medians of
+29.87 and 30.38 ms with KV off and on respectively, with no plan lookup
+in either run. This is a single synthetic proof, not a package-wide estimate.
