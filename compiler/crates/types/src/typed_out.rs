@@ -77,13 +77,26 @@ fn unsupported<T>(node: Node<'_>, what: impl Into<String>) -> R<T> {
     Err(Unsupported::new(node.index(), what))
 }
 
-/// The canonical path of an item: its module's path, then its name.
-pub fn item_path(resolved: &Resolved, id: ItemId) -> String {
+/// Module and name identify visible items. Private declarations in
+/// sibling files may share a spelling. Mark each colliding private item
+/// by its source identity so declarations and references agree regardless
+/// of the order in which the files were read.
+pub fn item_path(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> String {
     let world = &resolved.world;
     let item = world.item(id);
-    let mut path = world.module(item.module).path.join("::");
+    let module = world.module(item.module);
+    let mut path = module.path.join("::");
     path.push_str("::");
     path.push_str(&item.name);
+    if item.vis == proverb_resolve::Vis::File
+        && module
+            .names
+            .get(&item.name)
+            .is_some_and(|ids| ids.iter().any(|&other| other != id))
+    {
+        path.push('#');
+        path.push_str(&sigs.identities.mark(item.file, item.node));
+    }
     path
 }
 
@@ -100,30 +113,12 @@ pub fn fn_path(resolved: &Resolved, sigs: &Sigs, id: FnId) -> String {
         && sigs.fn_of_item.get(&item) == Some(&id)
         && resolved.world.item(item).kind == ItemKind::Fn
     {
-        let path = item_path(resolved, item);
-        let world = &resolved.world;
-        let decl = world.item(item);
-        // Private helpers in distinct files of one module may share a
-        // spelling. Give every colliding helper its declaration mark,
-        // never an ordinal based on which file happened to come first.
-        if decl.vis == proverb_resolve::Vis::File
-            && world
-                .module(decl.module)
-                .names
-                .get(&decl.name)
-                .is_some_and(|ids| {
-                    ids.iter()
-                        .any(|&other| other != item && world.item(other).kind == ItemKind::Fn)
-                })
-        {
-            return format!("{path}#{}", sigs.identities.mark(f.file, f.node));
-        }
-        return path;
+        return item_path(resolved, sigs, item);
     }
     if let Some(trait_id) = f.trait_owner
         && f.owner.is_none()
     {
-        return format!("{}::{}", item_path(resolved, trait_id), f.name);
+        return format!("{}::{}", item_path(resolved, sigs, trait_id), f.name);
     }
     if let Some(owner) = f.owner {
         // A reserved ABI symbol carries the trusted accessor's identity
@@ -158,7 +153,7 @@ pub fn impl_path(resolved: &Resolved, sigs: &Sigs, id: crate::items::ImplId) -> 
     if imp.interface.is_none()
         && let Kind::Adt(adt, _) = sigs.interner.global_kind(imp.self_ty)
     {
-        return item_path(resolved, adt);
+        return item_path(resolved, sigs, adt);
     }
     format!(
         "{module}::impl#{}",
@@ -218,7 +213,7 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
     scope.extend(tr.generics.iter().cloned());
     let mut e = Emit::new(resolved, sigs, &empty, &scope, tr.file);
     e.equalities = &tr.equalities;
-    let path = e.path(item_path(resolved, id));
+    let path = e.path(item_path(resolved, sigs, id));
     // its opaque indices: locals, which its bounds name
     let indices = e.opaque_indices(decl, &tr.generics)?;
     let mut supertraits = Vec::new();
@@ -623,7 +618,7 @@ impl<'a> Emit<'a> {
     fn lang_path(&mut self, name: &str) -> t::PathId {
         let world = &self.resolved.world;
         let p = match world.lang_item(name) {
-            Some(id) => item_path(self.resolved, id),
+            Some(id) => item_path(self.resolved, self.sigs, id),
             None => format!("<language item {name}>"),
         };
         let path = self.path(p);
@@ -683,7 +678,7 @@ impl<'a> Emit<'a> {
         {
             return unsupported(at, "an opaque index type with parameters");
         }
-        let path = self.path(item_path(self.resolved, item));
+        let path = self.path(item_path(self.resolved, self.sigs, item));
         Ok(self.intern(t::Ty::Adt {
             path,
             args: Vec::new(),
@@ -889,7 +884,7 @@ impl<'a> Emit<'a> {
                     indices.push(self.index_arg(at, part)?);
                 }
                 t::Ty::Adt {
-                    path: self.path(item_path(self.resolved, item)),
+                    path: self.path(item_path(self.resolved, self.sigs, item)),
                     args: types,
                     indices,
                 }
@@ -967,7 +962,7 @@ impl<'a> Emit<'a> {
                 let file = self.resolved.world.file(trait_file);
                 let name = file.parsed.tree.node(member).text(&file.text).to_string();
                 t::Ty::Assoc {
-                    r#trait: self.path(item_path(self.resolved, item)),
+                    r#trait: self.path(item_path(self.resolved, self.sigs, item)),
                     name,
                     args: self.ty_list_in(at, &parts, args)?,
                     indices: Vec::new(),
@@ -1708,7 +1703,7 @@ impl<'a> Emit<'a> {
         b: &crate::items::TraitApplication,
         indices: &[Ty],
     ) -> R<t::TraitRef> {
-        let r#trait = self.path(item_path(self.resolved, b.interface));
+        let r#trait = self.path(item_path(self.resolved, self.sigs, b.interface));
         let generics = self
             .sigs
             .traits
@@ -3346,7 +3341,7 @@ impl<'a> Emit<'a> {
                     Some(Def::Item(id))
                         if self.resolved.world.item(id).kind == ItemKind::Static =>
                     {
-                        t::ExprKind::Static(self.path(item_path(self.resolved, id)))
+                        t::ExprKind::Static(self.path(item_path(self.resolved, self.sigs, id)))
                     }
                     Some(Def::Item(id)) if self.resolved.world.item(id).kind == ItemKind::Const => {
                         t::ExprKind::Lit(self.constant(n, id)?)
@@ -5711,7 +5706,7 @@ pub fn emit_prop(resolved: &Resolved, sigs: &Sigs, item: ItemId) -> R<t::TypedDe
     }
     let empty = Body::default();
     let mut e = Emit::new(resolved, sigs, &empty, &[], it.file);
-    let path = e.path(item_path(resolved, item));
+    let path = e.path(item_path(resolved, sigs, item));
     let mut params = Vec::new();
     for (&(name, _), &ty) in names.iter().zip(tys) {
         params.push(t::LogicalParam {
@@ -5737,7 +5732,7 @@ pub fn emit_perm(resolved: &Resolved, sigs: &Sigs, item: ItemId) -> R<t::TypedDe
     };
     let empty = Body::default();
     let mut e = Emit::new(resolved, sigs, &empty, &[], it.file);
-    let path = e.path(item_path(resolved, item));
+    let path = e.path(item_path(resolved, sigs, item));
     let mut indices = Vec::new();
     for (&(name, _), &ty) in names.iter().zip(tys) {
         indices.push(t::LogicalParam {
@@ -5824,7 +5819,7 @@ pub fn emit_adt(
         &adt.generics,
         adt.file,
     );
-    let path = e.path(item_path(resolved, item));
+    let path = e.path(item_path(resolved, sigs, item));
     // its logical parameters, opaque keys (`types.logical.opaque`) and
     // others (`types.param.index`): locals first, which the field types
     // may name
@@ -6044,7 +6039,7 @@ fn emit_static(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDecl> 
     };
     let empty = Body::default();
     let mut e = Emit::new(resolved, sigs, &empty, &[], item.file);
-    let path = e.path(item_path(resolved, id));
+    let path = e.path(item_path(resolved, sigs, id));
     let ty = e.ty(decl, sigs.values[&id])?;
     let at = decl
         .children()
@@ -6107,15 +6102,15 @@ impl Header {
 
     fn label(self, resolved: &Resolved, sigs: &Sigs) -> String {
         match self {
-            Self::Adt(id) => format!("type {}", item_path(resolved, id)),
-            Self::Static(id) => format!("static {}", item_path(resolved, id)),
-            Self::Trait(id) => format!("trait {}", item_path(resolved, id)),
+            Self::Adt(id) => format!("type {}", item_path(resolved, sigs, id)),
+            Self::Static(id) => format!("static {}", item_path(resolved, sigs, id)),
+            Self::Trait(id) => format!("trait {}", item_path(resolved, sigs, id)),
             Self::Impl(i) => format!(
                 "impl {}",
                 impl_path(resolved, sigs, crate::items::ImplId(i as u32))
             ),
-            Self::Prop(id) => format!("prop {}", item_path(resolved, id)),
-            Self::Perm(id) => format!("perm {}", item_path(resolved, id)),
+            Self::Prop(id) => format!("prop {}", item_path(resolved, sigs, id)),
+            Self::Perm(id) => format!("perm {}", item_path(resolved, sigs, id)),
         }
     }
 

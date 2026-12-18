@@ -110,7 +110,7 @@ impl<'a> Emit<'a> {
                 args.push(term?);
             }
         }
-        let prop = self.path(super::item_path(self.resolved, item));
+        let prop = self.path(super::item_path(self.resolved, self.sigs, item));
         let ty = self.intern(t::Ty::Prop);
         Ok(t::Expr {
             node: t::NodeId(path.index()),
@@ -296,7 +296,7 @@ impl<'a> Emit<'a> {
                 indices.push(self.index_arg(w, part)?);
             }
         }
-        let path = self.path(super::item_path(self.resolved, item));
+        let path = self.path(super::item_path(self.resolved, self.sigs, item));
         Ok(Some(self.intern(t::Ty::Adt {
             path,
             args: types,
@@ -1259,7 +1259,7 @@ impl<'a> Emit<'a> {
             return unsupported(at, "a value whose model the compiler does not compute");
         };
         Ok(t::Ty::Adt {
-            path: self.path(super::item_path(self.resolved, list)),
+            path: self.path(super::item_path(self.resolved, self.sigs, list)),
             args: vec![elem],
             indices: Vec::new(),
         })
@@ -1325,7 +1325,7 @@ impl<'a> Emit<'a> {
         let Some(name) = name else {
             return Ok(None);
         };
-        let path = self.path(super::item_path(self.resolved, id));
+        let path = self.path(super::item_path(self.resolved, self.sigs, id));
         let arg = self.ty(at, ty)?;
         Ok(Some(t::Ty::Assoc {
             r#trait: path,

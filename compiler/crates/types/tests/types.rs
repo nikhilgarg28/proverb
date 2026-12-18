@@ -699,6 +699,34 @@ fn exporting_on_the_body_worker_matches_the_batch_walk() {
 }
 
 #[test]
+fn private_items_keep_distinct_paths_across_file_and_worker_order() {
+    let a = "// file: a.prvb\nstruct State { a: u32 }\nfn read(s: State) -> u32 { s.a }\n";
+    let b = "// file: b.prvb\nstruct State { b: u32 }\nfn read(s: State) -> u32 { s.b }\n";
+    let paths = |text: &str, workers| {
+        let resolved = resolve(PackageSource::from_example(text));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let checked = check_with_locals(&resolved, workers);
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        let mut paths = Vec::new();
+        for (file, tree) in proverb_types::typed_out::emit_all(&resolved, &checked) {
+            let file = &resolved.world.files[file as usize].path;
+            if file.ends_with("other.prvb") {
+                continue;
+            }
+            let tree = tree.unwrap();
+            paths.push((file.clone(), tree.path_of(tree.path).to_string()));
+        }
+        paths.sort();
+        paths
+    };
+    let original = paths(&format!("{a}{b}"), 1);
+    let unique: std::collections::BTreeSet<_> = original.iter().map(|(_, path)| path).collect();
+    assert_eq!(unique.len(), 4, "{original:?}");
+    let reordered = format!("// file: other.prvb\nstruct Other {{}}\n{b}{a}");
+    assert_eq!(paths(&reordered, 4), original);
+}
+
+#[test]
 fn a_typed_caller_can_pull_an_outstanding_body_by_identity() {
     use proverb_types::identity::Identities;
     use proverb_work::{Priority, Requests};

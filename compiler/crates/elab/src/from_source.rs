@@ -64,7 +64,7 @@ pub fn foreign_declarations(
                 }
                 if public {
                     emit(ForeignDecl::Function(
-                        item_path(resolved, id),
+                        item_path(resolved, sigs, id),
                         item.name.clone(),
                     ));
                 }
@@ -84,7 +84,7 @@ pub fn foreign_declarations(
                     ));
                 }
                 emit(ForeignDecl::Struct(
-                    item_path(resolved, id),
+                    item_path(resolved, sigs, id),
                     public.then(|| item.name.clone()),
                 ));
             }
@@ -106,7 +106,7 @@ pub fn foreign_declarations(
                         size: matches!(i, IntTy::Isize | IntTy::Usize),
                     },
                     Kind::Adt(a, _) => Ty::Named {
-                        name: item_path(resolved, a),
+                        name: item_path(resolved, sigs, a),
                         args: vec![],
                         indices: vec![],
                     },
