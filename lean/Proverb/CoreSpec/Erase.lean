@@ -2251,7 +2251,7 @@ def value (r : RVal KTm KTy) (t : Kernel.Ty) : LM (Option IValue) := do
     let ops ← operands P fields
     let rt ← liftE (rty P ty)
     pure (some (.enum rt.show vi ops))
-  | .tuple elems => do
+  | .tuple elems .. => do
     let rt ← liftE (rty P t)
     if elems.isEmpty then pure (some (.use .unit))
     else pure (some (.struct rt.show (← operands P elems)))
