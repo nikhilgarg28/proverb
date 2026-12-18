@@ -9830,7 +9830,7 @@ impl<'a> Body<'a> {
             if *m == t::Mode::Mut && !l.mutable && l.name != "_" && self.param_mode(*x).is_none() {
                 return Err(self.tys.not_mut_entry(node, &l.name));
             }
-            written[slot] = self.eligible_entries(*ty, *m, &[]).any(|y| y == *x);
+            written[slot] = self.eligible_entries(node, *ty, *m, &[])?.contains(x);
         }
         for (slot, q) in ordered_entries(needs) {
             let t::Entry::Perm {
@@ -9848,7 +9848,7 @@ impl<'a> Body<'a> {
                 // a written argument is passed under the ordinary call
                 // rules: a borrowed parameter only as its borrow allows
                 Some(x) => written[slot].then_some(*x),
-                None => self.find_entry(*ty, *m, &used),
+                None => self.find_entry(node, *ty, *m, &used)?,
             };
             // an omitted unit entry: `()` by value, or a fresh unit
             // temporary of its own for a borrow (`fn.contract.unit`)
@@ -9911,25 +9911,58 @@ impl<'a> Body<'a> {
     /// unnamed one that came last, else the named one that came last
     /// (`fn.contract.find.choice`).
     fn find_entry(
-        &self,
+        &mut self,
+        node: t::NodeId,
         ty: t::TyId,
         mode: t::Mode,
         used: &[(t::LocalId, t::Mode)],
-    ) -> Option<t::LocalId> {
-        let mut eligible = self.eligible_entries(ty, mode, used);
-        let latest = eligible.clone().next();
-        eligible
+    ) -> R<Option<t::LocalId>> {
+        let eligible = self.eligible_entries(node, ty, mode, used)?;
+        Ok(eligible
+            .iter()
             .find(|l| self.locals[l.0 as usize].name == "_")
-            .or(latest)
+            .or(eligible.first())
+            .copied())
     }
 
-    /// The locals [`Self::find_entry`] may take, latest first.
-    fn eligible_entries<'s>(
-        &'s self,
+    /// The locals [`Self::find_entry`] may take, latest first. The type is
+    /// exact once the body's logical `let`s stand for their values, as
+    /// they do in every Core type of the body (`let e: Piece = ..` names
+    /// its value).
+    fn eligible_entries(
+        &mut self,
+        node: t::NodeId,
         ty: t::TyId,
         mode: t::Mode,
+        used: &[(t::LocalId, t::Mode)],
+    ) -> R<Vec<t::LocalId>> {
+        let candidates: Vec<_> = self.usable_entries(mode, used).collect();
+        let mut out = Vec::new();
+        let mut wanted = None;
+        for local in candidates {
+            let lty = self.locals[local.0 as usize].ty;
+            let same = self.tys.same_ty(lty, ty)
+                || !self.let_values.is_empty() && {
+                    if wanted.is_none() {
+                        wanted = Some(self.body_ty(node, ty)?);
+                    }
+                    // a type Core cannot hold is no entry's
+                    self.body_ty(node, lty).ok() == wanted
+                };
+            if same {
+                out.push(local);
+            }
+        }
+        Ok(out)
+    }
+
+    /// The locals an entry of `mode` may take, whatever their types, latest
+    /// first.
+    fn usable_entries<'s>(
+        &'s self,
+        mode: t::Mode,
         used: &'s [(t::LocalId, t::Mode)],
-    ) -> impl Iterator<Item = t::LocalId> + Clone + 's {
+    ) -> impl Iterator<Item = t::LocalId> + 's {
         self.locals
             .iter()
             .enumerate()
@@ -9963,8 +9996,7 @@ impl<'a> Body<'a> {
                     }
                     None => self.seg.flow.scope.contains(x) && self.seg.flow.whole.contains(x),
                 };
-                (free && lendable && owned && present && self.tys.same_ty(l.ty, ty))
-                    .then_some(local)
+                (free && lendable && owned && present).then_some(local)
             })
     }
 
