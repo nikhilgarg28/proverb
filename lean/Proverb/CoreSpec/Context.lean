@@ -222,6 +222,13 @@ def CTy.putIndicesAll : List (CTy Tm LT) → List Tm → List (CTy Tm LT) × Lis
 termination_by structural ts => ts
 end
 
+/-- The instantiation of a return's logical results: the first gives,
+which are terms, for the first `gives` of the signature
+(`core.check.logical-results`). -/
+def resultsInst : List (String × LT) → List (LArg Tm LT) → Inst Tm LT
+  | (y, _) :: rest, .term t :: gs => (resultsInst rest gs).bind y t
+  | _, _ => {}
+
 /-- The positions at which two lists of indices differ
 (`logic.transport`). -/
 def changedIndices [DecidableEq Tm] (src dst : List Tm) : List Nat :=
