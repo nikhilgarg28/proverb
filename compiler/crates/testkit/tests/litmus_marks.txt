@@ -620,7 +620,7 @@ perm-charter/charter-steps-shared-state-variant-4.reject.prvb:73 P0312: not yet:
 perm-charter/charter-steps-transfer-records-variant-2.reject.prvb:75 P0310: stopped: P0230 on line 54
 perm-charter/charter-steps-transfer-records-variant-3.reject.prvb:52 P0200: reported
 perm-charter/charter-update-validation-variant-2.reject.prvb:123 P0200: not yet: this name as a value
-perm-charter/charter-update-validation-variant-3.reject.prvb:119 P0200: not yet: a proof type whose proposition the compiler cannot type
+perm-charter/charter-update-validation-variant-3.reject.prvb:119 P0200: not yet: a dependent result bound as one value
 perm-charter/charter-validation-snapshot-variant-2.reject.prvb:57 P0200: wrong: reported on line 54
 perm-charter/combined-validation-proof-variant-2.reject.prvb:118 P0200: not yet: this name as a value
 perm-charter/erased-charter-snapshots-variant-2.reject.prvb:60 P0230: wrong: reports P0200
@@ -664,7 +664,7 @@ perm-deed/deed-contract-returns-owned-variant-4.reject.prvb:62 P0224: wrong: rep
 perm-deed/deed-contracts-loops-variant-2.reject.prvb:61 P0310: stopped: P0201 on line 68
 perm-deed/deed-contracts-loops-variant-3.reject.prvb:56 P0310: stopped: P0201 on line 69
 perm-deed/deed-create-fresh-asset-variant-2.reject.prvb:12 P0200: wrong: reported on line 17
-perm-deed/deed-create-fresh-asset-variant-4.reject.prvb:7 P0200: not yet: a dependent result returned without its parts
+perm-deed/deed-create-fresh-asset-variant-4.reject.prvb:7 P0200: wrong: reported on line 9
 perm-deed/deed-create-fresh-asset-variant-5.reject.prvb:14 P0225: reported
 perm-deed/deed-function-own-proof-variant-2.reject.prvb:93 P0200: not yet: `_` where no proof is expected
 perm-deed/deed-helper-input-bound-variant-2.reject.prvb:76 P0200: wrong: reported on line 59
@@ -720,7 +720,7 @@ perm-fungible/opaque-permission-contract-variant-2.reject.prvb:65 P0200: wrong: 
 perm-fungible/opaque-permission-contract-variant-4.reject.prvb:75 P0200: wrong: reported on line 77
 perm-fungible/opaque-permission-contract-variant-5.reject.prvb:78 P0224: stopped: P0200 on line 77
 perm-fungible/pure-fungible-snapshot-equality-variant-2.reject.prvb:12 P0312: stopped: P0200 on line 11
-perm-fungible/pure-fungible-snapshot-equality-variant-3.reject.prvb:11 P0202: wrong: reported on line 24
+perm-fungible/pure-fungible-snapshot-equality-variant-3.reject.prvb:11 P0202: reported
 perm-fungible/pure-fungible-snapshot-equality-variant-4.reject.prvb:23 P0202: reported
 perm-fungible/record-requirement-fungible-variant-3.reject.prvb:78 P0200: core rejects
 perm-fungible/record-requirement-fungible-variant-4.reject.prvb:71 P0200: wrong: reported on line 80
@@ -737,7 +737,7 @@ perm-record/constructed-nominal-permission.reject.prvb:59 P0312: not yet: a logi
 perm-record/contract-output-rebinds-record-variant-2.reject.prvb:102 P0224: not yet: a logical member at a type without a model
 perm-record/contract-projects-indexed-field-variant-2.reject.prvb:21 P0312: reported
 perm-record/contract-projects-indexed-field-variant-3.reject.prvb:17 P0312: reported
-perm-record/contract-record-output-key-variant-3.reject.prvb:79 P0224: stopped: P0200 on line 89
+perm-record/contract-record-output-key-variant-3.reject.prvb:79 P0224: not yet: an index that is not a parameter in scope
 perm-record/declared.reject.prvb:11 P0017: reported
 perm-record/erased-record-snapshot-fields-variant-2.reject.prvb:59 P0312: not yet: the snapshot type of an indexed type
 perm-record/erased-record-snapshot-fields-variant-3.reject.prvb:59 P0312: stopped: P0200 on line 57

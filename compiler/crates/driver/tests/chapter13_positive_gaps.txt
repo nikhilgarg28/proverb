@@ -86,14 +86,11 @@ perm-deed/deed-bindings-equal-indices.accept.prvb P0200
 perm-deed/deed-call-named-proof-argument.accept.prvb P0300
 perm-deed/deed-call-returns-named-evidence.accept.prvb P0300
 perm-deed/deed-call-shares-logical-value.accept.prvb P0300
-perm-deed/deed-calls-dependent-results.accept.prvb P0907
 perm-deed/deed-calls-logical-results.accept.prvb P0300
 perm-deed/deed-contract-implicit-inputs.accept.prvb P0300
 perm-deed/deed-contract-returns-owned-variant-5.accept.prvb P0201
 perm-deed/deed-contract-returns-owned.accept.prvb P0201
 perm-deed/deed-contracts-loops.accept.prvb P0201
-perm-deed/deed-create-fresh-asset-variant-3.accept.prvb P0300
-perm-deed/deed-create-fresh-asset.accept.prvb P0300
 perm-deed/deed-function-own-proof.accept.prvb P0300
 perm-deed/deed-helper-input-bound.accept.prvb P0202
 perm-deed/deed-helpers-data.accept.prvb P0300
@@ -133,8 +130,8 @@ perm-record/charter-shared-permission.accept.prvb P0202
 perm-record/contract-output-rebinds-record-variant-3.accept.prvb P0300
 perm-record/contract-output-rebinds-record-variant-4.accept.prvb P0300
 perm-record/contract-output-rebinds-record.accept.prvb P0300
-perm-record/contract-record-output-key-variant-2.accept.prvb P0200
-perm-record/contract-record-output-key.accept.prvb P0200
+perm-record/contract-record-output-key-variant-2.accept.prvb P0300
+perm-record/contract-record-output-key.accept.prvb P0300
 perm-record/erased-record-snapshot-fields.accept.prvb P0300
 perm-record/exclusive-record-field-access.accept.prvb P0312
 perm-record/exclusive-record-reborrow.accept.prvb P0300
