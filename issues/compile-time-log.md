@@ -891,3 +891,28 @@ timings had outliers above 200 ms in both versions. This workload
 isolates literal edits in generic bodies. It does not measure changing
 calls or types. The cold small Core check executed 655,826,727
 instructions versus 655,859,480.
+
+### M3-10 · Share dependency traversal and bound generic growth work
+
+Core used to search for a return path from each expanding parameter edge.
+A component now labels all edges in one pass. Scanning the original flow
+list afterward preserves the first diagnostic. Revision hashing consumes
+each component in dependency order and reuses its scratch vectors. Typing
+and Core still build their own dependency graphs and decide what a cycle
+means independently.
+
+For an isolated measurement, compile both versions of growing_edge with
+rustc -O. Supply the edges (i-1, i, true) for i from 1 to n-1 in order,
+passing the slice through std::hint::black_box. Time seven calls per
+version per size, including adjacency construction. Both report no cycle.
+
+| Parameters | Previous median (ms) | Shared traversal (ms) |
+| ---: | ---: | ---: |
+| 1,000 | 2.247 | 0.045 |
+| 2,000 | 10.622 | 0.152 |
+| 4,000 | 42.019 | 0.178 |
+| 8,000 | 158.908 | 0.390 |
+
+This synthetic chain exercises a worst case. Other builds were active on
+the host. The cold small Core check executed 655,409,055 instructions
+versus 655,826,727, down 0.06%. No whole-program latency claim.

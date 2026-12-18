@@ -81,33 +81,47 @@ impl Query {
 /// Return the first growing edge on a cycle, retaining its source location
 /// through the caller's parallel list of origins.
 pub(crate) fn growing_edge(count: usize, flows: &[(usize, usize, bool)]) -> Option<usize> {
+    if !flows.iter().any(|&(_, _, grows)| grows) {
+        return None;
+    }
     let mut adjacency = vec![vec![]; count];
     for &(a, b, _) in flows {
         adjacency[a].push(b);
     }
-    let mut visited = vec![0; count];
-    let mut pending = Vec::new();
-    for (i, &(a, b, grows)) in flows.iter().enumerate() {
-        if !grows {
-            continue;
+    // An edge has a path back precisely when both ends belong to
+    // one component. Choose in source order, independent of DFS order.
+    let mut root = vec![0; count];
+    proverb_work::graph::components(&adjacency, |members| {
+        for &m in members {
+            root[m] = members[0];
         }
-        pending.push(b);
-        while let Some(at) = pending.pop() {
-            if at == a {
-                return Some(i);
-            }
-            if visited[at] != i + 1 {
-                visited[at] = i + 1;
-                pending.extend(&adjacency[at]);
-            }
-        }
-    }
-    None
+    });
+    flows
+        .iter()
+        .position(|&(a, b, grows)| grows && root[a] == root[b])
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deep_parameter_chain_is_finite_until_the_last_edge_closes_it() {
+        let count = 32_768;
+        let mut flows: Vec<_> = (1..count).map(|i| (i - 1, i, true)).collect();
+        assert_eq!(growing_edge(count, &flows), None);
+        flows.push((count - 1, count / 2, false));
+        assert_eq!(growing_edge(count, &flows), Some(count / 2));
+    }
+
+    #[test]
+    fn first_growing_edge_with_a_return_path_wins() {
+        let flows = [(0, 1, true), (2, 3, true), (1, 1, true), (3, 2, false)];
+        assert_eq!(growing_edge(4, &flows), Some(1));
+        assert_eq!(growing_edge(4, &flows[..3]), Some(2));
+        assert_eq!(growing_edge(4, &flows[..2]), None);
+        assert_eq!(growing_edge(2, &[(0, 1, false), (1, 0, false)]), None);
+    }
 
     #[test]
     fn equal_equations_can_observe_different_parameters_or_projections() {

@@ -498,30 +498,25 @@ impl Units {
 
     /// Each unit's revision: its own header, the revisions of the units it
     /// names, and for a cycle of units, every header on it.
-    fn close(&mut self, edges: &[Vec<u32>]) {
-        let n = self.own.len();
-        let components = components(n, edges);
-        let mut of = vec![0u32; n];
-        for (c, members) in components.iter().enumerate() {
+    fn close(&mut self, edges: &[Vec<usize>]) {
+        self.revision = vec![[0; 32]; self.own.len()];
+        let mut done = vec![false; self.own.len()];
+        let mut own = Vec::new();
+        let mut named = Vec::new();
+        proverb_work::graph::components(edges, |members| {
+            own.clear();
+            named.clear();
             for &m in members {
-                of[m as usize] = c as u32;
+                own.push((self.identity[m], self.own[m]));
+                // Every external successor has already been published.
+                // Internal edges do not contribute a second hash.
+                for &t in &edges[m] {
+                    if done[t] {
+                        named.push(self.revision[t]);
+                    }
+                }
             }
-        }
-        // components come out with every successor before its users
-        let mut revision = vec![[0u8; 32]; components.len()];
-        for (c, members) in components.iter().enumerate() {
-            let mut own: Vec<(Option<Identity>, Revision)> = members
-                .iter()
-                .map(|&m| (self.identity[m as usize], self.own[m as usize]))
-                .collect();
             own.sort_unstable();
-            let mut named: Vec<Revision> = members
-                .iter()
-                .flat_map(|&m| &edges[m as usize])
-                .map(|&t| of[t as usize])
-                .filter(|&t| t != c as u32)
-                .map(|t| revision[t as usize])
-                .collect();
             named.sort_unstable();
             named.dedup();
             let mut hash = Hasher::new();
@@ -530,70 +525,30 @@ impl Units {
                 hash.update(own);
             }
             hash.update(&[1]);
-            for named in &named {
-                hash.update(named);
+            for dependency in &named {
+                hash.update(dependency);
             }
-            revision[c] = finish(hash);
-        }
-        self.revision = of.iter().map(|&c| revision[c as usize]).collect();
+            let key = finish(hash);
+            for &m in members {
+                self.revision[m] = key;
+                done[m] = true;
+            }
+        });
     }
 }
 
-/// The strongly connected components of a graph, each listed after every
-/// component it reaches (iterative Tarjan).
-fn components(n: usize, edges: &[Vec<u32>]) -> Vec<Vec<u32>> {
-    const NONE: u32 = u32::MAX;
-    let mut index = vec![NONE; n];
-    let mut low = vec![0u32; n];
-    let mut on = vec![false; n];
-    let mut stack = Vec::new();
-    let mut out = Vec::new();
-    let mut next = 0u32;
-    for root in 0..n {
-        if index[root] != NONE {
-            continue;
-        }
-        let mut frames: Vec<(u32, usize)> = vec![(root as u32, 0)];
-        index[root] = next;
-        low[root] = next;
-        next += 1;
-        stack.push(root as u32);
-        on[root] = true;
-        while let Some(&mut (v, ref mut k)) = frames.last_mut() {
-            let v_us = v as usize;
-            if let Some(&w) = edges[v_us].get(*k) {
-                *k += 1;
-                let w_us = w as usize;
-                if index[w_us] == NONE {
-                    index[w_us] = next;
-                    low[w_us] = next;
-                    next += 1;
-                    stack.push(w);
-                    on[w_us] = true;
-                    frames.push((w, 0));
-                } else if on[w_us] {
-                    low[v_us] = low[v_us].min(index[w_us]);
-                }
-                continue;
-            }
-            frames.pop();
-            if let Some(&(parent, _)) = frames.last() {
-                low[parent as usize] = low[parent as usize].min(low[v_us]);
-            }
-            if low[v_us] == index[v_us] {
-                let mut members = Vec::new();
-                while let Some(w) = stack.pop() {
-                    on[w as usize] = false;
-                    members.push(w);
-                    if w == v {
-                        break;
-                    }
-                }
-                out.push(members);
-            }
-        }
-    }
-    out
+#[test]
+fn recursive_headers_share_one_ordered_key_and_count_dependencies_once() {
+    let mut units = Units {
+        own: vec![[1; 32], [2; 32], [3; 32]],
+        identity: vec![Some([7; 32]), Some([6; 32]), None],
+        ..Default::default()
+    };
+    units.close(&[vec![1, 2], vec![0, 2], vec![2]]);
+    let leaf = *blake3::hash(&[&[0u8; 32][..], &[3; 32], &[1]].concat()).as_bytes();
+    let both = *blake3::hash(&[&[6u8; 32][..], &[2; 32], &[7; 32], &[1; 32], &[1], &leaf].concat())
+        .as_bytes();
+    assert_eq!(units.revision, [both, both, leaf]);
 }
 
 impl Revisions {
@@ -721,15 +676,15 @@ impl Revisions {
             units.at.push(at);
         }
         // the units each unit's header names
-        let edges: Vec<Vec<u32>> = named
+        let edges: Vec<Vec<usize>> = named
             .iter()
             .map(|named| {
-                let mut to: Vec<u32> = named
+                let mut to: Vec<usize> = named
                     .iter()
                     .filter_map(|&id| {
                         let item = world.items.get(id.0 as usize)?;
                         match units.place(&standard, item.file, item.node)? {
-                            Place::Unit(unit) => Some(unit),
+                            Place::Unit(unit) => Some(unit as usize),
                             _ => None,
                         }
                     })
@@ -748,14 +703,14 @@ impl Revisions {
         completions.sort_unstable();
         for (&(file, node), &(spec_file, spec_node)) in completions {
             let unit = |file: FileId, node: u32| match units.place(&standard, file, node)? {
-                Place::Unit(unit) => Some(unit),
+                Place::Unit(unit) => Some(unit as usize),
                 _ => None,
             };
             if let (Some(copy), Some(spec)) = (unit(file, node), unit(spec_file, spec_node))
                 && copy != spec
             {
                 for (from, to) in [(copy, spec), (spec, copy)] {
-                    let list = &mut edges[from as usize];
+                    let list = &mut edges[from];
                     if let Err(at) = list.binary_search(&to) {
                         list.insert(at, to);
                     }
