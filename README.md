@@ -12,6 +12,8 @@ native executions are compared with it. The plan for the compiler is in
 [design/compiler.md](design/compiler.md), and what its errors must look
 like in [design/diagnostics.md](design/diagnostics.md).
 
+[Tour](https://nikhilgarg.net/proverb/tour/) · [Language reference](https://nikhilgarg.net/proverb/reference/) · [Performance](https://nikhilgarg.net/proverb/performance/)
+
 ## What Proverb is
 
 - No garbage collector, no `async`, no `unsafe`.
