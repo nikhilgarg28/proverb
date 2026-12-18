@@ -319,10 +319,14 @@ The compiler supplies a pinned revision. Import checks use its declaration
 index. Only first demand constructs the local signature, type and import
 tables and fingerprints them with the instructions, without packing them. Jitter owns publication of the
 [packed IR](../codegen/README.md#packed-ir) in the shared store. Codegen
-decodes one record on an IR hit or after a cold compile. A native hit
+validates and borrows one record on an IR hit or after a cold compile.
+Cranelift reads the body in place. LMDB returns owned bytes before closing
+its read transaction. No transaction spans code generation. A native hit
 skips both packing and decoding. The `jitter-unit` counters distinguish
 eligible functions from the subset requested, and show the bytes packed
-and decoded. The `jitter-plan` row separates reused and newly localized
+and decoded. The existing `decoded_bytes` counter counts the size of
+records opened, including indexed views. See the [paired benchmarks](examples/packed.md).
+The `jitter-plan` row separates reused and newly localized
 functions on this request. Reusing the exact verified revision preserves
 the local signatures, relocations and fingerprints for previously requested
 functions. An edit that changes the linked program starts a new plan table,

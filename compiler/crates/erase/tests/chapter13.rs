@@ -142,6 +142,18 @@ fn verify_units(ir: proverb_erase::Program, totals: &mut Coverage) -> Result<Sel
                 .all(|f| f.body.is_none() && f.statements.is_empty())
         );
         unit.verify(1).map_err(|e| format!("{name}: {e}"))?;
+        // Compare every nested operand and list with the independently
+        // relocated Postcard unit, including statements skipped at runtime.
+        let indexed = plan.pack_indexed()?;
+        let view = plan.view(&indexed)?;
+        assert_eq!(view.symbols(), unit.symbols());
+        assert_eq!(view.uses_slot_stack(), p.uses_slot_stack());
+        for (id, stmt) in p.functions[0].statements.iter().enumerate() {
+            assert!(
+                view.statement(proverb_erase::StmtId(id)) == stmt.into(),
+                "{name}: statement {id}"
+            );
+        }
     }
     totals.eligible += 1;
     totals.units += requests.len();

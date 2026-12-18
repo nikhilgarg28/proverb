@@ -134,24 +134,33 @@ The Cranelift byte writer is shared with AOT. Each function entry becomes
 a relocation to a lazy gate in the image. Editing only the initializer
 rebuilds the image data without recompiling readers.
 
-Each packed record starts with the bytes `PVIR` and version byte `4`.
-The localized header carries the generated symbols for its own body and
-imports. Ordinary declarations use their qualified path. Specializations,
-adapters, glue and thunks use a separate digest of their structured key.
-Cranelift obtains its symbol map directly from this header. Display labels
-remain available for diagnostics.
-Postcard encodes the header, instruction count and instruction sequence.
-Indices are local. Signed and unsigned integer constants have distinct tags.
-The schema is private to one compiler build. Changing enum order or layout
-requires a new compiler identity. The record omits callee bodies and the
-compiler's proof state.
+Jitter uses [indexed PVIR v5](src/unit/view.rs). Each function record contains
+`PVIR`, version 5, one width byte, the Postcard declaration header, a varint
+statement count, one little-endian offset per statement, and the body.
+Offsets are relative to the body. Offsets and list byte lengths use the
+same width (1, 2 or 4 bytes). The writer estimates the width from the
+statement count and retries with a wider field on overflow. No address,
+host alignment or padding is required. Statement, value, argument and
+operand tags are explicit. Small scalar fields use Postcard. Published
+symbols include specialization, adapter, glue and thunk identities. The
+record omits callee bodies and proof state.
 
-An IR hit supplies the actual instructions used by Cranelift. The decoder
-rejects trailing bytes, a different header or a different instruction
-fingerprint. The compiler and target are part of the surrounding artifact
-keys. A record cannot substitute for checking a program. Native cache hits
-skip this decoder. The current Cranelift adapter reconstructs one owned
-arena per object job, leaving unrelated records untouched.
+The selected revision still owns a verified plan. To open a record,
+`UnitPlan::view` compares every byte, including offsets and length fields,
+against the canonical encoder for that plan. Validation costs a linear
+pass. It needs no scratch record or statement arena. Only after validation
+may the reader follow offsets. The header is borrowed from the plan.
+Statements are accessed by ID in the supplied slice. Projections, arguments,
+operands, block children, case arms and bindings stay in that slice.
+The caller must keep both inputs alive and immutable for the entire read.
+
+Relocations follow the global reference order in `Stmt::try_for_each_global`.
+Extend the schema and the relocation walk together. The Chapter 13 corpus
+checks each decoded statement against the independent owned v4 Postcard
+path (`UnitPlan::pack` and `unpack`). Both formats are compiler-private.
+Version the compiler cache identity on a format change. The target and
+compiler build are part of the artifact keys. A record cannot substitute
+for checking a program.
 
 A live consumer can pass the previous `VerifiedProgram` to
 `VerifiedProgram::for_revision`. To export test bridges, pass their

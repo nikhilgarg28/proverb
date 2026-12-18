@@ -8,6 +8,7 @@ mod verify;
 use proverb_erase::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+pub use unit::view;
 pub use unit::{ImageData, Unit, UnitPlan, UnitRequest, image_symbol};
 pub use verify::verify;
 

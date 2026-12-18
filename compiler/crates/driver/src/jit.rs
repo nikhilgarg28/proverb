@@ -80,7 +80,7 @@ impl jitter::Revision for View {
 #[async_trait::async_trait]
 impl jitter::Compiler for Compiler {
     fn identity(&self) -> &str {
-        "proverb/packed-unit/v3"
+        "proverb/indexed-unit/v5"
     }
     async fn compile(&self, f: Function, _: Priority) -> Result<Bytes> {
         let item = &self.items[f.name()];
@@ -89,7 +89,7 @@ impl jitter::Compiler for Compiler {
             .plan()
             .context("qualified unit failed localization")?;
         ensure!(plan.fingerprint() == f.source(), "wrong compiler revision");
-        let bytes = plan.pack().map_err(anyhow::Error::msg)?;
+        let bytes = plan.pack_indexed().map_err(anyhow::Error::msg)?;
         self.packed.fetch_add(bytes.len() as u64, Ordering::Relaxed);
         Ok(bytes.into())
     }
@@ -105,13 +105,13 @@ impl jitter::Codegen for Compiler {
             .request
             .plan()
             .context("qualified unit failed localization")?
-            .unpack(bytes)
+            .view(bytes)
             .map_err(anyhow::Error::msg)
             .context(jitter::InvalidIr)?;
         self.decoded
             .fetch_add(bytes.len() as u64, Ordering::Relaxed);
         self.backend
-            .emit_unit(&unit, item.report)
+            .emit_indexed(unit, item.report)
             .map(|output| output.object)
             .map_err(anyhow::Error::msg)
     }
