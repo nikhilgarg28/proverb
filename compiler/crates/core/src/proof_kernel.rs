@@ -511,13 +511,10 @@ impl Kernel {
     }
     /// Take in a term made in the store outside the kernel (by Core, or
     /// held by a store below the kernel's): check it as [`Self::input`]
-    /// checks a tree, and fill its tables. A term taken in once is not
-    /// checked again.
-    #[allow(dead_code)] // the Core checker takes its terms in by id next
+    /// checks a tree, and fill its tables. An interned node can predate
+    /// reservation of a constructor. Check the constants in its children
+    /// even when the kernel already has metadata for this node.
     fn take(&mut self, id: Id) -> Result<Id> {
-        if self.taken(id) {
-            return Ok(id);
-        }
         let Some(view) = self.store.kernel_view(id) else {
             return Err("a term of the logic that is not of the kernel".into());
         };
@@ -525,8 +522,12 @@ impl Kernel {
             View::Sort { level } => Node::Sort(level),
             View::Bound { index } => Node::Bound(index),
             View::Constant { name, levels } => {
-                let text = self.store.name(name).to_owned();
-                self.check_constant(&text, self.store.items(levels).len())?;
+                let text = self.store.name(name);
+                self.check_constant(text, self.store.items(levels).len())?;
+                if self.taken(id) {
+                    return Ok(id);
+                }
+                let text = text.to_owned();
                 Node::Constant(self.name(&text), levels)
             }
             View::App { r#fn, arg } => Node::App(self.take(r#fn)?, self.take(arg)?),
@@ -538,7 +539,13 @@ impl Kernel {
                 body,
             } => Node::Let(self.take(r#type)?, self.take(value)?, self.take(body)?),
             View::Nat { value } => {
+                if self.taken(id) {
+                    return Ok(id);
+                }
                 let digits = self.store.name(value);
+                if !proverb_store::terms::numeral(digits) {
+                    return Err("invalid natural literal".into());
+                }
                 let v: BigUint = digits.parse().map_err(|_| "invalid natural literal")?;
                 // a numeral written with leading zeros is the one without
                 return Ok(self.mk_nat(v));
@@ -563,7 +570,9 @@ impl Kernel {
         if !same {
             return Ok(self.intern(node));
         }
-        self.fill(id, &node);
+        if !self.taken(id) {
+            self.fill(id, &node);
+        }
         Ok(id)
     }
     fn input(&mut self, t: &Term) -> Result<Id> {
@@ -584,7 +593,7 @@ impl Kernel {
                 body,
             } => Node::Let(self.input(r#type)?, self.input(value)?, self.input(body)?),
             Term::Nat { value } => {
-                if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
+                if !proverb_store::terms::numeral(value) {
                     return Err("invalid natural literal".into());
                 }
                 return Ok(self.mk_nat(value.parse().map_err(|_| "invalid natural literal")?));
@@ -2143,6 +2152,17 @@ impl CheckedLogicEnv {
         self.kernel.input(term)
     }
 
+    /// Take an external term in the current store. A stored ID alone
+    /// does not establish that the term is legal in this environment.
+    pub(crate) fn take_here(
+        &mut self,
+        prepare: impl FnOnce(&mut Store) -> Result<Id>,
+    ) -> Result<Id> {
+        let id = prepare(&mut self.kernel.store)?;
+        self.own();
+        self.kernel.take(id)
+    }
+
     /// [`Self::check_here`] at interned terms, with no extra entries.
     pub fn check_ids_here(&mut self, term: Id, ty: Id) -> Result<()> {
         self.own();
@@ -2752,6 +2772,34 @@ mod let_tests {
 #[cfg(test)]
 mod take_tests {
     use super::*;
+
+    #[test]
+    fn taking_a_stored_application_respects_later_reservations() {
+        let mut k = Kernel::default();
+        k.admit_inductive(&corpus::list_inductive()).unwrap();
+        let nil = k.store.constant("List.nil", &[]);
+        let nat = k.store.constant("Nat", &[]);
+        let app = k.store.app(nil, nat);
+        assert_eq!(k.take(app).unwrap(), app);
+        k.reserved.insert("List".into());
+        let tree = stored::unfold(&k.store, app).unwrap();
+        assert_eq!(k.take(app).unwrap_err(), k.input(&tree).unwrap_err());
+    }
+
+    #[test]
+    fn taking_a_stored_numeral_uses_the_tree_literal_grammar() {
+        let mut k = Kernel::default();
+        for value in ["+1", "1_0", "", "00", "42"] {
+            let digits = k.store.sym(value);
+            let id = k.store.mk(View::Nat { value: digits });
+            assert_eq!(
+                k.take(id),
+                k.input(&Term::Nat {
+                    value: value.into()
+                })
+            );
+        }
+    }
 
     /// A term made in the store outside the kernel is taken in: checked as
     /// a tree would be, and the same id as the kernel's own making of it.

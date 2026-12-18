@@ -4774,8 +4774,8 @@ fn interned(
     if let Some(&id) = ids.get(&t) {
         return Ok(id);
     }
-    let term = lower(env.store(), inds, l, names, &[], t)?;
-    let id = env.input_here(&term)?;
+    let scope = super::lower::Scope { inds, l, names };
+    let id = env.take_here(|st| super::lower::lower_id(st, &scope, t))?;
     ids.insert(t, id);
     Ok(id)
 }
