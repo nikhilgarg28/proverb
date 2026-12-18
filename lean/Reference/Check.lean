@@ -1975,9 +1975,19 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     expect n .prop exp
     return .prop
   | "Hole" =>
-    if let some t := exp then
-      if (← shallow t) == .proof then return .proof
-    return .unknown
+    match exp with
+    | some t => match ← shallow t with
+      -- a hole where a proof is expected: the proof is found later
+      | .proof => return .proof
+      -- a hole where inference has not yet fixed what is expected, as a
+      -- tuple's proof component in `Some((0, _))`: it is what is expected,
+      -- a proof once that is known (`types.tuple.dependent`)
+      | .var _ => return t
+      | _ => return .unknown
+    -- a hole nothing yet says the type of, as a component of a tuple whose
+    -- type inference has not reached: what it is unifies later, and
+    -- elaboration rejects it unless that is a proof
+    | none => fresh
   -- `unfold!(f(args))`: a logical term of `f`'s result type, one layer
   -- of `f`'s body at `args` (`logic.unfold.application`)
   | "UnfoldExpr" =>
@@ -2184,10 +2194,25 @@ partial def proposition (n : Nat) : B Unit := do
   let some p := (f.child n "ParenExpr").orElse (fun _ => f.child n "Lit") | return
   logical do let _ ← expr p (some .prop)
 
+/-- The named components of the tuple types written in `ty`, as locals of
+the propositions after them (`types.tuple.dependent`). -/
+partial def bindComponents (ty : Nat) : B Unit := do
+  let f ← file
+  if f.kind ty == "TupleType" then
+    for p in (f.nodes ty).filter (f.kind · == "Param") do
+      let some t := (f.nodes p).find? (fun c => isType (f.kind c)) | continue
+      bindComponents t
+      let some name := f.child p "Ident" | continue
+      let lowered := readTy (← read).w (← scope) t
+      modify fun s => { s with locals := s.locals.insert name { ty := lowered, mode := .val, mutable := false, origin := .exempt } }
+  else
+    for c in f.nodes ty do bindComponents c
+
 /-- The propositions written in a type in a body. -/
 partial def propositions (t : Nat) : B Unit := do
   let f ← file
   let cx ← read
+  bindComponents t
   let found := if f.kind t == "ProofType" then #[t]
     else propositionsIn f cx.w.files[cx.fi]!.names t
   for p in found do proposition p
@@ -5037,14 +5062,20 @@ def checkFn (w : World) (tb : Founded.Tables) (s : FnSig) : Option (Except Strin
     -- the signature's propositions, with the named results in scope
     if !props.isEmpty then
       if let some named := (f.child s.node "Ret").bind (f.child · "NamedRet") then
-        let names := ((f.nodes named).filter (f.kind · == "Param")).filterMap (f.child · "Ident")
+        -- each part, named or not, keeps its position (`types.tuple.dependent`)
+        let names := ((f.nodes named).filter (f.kind · == "Param")).map (f.child · "Ident")
         let parts := match s.ret with
           | .tuple ts => if names.size != 1 then ts.toArray else #[s.ret]
           | t => #[t]
         let whole := parts.size == names.size
         for k in [:names.size] do
+          let some name := names[k]! | continue
           let ty := if whole then parts[k]! else .unknown
-          modify fun st => { st with locals := st.locals.insert names[k]! { ty, mode := .val, mutable := false, origin := .exempt } }
+          modify fun st => { st with locals := st.locals.insert name { ty, mode := .val, mutable := false, origin := .exempt } }
+      -- the named components of tuple types in the signature
+      -- (`types.tuple.dependent`)
+      for part in (f.nodes s.node).filter (fun c => f.kind c == "Params" || f.kind c == "Ret") do
+        bindComponents part
       for p in props do proposition p
     -- `#[decreases(e)]` (`logic.fn.total`): logical code over the
     -- parameters, a `Nat` or an `Int`, on a logic function; the one
