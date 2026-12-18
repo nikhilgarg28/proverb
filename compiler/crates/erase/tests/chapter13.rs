@@ -1349,3 +1349,66 @@ fn an_abort_call_ends_the_run() {
         assert!(ir.functions.iter().all(|f| f.name != "abort"), "{policy:?}");
     }
 }
+
+/// `fn pair<T: Phantom>(x: T) -> ((), T)`, erased, and a shared
+/// `fn keep<T: Phantom>(x: T) { r := pair<T>(move x); return () }`: the
+/// dropped call's result is the one value of `((), T)`, a struct of its
+/// runtime parts, here `()`.
+#[test]
+fn a_dropped_call_gives_the_one_value_of_its_result() {
+    use proverb_erase::chapter13::{Specialization, erase_with};
+    let st = &mut c::new_store();
+    let text = |p: PathBuf| std::fs::read_to_string(&p).unwrap();
+    let mut f: serde_json::Value = serde_json::from_str(&text(
+        corpus().join("erased-phantom-values-a-phantom-bounded-parameter.accept.json"),
+    ))
+    .unwrap();
+    let t = serde_json::json!({"param": {"name": "T"}});
+    let unit = serde_json::json!({"tuple": {"elems": []}});
+    let pair = serde_json::json!({"tuple": {"elems": [unit, t]}});
+    let mv = |x: &str| serde_json::json!({"move": {"p": {"loc": {"x": x}}}});
+    let call = |g: &str, ty: &serde_json::Value, o: serde_json::Value| {
+        serde_json::json!({"call": {"apart": [], "args": [{"val": {"o": o}}], "binds": [], "largs": [],
+            "f": {"callee": {"fn": {"g": g}}, "indices": [], "types": [ty]}}})
+    };
+    let program = f["program"].as_object_mut().unwrap();
+    let fns = program["fns"].as_array_mut().unwrap();
+    let ghost = fns.iter().find(|e| e[0] == "ghost").unwrap()[1].clone();
+    let mut pair_sig = ghost.clone();
+    pair_sig["ret"] = serde_json::json!({"owned": {"ty": pair}});
+    let mut keep = ghost;
+    keep["erased"] = false.into();
+    keep["ret"] = serde_json::json!({"owned": {"ty": pair}});
+    fns.push(serde_json::json!(["pair", pair_sig]));
+    fns.push(serde_json::json!(["keep", keep]));
+    let bodies = program["bodies"].as_array_mut().unwrap();
+    bodies.retain(|e| e[0] != "main");
+    bodies.push(
+        serde_json::json!(["pair", {"var": {"x": "r", "ty": pair, "rest": {"assign": {
+        "p": {"loc": {"x": "r"}},
+        "r": {"tuple": {"elems": [{"const": {"c": "unit"}}, mv("x")]}},
+        "rest": {"ret": {"gives": [], "o": mv("r")}}}}}}]),
+    );
+    bodies.push(
+        serde_json::json!(["keep", {"var": {"x": "r", "ty": pair, "rest": {"assign": {
+        "p": {"loc": {"x": "r"}}, "r": call("pair", &t, mv("x")),
+        "rest": {"ret": {"gives": [], "o": mv("r")}}}}}}]),
+    );
+    let unit_pair = serde_json::json!({"tuple": {"elems": [unit, unit]}});
+    bodies.push(serde_json::json!(["main", {"var": {"x": "r", "ty": unit_pair, "rest": {"assign": {
+        "p": {"loc": {"x": "r"}}, "r": call("keep", &unit, serde_json::json!({"const": {"c": "unit"}})),
+        "rest": {"ret": {"gives": [], "o": {"const": {"c": "unit"}}}}}}}}]));
+    let f: Fixture = c::terms::with_store(st, || serde_json::from_value(f)).unwrap();
+    let mut prelude = c::prelude().clone();
+    prelude.freeze();
+    let program = f.whole(st, &prelude);
+    let checked = Checked13::new(st, &program).unwrap();
+    for policy in [
+        Specialization::AlwaysShare,
+        Specialization::AlwaysSpecialize,
+    ] {
+        let ir = erase_with(&checked, proverb_target::Target::LITTLE_64, policy, 1)
+            .unwrap_or_else(|e| panic!("{policy:?}: {e}"));
+        proverb_codegen::verify(&ir, 1).unwrap_or_else(|e| panic!("{policy:?}: {e}"));
+    }
+}
