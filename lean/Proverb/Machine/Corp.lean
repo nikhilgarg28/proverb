@@ -214,29 +214,46 @@ theorem step_flow {m m' : Mem S.Vs} {op : Op S.Vs} {r : Reply S.Vs}
   | store ty a v b _ hl _ _ =>
     obtain ⟨hb, _⟩ := Mem.live_some hl
     obtain ⟨E, e1, e2⟩ := recTotal_split (S := S) hm hb t
-    refine ⟨empty, ?_⟩
+    -- the records it replaces are dropped (they are copyable, so hold nothing)
+    refine ⟨big (b.recs.filter (Block.hit a (S.Vs.size ty) 1)) (fun r => S.gst r.g t), ?_⟩
     simp only [moveIn, moveOut, Holding.empty_apply, unit]
     rw [e1, e2]
     unfold blockRec
-    rw [big_cons]; ac_rfl
-  | copy src dst n bs bd _ _ hl _ _ =>
+    rw [big_cons, big_split b.recs (Block.hit a (S.Vs.size ty) 1)]
+    simp only [Block.kept]; ac_rfl
+  | copy ty src dst n bs bd _ _ hl _ _ hsrc _ _ _ =>
     obtain ⟨hb, _⟩ := Mem.live_some hl
     obtain ⟨E, e1, e2⟩ := recTotal_split (S := S) hm hb t
-    refine ⟨big (bd.recs.filter (Block.over dst.off n)) (fun r => S.gst r.g t), ?_⟩
+    refine ⟨big (bd.recs.filter (Block.hit dst (S.Vs.size ty) n)) (fun r => S.gst r.g t), ?_⟩
     simp only [moveIn, moveOut, Holding.empty_apply, unit]
     rw [e1, e2]
     unfold blockRec
-    rw [big_split bd.recs (Block.over dst.off n)]
-    simp only [Block.unrange]; ac_rfl
-  | writeBytes dst n byte bd hl _ =>
+    -- the copied records are copyable, so they hold nothing
+    have hc : big (Block.copied bs ty src dst n) (fun r => S.gst r.g t) = empty := by
+      rw [big_congr _ _ (fun _ => empty) ?_, big_empty]
+      intro r hr
+      obtain ⟨i, hi, fi⟩ := List.mem_filterMap.mp hr
+      simp only [Option.map_eq_some_iff] at fi
+      obtain ⟨r0, h0, rfl⟩ := fi
+      rw [S.gst_copy _ (hsrc i (List.mem_range.mp hi) r0 h0).2]; rfl
+    rw [big_append, hc, unit_left, big_split bd.recs (Block.hit dst (S.Vs.size ty) n)]
+    simp only [Block.kept]; ac_rfl
+  | writeBytes ty dst n byte bd hl _ _ _ =>
     obtain ⟨hb, _⟩ := Mem.live_some hl
     obtain ⟨E, e1, e2⟩ := recTotal_split (S := S) hm hb t
-    refine ⟨big (bd.recs.filter (Block.over dst.off n)) (fun r => S.gst r.g t), ?_⟩
+    refine ⟨big (bd.recs.filter (Block.hit dst (S.Vs.size ty) n)) (fun r => S.gst r.g t), ?_⟩
     simp only [moveIn, moveOut, Holding.empty_apply, unit]
     rw [e1, e2]
     unfold blockRec
-    rw [big_split bd.recs (Block.over dst.off n)]
-    simp only [Block.unrange]; ac_rfl
+    have hc : big (Block.filled (Vs := S.Vs) ty dst n) (fun r => S.gst r.g t) = empty := by
+      rw [big_congr _ _ (fun _ => empty) ?_, big_empty]
+      intro r hr
+      obtain ⟨i, _, fi⟩ := List.mem_filterMap.mp hr
+      simp only [Option.map_eq_some_iff] at fi
+      obtain ⟨g, hg, rfl⟩ := fi
+      rw [S.gst_copy _ (S.Vs.plain_copyable _ _ hg)]; rfl
+    rw [big_append, hc, unit_left, big_split bd.recs (Block.hit dst (S.Vs.size ty) n)]
+    simp only [Block.kept]; ac_rfl
   | birth tag n al _ =>
     refine ⟨empty, ?_⟩
     simp only [moveIn, moveOut, Holding.empty_apply, unit]
