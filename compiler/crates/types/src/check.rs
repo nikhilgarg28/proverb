@@ -10420,7 +10420,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         format!("`{shown}` is hidden as `{name}`"),
                     )
                     .note(format!("hiding `{shown}` in `{any_shown}` would hide `{key}`, so its scope could not be checked"))
-                    .help(format!("name `{key}` in the trait value type, for example through an associated type such as `Needs = Alive({key})`")),
+                    .help(format!("name `{key}` in the trait value type, for example through an associated type such as `Needs = Alive<{key}>`")),
                 );
                 break;
             }

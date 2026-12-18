@@ -4498,12 +4498,17 @@ impl Types<'_> {
             ));
             modeled.push(q.local);
         }
-        let result = match f.result {
-            Some(l) => {
+        // a value entry of `gives` is a part of the result after the
+        // written one (`fn.contract.entries`): a named result is then the
+        // first part of what Core returns
+        let value_gives = self.value_gives(f);
+        let (result, named_part) = match f.result {
+            Some(l) if value_gives.is_empty() => {
                 modeled.push(l);
-                names[l.0 as usize].clone()
+                (names[l.0 as usize].clone(), None)
             }
-            None => "result".into(),
+            Some(l) => ("result".into(), Some(l)),
+            None => ("result".into(), None),
         };
         let mut generic = vec![];
         for (x, default) in &f.generic {
@@ -4578,13 +4583,8 @@ impl Types<'_> {
         // runtime component by its source name, at its projected type.
         let split = self.split_result(f);
         let returned = split.map(|layout| ("$returned".to_string(), layout.output));
-        // a value entry of `gives` is a part of the result after the
-        // written one (`fn.contract.entries`)
-        let value_gives = self.value_gives(f);
-        if !value_gives.is_empty()
-            && (split.is_some() || f.ret_mode != t::Mode::Val || f.result.is_some())
-        {
-            return unsupported(node, "a value in `gives` beside a named or checked result");
+        if !value_gives.is_empty() && (split.is_some() || f.ret_mode != t::Mode::Val) {
+            return unsupported(node, "a value in `gives` beside a checked result");
         }
         for (name, ty) in f
             .gives
@@ -4605,13 +4605,23 @@ impl Types<'_> {
                             t: Box::new(value.clone()),
                             f: i.to_string(),
                         },
-                        Some(layout) if layout.data.is_some_and(|(slot, _)| slot == i) => {
-                            value.clone()
-                        }
-                        Some(_) => return None,
+                        Some(layout) => match layout.data_slot(&self.d.tys, i)? {
+                            (_, true) => value.clone(),
+                            (j, false) => c::TmTree::Field {
+                                t: Box::new(value.clone()),
+                                f: j.to_string(),
+                            },
+                        },
                     };
                     Some((*p, term))
                 })
+                .chain(named_part.map(|l| {
+                    let term = c::TmTree::Field {
+                        t: Box::new(value.clone()),
+                        f: "0".into(),
+                    };
+                    (l, term)
+                }))
                 .collect();
             s.holes = Some(mem::take(&mut sig_holes));
             let ty = self.entry_type(node, ty, &mut s)?.0.core(st);
@@ -5938,6 +5948,9 @@ struct Body<'a> {
     /// values: a call's indices and types name a value, not the local,
     /// since Core compares types without unfolding definitions.
     let_values: Vec<(String, c::Tm)>,
+    /// The names a call returned as the caller's own result binds its
+    /// logical results to.
+    fresh_results: Vec<String>,
     /// The node of the source form being elaborated.
     at: t::NodeId,
     locals: &'a [t::LocalDecl],
@@ -6448,6 +6461,7 @@ impl<'a> Body<'a> {
             st,
             tys,
             let_values: Vec::new(),
+            fresh_results: Vec::new(),
             at,
             locals: &f.locals,
             names,
@@ -8310,16 +8324,7 @@ impl<'a> Body<'a> {
             } if self.tys.is_step_call(e) => {
                 self.step_call(e, Some(pat))?;
             }
-            t::Stmt::Let {
-                pat,
-                init: Some(e),
-                els: None,
-                name: None,
-            } if matches!(e.kind, t::ExprKind::Call { .. })
-                && let Some(layout) = self.tys.split_pair(pat.ty) =>
-            {
-                self.bind_split(layout, pat, e)?;
-            }
+            // the call's logical results first, then its checked part
             t::Stmt::Let {
                 pat,
                 init: Some(e),
@@ -8327,6 +8332,16 @@ impl<'a> Body<'a> {
                 name: None,
             } if self.tys.call_results(e) > 0 => {
                 self.bind_results(pat, e)?;
+            }
+            t::Stmt::Let {
+                pat,
+                init: Some(e),
+                els: None,
+                name: None,
+            } if matches!(e.kind, t::ExprKind::Call { .. })
+                && let Some(layout) = self.tys.split_tuple(pat.ty) =>
+            {
+                self.bind_split(layout, pat, e)?;
             }
             t::Stmt::Let {
                 pat:
@@ -8665,8 +8680,8 @@ impl<'a> Body<'a> {
             && (steps::read_local(e).is_some()
                 || matches!(e.kind, K::Tuple(_))
                 || self.tys.is_step_call(e)
-                || (layout.data.is_none()
-                    && (e.role == t::Role::Proof || matches!(e.kind, K::Call { .. }))))
+                || matches!(e.kind, K::Call { .. })
+                || (layout.tuple.is_none() && e.role == t::Role::Proof))
         {
             return self.return_split(layout, e);
         }
@@ -10687,7 +10702,11 @@ impl<'a> Body<'a> {
             let free = used
                 .iter()
                 .all(|(other, m)| *other != local || (mode == t::Mode::Shr && *m == t::Mode::Shr));
+            // an exclusive loan only of a binding that allows one, under
+            // the ordinary call rules (`fn.contract.find.choice`)
+            let lendable = mode != t::Mode::Mut || l.mutable || self.mut_param(local);
             (free
+                && lendable
                 && self.seg.flow.scope.contains(x)
                 && self.seg.flow.whole.contains(x)
                 && self.tys.same_ty(l.ty, ty))
@@ -11289,6 +11308,9 @@ impl<'a> Body<'a> {
                 self.contract.extend(results);
                 while binds.len() < counts.results {
                     binds.push(self.fresh("result"));
+                }
+                if matches!(result, Some(results::Output::Fresh(_))) {
+                    self.fresh_results = binds.clone();
                 }
                 let first = binds.len();
                 binds.extend((0..counts.immediate).map(|_| self.fresh("given")));
@@ -12484,6 +12506,20 @@ impl<'a> Body<'a> {
             }
         }
         Ok(())
+    }
+
+    /// Whether `x` is a parameter or `needs` entry the function holds by
+    /// `&mut`: it lends exclusively though its binding is not `mut`.
+    fn mut_param(&self, x: t::LocalId) -> bool {
+        let (t::DeclKind::Fn(f) | t::DeclKind::LogicFn(f)) = &self.tys.d.kind else {
+            return false;
+        };
+        f.params
+            .iter()
+            .any(|p| p.local == x && p.mode == t::Mode::Mut)
+            || f.needs
+                .iter()
+                .any(|q| q.local == x && q.mode == t::Mode::Mut)
     }
 
     fn f_local_ty(&self, x: t::LocalId) -> t::TyId {

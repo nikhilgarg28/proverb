@@ -1499,10 +1499,25 @@ impl<'a> Emit<'a> {
         // the parts a later part names as a logical type argument come
         // first, and are logical results, bound before the rest
         // (`types.tuple.dependent`, `core.check.logical-results`)
+        // A part of logical type a later proof names is one too: a logical
+        // value has no run-time form to return (`types.tuple.dependent`).
+        let reader = crate::items::Reader::new(self.resolved);
+        let file = self.file;
+        let proved = |r: usize| {
+            let (name, written) = params[r];
+            written.is_some_and(|w| {
+                w.kind() != K::ProofType && crate::items::logical_type_node(&reader, file, w)
+            }) && params[r + 1..].iter().any(|(_, later)| {
+                later.is_some_and(|w| {
+                    w.kind() == K::ProofType && names_decl(&reader, file, w, name.index())
+                })
+            })
+        };
         let named = |view: &View<'_>, r: usize| {
             parts[r + 1..]
                 .iter()
                 .any(|&t| mentions_result(view, t, r as u32))
+                || proved(r)
         };
         let leading = (0..parts.len())
             .take_while(|&r| named(&self.view, r))
@@ -5851,7 +5866,8 @@ pub fn emit_adt(
             // a field's type may name the fields: each is a local, in order
             let named = crate::check::named_fields(decl);
             e.field_params = named.iter().map(|(name, _)| name.index()).collect();
-            let dependent = fields.is_some();
+            let dependent =
+                fields.is_some() || adt.fields.iter().any(|f| mentions_field(&e.view, f.ty));
             if dependent {
                 if named.len() != adt.fields.len() {
                     return unsupported(decl, "a tuple struct with logical code in its fields");
@@ -6344,6 +6360,29 @@ fn returned(n: Node<'_>, places: bool, out: &mut HashSet<u32>) {
 /// (`-> (key: Lifetime, ..)`), the run-time result type, and the named
 /// result or its named parts.
 /// Whether `t` names the named result `r` as a logical type argument.
+/// Whether `t` takes a field of its struct as a logical argument.
+fn mentions_field(view: &View<'_>, t: Ty) -> bool {
+    match view.kind(t) {
+        Kind::FieldParam(_) => true,
+        Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => {
+            view.list(l).iter().any(|&t| mentions_field(view, t))
+        }
+        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => mentions_field(view, e),
+        _ => false,
+    }
+}
+
+/// Whether a name in `n` refers to the declaration `decl`.
+fn names_decl(reader: &crate::items::Reader<'_>, file: FileId, n: Node<'_>, decl: u32) -> bool {
+    n.children().any(|c| {
+        if c.is_token() {
+            matches!(reader.def(file, c.index()), Some(Def::Local(l)) if l.decl == decl)
+        } else {
+            names_decl(reader, file, c, decl)
+        }
+    })
+}
+
 fn mentions_result(view: &View<'_>, t: Ty, r: u32) -> bool {
     match view.kind(t) {
         Kind::ResultParam(i) => i == r,
