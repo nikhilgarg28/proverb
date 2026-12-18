@@ -137,6 +137,7 @@ struct Published {
 struct Reports {
     source: Weak<proverb_erase::Program>,
     bridges: Vec<(String, String)>,
+    indices: Vec<usize>,
     verified: VerifiedProgram,
 }
 
@@ -237,7 +238,7 @@ impl Target<'_> {
             revision.ir().functions.len() - revision.linked_instances,
             revision.linked_instances,
         );
-        let (publication, hit) = timings.measure("test-verify-interface", || {
+        let (publication, reuse) = timings.measure("test-verify-interface", || {
             publish(
                 &mut self.published,
                 &revision,
@@ -272,7 +273,16 @@ impl Target<'_> {
             usize::from(reused_foreign),
             usize::from(!reused_foreign),
         );
+        let hit = matches!(reuse, Reuse::Image);
         timings.reuse("verified-interface", usize::from(hit), usize::from(!hit));
+        if !loaded.tests.is_empty() {
+            let bridge_hit = !matches!(reuse, Reuse::None);
+            timings.reuse(
+                "runtime-bridge-index",
+                usize::from(bridge_hit),
+                usize::from(!bridge_hit),
+            );
+        }
         if let Some(Ok(mut fresh)) = reference {
             timings.measure("verify-publication", || {
                 publish_reports(&mut fresh, &loaded.tests)?;
@@ -288,31 +298,37 @@ impl Target<'_> {
     }
 }
 
+enum Reuse {
+    Image,
+    BridgeSlots,
+    None,
+}
+
 fn publish(
     published: &mut Published,
     revision: &Revision<'_>,
     tests: &[Test],
     threads: usize,
-) -> Result<(Publication, bool)> {
+) -> Result<(Publication, Reuse)> {
     if tests.is_empty() {
         published.reports = None;
         return published
             .direct
             .publish(revision, threads)
+            .map(|(publication, hit)| (publication, if hit { Reuse::Image } else { Reuse::None }))
             .map_err(backend_error);
     }
     let previous = &mut published.reports;
     // Publication changes linkage. Reuse only if both the immutable
     // linked input and the entire mapping of declared reports match.
     let source = Arc::downgrade(revision.ir());
-    if let Some(old) = previous.as_ref()
-        && old.source.ptr_eq(&source)
-        && old
-            .bridges
+    let matching = previous.as_ref().filter(|old| {
+        old.bridges
             .iter()
             .map(|(p, b)| (p, b))
             .eq(tests.iter().map(|t| (&t.path, &t.bridge)))
-    {
+    });
+    if let Some(old) = matching.filter(|old| old.source.ptr_eq(&source)) {
         return Ok((
             Publication {
                 verified: old.verified.clone(),
@@ -321,10 +337,30 @@ fn publish(
                 reused_foreign: true,
                 copied_functions: 0,
             },
-            true,
+            Reuse::Image,
         ));
     }
-    let exports = super::report_exports(revision.ir(), tests)?;
+    // Uniqueness depends on every candidate, including functions that
+    // weren't bridges. A renamed non-bridge can introduce a duplicate.
+    let ir = revision.ir();
+    let retained = matching.filter(|old| {
+        revision.patch_since(&old.source).is_some_and(|patch| {
+            patch
+                .replaced()
+                .all(|(i, prior)| prior.name == ir.functions[i].name)
+        })
+    });
+    let indices = match retained {
+        Some(old) => old.indices.clone(),
+        None => super::bridge_indices(tests, ir.functions.iter().map(|f| f.name.as_str()))?,
+    };
+    let reuse = if retained.is_some() {
+        Reuse::BridgeSlots
+    } else {
+        Reuse::None
+    };
+    // Always recheck the report shape, even for stable names.
+    let exports = super::report_exports_at(ir, tests, &indices)?;
     let publication = VerifiedProgram::publish_revision(
         revision,
         exports,
@@ -334,11 +370,12 @@ fn publish(
     .map_err(backend_error)?;
     *previous = Some(Reports {
         source,
+        indices,
         bridges: tests
             .iter()
             .map(|t| (t.path.clone(), t.bridge.clone()))
             .collect(),
         verified: publication.verified.clone(),
     });
-    Ok((publication, false))
+    Ok((publication, reuse))
 }

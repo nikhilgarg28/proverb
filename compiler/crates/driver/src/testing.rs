@@ -824,10 +824,19 @@ fn bridge_indices<'a>(tests: &[Test], names: impl Iterator<Item = &'a str>) -> R
 // The source wrapper has passed the same checks as the test. Publish only
 // that exact definition, after checking the two words our launcher reads.
 fn report_exports(ir: &proverb_erase::Program, tests: &[Test]) -> Result<proverb_codegen::Exports> {
+    let indices = bridge_indices(tests, ir.functions.iter().map(|f| f.name.as_str()))?;
+    report_exports_at(ir, tests, &indices)
+}
+
+fn report_exports_at(
+    ir: &proverb_erase::Program,
+    tests: &[Test],
+    indices: &[usize],
+) -> Result<proverb_codegen::Exports> {
     use proverb_erase::Type;
     let mut exports = proverb_codegen::Exports::default();
-    let indices = bridge_indices(tests, ir.functions.iter().map(|f| f.name.as_str()))?;
-    for (test, i) in tests.iter().zip(indices) {
+    assert_eq!(tests.len(), indices.len());
+    for (test, &i) in tests.iter().zip(indices) {
         let invalid = || backend_error(format!("invalid checked report bridge for {}", test.name));
         let f = &ir.functions[i];
         if f.body.is_none() || !f.params.is_empty() {

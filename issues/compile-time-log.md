@@ -438,3 +438,22 @@ publications retained those checks. Each local patch still validates
 the changed slots before comparing parameter types and linkage. The
 separate publication test changes the export mapping, observes a fresh
 check and confirms rejection of the reserved C name `main`.
+
+### M5-08 · Publication after leaf edits
+
+Run `python3 perf/session.py /path/to/proverb --functions 10000 --samples 20`
+with two workers. Compare with the recorded c4a8d2d4c run using the same
+inputs. Times are warm medians in milliseconds. Publication sums the two
+`test-verify-interface` stages per request. This comparison includes M5-04
+through M5-08 and M6-04.
+
+| Mode | Earlier publication | Current publication | Earlier first result | Current first result |
+| --- | ---: | ---: | ---: | ---: |
+| AOT | 2.887 | 0.035 | 478.47 | 495.74 |
+| Jitter | 2.794 | 0.043 | 460.80 | 470.21 |
+
+All 42 results matched the edited leaf. Each warm revision retained both
+type and foreign checks for both targets, verified one body per target
+and reused the runtime bridge slots and selected closure. This removes
+most publication time. The runs show no end-to-end speedup. Type checking
+still took 256.5 ms AOT and 246.4 ms Jitter across the two targets.

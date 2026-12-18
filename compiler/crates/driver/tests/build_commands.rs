@@ -6471,6 +6471,52 @@ fn chapter13_live_method_lookup_rechecks_absence_and_candidate_sets() {
     }
 }
 
+#[test]
+fn chapter13_live_bridge_slots_follow_relocated_tests() {
+    for jitter in [false, true]
+        .into_iter()
+        .filter(|j| !j || cfg!(feature = "jitter"))
+    {
+        let w = Workspace::new();
+        fs::create_dir(w.0.join("src")).unwrap();
+        w.write("Proverb.toml", "[package]\nname = \"bridges\"\n");
+        let mut args = vec!["test", "--session", "--verify-incremental", "--timings"];
+        if jitter {
+            args.push("--jitter");
+        }
+        args.push("report");
+        let mut command = w.command(&args);
+        command.env("PROVERB_KV_DIR", w.0.join("db"));
+        let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+        let extra = "#[test] fn other() -> Result<(),u32> { Err(99u32) }";
+        for (prefix, code, hit) in [
+            ("", 11, false),
+            ("", 12, true),
+            (extra, 13, false),
+            (extra, 14, true),
+            ("", 15, false),
+        ] {
+            w.write(
+                "src/lib.prvb",
+                format!("{prefix}\n#[test] fn report() -> Result<(),u32> {{ Err({code}u32) }}"),
+            );
+            let (events, done) = request();
+            let reports: Vec<_> = events.iter().filter(|e| e["event"] == "finished").collect();
+            assert_eq!(reports.len(), 1, "{events:?}");
+            assert_eq!(reports[0]["name"], "report");
+            assert_eq!(reports[0]["code"], code);
+            let stages = done["stages"].as_array().unwrap();
+            assert_eq!(
+                revision_counts(stages, "runtime-bridge-index"),
+                [(u64::from(hit), u64::from(!hit))],
+                "report {code}"
+            );
+        }
+        drop(request);
+        assert_eq!(child.wait().unwrap().code(), Some(1));
+    }
+}
+
 fn live_session(
     mut command: Command,
     log: PathBuf,
@@ -6720,6 +6766,7 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
         let table = if i == 0 { (0, 1) } else { (1, 0) };
         assert_eq!(counts("verified-type-table"), [table; 2], "revision {i}");
         assert_eq!(counts("verified-foreign"), [table; 2], "revision {i}");
+        assert_eq!(counts("runtime-bridge-index"), [table], "revision {i}");
         let bodies = counts("verified-ir-body");
         assert_eq!(bodies.len(), 2);
         for (hits, work) in bodies {
