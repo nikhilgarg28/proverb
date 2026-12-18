@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 fn cycle() -> Value {
     let mut fixture: Value = serde_json::from_str(include_str!(
-        "../../../../litmus-chapter13/deed-calls-cycle.reject.json"
+        "../../../../litmus-chapter13/erased-calls-cycle.reject.json"
     ))
     .unwrap();
     fixture["program"].take()
@@ -353,7 +353,7 @@ fn replay_still_checks_cycles_introduced_by_an_ordinary_body() {
     // Keep the worker's signature fixed. In the ordinary body table
     // changing its contents alone must not invalidate the environment.
     let mut fixture: Value = serde_json::from_str(include_str!(
-        "../../../../litmus-chapter13/deed-calls-forward.accept.json"
+        "../../../../litmus-chapter13/erased-calls-forward.accept.json"
     ))
     .unwrap();
     let mut good = fixture["program"].take();

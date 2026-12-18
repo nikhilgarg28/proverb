@@ -1,0 +1,19 @@
+#[erased]
+erased fn relay<; s: Bool>() -> (result: val ()) {
+    return (())
+}
+
+#[erased]
+erased fn worker<; s: Bool>() -> (result: val ()) {
+    var unit: ();
+    unit := relay<; s>();
+    end unit;
+    return (())
+}
+
+fn main() -> (result: val u32) {
+    var unit: ();
+    unit := worker<; Bool.true>();
+    end unit;
+    return (42u32)
+}
