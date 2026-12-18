@@ -1685,3 +1685,30 @@ records forgotten. The Corp, Place and Heap theorems keep their statements.
   with its record, and a birth returns the same block at both layers.
 - `Values` gains `align_dvd_size`; typed bulk operations need their runs
   aligned for `T`.
+
+## 2026-12-18: memory operations in the core (RFC 0082 step 1b)
+
+The core gains `Intrinsic.mem`, one per machine operation of RFC 0082
+`mach.model`: `load`, `take`, `store`, `copy`, `move`, `write_bytes`, and
+the accessors `via` and `via_mut`. The checker checks only each one's
+runtime shape (`memOpOk`); its contract is `foundation`'s trusted
+declaration, justified by `Proverb.Machine`. `copy`, `move` and
+`write_bytes` count elements of `T` (owner's decision, 12-18).
+
+`Run` gives them meaning over blocks the environment births: the C
+library's `aligned_alloc` and `free`, interpreted for bodyless C functions
+(pulled forward from step 1e so programs can obtain pointers). A block is
+a run of byte-indexed cells laid out as `CoreSpec.Layout` lays out the
+type; an access faults when the block is not environment memory, is
+retired, is left, or is misaligned, and a copy faults on overlap.
+
+Erasure lowers them to IR reads and writes through the pointer,
+`copyBytes`, and two new statements, `moveBytes` (memmove) and `setBytes`
+(memset). `via` lowers to the pointer itself. In a shared body the size is
+`T`'s record's, and a `Ptr<T>` is read out of the dynamic place that holds
+it (`ptrArg`).
+
+`MemRunLitmus` runs 18 programs (13 that return, 5 that fault) at
+concrete and generic types; the core, the specialized IR and the shared IR
+agree on every one that returns. One gap: the IR does not check alignment,
+so the misaligned store that the core rejects runs there.
