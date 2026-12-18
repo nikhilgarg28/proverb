@@ -1395,6 +1395,10 @@ def namedArm (h : Nat) (p : Option Nat) (guard : Option Nat) (t : Ty) (place : B
 def traitArguments (w : World) (sc : TyScope) (key : String) (qualifier : Nat)
     (written : Option Nat) : B (Option (Array Ty)) := do
   let f ← file
+  -- a value list belongs to an indexed type, never to a trait qualifier
+  if let some values := f.child qualifier "ValueArgs" then
+    report "P0201" values
+    return none
   let given := argNodes f written
   let parameters := traitGenerics w key
   if given.size != parameters.size then
@@ -2380,6 +2384,7 @@ partial def letStmt (n : Nat) : B Bool := do
   let init := init.filter (fun c => !((f.children n).toList.dropWhile (fun x => f.kind x != "Else")).contains c)
   let annTy := ann.map (readTy cx.w (← scope) ·)
   if let some a := ann then
+    -- a name that is not a type, or a type given the wrong arguments
     for (code, pos) in typeErrors cx.w cx.fi a (some (← scope)) do report code pos
     propositions a
   let mut t := Ty.unknown
@@ -3209,10 +3214,28 @@ partial def args (n : Nat) (params : Array (Mode × Ty)) : B Unit := do
   for i in [0:given.size] do
     let g := given[i]!
     match params[i]? with
-    | some (m, t) => paramArg g m t
+    | some (m, t) =>
+      let (written, inner) :=
+        if f.kind g == "RefExpr" then
+          (if f.has g "Mut" then Mode.mut else .shr, (f.nodes g)[0]!)
+        else if m == .shr && t == .str && f.kind g == "Lit" && (f.child g "Str").isSome then
+          (.shr, g)
+        else (.val, g)
+      if written != m then report "P0202" g
+      -- a place lent `&mut` where `&mut` is taken must allow it
+      if written == .mut && m == .mut then changeable inner g
+      let _ ← expr inner (some t)
     | none =>
       let inner := if f.kind g == "RefExpr" then (f.nodes g)[0]! else g
       let _ ← expr inner (some .unknown)
+
+/-- A type with no parameter or unknown part: one a declaration fixes
+whatever its caller. -/
+partial def groundTy : Ty → Bool
+  | .int _ | .float _ | .bool | .char | .str | .never | .nat | .logicInt | .prop => true
+  | .adt _ args | .tuple args | .assoc _ _ args => args.all groundTy
+  | .array t _ | .slice t => groundTy t
+  | _ => false
 
 /-- `f(..) # (..)`: what is written for each entry of `f`'s `needs`, in
 order or by label. A proof entry takes a proof; which proposition it proves
@@ -3240,19 +3263,31 @@ partial def contractArgs (n call : Nat) (s : FnSig) : B Unit := do
     else return
   for (entry, slot) in entries.toList.zip slots.toList do
     let some g := slot | continue
-    -- a `()` entry takes a value or a borrow in its mode (`fn.contract.unit`)
-    if let some m := unitNeed df entry then
-      paramArg g m (.tuple [])
-      continue
-    -- a permission entry takes a value or a borrow of its type, at the
-    -- call's type arguments; `_` is left to lookup
-    if !df.has entry "ProofType" && !df.has entry "If" then
-      let some written := (df.child entry "RefType").orElse (fun _ => df.child entry "PathType") | continue
-      if f.kind g == "Hole" then continue
-      let vs := (((← get).requirements.reverse.find? (·.1 == call)).map (·.2.2)).getD #[]
-      let sc : TyScope := { file := s.file, generics := s.generics, selfTy := s.owner, traitContext := s.traitContext }
-      let (m, t) := modeTy (← read).w sc written
-      paramArg g m (t.subst vs)
+    -- a unit entry takes `()`, or borrows a place, in its mode
+    -- (`fn.contract.unit`)
+    let written := ((df.child entry "RefType").orElse (fun _ => df.child entry "TupleType"))
+    if let some t := written then
+      let (m, ty) := modeTy (← read).w { file := s.file, generics := #[], selfTy := none } t
+      if ty == .tuple [] then
+        let (given, inner) :=
+          if f.kind g == "RefExpr" then (if f.has g "Mut" then Mode.mut else .shr, (f.nodes g)[0]!)
+          else (.val, g)
+        if given != m then report "P0202" g
+        if given == .mut && m == .mut then changeable inner g
+        let _ ← expr inner (some (.tuple []))
+        continue
+    -- a lifetime key or a deed, by its declaration: the place passed, in
+    -- the entry's mode
+    let path := written.bind fun t => if df.kind t == "RefType" then (df.nodes t)[0]? else none
+    let path := path.orElse fun _ => df.child entry "PathType"
+    let w := (← read).w
+    let tf := w.files[s.file]!
+    let represented := (path.filter (df.kind · == "PathType")).any fun p =>
+      ((segments df p).1.back?.bind (tf.names[·]?)).any fun d =>
+        isLang w d "alive" || isLang w d "deed"
+    if represented && f.kind g != "Hole" then
+      let inner := if f.kind g == "RefExpr" then (f.nodes g)[0]! else g
+      let _ ← expr inner (some .unknown)
       continue
     if !df.has entry "ProofType" then continue
     let inner := if f.kind g == "RefExpr" then (f.nodes g)[0]! else g
@@ -3361,7 +3396,10 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
     let some traitPath := ts[1]? | return .error
     let some last := (segments f traitPath).1.back? | return .error
     let tok := (f.child callee "Ident").getD callee
-    let .item key ← nameOf last | report "P0203" tok; return .error
+    let .item key ← nameOf last | do
+      report "P0203" tok
+      unknownArgs n
+      return .error
     let sc := (← scope)
     for (code,pos) in typeErrors w (← read).fi receiver (some sc) do report code pos
     let receiver := readTy w sc receiver
@@ -3619,6 +3657,20 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
               if let some i := modelTraitMember w name then
                 checkVisibility w.fns[i]!.vis w.fns[i]!.visFile last
                 return ← callSig n w.fns[i]! true exp #[receiver]
+              -- no function of the type, of a trait it implements, or of
+              -- `Model` has the name; a logical type's size and its
+              -- equations are not declared to this stage (`types.logical.size`)
+              let sizeMember := ["StructItem", "EnumItem"].contains a.kind &&
+                hasClass w a.file a.node "Logical" &&
+                (name == "size_by" || (name == "size" && a.generics.isEmpty) ||
+                  (if name.startsWith "size_eq_" then
+                    let v := name.drop 8
+                    a.variants.any (·.1 == v) || (a.kind == "StructItem" && v == a.name)
+                  else false))
+              if !sizeMember && !["lend", "lend_mut", "acquire", "release"].contains name then
+                report "P0203" last
+                unknownArgs n
+                return .error
       if ["lend", "lend_mut", "acquire", "release"].contains (f.text last) then
         unsupported "universal place-method signatures are not represented"
       unknownArgs n
@@ -4930,15 +4982,18 @@ def checkFn (w : World) (tb : Founded.Tables) (s : FnSig) : Option (Except Strin
         if f.has item "ProofType" then
           modify fun st => { st with locals := st.locals.insert name { ty := .proof, mode := .val, mutable := false, origin := .exempt } }
           continue
-        let some written := (f.child item "RefType").orElse (fun _ => f.child item "PathType") | continue
-        -- a permission the reference represents, by its declaration: its
-        -- type, even when the written type is in error
-        let some path := if f.kind written == "PathType" then some written else f.child written "PathType" | continue
-        let declaration := ((segments f path).1.back?.bind (w.files[s.file]!.names[·]?)).getD .unresolved
-        if !(isLang w declaration "alive" || isLang w declaration "deed") then continue
+        let some written := ((f.child item "RefType").orElse (fun _ => f.child item "PathType")).orElse
+          (fun _ => f.child item "TupleType") | continue
         let (mode, ty) := modeTy w sc written
-        let l : Local := { ty, mode, mutable := mode == .mut, origin := .exempt }
-        modify fun st => { st with locals := st.locals.insert name l }
+        -- a lifetime key or a deed, by its declaration whatever its
+        -- arguments, or a unit entry (`fn.contract.unit`)
+        let path := if f.kind written == "RefType" then (f.nodes written)[0]? else some written
+        let represented := (path.filter (f.kind · == "PathType")).any fun p =>
+          ((segments f p).1.back?.bind (w.files[s.file]!.names[·]?)).any fun d =>
+            isLang w d "alive" || isLang w d "deed"
+        if represented || ty == .tuple [] then
+          let l : Local := { ty, mode, mutable := mode == .mut, origin := .exempt }
+          modify fun st => { st with locals := st.locals.insert name l }
     if let some (m, tok) := s.receiver then
       let l : Local := { ty := (s.writtenReceiver <|> s.owner).getD .unknown, mode := m, mutable := m == .mut, origin := .exempt }
       modify fun st => { st with locals := st.locals.insert tok l }
@@ -5724,6 +5779,86 @@ def missingMember (traitFile : SFile) (decl : Nat) (file : SFile) (items : Nat) 
     else if !(own.map (value file)).getD (value traitFile d) then return true
   return false
 
+/-- Whether two propositions, one an implementation member's and one its
+trait's, differ in their fixed structure: a parameter, a literal, an
+operator or the shape around them. Conversion could compute arithmetic, so
+the difference is found before it (`gen.trait.contract.restate`). Calls,
+projections and openings need the instantiated witness: not compared here.
+A part not compared does not excuse a difference in a sibling. -/
+partial def propositionDifference (w : World) (own declared : FnSig) (a b : Nat) : Bool :=
+  let fa := w.files[own.file]!
+  let fb := w.files[declared.file]!
+  let rec inner (f : SFile) (n : Nat) (fuel : Nat) : Nat :=
+    match fuel with
+    | 0 => n
+    | k + 1 =>
+      if f.kind n == "ProofType" || f.kind n == "ParenExpr" then
+        match (f.nodes n)[0]? with
+        | some e => inner f e k
+        | none => n
+      else n
+  let param (s : FnSig) (tf : TFile) (n : Nat) : Option Nat := do
+    let tok ← (segments tf.src n).1.back?
+    let .loc d _ ← tf.names[tok]? | none
+    s.params.findIdx? (·.decl == d)
+  let fixed (s : FnSig) (tf : TFile) (n : Nat) : Bool :=
+    match tf.src.kind n with
+    | "PathExpr" => (param s tf n).isSome
+    | "BinExpr" | "PrefixExpr" | "ChainExpr" | "Lit" => true
+    | _ => false
+  let value (tf : TFile) (n : Nat) : Option (String × Nat) := do
+    let tok ← (tf.src.children n)[0]?
+    match tf.src.kind tok with
+    | "Int" =>
+      let digits := (tf.src.text tok).toList.filter (· != '_') |>.takeWhile Char.isDigit
+      let v ← (String.ofList digits).toNat?
+      some ("Int", v)
+    | "True" | "False" => some (tf.src.kind tok, 0)
+    | _ => none
+  let a := inner fa.src a fa.src.elems.size
+  let b := inner fb.src b fb.src.elems.size
+  if fa.src.kind a != fb.src.kind b then fixed own fa a && fixed declared fb b
+  else match fa.src.kind a with
+    | "PathExpr" => match param own fa a, param declared fb b with
+      | some i, some j => i != j
+      | _, _ => false
+    | "Lit" => match value fa a, value fb b with
+      | some x, some y => x != y
+      | _, _ => false
+    | "BinExpr" | "PrefixExpr" | "ChainExpr" =>
+      let xs := fa.src.children a
+      let ys := fb.src.children b
+      xs.size != ys.size || (xs.zip ys).any fun (x, y) =>
+        if fa.src.isToken x || fb.src.isToken y then fa.src.kind x != fb.src.kind y
+        else propositionDifference w own declared x y
+    | _ => false
+
+/-- Where an implementation member's propositions differ from its trait's,
+in a proof parameter, the proof result or an entry of `needs` or `gives`:
+the first such node. -/
+def contractDifference (w : World) (own declared : FnSig) : Option Nat := Id.run do
+  let fa := w.files[own.file]!.src
+  let fb := w.files[declared.file]!.src
+  let proofs (f : SFile) (n : Nat) : Array (Option Nat) :=
+    ((f.child n "Params").map f.nodes).getD #[] |>.filter (fun p =>
+      f.kind p != "SelfParam" && (f.child p "Ident").isSome) |>.map (f.child · "ProofType")
+  for (p, q) in (proofs fa own.node).zip (proofs fb declared.node) do
+    if let (some i, some j) := (p, q) then
+      if propositionDifference w own declared i j then
+        -- the compiler points at the parameter
+        return some (((fa.child own.node "Params").bind fun ps =>
+          (fa.nodes ps).find? (fun c => (fa.nodes c).contains i)).getD i)
+  let ret (f : SFile) (n : Nat) := (f.child n "Ret").bind (f.child · "ProofType")
+  if let (some p, some q) := (ret fa own.node, ret fb declared.node) then
+    if propositionDifference w own declared p q then return some p
+  for k in ["Needs", "Gives"] do
+    let entries (f : SFile) (n : Nat) :=
+      ((f.child n k).map fun c => (f.nodes c).filter (f.kind · == "ContractItem")).getD #[]
+    for (p, q) in (entries fa own.node).zip (entries fb declared.node) do
+      if let (some m, some n) := (fa.child p "ProofType", fb.child q "ProofType") then
+        if propositionDifference w own declared m n then return some m
+  return none
+
 /-- An implementation's members against their trait's declarations
 (`gen.trait.contract`): own parameters of the same kinds, the same
 receiver, parameters and result, modes and types, with `Self` and the
@@ -5782,7 +5917,8 @@ def memberErrors (w : World) : Array (Nat × String × Nat) := Id.run do
       if found then continue
       let retAt := ((f.child m "Ret").bind fun r => (f.nodes r)[0]?).getD nameAt
       if own.retMode != declared.retMode || own.retPlaces != declared.retPlaces then out := out.push (i.file, "P0202", retAt); continue
-      if !same own.ret declared.ret then out := out.push (i.file, "P0200", retAt)
+      if !same own.ret declared.ret then out := out.push (i.file, "P0200", retAt); continue
+      if let some at_ := contractDifference w own declared then out := out.push (i.file, "P0200", at_)
   return out
 
 /-- What each function's bounds fix through their traits: a bound
@@ -5950,6 +6086,20 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
   w := impliedEqualities w tb
   w := {w with implEqualities := w.instances.any fun j =>
     !(declarationEqualities w (Founded.instanceScope j) j.node).isEmpty}
+  -- the errors of the types a struct's fields, or an enum's payloads, write
+  for (_, a) in w.adts.toList do
+    if !alone && w.files[a.file]!.standard then continue
+    let f := w.files[a.file]!.src
+    let sc : TyScope := {file := a.file, generics := a.generics, selfTy := none}
+    let lists := #["FieldList", "TupleFieldList", "VariantList"].filterMap (f.child a.node ·)
+    let written := lists.flatMap fun l => (f.nodes l).flatMap fun part =>
+      match f.kind part with
+      | "Variant" => ((f.child part "TupleType").map f.nodes).getD #[]
+      | _ => ((f.nodes part).find? (fun c => isType (f.kind c))).toArray
+    for t in written do
+      if isType (f.kind t) then
+        let errs := (typeErrors w a.file t (some sc)).map fun (c, tok) => (c, f.line tok)
+        out := out.modify a.file fun r => { r with errors := r.errors ++ errs }
   -- the defaults of generic parameters (`gen.param.default.check`)
   for (_, a) in w.adts.toList do
     let sc : TyScope := {file := a.file, generics := a.generics, selfTy := none}
@@ -5962,6 +6112,25 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
     let sc : TyScope := {file := fi, generics := #[selfParam] ++ genericsOf w fi decl, selfTy := some (.param 0)}
     for (code, pos) in defaultErrors w sc 1 (boundsOf w sc) true do
       out := out.modify fi fun r => {r with errors := r.errors.push (code, w.files[fi]!.src.line pos)}
+    -- A prerequisite the trait's interface cannot carry: not a trait (but
+    -- `Logical` on a logical trait), or written `?`, `!` or with indices.
+    -- Rejected on an unused trait too, so that no class silently drops out
+    -- of the interface; the first such is reported.
+    let tf := w.files[fi]!
+    let f := tf.src
+    if let some bs := f.child decl "Bounds" then
+      let logical := traitLogical w key
+      let bad := (f.nodes bs).filter (f.kind · == "Bound") |>.find? fun b =>
+        let path := f.child b "PathType"
+        let target := (path.bind fun p => (segments f p).1.back?).bind (tf.names[·]?)
+        let supported := match target with
+          | some (.item k) => w.kinds[k]? == some "TraitItem"
+          | some (.builtin _ "Logical") | some (.planned _ "Logical") => logical
+          | _ => false
+        !(supported && !f.has b "Question" && !f.has b "Bang" &&
+          (path.bind (f.child · "ValueArgs")).isNone)
+      if let some b := bad then
+        out := out.modify fi fun r => {r with errors := r.errors.push ("P0225", f.line b)}
   for s in w.fns do
     let own := (genericsIn w.files[s.file]!.src s.node).size
     let sc : TyScope := {file := s.file, generics := s.generics, selfTy := s.owner, traitContext := s.traitContext}
@@ -6055,6 +6224,15 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
           else (f.child entry "RefType").orElse fun _ => f.child entry "PathType").getD #[])
     let mut visited := []
     let mut invalid := false
+    -- a `where` requirement on types the declaration fixes must hold there,
+    -- independently of the caller; then the body is not checked
+    if let some clause := f.child s.node "WhereClause" then
+      for b in declarationBounds w sc s.node do
+        if !(groundTy b.receiver && b.arguments.all groundTy) || w.lang.get? "model" == some b.key then
+          continue
+        if let .ok (some _) := Queries.checkRequirements w sc #[] [] #[b] then
+          invalid := true
+          out := out.modify s.file fun r => {r with errors := r.errors.push ("P0225", f.line clause)}
     for t in written do
       if isType (f.kind t) then
         let errs := (typeErrors w s.file t (some sc)).map fun (c, tok) => (c, f.line tok)
