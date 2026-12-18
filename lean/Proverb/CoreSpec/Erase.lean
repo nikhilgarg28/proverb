@@ -1939,7 +1939,11 @@ to the dynamic place `dest`; a stored one comes from its dynamic place. -/
 def memDyn (op : MemOp) (types : List Kernel.Ty) (as : List (Arg KTm KTy)) (dest : Option IOperand) :
     LM IValue := do
   let [T] := types | throwE (unsupported "a memory operation without its type")
-  let (size, _) ← liftM (witness P T)
+  let (size, align) ← liftM (witness P T)
+  -- A layout query's result is a concrete `usize`, read from the record.
+  if op matches .sizeOf | .alignOf then
+    if dest.isSome then throwE (unsupported "a layout query into a generic place")
+    return .use (if op == .sizeOf then size else align)
   let usize : Kernel.Ty := .int (← getThe Fx).word false true
   let bytes (n : Arg KTm KTy) : LM IOperand := do
     let b ← liftM (temp (← liftM (wordR)))
@@ -2277,6 +2281,15 @@ def call (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM (Option IValue) := 
     if !(← liftM (cleanup P t)) then return some (.use .unit)
     let .whole path _ ← place P p | throwE (unsupported "a drop of a place that is not whole")
     return some (.call (← liftM (glue P t)) [.mutable path.ir])
+  -- `size_of<T>()`, `align_of<T>()` (`mach.value`): constants of `T`'s
+  -- layout; a type with no runtime part has size 0 and alignment 1.
+  if let some (.mem op) := i then
+    if op matches .sizeOf | .alignOf then
+      let [t] := types | throwE (unsupported "a layout query without its type")
+      let rt ← liftE (rty P t)
+      if !rt.isRuntime then return some (.use (← liftM (wordC (if op == .sizeOf then 0 else 1))))
+      let it ← liftM (typeOf P rt)
+      return some (.use (if op == .sizeOf then .sizeOf it else .alignOf it))
   let as ← args P params as
   if let some i := i then return some (← intrinsic P i (params.map (·.2.2)) ret as)
   pure (some (.call (← liftM (callee P g types)) as))

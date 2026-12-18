@@ -5820,6 +5820,9 @@ fn mem_op_ok(op: super::MemOp, sig: &FnSig) -> bool {
         (M::ViaMut, [t, p], [(Mode::Val, q), (Mode::Mut, c)]) => {
             ptr(q, t) && is_param(c, p) && place(true, t)
         }
+        (M::SizeOf | M::AlignOf, [_], []) => {
+            matches!(&sig.ret, FnResult::Owned { ty } if usize(ty))
+        }
         _ => false,
     }
 }

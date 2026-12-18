@@ -1200,6 +1200,10 @@ pub enum MemOp {
     WriteBytes,
     Via,
     ViaMut,
+    /// `size_of<T>()` and `align_of<T>()` (RFC 0082 `mach.value`):
+    /// constants of the target, opaque to proofs (D167).
+    SizeOf,
+    AlignOf,
 }
 
 /// The primitive operation a bodyless function is (`core.check.prim`).

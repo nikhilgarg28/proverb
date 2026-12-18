@@ -568,6 +568,12 @@ partial def memOp (P : Kernel.Program) (op : MemOp) (types : List Kernel.Ty) (ar
   let ptrAt (b : Binding) : M Loc := do
     let [.ptr blk off] ← read P b | stuck "a memory operation on a value that is not a pointer"
     pure ⟨blk, off⟩
+  -- The layout of `T` (`mach.value`): the machine's own, whatever the
+  -- cells of a value are.
+  if op matches .sizeOf | .alignOf then
+    let [] := args | stuck "a layout query with arguments"
+    let (size, align) ← bytesM P T
+    return .ret [.int (if op == .sizeOf then size else align)]
   let cells ← sizeM P T
   match op, args with
   | .load, [p] | .take, [p] => do
