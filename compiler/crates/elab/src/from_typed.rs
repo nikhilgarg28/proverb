@@ -4577,9 +4577,18 @@ impl Types<'_> {
         // runtime component by its source name, at its projected type.
         let split = self.split_result(f);
         let returned = split.map(|layout| ("$returned".to_string(), layout.output));
+        // a value entry of `gives` is a part of the result after the
+        // written one (`fn.contract.entries`)
+        let value_gives = self.value_gives(f);
+        if !value_gives.is_empty()
+            && (split.is_some() || f.ret_mode != t::Mode::Val || f.result.is_some())
+        {
+            return unsupported(node, "a value in `gives` beside a named or checked result");
+        }
         for (name, ty) in f
             .gives
             .iter()
+            .filter(|g| !self.value_entry(g.ty))
             .map(|g| (names[g.local.0 as usize].clone(), g.ty))
             .chain(returned)
         {
@@ -4619,6 +4628,15 @@ impl Types<'_> {
             // an accessor yields its result place in the result's mode
             // (`core.check.accessor-def`)
             ret: match f.ret_mode {
+                t::Mode::Val if !value_gives.is_empty() => {
+                    let mut elems = vec![self.ty(st, node, f.ret)?];
+                    for g in &value_gives {
+                        elems.push(self.ty(st, node, g.ty)?);
+                    }
+                    c::FnResult::Owned {
+                        ty: c::Ty::Tuple { elems },
+                    }
+                }
                 t::Mode::Val => c::FnResult::Owned {
                     ty: match split {
                         Some(layout) => layout.runtime_type(self, st, node)?,
@@ -5915,6 +5933,10 @@ impl PermissionInput {
 struct Body<'a> {
     st: &'a mut Store,
     tys: Types<'a>,
+    /// The logical locals the body defines (`let x = t`), with their
+    /// values: a call's indices and types name a value, not the local,
+    /// since Core compares types without unfolding definitions.
+    let_values: Vec<(String, c::Tm)>,
     /// The node of the source form being elaborated.
     at: t::NodeId,
     locals: &'a [t::LocalDecl],
@@ -6424,6 +6446,7 @@ impl<'a> Body<'a> {
             result_terms: Vec::new(),
             st,
             tys,
+            let_values: Vec::new(),
             at,
             locals: &f.locals,
             names,
@@ -6654,7 +6677,7 @@ impl<'a> Body<'a> {
                 (self.seg.flow.whole.contains(x) || self.seg.flow.open.contains_key(x))
                     && self.owned.get(x).is_some_and(|t| !self.plain(t))
             });
-        let o = match (o, ty) {
+        let o = match (o, ty.clone()) {
             (o @ (c::Operand::Copy { .. } | c::Operand::Move { .. }), Some(ty)) if drops => {
                 let t = self.temp(ty.clone());
                 self.write(c::Place::Loc { x: t.clone() }, c::RVal::Use { o });
@@ -6668,6 +6691,9 @@ impl<'a> Body<'a> {
             }
             (o, _) => o,
         };
+        // the values `gives` returns beside it, read before the drops
+        // (`fn.contract.entries`)
+        let o = self.with_value_gives(o, ty)?;
         // the proofs written are read before the drops
         let given = match self.giving.take() {
             Some(entries) => Some(self.return_entries(entries)?),
@@ -6917,7 +6943,18 @@ impl<'a> Body<'a> {
     }
 
     fn ty(&mut self, e: &t::Expr) -> R<c::Ty> {
-        self.tys.ty(self.st, e.node, e.ty)
+        self.body_ty(e.node, e.ty)
+    }
+
+    /// The Core type of `id` in the body: a logical local the body
+    /// defines stands for its value there (see `let_values`).
+    fn body_ty(&mut self, node: t::NodeId, id: t::TyId) -> R<c::Ty> {
+        let ty = self.tys.ty(self.st, node, id)?;
+        Ok(if self.let_values.is_empty() {
+            ty
+        } else {
+            ty.subst(self.st, &[], &self.let_values)
+        })
     }
 
     fn local(&self, l: t::LocalId) -> String {
@@ -7719,7 +7756,7 @@ impl<'a> Body<'a> {
                 continue;
             }
             let local = self.local(x);
-            let ty = self.tys.ty(self.st, node, self.f_local_ty(x))?;
+            let ty = self.body_ty(node, self.f_local_ty(x))?;
             self.moved(node, &from)?;
             if declare {
                 self.declare(local.clone(), ty);
@@ -8373,6 +8410,9 @@ impl<'a> Body<'a> {
                 let x = self.local(*local);
                 let value = self.logic_term(e)?;
                 let value = self.id(&value);
+                let defined = value.subst(self.st, &self.let_values);
+                self.let_values.retain(|(y, _)| *y != x);
+                self.let_values.push((x.clone(), defined));
                 self.push(Frame::LetE { x, ty, value });
                 self.contract.push(*local);
             }
@@ -8402,7 +8442,7 @@ impl<'a> Body<'a> {
                     return Ok(());
                 };
                 let x = self.local(*local);
-                let ty = self.tys.ty(self.st, pat.node, pat.ty)?;
+                let ty = self.body_ty(pat.node, pat.ty)?;
                 self.declare(x.clone(), ty.clone());
                 if let Some(e) = init
                     && self.holds_permissions(pat.ty)
@@ -8618,6 +8658,17 @@ impl<'a> Body<'a> {
             }
             return Ok(());
         }
+        // a checked result: a proof alone is any proof expression
+        if matches!(dest, Dest::SplitReturn)
+            && let Some(layout) = self.split_result
+            && (steps::read_local(e).is_some()
+                || matches!(e.kind, K::Tuple(_))
+                || self.tys.is_step_call(e)
+                || (layout.data.is_none()
+                    && (e.role == t::Role::Proof || matches!(e.kind, K::Call { .. }))))
+        {
+            return self.return_split(layout, e);
+        }
         if e.role != t::Role::Runtime {
             return unsupported(e.node, "a logical expression");
         }
@@ -8625,14 +8676,6 @@ impl<'a> Body<'a> {
         if let K::Giving { value, entries } = &e.kind {
             self.giving = Some(entries.clone());
             return self.expr_into(value, dest);
-        }
-        if matches!(dest, Dest::SplitReturn)
-            && let Some(layout) = self.split_result
-            && (steps::read_local(e).is_some()
-                || matches!(e.kind, K::Tuple(_))
-                || self.tys.is_step_call(e))
-        {
-            return self.return_split(layout, e);
         }
         // the place an accessor yields, where it is not chosen by a branch
         if matches!(dest, Dest::Yield)
@@ -9426,7 +9469,7 @@ impl<'a> Body<'a> {
         let it = match f.iter {
             Some(it) => {
                 let x = self.local(it);
-                let core_ty = self.tys.ty(self.st, node, ty)?;
+                let core_ty = self.body_ty(node, ty)?;
                 self.declare(x.clone(), core_ty);
                 self.expr_into(f.head, Dest::Place(c::Place::Loc { x: x.clone() }, node))?;
                 if self.ended() {
@@ -9538,7 +9581,7 @@ impl<'a> Body<'a> {
             None => None,
         };
         let x = self.local(f.item);
-        let item_ty = self.tys.ty(self.st, f.next.node, f.next.ty)?;
+        let item_ty = self.body_ty(f.next.node, f.next.ty)?;
         self.declare(x.clone(), item_ty);
         let mut rv = self.rval(f.next)?;
         let mut step_proof = None;
@@ -10358,12 +10401,18 @@ impl<'a> Body<'a> {
         callee: &t::Callee,
         indices: Vec<c::TmTree>,
     ) -> R<c::Target> {
-        let indices: Vec<c::Tm> = indices.iter().map(|t| self.id(t)).collect();
+        let indices: Vec<c::Tm> = indices
+            .iter()
+            .map(|t| {
+                let t = self.id(t);
+                t.subst(self.st, &self.let_values)
+            })
+            .collect();
         let path = self.tys.path(callee.item);
         let types = callee
             .types
             .iter()
-            .map(|t| self.tys.ty(self.st, node, *t))
+            .map(|t| self.body_ty(node, *t))
             .collect::<R<Vec<_>>>()?;
         self.tys.call_target(node, callee, path, types, indices)
     }
@@ -10578,9 +10627,17 @@ impl<'a> Body<'a> {
     /// written with `#`, or else the latest local in scope of the entry's
     /// type. Never a field of one.
     fn value_args(&mut self, node: t::NodeId, needs: &[t::Entry]) -> R<Vec<c::Arg>> {
-        let mut out = vec![];
-        for q in needs {
-            let t::Entry::Perm { ty, mode: m, explicit } = q else {
+        // explicit arguments are reserved before any is looked up
+        // (`fn.contract.find.choice`)
+        let mut out = vec![None; needs.len()];
+        let mut used: Vec<(t::LocalId, t::Mode)> = vec![];
+        for (slot, q) in ordered_entries(needs) {
+            let t::Entry::Perm {
+                ty,
+                mode: m,
+                explicit,
+            } = q
+            else {
                 continue;
             };
             if !self.tys.value_entry(*ty) {
@@ -10588,15 +10645,16 @@ impl<'a> Body<'a> {
             }
             let local = match explicit {
                 Some(x) => Some(*x),
-                None => self.find_entry(*ty),
+                None => self.find_entry(*ty, *m, &used),
             };
             let Some(local) = local else {
                 return Err(self.tys.missing_entry(node));
             };
+            used.push((local, *m));
             let p = c::Place::Loc {
                 x: self.local(local),
             };
-            out.push(match m {
+            out[slot] = Some(match m {
                 t::Mode::Val => {
                     self.moved(node, &p)?;
                     c::Arg::Val {
@@ -10610,17 +10668,29 @@ impl<'a> Body<'a> {
                 }
             });
         }
-        Ok(out)
+        Ok(out.into_iter().flatten().collect())
     }
 
-    /// The latest local in scope, not moved out, of exactly the type `ty`.
-    fn find_entry(&self, ty: t::TyId) -> Option<t::LocalId> {
+    /// The latest local in scope, not moved out, of exactly the type `ty`,
+    /// that the call's other entries leave usable in `mode`: a shared use
+    /// may share a local with another, any other use takes it whole.
+    fn find_entry(
+        &self,
+        ty: t::TyId,
+        mode: t::Mode,
+        used: &[(t::LocalId, t::Mode)],
+    ) -> Option<t::LocalId> {
         self.locals.iter().enumerate().rev().find_map(|(i, l)| {
+            let local = t::LocalId(i as u32);
             let x = &self.names[i];
-            (self.seg.flow.scope.contains(x)
+            let free = used
+                .iter()
+                .all(|(other, m)| *other != local || (mode == t::Mode::Shr && *m == t::Mode::Shr));
+            (free
+                && self.seg.flow.scope.contains(x)
                 && self.seg.flow.whole.contains(x)
                 && self.tys.same_ty(l.ty, ty))
-            .then_some(t::LocalId(i as u32))
+            .then_some(local)
         })
     }
 
@@ -10828,6 +10898,88 @@ impl<'a> Body<'a> {
 
     /// Only propositions may be left to proof search. A permission in
     /// `gives` consumes an owned binding even when the return omits `#`.
+    /// A call `call` whose callee returns the values of its `gives` beside
+    /// its result (`fn.contract.entries`): the whole into a temporary, each
+    /// value moved to the local the call binds it to, and the result read
+    /// from the first part.
+    fn split_value_gives(&mut self, e: &t::Expr, call: c::RVal, values: &[&t::Give]) -> R<c::RVal> {
+        let mut elems = vec![self.ty(e)?];
+        for g in values {
+            elems.push(self.body_ty(e.node, g.ty)?);
+        }
+        let tys = elems.clone();
+        let whole = self.temp(c::Ty::Tuple { elems });
+        let at = c::Place::Loc { x: whole.clone() };
+        self.write(at.clone(), call);
+        for (i, g) in values.iter().enumerate() {
+            let part = c::Place::Field {
+                p: Box::new(at.clone()),
+                f: (i + 1).to_string(),
+            };
+            let o = self.take_part(e.node, part, &tys[i + 1])?;
+            let x = self.local(g.local);
+            self.declare(x.clone(), tys[i + 1].clone());
+            self.write(c::Place::Loc { x }, c::RVal::Use { o });
+        }
+        let first = c::Place::Field {
+            p: Box::new(at),
+            f: "0".into(),
+        };
+        let o = self.take_part(e.node, first, &tys[0])?;
+        Ok(c::RVal::Use { o })
+    }
+
+    /// Read the part `p` of a temporary out: copied, or moved.
+    fn take_part(&mut self, node: t::NodeId, p: c::Place, ty: &c::Ty) -> R<c::Operand> {
+        if self.copy(ty) {
+            return Ok(c::Operand::Copy { p });
+        }
+        self.moved(node, &p)?;
+        Ok(c::Operand::Move { p })
+    }
+
+    /// The result `o` of type `ty`, and after it each value entry of
+    /// `gives`, as the one tuple the function returns: the value written
+    /// in the `#` list at its place, or else the latest local in scope of
+    /// its type (`fn.contract.entries`). `o` itself where there is none.
+    fn with_value_gives(&mut self, o: c::Operand, ty: Option<c::Ty>) -> R<c::Operand> {
+        let slots: Vec<(usize, t::TyId)> = self
+            .gives
+            .iter()
+            .enumerate()
+            .filter(|(_, g)| self.tys.value_entry(g.ty))
+            .map(|(i, g)| (i, g.ty))
+            .collect();
+        if slots.is_empty() {
+            return Ok(o);
+        }
+        let written = self.giving.clone().unwrap_or_default();
+        let mut elems = vec![o];
+        let mut tys = vec![ty.unwrap_or(c::Ty::Tuple { elems: vec![] })];
+        for (i, give) in slots {
+            let entry = match written.get(i) {
+                Some(e @ t::Entry::Perm { .. }) => e.clone(),
+                _ => t::Entry::Perm {
+                    ty: give,
+                    mode: t::Mode::Val,
+                    explicit: None,
+                },
+            };
+            let args = self.value_args(self.at, &[entry])?;
+            let [c::Arg::Val { o }] = args.as_slice() else {
+                return unsupported(self.at, "a value in `gives` by reference");
+            };
+            elems.push(o.clone());
+            tys.push(self.body_ty(self.at, give)?);
+        }
+        let x = self.temp(c::Ty::Tuple { elems: tys });
+        self.write(c::Place::Loc { x: x.clone() }, c::RVal::Tuple { elems });
+        self.seg.flow.scope.retain(|y| *y != x);
+        Ok(c::Operand::Move {
+            p: c::Place::Loc { x },
+        })
+    }
+
     fn return_entries(&mut self, mut entries: Vec<t::Entry>) -> R<Vec<c::LArg>> {
         entries.resize_with(self.gives.len(), || t::Entry::Hole);
         for (entry, give) in entries.iter_mut().zip(self.gives) {
@@ -10975,7 +11127,7 @@ impl<'a> Body<'a> {
         self.rval_with_result(e, None)
     }
 
-    fn rval_with_result(&mut self, e: &t::Expr, result: Option<t::LocalId>) -> R<c::RVal> {
+    fn rval_with_result(&mut self, e: &t::Expr, result: Option<results::Output>) -> R<c::RVal> {
         use t::ExprKind as K;
         Ok(match &e.kind {
             // A unit step can also be a tail expression, including at
@@ -11139,7 +11291,16 @@ impl<'a> Body<'a> {
                 }
                 let first = binds.len();
                 binds.extend((0..counts.immediate).map(|_| self.fresh("given")));
+                // the values `gives` returns are parts of the call's result,
+                // not Core `gives` (`fn.contract.entries`)
+                let mut values: Vec<&t::Give> = vec![];
+                let mut value_slots = vec![];
                 for (slot, g) in &callee.outputs {
+                    if self.tys.value_entry(g.ty) {
+                        values.push(g);
+                        value_slots.push(first + *slot);
+                        continue;
+                    }
                     let slot = &(first + *slot);
                     let Some(name) = binds.get_mut(*slot) else {
                         return unsupported(e.node, "a permission outside the callee's outputs");
@@ -11160,6 +11321,12 @@ impl<'a> Body<'a> {
                         self.seg.flow.perms.push(held);
                     }
                 }
+                value_slots.sort_unstable();
+                for slot in value_slots.into_iter().rev() {
+                    if slot < binds.len() {
+                        binds.remove(slot);
+                    }
+                }
                 self.bind_checked_output(e.node, result, contract.result, &mut binds)?;
                 let apart = (0..apart_pairs(&args, &largs))
                     .map(|_| {
@@ -11168,12 +11335,17 @@ impl<'a> Body<'a> {
                         self.id(&c::TmTree::Hole { id })
                     })
                     .collect();
-                c::RVal::Call {
+                let call = c::RVal::Call {
                     f,
                     args,
                     largs,
                     binds,
                     apart,
+                };
+                if values.is_empty() {
+                    call
+                } else {
+                    self.split_value_gives(e, call, &values)?
                 }
             }
             K::Prim { op, args, proof } => {
@@ -11680,7 +11852,7 @@ impl<'a> Body<'a> {
             let borrowed = matches!(a.code, ArmCode::Expr(_)) && a.pat.is_some_and(binds_alias);
             if leaves[i] > 1 && !copied && !borrowed {
                 for x in a.pat.map(pat_locals).unwrap_or_default() {
-                    let ty = self.tys.ty(self.st, a.node, self.f_local_ty(x))?;
+                    let ty = self.body_ty(a.node, self.f_local_ty(x))?;
                     let x = self.local(x);
                     self.owned.insert(x.clone(), ty.clone());
                     self.seg.flow.scope.push(x.clone());
@@ -12329,10 +12501,7 @@ impl<'a> Body<'a> {
         if self.locals[x.0 as usize].mutable {
             return Ok(false);
         }
-        Ok(matches!(
-            self.tys.ty(self.st, node, id)?,
-            c::Ty::Logical { .. }
-        ))
+        Ok(matches!(self.body_ty(node, id)?, c::Ty::Logical { .. }))
     }
 
     /// Declare the run-time locals of a pattern bound on more than one
@@ -12343,7 +12512,7 @@ impl<'a> Body<'a> {
             if t::is_evidence(&self.tys.d.tys, self.f_local_ty(x)) {
                 return unsupported(pat.node, "a proof bound by a pattern on more than one path");
             }
-            let ty = self.tys.ty(self.st, pat.node, self.f_local_ty(x))?;
+            let ty = self.body_ty(pat.node, self.f_local_ty(x))?;
             self.declare(self.local(x), ty);
         }
         Ok(())
@@ -12517,7 +12686,7 @@ impl<'a> Body<'a> {
             Step::Compare => match self.compare_split(&rows, &col)? {
                 Split::Matched(rows) => self.tree(rows, arms, exits, end, depth, dest, arrivals),
                 Split::Test { op, value, yes, no } => {
-                    let ty = self.tys.ty(self.st, col.pat.node, col.ty)?;
+                    let ty = self.body_ty(col.pat.node, col.ty)?;
                     let at = mem::replace(&mut self.at, col.pat.node);
                     let r = (|| {
                         let Some(k) = ranges::decode(&ty, value) else {
@@ -12581,7 +12750,7 @@ impl<'a> Body<'a> {
                 }
             },
             Step::Test(ctors) => {
-                let ty = self.tys.ty(self.st, col.pat.node, col.ty)?;
+                let ty = self.body_ty(col.pat.node, col.ty)?;
                 if self.is_union(&ty) {
                     return self
                         .union_test(rows, &col, &ctors, arms, exits, end, depth, dest, arrivals);
@@ -12746,7 +12915,7 @@ impl<'a> Body<'a> {
         dest: &Dest,
         arrivals: &mut Vec<(String, Flow)>,
     ) -> R<()> {
-        let ty = self.tys.ty(self.st, col.pat.node, col.ty)?;
+        let ty = self.body_ty(col.pat.node, col.ty)?;
         let mut reachable = vec![];
         for (v, n) in ctors {
             let sub = self.specialize(&rows, col, v, *n, |i| payload_place(&col.place, v, i))?;
@@ -12873,7 +13042,7 @@ impl<'a> Body<'a> {
                 if !t::is_evidence(&self.tys.d.tys, self.f_local_ty(*x))
                     && let c::Ty::Logical {
                         ty: c::LogicalTy::Ty { r#type },
-                    } = self.tys.ty(self.st, node, self.f_local_ty(*x))?
+                    } = self.body_ty(node, self.f_local_ty(*x))?
                 {
                     bound.push((name.clone(), c::tree::tree(self.st, r#type)));
                 }
@@ -12883,7 +13052,7 @@ impl<'a> Body<'a> {
                 });
                 continue;
             }
-            let ty = self.tys.ty(self.st, node, self.f_local_ty(*x))?;
+            let ty = self.body_ty(node, self.f_local_ty(*x))?;
             let o = if self.copy(&ty) {
                 c::Operand::Copy { p: place.clone() }
             } else if *how == Binding::Value {
@@ -13166,7 +13335,7 @@ impl<'a> Body<'a> {
     /// `let before = snap!(p)` binds it: a struct, enum or tuple's snapshot
     /// is of its shape (`types.logical.snapshot`).
     fn logical_let_ty(&mut self, node: t::NodeId, ty: t::TyId) -> R<c::LogicalTy> {
-        let ty = match self.tys.ty(self.st, node, ty)? {
+        let ty = match self.body_ty(node, ty)? {
             c::Ty::Logical { ty } => ty,
             // a type that is its own snapshot, `bool`: its logical type
             _ => c::LogicalTy::Ty {
@@ -13287,7 +13456,7 @@ impl<'a> Body<'a> {
     /// `==` for a literal, else by the end of its range that the values
     /// still possible do not already meet.
     fn compare_split<'e>(&mut self, rows: &[Row<'e>], col: &Col<'e>) -> R<Split<'e>> {
-        let ty = self.tys.ty(self.st, col.pat.node, col.ty)?;
+        let ty = self.body_ty(col.pat.node, col.ty)?;
         let Some(all) = Values::of(&ty) else {
             return unsupported(col.pat.node, "a literal pattern of this type");
         };
@@ -13378,7 +13547,7 @@ impl<'a> Body<'a> {
         Ok(match &col.pat.kind {
             t::PatKind::Tuple(ps) => Step::Product((0..ps.len()).map(|i| i.to_string()).collect()),
             t::PatKind::Struct { .. } => {
-                let c::Ty::Named { name, .. } = self.tys.ty(self.st, col.pat.node, col.ty)? else {
+                let c::Ty::Named { name, .. } = self.body_ty(col.pat.node, col.ty)? else {
                     return unsupported(col.pat.node, "a struct pattern of this type");
                 };
                 let Some(d) = self.tys.env.structs.get(&name) else {
@@ -13394,7 +13563,7 @@ impl<'a> Body<'a> {
                 else {
                     return unsupported(col.pat.node, "a slice pattern on a slice");
                 };
-                let elem = self.tys.ty(self.st, col.pat.node, *elem)?;
+                let elem = self.body_ty(col.pat.node, *elem)?;
                 if !self.tys.env.classes(&self.scope).copy(&elem) {
                     return unsupported(
                         col.pat.node,
@@ -13408,7 +13577,7 @@ impl<'a> Body<'a> {
             }
             t::PatKind::Lit(_) | t::PatKind::Range { .. } => Step::Compare,
             t::PatKind::Variant { .. } => {
-                let c::Ty::Named { name, .. } = self.tys.ty(self.st, col.pat.node, col.ty)? else {
+                let c::Ty::Named { name, .. } = self.body_ty(col.pat.node, col.ty)? else {
                     return unsupported(col.pat.node, "a variant pattern of this type");
                 };
                 let Some(vs) = self.tys.env.enums.get(&name) else {
@@ -13537,7 +13706,7 @@ impl<'a> Body<'a> {
         let t::Ty::Array { elem, .. } = self.tys.d.ty(col.ty) else {
             return unsupported(col.pat.node, "a slice pattern on a slice");
         };
-        let elem = self.tys.ty(self.st, col.pat.node, *elem)?;
+        let elem = self.body_ty(col.pat.node, *elem)?;
         let width = self.tys.env.pointer_width;
         let at = mem::replace(&mut self.at, col.pat.node);
         let mut temps = BTreeMap::new();

@@ -1,0 +1,9 @@
+warning[W0003]: `retained` is never used
+  --> app/main.prvb:12:18
+   |
+12 |     let (result, retained) = forward<R, key, value>(input);
+   |                  ^^^^^^^^ unused name
+help: begin the name with `_`, or remove it
+   |
+12 |     let (result, _retained) = forward<R, key, value>(input);
+
