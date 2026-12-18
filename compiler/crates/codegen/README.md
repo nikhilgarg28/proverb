@@ -79,7 +79,10 @@ plan cannot retain the table. A fresh verified program has its own
 table even if its function numbers or bytes match an earlier program.
 A verified local link patch can transfer the previously demanded recipes.
 Each recipe holds the localized header, relocations and fingerprint.
-A new request binds it to the new arena on demand. The compiler moves
+`UnitRequest::fingerprint` can read an existing digest directly even
+before the request has a bound plan. A native miss binds the recipe to
+the current arena when packing or validating a record. A cold lookup
+uses ordinary localization to compute the digest. The compiler moves
 the index in the single-owner case, visits the preceding image's requested
 slots and removes every edited function. Concurrent readers keep their
 old arena and index. In-flight localization never blocks publication.

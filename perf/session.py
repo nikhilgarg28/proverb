@@ -56,6 +56,16 @@ def edits(args):
                              for k, n in enumerate(bounds))
             yield source + "#[test] fn report() -> Result<(),u32> { Err(73u32) }\n", 73, pos
         return
+    if args.call_chain:
+        callers = "".join(f"fn hop_{k}() -> u32 {{ hop_{k-1}() }}\n"
+                          for k in range(1, args.functions - 1))
+        for i in range(args.samples + 1):
+            value = 10000 + i
+            source = (f"fn hop_0() -> u32 {{ {value}u32 }}\n" + callers
+                      + "#[test] fn report() -> Result<(),u32> "
+                      + f"{{ Err(hop_{args.functions-2}()) }}\n")
+            yield source, value, None
+        return
     extras = args.functions - 3 - int(bool(args.untaken)) - int(args.edit_generic_edge)
     before, after = "identity(" * args.call_depth, ")" * args.call_depth
     prefix = "".join(f"fn unused_{i}() -> u32 {{ {before}{i}u32{after} }}\n"
@@ -114,6 +124,8 @@ def measure(args, root, jitter):
             row = request(process, 1 if args.fresh else i+1, start, value, jitter)
             row.update(mode=mode, fresh=args.fresh, functions=args.functions,
                        jobs=args.jobs, sample=i, expected=value, untaken=args.untaken)
+            if args.call_chain:
+                row["call_chain"] = True
             if args.edit_static:
                 row["edit_static"] = True
             if args.edit_generic_edge:
@@ -149,6 +161,8 @@ def main():
     workload = parser.add_mutually_exclusive_group()
     workload.add_argument("--edit-predicates", action="store_true",
                           help="alternate first and last predicate edits with a fixed test")
+    workload.add_argument("--call-chain", action="store_true",
+                          help="execute a chain of unchanged callers above an edited leaf")
     workload.add_argument("--edit-static", action="store_true",
                           help="change a static initializer read through an unchanged caller")
     workload.add_argument("--edit-generic-edge", action="store_true",

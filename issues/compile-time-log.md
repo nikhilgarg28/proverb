@@ -721,3 +721,26 @@ lowering work. In the separate resident run all 20 warm edits returned
 the new value with zero instances lowered. Peak driver memory in the
 paired run was 152,724 and 152,476 KiB. The small cold Core check used
 655,995,663 instructions versus 656,014,867.
+
+### M6-07 · Resolve retained fingerprints before binding native plans
+
+Ran `perf/session.py --call-chain --functions 32 --samples 10` on
+e44a07f01 and the changed driver, then repeated in reverse order.
+All 88 reports matched the edited leaf. The 20 warm Jitter requests
+per build resolved 38 functions each, including the harness. The
+baseline bound a plan on every resolution. The new driver answered 37
+from retained fingerprints each time. Only the edited leaf needed a
+bound plan, packing and decoding 50 bytes. Both builds lowered one
+instance per target on every edit.
+
+| Warm median | Before | After |
+|---|---:|---:|
+| First AOT report, ms | 43.21 | 43.08 |
+| First Jitter report, ms | 54.02 | 49.05 |
+| Jitter children, ms | 13.19 | 12.42 |
+
+The two baseline Jitter series differed by 12 ms. The saved bindings
+are repeatable. A precise time saving is uncertain. Peak driver memory
+was 156,872 and 156,544 KiB. Cold small Core checking used 655,815,475
+instructions versus 655,995,663. First demand on a fresh revision with
+no verified recipe still localizes to establish the object key.

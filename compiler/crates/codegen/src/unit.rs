@@ -528,6 +528,28 @@ impl UnitRequest {
         &self.source.functions[self.root]
     }
 
+    /// Resolve an object key without binding the retained recipe to a
+    /// new image. Only the verified patch path can populate prior. Never
+    /// wait for an in-flight localization while holding the table lock.
+    /// On a native miss, plan() still binds to this request's own arena.
+    pub fn fingerprint(&self) -> Option<[u8; 32]> {
+        if let Some(recipe) = self.plans.prior.get(&self.root)
+            && let Some(digest) = recipe.digest.get()
+        {
+            return Some(*digest);
+        }
+        if self.reused_qualification {
+            let current = self.plans.current.lock().expect("plan table");
+            if let Some(slot) = current.get(&self.root)
+                && let Some(Some(plan)) = slot.get()
+                && let Some(digest) = plan.recipe.digest.get()
+            {
+                return Some(*digest);
+            }
+        }
+        Some(self.plan()?.fingerprint())
+    }
+
     pub fn plan(&self) -> Option<&UnitPlan> {
         self.local
             .get_or_init(|| self.plans.resolve(self))
@@ -1186,6 +1208,7 @@ mod tests {
     fn carried_recipes_never_pin_an_old_arena_or_materialize_unrequested_functions() {
         let (old, callee) = plans(false, 42);
         let arena = Arc::downgrade(&old.source);
+        let digest = old.fingerprint().unwrap();
         let bytes = old.plan().unwrap().pack().unwrap();
         assert!(!callee.is_materialized());
         let patch = chapter13::LinkedPatch::default();
@@ -1196,11 +1219,41 @@ mod tests {
         // Another revision can pass without the caller ever being requested.
         request.plans = Arc::new(Arc::new(next).after_patch(&patch, &request.source));
         assert_eq!(request.plans.prior.len(), 1);
+        assert_eq!(request.fingerprint(), Some(digest));
+        assert!(request.plans.current.lock().unwrap().is_empty());
         assert!(!request.is_materialized());
         let plan = request.plan().unwrap();
         assert!(request.reused_plan());
         assert!(Arc::ptr_eq(&plan.source, &request.source));
         assert_eq!(plan.pack().unwrap(), bytes);
+    }
+
+    #[test]
+    fn digest_lookup_after_a_patch_binds_only_the_edited_body() {
+        let (old_caller, old_leaf) = plans(false, 42);
+        let caller_key = old_caller.fingerprint().unwrap();
+        let leaf_key = old_leaf.fingerprint().unwrap();
+        let mut patch = chapter13::LinkedPatch::default();
+        patch.functions.push(old_leaf.root);
+        let (mut caller, mut leaf) = plans(false, 43);
+        let next = Arc::new(old_caller.plans.clone().after_patch(&patch, &caller.source));
+        caller.plans = next.clone();
+        leaf.plans = next.clone();
+
+        assert_eq!(caller.fingerprint(), Some(caller_key));
+        assert!(!caller.is_materialized());
+        assert_ne!(leaf.fingerprint().unwrap(), leaf_key);
+        assert!(leaf.is_materialized());
+        assert_eq!(next.current.lock().unwrap().len(), 1);
+
+        // Simulate a native miss after the digest hit. The old recipe must
+        // still support decoding and packing under the current arena.
+        let plan = caller.plan().unwrap();
+        let packed = old_caller.plan().unwrap().pack().unwrap();
+        assert_eq!(plan.pack().unwrap(), packed);
+        plan.unpack(&packed).unwrap().verify(1).unwrap();
+        assert!(Arc::ptr_eq(&plan.source, &caller.source));
+        assert_eq!(old_leaf.fingerprint(), Some(leaf_key));
     }
 
     #[test]
@@ -1279,6 +1332,8 @@ mod tests {
         assert_ne!(left.reused_plan(), right.reused_plan());
         assert_eq!(program.plans.current.lock().unwrap().len(), 1);
         let warm = select(&program);
+        let digest = left.plan().unwrap().fingerprint();
+        assert_eq!(warm.fingerprint(), Some(digest));
         assert!(!warm.is_materialized());
         assert!(std::ptr::eq(left.plan().unwrap(), warm.plan().unwrap()));
         assert!(warm.reused_plan());

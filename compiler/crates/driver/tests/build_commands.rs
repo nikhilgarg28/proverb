@@ -7124,6 +7124,12 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
             }
             let plans = counts("jitter-plan");
             assert_eq!(plans.len(), 1);
+            let units = stages.iter().find(|s| s["stage"] == "jitter-unit").unwrap();
+            assert_eq!(units["resolved"], plans[0].0 + plans[0].1);
+            // An unchanged native hit needs only the old fingerprint.
+            // An edited function may hit a historical object after fresh
+            // localization, so compare against plan reuse, not object hits.
+            assert_eq!(units["digest_only"], plans[0].0, "revision {i}");
             match i {
                 0 => assert!(plans[0].0 == 0 && plans[0].1 > 0, "{i} {plans:?}"),
                 1 | 4 | 7 => assert!(plans[0].0 > 0 && plans[0].1 == 0, "{i} {plans:?}"),

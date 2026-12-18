@@ -534,3 +534,14 @@ Every report must return the new initializer. In a live process inspect
 measure the first production and test builds in separate sessions. The
 second target can reuse frozen library roots even with client storage.
 Both images must still link the current initializer.
+
+To execute unchanged callers above a changing leaf, run
+
+```sh
+python3 perf/session.py /path/to/proverb --call-chain --functions 32 --samples 10
+```
+
+The function count includes the leaf and the test. The runtime also
+demands harness functions. For warm Jitter requests compare `resolved`
+and `digest_only` in `jitter-unit`. Only the edited leaf should need
+localization if the image keeps the verified caller recipes and objects.

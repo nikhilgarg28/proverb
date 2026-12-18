@@ -84,12 +84,15 @@ impl jitter::Revision for View {
         let Some(item) = self.0.item(name) else {
             return Ok(None);
         };
-        let plan = item
+        if let Some(input) = item.input.get() {
+            return Ok(Some(input.clone()));
+        }
+        let digest = item
             .request
-            .plan()
+            .fingerprint()
             .context("qualified unit failed localization")?;
         let input = item.input.get_or_init(|| {
-            Function::new(name, plan.fingerprint().into(), self.0.environment)
+            Function::new(name, digest.into(), self.0.environment)
                 .expect("generated symbols are fixed-width hexadecimal")
         });
         Ok(Some(input.clone()))
@@ -340,9 +343,18 @@ impl Runner {
             timings.reuse("jitter-qualification", qualified, fresh);
             let mut demanded = 0;
             let mut reused = 0;
+            let mut digest_only = 0;
             for item in self.compiler.items.lock().expect("demanded units").values() {
-                demanded += usize::from(item.request.is_materialized());
-                reused += usize::from(item.request.reused_plan());
+                if item.input.get().is_none() {
+                    continue;
+                }
+                demanded += 1;
+                if item.request.is_materialized() {
+                    reused += usize::from(item.request.reused_plan());
+                } else {
+                    digest_only += 1;
+                    reused += 1;
+                }
             }
             timings.reuse("jitter-plan", reused, demanded - reused);
             timings.reuse(
@@ -365,7 +377,7 @@ impl Runner {
                 "stage":"jitter-unit","ms":0.0,"eligible":qualified + fresh,
                 "tables_selected":self.compiler.data.len()-plain, "tables_ready":tables_ready,
                 "plain_selected":plain, "plain_ready":ready, "function_relocations":relocations,
-                "resolved":demanded,"packed_bytes":count(&self.compiler.packed),
+                "resolved":demanded,"digest_only":digest_only,"packed_bytes":count(&self.compiler.packed),
                 "decoded_bytes":count(&self.compiler.decoded)
             }));
             flushed?;
