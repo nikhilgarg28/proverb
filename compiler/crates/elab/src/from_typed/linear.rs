@@ -16,6 +16,7 @@
 //! by `Lin.farkas`. The search is untrusted: the proof is checked before
 //! it is proposed, and again where the hole stands.
 
+use super::binding;
 use std::collections::BTreeMap;
 
 use num_bigint::BigInt;
@@ -709,26 +710,38 @@ impl Proof<'_> {
 
     /// `body` under the `let`s of the rows it uses, each after those it
     /// uses.
-    fn close(&self, body: c::TmTree) -> Option<c::TmTree> {
-        let mut out = body;
-        for id in (0..self.rows.len()).rev() {
-            let name = self.name(id);
-            if !mentions(&out, &name) {
-                continue;
+    fn close(self, body: c::TmTree) -> Option<c::TmTree> {
+        // A row can only mention earlier rows. Mark the transitive
+        // dependencies before assigning indices, so discarded rows leave
+        // no gaps. Never walk a growing nest of lets.
+        let names: Vec<_> = (0..self.rows.len()).map(|i| self.name(i)).collect();
+        let ids: BTreeMap<_, _> = names.iter().enumerate().map(|(i, x)| (x, i)).collect();
+        let mut used = vec![false; names.len()];
+        let mark = |t: &c::TmTree, used: &mut [bool]| {
+            binding::visit(t, 0, &mut |u, _| {
+                if let c::TmTree::Var { x } = u
+                    && let Some(&i) = ids.get(x)
+                {
+                    used[i] = true;
+                }
+                false
+            })
+        };
+        mark(&body, &mut used)?;
+        for (i, (ty, value)) in self.rows.iter().enumerate().rev() {
+            if used[i] {
+                mark(ty, &mut used)?;
+                mark(value, &mut used)?;
             }
-            let (ty, value) = &self.rows[id];
-            out = c::TmTree::LetE {
-                ty: Box::new(ty.clone()),
-                value: Box::new(value.clone()),
-                body: Box::new(super::search::abstract_var(&out, &name, 0)?),
-            };
         }
-        Some(out)
+        let defs = names
+            .into_iter()
+            .zip(self.rows)
+            .zip(used)
+            .filter_map(|((x, (ty, value)), used)| used.then_some((x, ty, value)))
+            .collect();
+        binding::lets(body, defs)
     }
-}
-
-fn mentions(t: &c::TmTree, x: &str) -> bool {
-    t.any_var(&|y| y == x)
 }
 
 fn gcd(a: Z, b: Z) -> Z {
@@ -1485,9 +1498,7 @@ fn cases(facts: Vec<Fact>, splits: usize, fresh: &mut usize) -> Result<c::TmTree
             let body = cases(fs, splits + 1, fresh)?;
             Ok(c::TmTree::Lam {
                 domain: Box::new(le(cmp.0, cmp.1)),
-                body: Box::new(
-                    super::search::abstract_var(&body, &x, 0).ok_or(GaveUp::NotImplied)?,
-                ),
+                body: Box::new(binding::var(body, &x).ok_or(GaveUp::NotImplied)?),
             })
         };
         let k1 = branch((succ(s.clone()), t.clone()), &rest, fresh)?;
@@ -1571,11 +1582,11 @@ fn cases(facts: Vec<Fact>, splits: usize, fresh: &mut usize) -> Result<c::TmTree
 fn lam2(a: c::TmTree, x: &str, b: c::TmTree, y: &str, body: c::TmTree) -> Option<c::TmTree> {
     let inner = c::TmTree::Lam {
         domain: Box::new(b),
-        body: Box::new(super::search::abstract_var(&body, y, 0)?),
+        body: Box::new(binding::var(body, y)?),
     };
     Some(c::TmTree::Lam {
         domain: Box::new(a.clone()),
-        body: Box::new(super::search::abstract_var(&inner, x, 0)?),
+        body: Box::new(binding::var(inner, x)?),
     })
 }
 
@@ -1641,16 +1652,16 @@ fn one_case(facts: Vec<Fact>, fresh: &mut usize) -> Result<c::TmTree, GaveUp> {
             body: Box::new(nat_ty()),
         }),
         value: Box::new(env),
-        body: Box::new(super::search::abstract_var(&body, &env_name, 0).ok_or(GaveUp::NotImplied)?),
+        body: Box::new(binding::var(body, &env_name).ok_or(GaveUp::NotImplied)?),
     };
-    Ok(share(body, &atoms))
+    share(body, &atoms).ok_or(GaveUp::NotImplied)
 }
 
 /// `body` with each atom, each numeral written as a term, and each `Int`
 /// they split, written once: a `let` of it over `body`, which names it
 /// everywhere else. Every row and lemma restates its terms, so without
 /// this a certificate repeats each of them once per mention.
-fn share(mut body: c::TmTree, atoms: &Atoms) -> c::TmTree {
+fn share(body: c::TmTree, atoms: &Atoms) -> Option<c::TmTree> {
     let mut shared: Vec<(c::TmTree, c::TmTree)> = vec![];
     for t in atoms.terms.iter().chain(&atoms.numerals) {
         if let Some(("Lin.ipos" | "Lin.ineg", args)) = spine(t)
@@ -1664,8 +1675,28 @@ fn share(mut body: c::TmTree, atoms: &Atoms) -> c::TmTree {
             shared.push((t.clone(), nat_ty()));
         }
     }
-    // Innermost first: a term none of the others still to bind contains,
-    // so that each `let` names the terms within its own value too.
+    share_terms(body, shared)
+}
+
+/// Keep the established order, including swap_remove's tie break. A
+/// containing expression is bound closer to the body so its definition
+/// can refer to the parts it shares with other expressions.
+fn share_terms(body: c::TmTree, mut shared: Vec<(c::TmTree, c::TmTree)>) -> Option<c::TmTree> {
+    if shared.is_empty() {
+        return Some(body);
+    }
+    // An occurrence inside a larger match will move into its let value.
+    // Include those occurrences when deciding which terms to keep.
+    let mut used = vec![false; shared.len()];
+    binding::visit(&body, 0, &mut |t, _| {
+        if !trivial(t)
+            && let Some(i) = shared.iter().position(|(s, _)| s == t)
+        {
+            used[i] = true;
+        }
+        false
+    })?;
+    let mut ordered = Vec::with_capacity(shared.len());
     while !shared.is_empty() {
         let i = (0..shared.len())
             .find(|&i| {
@@ -1673,20 +1704,28 @@ fn share(mut body: c::TmTree, atoms: &Atoms) -> c::TmTree {
                     .any(|j| j != i && super::search::occurs(&shared[i].0, &shared[j].0))
             })
             .unwrap_or(0);
-        let (t, ty) = shared.swap_remove(i);
-        let Some(named) = super::search::abstract_term(&body, &t, 0) else {
-            continue;
-        };
-        if named == body {
-            continue;
+        let def = shared.swap_remove(i);
+        if used.swap_remove(i) {
+            ordered.push(def);
         }
-        body = c::TmTree::LetE {
-            ty: Box::new(ty),
-            value: Box::new(t),
-            body: Box::new(named),
+    }
+    let close = |term, scope: &[(c::TmTree, c::TmTree)]| {
+        binding::bind(term, &|t| {
+            if trivial(t) {
+                return None;
+            }
+            scope.iter().position(|(s, _)| s == t).map(|i| i as u32)
+        })
+    };
+    let mut out = close(body, &ordered)?;
+    for (i, (term, ty)) in ordered.iter().enumerate() {
+        out = c::TmTree::LetE {
+            ty: Box::new(ty.clone()),
+            value: Box::new(close(term.clone(), &ordered[i + 1..])?),
+            body: Box::new(out),
         };
     }
-    body
+    Some(out)
 }
 
 /// A term no larger than its name would be.
@@ -1784,7 +1823,7 @@ pub(super) fn prove(
         )?;
         let lam = c::TmTree::Lam {
             domain: Box::new(le(succ(y.clone()), x.clone())),
-            body: Box::new(super::search::abstract_var(&body, &h, 0).ok_or(GaveUp::NotImplied)?),
+            body: Box::new(binding::var(body, &h).ok_or(GaveUp::NotImplied)?),
         };
         Ok(apps(konst("Nat.le_of_not_lt"), [x.clone(), y.clone(), lam]))
     };
@@ -1813,9 +1852,7 @@ pub(super) fn prove(
             let body = refute_with(st, start, &mut fresh)?;
             c::TmTree::Lam {
                 domain: domain.clone(),
-                body: Box::new(
-                    super::search::abstract_var(&body, &h, 0).ok_or(GaveUp::NotImplied)?,
-                ),
+                body: Box::new(binding::var(body, &h).ok_or(GaveUp::NotImplied)?),
             }
         }
         _ => match spine(goal) {
@@ -1854,5 +1891,73 @@ pub(super) fn prove(
         Ok(proof)
     } else {
         Err(GaveUp::NotImplied)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use c::tree::{app, bound, lam, nat};
+
+    fn let_e(ty: c::TmTree, value: c::TmTree, body: c::TmTree) -> c::TmTree {
+        c::TmTree::LetE {
+            ty: Box::new(ty),
+            value: Box::new(value),
+            body: Box::new(body),
+        }
+    }
+
+    #[test]
+    fn only_reachable_rows_take_indices() {
+        let mut p = Proof {
+            env: var("env"),
+            n: 0,
+            rows: vec![],
+            prefix: "$lin.1.",
+        };
+        let row = |i| var(&p.name(i));
+        let last = row(4);
+        // The dead row also references a dead predecessor. The last
+        // row needs one predecessor in its type and one in its value.
+        p.rows = vec![
+            (nat_ty(), nat(1)),
+            (nat_ty(), nat(2)),
+            (nat_ty(), row(1)),
+            (nat_ty(), row(0)),
+            (row(3), lam(nat_ty(), row(0))),
+        ];
+        let expected = let_e(
+            nat_ty(),
+            nat(1),
+            let_e(
+                nat_ty(),
+                bound(0),
+                let_e(bound(0), lam(nat_ty(), bound(2)), bound(0)),
+            ),
+        );
+        assert_eq!(p.close(last), Some(expected));
+    }
+
+    #[test]
+    fn nested_shared_terms_are_bound_in_their_definitions() {
+        let inner = app(var("f"), var("x"));
+        let outer = app(var("g"), inner.clone());
+        let unused = app(var("h"), var("y"));
+        let body = lam(outer.clone(), app(outer.clone(), inner.clone()));
+        let shared = vec![
+            (inner.clone(), nat_ty()),
+            (unused, nat_ty()),
+            (outer, nat_ty()),
+        ];
+        let expected = let_e(
+            nat_ty(),
+            inner,
+            let_e(
+                nat_ty(),
+                app(var("g"), bound(0)),
+                lam(bound(0), app(bound(1), bound(2))),
+            ),
+        );
+        assert_eq!(share_terms(body, shared), Some(expected));
     }
 }
