@@ -6582,6 +6582,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .map(|&ty| self.tys.subst(ty, arguments));
             if p.in_contract
                 && let Some(default) = default
+                && !self.contract_input(n, f, i as u32)
             {
                 arguments[i] = default;
                 let note = format!(

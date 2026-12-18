@@ -40,6 +40,8 @@ structure Local where
   deriving Inhabited
 
 structure BCx where
+  /-- The call immediately under a written contract and its wrapper. -/
+  contractCall : Option (Nat × Nat) := none
   w : World
   fi : Nat
   sig : FnSig
@@ -683,6 +685,42 @@ partial def occurs (i : Nat) : Ty → Bool
   | .any bs b | .fnPtr bs b _ => bs.any (occurs i) || occurs i b
   | _ => false
 
+/-- Align written arguments with declaration order for both default
+selection and checking. A missing label never supplies evidence. -/
+def contractSlots (f df : SFile) (n : Nat) (entries : Array Nat) :
+    Option (Array (Option Nat)) := do
+  if let some list := f.child n "Args" then
+    let given := f.nodes list
+    guard (given.size == entries.size)
+    return given.map some
+  let list ← f.child n "NamedPerms"
+  let labels := entries.map fun e => (df.child e "Ident").map df.text
+  let mut slots : Array (Option Nat) := entries.map fun _ => none
+  for e in (f.nodes list).filter (f.kind · == "PermEntry") do
+    let l ← f.child e "Ident"
+    let i ← labels.findIdx? (· == some (f.text l))
+    guard slots[i]!.isNone
+    slots := slots.set! i ((f.nodes e)[0]?)
+  return slots
+
+/-- A passed permission can determine an otherwise explicit parameter.
+The permission found for an omitted entry cannot. -/
+def contractInput (n : Nat) (s : FnSig) (sc : TyScope) (i : Nat) : B Bool := do
+  let cx ← read
+  let some (call, wrapper) := cx.contractCall | return false
+  if call != n then return false
+  let f ← file
+  let df := cx.w.files[s.file]!.src
+  let some needs := df.child s.node "Needs" | return false
+  let entries := (df.nodes needs).filter (df.kind · == "ContractItem")
+  let some slots := contractSlots f df wrapper entries | return false
+  for (entry, slot) in entries.toList.zip slots.toList do
+    let some g := slot | continue
+    if f.kind g == "Hole" || df.has entry "ProofType" || df.has entry "If" then continue
+    let some written := (df.child entry "RefType").orElse (fun _ => df.child entry "PathType") | continue
+    if occurs i (modeTy cx.w sc written).2 then return true
+  return false
+
 /-- The explicit parameters of a call that no written argument fixes. One
 that a `needs` or `gives` entry mentions takes its default now; the others
 take theirs if the body leaves them unfixed (`gen.param.default.call`). -/
@@ -697,8 +735,9 @@ def callDefaults (n : Nat) (s : FnSig) (vs : Array Ty) (start : Nat) : B (Array 
     let default := g.default.map fun d => (readTy cx.w sc d).subst vs
     if g.inContract then
       if let some d := default then
-        vs := vs.set! i d
-        continue
+        if !(← contractInput n s sc i) then
+          vs := vs.set! i d
+          continue
     modify fun st => { st with callDefaults := st.callDefaults.push (vs[i]!, default, n) }
   return vs
 
@@ -2107,7 +2146,7 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
       let t ← expr parts[0]! exp
       exitEntries n gives
       return t
-    let t ← expr parts[0]! exp
+    let t ← withReader (fun cx : BCx => { cx with contractCall := some (parts[0]!, n) }) (expr parts[0]! exp)
     if let some (c, s) := (← get).lastCall then
       if c == parts[0]! then contractArgs n c s
     return t
@@ -3245,20 +3284,9 @@ partial def contractArgs (n call : Nat) (s : FnSig) : B Unit := do
   let some needs := df.child s.node "Needs" | return
   let entries := (df.nodes needs).filter (df.kind · == "ContractItem")
   if entries.isEmpty then return
-  let slots : Array (Option Nat) ← if let some list := f.child n "Args" then
-      let given := f.nodes list
-      if given.size != entries.size then report "P0201" list; return
-      pure (given.map some)
-    else if let some list := f.child n "NamedPerms" then
-      let labels := entries.map fun e => (df.child e "Ident").map df.text
-      let mut slots : Array (Option Nat) := entries.map fun _ => none
-      for e in (f.nodes list).filter (f.kind · == "PermEntry") do
-        let some l := f.child e "Ident" | return
-        let some i := labels.findIdx? (· == some (f.text l)) | return
-        if slots[i]!.isSome then return
-        slots := slots.set! i ((f.nodes e)[0]?)
-      pure slots
-    else return
+  if let some list := f.child n "Args" then
+    if (f.nodes list).size != entries.size then report "P0201" list; return
+  let some slots := contractSlots f df n entries | return
   for (entry, slot) in entries.toList.zip slots.toList do
     let some g := slot | continue
     -- a `()` entry takes a value or a borrow in its mode (`fn.contract.unit`)

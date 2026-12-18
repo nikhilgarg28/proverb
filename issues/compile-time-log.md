@@ -837,3 +837,23 @@ the eight initial launches. Pooled medians exclude those launches.
 Peak memory fell by about 5 MiB. Latency was mixed and Jitter p95 varied
 widely. The small cold Core check executed 656,009,741 instructions
 versus 656,008,733.
+
+### M1-923 · Defaulted contract parameters
+
+Compared f652b2072 to the written-entry fix. Ran release
+`xtask bench-one <package> types 1 once` under Callgrind with collection
+limited to the measured region. Each binary processed the same saved
+litmus package copy (`c0`) and a second package with 100 copies of the
+new contract-default UI fixture in separate modules.
+
+| Single-thread typecheck | Before | After |
+|---|---:|---:|
+| Litmus instructions | 2,620,716,279 | 2,621,233,118 |
+| Litmus errors | 2,236 | 2,236 |
+| Contract-default instructions | 1,351,878,847 | 1,349,483,067 |
+| Contract-default errors | 400 | 0 |
+
+The litmus instruction count rose 0.02%. Valgrind warned about brk
+growth for both litmus runs. The second comparison includes the change
+in diagnostic work. The cold small Core check executed 656,009,842
+instructions versus 656,009,741.

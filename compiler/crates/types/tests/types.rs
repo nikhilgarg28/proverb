@@ -956,6 +956,44 @@ fn foreign_call_errors_survive_releasing_the_type_maps() {
 }
 
 #[test]
+fn written_contract_arguments_take_precedence_over_defaults() {
+    let head = r#"
+        use std::perm::Fungible;
+        use std::marker::Logical;
+        #[derive(Logical)]
+        struct Tag<T> {}
+        impl<T> Fungible for Tag<T> {
+            logic fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
+        }
+        fn use_tag<T = u32>() needs(v: &Tag<T>) {}
+        fn get<T = u32>() -> T needs(v: &Tag<T>) { loop {} }
+    "#;
+    for (body, errors) in [
+        ("use_tag() # (&x);", 0),
+        ("use_tag() # {v: &x};", 0),
+        ("use_tag<bool>() # (&x);", 0),
+        ("use_tag<u32>() # (&x);", 1),
+        ("let value: bool = get() # (&x);", 0),
+        ("let value: u32 = get() # (&x);", 1),
+        ("let value: u32 = get() # (_);", 0),
+        ("let value: bool = get() # (_);", 1),
+        ("let value: bool = get();", 1),
+    ] {
+        let source = format!("{head} fn caller(x: &Tag<bool>) {{ {body} }}");
+        let (resolved, checked) = after_prefix(PackageSource::from_example(&source));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let shown = checked.render(&resolved);
+        assert_eq!(checked.errors(), errors, "{body}: {shown}");
+        if errors != 0 {
+            assert!(
+                shown.contains("P0200") && shown.contains("bool") && shown.contains("u32"),
+                "{body}: {shown}"
+            );
+        }
+    }
+}
+
+#[test]
 fn expected_results_cannot_supply_a_contract_index() {
     let fixture: serde_json::Value = serde_json::from_str(include_str!(
         "../../../../litmus-packages/fn-determined/expected-result-does-not-fix.reject.json"
