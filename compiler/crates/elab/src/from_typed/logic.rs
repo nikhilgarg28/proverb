@@ -6480,6 +6480,11 @@ fn logic_lang_item(item: &str) -> Option<&'static str> {
 }
 
 /// The root permission a standard library path names (`perm.root`).
+/// Whether `path` names a root permission (`Abort`, `Heap`, `Globals`).
+pub(super) fn is_root(path: &str) -> bool {
+    root_perm(path).is_some()
+}
+
 fn root_perm(path: &str) -> Option<c::RootPerm> {
     match path {
         "std::perm::Abort" => Some(c::RootPerm::Abort),
