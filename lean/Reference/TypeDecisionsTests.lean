@@ -384,6 +384,9 @@ def run : IO Unit := do
   let marker := node "TraitItem" [tok "Ident" "Marker"]
   let needs := node "StructItem" [tok "Ident" "Needs", node "Generics"
     [node "GenericParam" [tok "Ident" "T", node "Bounds" [node "Bound" [ty "Marker"]]]]]
+  let missingArgument := node "StructItem" [tok "Ident" "Holder",
+    node "FieldList" [field "value" (ty "Needs")]]
+  check "missing field type argument, diagnosed once" [marker, needs, missingArgument] ["P0201"]
   let needsBool := node "PathType" [node "PathSeg" [tok "Ident" "Needs", node "GenericArgs" [ty "bool"]]]
   let header := node "FnItem" [tok "Ident" "test", node "Params" [],
     node "Ret" [node "TupleType" [needsBool, needsBool]]]
