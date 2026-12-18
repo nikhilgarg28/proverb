@@ -180,6 +180,13 @@ fn collect_trees(trees: Vec<typed_out::Export>) -> Result<Vec<proverb_typed::Typ
             use crate::from_typed::{SourceError, SourceMessage};
             use typed_out::SourceProblem;
             let (code, message, help) = match why.problem {
+                Some(SourceProblem::UndeterminedNeed) => (
+                    crate::codes::UNDETERMINED_NEED.0,
+                    SourceMessage::Plain(
+                        "the call does not determine the lifetime its `needs` entry names",
+                    ),
+                    "Write the lifetime as a generic argument to the call.",
+                ),
                 Some(SourceProblem::RuntimeCallInLogic) => (
                     crate::codes::RUNTIME_CALL_IN_LOGIC.0,
                     SourceMessage::Plain("logical code cannot call a runtime function"),
