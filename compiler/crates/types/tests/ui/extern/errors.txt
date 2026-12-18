@@ -148,37 +148,28 @@ error[P0222]: `GenericAlias` cannot have an extern interface
    = extern type declarations are validated even when private or unused
 help: remove `extern`, or use a nonempty Copy and Discard struct with admitted extern field types
 
-error[P0222]: `Deed` cannot have an extern interface
+error[P0222]: `Fact` cannot have an extern interface
   --> rejected/main.prvb:24:13
    |
-24 | extern perm Deed;
-   |             ^^^^ logical declarations have no extern value representation
-   |
-   = extern type declarations are validated even when private or unused
-help: remove `extern`, or use a nonempty Copy and Discard struct with admitted extern field types
-
-error[P0222]: `Fact` cannot have an extern interface
-  --> rejected/main.prvb:25:13
-   |
-25 | extern prop Fact;
+24 | extern prop Fact;
    |             ^^^^ logical declarations have no extern value representation
    |
    = extern type declarations are validated even when private or unused
 help: remove `extern`, or use a nonempty Copy and Discard struct with admitted extern field types
 
 error[P0221]: `borrow` cannot have an extern interface
-  --> rejected/main.prvb:28:14
+  --> rejected/main.prvb:27:14
    |
-28 | impl Plain { extern fn borrow(&self) -> u32 { self.value } }
+27 | impl Plain { extern fn borrow(&self) -> u32 { self.value } }
    |              ^^^^^^ extern receiver must be passed by value
    |
    = the rule applies to every defined extern function; no validation checks are inserted
 help: use admitted extern input and result types, and establish required facts inside the boundary function
 
 error[P0221]: `elided_needs` cannot have an extern interface
-  --> rejected/main.prvb:29:43
+  --> rejected/main.prvb:28:43
    |
-29 | pub extern fn elided_needs(x: u32) -> u32 needs(..) { x }
+28 | pub extern fn elided_needs(x: u32) -> u32 needs(..) { x }
    |     ------ C ABI requested here
    |                                           ^^^^^^^^^ extern contracts cannot contain `..`
    |
@@ -186,9 +177,9 @@ error[P0221]: `elided_needs` cannot have an extern interface
 help: use admitted extern input and result types, and establish required facts inside the boundary function
 
 error[P0221]: `elided_gives` cannot have an extern interface
-  --> rejected/main.prvb:30:43
+  --> rejected/main.prvb:29:43
    |
-30 | pub extern fn elided_gives(x: u32) -> u32 gives(..) { x }
+29 | pub extern fn elided_gives(x: u32) -> u32 gives(..) { x }
    |     ------ C ABI requested here
    |                                           ^^^^^^^^^ extern contracts cannot contain `..`
    |
