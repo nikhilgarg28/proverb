@@ -450,3 +450,48 @@ and +1.213% in elaboration instructions. The new lifetime proof uses 9.38
 million elaboration instructions. The baseline rejects that fixture.
 Small-core checking changes +0.015%. The artifact retains sources, binary
 hashes, verdicts and samples.
+
+## Proof binding
+
+[proof-binding.json](proof-binding.json) compares ee7166c and 325c800.
+It includes the inputs, samples in nanoseconds, medians in milliseconds
+and separate allocation counts. Each input is a single `main.prvb`.
+The two elaborators share the same Core checker. On the first pair for
+each input the filled programs serialize identically. Every sample also
+passes the checker with search disabled.
+
+For the fill measurements, start from the same unfilled Core program
+and a fresh store on each run. Time `check_and_fill` with one worker.
+Search is the time inside the `FactSearch` callbacks during that call.
+The last column gives allocation requests during fill, including
+reallocations, measured separately. The 20 paired wall times per case
+alternate which build goes first.
+
+| Input | Search ms, base → head | Fill ms, base → head | Allocations, base → head |
+| --- | ---: | ---: | ---: |
+| Four variables, three inequalities | 10.15 → 8.24 | 13.94 → 12.08 | 54,167 → 25,636 |
+| Twelve variables, eleven inequalities | 38.75 → 20.85 | 43.67 → 25.86 | 335,208 → 85,895 |
+| Twenty variables, nineteen inequalities | 99.47 → 51.46 | 108.25 → 59.80 | 842,764 → 156,541 |
+| Twelve variables, automatic postcondition | 44.21 → 25.54 | 47.68 → 28.87 | 355,390 → 105,717 |
+| Equality chain | 9.69 → 7.48 | 12.54 → 10.31 | 66,219 → 34,683 |
+| Forward reasoning, 24 implications | 1.19 → 1.12 | 4.23 → 4.08 | 13,043 → 12,445 |
+| Exact fact, 48 requests | 0.030 → 0.027 | 3.29 → 3.35 | 5,372 → 5,372 |
+
+The fresh measurements time elaboration and fill from typed input,
+using thread CPU time for 12 pairs. This includes proofs completed
+during elaboration, such as `by compute`. The separate recheck and the
+empty input are controls. Small changes on this shared machine are
+inconclusive. The inputs exercise particular proof patterns and give no
+estimate of the mix in a typical package.
+
+The variant measurements switch row batching and expression batching
+independently while keeping in-place binding and read-only occurrence
+checks. The in-place version alone captures most of the improvement.
+Batching avoids repeated walks of a growing proof. The timings do not
+resolve a separate speedup for each batch operation.
+
+The two `bench --record --only small` runs measure an already generated
+Core program. One-worker checking took 278.49 and 279.01 ms. The parallel
+measurements were 163.99 and 259.22 ms, so the same file was checked again
+with both binaries in alternating order. Across five pairs, the medians
+were 182.32 and 188.57 ms with overlapping ranges. The checker is unchanged.
