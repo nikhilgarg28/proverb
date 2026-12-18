@@ -1530,3 +1530,67 @@ fn a_dependent_tuple_model_leaves_out_proofs() {
         b.map(|t| terms::unfold(&st, t))
     );
 }
+
+#[test]
+fn bound_dictionary_uses_fixed_models_in_declaration_order() {
+    use super::{
+        Bound, LogicalTy, TraitDecl, Ty, TyParam,
+        kernel::{Kernel, assoc_name, dict_name, dict_ty, model_name},
+        terms::mk,
+    };
+    let st = &mut super::new_store();
+    let mut program = super::prelude().clone();
+    let tr = TraitDecl {
+        name: "Family".into(),
+        interface: mk::var(st, "interface"),
+        assocs: vec!["First".into(), "Second".into()],
+        params: vec![],
+        indices: vec![],
+        maybe_linear_assocs: vec![],
+        copy_assocs: vec![],
+        assoc_bounds: vec![],
+        supers: vec![],
+        members: vec![],
+        defaults: vec![],
+    };
+    program.traits.push(tr.clone());
+    let k = Kernel::new(st, &program);
+    let me = mk::var(st, &model_name("T"));
+    let fresh = |st: &mut Store, field| mk::var(st, &model_name(&assoc_name("T", "Family", field)));
+    let first = fresh(st, "First");
+    let second = fresh(st, "Second");
+    let boolean = k.model_image(st, &Ty::Bool);
+    for (bindings, expected) in [
+        (vec![], vec![first, second]),
+        (vec![("Second".into(), Ty::Bool)], vec![first, boolean]),
+        (
+            vec![
+                ("Second".into(), Ty::Bool),
+                ("First".into(), Ty::Param { name: "T".into() }),
+            ],
+            vec![me, boolean],
+        ),
+    ] {
+        let scoped = k.scoped(vec![TyParam {
+            phantom: false,
+            name: "T".into(),
+            maybe_linear: false,
+            copy: false,
+            bounds: vec![Bound {
+                r#trait: tr.name.clone(),
+                args: vec![],
+                indices: vec![],
+                bindings,
+            }],
+        }]);
+        let context = scoped.scope_context(st);
+        let (_, LogicalTy::Ty { r#type }) = context
+            .iter()
+            .find(|(x, _)| *x == dict_name("T", "Family"))
+            .unwrap()
+        else {
+            panic!("missing dictionary type")
+        };
+        assert_eq!(*r#type, dict_ty(st, &tr, me, vec![], expected));
+    }
+}
