@@ -219,6 +219,11 @@ struct Kernel {
     /// has not taken in yet (made in the store by Core, or held by a store
     /// below this one), which [`Kernel::take`] checks and fills.
     contextual: Vec<Option<bool>>,
+    /// A successful external read with no rewriting, by term id. This
+    /// records syntax and constant visibility only. A type judgement still
+    /// depends on its telescope. Cleared on reservation and truncated to
+    /// the common prefix when changing stores.
+    read_back: Vec<bool>,
     // The number of outer binders needed by each term. An index of u32::MAX
     // still needs one more binder than can be represented by an index.
     required_binders: Vec<u64>,
@@ -288,6 +293,7 @@ impl Kernel {
             );
         }
         self.contextual.truncate(n);
+        self.read_back.truncate(n);
         self.required_binders.truncate(n);
         self.names.truncate(syms as usize);
         self.numerals.truncate(syms as usize);
@@ -512,9 +518,26 @@ impl Kernel {
     /// Take in a term made in the store outside the kernel (by Core, or
     /// held by a store below the kernel's): check it as [`Self::input`]
     /// checks a tree, and fill its tables. An interned node can predate
-    /// reservation of a constructor. Check the constants in its children
-    /// even when the kernel already has metadata for this node.
+    /// reservation of a constructor. Only a successful read since the
+    /// last reservation can stand in for visiting its children again.
     fn take(&mut self, id: Id) -> Result<Id> {
+        let at = id.0 as usize;
+        if self.read_back.get(at) == Some(&true) {
+            return Ok(id);
+        }
+        let result = self.read_node(id)?;
+        // A noncanonical numeral can change every enclosing node. Never
+        // return the original id on a later visit in that case.
+        if result == id {
+            if at >= self.read_back.len() {
+                self.read_back.resize(at + 1, false);
+            }
+            self.read_back[at] = true;
+        }
+        Ok(result)
+    }
+
+    fn read_node(&mut self, id: Id) -> Result<Id> {
         let Some(view) = self.store.kernel_view(id) else {
             return Err("a term of the logic that is not of the kernel".into());
         };
@@ -1759,7 +1782,9 @@ impl CheckedLogicEnv {
     pub fn reserve<'a>(&mut self, names: impl IntoIterator<Item = &'a String>) {
         for name in names {
             Arc::make_mut(&mut self.reserved).push(name.clone());
-            self.kernel.reserved.insert(name.clone());
+            if self.kernel.reserved.insert(name.clone()) {
+                self.kernel.read_back.clear();
+            }
         }
     }
 
@@ -1779,6 +1804,7 @@ impl CheckedLogicEnv {
                 names: k.names.clone(),
                 numerals: k.numerals.clone(),
                 contextual: k.contextual.clone(),
+                read_back: Vec::new(),
                 required_binders: k.required_binders.clone(),
                 definitions: k.definitions.clone(),
                 checked_defs: k.checked_defs.clone(),
@@ -2825,15 +2851,50 @@ mod take_tests {
 
     #[test]
     fn taking_a_stored_application_respects_later_reservations() {
-        let mut k = Kernel::default();
-        k.admit_inductive(&corpus::list_inductive()).unwrap();
+        let mut env =
+            CheckedLogicEnv::with_inductives(&[corpus::list_inductive()], vec![]).unwrap();
+        let k = &mut env.kernel;
         let nil = k.store.constant("List.nil", &[]);
         let nat = k.store.constant("Nat", &[]);
         let app = k.store.app(nil, nat);
         assert_eq!(k.take(app).unwrap(), app);
-        k.reserved.insert("List".into());
+        env.reserve(&["List".into()]);
+        let k = &mut env.kernel;
         let tree = stored::unfold(&k.store, app).unwrap();
         assert_eq!(k.take(app).unwrap_err(), k.input(&tree).unwrap_err());
+    }
+
+    #[test]
+    fn a_sibling_store_must_revalidate_the_same_numeric_id() {
+        let mut env = CheckedLogicEnv::new(vec![]).unwrap();
+        let base = Arc::new(Store::new());
+        let mut left = Store::over_sealed(base.clone());
+        let mut right = Store::over_sealed(base);
+        let valid = left.constant("Nat", &[]);
+        let invalid = right.constant("Unknown", &[]);
+        assert_eq!(valid, invalid);
+        for _ in 0..2 {
+            assert_eq!(
+                env.with_store(&mut left, |e| e.take_here(|_| Ok(valid))),
+                Ok(valid)
+            );
+            let err = env
+                .with_store(&mut right, |e| e.take_here(|_| Ok(invalid)))
+                .unwrap_err();
+            assert!(err.contains("Unknown"), "{err}");
+        }
+    }
+
+    #[test]
+    fn repeated_reads_rewrite_noncanonical_children() {
+        let mut k = Kernel::default();
+        let digits = k.store.sym("007");
+        let n = k.store.mk(View::Nat { value: digits });
+        let succ = k.store.constant("Nat.succ", &[]);
+        let app = k.store.app(succ, n);
+        let canonical = k.take(app).unwrap();
+        assert_ne!(canonical, app);
+        assert_eq!(k.take(app), Ok(canonical));
     }
 
     #[test]
