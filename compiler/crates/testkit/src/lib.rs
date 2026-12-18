@@ -98,6 +98,11 @@ fn harness(p: &Program) -> Result<String> {
             "  printf(\"returns %s\\n\", {call} ? \"true\" : \"false\");\n"
         )),
         Type::Unit => out.push_str(&format!("  (void){call}; puts(\"returns ()\");\n")),
+        // No runtime payload, such as a struct of erased fields: Lean's run
+        // reports it as `()`.
+        _ if p.zero_sized(f.result) => {
+            out.push_str(&format!("  (void){call}; puts(\"returns ()\");\n"))
+        }
         _ => return Err("the test harness observes only scalar and unit entry results".into()),
     }
     out.push_str("  return 0;\n}\n");
