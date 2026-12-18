@@ -153,6 +153,8 @@ impl UnitPlan {
         }
     }
 
+    /// Encode one v5 record for [Self::view]. The record may start at
+    /// any byte offset in an immutable mapping.
     pub fn pack_indexed(&self) -> Result<Vec<u8>, String> {
         let mut record = Vec::new();
         self.write_indexed(Sink::Build(&mut record))?;
@@ -207,6 +209,8 @@ impl<'a> Cursor<'a> {
 }
 
 impl<'a> PackedUnit<'a> {
+    /// Localized declarations only. Use [Self::statement] to access
+    /// the root function's statements in the borrowed record.
     pub fn header(self) -> &'a Program {
         self.header
     }
@@ -218,6 +222,8 @@ impl<'a> PackedUnit<'a> {
             .map(|id| symbol(self.header, id))
             .collect()
     }
+    /// Read a statement ID from the root declaration or this record.
+    /// Panics for an out-of-bounds ID.
     pub fn statement(self, id: StmtId) -> Stmt<'a> {
         Stmt::read(&mut self.body.at(&self.index[id.0 * self.body.width..]))
     }

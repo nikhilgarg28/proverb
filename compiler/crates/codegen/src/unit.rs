@@ -510,7 +510,7 @@ impl UnitPlan {
             .get_or_init(|| fingerprint(&self.header, self.statements()))
     }
 
-    /// One versioned record per instance. The signature table precedes a
+    /// Encode the v4 Postcard reference format. The signature table precedes a
     /// counted stream of instructions. Neither global IDs nor another
     /// function's body occur in the record.
     pub fn pack(&self) -> Result<Vec<u8>, String> {
@@ -524,8 +524,8 @@ impl UnitPlan {
         Ok(bytes)
     }
 
-    /// The native backend needs owned arenas. Decode just the requested
-    /// instance and bind every field to the qualified revision before use.
+    /// Decode a v4 Postcard record into an owned unit for callers that
+    /// need a complete program. Jitter opens indexed records with [Self::view].
     pub fn unpack(&self, bytes: &[u8]) -> Result<Unit, String> {
         let wire = bytes
             .strip_prefix(MAGIC)
