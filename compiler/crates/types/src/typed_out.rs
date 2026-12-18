@@ -2434,10 +2434,23 @@ impl<'a> Emit<'a> {
             }
             None => self.pattern(pattern)?,
         };
+        // A call whose result carries proofs: the annotation restates each
+        // part on its own binding (below), and the call keeps its own type.
+        let proof_result = init.as_ref().is_some_and(|value| {
+            matches!(value.kind, t::ExprKind::Call { .. })
+                && self.body.exprs.get(&value.node.0).is_some_and(|&raw| {
+                    matches!(self.view.kind(raw), Kind::Tuple(items) if self
+                        .view
+                        .list(items)
+                        .iter()
+                        .any(|&ty| matches!(self.view.kind(ty), Kind::Proof)))
+                })
+        });
         // a tuple type whose components have names (`types.tuple.dependent`):
         // the value is built at it, and the pattern takes it apart at it
         if let Some(w) = written.filter(|w| logic::dependent_tuple(*w))
             && let Some(&raw) = self.body.pats.get(&pattern.index())
+            && !(proof_result && w.child(K::Param).is_none())
         {
             let ty = self.written_ty(w, raw)?;
             pat.ty = ty;
@@ -2504,13 +2517,22 @@ impl<'a> Emit<'a> {
                 .any(|&ty| matches!(self.view.kind(ty), Kind::Proof))
         {
             pat.ty = self.written_ty(w, raw)?;
-            let t::Ty::Tuple(types) = &self.tys[pat.ty.0 as usize] else {
-                return unsupported(w, "a non-tuple annotation on a tuple result");
+            let types = match &self.tys[pat.ty.0 as usize] {
+                t::Ty::Tuple(types) => types.clone(),
+                // proofs beside run-time parts, with no names among them:
+                // each part restates one binding's type, so the pattern
+                // splits the call's result as a plain tuple of them
+                t::Ty::Dependent { parts, names } if names.iter().all(Option::is_none) => {
+                    let parts = parts.clone();
+                    pat.ty = self.intern(t::Ty::Tuple(parts.clone()));
+                    parts
+                }
+                _ => return unsupported(w, "a non-tuple annotation on a tuple result"),
             };
             if types.len() != parts.len() {
                 return unsupported(w, "an incomplete tuple annotation");
             }
-            for (part, &ty) in parts.iter_mut().zip(types) {
+            for (part, ty) in parts.iter_mut().zip(types) {
                 if let t::PatKind::Bind { local, .. } = part.kind {
                     part.ty = ty;
                     self.locals[local.0 as usize].ty = ty;
