@@ -610,12 +610,13 @@ fn an_accessor_reserves_its_permission_only_until_release() {
             view
         }
     "#;
-    // `view` lends the Alive that `relay` takes: a place used while an
-    // alias of it lasts (Alive is an ordinary value, RFC 0080).
+    // `view` holds the only Alive while `relay` needs it by value: a held
+    // place is not available, so no eligible Alive is in scope and the
+    // lookup fails (`fn.contract.find.choice`, RFC 0080).
     let report = proverb_testkit::litmus::report(source);
     assert_eq!(
         report.all().map(|d| d.code.as_str()).collect::<Vec<_>>(),
-        ["P0307"]
+        ["P0224"]
     );
     accepted(&source.replace("let view = &r.deref();", "let view = r.deref();"));
     accepted(&source.replace(
