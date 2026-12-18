@@ -185,6 +185,11 @@ fn collect_trees(trees: Vec<typed_out::Export>) -> Result<Vec<proverb_typed::Typ
                     SourceMessage::Plain("a permission step cannot be used as a logical term"),
                     "Call the permission step as an action outside this proposition.",
                 ),
+                Some(SourceProblem::RuntimeCallInLogic) => (
+                    crate::codes::RUNTIME_CALL_IN_LOGIC.0,
+                    SourceMessage::Plain("logical code cannot call a runtime function"),
+                    "Call a logic fn here, or compute the value in runtime code and pass it in.",
+                ),
                 Some(SourceProblem::UnrestrictedLogicalCarrier) => (
                     crate::codes::NOT_YET.0,
                     SourceMessage::Plain("a pure logic function needs Copy evidence for this logical type parameter"),

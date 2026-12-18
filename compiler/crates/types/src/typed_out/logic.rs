@@ -1397,9 +1397,11 @@ impl<'a> Emit<'a> {
         if (!sig.logic || sig.step()) && !unreachable {
             let mut error =
                 super::Unsupported::new(n.index(), "a call of a runtime function in logical code");
-            if sig.step() {
-                error.problem = Some(super::SourceProblem::PermissionStepAsTerm);
-            }
+            error.problem = Some(if sig.step() {
+                super::SourceProblem::PermissionStepAsTerm
+            } else {
+                super::SourceProblem::RuntimeCallInLogic
+            });
             return Err(error);
         }
         let mut written: Vec<Node<'a>> = Vec::new();
