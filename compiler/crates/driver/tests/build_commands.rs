@@ -2527,7 +2527,7 @@ fn a_charter_proof_erases_after_specialization() {
     }
     // Equal contents do not identify two distinct assets.
     for (bad, message) in [
-        (source.replace("observe(at,", "let (other, _unused) = Deed::create(R::empty(), R::valid_empty());\n    observe(other,"), "the permission does not have the required type"),
+        (source.replace("observe(at,", "let (other, _unused) = Deed::create(R::empty(), R::valid_empty());\n    observe(other,"), "expected `Deed<R, other,"),
         (source.replace("prove(R::valid(R::empty())) by valid", "prove(false) by valid"), "the term does not have the expected logical type"),
     ] {
         w.write("src/main.prvb", bad);

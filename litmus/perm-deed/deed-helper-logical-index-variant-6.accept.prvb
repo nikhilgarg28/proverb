@@ -1,3 +1,7 @@
+//~ question: Does a deed helper pass its logical generic index through, with the deed before the data in its result?
+//~ spec: perm.deed, types.param.logical
+//~ rfc: 0080
+
 use std::perm::Charter;
 
 #[derive(Logical, Copy)]
@@ -39,32 +43,33 @@ logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::joi
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
 use std::perm::{Asset, Deed};
 
-trait ObserveRuntime {
-    fn read<R: ?Discard + Charter, key: Asset<R>>(
-        &self, input: u32, deed: &Deed<R>(key, R::empty())
-    ) -> (output: u32, proof: @(R::valid(R::empty()))) {
-        let valid = Deed<R>::validate(&deed);
-        (input, valid)
-    }
+#[attr(Erase)] fn carry<R: ?Discard + Charter, k: Asset<R>, e: R>(owned: Deed<R, k, e>)
+    -> Deed<R, k, e> needs(@(e === R::empty())) {
+    owned
 }
 
-impl ObserveRuntime for bool {
-    fn read<R: ?Discard + Charter, key: Asset<R>>(
-        &self, input: u32, deed: &Deed<R>(key, R::empty())
-    ) -> (output: u32, proof: @(R::valid(R::empty()))) {
-        let valid = Deed<R>::validate(&deed);
-        let output = if self { input } else { 0 };
-        (output, valid)
-    }
+#[attr(Erase)] fn forward<R: ?Discard + Charter, k: Asset<R>, e: R>(owned: Deed<R, k, e>)
+    -> Deed<R, k, e> needs(@(e === R::empty())) {
+    carry(owned)
 }
 
-impl ObserveRuntime for u32 {}
+fn relay<R: ?Discard + Charter, k: Asset<R>, e: R>(data: u32, owned: Deed<R, k, e>)
+    -> (back: Deed<R, k, e>, answer: u32) needs(@(e === R::empty())) {
+    let carried = forward(owned);
+    (carried, data)
+}
+
+fn observe<k: Asset<Piece>, e: Piece>(owned: Deed<Piece, k, e>) -> u32 needs(@(e === Piece::empty())) {
+    let valid = Deed::validate(&owned);
+    42
+}
 
 fn main() -> u32 {
-    let (key, deed) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
-    let receiver = true;
-    let (answer, proof) = receiver.read(42, &deed);
-    let (other, checked) = Deed<Piece>::create(Piece::empty(), proof);
+    let (place, original) = Deed::create(Piece::empty(), Piece::valid_empty());
+    let (carried, answer) = relay(42, original);
+    let observed = observe(carried);
     answer
 }
 
+
+//~ run: main() => 42
