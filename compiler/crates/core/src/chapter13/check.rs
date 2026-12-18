@@ -1074,7 +1074,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             RProj::Range(..) => elem_ty(t).map(|u| Ty::Slice {
                 elem: Box::new(u.clone()),
             }),
-            RProj::Payload(v) => self.payload_of(t, v).map(|us| Ty::tuple(us)),
+            RProj::Payload(v) => self.payload_of(t, v).map(Ty::tuple),
             RProj::Any => None,
         };
         found.unwrap_or_else(|| t.clone())
