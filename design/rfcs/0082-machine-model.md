@@ -63,7 +63,7 @@ one theorem.
 | Layer | Knows |
 |---|---|
 | Core (compiler) | values, locals and statics, places and borrows of places, calls, logic; `Ptr` as an opaque word; a closed list of intrinsics |
-| `foundation` crate | the machine model; the memory operations; `Charter` and `Share` (moved here from std); `Corp`; `Place`/`PlaceMut`; `Ptr::via` |
+| `foundation` crate | the machine model, in two layers (raw bytes, then typed memory); the memory operations; `Charter` and `Share` (moved here from std); `Corp`; `Place`/`PlaceMut`; `Ptr::via` |
 | std | `Heap` and its `Grant`; the system allocator binding; `Box` and `Vec` later |
 
 `foundation` depends only on Core, and std on `foundation`, the way Rust's
@@ -74,55 +74,85 @@ std re-exports them. Core names `foundation`'s items only by language item
 
 ### The machine model (`mach.model`)
 
-Memory is a set of blocks. A block has a size, an alignment, whether it is
-live, the Corp it belongs to (its *tag*), one abstract byte per offset, and
-a *ghost record*: for each address where a value was stored, that value's
-logical part (below), which also answers for the fields of that value at
-their offsets. An abstract byte is uninitialized, a data byte, or the
-`i`-th byte of a pointer. The ghost record exists only in the model and
-erases: it has no bytes and no runtime cost.
+The machine model has two layers. Layer 0 is the processor's memory and
+knows only bytes. Layer 1, typed memory, adds what the language needs to
+read those bytes as values. Everything above, Corps and the Heap included,
+is stated over layer 1, and every step of layer 1 is a step of layer 0
+(the Lean theorem `Step.lowers`).
+
+**Layer 0: raw memory.** Memory is a set of blocks. A block has a size, an
+alignment, whether it is live, and one abstract byte per offset. An
+abstract byte is uninitialized, a data byte, or the `i`-th byte of a
+pointer; the last is provenance, which LLVM's bytes carry too, not a type.
+The operations are:
+
+- `read(a, n, al)`: the `n` bytes at `a`;
+- `write(a, bytes, al)`;
+- `copy(src, dst, n)` (memcpy) and `move(src, dst, n)` (memmove);
+- `write_bytes(dst, n, byte)` (memset);
+- the environment's `birth(size, align)` and `retire(block)` (`env.birth`).
+
+An operation faults when its block is dead or unborn, the range is out of
+bounds, the address is not aligned to `al` (a number), or, for `copy`, the
+ranges overlap. Layer 0 knows no types, no logical data and no Corps.
 
 An address (`Addr`) is a block and a byte offset, as `mem.model` says
-today, and pointer comparison observes physical placement only, as there. A
-pointer's logical description also carries a cell identity
+today, and pointer comparison observes physical placement only, as there.
+Pointer arithmetic (`offset`) stays inside a block and is not a memory
+operation. Blocks are born and retired only by the environment
+(`env.birth`) and by the stack. The model is sequential: one thread, no
+atomics.
+
+**Layer 1: typed memory.** Typed memory belongs to `foundation`. It is
+proved once in Lean, and it is not a Corp. It adds three things:
+
+- **Each type's `encode` and `decode`** (`mach.value`, below).
+- **Each block's tag:** the Corp the block was born into.
+- **One ghost record per block:** for each location where a value was
+  stored, that value's logical part, which also answers for the fields of
+  that value at their offsets. The ghost record exists only in the model
+  and erases: it has no bytes and no runtime cost.
+
+The ghost records are global, shared by every Corp, so a permission stored
+in memory is counted once whichever Corp's cell holds it.
+
+A pointer's logical description also carries a cell identity
 (`mem.cell.identity`), separate from its address. This RFC names the pair a
 *location*: `Loc`, the logical type of `(Addr, CellId)`, read from a
 pointer as `p.loc` (so `p.loc.addr === p.addr`). Two locations are equal
-when both parts are; distinct cells, such as two zero-sized cells side by
-side, have equal addresses and distinct locations. Ghost records, Grants
-and `Place` are keyed by location, so each zero-sized cell has its own
-record although it has no bytes. Locations erase like the rest of a
-pointer's logical part. The model is
-sequential: one thread, no atomics.
+when both parts are equal. Distinct cells, such as two zero-sized cells
+side by side, have equal addresses and distinct locations. Ghost records,
+Grants and `Place` are keyed by location, so each zero-sized cell has its
+own record although it has no bytes. Locations erase like the rest of a
+pointer's logical part.
 
-The operations on values are:
+The typed operations each perform one layer-0 operation and update the
+ghost record:
 
-- `load<T>(a)`: reads the bytes and the ghost record at `a` and returns the
-  value, leaving both in place. It is a copy, so it faults unless `T`'s
-  ghost part holds nothing linear and no Share (a `Copy` type, or a borrow
-  through a place, which copies nothing);
-- `take<T>(a)`: reads both, returns the value, and clears the ghost
+- `load<T>(a)` reads `T`'s bytes at `a` (layer-0 `read`), decodes them with
+  the ghost record at `a`, and returns the value, leaving both in place.
+  It is a copy, so it faults unless `T`'s ghost part holds nothing linear
+  and no Share (a `Copy` type, or a borrow through a place, which copies
+  nothing).
+- `take<T>(a)` reads the same way, returns the value, and clears the ghost
   record at `a`. It is a move: the holdings in the record, Shares
   included, leave memory and are owned by the returned value, so the
   global invariant's count of live Shares does not change. A later `load`
-  or `take` at `a` faults until a `store`;
-- `store<T>(a, v)`: writes `v`'s bytes and sets the ghost record at `a` to
-  `ghost(v)`. It faults when `a` already has a record, so a value in memory
-  is never overwritten silently. The holdings of `v` move into the record.
-  Writing a cell that holds a value is a `replace` (below), not a
-  `store`.
+  or `take` at `a` faults until a `store`.
+- `store<T>(a, v)` writes `encode(v)` (layer-0 `write`) and sets the ghost
+  record at `a` to `ghost(v)`. It faults when `a` already has a record, so
+  a value in memory is never overwritten silently. The holdings of `v`
+  move into the record. Writing a cell that holds a value is a `replace`
+  (below), not a `store`.
+- `copy`, `move` and `write_bytes` are the layer-0 operations, counting
+  elements of `T` rather than bytes. `move` carries the ghost records of
+  the range with its bytes and clears them at the source. `copy` and
+  `write_bytes` clear the destination's records, so a value with logical
+  parts is never duplicated by copying its bytes.
 
-And on byte runs: `copy` `n` bytes, `move` `n` bytes (overlapping), and
-`write_bytes` (memset). `move` carries the ghost records of the range with
-its bytes and clears them at the source; `copy` and `write_bytes` clear the
-destination's records, so a value with logical parts is never duplicated
-by copying its bytes. Each operation faults when its block is dead, the
-range is out of bounds, the address is misaligned for `T`, or the bytes and
-ghost record do not decode as a `T`. For types with an empty ghost part,
-`take` and `load` lower to the same instruction.
-Pointer arithmetic (`offset`) stays inside a block and is not a memory
-operation. Blocks are born and retired only by the environment
-(`env.birth`) and by the stack.
+Beyond layer 0's faults, a typed operation faults when the bytes and ghost
+record do not decode as a `T`. For types with an empty ghost part, `take`
+and `load` lower to the same instruction.
 
 A checked program never reaches a fault. That is the adequacy theorem the
 Lean model proves, for any program built from the rules below and any

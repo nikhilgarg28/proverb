@@ -6,28 +6,36 @@ decided. None is implemented.** Until it is accepted and built, chapter 9
 stays in force.
 
 r[mach.model]
-Memory is a set of blocks. A block has a size, an alignment, whether it is
-live, the Corp it belongs to, one abstract byte per offset (an
-uninitialized byte, a data byte, or the `i`-th byte of a pointer), and a
-ghost record holding, for each address where a value was stored, that
-value's logical part; the ghost record erases. Records are keyed by
-location: `Loc` pairs an address (`mem.model`, a block and an offset) with
-the cell identity a pointer carries (`mem.cell.identity`), and `p.loc` is a
+The machine model has two layers. Layer 0, raw memory, is a set of blocks.
+A block has a size, an alignment, whether it is live, and one abstract
+byte per offset: an uninitialized byte, a data byte, or the `i`-th byte of
+a pointer. Its operations read and write a run of bytes at an alignment,
+copy and move a run of bytes, write a byte over a run (`write_bytes`), and
+birth and retire blocks. An operation faults when its block is not live,
+its range leaves the block, its address is not aligned as the operation
+says, or, for a copy, its ranges overlap. Layer 0 knows no types, logical
+data or Corps. Layer 1, typed memory, adds to each block the Corp it
+belongs to and a ghost record holding, for each location where a value was
+stored, that value's logical part; the ghost record erases, and the
+records are shared by every Corp. Records are keyed by location: `Loc`
+pairs an address (`mem.model`, a block and an offset) with the cell
+identity a pointer carries (`mem.cell.identity`), and `p.loc` is a
 pointer's location. Distinct zero-sized cells have equal addresses and
-distinct locations, so distinct records. The
-operations are loading and storing a value of a type, copying and moving a
-run of bytes, and `write_bytes`. An operation faults when its block is not
-live, its range leaves the block, its address is not aligned for its type,
-or the bytes and ghost record are not a value of its type. A load copies a
-value out and leaves its record; it faults unless the type's ghost part
-holds nothing linear and no Share. A take moves a value out and clears its
-record, so the holdings in the record leave memory with the value. A store
-writes a value's bytes and record and faults where a record already is.
-`move` carries the ghost records with the bytes; `copy` and `write_bytes`
-clear the destination's records. Blocks are born and retired
-only by the environment and the stack. Memory is sequential: one thread, no
-atomics. A checked program never reaches a fault, provided the contracts of
-its trusted declarations are true.
+distinct locations, so distinct records. Each operation of layer 1 is one
+operation of layer 0 together with a change to the ghost records. Its
+operations are loading, taking and storing a value of a type, and copying,
+moving and writing bytes over a run of values of a type, counted in values.
+Beyond layer 0's faults, an operation faults when the bytes and ghost
+record are not a value of its type. A load copies a value out and leaves
+its record; it faults unless the type's ghost part holds nothing linear
+and no Share. A take moves a value out and clears its record, so the
+holdings in the record leave memory with the value. A store writes a
+value's bytes and record and faults where a record already is. `move`
+carries the ghost records with the bytes; `copy` and `write_bytes` clear
+the destination's records. Blocks are born and retired only by the
+environment and the stack. Memory is sequential: one thread, no atomics. A
+checked program never reaches a fault, provided the contracts of its
+trusted declarations are true.
 
 r[mach.value]
 A load or a store moves a whole value. Layout is opaque:
