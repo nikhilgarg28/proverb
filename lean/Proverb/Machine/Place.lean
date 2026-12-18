@@ -165,8 +165,9 @@ theorem replace_step {w : World S} (hw : Inv S w) {c : Nat} {t : S.Vs.Ty} {a : L
 structure PlaceImpl (S : Setting) (c : Nat) (t : S.Vs.Ty) (a : Loc) (P : Type) where
   stakes : P → Holding S.F
   ready : P → Prop
-  value : P → S.Vs.V
-  load_ok : ∀ s, ready s → reads S c t (stakes s c) a (value s)
+  /-- Defined when `ready`: the value the place holds. -/
+  value : (s : P) → ready s → S.Vs.V
+  load_ok : ∀ s (h : ready s), reads S c t (stakes s c) a (value s h)
 
 /-- An implementation of `PlaceMut<T, a>`. `frame` is the compiler's
     `frame<C>`; `frame_keeps` is what it keeps: the Shares of every other
@@ -180,14 +181,14 @@ structure PlaceMutImpl (S : Setting) (c : Nat) (t : S.Vs.Ty) (a : Loc) (P : Type
   store_ok : ∀ s v, ready s → S.Vs.hasTy v t →
     writes S c t (stakes s c) a v (stakes (set s v) c)
   set_ready : ∀ s v, ready (set s v)
-  set_value : ∀ s v, value (set s v) = v
+  set_value : ∀ s v, value (set s v) (set_ready s v) = v
   set_frame : ∀ s v, frame (set s v) = frame s
 
 /-- `via`: the place a ready permission yields holds `value`, in the real
     memory. -/
 theorem via_read {w : World S} (hw : Inv S w) {c : Nat} {t : S.Vs.Ty} {a : Loc} {P : Type}
     (I : PlaceImpl S c t a P) {s : P} {o : Holding S.F} (hr : I.ready s)
-    (ho : w.own = join (I.stakes s) o) : observe w.mem t a = some (I.value s) := by
+    (ho : w.own = join (I.stakes s) o) : observe w.mem t a = some (I.value s hr) := by
   have hc := hw.2 c
   simp only [ho, Holding.join_apply] at hc
   rw [assoc] at hc
@@ -197,9 +198,9 @@ theorem via_read {w : World S} (hw : Inv S w) {c : Nat} {t : S.Vs.Ty} {a : Loc} 
     `value`, and changes nothing. -/
 theorem via_load {w : World S} (hw : Inv S w) {c : Nat} {t : S.Vs.Ty} {a : Loc} {P : Type}
     (I : PlaceImpl S c t a P) {s : P} {o : Holding S.F} (hr : I.ready s)
-    (ho : w.own = join (I.stakes s) o) (hc : S.Vs.copyable (S.Vs.ghost (I.value s))) :
-    Step w.mem (.load t a) (.val (I.value s)) w.mem ∧
-    ∀ r m', Step w.mem (.load t a) r m' → r = .val (I.value s) ∧ m' = w.mem := by
+    (ho : w.own = join (I.stakes s) o) (hc : S.Vs.copyable (S.Vs.ghost (I.value s hr))) :
+    Step w.mem (.load t a) (.val (I.value s hr)) w.mem ∧
+    ∀ r m', Step w.mem (.load t a) r m' → r = .val (I.value s hr) ∧ m' = w.mem := by
   have h := via_read hw I hr ho
   refine ⟨Step.load _ t a _ h hc, fun r m' s => ?_⟩
   cases s with
@@ -214,11 +215,11 @@ theorem via_write {w : World S} (hw : Inv S w) {c : Nat} {t : S.Vs.Ty} {a : Loc}
     (I : PlaceMutImpl S c t a P) {s : P} {v : S.Vs.V} {o : Holding S.F}
     (hr : I.ready s) (ht : S.Vs.hasTy v t)
     (ho : w.own = join (I.stakes s) (join (S.gst (S.Vs.ghost v)) o)) :
-    (∃ m2, Replace w.mem t a v (I.value s) m2) ∧
+    (∃ m2, Replace w.mem t a v (I.value s hr) m2) ∧
     (∀ old m2, Replace w.mem t a v old m2 →
-      old = I.value s ∧
+      old = I.value s hr ∧
       Inv S ⟨m2, join (I.stakes (I.set s v)) (join (S.gst (S.Vs.ghost old)) o)⟩) ∧
-    I.ready (I.set s v) ∧ I.value (I.set s v) = v ∧
+    I.ready (I.set s v) ∧ I.value (I.set s v) (I.set_ready s v) = v ∧
     (∀ d, d ≠ c → I.stakes (I.set s v) d = I.stakes s d) := by
   have same : ∀ d, d ≠ c → I.stakes (I.set s v) d = I.stakes s d :=
     I.frame_keeps _ _ (I.set_frame s v)

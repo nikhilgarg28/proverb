@@ -51,19 +51,21 @@ def View.put {Vs : Values} (v : View Vs) (i : Nat) (b : Block Vs) : View Vs :=
   fun j => if j = i then some b else v j
 
 /-- A Corp: its books over its own blocks, the stake a birth gives, and
-    the laws of `corp.trait`. `born_live` is not in the RFC's list yet:
-    without it nothing says that a retire of a block the Corp issued is
-    of a live block (a finding of this model). -/
+    the laws of `corp.trait`. Two differences from the RFC's list, both
+    findings of this model: `born` also takes the block's alignment
+    (without it the Heap cannot know a fresh block is aligned for a `T`),
+    and `born_live` says the `born` stake is of a live block (without it
+    nothing says that a retire cannot fault). -/
 structure Corp (Vs : Values) (F : Family) (t : Nat) where
   books : View Vs → F.S t → Prop
-  born : Addr → Nat → F.S t
+  born : Addr → Nat → Nat → F.S t
   books_empty : books (fun _ => none) empty
   books_valid : ∀ v x, books v x → valid x
   books_drop : ∀ v x y, books v (join x y) → books v x
   born_ok : ∀ v x i n al, books v x → v i = none →
-    books (v.put i (Block.fresh t n al)) (join x (born ⟨i, 0⟩ n))
-  retire_ok : ∀ v x i n, books v (join x (born ⟨i, 0⟩ n)) → books (v.drop i) x
-  born_live : ∀ v x i n, books v (join x (born ⟨i, 0⟩ n)) → ∃ b, v i = some b
+    books (v.put i (Block.fresh t n al)) (join x (born ⟨i, 0⟩ n al))
+  retire_ok : ∀ v x i n al, books v (join x (born ⟨i, 0⟩ n al)) → books (v.drop i) x
+  born_live : ∀ v x i n al, books v (join x (born ⟨i, 0⟩ n al)) → ∃ b, v i = some b
 
 /-- Everything fixed before a program runs: its values, every Corp's
     stake type and books, and the stakes each logical part holds (the
@@ -324,15 +326,15 @@ theorem view_birth {m : Mem S.Vs} (hm : m.wf) (c n al t : Nat) :
   · by_cases e : c = t <;> simp [Mem.grow, Mem.view, Mem.live, View.put, ej, e]
 
 /-- What the program owns after a birth: the `born` stake, if one came. -/
-def birthOwn (S : Setting) (own : Holding S.F) (c n : Nat) : Reply S.Vs → Holding S.F
-  | .born i => join own (Holding.single c ((S.C c).born ⟨i, 0⟩ n))
+def birthOwn (S : Setting) (own : Holding S.F) (c n al : Nat) : Reply S.Vs → Holding S.F
+  | .born i => join own (Holding.single c ((S.C c).born ⟨i, 0⟩ n al))
   | _ => own
 
 /-- A birth by a trusted declaration: the new block's Corp gives the
     program the stake `born`. -/
 theorem birth_step {w : World S} (hw : Inv S w) {c n al : Nat} {r : Reply S.Vs} {m' : Mem S.Vs}
     (s : Step w.mem (.birth c n al) r m') :
-    Inv S ⟨m', birthOwn S w.own c n r⟩ := by
+    Inv S ⟨m', birthOwn S w.own c n al r⟩ := by
   obtain ⟨hm, hb⟩ := hw
   have wf' := s.wf hm
   cases s with
@@ -359,8 +361,8 @@ theorem birth_step {w : World S} (hw : Inv S w) {c n al : Nat} {r : Reply S.Vs} 
       have hv : w.mem.view c w.mem.next = none := by
         simp [Mem.view, Mem.live, hm.1 w.mem.next (Nat.le_refl _)]
       have := (S.C c).born_ok _ _ w.mem.next n al (hb c) hv
-      have eq : join (join (w.own c) ((S.C c).born ⟨w.mem.next, 0⟩ n)) (recTotal S w.mem c) =
-          join (join (w.own c) (recTotal S w.mem c)) ((S.C c).born ⟨w.mem.next, 0⟩ n) := by
+      have eq : join (join (w.own c) ((S.C c).born ⟨w.mem.next, 0⟩ n al)) (recTotal S w.mem c) =
+          join (join (w.own c) (recTotal S w.mem c)) ((S.C c).born ⟨w.mem.next, 0⟩ n al) := by
         ac_rfl
       rw [eq]; exact this
     · simp only [e, ite_false, Holding.single_ne _ e, unit]
@@ -383,19 +385,19 @@ theorem view_retire {m : Mem S.Vs} {i : Nat} {b : Block S.Vs} (hl : m.live i = s
 
 /-- A retire by a trusted declaration that takes the whole `born` stake
     back: it does not fault, and the invariant holds without the stake. -/
-theorem retire_step {w : World S} (hw : Inv S w) {c i n : Nat} {o : Holding S.F}
-    (ho : w.own = join (Holding.single c ((S.C c).born ⟨i, 0⟩ n)) o) :
+theorem retire_step {w : World S} (hw : Inv S w) {c i n al : Nat} {o : Holding S.F}
+    (ho : w.own = join (Holding.single c ((S.C c).born ⟨i, 0⟩ n al)) o) :
     ¬ Faults w.mem (.retire c i) ∧ ∀ r m', Step w.mem (.retire c i) r m' → Inv S ⟨m', o⟩ := by
   obtain ⟨hm, hb⟩ := hw
   have hc := hb c
   simp only [ho, Holding.join_apply, Holding.single_same] at hc
   have hc2 : (S.C c).books (w.mem.view c) (join (join (o c) (recTotal S w.mem c))
-      ((S.C c).born ⟨i, 0⟩ n)) := by
-    have : join (join ((S.C c).born ⟨i, 0⟩ n) (o c)) (recTotal S w.mem c) =
-        join (join (o c) (recTotal S w.mem c)) ((S.C c).born ⟨i, 0⟩ n) := by ac_rfl
+      ((S.C c).born ⟨i, 0⟩ n al)) := by
+    have : join (join ((S.C c).born ⟨i, 0⟩ n al) (o c)) (recTotal S w.mem c) =
+        join (join (o c) (recTotal S w.mem c)) ((S.C c).born ⟨i, 0⟩ n al) := by ac_rfl
     rw [← this]; exact hc
   refine ⟨?_, fun r m' s => ?_⟩
-  · obtain ⟨b, hv⟩ := (S.C c).born_live _ _ i n hc2
+  · obtain ⟨b, hv⟩ := (S.C c).born_live _ _ i n al hc2
     unfold Mem.view at hv
     split at hv
     · rename_i b' hl
@@ -413,7 +415,7 @@ theorem retire_step {w : World S} (hw : Inv S w) {c i n : Nat} {o : Holding S.F}
       · have ec : c = t := htag ▸ e
         subst ec
         simp only [e, ite_true]
-        have := (S.C c).retire_ok _ _ i n hc2
+        have := (S.C c).retire_ok _ _ i n al hc2
         rw [fl, ← assoc] at this
         have := (S.C c).books_drop _ _ _ this
         simpa only [htag] using this
@@ -469,9 +471,9 @@ inductive Run (S : Setting) : World S → World S → Prop
       Run S w ⟨m', join (Holding.single c (y r)) (join (moveOut S op r) o)⟩
   | birth {w w' : World S} (c n al : Nat) (r : Reply S.Vs) (m' : Mem S.Vs) :
       Run S w w' → Step w'.mem (.birth c n al) r m' →
-      Run S w ⟨m', birthOwn S w'.own c n r⟩
-  | retire {w w' : World S} (c i n : Nat) (o : Holding S.F) (r : Reply S.Vs) (m' : Mem S.Vs) :
-      Run S w w' → w'.own = join (Holding.single c ((S.C c).born ⟨i, 0⟩ n)) o →
+      Run S w ⟨m', birthOwn S w'.own c n al r⟩
+  | retire {w w' : World S} (c i n al : Nat) (o : Holding S.F) (r : Reply S.Vs) (m' : Mem S.Vs) :
+      Run S w w' → w'.own = join (Holding.single c ((S.C c).born ⟨i, 0⟩ n al)) o →
       Step w'.mem (.retire c i) r m' → Run S w ⟨m', o⟩
   | exchange {w w' : World S} (c : Nat) (x y : S.F.S c) (o : Holding S.F) :
       Run S w w' → w'.own = join (Holding.single c x) o →
@@ -487,7 +489,7 @@ theorem adequacy {w0 w : World S} (h0 : Inv S w0) (run : Run S w0 w) : Inv S w :
   | refl => exact h0
   | op c x op y o r m' _ T ho s ih => exact (triple_step ih T ho).2 r m' s
   | birth c n al r m' _ s ih => exact birth_step ih s
-  | retire c i n o r m' _ ho s ih => exact (retire_step ih ho).2 r m' s
+  | retire c i n al o r m' _ ho s ih => exact (retire_step ih ho).2 r m' s
   | exchange c x y o _ ho E ih => exact exchange_step ih ho E
   | drop o z _ ho ih => exact drop_step ih ho
 
