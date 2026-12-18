@@ -5,6 +5,7 @@
 //! never renumbers another.
 
 use crate::{Kind, Node, Tree};
+use std::collections::HashMap;
 
 /// The declarations that carry an identity.
 pub fn is_declaration(kind: Kind) -> bool {
@@ -76,7 +77,9 @@ pub fn ordinals(tree: &Tree, text: &str) -> Vec<(u32, u32)> {
 /// Count, among the declarations whose nearest enclosing declaration is
 /// `parent`'s, those with the same kind and head.
 fn walk(parent: Node<'_>, text: &str, out: &mut Vec<(u32, u32)>) {
-    let mut seen: Vec<(Kind, String, u32)> = Vec::new();
+    // Source order determines the ordinals. Only look up the current head,
+    // never iterate the map or scan unrelated siblings.
+    let mut seen = HashMap::new();
     let mut stack: Vec<Node<'_>> = parent.children().collect();
     stack.reverse();
     while let Some(node) = stack.pop() {
@@ -84,23 +87,11 @@ fn walk(parent: Node<'_>, text: &str, out: &mut Vec<(u32, u32)>) {
             continue;
         }
         if is_declaration(node.kind()) {
-            let head = head(node, text);
-            let ordinal = match seen
-                .iter_mut()
-                .find(|(kind, written, _)| *kind == node.kind() && *written == head)
-            {
-                Some((_, _, count)) => {
-                    *count += 1;
-                    *count
-                }
-                None => {
-                    seen.push((node.kind(), head, 0));
-                    0
-                }
-            };
-            if ordinal != 0 {
-                out.push((node.span().start, ordinal));
+            let next = seen.entry((node.kind(), head(node, text))).or_insert(0);
+            if *next != 0 {
+                out.push((node.span().start, *next));
             }
+            *next += 1;
             walk(node, text, out);
         } else {
             let at = stack.len();
@@ -131,6 +122,22 @@ mod tests {
             .filter(|n| is_declaration(n.kind()))
             .map(|n| (head(n, source), ordinal(&ordinals, n.span().start)))
             .collect()
+    }
+
+    #[test]
+    fn interleaved_siblings_count_only_the_same_kind_and_head() {
+        let mut source = String::from("fn same() {}\nstruct same {}\n");
+        for i in 0..1024 {
+            source.push_str(&format!("fn sibling_{i}() {{}}\n"));
+        }
+        source.push_str("fn same() {}\nstruct same {}\nfn same() {}\n");
+        let got = table(&source);
+        assert_eq!(got.len(), 1029);
+        assert!(got[..1026].iter().all(|(_, n)| *n == 0));
+        assert_eq!(
+            got[1026..].iter().map(|(_, n)| *n).collect::<Vec<_>>(),
+            [1, 1, 2]
+        );
     }
 
     #[test]

@@ -188,3 +188,19 @@ and digest under a short read transaction. Jitter still uses async batches.
 All 168 reports (including warmups) matched the edited leaf and
 requested execution mode. These are end-to-end elapsed times, subject
 to host load. The compiler instruction gate runs separately.
+
+### Declaration ordinals by sibling head
+
+Same 10,000-function protocol immediately after aac397d72. Replacing
+the sibling scan with a map brought the median cost of load-modules
+across both targets from 344 to 23 ms (AOT) and 369 to 23 ms (Jitter)
+in the resident run. All 84 reports including warmups matched.
+
+| First result in ms, median / p95 | Direct read | Plus sibling index |
+| --- | --- | --- |
+| Resident AOT | 1103 / 1370 | 693 / 1042 |
+| Resident Jitter | 1055 / 1187 | 679 / 750 |
+| Fresh AOT | 2084 / 2218 | 1870 / 2029 |
+| Fresh Jitter | 2010 / 2177 | 1912 / 2064 |
+
+Resident typing still accounts for 426 and 429 ms respectively.
