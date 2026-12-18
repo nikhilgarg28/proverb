@@ -55,3 +55,28 @@ failed on constant comparisons (`x < x`). 300 programs agree across 1,800
 backend runs. Still to come before this closes: loops, structs, enums,
 `&mut` arguments and element places, and planted checker mistakes (programs
 the checker must reject), which Nikhil asked for on 2026-12-18.
+
+### 2026-12-18, planted mistakes (M1-226)
+
+Each seed also yields a mutant with one planted mistake, the kind cycling
+with the seed (`Fuzz.Mistake`). The model's checker must reject it under
+the rule the mistake breaks, and the compiler's checker must give the same
+error; `diff-run --fuzz` checks both.
+
+| Mistake | Rule |
+| --- | --- |
+| A constant one past its type's range (not at 128 bits) | `core.check.literal` |
+| A call argument of another width | `core.check.call` |
+| A primitive shift declared with a signed count | `core.check.prim` |
+| A local read before its first assignment | `core.check.copy` |
+| A read of a name never declared | `core.ctx` |
+| A call with one argument too many | `core.check.call` |
+| A `return` of a value of another type | `core.check.return` |
+| A `case` on `bool` with its `false` arm dropped | `core.check.case` |
+| A `case` on `bool` with its `true` arm repeated | `core.check.case` |
+| A tuple read at a field past its last | `core.syntax.places` |
+
+Seeds 0 to 199: every mutant is rejected under its rule, and the compiler
+agrees on all 200. Checking a program in the Lean model costs about 145 ms,
+most of it the prelude, which is why each seed gets one mutant rather than
+one of each kind.
