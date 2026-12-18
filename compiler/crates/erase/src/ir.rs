@@ -1,5 +1,71 @@
-pub use proverb_core::{IntegerValue, Linkage};
 use serde::{Deserialize, Serialize};
+
+/// A mathematical runtime integer, including values above i128::MAX.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Hash)]
+#[serde(untagged)]
+pub enum IntegerValue {
+    Signed(i128),
+    Unsigned(u128),
+}
+
+impl IntegerValue {
+    pub fn parse(text: &str, signed: bool) -> Option<Self> {
+        if signed {
+            text.parse().ok().map(Self::Signed)
+        } else {
+            text.parse().ok().map(Self::Unsigned)
+        }
+    }
+
+    pub fn signed_min(bits: u32) -> i128 {
+        i128::MIN >> (128 - bits)
+    }
+
+    pub fn unsigned_max(bits: u32) -> u128 {
+        u128::MAX >> (128 - bits)
+    }
+
+    pub fn fits(self, bits: u32, signed: bool) -> bool {
+        match self {
+            Self::Signed(n) if signed => {
+                (Self::signed_min(bits)..=!Self::signed_min(bits)).contains(&n)
+            }
+            Self::Unsigned(n) if !signed => n <= Self::unsigned_max(bits),
+            _ => false,
+        }
+    }
+
+    pub fn bits(self) -> u128 {
+        match self {
+            Self::Signed(n) => n as u128,
+            Self::Unsigned(n) => n,
+        }
+    }
+}
+
+impl std::fmt::Display for IntegerValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Signed(n) => n.fmt(f),
+            Self::Unsigned(n) => n.fmt(f),
+        }
+    }
+}
+
+/// Source visibility is resolved before core: private/module/package externs
+/// become C; only unrestricted pub extern becomes Export.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Hash)]
+pub enum Linkage {
+    #[default]
+    Internal,
+    C,
+    Export(String),
+}
+impl Linkage {
+    pub fn is_internal(&self) -> bool {
+        matches!(self, Self::Internal)
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct TypeId(pub usize);
@@ -35,7 +101,7 @@ pub struct Field {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Struct {
     pub name: String,
-    pub linkage: proverb_core::Linkage,
+    pub linkage: Linkage,
     pub copy: bool,
     pub discard: bool,
     /// The backend must not qualify a layout by silently losing logical fields.
@@ -50,7 +116,7 @@ pub struct Variant {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Enum {
     pub name: String,
-    pub linkage: proverb_core::Linkage,
+    pub linkage: Linkage,
     pub variants: Vec<Variant>,
     /// A union (`types.union`): no tag is stored, every payload starts at
     /// offset 0.
@@ -77,7 +143,7 @@ pub struct Param {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Function {
     pub name: String,
-    pub linkage: proverb_core::Linkage,
+    pub linkage: Linkage,
     pub params: Vec<Param>,
     pub result: TypeId,
     pub locals: Vec<Local>,
