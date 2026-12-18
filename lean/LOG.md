@@ -1651,3 +1651,15 @@ Corp. RFC 0082 needs this law.
 permission; ghost records hold whole values only (no partial overlap); the
 Heap puts one cell at offset 0 of each block. None of these changes a rule
 of the RFC; each is a later extension.
+
+## 2026-12-18: the machine model in two layers (owner's decision)
+
+The machine model is now two layers. `Machine/Bytes.lean` is layer 0, the
+processor's memory: blocks of raw bytes (uninitialized, data, or part of a
+pointer), byte-range reads, writes, copies and fills, and the
+environment's births and retires. It knows no types, ghost data or Corps.
+`Machine/Mem.lean` is layer 1, typed memory: `Values` (types, `encode`,
+`decode`, ghost parts), a typed `Block` that extends the raw one with its
+Corp and its ghost record, and the typed operations. `Step.lowers` proves
+that every typed step is a layer-0 step on the memory with tags and ghost
+records forgotten. The Corp, Place and Heap theorems keep their statements.
