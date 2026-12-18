@@ -22,9 +22,8 @@ fn main() -> u32 needs(Heap, Abort) {
     let New { a, ptr: p, at, grant: g, block: b, empty } = alloc<u32>();
     let g = init(p, g, 6);
     let pin = Pinned { g };
-    let opened = prove!(<Pinned<u32, a> as Place<u32, a>>::ready(snap!(pin))
-                        === unfold!(<Pinned<u32, a> as Place<u32, a>>::ready(snap!(pin))));
-    let n = p.via(&pin);                        // ready: `opened` and what `init` gives
+    // ready: `Pinned`'s `ready` is open in its own module, and `init` gives the Grant's
+    let n = p.via(&pin);
     let Pinned { g } = pin;
     let (_v, g) = take(p, g);
     free(p, g, b);
