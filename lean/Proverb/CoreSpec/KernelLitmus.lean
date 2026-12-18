@@ -104,6 +104,20 @@ ordinary Phantom struct). -/
 def tokDecl (name : String) (linear : Bool) : StructDecl :=
   { name, fields := [("_seal", .tuple [])], plain := !linear, linear, phantom := true, sealed := some "std" }
 def tokTy : Ty := .named "Tok" [] []
+
+/-- The snapshot shape of `Tok`, and its one value: a record whose only
+field is `()`. Two snapshots `a`, `b` of it are not convertible as
+variables (the kernel's structure and unit eta need one side to be a
+constructor), but each converts to the canonical value, so `Eq.refl` of
+that value proves `a === b`: what `Fungible::same` over a Phantom struct
+is proved by (RFC 0080 D22). -/
+def tokShape : Shape := .record "Tok" (.ofList [("_seal", .scalar unitTy)])
+def tokCanonical : KTm := .record tokShape (.cons (c "PUnit.unit" [1]) .nil)
+def sameTokSig : Sig :=
+  { params := [], ret := .owned (.tuple []),
+    needs := [{ name := "a", ty := .ty (.shapeTy tokShape) }, { name := "b", ty := .ty (.shapeTy tokShape) }],
+    gives := [("h", .ty (eq (.shapeTy tokShape) (.var "a") (.var "b")))] }
+def sameTok (w : KTm) : S := retUnit [.term (refl (.shapeTy tokShape) w)]
 def linTokTy : Ty := .named "LinTok" [] []
 
 /-- `std`'s trusted erased `pass(t: Tok) -> Tok`. -/
@@ -2239,6 +2253,10 @@ def cases : List Case := [
   ⟨"a !Discard Phantom value may not be dropped", { callerSig with params := [("t", .val, linTokTy)] },
     retTrue [], "core.check.return"⟩,
   ⟨"an erased function passes a Phantom value on", erasedRoundSig, erasedRound, "ok"⟩,
+  ⟨"two snapshots of a Phantom struct are equal by its canonical value", sameTokSig,
+    sameTok tokCanonical, "ok"⟩,
+  ⟨"two snapshots of a Phantom struct are not equal by reflexivity of one", sameTokSig,
+    sameTok (.var "a"), "core.check.join"⟩,
   ⟨"an erased function with a runtime result", { erasedRoundSig with ret := .owned .bool },
     erasedRound (retTrue []), "fn.erase.signature"⟩,
   ⟨"an erased function with a runtime parameter",
