@@ -344,3 +344,22 @@ alone still rose 5.7%, collection overall rose 0.37%, and the complete
 type stage fell 8.3%. The driver dump fell 3.0%. Valgrind warned about
 brk growth in each run. These are instruction counts for a live edit,
 not elapsed times or the CI cold compilation workloads.
+
+### Declaration-local path and type tables
+
+Repeat the preceding warm AOT experiment on efd62308e and with a linear
+lookup through four entries, building the reverse index at the fifth
+distinct value. Larger tables and the local token index use the compiler's
+FastMap. IDs still follow insertion order. A regression checks all old
+indices on every insertion through 32 distinct values.
+
+| Inclusive driver instructions | efd62308e | Small tables |
+|---|---:|---:|
+| typed_out::function | 22,002,423 | 17,736,778 |
+| proverb_types::run | 127,534,010 | 124,078,122 |
+| Whole dump | 397,623,044 | 393,256,613 |
+
+One dump per binary with the same brk warning. Typed export fell 19.4%,
+type checking 2.7% and the whole dump 1.1%. The input favors declarations
+with few distinct paths and types. These numbers do not measure larger
+generic bodies or elapsed time. Export still visits each declaration.

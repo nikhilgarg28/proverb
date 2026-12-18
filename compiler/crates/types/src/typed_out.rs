@@ -20,13 +20,61 @@ use crate::check::{Body, CallImpl, ConstValue};
 use crate::items::{FnId, FnSig, GenericKind, Mode, Sigs};
 use crate::ty::{Kind, Std, Ty, View};
 use proverb_resolve::{Def, FileId, ItemId, ItemKind, Resolved};
+use proverb_syntax::hash::FastMap;
 use proverb_syntax::{Kind as K, Node};
 use proverb_typed as t;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 mod admission;
 mod logic;
 pub use admission::declaration_errors;
+
+/// The output vector is already a lookup table for small declarations.
+/// Build the reverse index only when the fifth distinct entry arrives.
+/// Its order never determines the IDs used in the signature or body.
+fn intern_entry<T: Eq + std::hash::Hash + Clone>(
+    values: &mut Vec<T>,
+    index: &mut FastMap<T, u32>,
+    value: T,
+) -> u32 {
+    const SMALL: usize = 4;
+    let next = values.len();
+    if next <= SMALL {
+        if let Some(id) = values.iter().position(|v| *v == value) {
+            return id as u32;
+        }
+        if next == SMALL {
+            index.reserve(next + 1);
+            index.extend(
+                values
+                    .iter()
+                    .cloned()
+                    .enumerate()
+                    .map(|(i, v)| (v, i as u32)),
+            );
+        }
+    } else if let Some(&id) = index.get(&value) {
+        return id;
+    }
+    if next >= SMALL {
+        index.insert(value.clone(), next as u32);
+    }
+    values.push(value);
+    next as u32
+}
+
+#[test]
+fn typed_table_preserves_first_use_order_across_index_creation() {
+    let mut values = Vec::new();
+    let mut index = FastMap::default();
+    for count in 1..=32 {
+        for i in (0..count).rev() {
+            assert_eq!(intern_entry(&mut values, &mut index, format!("path{i}")), i);
+        }
+        assert_eq!(values.len(), count as usize);
+        assert_eq!(index.is_empty(), count <= 4);
+    }
+}
 
 /// A form this stage does not put in a tree yet.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -454,16 +502,16 @@ struct Emit<'a> {
     text: &'a str,
     view: View<'a>,
     paths: Vec<String>,
-    path_index: HashMap<String, u32>,
+    path_index: FastMap<String, u32>,
     /// The language items among `paths` (`TypedDecl.langs`).
     langs: Vec<(t::PathId, String)>,
     opened_bodies: Vec<t::PathId>,
     tys: Vec<t::Ty>,
-    ty_index: HashMap<t::Ty, u32>,
+    ty_index: FastMap<t::Ty, u32>,
     terms: Vec<t::Expr>,
     locals: Vec<t::LocalDecl>,
     /// by the token that declares the local
-    local_index: HashMap<u32, t::LocalId>,
+    local_index: FastMap<u32, t::LocalId>,
     /// whether a pattern emitted since this was last cleared binds a part
     /// that is not `Copy` by value: one that moves out of what it matches
     moves: bool,
@@ -587,14 +635,14 @@ impl<'a> Emit<'a> {
                 local: &body.local,
             },
             paths: Vec::new(),
-            path_index: HashMap::new(),
+            path_index: FastMap::default(),
             langs: Vec::new(),
             opened_bodies: Vec::new(),
             tys: Vec::new(),
-            ty_index: HashMap::new(),
+            ty_index: FastMap::default(),
             terms: Vec::new(),
             locals: Vec::new(),
-            local_index: HashMap::new(),
+            local_index: FastMap::default(),
             moves: false,
             logic: false,
             mentions_final: false,
@@ -649,23 +697,11 @@ impl<'a> Emit<'a> {
     }
 
     fn path(&mut self, p: String) -> t::PathId {
-        if let Some(&i) = self.path_index.get(&p) {
-            return t::PathId(i);
-        }
-        let i = self.paths.len() as u32;
-        self.path_index.insert(p.clone(), i);
-        self.paths.push(p);
-        t::PathId(i)
+        t::PathId(intern_entry(&mut self.paths, &mut self.path_index, p))
     }
 
     fn intern(&mut self, ty: t::Ty) -> t::TyId {
-        if let Some(&i) = self.ty_index.get(&ty) {
-            return t::TyId(i);
-        }
-        let i = self.tys.len() as u32;
-        self.ty_index.insert(ty.clone(), i);
-        self.tys.push(ty);
-        t::TyId(i)
+        t::TyId(intern_entry(&mut self.tys, &mut self.ty_index, ty))
     }
 
     fn ty(&mut self, at: Node<'_>, ty: Ty) -> R<t::TyId> {
