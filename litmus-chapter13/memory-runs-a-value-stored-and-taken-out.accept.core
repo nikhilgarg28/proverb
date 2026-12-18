@@ -340,6 +340,12 @@ fn via<T, P>(p: Ptr<T>, c: &P) -> (result: &T);
 #[intrinsic(via_mut)]
 fn via_mut<T, P>(p: Ptr<T>, c: &mut P) -> (result: &mut T);
 
+#[intrinsic(size_of)]
+fn size_of<T: ?Discard>() -> (result: val usize);
+
+#[intrinsic(align_of)]
+fn align_of<T: ?Discard>() -> (result: val usize);
+
 #[c_abi]
 fn aligned_alloc(align: usize, size: usize) -> (result: val Ptr<u64>);
 
@@ -348,6 +354,12 @@ fn free(p: Ptr<u64>) -> (result: val ());
 
 #[intrinsic(add wrapping)]
 fn add64(a0: u64, a1: u64) -> (result: val u64);
+
+#[intrinsic(add wrapping)]
+fn addSize(a0: usize, a1: usize) -> (result: val usize);
+
+#[intrinsic(mul wrapping)]
+fn mulSize(a0: usize, a1: usize) -> (result: val usize);
 
 fn swap_in<T>(p: Ptr<T>, v: T) -> (result: val T) {
     var old: T;
@@ -372,6 +384,18 @@ fn peek<T: Copy>(p: Ptr<T>) -> (result: val T) {
     var r: T;
     r := copy h;
     release h;
+    return (copy r)
+}
+
+fn layout<T: ?Discard>() -> (result: val usize) {
+    var s: usize;
+    s := size_of<T>();
+    var a: usize;
+    a := align_of<T>();
+    var h: usize;
+    h := mulSize(copy a, 100usize);
+    var r: usize;
+    r := addSize(copy s, copy h);
     return (copy r)
 }
 

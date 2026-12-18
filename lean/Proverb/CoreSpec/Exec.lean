@@ -339,6 +339,8 @@ def memOpOk (op : MemOp) (sig : FnSig Tm LT) : Bool :=
     ptr T p && isParam P c && (match sig.ret with | .places [(false, r)] => isParam T r | _ => false)
   | .viaMut, [T, P], [(Mode.val, p), (Mode.mut, c)] =>
     ptr T p && isParam P c && (match sig.ret with | .places [(true, r)] => isParam T r | _ => false)
+  | .sizeOf, [_], [] | .alignOf, [_], [] =>
+    match sig.ret with | .owned r => usize r | _ => false
   | _, _, _ => false
 
 def intrinsicOk (i : Intrinsic) (sig : FnSig Tm LT) : Bool :=

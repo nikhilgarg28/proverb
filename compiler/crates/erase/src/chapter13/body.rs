@@ -632,6 +632,31 @@ impl Fx<'_, '_> {
         if sig.intrinsic == Some(c::Intrinsic::Drop) {
             return self.drop_call(&types, args).map(Some);
         }
+        // `size_of<T>()`, `align_of<T>()` (`mach.value`): constants of `T`'s
+        // layout; a type with no runtime part has size 0 and alignment 1.
+        if let Some(c::Intrinsic::Mem {
+            op: op @ (c::MemOp::SizeOf | c::MemOp::AlignOf),
+        }) = sig.intrinsic
+        {
+            let [t] = types.as_slice() else {
+                return Err(unsupported("a layout query without its type"));
+            };
+            let rt = self.rty(t)?;
+            let size = op == c::MemOp::SizeOf;
+            if !rt.is_runtime() {
+                return Ok(Some(Value::Use(self.cx.usize_const(if size {
+                    0
+                } else {
+                    1
+                }))));
+            }
+            let id = self.type_id(rt);
+            return Ok(Some(Value::Use(if size {
+                Operand::SizeOf(id)
+            } else {
+                Operand::AlignOf(id)
+            })));
+        }
         let args = self.args(&sig.params, args)?;
         if let Some(i) = sig.intrinsic {
             let ins: Vec<Ty> = sig.params.iter().map(|q| q.1.1.clone()).collect();
