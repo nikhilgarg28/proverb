@@ -734,6 +734,7 @@ pub fn load_in(
             timings.stages.push(serde_json::json!({
                 "stage": "resident-bodies", "ms": 0.0, "hits": next.hits,
                 "retained_bytes": next.bytes, "source_bytes": next.source_bytes(),
+                "signature_hits": next.signature_hits,
             }));
             cache.end_session(&mut state.bodies, next);
         }

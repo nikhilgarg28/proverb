@@ -2986,7 +2986,7 @@ fn logical_type_node(reader: &Reader<'_>, file: FileId, n: Node<'_>) -> bool {
 /// files.
 pub(crate) fn collect(resolved: &Resolved, threads: usize) -> Sigs {
     let identities = std::sync::Arc::new(crate::identity::Identities::new(&resolved.world));
-    collect_with_cache(resolved, identities, threads, None, false, None).0
+    collect_with_cache(resolved, identities, threads, None, false, None, None).0
 }
 
 /// The signatures of every file, each reused from `cache` where it can be.
@@ -3000,8 +3000,10 @@ pub(crate) fn collect_with_cache(
     cache: Option<(&dyn SourceCache, &Revisions)>,
     verify: bool,
     prefix: Option<&Merged>,
+    resident: Option<&mut crate::replay::ResidentBodies>,
 ) -> (Sigs, Reuse, Vec<FileId>) {
-    let (mut sigs, reuse, differs) = collect_merged(resolved, threads, cache, verify, prefix);
+    let (mut sigs, reuse, differs) =
+        collect_merged(resolved, threads, cache, verify, prefix, resident);
     sigs.identities = identities;
     // Only the merged table knows the final FnIds. Resolution already
     // associates top-level and foreign declarations with items. Methods
@@ -3043,6 +3045,7 @@ fn collect_merged(
     cache: Option<(&dyn SourceCache, &Revisions)>,
     verify: bool,
     prefix: Option<&Merged>,
+    mut resident: Option<&mut crate::replay::ResidentBodies>,
 ) -> (Sigs, Reuse, Vec<FileId>) {
     // the files the prefix has: the runs start after them
     let done = prefix.map_or(0, |p| p.files);
@@ -3099,7 +3102,7 @@ fn collect_merged(
         if let Some((cache, current)) = cache.zip(current.as_ref()) {
             let file = FileId(start as u32);
             let shard = crate::replay::Shard::new(current, file);
-            if let Some(mut previous) = shard.lookup(cache)
+            if let Some((mut previous, saved)) = shard.lookup(cache)
                 && previous.interner.standalone()
             {
                 let mut differs = false;
@@ -3113,7 +3116,7 @@ fn collect_merged(
                     }
                 }
                 check_class_arguments(&mut previous, &Reader::new(resolved), file);
-                return (previous, true, differs);
+                return (previous, true, differs, saved);
             }
             let ((), deps) = crate::record::scoped(|| {
                 collect_file(&mut sigs, resolved, &aliases, &items_of[start], file);
@@ -3122,7 +3125,7 @@ fn collect_merged(
                 shard.store(cache, &sigs, &deps);
             }
             check_class_arguments(&mut sigs, &Reader::new(resolved), file);
-            return (sigs, false, false);
+            return (sigs, false, false, None);
         }
         for (i, items) in items_of.iter().enumerate().skip(start).take(per) {
             collect_file(&mut sigs, resolved, &aliases, items, FileId(i as u32));
@@ -3130,7 +3133,7 @@ fn collect_merged(
         for index in start..end {
             check_class_arguments(&mut sigs, &Reader::new(resolved), FileId(index as u32));
         }
-        (sigs, false, false)
+        (sigs, false, false, None)
     });
     let mut reuse = Reuse::default();
     let mut differs = Vec::new();
@@ -3139,7 +3142,18 @@ fn collect_merged(
         parts
             .into_iter()
             .enumerate()
-            .map(|(i, (sigs, hit, differ))| {
+            .map(|(i, (sigs, hit, differ, saved))| {
+                if !differ && let (Some(next), Some(shard)) = (resident.as_deref_mut(), saved) {
+                    let file = FileId((done + i) as u32);
+                    if cache
+                        .and_then(|c| c.resident())
+                        .and_then(|r| r.signatures.get(&file))
+                        .is_some_and(|old| std::sync::Arc::ptr_eq(old, &shard))
+                    {
+                        next.signature_hits += 1;
+                    }
+                    next.signatures.insert(file, shard);
+                }
                 reuse.record(hit);
                 if differ {
                     differs.push(FileId((done + i) as u32));

@@ -447,6 +447,13 @@ that request before launch. The extra timings are `verify-elaboration`,
 paths share the term interner. The guest runs only once.
 
 With `--timings`, the completion event includes the ordered stage records.
+`module-signatures` counts files reused from either memory or storage.
+The `signature_hits` field of `resident-bodies` counts the subset that
+skipped decoding. A fresh file first produces a portable entry. Its
+first read populates the live cache. Subsequent requests validate its
+inputs and every recorded file and item number before copying it for
+merging. Storage bytes exclude the decoded tables.
+
 `typed-export` reports function trees retained and rebuilt. A live target
 can retain a warning-free runtime or logical export together with its local
 summaries, call sites and visibility edges. The declaration must still

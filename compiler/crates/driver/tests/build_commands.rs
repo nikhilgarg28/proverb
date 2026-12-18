@@ -6632,14 +6632,14 @@ fn chapter13_live_exports_track_alternating_edits_in_one_file() {
         // Same positions and token kinds throughout. Reverting a literal
         // can hit portable storage but must replace the last live tree.
         let mut retained = None;
-        for (one, two, call, expected, misses) in [
-            (11, 21, "one", 11, None),
-            (12, 21, "one", 12, Some(1)),
-            (12, 22, "one", 12, Some(1)),
-            (11, 22, "one", 11, Some(1)),
-            (11, 22, "two", 22, None),
-            (11, 21, "two", 21, Some(1)),
-            (11, 21, "two", 21, Some(0)),
+        for (one, two, call, expected, misses, signature_hit) in [
+            (11, 21, "one", 11, None, 0),
+            (12, 21, "one", 12, Some(1), 0),
+            (12, 22, "one", 12, Some(1), 1),
+            (11, 22, "one", 11, Some(1), 1),
+            (11, 22, "two", 22, None, 0),
+            (11, 21, "two", 21, Some(1), 0),
+            (11, 21, "two", 21, Some(0), 1),
         ] {
             w.write(
                 "src/lib.prvb",
@@ -6659,6 +6659,11 @@ fn chapter13_live_exports_track_alternating_edits_in_one_file() {
                 .unwrap()
                 .iter()
                 .filter(|s| s["stage"] == "resident-bodies")
+                .inspect(|s| {
+                    // The first portable hit seeds the decoded file.
+                    // A same-width call edit changes a resolved binding.
+                    assert_eq!(s["signature_hits"], signature_hit, "{one} {two} {call}");
+                })
                 .map(|s| s["source_bytes"].as_u64().unwrap())
                 .collect();
             assert_eq!(bytes.len(), 2);

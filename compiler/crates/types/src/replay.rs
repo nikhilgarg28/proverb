@@ -38,8 +38,8 @@ pub trait SourceCache: Sync {
     );
 }
 
-/// One validated candidate per declaration. Only the separately guarded
-/// exports may refer to numeric positions in the previous revision.
+/// One validated candidate per declaration. Decoded signature shards and
+/// live exports have separate guards for revision-local numbering.
 #[derive(Default)]
 pub struct ResidentBodies {
     pub(crate) entries: FastMap<Identity, std::sync::Arc<Candidate>>,
@@ -50,6 +50,8 @@ pub struct ResidentBodies {
     // One snapshot per exporting file in this revision. Never attach a
     // whole file to an export: survivors could pin every prior revision.
     sources: FastMap<FileId, std::sync::Arc<str>>,
+    pub(crate) signatures: FastMap<FileId, std::sync::Arc<DecodedShard>>,
+    pub signature_hits: usize,
     pub hits: usize,
     pub bytes: usize,
 }
@@ -1488,6 +1490,36 @@ pub(crate) fn decode_body(
     })
 }
 
+/// The decoded portable payload, before class checks and before merging.
+/// Keep only the mappings used by this file, never a past world's index.
+pub(crate) struct DecodedShard {
+    archive: Identity,
+    content: Revision,
+    keys: Vec<crate::keys::Key>,
+    revision: Revision,
+    numbers: Vec<(bool, Identity, u32)>,
+    sigs: Sigs,
+}
+
+fn number(ids: &Identities, file: bool, identity: &Identity) -> Option<u32> {
+    if file {
+        ids.file_of(identity).map(|id| id.0)
+    } else {
+        ids.item_of(identity).map(|id| id.0)
+    }
+}
+
+impl DecodedShard {
+    fn valid(&self, shard: &Shard<'_>) -> bool {
+        self.archive == shard.archive
+            && self.content == shard.content
+            && shard.current.list(&self.keys) == Some(self.revision)
+            && self.numbers.iter().all(|&(file, identity, old)| {
+                number(&shard.identities, file, &identity) == Some(old)
+            })
+    }
+}
+
 /// The signatures of one file, filed by its text and the keys of what
 /// collecting them read (RFC 0056). Items and files in the stored
 /// signatures are written by identity.
@@ -1513,7 +1545,16 @@ impl<'a> Shard<'a> {
         }
     }
 
-    pub(crate) fn lookup(&self, cache: &dyn SourceCache) -> Option<Sigs> {
+    pub(crate) fn lookup(
+        &self,
+        cache: &dyn SourceCache,
+    ) -> Option<(Sigs, Option<std::sync::Arc<DecodedShard>>)> {
+        let resident = cache.resident();
+        if let Some(old) = resident.and_then(|r| r.signatures.get(&self.file))
+            && old.valid(self)
+        {
+            return Some((old.sigs.clone(), Some(old.clone())));
+        }
         let lists = cache
             .read(STAGE, self.archive, self.archive, lists_at(self.content))
             .and_then(|wire| crate::keys::decode_lists(&wire))?;
@@ -1525,7 +1566,22 @@ impl<'a> Shard<'a> {
                 self.archive,
                 entry_at(self.content, revision),
             )?;
-            self.decode(&wire)
+            let (sigs, table) = self.decode(&wire)?;
+            let saved = resident.and_then(|_| {
+                let numbers = table
+                    .into_iter()
+                    .map(|(file, key)| Some((file, key, number(&self.identities, file, &key)?)))
+                    .collect::<Option<Vec<_>>>()?;
+                Some(std::sync::Arc::new(DecodedShard {
+                    archive: self.archive,
+                    content: self.content,
+                    keys: list.clone(),
+                    revision,
+                    numbers,
+                    sigs: sigs.clone(),
+                }))
+            });
+            Some((sigs, saved))
         })
     }
 
@@ -1572,7 +1628,7 @@ impl<'a> Shard<'a> {
         postcard::to_allocvec(&(writer.table, payload?)).ok()
     }
 
-    fn decode(&self, wire: &[u8]) -> Option<Sigs> {
+    fn decode(&self, wire: &[u8]) -> Option<(Sigs, Vec<(bool, Identity)>)> {
         // Postcard encodes a byte slice and a Vec<u8> identically. Borrow
         // the inner message while remapping its file and item identities.
         let (table, payload): (Vec<(bool, Identity)>, &[u8]) = postcard::from_bytes(wire).ok()?;
@@ -1580,7 +1636,9 @@ impl<'a> Shard<'a> {
             identities: self.identities.clone(),
             table,
         };
-        proverb_resolve::package::codec::with(reader, || postcard::from_bytes(payload).ok()).0
+        let (sigs, reader) =
+            proverb_resolve::package::codec::with(reader, || postcard::from_bytes(payload).ok());
+        Some((sigs?, reader.table))
     }
 }
 

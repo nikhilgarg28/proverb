@@ -50,6 +50,15 @@ is checked against the signatures alone, never against another body
 (`mod.check`). Bodies do not depend on each other, so they are checked in
 parallel, and so are the files whose signatures are read.
 
+A resident session keeps one decoded portable signature shard per
+file after its first successful decode. A subsequent hit requires the
+same file identity and signature inputs, the same answers to its
+recorded queries, and the same current number for every file and item
+in the portable name table. Number changes take the ordinary remapping
+path. No older revision's identity index is retained. Class arguments
+are checked again after copying the decoded shard. File merging and
+all checks across declarations run on every request.
+
 The item-to-function index belongs to the merged signatures. File
 workers collect functions in declaration order. Once their numbers
 are final, the merger looks up the item at each declaration node

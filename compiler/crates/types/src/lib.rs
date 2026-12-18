@@ -471,6 +471,8 @@ fn run(
     }
     let table = cache.map(|_| replay::Revisions::new(resolved, target, identities.clone()));
     let incremental = cache.zip(table.as_ref());
+    let prior = cache.and_then(|c| c.resident());
+    let mut resident = prior.map(|_| replay::ResidentBodies::default());
     let (mut sigs, signatures, signatures_differ) = items::collect_with_cache(
         resolved,
         identities.clone(),
@@ -478,6 +480,7 @@ fn run(
         incremental,
         verify,
         prefix.map(|p| &p.merged),
+        resident.as_mut(),
     );
     sigs.target = target;
     let reader = Reader::new(resolved);
@@ -588,7 +591,6 @@ fn run(
     let has_errors =
         |files: &[FileTypes]| files.iter().flat_map(|f| &f.diags).any(|d| !d.is_warning());
     let emit = export && !has_errors(&files);
-    let prior = cache.and_then(|c| c.resident());
     let namespace = prior
         .filter(|_| emit)
         .and(table.as_ref())
@@ -878,13 +880,11 @@ fn run(
     let mut exposures = exposure::Index::default();
     let mut callees = vec![vec![]; count];
     let mut body_reuse = replay::Reuse::default();
-    let mut resident = prior.map(|old| {
-        let mut next = replay::ResidentBodies::default();
+    if let (Some(old), Some(next)) = (prior, resident.as_mut()) {
         next.entries.reserve(old.entries.len().min(count));
         next.namespace = namespace;
         next.exports.reserve(old.exports.len().min(count));
-        next
-    });
+    }
     let mut revisions = if incremental.is_some() {
         vec![None; count]
     } else {

@@ -1104,8 +1104,15 @@ use proverb_types::identity::Identity;
 use proverb_types::replay::{Revision, SourceCache};
 type Key = (&'static str, Identity, Identity, Revision);
 #[derive(Default)]
-struct Memory(std::sync::Mutex<std::collections::HashMap<Key, Vec<u8>>>);
+struct Memory(
+    std::sync::Mutex<std::collections::HashMap<Key, Vec<u8>>>,
+    Option<proverb_types::replay::ResidentBodies>,
+);
 impl SourceCache for Memory {
+    fn resident(&self) -> Option<&proverb_types::replay::ResidentBodies> {
+        self.1.as_ref()
+    }
+
     fn read(
         &self,
         stage: &'static str,
@@ -1131,6 +1138,69 @@ impl SourceCache for Memory {
             .lock()
             .unwrap()
             .insert((stage, archive, slot, revision), bytes);
+    }
+}
+
+#[test]
+fn decoded_file_signatures_follow_numbering_and_external_aliases() {
+    let (std, types) = prefix();
+    let mut cache = Memory(Default::default(), Some(Default::default()));
+    // Adding a declaration in a.prvb changes R's number in b.prvb.
+    // Changing Word then changes only an answer read by b.prvb.
+    let mut prior = None;
+    for (extra, word, hits) in [
+        (false, "u32", 0),
+        (false, "u32", 0),
+        (false, "u32", 2),
+        (true, "u32", 0),
+        (true, "u32", 1),
+        (true, "u32", 2),
+        (true, "u64", 0),
+        (true, "u64", 0),
+        (true, "u64", 2),
+        (false, "u64", 0),
+    ] {
+        let added = if extra { "fn added() {}" } else { "" };
+        let first = format!("pub(mod) type Word = {word}; {added}");
+        let sources = vec![PackageSource {
+            name: "example".into(),
+            standard: false,
+            shown_under: String::new(),
+            files: vec![
+                ("a.prvb".into(), first),
+                (
+                    "b.prvb".into(),
+                    "struct R {} fn keep(x: R) -> R { x } fn width(x: Word) -> Word { x }".into(),
+                ),
+            ],
+        }];
+        let parsed = parse_all(&sources, 2);
+        let resolved = proverb_resolve::resolve_beside(std, sources, parsed, 2);
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let id = resolved
+            .world
+            .items
+            .iter()
+            .rposition(|item| item.name == "R")
+            .unwrap();
+        if let Some((old, was_extra)) = prior.replace((id, extra)) {
+            assert_eq!(id != old, extra != was_extra);
+        }
+        let (checked, reuse) = proverb_types::check_for_export(
+            types,
+            &resolved,
+            2,
+            proverb_target::Target::host(),
+            Some((&cache, true)),
+        );
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        assert!(reuse.differs.is_empty() && reuse.signatures_differ.is_empty());
+        cache.1 = reuse.resident;
+        assert_eq!(
+            cache.1.as_ref().unwrap().signature_hits,
+            hits,
+            "extra={extra} id={id}"
+        );
     }
 }
 
