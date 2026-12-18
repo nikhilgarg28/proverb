@@ -1,0 +1,464 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RFC 0008: Explicit logical unfolding in implementation contexts · Proverb</title>
+<meta name="description" content="RFC 0008: Explicit logical unfolding in implementation contexts · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/rfcs/0008-explicit-logical-unfolding.md">View source ↗</a></div>
+<h1>RFC 0008: Explicit logical unfolding in implementation contexts</h1>
+<article><ul>
+<li><strong>Status:</strong> proposed</li>
+<li><strong>Issue:</strong> issues/trait-law-implementation-opacity.md</li>
+<li><strong>Supersedes:</strong> none</li>
+</ul>
+<h2>Summary</h2>
+<p>Propose one proof-body access rule for inherent and trait implementations:
+methods of the same canonical receiver constructor in a module or its
+descendants may open a logical member explicitly supplied in that module.
+The permission is directional: parents and siblings gain no reciprocal access.
+A visible, uniquely resolved pure logical member can be opened only with
+<code>unfold!(f(args))</code>, returning a regular equality proof. Inherited defaults and abstract bound calls stay opaque.
+Ordinary free logical functions use their declaring module and descendants,
+without the receiver restriction, and also require explicit opening. No
+implicit source-body unfolding remains.</p>
+<p>The owner authorized implementation assuming this RFC will be accepted, then
+selected a proof-producing expression usable directly with ordinary rewrite
+and substitution. The complete RFC remains proposed pending publication and review. It changes the
+same-file implicit logical evaluation policy as well as trait opacity, and
+adds explicit body dependencies to the declaration-only compilation policy. It uses resolved logical module identities and ordinary visibility without
+prescribing file-private defaults or loading syntax. It does not adopt the
+rest of proposals #57 or #60. The module/descendant wording is intended to work
+with the owner's parallel Rust-like code organization changes.
+It does not implement parsing, proof checking or generics. It is a separate
+design branch stacked on #44; PR #59 remains the generic build. RFC 0008 is
+unused among inspected main/open PRs; older unrelated 0006/0007 collisions
+are not resolved by this proposal.</p>
+<h2>Motivation</h2>
+<p>An implementation needs its own relation definition to prove its laws. That
+need also arises for inherent methods and for runtime contract proofs. A
+trait-only exception forces closely related helpers into an artificial boundary.
+Making every body visible to its whole module would allow unrelated callers
+to depend on implementation details. Implicit unfolding obscures dependencies
+and makes a visibility failure look like unsuccessful proof search.</p>
+<p>Proposed syntax, not executable evidence:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>proverb</summary>
+<div class="slip"><pre>struct Meter {}
+impl Meter {
+    pub logic fn relation(a: Nat, b: Nat) -&gt; Prop { a &lt;= b }
+}
+trait Ordered {
+    logic fn le(a: Nat, b: Nat) -&gt; Prop;
+    logic fn refl(a: Nat) -&gt; @(Self::le(a, a));
+}
+impl Ordered for Meter {
+    logic fn le(a: Nat, b: Nat) -&gt; Prop { Self::relation(a, b) }
+    logic fn refl(a: Nat) -&gt; @(Self::le(a, a)) {
+        rewrite Self::le(a, a) =&gt; Self::relation(a, a) using unfold!(Self::le(a, a));
+        rewrite Self::relation(a, a) =&gt; (a &lt;= a) using unfold!(Self::relation(a, a));
+        _
+    }
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>Both blocks belong to <code>(this module, Meter)</code>. The two openings are explicit;
+the first does not silently open <code>relation</code>. An inherent method could open
+<code>le</code> in the same way. The helper could live in a second file of this module
+subject to normal declaration visibility. Moving the proof into a descendant
+module preserves authority to open the ancestor definition. Moving it to a
+sibling or ancestor does not. A free function calling Meter does not become
+part of an implementation context.</p>
+<h2>Design</h2>
+<h3>Context identity and selection</h3>
+<p>The context's type key is the receiver's resolved outer nominal constructor
+or primitive/built-in constructor, not its spelling, layout or logical model.
+Thus different impl blocks for <code>Wrap&lt;T&gt;</code> and <code>Wrap&lt;u32&gt;</code> in one module share
+an authorization context. They do not share applicability: selecting a body
+for <code>Wrap&lt;T&gt;</code> must already be valid with T abstract. No desired proof, output
+type, logical identity or release specialization reverse-selects an impl.
+Canonical aliases preserve keys; unrelated constructors with the same layout
+remain different. Modules belong to one resolved crate/compilation-unit tree;
+sharing a package or path spelling does not merge those trees. Logical/type
+arguments remain on the full selected declaration application and its equation.</p>
+<p>The opening module must equal or descend from the body's actual defining module.
+For a body in <code>m</code>, implementations for the same receiver in <code>m::child</code> and
+<code>m::child::grandchild</code> qualify; code in <code>m</code> cannot thereby open a body defined in
+<code>m::child</code>, and a sibling cannot open it either. A shared ancestor is not enough.
+Imports, aliases and re-exports preserve definition origin and do not widen this
+permission. Same-module inherent/trait symmetry is unchanged. A child trait
+implementation must still satisfy the language's ordinary placement rule.</p>
+<p>The current definition must itself be an implementation member. This includes
+runtime methods' proof obligations and pure logical methods. A lexical proof
+block retains that context; a separately declared helper does not inherit it
+from the caller. Generic implementations use only their declared bounds.
+Inherent implementation placement and trait coherence remain unchanged.</p>
+<h3>Proof-producing applications and folding</h3>
+<p><code>unfold!(call)</code> is a built-in logical expression, not a statement or a general
+macro mechanism. It returns a checked proof of <code>call === instantiated_body</code>.
+The <code>!</code> makes body access visually explicit, and parentheses let the expression
+appear directly in any ordinary proof-value position:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>proverb</summary>
+<div class="slip"><pre>logic fn next(n: Nat) -&gt; Nat { n + 1 }
+logic fn next_law(n: Nat) -&gt; @(next(n) === n + 1) {
+    unfold!(next(n))
+}
+logic fn next_reflexive(n: Nat) -&gt; @(next(n) === n + 1) {
+    let h = unfold!(next(n));
+    rewrite next(n) =&gt; n + 1 using h;
+    _
+}
+// Equivalently, request the equation where the rewrite consumes it:
+// rewrite next(n) =&gt; n + 1 using unfold!(next(n));</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>The equality is <code>===</code>, never overloaded <code>==</code>. It is valid at the function's
+logical result type. A Prop-valued call yields equality of propositions, not
+an assertion that either side holds. Its equation is checked against the
+supplied definition, so propositional extensionality is not needed to create
+it. Existing equality transport, <code>sym</code>, <code>trans</code>, <code>congr</code>, <code>subst</code> and <code>rewrite</code>
+provide its uses without an extra trusted principle or a special unfold lemma
+class. Reversing the equation provides folding. This design does not require
+an implicit equality search procedure or a new fold primitive.</p>
+<p>The expression selects one named declaration and one fully instantiated call.
+Declaration paths, aliases and uniquely resolved methods qualify; indirect
+function values do not authorize body lookup. Ordinary beta, let and match
+reduction remains available. All call obligations precede the access check.
+Captured versions are frozen, and introduced helper calls stay opaque.</p>
+<p>Obtaining an equation has no ambient comparison effect. A named proof of an
+equality introduces no general automatic rewriting. Ordinary <code>logic.eq.use</code>
+behavior remains, including linear arithmetic using equal atoms. <code>rewrite</code> supplies the
+existing ordered, lexical comparison effect, including its exact-term and
+nonrecursive-right-hand-side restrictions. An equation can instead be passed
+to a regular helper, returned from a block, or exposed by a lemma. Neither its
+scope nor its later use grants authority to obtain additional body equations.
+Public signatures must satisfy ordinary visibility, including names occurring
+in an exported equation. Body-dependent proofs retain their dependencies.</p>
+<p>For example, <code>let h = { unfold!(next(n)) };</code> retains the equation after the
+block, while a rewrite performed inside that block ends there. Mutation does
+not change an equation about an earlier captured version. Explicit proofs
+relating versions can be used through the ordinary equality rules.</p>
+<h3>Privacy and helper closure</h3>
+<p>Normal name, member, field and signature visibility is checked independently.
+Body authority neither changes name visibility nor permits an otherwise
+inaccessible field read. Opening a visible member across files does intentionally
+make its logical definition available for proofs in that context. Any internal
+identities remain those resolved at its definition site; caller shadowing cannot
+capture them. Inaccessible internal helper names cannot be written or opened
+by the caller. The checker must preserve such opaque dependencies when carrying
+the checked equation, rather than importing or opening all related definitions.</p>
+<p>Ordinary free logic functions use their defining module and descendants and
+require explicit opening. An implementation member additionally requires the
+same receiver constructor; an unrelated free caller does not acquire that
+permission merely by being in the module. Physical file placement is not an
+unfolding boundary. Name lookup and the language's separately defined visibility
+rules still apply; no new default-private spelling is prescribed here.
+This is an intentional proposed restriction, not a backward-compatible trait
+extension. Existing proofs using implicit evaluation need explicit openings,
+relocation into an authorized context, or a declared lemma. Existing decided
+fixtures are not changed while this RFC remains unaccepted.</p>
+<h3>Defaults and generic dispatch</h3>
+<p>A trait default is checked with abstract Self. It cannot open another default
+because that method can be overridden. An inherited default does not acquire
+its inheriting implementation's context, even if its selected body is known or
+its declaration is in an otherwise authorized module. An explicit override is an ordinary
+supplied definition for this purpose. Opening a local wrapper around a default
+leaves the default call opaque. A stronger declared contract or an explicit
+operation body is the escape hatch; this adds no new override syntax.</p>
+<p>Calls supplied solely through <code>T: Trait</code> remain abstract. Merely knowing a
+receiver's nominal outer constructor does not grant a dictionary's body. Both
+profiles enforce the same source rules. Backend inlining is independent and
+cannot add proof facts to source checking. This RFC does not settle macro or
+constant-evaluator policy in other proposals.</p>
+<h3>Proof admission and compilation</h3>
+<p>Only checked pure logical definitions supply equations. Runtime operations,
+permission steps, absent/trusted bodies and incomplete definitions cannot.
+Logical totality and acyclic proof admission are prerequisites: a relation
+cannot use the very law whose proof is trying to open that relation. Existing
+structural/measure recursion keeps its separate totality checks.</p>
+<p>The compiler records body dependencies exactly where explicit openings occur.
+Changing an opened definition invalidates dependent proofs, including across
+files and descendant contexts; opening other dependent bodies carries their dependencies.
+Callers using unchanged declared contracts/laws need not recheck their proofs.
+They can be checked against signatures, but the complete program cannot be
+admitted until all implementation evidence has checked. No module ancestry
+crosses crate/compilation-unit boundaries; external signatures need no body
+payload even for distinct crates in one package. This is a narrow
+exception to the existing <code>mod.check</code> and performance record's independent-item
+claim, and is made explicit in the proposed rule patches.</p>
+<p>An opening creates no runtime representation, counter, branch or dictionary
+entry. Compile-time cost is bounded by explicit body/call dependencies, not
+promised to be zero. The model/core design must check the supplied definition
+and generated equation; an arbitrary metadata tag or assumed equality is not
+authority. No new trusted function or source-to-core preservation claim is made.</p>
+<h3>Diagnostics</h3>
+<p>Opening outside <code>(app::metrics, Meter)</code> should point to the expression and the
+definition and say whether the receiver or module ancestry differs, while an
+inaccessible helper fails ordinary visibility first. An inherited default reports that no supplied body
+belongs to the current implementation context. A bound-only call reports that
+only its contract is available with the current parameters. Missing explicit
+opening in an otherwise authorized context remains an opaque-proof failure,
+with a suggestion to open that exact call. No numeric diagnostic code is
+reserved until the implementation adds its tested diagnostic page.</p>
+<h2>Rules</h2>
+<p>All outcomes below are proposed paper requirements. New expressions are marked
+unparsed until implemented. Metadata checks do not execute their semantics.</p>
+<table>
+<thead>
+<tr>
+  <th>Rule</th>
+  <th>Examples</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>logic.fn.opaque</code></td>
+  <td><code>litmus-packages/logical-unfolding/explicit-free-helper.accept.json</code>, <code>litmus-packages/logical-unfolding/free-helper-another-file.accept.json</code>, <code>litmus-packages/logical-unfolding/free-helper-child-module.accept.json</code>, <code>litmus-packages/logical-unfolding/free-helper-sibling-module.reject.json</code>, <code>litmus-packages/logical-unfolding/free-helper-stays-opaque.reject.json</code>, <code>litmus-packages/logical-unfolding/no-implicit-opening.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>gen.trait.default.contract</code></td>
+  <td><code>litmus-packages/logical-unfolding/free-caller.reject.json</code>, <code>litmus-packages/logical-unfolding/inherent-to-trait.accept.json</code>, <code>litmus-packages/logical-unfolding/inherited-default.reject.json</code>, <code>litmus-packages/logical-unfolding/supplied-override.accept.json</code>, <code>litmus-packages/logical-unfolding/trait-to-inherent.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>gen.compile</code></td>
+  <td><code>litmus-packages/logical-unfolding/bound-only-dispatch.reject.json</code>, <code>litmus-packages/logical-unfolding/generic-receiver.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>mod.check</code></td>
+  <td><code>litmus-packages/logical-unfolding/changed-opened-body.reject.json</code>, <code>litmus-packages/logical-unfolding/checked-definition.accept.json</code>, <code>litmus-packages/logical-unfolding/same-context-across-files.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>mod.declaration.complete</code></td>
+  <td><code>litmus-packages/logical-unfolding/free-caller.reject.json</code>, <code>litmus-packages/logical-unfolding/inherent-to-trait.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>logic.unfold.context</code></td>
+  <td><code>litmus-packages/logical-unfolding/alias-context.accept.json</code>, <code>litmus-packages/logical-unfolding/another-module.reject.json</code>, <code>litmus-packages/logical-unfolding/another-type.reject.json</code>, <code>litmus-packages/logical-unfolding/child-implementation.accept.json</code>, <code>litmus-packages/logical-unfolding/child-import-alias.accept.json</code>, <code>litmus-packages/logical-unfolding/child-other-receiver.reject.json</code>, <code>litmus-packages/logical-unfolding/child-trait-implementation.accept.json</code>, <code>litmus-packages/logical-unfolding/cross-trait-context.accept.json</code>, <code>litmus-packages/logical-unfolding/grandchild-implementation.accept.json</code>, <code>litmus-packages/logical-unfolding/inherent-to-trait.accept.json</code>, <code>litmus-packages/logical-unfolding/same-constructor-distinct-applications.reject.json</code>, <code>litmus-packages/logical-unfolding/same-context-across-files.accept.json</code>, <code>litmus-packages/logical-unfolding/separate-inherent-blocks.accept.json</code>, <code>litmus-packages/logical-unfolding/sibling-implementation.reject.json</code>, <code>litmus-packages/logical-unfolding/trait-to-inherent.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>logic.unfold.lookup</code></td>
+  <td><code>litmus-packages/logical-unfolding/another-module.reject.json</code>, <code>litmus-packages/logical-unfolding/another-type.reject.json</code>, <code>litmus-packages/logical-unfolding/child-implementation.accept.json</code>, <code>litmus-packages/logical-unfolding/child-import-alias.accept.json</code>, <code>litmus-packages/logical-unfolding/child-other-receiver.reject.json</code>, <code>litmus-packages/logical-unfolding/child-trait-implementation.accept.json</code>, <code>litmus-packages/logical-unfolding/cross-trait-context.accept.json</code>, <code>litmus-packages/logical-unfolding/free-caller.reject.json</code>, <code>litmus-packages/logical-unfolding/grandchild-implementation.accept.json</code>, <code>litmus-packages/logical-unfolding/hidden-helper-access.reject.json</code>, <code>litmus-packages/logical-unfolding/inherent-to-trait.accept.json</code>, <code>litmus-packages/logical-unfolding/parent-import-alias.reject.json</code>, <code>litmus-packages/logical-unfolding/same-context-across-files.accept.json</code>, <code>litmus-packages/logical-unfolding/sibling-implementation.reject.json</code>, <code>litmus-packages/logical-unfolding/trait-to-inherent.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>logic.unfold.helpers</code></td>
+  <td><code>litmus-packages/logical-unfolding/explicit-free-helper.accept.json</code>, <code>litmus-packages/logical-unfolding/free-caller.reject.json</code>, <code>litmus-packages/logical-unfolding/free-helper-another-file.accept.json</code>, <code>litmus-packages/logical-unfolding/free-helper-child-module.accept.json</code>, <code>litmus-packages/logical-unfolding/free-helper-import-alias.reject.json</code>, <code>litmus-packages/logical-unfolding/free-helper-parent-module.reject.json</code>, <code>litmus-packages/logical-unfolding/free-helper-sibling-module.reject.json</code>, <code>litmus-packages/logical-unfolding/hidden-helper-access.reject.json</code>, <code>litmus-packages/logical-unfolding/hidden-helper-equation.accept.json</code>, <code>litmus-packages/logical-unfolding/nested-explicit.accept.json</code>, <code>litmus-packages/logical-unfolding/nested-one-layer.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>logic.unfold.privacy</code></td>
+  <td><code>litmus-packages/logical-unfolding/direct-private-field-control.accept.json</code>, <code>litmus-packages/logical-unfolding/free-helper-another-file.accept.json</code>, <code>litmus-packages/logical-unfolding/hidden-helper-equation.accept.json</code>, <code>litmus-packages/logical-unfolding/private-field-other-file.reject.json</code>, <code>litmus-packages/logical-unfolding/private-member.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>logic.unfold.defaults</code></td>
+  <td><code>litmus-packages/logical-unfolding/abstract-default.reject.json</code>, <code>litmus-packages/logical-unfolding/inherited-default.reject.json</code>, <code>litmus-packages/logical-unfolding/supplied-override.accept.json</code>, <code>litmus-packages/logical-unfolding/wrapper-keeps-default-opaque.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>logic.unfold.generic</code></td>
+  <td><code>litmus-packages/logical-unfolding/bound-only-dispatch.reject.json</code>, <code>litmus-packages/logical-unfolding/generic-receiver.accept.json</code>, <code>litmus-packages/logical-unfolding/same-constructor-distinct-applications.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>logic.unfold.application</code></td>
+  <td><code>litmus-packages/logical-unfolding/call-obligation.reject.json</code>, <code>litmus-packages/logical-unfolding/different-application.reject.json</code>, <code>litmus-packages/logical-unfolding/explicit-free-helper.accept.json</code>, <code>litmus-packages/logical-unfolding/inherent-to-trait.accept.json</code>, <code>litmus-packages/logical-unfolding/nested-explicit.accept.json</code>, <code>litmus-packages/logical-unfolding/nested-one-layer.reject.json</code>, <code>litmus-packages/logical-unfolding/new-capture.reject.json</code>, <code>litmus-packages/logical-unfolding/no-implicit-opening.reject.json</code>, <code>litmus-packages/logical-unfolding/same-constructor-distinct-applications.reject.json</code>, <code>litmus-packages/logical-unfolding/wrapper-keeps-default-opaque.reject.json</code>, <code>litmus-packages/logical-unfolding/equation-value.accept.json</code>, <code>litmus-packages/logical-unfolding/equation-not-truth.reject.json</code>, <code>litmus-packages/logical-unfolding/equation-inline-rewrite.accept.json</code>, <code>litmus-packages/logical-unfolding/equation-prop-rewrite.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>logic.unfold.scope</code></td>
+  <td><code>litmus-packages/logical-unfolding/different-application.reject.json</code>, <code>litmus-packages/logical-unfolding/inherent-to-trait.accept.json</code>, <code>litmus-packages/logical-unfolding/new-capture.reject.json</code>, <code>litmus-packages/logical-unfolding/opening-does-not-escape.reject.json</code>, <code>litmus-packages/logical-unfolding/proof-leaves-block.accept.json</code>, <code>litmus-packages/logical-unfolding/equation-value.accept.json</code>, <code>litmus-packages/logical-unfolding/equation-no-effect.reject.json</code>, <code>litmus-packages/logical-unfolding/equation-leaves-block.accept.json</code>, <code>litmus-packages/logical-unfolding/equation-inline-rewrite.accept.json</code>, <code>litmus-packages/logical-unfolding/equation-prop-rewrite.accept.json</code>, <code>litmus-packages/logical-unfolding/equation-fold.accept.json</code>, <code>litmus-packages/logical-unfolding/equation-substitution.accept.json</code>, <code>litmus-packages/logical-unfolding/equation-compose.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>logic.unfold.checked</code></td>
+  <td><code>litmus-packages/logical-unfolding/call-obligation.reject.json</code>, <code>litmus-packages/logical-unfolding/changed-opened-body.reject.json</code>, <code>litmus-packages/logical-unfolding/checked-definition.accept.json</code>, <code>litmus-packages/logical-unfolding/runtime-body.reject.json</code>, <code>litmus-packages/logical-unfolding/self-evidence-cycle.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>logic.unfold.dependencies</code></td>
+  <td><code>litmus-packages/logical-unfolding/changed-opened-body.reject.json</code>, <code>litmus-packages/logical-unfolding/checked-definition.accept.json</code>, <code>litmus-packages/logical-unfolding/child-implementation.accept.json</code>, <code>litmus-packages/logical-unfolding/same-context-across-files.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>logic.unfold.diagnostic</code></td>
+  <td><code>litmus-packages/logical-unfolding/another-module.reject.json</code>, <code>litmus-packages/logical-unfolding/another-type.reject.json</code>, <code>litmus-packages/logical-unfolding/inherent-to-trait.accept.json</code></td>
+</tr>
+</tbody>
+</table>
+<p>The exact proposed rules are in <code>spec/22-logical-unfolding.md</code>. Revisions to
+existing rule identifiers are marked RFC 0008 in chapters 5, 7 and 16; the
+accepted versions remain those on the accepted branch until owner acceptance.
+The unchanged <code>mod.signature</code> rule continues to forbid cross-package body
+checking. Unchanged <code>logic.eq.use</code>/<code>logic.rewrite</code> still govern general equality.</p>
+<h2>Interactions</h2>
+<table>
+<thead>
+<tr>
+  <th>Area</th>
+  <th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Types and interfaces</td>
+  <td>Context identity uses source declarations, not models or layouts; ordinary application selection/coherence first</td>
+</tr>
+<tr>
+  <td>Contracts, logic and proofs</td>
+  <td>Ordinary explicit equality proof; exact G2 public signatures retained; runtime contracts are partial correctness, not termination</td>
+</tr>
+<tr>
+  <td>Ownership and permissions</td>
+  <td>Pure logic only; no permission creation or duplication; captures respect mutation versions</td>
+</tr>
+<tr>
+  <td>Erasure and runtime behavior</td>
+  <td>Expressions and proof certificates erase; dev dictionaries/release specialization unchanged</td>
+</tr>
+<tr>
+  <td>Modules, compilation and caching</td>
+  <td>Ancestor bodies may be opened in descendant contexts; explicit body dependencies; ordinary clients use signatures</td>
+</tr>
+<tr>
+  <td>C interoperability</td>
+  <td>No changed ABI or runtime instruction</td>
+</tr>
+<tr>
+  <td>Diagnostics</td>
+  <td>Unauthorized access diagnosed at unfold, separately from inability to prove a proposition</td>
+</tr>
+<tr>
+  <td>Trust model and Lean model</td>
+  <td>No new assumptions; independently check opening equations and preserve opacity/identity through admission and sealing</td>
+</tr>
+</tbody>
+</table>
+<h2>Alternatives</h2>
+<table>
+<thead>
+<tr>
+  <th>Boundary</th>
+  <th>Benefit</th>
+  <th>Cost</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>One impl block</td>
+  <td>Smallest dependency set</td>
+  <td>Cannot share inherent helpers and trait proofs or split implementations naturally</td>
+</tr>
+<tr>
+  <td>Type constructor × file</td>
+  <td>Small eligible scope</td>
+  <td>Physical layout controls proof authority; does not align with module organization</td>
+</tr>
+<tr>
+  <td>Type constructor × module, exact only</td>
+  <td>Shared same-module implementation context</td>
+  <td>Splitting proofs into child modules loses authority</td>
+</tr>
+<tr>
+  <td>Type constructor × defining module and descendants (recommended)</td>
+  <td>Follows logical module organization while keeping directional authority</td>
+  <td>Explicit body dependencies can reach descendants</td>
+</tr>
+<tr>
+  <td>Whole module</td>
+  <td>Simple module boundary</td>
+  <td>Unrelated free callers/types gain access and wider dependencies</td>
+</tr>
+<tr>
+  <td>Whole package/type</td>
+  <td>Easy sharing across modules</td>
+  <td>Weakens encapsulation and makes more proofs depend on bodies</td>
+</tr>
+</tbody>
+</table>
+<p>Automatically unfolding eligible bodies is shorter but hides dependencies and
+access errors. A whole-function reveal also affects every application, while
+a proof-producing per-application expression makes dependencies visible.
+A statement that also installs a rewrite is shorter, but duplicates the existing
+rewrite mechanism and obscures the distinction between obtaining and using a
+fact. The owner selected the expression-only form. A bare <code>unfold call</code> or
+<code>unfold(call)</code> could express the same semantics; <code>unfold!(call)</code> makes the
+compiler-mediated body access distinct from an ordinary library call.</p>
+<p>Selected inherited-default unfolding is logically possible with correctly
+bound overrides, but adds access to body templates across file/package
+boundaries. This proposal keeps them opaque to preserve signature-only reuse.
+A library-only helper cannot itself authorize access to a hidden definition;
+checked exported equations remain the ordinary alternative for clients.</p>
+<h2>Prior art</h2>
+<p>Lean distinguishes computation through definitions from rewriting using
+propositional equalities; Proverb already adopts a Lean-style kernel and explicit
+rewrite terms. This RFC adds its own source visibility/context policy rather
+than claiming Lean uses these boundaries. Rust's inherent/trait distinction
+informs lookup and placement, not logical body visibility (Rust has no such
+proof layer). No external compatibility claim determines this proposal.</p>
+<h2>Unresolved questions</h2>
+<p>The owner selected downward-only module ancestry and authorized implementation
+assuming #65 will be accepted, then selected proof-producing <code>unfold!</code>
+expressions on 2026-12-03. The body-context policy is unchanged by this revision.
+The choice and its rationale are recorded in
+<code>issues/unfold-proof-result.md</code> and the original issue's append-only log.
+No parent/sibling permission, inherited-default transparency or whole-function
+reveal is introduced. Keep #65 before #59 in the merge order; #44 precedes both.</p>
+<p>PR #57's proposed defining-module-only unfolding overlaps this descendant
+policy. Integrate the owner's current decisions without adopting unrelated
+parts of #57/#60. Source fixtures use the base's virtual package/directory
+input; they do not settle Rust-like loading syntax. Cross-crate identity and
+re-export coverage awaits that input model. Current alias cases do not claim
+those features. Chapter 22 avoids the parallel chapter 19–21 allocations.</p>
+<p>The implementation must check equations with the ordinary Rust and Lean kernels,
+including equality of Prop-valued calls, without a new axiom. Source coverage
+must exercise direct rewrite operands, stored/returned equations, reversal,
+substitution and composition; negative controls must reject an unused equation
+as implicit transparency, a wrong application and an unavailable body. Extend
+both generic profiles/backends and prove generic max. An equation is erased;
+no runtime body call or dictionary slot is permitted. Measure affected stages.</p>
+<p>A two-build incremental test must change an opened body without changing its
+signature, reject stale evidence and preserve unaffected signature-only clients.
+The static changed-body case checks an obligation, not cache invalidation.
+Metadata validation, parsing, differential agreement and kernel rechecking are
+not semantic execution of every paper fixture or a source-preservation proof.</p>
+<p>This revision updates the proposed statement-form cases to expression plus
+ordinary rewrite form under the owner's explicit request. Their prior semantic
+boundaries are retained; new cases separate equation production, lifetime and
+explicit use. No compiler/model files belong to this design commit. The new
+syntax is marked pending until the separate build implements it. Validation
+and independent review results are appended to the decision log and PR.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

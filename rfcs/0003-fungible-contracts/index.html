@@ -1,0 +1,1956 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RFC 0003: Contracts, fungibility and capabilities · Proverb</title>
+<meta name="description" content="RFC 0003: Contracts, fungibility and capabilities · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/rfcs/0003-fungible-contracts.md">View source ↗</a></div>
+<h1>RFC 0003: Contracts, fungibility and capabilities</h1>
+<article><ul>
+<li><strong>Status:</strong> accepted</li>
+<li><strong>Issue:</strong> issues/fungible-contracts.md</li>
+<li><strong>Supersedes:</strong> none</li>
+</ul>
+<h2>Summary</h2>
+<p>A function has two channels: its ordinary parameters and results, and its
+<code>needs</code> and <code>gives</code> blocks. This RFC gives the second one a single account
+in two parts. The first says what an entry may be. The second uses the
+channel to carry authority, so that what a function may do to the world is
+read from its inputs.</p>
+<p><strong>What an entry may be.</strong> A call may leave the entries of a <code>needs</code> block
+unwritten, and the checker supplies them. For a proof this has a simple
+justification: any two proofs of one proposition are the same, so it
+cannot matter which is supplied. For a permission there is none. Two
+permissions of one type may differ, so today a call is rejected unless
+exactly one permission of the needed type is in scope
+(<code>fn.contract.discharge</code>, <code>perm.find</code>, <code>elab.perm-search</code>). The RFC gives
+permissions the justification proofs have. It proposes:</p>
+<ol>
+<li>an interface <code>Fungible</code>, for logical types of which any two values that
+exist at the same time have the same snapshot, with a law that an
+implementation proves;</li>
+<li>that every entry of <code>needs</code> and <code>gives</code> has a <code>Fungible</code> type, so that
+a permission of any other type is an ordinary parameter or result;</li>
+<li>that the type of every entry is determined by what a call writes and
+never by the scope: a generic parameter in an entry's type is either
+determined by an ordinary parameter, or explicit, which means the call
+fixes it, with a generic argument or an entry it passes, or it takes a
+declared default;</li>
+<li>that a call or a return then takes a permission of exactly that type,
+however many are in scope, and is rejected only when there is none.</li>
+</ol>
+<p>Together 2 and 3 make the second channel of a function a consequence of
+the first: given the function and what a call writes, the type of every
+unwritten entry is fixed, and any two values of that type are the same.</p>
+<p><strong>What the channel carries.</strong> <code>overview.rule.signatures</code> says there are no
+ambient capabilities. Today any function may stop the process, make a
+system allocator, import and call a system call and acquire a <code>static mut</code>, with nothing in its signature. The RFC proposes:</p>
+<ol start="5">
+<li>three root permission types, <code>Abort</code>, <code>Heap</code> and <code>Globals</code>, granted only
+at the entry to an executable's <code>main</code>;</li>
+<li>that <code>abort</code> takes <code>&amp;Abort</code>, in the core as in the library;</li>
+<li>that no built-in operation tests at run time: arithmetic and a
+narrowing <code>as</code> are proved, and a test is always written, as an <code>assert</code>
+or through a library interface <code>Assurance</code> whose implementations
+<code>Proved</code> and <code>Asserted</code> a call names as a type argument;</li>
+<li>that <code>as</code> converts between integer types or from <code>char</code> to <code>u32</code>,
+preserving the value;</li>
+<li>one family of containers, each taking its allocator at every call, with
+the system allocator needing <code>&amp;Heap</code>;</li>
+<li>that <code>acquire</code> needs <code>&amp;Globals</code> and a trusted import lists the roots
+corresponding to the operations it performs.</li>
+</ol>
+<p>The second part rests on the first. A root permission is the plainest
+entry 2 and 3 admit, and an assurance is an explicit parameter in the
+sense of 3.</p>
+<p>It would change accepted rules. From the first part: &quot;exactly one must
+match&quot; goes from <code>fn.contract.discharge</code>, <code>fn.contract.return</code>,
+<code>perm.find</code> and <code>elab.perm-search</code>. <code>perm.state.choose</code> is withdrawn, and
+its <code>Budget</code> becomes a parameter. The memory primitives that leave <code>f</code>,
+<code>lo</code>, <code>hi</code> and <code>n</code> to the permission found (<code>mem.trusted</code>), and
+<code>Scope::exit</code>, keep their declarations, and each call fixes them with a
+generic argument or by passing the permission. One decided example is
+retired and six have a call rewritten; they are listed under Rules. The associated permission types <code>Needs</code> and <code>Deed&lt;k&gt;</code> gain a
+bound. From the second part: the checked column of <code>ops.split</code> joins the
+proved column, which reverses the decision that arithmetic is checked at
+run time; <code>ops.checked.elide</code>, <code>compile.overflow</code> and <code>mem.containers.sys</code>
+are withdrawn; <code>abort</code>, <code>assert</code> and <code>acquire</code> gain a root in their
+contracts; an entry may have a <code>needs</code> block; and the checked primitives
+leave the core. The decided examples the second part touches have been
+read one by one, and what changes in each is listed (F23).</p>
+<p>Accepting the RFC authorizes those revisions and the build work: in the
+type checker and elaboration for the first part, and for the second also
+in the core, its model and the standard library.</p>
+<p>The first part is not a soundness change. Elaboration is untrusted
+(<code>elab.untrusted</code>): whichever permission it names, the core checks the
+result. What it secures is that a source program with unwritten entries
+has one meaning. The second part adds the grant of root permissions at executable entry
+to the trusted base.</p>
+<p>The package fixtures are paper cases. Repository checks validate their
+metadata and parse sources where the current grammar permits it. They do
+not execute the judgments. This RFC incorporates the capability proposal
+from #37 and keeps the later decisions in its linked issue.</p>
+<h2>Motivation</h2>
+<p>Two halves of one cell are in scope, and a function that reads the cell
+through a half is called.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>fn read_half(p: Ptr&lt;u8&gt;) -&gt; u8
+    needs(&amp;PointsTo&lt;u8&gt;(p.addr, 1/2))
+{ .. }
+
+fn either(p: Ptr&lt;u8&gt;) -&gt; u8
+    needs(a: &amp;PointsTo&lt;u8&gt;(p.addr, 1/2), b: &amp;PointsTo&lt;u8&gt;(p.addr, 1/2))
+{
+    read_half(p)                // rejected today: two permissions of the needed type
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>The call is rejected, and nothing could go wrong if it were not: two
+fractions of one cell agree on the value stored (<code>mem.frac</code>), so
+<code>read_half</code> returns the same byte through either. The rule that rejects it
+exists for a different program.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>fn spend(pool: &amp;Pool, k: u32)
+    needs(b: &amp;mut Budget(pool.id), @(b.left &gt;= k))
+    gives(@(final(b).left === b.left - k))
+
+spend(&amp;pool, 5);                // which budget pays?</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>Two <code>Budget</code>s of one pool may hold different amounts. Here the choice is
+the meaning of the call: one budget may cover the five and the other not,
+and afterwards a different one is five short. No rule about lookup makes
+this call safe to leave unwritten. <code>perm.state.choose</code> answers by
+accepting it when one <code>Budget</code> is in scope and rejecting it when a second
+appears.</p>
+<p>So one rule covers both programs and fits neither. It is too strict for
+the first, and for the second it lets the meaning of a call depend on how
+many permissions happen to be in scope. The difference between them is a
+property of the two types, and the language does not yet state it.</p>
+<p>A third program shows what the channel does not carry at all. It has an
+empty contract and uses four kinds of authority.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>pub fn checksum(data: &amp;[u8]) -&gt; u32 {
+    let mut seen = Vec::new();
+    let mut sum = 0u32;
+    let mut i = 0;
+    while i &lt; data.len() {
+        sum = sum * 31 + (data[i] as u32);     // may abort
+        seen.push(data[i]);                    // allocates, and may abort if that fails
+        i += 1;
+    }
+    debug(f&#34;checksum {sum}&#34;);                  // writes to standard error
+    sum
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<table>
+<thead>
+<tr>
+  <th>Authority</th>
+  <th>How any function has it today</th>
+  <th>Rule</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Stopping the process</td>
+  <td><code>abort()</code>, <code>assert</code>, <code>+</code>, <code>-</code>, <code>*</code>, a narrowing <code>as</code>, a container that aborts when allocation fails</td>
+  <td><code>ops.abort</code>, <code>ops.split</code>, <code>mem.containers.sys</code></td>
+</tr>
+<tr>
+  <td>The system allocator</td>
+  <td><code>System</code> is zero-sized and anyone may make one</td>
+  <td><code>mem.containers.sys</code></td>
+</tr>
+<tr>
+  <td>The operating system</td>
+  <td>Any package may declare a trusted import of a system call and call it</td>
+  <td><code>trust.import.contract</code></td>
+</tr>
+<tr>
+  <td>Global state</td>
+  <td><code>acquire</code> of any <code>static mut</code> in reach</td>
+  <td><code>static.mut.acquire</code></td>
+</tr>
+<tr>
+  <td>Standard error</td>
+  <td><code>debug</code></td>
+  <td><code>text.debug</code></td>
+</tr>
+</tbody>
+</table>
+<p>So nothing about a function's inputs tells a reader that it never aborts,
+allocates nothing or opens no socket. A reviewer reads signatures first,
+and reads little else of code that a tool wrote. The more of a program is
+written that way, the less a longer signature costs and the more it is
+worth for a signature to rule things out.</p>
+<h2>Design</h2>
+<h3>The property</h3>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>trait Fungible: Logical {
+    logic fn same(a: &amp;Self, b: &amp;Self) -&gt; @(snap(a) === snap(b));
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>A type is <code>Fungible</code> when any two values of it that exist at the same time
+have the same snapshot (<code>perm.fungible</code>). The snapshot of a permission is
+everything that can be said of it (<code>types.logical.snapshot.perm</code>), so two
+such values are the same to every proposition.</p>
+<p>The property is about values held together. It does not say that the type
+has one value: a <code>PointsTo</code> may hold any value over time. It says that two
+of them, both in hand, do not differ. Taking both arguments by <code>&amp;</code> is what
+states &quot;at the same time&quot;. The two arguments may be one value, and then
+there is nothing to prove.</p>
+<p>A permission has the property for one of three reasons.</p>
+<table>
+<thead>
+<tr>
+  <th>Reason</th>
+  <th>Permissions</th>
+  <th>How <code>same</code> is proved</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>The type says everything</td>
+  <td><code>Deed&lt;R&gt;(asset, v)</code>; a struct with no state, as <code>Uninit&lt;T&gt;(a)</code>, <code>UninitRange</code>, <code>UninitCells</code>, <code>Block(by, a, n)</code> and <code>Alive(k)</code> are</td>
+  <td>The snapshot is the unit value</td>
+</tr>
+<tr>
+  <td>Two cannot exist together</td>
+  <td><code>PointsTo&lt;T&gt;(a, 1)</code>, <code>Range&lt;T&gt;(a, lo, hi, 1)</code></td>
+  <td>Validate-two gives the validity of a join that is not valid</td>
+</tr>
+<tr>
+  <td>Two may exist together, and agree</td>
+  <td><code>PointsTo&lt;T&gt;(a, f)</code> and <code>Range&lt;T&gt;(a, lo, hi, f)</code> at a fraction</td>
+  <td>Validate-two gives the validity of the join, and a valid join of two fractions has one value</td>
+</tr>
+</tbody>
+</table>
+<p>Proofs have it for a fourth: the logic makes any two proofs of one
+proposition the same (<code>logic.theory</code>).</p>
+<p>For the memory permissions the last two rows are one proof.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>// a sketch, to be written and checked with std::mem
+impl&lt;T: ?Discard&gt; Fungible for PointsTo&lt;T&gt;(a, f) {
+    logic fn same(x: &amp;Self, y: &amp;Self) -&gt; @(snap(x) === snap(y)) {
+        // Equal values: nothing to show. Different values: the two are
+        // different deeds, Validate-two gives valid(join(..)) of their
+        // cells, and the heap charter makes that false or the values one.
+    }
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>No implementation is trusted. Every permission is defined from <code>Deed</code> in
+a library (<code>perm.define</code>), and <code>same</code> is proved from Validate-two
+(<code>perm.rules.validate-two.borrowed</code>) and the charter's own <code>valid</code>.</p>
+<p><code>Deed</code>, proof types and tuples of <code>Fungible</code> types are <code>Fungible</code> with
+nothing written (<code>perm.fungible.builtin</code>). A logical struct or enum
+implements it. A struct whose fields are all <code>Fungible</code> derives it by the
+existing mechanism (<code>gen.derive.impl</code>): the library implements <code>Fungible</code>
+for <code>Unit</code>, <code>Pair</code> and <code>Field</code>, and gives one <code>derive impl</code>. <code>Either</code> has
+no implementation, so an enum does not derive it.</p>
+<h3>What does not have it</h3>
+<table>
+<thead>
+<tr>
+  <th>Type</th>
+  <th>Why</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>Budget(pool)</code></td>
+  <td>Two budgets of one pool hold different amounts and both are valid</td>
+</tr>
+<tr>
+  <td>A permission that hides an index, as a struct with a logical address field and a token at that address</td>
+  <td>Two of them are about different things. With the address as a type index it is <code>Fungible</code></td>
+</tr>
+<tr>
+  <td>An enum of which two variants may be held together</td>
+  <td>The snapshot keeps the tag</td>
+</tr>
+<tr>
+  <td>Logical data: a <code>Nat</code>, a <code>Seq</code>, a snapshot</td>
+  <td>Two different ones exist together freely</td>
+</tr>
+</tbody>
+</table>
+<p>Any permission can be made <code>Fungible</code> by putting what distinguishes two
+values into its type: an opaque identity as an index
+(<code>types.param.perm</code>, <code>types.logical.opaque</code>), created fresh with the
+permission.</p>
+<h3>Contracts hold only fungible types</h3>
+<p>Every entry of <code>needs</code> and <code>gives</code> has a <code>Fungible</code> type
+(<code>fn.contract.fungible</code>). <code>Fungible</code> builds on <code>Logical</code>, so the one
+requirement says two things about the second channel of a function. Its
+entries erase, so supplying one changes nothing that runs. And any two
+values that could be supplied are the same, so supplying one changes
+nothing that can be proved. <code>fn.contract.only</code> already keeps runtime
+values out; this rule also keeps out logical values that differ.</p>
+<p>A permission that is not <code>Fungible</code> is an ordinary parameter, as
+<code>fn.contract.ordinary</code> allows a proof to be, and every caller writes it.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>fn spend(pool: &amp;Pool, k: u32, b: &amp;mut Budget(pool.id))
+    needs(@(b.left &gt;= k))
+    gives(@(final(b).left === b.left - k))
+
+spend(&amp;pool, 5, &amp;mut b2);       // the caller says which budget pays</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>An interface that lets a method need an associated permission type bounds
+it: <code>type Needs: Fungible</code> in <code>Iterator</code> and <code>Pred</code>, and
+<code>type Deed&lt;k&gt;: Fungible</code> in <code>Scope</code>. A <code>move</code> closure's <code>Needs</code> is a
+tuple of the permissions its body borrows, which is <code>Fungible</code> when they
+are.</p>
+<h3>The type of an entry is determined by the call</h3>
+<p>The type of every entry is determined by what a call writes
+(<code>fn.contract.determined</code>). Nothing the call does not write is consulted:
+not a permission found in scope, and not an expected type. A generic
+parameter in an entry's type, logical or type, is one of two kinds.</p>
+<table>
+<thead>
+<tr>
+  <th>Kind</th>
+  <th>When</th>
+  <th>What fixes it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Determined</td>
+  <td>It also occurs in the type of an ordinary parameter, in a place it can be read back from</td>
+  <td>The argument's type</td>
+</tr>
+<tr>
+  <td>Explicit</td>
+  <td>It does not</td>
+  <td>The call: a generic argument, or an entry passed with <code>#</code> whose type shows the parameter. Failing both, a default its declaration gives</td>
+</tr>
+</tbody>
+</table>
+<p><code>r: Ref&lt;k, T&gt;</code> determines <code>k</code> and <code>T</code>, and <code>p: Ptr&lt;T&gt;</code> determines <code>T</code>. An
+expression over a parameter, as <code>p.addr</code> is, involves no generic parameter
+and needs nothing. A parameter that occurs only inside an associated type
+or under an operator is not determined, since the argument's type does not
+say what it was; it is explicit.</p>
+<p>A call fixes an explicit parameter by writing it, or by passing with <code>#</code>
+an entry whose type shows it: the caller has then said which permission
+it means, and the parameter is read back from that permission's type as
+it would be from an ordinary argument's. If a call does both, or passes
+two entries that show the parameter, that they agree is an obligation at
+the call, discharged as a hole as <code>perm.index-eq</code> discharges the indices
+of a passed permission. A call that does
+neither, with no default to take, is rejected whatever is in scope.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>fn read_one&lt;f: Frac&gt;(p: Ptr&lt;u8&gt;) -&gt; u8
+    needs(&amp;PointsTo&lt;u8&gt;(p.addr, f))     // f is explicit
+
+needs(a: &amp;PointsTo&lt;u8&gt;(p.addr, 1/2), b: &amp;PointsTo&lt;u8&gt;(p.addr, 1/4))
+read_one(p)                     // reject: f is not taken from a permission in scope
+read_one(p) # (&amp;b)              // b is passed, and its type makes f 1/4
+read_one&lt;1&gt;(q)                  // written: the entry is &amp;PointsTo&lt;u8&gt;(q.addr, 1)
+read_one&lt;1&gt;(p) # (&amp;a)           // reject: f is written as 1 and a has 1/2
+
+fn touch&lt;k: Lifetime&gt;() needs(&amp;Alive(k))    // k is explicit
+using (j, x) = xs.lend();
+using (k, y) = ys.lend();       // Alive(j) and Alive(k) are both in scope
+touch&lt;k&gt;();                     // Alive(j) is never looked at
+
+fn drain&lt;S: Source&gt;(x: S::Item) needs(&amp;S::Needs)    // S is explicit: it occurs only under S::Item
+drain&lt;Tape&gt;(x)                  // the entry is &amp;Tape::Needs</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>So each call, as written, has exactly one type for each entry, and a
+permission added to the scope cannot change which.</p>
+<p><strong>A default.</strong> A parameter that declares a default takes it where a call
+writes nothing, and a written argument overrides it. The default is part
+of the signature, so the type is still read from the declaration and the
+call.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>fn double&lt;A: Assurance = Proved&gt;(x: u32) -&gt; (r: u32) needs(&amp;A::Deed, ..)
+
+double(x)                       // A is Proved
+double&lt;Asserted&gt;(x)             // written, so the default is not used</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>This rule says what a default means for an entry. Which parameters may
+declare one, and how, is
+<a href="../../issues/generic-parameter-defaults/index.html">generic-parameter-defaults</a>:
+the parser accepts a default that is a type and not yet one that is a
+value.</p>
+<p><strong>A logical parameter has a second way to be written.</strong> A logical value
+can be an ordinary parameter, which is erased like the generic one, and
+the function's author chooses.</p>
+<table>
+<thead>
+<tr>
+  <th>Form</th>
+  <th>Declaration</th>
+  <th>Call</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Explicit generic parameter</td>
+  <td><code>fn read_one&lt;f: Frac&gt;(p: Ptr&lt;u8&gt;) needs(&amp;PointsTo&lt;u8&gt;(p.addr, f))</code></td>
+  <td><code>read_one&lt;1&gt;(p)</code></td>
+</tr>
+<tr>
+  <td>Ordinary logical parameter</td>
+  <td><code>fn read_one(p: Ptr&lt;u8&gt;, f: Frac) needs(&amp;PointsTo&lt;u8&gt;(p.addr, f))</code></td>
+  <td><code>read_one(p, 1/2)</code></td>
+</tr>
+<tr>
+  <td>The entry as an ordinary parameter, whose own type determines its indices</td>
+  <td><code>fn read_one&lt;f: Frac&gt;(p: Ptr&lt;u8&gt;, c: &amp;PointsTo&lt;u8&gt;(p.addr, f))</code></td>
+  <td><code>read_one(p, &amp;c)</code></td>
+</tr>
+</tbody>
+</table>
+<p>All three are erased, so none changes what runs, and an imported C
+function keeps C's signature. An ordinary argument may be any expression.
+What a generic argument may be when it is not a name or a literal is
+<a href="../../issues/generic-argument-expressions/index.html">generic-argument-expressions</a>.
+A type has only the first form.</p>
+<p><strong><code>gives</code>.</strong> For a <code>gives</code> entry more is known when it is given
+(<code>fn.contract.determined.gives</code>). A result value can name an index the
+function produces. A generic index mentioned only in a result type is
+still an argument to the declaration and must be fixed by the call. The
+entry's type may also mention the entries of <code>needs</code> by name and by state,
+which are fixed before the function returns.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>fn make() -&gt; (k: Lifetime) gives(Alive(k))  // the function makes k: a result determines it
+fn make&lt;k: Lifetime&gt;() gives(Alive(k))      // the caller picks k, and writes it: make&lt;k&gt;()
+
+fn open(p: Ptr&lt;u8&gt;)
+    needs(h: Header(p.addr))
+    gives(Range&lt;u8&gt;(p.addr, 0, h.len, 1))   // the range&#39;s bound is the header&#39;s state</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>In either block an entry may mention one written before it, and entries
+are taken in order.</p>
+<p>A nested lifetime does not displace the outer one. <code>Alive(j)</code> and
+<code>Alive(k)</code> are different types, and <code>Fungible</code> speaks only of two values
+of one type.</p>
+<h3>Finding the permission</h3>
+<p>With the type known, an entry that is not written is found by exactly that
+type (<code>fn.contract.find</code>). Types are compared as now: syntactically, after
+evaluation, with no arithmetic.</p>
+<table>
+<thead>
+<tr>
+  <th>In scope</th>
+  <th>Outcome</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>No permission of the type</td>
+  <td>Rejected, as now</td>
+</tr>
+<tr>
+  <td>One or more</td>
+  <td>One is taken</td>
+</tr>
+</tbody>
+</table>
+<p>The same holds at a return (<code>fn.contract.return</code>): each <code>gives</code> entry is
+found in the body's scope by exact type. A body that holds two
+permissions of the type gives one back and still has the other to account
+for.</p>
+<p>This is what makes the justification local. What a call asks for can be
+read from the signature and what the call writes. A permission added to
+the scope is either of the type needed, and then the same as the others,
+or of another type, and then not looked at. So adding one never makes a
+call's permission step fail, and changes nothing about the step but which
+of several equal permissions it takes. A proposition the contract states
+about the permission taken is then checked against that one
+(<code>fn.contract.find.choice</code>), so a fact known only of an older
+permission can stop proving it; the call names the one it means with <code>#</code>. Lookup is an exact match,
+with no search for a permission that makes the parameters come out.</p>
+<p><code>#</code> has three uses: to give a proof that a hole does not find, to say
+which of several equal permissions a call takes, and to fix an explicit
+parameter by passing the permission whose type shows it.</p>
+<h3>What it costs</h3>
+<p>The memory primitives are written today with <code>f</code>, <code>lo</code>, <code>hi</code> and <code>n</code> left
+to the permission found (<code>mem.trusted</code>), and <code>fn.contract.only</code> offers
+that as the way to spare a caller an index. Those parameters are explicit
+under this rule. The declarations stand as they are, and a call fixes each
+parameter in one of the two ways the rule gives.</p>
+<table>
+<thead>
+<tr>
+  <th>The call</th>
+  <th>Example</th>
+  <th>When</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Writes a generic argument</td>
+  <td><code>*cell_ref&lt;1&gt;(p)</code></td>
+  <td>The argument is a name or a literal</td>
+</tr>
+<tr>
+  <td>Passes the permission with <code>#</code></td>
+  <td><code>cell_ref(p) # (&amp;c)</code>, <code>range_at(p, i) # (&amp;r)</code></td>
+  <td>Always open. One passed permission fixes every index its type shows, and it is the way to give an index that is an expression, as <code>1/2</code> is</td>
+</tr>
+</tbody>
+</table>
+<p>A call that does neither is rejected, where today it is accepted if one
+permission in scope fits. <code>Scope::exit</code> has a key its <code>&amp;self</code> does not
+determine, and <code>using</code> fixes it when it calls <code>exit</code>. A default,
+<code>f: Frac = 1</code>, would let a read of a wholly owned cell write nothing.</p>
+<p>A function's author may still choose to take an index, or the permission,
+as an ordinary parameter. No declaration in the standard library is
+changed to do so.</p>
+<p>The weight falls on code that works with raw memory, and not on code that
+uses a container or a reference, whose arguments already determine every
+index.</p>
+<p>Two things are left to other work and are not part of this RFC: which
+parameters may declare a default
+(<a href="../../issues/generic-parameter-defaults/index.html">generic-parameter-defaults</a>),
+and what a written generic argument may be
+(<a href="../../issues/generic-argument-expressions/index.html">generic-argument-expressions</a>).
+The generic arguments this RFC's examples write are names and literals.</p>
+<h3>Which one is taken</h3>
+<p>Elaboration is deterministic (<code>elab.deterministic</code>), and a consumed
+permission that has a name can no longer be named, so the choice is fixed
+(<code>fn.contract.find.choice</code>): the permission with no name that came into
+scope last, or, where all have names, the named one that came into scope
+last. A permission with no name cannot be asked for later, so taking it
+first never takes a permission the programmer goes on to name.</p>
+<p>Reserve explicit argument places before selecting omitted arguments in
+declaration order. A shared selection may leave no eligible place for a
+later mutable requirement. The caller can name the mutable argument with
+<code>#</code>, which reserves that place before the shared search.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>needs(a: PointsTo&lt;u8&gt;(p.addr, 1/2), b: PointsTo&lt;u8&gt;(p.addr, 1/2))
+stash(p);                       // takes b
+stash(p) # (a);                 // accept: a is still here</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<h3>Contract arguments and tuple places</h3>
+<p>A positional <code>#</code> list supplies all entries in declaration order. A named
+list supplies the entries it names and leaves the rest to ordinary lookup
+or proof discharge. A caller can also bind a named subset of <code>gives</code>.
+Unbound outgoing entries have their ordinary unnamed scope.</p>
+<p>Unit has one value and still occupies a position in a full argument
+list. An exclusive tuple requirement borrows an actual tuple place:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>proverb</summary>
+<div class="slip"><pre>perm Left;
+perm Right;
+fn checkpoint() needs(mark: &amp;(), state: &amp;mut (Left, Right)) { }
+
+fn run() needs(pair: &amp;mut (Left, Right)) {
+    let mark: () = ();
+    checkpoint() # (&amp;mark, &amp;mut pair);
+    checkpoint() # {state: &amp;mut pair};
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>The sparse call supplies an implicit unit temporary for <code>mark</code>. The
+exclusive argument remains one borrow and one contract entry. The checked
+body can borrow disjoint fields of the tuple place under the normal place
+rules. Implicit scope hooks and bare proved operators supply unit in the
+same way, as recorded in
+<a href="../../issues/contract-unit-at-generated-calls/index.html">the generated-call decision</a>.</p>
+<h3>What is and is not guaranteed</h3>
+<p>For a call accepted under these rules, with <code>c</code> and <code>d</code> two permissions in
+scope of an entry's type:</p>
+<ul>
+<li>the program that runs is the same whichever is taken, since both erase;</li>
+<li>every proposition about the entry's state is true of <code>c</code> exactly when it
+is true of <code>d</code>, since <code>same(&amp;c, &amp;d)</code> proves the snapshots equal;</li>
+<li>a fact the call gives about <code>c</code> becomes that fact about <code>d</code> by <code>same</code>
+and a <code>rewrite</code>.</li>
+</ul>
+<p>So the choice changes which name is consumed and nothing else that <code>same</code>
+cannot restore. And a permission added to the scope changes at most that:
+which of several equal permissions a call takes. This is argued here and
+not proved; the proof belongs with the Lean reference for elaboration.</p>
+<p>One limit is deliberate. The equality is a fact of the logic, and a hole
+does not rewrite with an equality (<code>logic.eq.use</code>). A proposition known of
+<code>a</code> is therefore not found for <code>b</code> without a call of <code>same</code> and a
+<code>rewrite</code>, or without passing <code>a</code> with <code>#</code>. Elaboration does not insert
+either: nothing is rewritten that the programmer did not ask for. When a
+hole fails on the state of a permission that was taken from several, the
+diagnostic names the others and both remedies.</p>
+<h3>Authority travels in the same channel</h3>
+<p>The rules so far say what an entry may be. The rest of the design says
+what the channel is for beyond memory: <strong>authority is a permission or a
+value, never a name.</strong> It is a permission where there is nothing to hold
+at run time, and a value where there is. It reaches a function only
+through that function's inputs, and every chain of inputs starts at an
+entry.</p>
+<p>A permission that stands for authority is the simplest entry there is. Its
+type has no parameter, so the signature determines it
+(<code>fn.contract.determined</code>), and it has no state, so it is <code>Fungible</code>
+(<code>perm.fungible.builtin</code>). A call takes one from scope with nothing
+written.</p>
+<h3>Root permissions</h3>
+<p><code>Abort</code>, <code>Heap</code> and <code>Globals</code> are permission types declared by the
+specification, beside <code>Deed</code> (<code>perm.root</code>). They take no parameters and
+have no fields.</p>
+<ul>
+<li>No deed rule mentions them, so no Create, Split or Update yields one.</li>
+<li>They are not structs, so no literal builds one.</li>
+<li>No function, trusted or not, returns one that it was not given.</li>
+</ul>
+<p>A value of a root type therefore exists only because an entry was granted
+it. A root permission is otherwise an ordinary permission (<code>perm.value</code>):
+never <code>Copy</code>, but <code>Discard</code>, borrowed by <code>&amp;</code>, and allowed in a field
+(<code>perm.fields</code>). A use costs a line in the signature and nothing at the
+call:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>fn abort() -&gt; ! needs(&amp;Abort)
+fn assert(c: bool) needs(&amp;Abort) gives(@c)
+
+fn parse_port(s: &amp;str) -&gt; u16 needs(&amp;Abort) {
+    let n = parse_u32(s);
+    assert(n &lt; 65536);                 // &amp;Abort is taken from scope
+    n as u16                           // proved from the assert
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>A capability of a program's own is not a root. It is an ordinary
+permission that the program's code creates with the deed rules, and it
+needs nothing from an entry.</p>
+<p>Each root authorizes one abstract operation. What the operation does
+inside the host is part of it and needs no second root.</p>
+<table>
+<thead>
+<tr>
+  <th>Authority</th>
+  <th>Operation</th>
+  <th>Carried by</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>Abort</code></td>
+  <td>Ending the process in any way other than returning from the entry (<code>abort</code>, C <code>exit</code> or <code>_exit</code>, a signal that ends it)</td>
+  <td>The core's <code>abort</code>, and a trusted import that may end the process</td>
+</tr>
+<tr>
+  <td><code>Heap</code></td>
+  <td>Obtaining a block from the system allocator</td>
+  <td>The trusted import of the allocating function</td>
+</tr>
+<tr>
+  <td>The block deed <code>Block(SYS, a, n)</code></td>
+  <td>Returning that block</td>
+  <td>The trusted import of <code>free</code>. No root: giving back what is owned needs no new authority</td>
+</tr>
+<tr>
+  <td><code>Globals</code></td>
+  <td>Acquiring a <code>static mut</code></td>
+  <td><code>acquire</code></td>
+</tr>
+<tr>
+  <td>None</td>
+  <td>Writing a diagnostic line to standard error</td>
+  <td><code>debug</code>, the one exception (below)</td>
+</tr>
+</tbody>
+</table>
+<p>So the system allocator may map memory, <code>free</code> may unmap it and <code>abort</code>
+may raise a signal, each under its own authority. A function with two
+independent effects needs both.</p>
+<h3>Entries</h3>
+<p>The launcher grants the roots listed by the selected executable <code>main</code>,
+and the test harness those listed by a generated test entry
+(<code>test.permissions</code>). <code>Termination::report</code> needs <code>&amp;Abort</code>, and the
+harness passes it the <code>Abort</code> it granted the test.
+Each root is listed by value at most once. The checked entry declares no
+other requirements. An ordinary Proverb call of <code>main</code> supplies its
+requirements like any other call. The source contract remains checked
+before the permission arguments erase.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>fn main() -&gt; u32 needs(Abort, Heap, Globals) { .. }</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>Defined externs and C callbacks keep their existing entry rules. A
+separate designated foreign entry needs a rule for explicit designation,
+its grant and its ABI before it can be added.</p>
+<h3>Reach</h3>
+<p>Root permissions may be stored, lent and captured, so what a function can
+do is not read from its <code>needs</code> block alone. A function's <em>reach</em> for a
+root is everything through which it could use one.</p>
+<table>
+<thead>
+<tr>
+  <th>Source</th>
+  <th>Example</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Its <code>needs</code> block, with tuples and associated types of known implementations reduced (<code>perm.tuple</code>, <code>perm.lookup.normalize</code>)</td>
+  <td><code>needs(&amp;Abort)</code>, <code>needs(&amp;(Abort, Heap))</code></td>
+</tr>
+<tr>
+  <td>An associated permission of an abstract implementation</td>
+  <td><code>needs(&amp;A::Needs)</code>: whatever the caller's allocator names</td>
+</tr>
+<tr>
+  <td>The values of its parameters, <code>self</code> included, to any depth of field</td>
+  <td>A value holds <code>Heap</code> in a field</td>
+</tr>
+<tr>
+  <td>Closures it is passed</td>
+  <td>The body borrows permissions from where the closure was written (<code>fn.closure</code>), or carries them (<code>fn.closure.move.capture</code>)</td>
+</tr>
+<tr>
+  <td>Storage it has a permission for</td>
+  <td>An initialized cell holds what its stored value holds (<code>mem.cell.owns</code>)</td>
+</tr>
+<tr>
+  <td>Global storage, if <code>Globals</code> is itself in reach</td>
+  <td>A <code>static mut</code> whose stored value holds a permission</td>
+</tr>
+</tbody>
+</table>
+<p>A function performs the operation of a root only if that root is in its
+reach. Two weaker statements follow from a signature alone, without
+looking inside any type:</p>
+<ul>
+<li>a function cannot ask its caller for a root that its <code>needs</code> block does
+not list;</li>
+<li>a function all of whose parameter types hold no permission, take no
+closure and grant no storage has exactly the reach its <code>needs</code> block
+states.</li>
+</ul>
+<p>An interface whose methods list no root therefore limits what an
+implementation may request, not what it may do: a <code>drop</code> or a <code>fmt</code> can
+use a root that its receiver holds or that a closure it is passed carries.
+Reach through a private field is visible in the declarations of the
+parameter types, and a tool can print it. Making it empty by rule would
+take a class of types barred from holding a root, with a bound on every
+type parameter. That is not proposed.</p>
+<h3>Abort</h3>
+<p>The core's <code>abort</code> takes the permission as an operand: <code>abort(a)</code> with
+<code>a : &amp;Abort</code> (<code>ops.abort.authority</code>). A core function with an empty
+<code>needs</code> block and the body <code>abort</code> is rejected by the core checker.
+Elaboration is not trusted (<code>elab.untrusted</code>), so the rule has to be in
+the core and not only in the declaration of the library function. <code>Abort</code>
+is recognized by the core as a built-in type, not by a name looked up in a
+library.</p>
+<p>With trusted import contracts assumed, a run from the selected executable
+entry can reach controlled abort only when that entry receives <code>Abort</code>.
+Charter transfer and storage cannot produce an additional root grant.
+Stack exhaustion and non-termination are outside this claim.</p>
+<h3>No built-in operation tests at run time</h3>
+<p><code>+</code> is checked today: it tests at run time and aborts (<code>ops.split</code>). With
+<code>Abort</code> a permission that cannot stay. If <code>+</code> needed <code>&amp;Abort</code>, nearly
+every function would hold it and it would say nothing; and a function that
+held it for one reason would have tests in all of its arithmetic, with
+nothing at any of them to show it.</p>
+<p>So every built-in operation is proved (<code>ops.no-test</code>). That its result is
+a value of its type is an obligation at the use, discharged as a hole, and
+nothing is compiled for it. A test is always written.</p>
+<table>
+<thead>
+<tr>
+  <th>Written</th>
+  <th>What happens</th>
+  <th>Needs</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>a + b</code></td>
+  <td>No test</td>
+  <td>A proof that the sum fits, found as a hole</td>
+</tr>
+<tr>
+  <td><code>assert(a &lt;= u32::MAX - b); a + b</code></td>
+  <td>One test, which gives the fact the addition needs</td>
+  <td><code>&amp;Abort</code>, for the <code>assert</code></td>
+</tr>
+<tr>
+  <td><code>a.add&lt;Asserted&gt;(b)</code></td>
+  <td>A test at this operation; a failure aborts</td>
+  <td><code>&amp;Abort</code></td>
+</tr>
+</tbody>
+</table>
+<p>This applies to <code>+</code>, <code>-</code>, <code>*</code>, negation, the compound assignments, a
+narrowing <code>as</code>, and the division of the least signed value by -1. The
+operations that are proved today stay as they are. An <code>assert</code> discharges
+a later operation where <code>linear</code> can connect the two, which covers
+addition and subtraction. The bound of a multiplication is not linear, and
+there the <code>Asserted</code> form is the practical one.</p>
+<p>Then a program stops abnormally in one way, <code>abort</code>. A failed <code>assert</code>,
+an <code>Asserted</code> operation that fails and an allocation failure that the
+caller turns into an abort are library functions that call it. The checked
+primitives leave the core.</p>
+<h3>Assurance</h3>
+<p>A function that works on numbers is written once and lets its caller
+choose between a proof and a test. The choice is a type that implements a
+library interface (<code>ops.assurance</code>).</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>trait Assurance {
+    type Deed: ?Discard + Fungible;         // what handling a failure needs
+    logic fn exempt() -&gt; Prop;               // whether a false bound is handled at run time
+    fn fail() -&gt; ! needs(&amp;Deed, @(exempt()));
+}
+
+struct Proved;                               // the bound is proved
+struct Asserted;                             // the bound is tested, and a failure aborts
+
+impl Assurance for Proved {
+    type Deed = ();
+    logic fn exempt() -&gt; Prop { False }
+    fn fail() -&gt; ! needs(&amp;(), no: @(Proved::exempt())) { unreachable(no) }
+}
+
+impl Assurance for Asserted {
+    type Deed = Abort;
+    logic fn exempt() -&gt; Prop { True }
+    fn fail() -&gt; ! needs(&amp;Abort, @(Asserted::exempt())) { abort() }
+}
+
+impl Asserted {
+    logic fn exempted() -&gt; @(Asserted::exempt()) { _ }    // the fact a caller that asserts states
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>An operation with the bound <code>p</code> needs a proof of <code>A::exempt() || p</code>.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>impl u32 {
+    pub fn add&lt;A: Assurance&gt;(self, b: u32) -&gt; (r: u32)
+        needs(&amp;A::Deed, @(A::exempt() || self + b &lt; pow2(32)))
+        gives(@(r === self + b))
+    {
+        let (r, over) = self.overflowing_add(b);
+        if over { A::fail() }              // over says the sum does not fit, so the bound leaves A::exempt()
+        r
+    }
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>No ordinary parameter mentions <code>A</code>, so it is an explicit parameter
+(<code>fn.contract.determined</code>): a call writes it, and nothing in scope chooses
+it. With a default, <code>A: Assurance = Proved</code>, a call that wants the proved
+form writes nothing. The two entries are a permission of an associated type that
+the interface bounds and a proof, so both are <code>Fungible</code>.</p>
+<table>
+<thead>
+<tr>
+  <th>The call writes</th>
+  <th>It owes</th>
+  <th>How it is met</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>a.add&lt;Proved&gt;(b)</code>, or <code>a + b</code></td>
+  <td><code>&amp;()</code>, and <code>Proved::exempt() \|\| p</code></td>
+  <td>A hole proves <code>p</code>; <code>linear</code> then has the disjunction, with <code>Proved::exempt()</code> an atom it need not know</td>
+</tr>
+<tr>
+  <td><code>a.add&lt;Asserted&gt;(b)</code></td>
+  <td><code>&amp;Abort</code>, and <code>Asserted::exempt() \|\| p</code></td>
+  <td>The fact <code>Asserted::exempt()</code>, stated once in the function with the lemma <code>Asserted::exempted</code></td>
+</tr>
+<tr>
+  <td><code>a.add&lt;A&gt;(b)</code>, in a function with its own <code>A</code></td>
+  <td><code>&amp;A::Deed</code>, and <code>A::exempt() \|\| p</code></td>
+  <td><code>linear</code>, from the function's own bound <code>A::exempt() \|\| q</code> and what relates <code>q</code> to <code>p</code></td>
+</tr>
+</tbody>
+</table>
+<p><code>a + b</code> means what <code>a.add&lt;Proved&gt;(b)</code> means, and each operator likewise,
+but it lowers to a primitive of the core with the bound as a proof
+operand, so no dictionary is passed and no branch is compiled in any
+build. The language knows which method each operator names. It knows nothing else of
+<code>Assurance</code>, <code>Proved</code> or <code>Asserted</code>, which are ordinary library
+declarations, and a program may write another implementation.</p>
+<p>A function over numbers, written once:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>fn sum&lt;A: Assurance&gt;(xs: &amp;[u32]) -&gt; (t: u32)
+    needs(&amp;A::Deed, @(A::exempt() || total(xs) &lt; pow2(32)))
+    gives(@(t === total(xs)))
+{
+    let mut t = 0u32;
+    let mut i = 0usize;
+    let mut le: @(i &lt;= xs.len()) = _;
+    let mut acc: @(t === prefix_sum(xs, i)) = _;
+    while i &lt; xs.len() {
+        let step = prefix_step(xs, i);                 // the sum through i
+        let mono = prefix_mono(xs, i + 1, xs.len(), _);  // is at most the total
+        t = t.add&lt;A&gt;(xs[i]);       // A::exempt() || t + xs[i] &lt; pow2(32): linear, from the bound, acc, step, mono
+        i += 1;                    // proved: i &lt; xs.len()
+        le = _;
+        acc = _;
+    }
+    t
+}
+
+fn report(xs: &amp;[u32]) -&gt; u32 needs(&amp;Abort) {
+    prove(Asserted::exempt()) by Asserted::exempted();
+    sum&lt;Asserted&gt;(xs)              // tested; nothing more to prove
+}
+
+fn exact(xs: &amp;[u32]) -&gt; u32 needs(@(total(xs) &lt; pow2(32))) {
+    sum&lt;Proved&gt;(xs)                // no test; the bound is owed
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>The whole program, with the lemmas, is
+<code>litmus-packages/ops-assurance/generic-over-assurance.accept.json</code>.</p>
+<p>What is compiled is what any generic compiles to (<code>gen.compile</code>).</p>
+<table>
+<thead>
+<tr>
+  <th></th>
+  <th>An operator, or a method at <code>Proved</code> or <code>Asserted</code></th>
+  <th>The body of a function generic in <code>A</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Release build</td>
+  <td><code>Proved</code>: the branch to <code>fail</code> cannot be reached and is not compiled. <code>Asserted</code>: a test</td>
+  <td>Specialized, so the same. A function used with both is compiled twice</td>
+</tr>
+<tr>
+  <td>Development build</td>
+  <td>The same</td>
+  <td>One copy that takes a dictionary whose one member at run time is <code>fail</code>. The test is compiled; at <code>Proved</code> it cannot succeed, and it is still there</td>
+</tr>
+</tbody>
+</table>
+<p>So a bare operator compiles no test in any build, and neither does a
+method at <code>Proved</code>. A function generic in <code>A</code> has no test in a release
+build at <code>Proved</code>, and in a development build has one that cannot fire.</p>
+<p>The property behind this, for the model to prove: a function checked with
+<code>A</code> abstract reaches <code>fail</code> only where the bound it was given is false. It
+holds because <code>fail</code> needs <code>A::exempt()</code>, which the body can get only from
+the bound it was given together with a proof that the bound's other half
+is false, or from a contradiction.</p>
+<h3>Conversion with <code>as</code></h3>
+<p><code>x as T</code> is defined between integer types, and from <code>char</code> to <code>u32</code>, and
+never changes a value (<code>ops.as.value</code>). Which of two cases applies is
+decided from the two types.</p>
+<table>
+<thead>
+<tr>
+  <th>Case</th>
+  <th>Examples</th>
+  <th>Obligation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Every value of the source type is a value of <code>T</code></td>
+  <td><code>u8 as u32</code>, <code>u32 as i64</code>, <code>char as u32</code></td>
+  <td>None</td>
+</tr>
+<tr>
+  <td>Some value is not</td>
+  <td><code>u32 as u8</code>, <code>i32 as u32</code>, <code>u64 as i32</code></td>
+  <td>That <code>x</code> is a value of <code>T</code></td>
+</tr>
+</tbody>
+</table>
+<p>Nothing else is converted by <code>as</code>: not <code>bool</code>, not a float, not a pointer.
+A <code>bool</code> is not a number, and a conversion that can change a value has a
+name.</p>
+<table>
+<thead>
+<tr>
+  <th>Written</th>
+  <th>Result</th>
+  <th>Needs</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>x as u8</code></td>
+  <td>The value, with no test</td>
+  <td>A proof that <code>x &lt;= 255</code></td>
+</tr>
+<tr>
+  <td><code>u8::narrow&lt;Asserted&gt;(x)</code></td>
+  <td>The value, tested</td>
+  <td><code>&amp;Abort</code></td>
+</tr>
+<tr>
+  <td><code>u8::try_from(x)</code></td>
+  <td>An <code>Option</code></td>
+  <td>Nothing</td>
+</tr>
+<tr>
+  <td><code>u8::truncate(x)</code></td>
+  <td>The low 8 bits; the value may change</td>
+  <td>Nothing</td>
+</tr>
+</tbody>
+</table>
+<p><code>x as u8</code> is <code>u8::narrow&lt;Proved&gt;(x)</code>. <code>as</code> is not bound to an interface
+that a program implements. No arithmetic operator is, and a conversion of
+a program's own type is a method with a name.</p>
+<h3>Allocation</h3>
+<p>There is one family of containers. Each takes its allocator at every call
+that may allocate or free, as <code>mem.containers</code> says, and none is bound to
+an allocator by its type (<code>mem.alloc.heap</code>). <code>Vec&lt;a, T&gt;</code> is the container
+written <code>VecIn&lt;a, T&gt;</code> today, and the <code>Vec&lt;T&gt;</code> of <code>mem.containers.sys</code> goes.</p>
+<p>The allocator says which memory is meant. Whether it may be used is an
+associated permission of the interface, as <code>Iterator</code> has one
+(<code>gen.trait.perm</code>):</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>interface Allocator&lt;by: AllocId&gt; {
+    type Needs: ?Discard + Fungible;
+    fn alloc(&amp;mut self, size: usize, align: usize) -&gt; (r: Option&lt;Raw&lt;by&gt;&gt;) needs(&amp;Needs, ..) gives(..);
+    fn free(&amp;mut self, p: Ptr&lt;u8&gt;, size: usize) needs(Block(by, p.addr, size), ..);
+}
+
+struct System;                                           // no size; anyone may make one
+impl Allocator&lt;SYS&gt; for System { type Needs = Heap; .. } // inert without &amp;Heap; an arena&#39;s Needs is ()
+
+impl&lt;a: AllocId, T: ?Discard&gt; Vec&lt;a, T&gt; {
+    fn new() -&gt; Vec&lt;a, T&gt;
+    fn push&lt;A: Allocator&lt;a&gt;&gt;(&amp;mut self, alloc: &amp;mut A, x: T) -&gt; Result&lt;(), T&gt; needs(&amp;A::Needs)
+    fn deinit&lt;A: Allocator&lt;a&gt;&gt;(self, alloc: &amp;mut A) needs(@(self.len == 0))
+}
+
+fn main() -&gt; u32 needs(Heap) {
+    let mut sys = System;
+    let mut v: Vec&lt;SYS, u8&gt; = Vec::new();
+    ..                                  // v.push(&amp;mut sys, x) takes &amp;Heap from scope
+    v.clear();
+    v.deinit(&amp;mut sys);
+    0u32
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p><code>alloc: &amp;mut A</code> determines <code>A</code>, so <code>&amp;A::Needs</code> is determined
+(<code>fn.contract.determined</code>), and a function that takes an allocator states
+the allocator's need. <code>free</code> needs none: the block deed is the authority
+to give memory back. The root is borrowed and not held by the allocator so
+that it can be lent to any number at once: a second <code>System</code>, or another
+allocator with the same need.</p>
+<p>What this costs is stated plainly, since it is the larger half of the
+change.</p>
+<ul>
+<li><strong>No container implements <code>Drop</code>.</strong> Each is <code>!Discard</code> and is ended by
+<code>deinit</code>, with its allocator, on every path out of its scope.</li>
+<li><strong><code>?</code> is refused while a container is live</strong> (<code>ops.try.linear</code>).
+<a href="https://github.com/nikhilgarg28/proverb/pull/45">RFC 0002</a> proposes to
+check that against the scopes an exit leaves and adds <code>try</code> blocks, which
+lets the release be written once after the block. It adds no automatic
+disposal, and
+<a href="../../issues/cleanup-on-early-exit/index.html">cleanup on early exit</a> stays
+open.</li>
+<li><strong>A function that would rather stop than fail says so</strong>:
+<code>v.push(&amp;mut sys, x).or_abort()</code>, which needs <code>&amp;Abort</code>.</li>
+<li><strong>Interfaces with fixed signatures cannot allocate.</strong> A container has no
+<code>Clone</code>; it has a method that takes an allocator. The same holds of
+collecting an iterator and of formatting into an owned string.</li>
+</ul>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>// Reads `file` to its end, telling `progress` how many bytes have arrived.
+// The runtime&#39;s method names are illustrative.
+fn slurp&lt;I: Fs, a: AllocId, A: Allocator&lt;a&gt;&gt;(io: &amp;mut I, file: &amp;File, alloc: &amp;mut A, progress: |usize|)
+    -&gt; Result&lt;Vec&lt;a, u8&gt;, LoadError&gt;
+    needs(&amp;A::Needs)
+{
+    let mut out: Vec&lt;a, u8&gt; = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        let n = match io.read(file, &amp;mut chunk) {                    // (1)
+            Ok(n) =&gt; n,
+            Err(e) =&gt; { out.clear(); out.deinit(alloc); return Err(LoadError::Io(e)) }
+        };
+        if n == 0 { break }
+        match out.extend(alloc, &amp;chunk[0..n]) {                      // (2)
+            Ok(_) =&gt; {}
+            Err(_) =&gt; { out.clear(); out.deinit(alloc); return Err(LoadError::NoMemory) }
+        }
+        progress(out.len());                                         // (3)
+    }
+    Ok(out)
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<table>
+<thead>
+<tr>
+  <th>Point</th>
+  <th>What happens</th>
+  <th>Authorized by</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>(1)</td>
+  <td>A read</td>
+  <td>The supplied <code>io</code> interface and its checked contract</td>
+</tr>
+<tr>
+  <td>(2)</td>
+  <td>A block from an allocator</td>
+  <td><code>&amp;A::Needs</code>, in <code>needs</code>. For <code>System</code> that is <code>&amp;Heap</code>; for an arena, nothing</td>
+</tr>
+<tr>
+  <td>(2) on failure</td>
+  <td>An error value. Nothing aborts</td>
+  <td>Nothing: <code>slurp</code> has no <code>Abort</code> in its <code>needs</code> block</td>
+</tr>
+<tr>
+  <td><code>chunk[0..n]</code></td>
+  <td>Proved: <code>read</code> gives <code>n &lt;= chunk.len()</code></td>
+  <td>Nothing</td>
+</tr>
+<tr>
+  <td>(3)</td>
+  <td>Whatever the closure does</td>
+  <td>What the closure's writer lent it. If that includes <code>Abort</code>, this call of <code>slurp</code> can stop the process</td>
+</tr>
+<tr>
+  <td>Each early return</td>
+  <td><code>out</code> is emptied and returned to <code>alloc</code> by hand</td>
+  <td>The block deed <code>out</code> holds</td>
+</tr>
+</tbody>
+</table>
+<h3>The operating system</h3>
+<p>A root for additional operating-system effects is deferred. Existing
+trusted-import rules continue to govern those effects. A later host API
+can determine the ownership and sharing policy of any additional root.</p>
+<h3>Global state</h3>
+<p><code>acquire</code> of a <code>static mut</code> needs <code>&amp;Globals</code> (<code>static.mut.globals</code>).
+<code>release</code> needs nothing beyond the permission it returns. <code>Globals</code> gates
+acquisition and nothing after it: what <code>acquire</code> gives is an ordinary
+memory permission, and whoever is lent it may write the storage. So a
+function without <code>Globals</code> in its reach begins no access to mutable global
+storage, and may still change storage that was acquired and lent to it.</p>
+<h3>What stays ambient</h3>
+<p><code>debug</code> (<code>text.debug</code>) is a diagnostic exception. It writes outside the
+program with no authority, changes nothing a contract can see, and a
+build setting removes every call. Every statement here that a function or
+a program touches nothing outside itself is true up to <code>debug</code>.</p>
+<h3>Trusted imports</h3>
+<p>A trusted declaration already asserts a frame: that the function touches
+no storage the program holds a permission for, beyond what its <code>needs</code>
+block takes (<code>trust.import.all-trusted</code>). The assertion grows by one
+clause (<code>trust.import.roots</code>): the function performs no operation of a
+root unless its <code>needs</code> block borrows that root. For example, an import
+that can end the process lists <code>&amp;Abort</code>. Its declaration appears in the
+build trust report. A trusted declaration also may not give a root, or a
+value of a type that holds one, unless it takes that root by value
+(<code>trust.import.roots.give</code>). Unlike the clause above, this is checked on
+the declaration: without it, <code>trusted fn grant() gives(Abort);</code> would
+bring a root into existence that no entry was granted.</p>
+<p>The existing package and dependency trust rules continue to apply.</p>
+<h3>What can be concluded</h3>
+<table>
+<thead>
+<tr>
+  <th>Not in the function's reach</th>
+  <th>Then, up to <code>debug</code>, up to exhausting its stack, and given true trusted contracts</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>Abort</code></td>
+  <td>It does not end the process</td>
+</tr>
+<tr>
+  <td><code>Heap</code></td>
+  <td>It obtains no block from the system allocator. It may return one it owns</td>
+</tr>
+<tr>
+  <td><code>Globals</code></td>
+  <td>It acquires no <code>static mut</code></td>
+</tr>
+</tbody>
+</table>
+<p>From a signature alone, each row holds with &quot;not requested from the
+caller&quot; in place of &quot;not in reach&quot;. And of any function at all: it
+contains no test that it does not write.</p>
+<h3>Order of work</h3>
+<p>Start with the independent model for charter operations, generic
+permission argument admission, retained unit arguments and exclusive tuple
+places. Reuse the existing generic Core and checked trait law machinery.
+Build declaration checks and determinacy, then positional and sparse named
+arguments, deterministic lookup, and diagnostics. Implement and compare the
+Rust checker and the Lean model. Use the staged compiler milestones in
+<a href="../../issues/compiler-foundations/index.html">compiler foundations</a>.</p>
+<p>The root grant and the abort operand are a separate model-first slice.
+Prepare proof evidence and complete the F23 audit before changing bare
+arithmetic, casts or checked primitive lowering. Integrate the allocator
+against the permission and root slices.</p>
+<h2>Rules</h2>
+<p>Proposed text is in <code>spec/18-proposed-fungible-contracts.md</code>, a chapter of
+its own so that no accepted chapter is edited. It ends with the revisions
+to existing rules that acceptance would make.</p>
+<table>
+<thead>
+<tr>
+  <th>Rule</th>
+  <th>Examples</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>perm.fungible</code></td>
+  <td><code>litmus-packages/perm-fungible/agreeing-state.accept.json</code>, <code>litmus-packages/perm-fungible/independent-state.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>perm.fungible.same.kind</code></td>
+  <td><code>litmus-packages/perm-fungible/pure-concrete-law.accept.json</code>, <code>litmus-packages/perm-fungible/abstract-law-as-term.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>perm.fungible.builtin</code></td>
+  <td><code>litmus-packages/perm-fungible/deed-proof-tuple.accept.json</code>, <code>litmus-packages/perm-fungible/struct-not-declared.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>fn.contract.fungible</code></td>
+  <td><code>litmus-packages/fn-fungible/state-as-parameter.accept.json</code>, <code>litmus-packages/fn-fungible/state-in-needs.reject.json</code>, <code>litmus-packages/fn-fungible/state-as-result.accept.json</code>, <code>litmus-packages/fn-fungible/state-in-gives.reject.json</code>, <code>litmus-packages/fn-fungible/associated-bounded.accept.json</code>, <code>litmus-packages/fn-fungible/associated-unbounded.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>fn.contract.determined</code></td>
+  <td><code>litmus-packages/fn-determined/lifetime-from-reference.accept.json</code>, <code>litmus-packages/fn-determined/lifetime-written.accept.json</code>, <code>litmus-packages/fn-determined/lifetime-not-written.reject.json</code>, <code>litmus-packages/fn-determined/fraction-written.accept.json</code>, <code>litmus-packages/fn-determined/fraction-not-written.reject.json</code>, <code>litmus-packages/fn-determined/entry-passed.accept.json</code>, <code>litmus-packages/fn-determined/entry-passed-disagrees.reject.json</code>, <code>litmus-packages/fn-determined/type-parameter-written.accept.json</code>, <code>litmus-packages/fn-determined/type-parameter-not-written.reject.json</code>, <code>litmus-packages/fn-determined/default-taken.accept.json</code>, <code>litmus-packages/fn-determined/fraction-as-parameter.accept.json</code>, <code>litmus-packages/fn-determined/lifetime-as-parameter.accept.json</code>, <code>litmus-packages/fn-determined/permission-as-parameter.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>fn.contract.determined.gives</code></td>
+  <td><code>litmus-packages/fn-determined/result-determines.accept.json</code>, <code>litmus-packages/fn-determined/gives-mentions-needs.accept.json</code>, <code>litmus-packages/fn-determined/gives-parameter-not-written.reject.json</code>, <code>litmus-packages/fn-determined/expected-result-does-not-fix.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>fn.contract.find</code></td>
+  <td><code>litmus-packages/fn-find/two-halves.accept.json</code>, <code>litmus-packages/fn-find/return-either.accept.json</code>, <code>litmus-packages/fn-find/other-fraction.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>fn.contract.find.choice</code></td>
+  <td><code>litmus-packages/fn-find/latest-taken.accept.json</code>, <code>litmus-packages/fn-find/taken-then-named.reject.json</code>, <code>litmus-packages/fn-find/unnamed-before-named.accept.json</code>, <code>litmus-packages/fn-find/reserved-explicit.accept.json</code>, <code>litmus-packages/fn-find/competing-implicit.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>fn.contract.explicit.named</code></td>
+  <td><code>litmus-packages/fn-contract-entries/sparse-input.accept.json</code>, <code>litmus-packages/fn-contract-entries/sparse-output.accept.json</code>, <code>litmus-packages/fn-contract-entries/duplicate-name.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>fn.contract.unit</code></td>
+  <td><code>litmus-packages/fn-contract-entries/positional-unit.accept.json</code>, <code>litmus-packages/fn-contract-entries/missing-positional-unit.reject.json</code>, <code>litmus-packages/fn-contract-entries/implicit-unit.accept.json</code>, <code>litmus-packages/fn-contract-entries/aliased-explicit-unit.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>perm.tuple.mut</code></td>
+  <td><code>litmus-packages/fn-contract-entries/borrow-tuple-place.accept.json</code>, <code>litmus-packages/fn-contract-entries/borrow-separate-places.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>perm.root</code></td>
+  <td><code>litmus-packages/perm-root/borrowed-down.accept.json</code>, <code>litmus-packages/perm-root/held-in-a-field.accept.json</code>, <code>litmus-packages/perm-root/made-from-nothing.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>fn.entry.roots</code></td>
+  <td><code>litmus-packages/fn-entry/main-lists-roots.accept.json</code>, <code>litmus-packages/fn-entry/extern-cannot-request-root.reject.json</code>, <code>litmus-packages/fn-entry/main-lists-a-proof.reject.json</code>, <code>litmus-packages/fn-entry/entry-called-without-root.reject.json</code>, <code>litmus-packages/fn-entry/main-lists-a-root-twice.reject.json</code>, <code>litmus-packages/fn-entry/main-borrows-a-root.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>ops.abort.authority</code></td>
+  <td><code>litmus-packages/ops-abort/abort-with-authority.accept.json</code>, <code>litmus-packages/ops-abort/abort-without-authority.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>ops.no-test</code></td>
+  <td><code>litmus-packages/ops-no-test/increment-below-bound.accept.json</code>, <code>litmus-packages/ops-no-test/assert-then-add.accept.json</code>, <code>litmus-packages/ops-no-test/increment-unbounded.reject.json</code>, <code>litmus-packages/ops-no-test/abort-does-not-excuse.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>ops.as.value</code></td>
+  <td><code>litmus-packages/ops-as/widening.accept.json</code>, <code>litmus-packages/ops-as/narrowing-bounded.accept.json</code>, <code>litmus-packages/ops-as/narrowing-unbounded.reject.json</code>, <code>litmus-packages/ops-as/bool-source.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>ops.assurance</code></td>
+  <td><code>litmus-packages/ops-assurance/asserted-method.accept.json</code>, <code>litmus-packages/ops-assurance/generic-over-assurance.accept.json</code>, <code>litmus-packages/ops-assurance/asserted-without-abort.reject.json</code>, <code>litmus-packages/ops-assurance/assurance-not-written.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>mem.alloc.heap</code></td>
+  <td><code>litmus-packages/mem-heap/system-needs-heap.accept.json</code>, <code>litmus-packages/mem-heap/generic-states-the-need.accept.json</code>, <code>litmus-packages/mem-heap/push-without-heap.reject.json</code>, <code>litmus-packages/mem-heap/container-not-released.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>static.mut.globals</code></td>
+  <td><code>litmus-packages/static-globals/acquire-with-globals.accept.json</code>, <code>litmus-packages/static-globals/lent-storage-written.accept.json</code>, <code>litmus-packages/static-globals/acquire-without-globals.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>trust.import.roots</code></td>
+  <td><code>litmus-packages/trust-roots/import-lists-abort.accept.json</code>, <code>litmus-packages/trust-roots/call-without-abort.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>trust.import.roots.give</code></td>
+  <td><code>litmus-packages/trust-roots/import-returns-root-taken.accept.json</code>, <code>litmus-packages/trust-roots/import-mints-root.reject.json</code>, <code>litmus-packages/trust-roots/import-mints-root-in-field.reject.json</code></td>
+</tr>
+</tbody>
+</table>
+<p>The examples are single programs written as package cases. A new file
+under <code>litmus/</code> adds a line to the recorded results in
+<code>compiler/crates/*/tests/litmus.txt</code>, and a design pull request may not
+change <code>compiler/</code>. A package case is parsed and nothing more, which is
+all that can be said of these examples today. They move to <code>litmus/</code> with
+the build work.</p>
+<p>Existing examples keep their verdicts and their programs in this pull
+request. F6 asks the owner to approve one retirement, six source rewrites,
+and withdrawal of the old selection rule. The six rewrites preserve
+the stated outcomes and the targeted rejections.</p>
+<ul>
+<li><p><code>litmus/fn-contract/perm-ambiguous.reject.prvb</code> is retired. It expects a
+lookup to fail because two halves are in scope. Its <code>read_one</code> leaves
+<code>f</code> to the permission found, so the call is now rejected for leaving <code>f</code>
+out instead;
+<code>litmus-packages/fn-find/two-halves.accept.json</code> asks its question with
+the fraction given.</p>
+</li>
+<li><p><code>litmus/ops-using/deed-to-helper.reject.prvb</code>: the call <code>relay()</code>
+becomes <code>relay&lt;k&gt;()</code>; the declaration stands. Verdict and error
+unchanged.</p>
+</li>
+<li><p><code>litmus/static-mut/static-mut-acquire.accept.prvb</code> and
+<code>litmus/static-mut/static-mut-initial-value.reject.prvb</code>: <code>*cell_ref(p)</code>
+becomes <code>*cell_ref&lt;1&gt;(p)</code>. Verdicts and error unchanged.</p>
+</li>
+<li><p><code>litmus/mem-alloc/free-interior.reject.prvb</code>: the call of <code>free</code> writes
+its size as a generic argument. Verdict and error unchanged.</p>
+</li>
+<li><p><code>litmus/mem-cell/nested-ownership.accept.prvb</code>: attach each explicit
+argument to the call that borrows it, as in
+<code>(cell_ref(p) # (&amp;r1)).len()</code>. The supplied permission now fixes the
+index of <code>cell_ref</code>. Verdict unchanged.</p>
+</li>
+<li><p><code>litmus/types-logical/snapshot-grants-nothing.reject.prvb</code>: spell
+<code>cell_ref&lt;1&gt;(p) # (&amp;s)</code>. The snapshot cannot fix a permission index.
+The explicit index lets this case continue to reject the snapshot
+as authority.</p>
+</li>
+</ul>
+<p><code>litmus/mem-alloc/free-with-empty-block.reject.prvb</code> keeps its explicit
+<code>#</code> argument, which fixes the primitive's indices before permission
+checking.</p>
+<p>These are every call of <code>cell_ref</code> and of the C <code>free</code> under <code>litmus/</code>,
+and the one call there of a function with a generic parameter that no
+ordinary parameter mentions. No decided example calls a range primitive. No
+decided example has an entry that is not <code>Fungible</code>: every permission in a
+<code>needs</code> or <code>gives</code> block under <code>litmus/</code> is a memory permission, <code>Block</code>
+or <code>Alive</code>.</p>
+<p>Three notes on the examples of the second part.</p>
+<ul>
+<li><code>trust.import.roots</code> has no example that rejects a declaration. A
+trusted declaration is not checked against the function it describes;
+that is what trusted means. Its rejected example is a caller that lacks
+the root the declaration lists. <code>trust.import.roots.give</code> is checked on
+the declaration, and its rejected example is a declaration.</li>
+<li><code>ops.abort.authority</code> has no example in the core's own syntax. Its two
+examples are source programs; the core checker's rejection of an <code>abort</code>
+with no operand is an example for the build work to add beside the
+model.</li>
+<li>The rejected examples of <code>fn.entry.roots</code> and <code>ops.assurance</code> that cite
+a second rule are rejected by that rule, <code>fn.contract.find</code>,
+<code>fn.pointer.from</code> or <code>fn.contract.determined</code>, applied where the first
+says it applies.</li>
+</ul>
+<p>The second part touches a wider set of decided examples. The refreshed
+<a href="../../issues/assurance-arithmetic/index.html">static audit</a> covers the 364 decided
+source examples and 1,024 tracked Core cases at <code>06b8361a</code>. It identified
+93 candidate source files and flags the 13 files with existing parser
+errors for manual review. The F23 reading of 2026-12-08, at <code>715732c2</code>
+with 1,450 tracked Core cases, classifies each of them in the same issue,
+under &quot;F23 audit of decided examples&quot;: per example, whether it keeps its
+verdict, needs a bound, needs <code>&amp;Abort</code>, an allocator's <code>Needs</code> or
+<code>&amp;Globals</code>, or keeps its code with a new message. In Core the change is
+two changes to the model's exporter (the shared <code>assert</code> and the
+arithmetic helpers) and the split of three overflow cases. The reading is
+static; the verdicts are confirmed when the checker runs them.</p>
+<h2>Interactions</h2>
+<table>
+<thead>
+<tr>
+  <th>Area</th>
+  <th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Types and interfaces</td>
+  <td>One interface, <code>Fungible</code>, in <code>std::perm</code>. <code>Needs</code> in <code>Iterator</code> and <code>Pred</code> and <code>Deed&lt;k&gt;</code> in <code>Scope</code> are bounded by it. Three built-in permission types. A library interface <code>Assurance</code> with two implementations, which the language does not know. <code>Allocator</code> gains an associated permission <code>Needs</code>. <code>()</code> is said to be both a logical and a runtime type</td>
+</tr>
+<tr>
+  <td>Contracts, logic and proofs</td>
+  <td>Entries of <code>needs</code> and <code>gives</code> are <code>Fungible</code> and determined by what a call writes: its ordinary arguments and its generic arguments, written or defaulted, and for <code>gives</code> the results and the <code>needs</code> entries. That holds of proof entries too: a generic parameter in a proposition is determined or explicit like any other. Proof entries are discharged as holes, as now. <code>same</code> is a law like any other and is called like one</td>
+</tr>
+<tr>
+  <td>Ownership and permissions</td>
+  <td>A permission that is not <code>Fungible</code> travels as a parameter or a result. <code>perm.state.choose</code> is withdrawn. State stays state: <code>perm.state</code> and <code>perm.state.why</code> are unchanged</td>
+</tr>
+<tr>
+  <td>Erasure and runtime behavior</td>
+  <td>The first part: none. Permissions erased before and erase now. The second: root permissions erase. No built-in operation compiles a test; a test is compiled where the source writes one, and in a development build inside a function generic in its assurance</td>
+</tr>
+<tr>
+  <td>Modules, compilation and caching</td>
+  <td>Whether a type is <code>Fungible</code> is read from its implementations, and which parameters of an entry are explicit from its own signature; both are worked out once, at the declaration. At a call the type looked up follows from the arguments, so lookup is an exact match on a type and unifies nothing against the scope</td>
+</tr>
+<tr>
+  <td>C interoperability</td>
+  <td>An imported function whose contract leaves an index to the permission found, as <code>free</code> does, has it fixed at the call, by a generic argument or by the permission passed; its declaration stands, and nothing of this is seen at run time. An imported function lists the roots of what it does. Defined <code>extern fn</code> and C callbacks keep the existing entry rules</td>
+</tr>
+<tr>
+  <td>Diagnostics</td>
+  <td>Four new errors: an entry that is not <code>Fungible</code>, at the declaration, saying to pass it as a parameter or result; an associated type without the bound; a call that fixes no value for an explicit parameter with no default, naming the parameter, where it is declared and the two ways to fix it, and saying that nothing in scope is used to choose it; a generic argument and a passed entry that disagree, showing both; a permission named after a lookup took it, pointing at the lookup. A failed lookup names the one exact type it wanted. A failed proposition about a permission taken from several names the others. From the second part: a missing root names the root, what it authorizes and the nearest entry that could list it; an arithmetic bound that cannot be proved shows the bound, the facts and the gap, and names the three ways to meet it (a fact, an <code>assert</code>, an <code>Asserted</code> operation); a container that leaves scope unreleased names its <code>deinit</code>; an entry that needs something other than a root says what an entry may need</td>
+</tr>
+<tr>
+  <td>Trust model and Lean model</td>
+  <td>The first part adds no trust: no trusted declaration, and the deed rules are used as they are; the core and its model do not change; the Lean references for type checking and elaboration gain the checks, and the claim of &quot;What is and is not guaranteed&quot; is to be proved there. The second part adds a trusted rule, the grant at an entry, and an assumption, that whoever calls an exported function from outside holds what its <code>needs</code> block lists; it widens the existing assumption about C contracts by <code>trust.import.roots</code>. The core gains the root types and the operand of <code>abort</code> and loses the checked primitives, and its model is to prove the statement about the abort state and the property of <code>fail</code></td>
+</tr>
+<tr>
+  <td>Lifetimes</td>
+  <td><code>Alive(k)</code> is <code>Fungible</code>. A function that needs <code>Alive(k)</code> takes a reference that carries <code>k</code>, or has <code>k</code> written at the call, as a generic argument or as a logical parameter. <code>using</code> fixes the key of <code>Scope::exit</code> when it calls it</td>
+</tr>
+<tr>
+  <td>The capability proposal of pull request 37</td>
+  <td>Taken over by the second part of this RFC; that record was never merged, and its pull request can be closed in favour of this one. A value that is either a permission or a proof is not <code>Fungible</code>, since both may be in scope and the snapshot keeps the tag, so that choice cannot travel in <code>needs</code>; <code>Assurance</code> puts the choice in a proposition, <code>A::exempt() \|\| p</code>, whose proof is <code>Fungible</code></td>
+</tr>
+<tr>
+  <td>Error propagation (pull request 45)</td>
+  <td>One family of containers makes every container <code>!Discard</code>, so <code>ops.try.linear</code> applies wherever one is live. RFC 0002 proposes to check that against the scopes an exit leaves. Neither RFC needs the other to be accepted first</td>
+</tr>
+<tr>
+  <td>Threading (pull request 39)</td>
+  <td>Its issue <code>permission-interchangeability</code> asks this question; this is its third option. Its permissions need implementations, or travel as parameters</td>
+</tr>
+</tbody>
+</table>
+<h2>Alternatives</h2>
+<ul>
+<li><strong>Keep &quot;exactly one&quot;.</strong> Nothing to build. The first program of
+Motivation stays rejected, and <code>spend(&amp;pool, 5)</code> stays accepted with one
+<code>Budget</code> in scope and rejected with two, so that a call's validity
+depends on what else is in scope even for types where the choice
+matters.</li>
+<li><strong><code>Fungible</code> for lookup only.</strong> A permission that is not <code>Fungible</code> may
+still be an entry, and is always passed with <code>#</code>. Existing signatures
+such as <code>spend</code> keep their shape. The second channel then carries two
+kinds of entry with different rules, and a reader of a signature cannot
+tell which without knowing the type. This is the second option of F2.</li>
+<li><strong>One value for each type.</strong> Require all of a permission's state in its
+indices. Lookup is then trivially justified, and <code>perm.state</code> is
+reversed: a write changes a type, and generic code carries the value as
+an index. <code>perm.state.why</code> records why that was left.</li>
+<li><strong>A passed permission fixes nothing.</strong> Only a generic argument or a
+default fixes an explicit parameter. There is then one mechanism. But a
+caller who has named the very permission it means would have to say its
+indices again, three of them for a range.</li>
+<li><strong>Every parameter determined by an ordinary parameter</strong>: no explicit
+parameters at all. A declaration that leaves one undetermined is
+rejected, so the error is at the one declaration and never at a call,
+and each thing has one way to be written. But a type has no ordinary
+form, so a choice of implementation would need a value to carry it; and
+with types exempted the rule has two halves for no reason of meaning.</li>
+<li><strong>A parameter fixed from scope when one type fits</strong> (B of F3). A call
+that leaves <code>f</code> open is accepted when every permission in scope that
+could fix it has one type, and rejected when they have several. No
+accepted call is ambiguous, and <code>cell_ref(p)</code> stays as short as it is.
+But the type is then chosen because nothing else happened to be in
+scope, which is the justification this RFC replaces for values; a
+permission of another fraction added to the scope breaks calls that
+never mention it; and lookup has to unify against every permission in
+scope.</li>
+<li><strong>Exactly one permission whenever a parameter is open</strong> (C of F3). The
+rule as it is now, kept for those calls only. It has the same faults and
+also rejects two halves.</li>
+<li><strong>Agreement across a family.</strong> A read could take a half or a quarter
+alike, since all fractions of a cell agree. It needs a law relating
+different types and a notion of which entries only read, for a case that
+an argument already covers.</li>
+<li><strong>Elaboration calls <code>same</code></strong> (F5). The equalities become known facts
+wherever a lookup had several candidates. A hole still does not use
+them without a <code>rewrite</code>, so the programmer is saved one line and the
+program gains steps that are not written in it.</li>
+<li><strong>Other names.</strong> <code>Unique</code> reads as unique ownership, which is a
+different property and close to <code>Discard</code>. <code>Agree</code> is the usual name in
+the literature and says little outside it. <code>Singleton</code> says the type has
+one value, which is false of <code>PointsTo</code>.</li>
+</ul>
+<p>For the second part:</p>
+<ul>
+<li><strong>Leave authority ambient.</strong> Nothing to build, and
+<code>overview.rule.signatures</code> stays false of five things.</li>
+<li><strong>An effect system.</strong> A second type language for what a function does,
+with inference and handlers. The mechanism here adds no type language:
+a function can do what the things it was given allow.</li>
+<li><strong>Arithmetic stays tested, and <code>+</code> needs <code>&amp;Abort</code>.</strong> Nearly every
+function holds <code>Abort</code>, or writes its arithmetic as method calls.</li>
+<li><strong>The enclosing signature chooses.</strong> <code>+</code> is tested in a function that
+lists <code>Abort</code> and proved elsewhere, which pull request 37 proposed.
+Listing <code>Abort</code> for any reason then makes all of a function's arithmetic
+tested, with nothing at an operation to show it, and the rule that picks
+is one the compiler must know about a library type.</li>
+<li><strong>The scope chooses.</strong> <code>+</code> is proved where the bound is a fact in scope
+and tested otherwise. An edit that drops a fact brings a test back
+without an error. It is the kind of dependence on the scope that the
+first part removes for permissions.</li>
+<li><strong>One entry that is either the permission or the proof.</strong> Not
+<code>Fungible</code>, as Interactions says, and erased, so compiled code could not
+depend on which was passed.</li>
+<li><strong>A bound as an associated proof type</strong>, <code>type Bound(p: Prop)</code>, with
+<code>@True</code> for <code>Asserted</code> and <code>@p</code> for <code>Proved</code>. Nothing is owed by an
+<code>Asserted</code> caller, where the form chosen has it state one fact with a
+lemma. But it needs an associated type that takes a
+proposition, whose written form is the open question of
+<a href="../../issues/generic-argument-expressions/index.html">generic-argument-expressions</a>;
+two laws, <code>intro</code> and <code>weaken</code>; and a written <code>weaken</code> at each operation
+of a generic function, where <code>linear</code> does that work on a disjunction.</li>
+<li><strong>The assurance as an ordinary argument</strong>, <code>a.add(b, Asserted)</code>. It is
+what the rule would require with no explicit parameters. A value is then
+passed, and named at each use in a generic function, to say what a type
+argument says.</li>
+<li><strong>Keep the everyday containers.</strong> <code>Vec&lt;T&gt;</code> stays bound to the system
+allocator and keeps its <code>Drop</code>. <code>?</code> works with a container live and
+everyday code changes by one line in a signature. But there are two
+families of containers, and which allocator a call uses is not written
+at it.</li>
+<li><strong><code>System</code> holds <code>Heap</code></strong>, taken by value when it is made, and
+<code>Allocator</code> has no <code>Needs</code>. Allocating functions then write nothing in
+<code>needs</code>. But a root held by value does not compose: <code>Heap</code> is granted
+once, so there is one <code>System</code>, reached through an exclusive borrow, and
+two threads cannot both allocate; and any other allocator that needs a
+root, as one that maps pages needs <code>Host</code>, must own what something else
+already owns. A borrowed <code>&amp;Heap</code> is lent to any number at once.</li>
+<li><strong>Roots declared in the standard library</strong>, through a declaration form
+the entry rule recognizes. A later root then needs no change to the
+core. The core must know <code>Abort</code> and <code>Globals</code> in any case, since its
+own operations take them (F11).</li>
+<li><strong>A class of types barred from holding a root.</strong> It would make reach
+readable from a signature. It costs a bound on every type parameter and
+would bar the runtime and the system allocator from holding theirs.</li>
+<li><strong><code>as</code> bound to an interface.</strong> It would be the one operator a program
+can bind to its own code, and a conversion that keeps the value has
+little use outside integers.</li>
+</ul>
+<h2>Prior art</h2>
+<p>Fractional permissions (Boyland, &quot;Checking Interference with Fractional
+Permissions&quot;, 2003) are the source of the third reason: a share of less
+than the whole permits reading only, so all shares see one value. Iris
+(Jung et al., &quot;Iris from the ground up&quot;, 2018) builds charters from
+algebras among which two are exactly the second and third reasons, an
+exclusive one whose elements never combine and an agreement one whose
+elements combine only when equal; its points-to assertion at a fraction
+has the agreement lemma that <code>same</code> states for <code>PointsTo</code>. Those systems
+prove such lemmas and use them by hand in proofs. They have no implicit
+arguments to justify.</p>
+<p>Lean, whose theory Proverb's logic is, makes proofs of one proposition
+definitionally equal, and has a class for types with at most one value.
+<code>Fungible</code> is weaker than that class: it speaks only of values held
+together, which is what lets state stay out of indices.</p>
+<p>The declaration rule has two close relatives. Haskell rejects a signature
+whose constraint mentions a type variable that the type does not
+determine, before any use of it. Rust rejects an implementation with a
+type parameter that nothing in its header constrains; on a function it
+allows such a parameter and has the caller write it, which is what this
+RFC does.</p>
+<p>Languages that resolve implicit arguments by type meet the same question.
+Those with type classes or traits require at most one instance for a
+type, so the choice cannot matter. Those that search the scope for any
+value of the type reject a call when two are found, as Proverb does now.
+Verifiers in which permissions are not values, and the proof state holds
+them, never choose. Verifiers in which ghost permissions are values have
+the programmer pass each one.</p>
+<p>Proverb differs in letting permissions be values with names and still
+supplying them, and so needs the property stated in the language.</p>
+<p>For authority, two families of languages make it visible.</p>
+<table>
+<thead>
+<tr>
+  <th>Language</th>
+  <th>Aborts and panics</th>
+  <th>Allocation</th>
+  <th>Operating system</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>C, Go</td>
+  <td>Untracked</td>
+  <td>Ambient</td>
+  <td>Ambient</td>
+</tr>
+<tr>
+  <td>Rust</td>
+  <td>Untracked. Absence of panics is shown, if at all, by inspecting the linked binary</td>
+  <td>A global allocator. Containers generic over an allocator are not stable</td>
+  <td>Ambient through the standard library</td>
+</tr>
+<tr>
+  <td>Zig</td>
+  <td>Untracked</td>
+  <td>An allocator is passed to whatever allocates, by convention. Nothing stops a function from reaching one another way</td>
+  <td>Recent versions pass an I/O interface the same way, also by convention</td>
+</tr>
+<tr>
+  <td>Ada with SPARK</td>
+  <td>Absence of run-time errors is proved, function by function</td>
+  <td>Restricted</td>
+  <td>Global state is declared in each contract</td>
+</tr>
+<tr>
+  <td>Koka, and effect systems generally</td>
+  <td>An effect in the function's type, inferred, with handlers</td>
+  <td>An effect</td>
+  <td>An effect</td>
+</tr>
+<tr>
+  <td>Pony, Austral</td>
+  <td>Untracked</td>
+  <td>Ambient</td>
+  <td>A root capability is given to the entry point and passed down. Austral's is a linear value</td>
+</tr>
+<tr>
+  <td>WebAssembly with WASI</td>
+  <td>A trap</td>
+  <td>Linear memory</td>
+  <td>Only handles the host gave the module</td>
+</tr>
+</tbody>
+</table>
+<p>Effect systems add a second type language. Capability systems add
+nothing: a function can do what it was given. Proverb takes the second
+course and differs from its relatives in two ways. The capability is
+erased where it has no state, so passing it costs a line in a signature
+and nothing at a call or at run time. And arithmetic is proved as SPARK
+proves it, with a test available where the program writes one, so that
+the absence of <code>Abort</code> means the absence of every abnormal stop and not
+only of the explicit ones.</p>
+<h2>Unresolved questions</h2>
+<p>The owner's choices are in
+<a href="../../issues/fungible-contracts/index.html">fungible-contracts</a>, which blocks the
+build work. In short, with the recommendation:</p>
+<table>
+<thead>
+<tr>
+  <th>#</th>
+  <th>Choice</th>
+  <th>Recommendation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>F1</td>
+  <td>The interface, its law and its name</td>
+  <td><code>Fungible: Logical</code> with <code>same</code>, as proposed</td>
+</tr>
+<tr>
+  <td>F2</td>
+  <td>Whether every entry must be <code>Fungible</code></td>
+  <td>Yes; other permissions are parameters</td>
+</tr>
+<tr>
+  <td>F3</td>
+  <td>What fixes the type of an entry</td>
+  <td>What the call writes, never the scope: each generic parameter is determined by an ordinary parameter, or is explicit (D, with F8)</td>
+</tr>
+<tr>
+  <td>F4</td>
+  <td>Which candidate is taken</td>
+  <td>No name first, then the last to come into scope</td>
+</tr>
+<tr>
+  <td>F5</td>
+  <td>Whether elaboration calls <code>same</code></td>
+  <td>No</td>
+</tr>
+<tr>
+  <td>F6</td>
+  <td>One decided example retired, six with a call rewritten, and <code>perm.state.choose</code> withdrawn</td>
+  <td>Approve the changes under Rules</td>
+</tr>
+<tr>
+  <td>F7</td>
+  <td>How each memory primitive has its indices written</td>
+  <td>Decided by the owner: the declarations stand, and a call writes a generic argument or passes the permission</td>
+</tr>
+<tr>
+  <td>F8</td>
+  <td>A generic parameter, logical or type, that no ordinary parameter determines, in an entry's type</td>
+  <td>Allowed as an explicit parameter: the call fixes it with a generic argument or a passed entry, or it takes a declared default; nothing in scope fixes it</td>
+</tr>
+<tr>
+  <td>F9</td>
+  <td>An entry whose type mentions an earlier entry, and a <code>gives</code> entry that mentions the <code>needs</code> entries</td>
+  <td>Allowed, entries taken in order (<code>fn.contract.determined.gives</code>)</td>
+</tr>
+<tr>
+  <td>F10</td>
+  <td>Where roots are granted</td>
+  <td>The selected executable <code>main</code> and a generated test entry. A designated foreign entry is deferred</td>
+</tr>
+<tr>
+  <td>F11</td>
+  <td>How the roots are defined</td>
+  <td><code>Abort</code>, <code>Heap</code> and <code>Globals</code> are built-in permissions</td>
+</tr>
+<tr>
+  <td>F12</td>
+  <td><code>abort</code> takes <code>&amp;Abort</code>, in the core as in the library, and <code>assert</code> with it</td>
+  <td>Yes</td>
+</tr>
+<tr>
+  <td>F13</td>
+  <td>No built-in operation tests at run time: arithmetic, a narrowing <code>as</code> and signed <code>MIN / -1</code> are proved</td>
+  <td>Yes. Reverses the checked column of <code>ops.split</code></td>
+</tr>
+<tr>
+  <td>F14</td>
+  <td>How a test is written and how one function serves both</td>
+  <td><code>Assurance</code>, with <code>Proved</code> and <code>Asserted</code> named as a type argument and the bound as <code>A::exempt() \|\| p</code>; an <code>Asserted</code> caller states <code>Asserted::exempt()</code> with a lemma</td>
+</tr>
+<tr>
+  <td>F15</td>
+  <td>What <code>as</code> converts</td>
+  <td>Integer types and <code>char</code> to <code>u32</code>; never a change of value; not an interface</td>
+</tr>
+<tr>
+  <td>F16</td>
+  <td>Allocation</td>
+  <td>One family of containers, each taking its allocator; <code>Allocator</code> has a <code>Needs</code>, and that of <code>System</code> is <code>Heap</code></td>
+</tr>
+<tr>
+  <td>F17</td>
+  <td>Authority for other operating-system effects</td>
+  <td>Deferred with <code>Host</code></td>
+</tr>
+<tr>
+  <td>F18</td>
+  <td>Storing a root permission in a field</td>
+  <td>Allowed. Guarantees are stated over reach</td>
+</tr>
+<tr>
+  <td>F19</td>
+  <td><code>acquire</code> of a <code>static mut</code> needs <code>&amp;Globals</code></td>
+  <td>Yes, as a gate on acquisition</td>
+</tr>
+<tr>
+  <td>F20</td>
+  <td>A trusted import lists the root of each operation it performs</td>
+  <td>Yes</td>
+</tr>
+<tr>
+  <td>F21</td>
+  <td><code>debug</code> stays ambient</td>
+  <td>Yes, as a named diagnostic exception</td>
+</tr>
+<tr>
+  <td>F22</td>
+  <td>C callbacks</td>
+  <td>Existing eligibility and entry rules apply</td>
+</tr>
+<tr>
+  <td>F23</td>
+  <td>The decided examples the second part changes</td>
+  <td>Read and classified on 2026-12-08 in <a href="../../issues/assurance-arithmetic/index.html">assurance-arithmetic</a>; the rewrites are proposed with acceptance as expectation changes</td>
+</tr>
+<tr>
+  <td>F24</td>
+  <td>A test inside a function generic in its assurance, in a development build</td>
+  <td>Kept: one copy with a dictionary, and a test that cannot fire when given <code>Proved</code></td>
+</tr>
+<tr>
+  <td>F25</td>
+  <td><code>()</code> as an entry's type and as the <code>Deed</code> of <code>Proved</code></td>
+  <td><code>()</code> is both a logical and a runtime type. Its contract position is retained. An omitted unit argument is supplied by the call, including for <a href="../../issues/contract-unit-at-generated-calls/index.html">generated calls</a></td>
+</tr>
+</tbody>
+</table>
+<p>Acceptance criteria: each rule's examples have the verdicts given once
+moved to <code>litmus/</code>; the F6 examples are changed as listed under Rules,
+and the later F23 audit records the migration for root authority and
+proved operations; the standard
+library's implementations for the memory permissions and <code>Alive</code> are
+checked, with no trusted declaration added; the model proves the statement
+about the abort state and the property of <code>fail</code>; and the trust model
+names the executable-entry grant.</p>
+<p>Limits of what has been verified:</p>
+<ul>
+<li><p>The <a href="../../issues/fungible-law-call-kind/index.html">function-kind decision</a>
+makes abstract <code>Fungible::same</code> calls permission steps unless the signature
+establishes a pure kind. The proposed kind fixtures are paper cases.</p>
+</li>
+<li><p>The examples are paper fixtures. Parsing and repository checks supply
+fixture validation. Semantic verdicts await the corresponding build.</p>
+</li>
+<li><p>In <code>generic-over-assurance</code>, the two lemmas' bodies and every hole are
+what <code>compute</code> and <code>linear</code> are expected to find. That <code>linear</code> carries
+a bound of the form <code>A::exempt() || q</code> to each operation, which is what
+spares a generic function a written step, has not been tried.</p>
+</li>
+<li><p>The examples of the second part were counted against the decided
+examples by a text search. Which of those change verdict is not known.</p>
+</li>
+<li><p>A default is used by <code>fn.contract.determined</code> and declared by no rule
+yet. <code>default-taken</code> uses a default that is a type, which parses; a
+default that is a value does not parse today.</p>
+</li>
+<li><p>How a call writes one type argument and leaves another to inference, as
+<code>u8::narrow&lt;Asserted&gt;(x)</code> leaves the source type, is not settled by any
+rule here.</p>
+</li>
+<li><p>How a closure that is not <code>move</code> borrows a root from the function it is
+written in follows <code>fn.closure</code> as written and has no example.</p>
+</li>
+<li><p>Whether a root permission may be stored in a <code>static mut</code> is left as
+ordinary storage rules allow it. A second thread needs access to
+<code>Abort</code> as well. Cross-thread root transfer is deferred to threading.</p>
+</li>
+<li><p>Stack exhaustion and non-termination are outside every capability here.</p>
+</li>
+<li><p>The proofs in <code>agreeing-state</code> and the sketch for <code>PointsTo</code> are written
+on paper. Whether a hole closes each step as written is not known.</p>
+</li>
+<li><p>That the memory permissions and <code>Alive</code> have checked implementations
+rests on <code>perm.define</code>; <code>std::mem</code> and <code>std::lifetime</code> do not yet
+declare them.</p>
+</li>
+<li><p>That a struct of permissions with dependent fields derives <code>Fungible</code>
+through its shape has not been tried.</p>
+</li>
+<li><p>The claim of &quot;What is and is not guaranteed&quot; is argued, not proved.</p>
+</li>
+<li><p>A fresh-session adversarial review was done on 2026-12-08; its findings
+and their answers are logged in
+<a href="../../issues/fungible-contracts/index.html">fungible-contracts</a>. The owner
+accepted the RFC on 2026-12-08.</p>
+</li>
+</ul>
+<p>Verification of the build: the examples as litmus programs on every
+stage; each new check weakened in turn to see its rejected examples
+accepted; the type checker and elaboration compared with their Lean
+references on generated programs that put several permissions of one type
+in scope; for the second part, core programs with an <code>abort</code> and no
+operand, and programs whose entry lists no <code>Abort</code>, run against the
+model's statement.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

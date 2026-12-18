@@ -1,0 +1,225 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Language changes for compile time · Proverb</title>
+<meta name="description" content="Language changes for compile time · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/compile-time-language.md">View source ↗</a></div>
+<h1>Language changes for compile time</h1>
+<article><ul>
+<li><strong>Kind:</strong> decision</li>
+<li><strong>Status:</strong> closed</li>
+<li><strong>Closed by:</strong> the owner's acceptance of RFC 0050 on 2026-12-10, recorded below</li>
+<li><strong>Blocks:</strong> resolving imports per module without whole-package rounds; sharing checked items between configurations; the module spec RFC's treatment of imports</li>
+<li><strong>Rules:</strong> <code>mod.use.glob</code>, <code>mod.use.forms</code>, <code>mod.names.lookup</code>, <code>mod.names.collision</code>, <code>mod.vis.local</code>, <code>mod.names.pattern</code>, <code>cfg.placement</code></li>
+</ul>
+<h2>Question</h2>
+<p>Adopt <a href="../../rfcs/0050-compile-time-language/index.html">RFC 0050</a>? It carries
+the items of draft RFC 0014 that are still live.</p>
+<h3>Name lookup</h3>
+<table>
+<thead>
+<tr>
+  <th>Decision</th>
+  <th>Recommendation</th>
+  <th>Alternative / consequence</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>G1: glob imports</td>
+  <td>Remove <code>use path::*</code> everywhere: modules, enum variants, brace-list entries and <code>pub use</code>. Imports and re-exports are named</td>
+  <td>Keep: the import index is a fixpoint over the whole package, and every unqualified name depends on its absence from every globbed module</td>
+</tr>
+<tr>
+  <td>G2: exceptions</td>
+  <td>None. The prelude stays as it is: a fixed table of names (<code>mod.prelude</code>), which is a lookup and not a glob. Tests name or qualify what they use</td>
+  <td>A <code>use super::*</code> allowed in test modules, or a user-declared prelude module: each keeps the glob machinery alive for one case</td>
+</tr>
+<tr>
+  <td>G3: variants by name</td>
+  <td><code>mod.use.forms</code> states that an enum is a path prefix for its variants, <code>use a::Color::{Red, Green};</code>. The compiler already resolves this; only <code>mod.use.glob</code> mentioned enums as an import source</td>
+  <td>Variants reachable only through the enum, <code>Color::Red</code></td>
+</tr>
+<tr>
+  <td>G5: variants in patterns</td>
+  <td>A warning for a bare pattern name that binds and is also the name of a variant of the scrutinee's enum. <code>mod.names.pattern</code> is unchanged (<a href="../../issues/pattern-names-always-bind/index.html">pattern-names-always-bind</a>)</td>
+  <td>Nothing: a variant missing from a named import list makes its arm a silent catch-all</td>
+</tr>
+<tr>
+  <td>G4: the error</td>
+  <td>One error at the <code>*</code>, reported by resolution, which names the two repairs. When the path resolves, it lists the names this module uses that the target declares, as a <code>use</code> ready to paste, and those names get no separate &quot;not found&quot; errors</td>
+  <td>A plain syntax error at <code>*</code>, then one &quot;not found&quot; error per name</td>
+</tr>
+</tbody>
+</table>
+<h3>Configuration</h3>
+<table>
+<thead>
+<tr>
+  <th>Decision</th>
+  <th>Recommendation</th>
+  <th>Alternative / consequence</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>C1′: gating in signatures</td>
+  <td>Nothing inside a signature is gated, directly or through <code>when</code>; configuration decides only whether a declaration exists</td>
+  <td>Keep: a signature differs per configuration and so does everything that depends on it</td>
+</tr>
+<tr>
+  <td>C1′a: literal and pattern fields</td>
+  <td>Keep <code>cfg</code> on a field of a struct literal and of a pattern: they are expression positions, change no signature, and build a struct declared twice under opposite gates</td>
+  <td>Remove them (an earlier draft): then such a struct needs two gated constructor functions</td>
+</tr>
+<tr>
+  <td>C1′b: type elements</td>
+  <td><code>cfg</code> does not gate an element of a tuple type, which would be a gated field under another spelling</td>
+  <td>Leave it: <code>type T = (u32, #[cfg(x)] u8);</code> varies a signature</td>
+</tr>
+<tr>
+  <td>C2: one public surface</td>
+  <td>Deferred</td>
+  <td>Shares signatures across targets and features; forbids feature-gated public API</td>
+</tr>
+</tbody>
+</table>
+<h3>Unused declarations</h3>
+<table>
+<thead>
+<tr>
+  <th>Decision</th>
+  <th>Recommendation</th>
+  <th>Alternative / consequence</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>U1: unused imports</td>
+  <td>A warning, per import leaf; re-exports count as used; a requirement on the compiler's diagnostics, not a rule</td>
+  <td>An error: every recorded edge is used, but a build stops when code is commented out and test-only imports need a gate</td>
+</tr>
+<tr>
+  <td>U2: unused parameters, <code>needs</code> entries, locals</td>
+  <td>Warnings unless named with <code>_</code>; a use in the signature or contract counts; trait impl members are exempt; a requirement on the compiler's diagnostics, not a rule of the specification</td>
+  <td>Nothing: an unused <code>needs</code> entry costs every caller an obligation</td>
+</tr>
+<tr>
+  <td>W1: source warnings</td>
+  <td>Exit status unchanged, a build option to fail on warnings, stored with the item's result and reported again when it is reused, no attribute to allow one</td>
+  <td>Leave undefined until the build</td>
+</tr>
+<tr>
+  <td>U2a: named facts</td>
+  <td>A name given to a fact (<code>if h: c</code>, a loop's names, an operand name) is a local name and is warned about like one</td>
+  <td>Only <code>let</code> and pattern bindings</td>
+</tr>
+</tbody>
+</table>
+<h2>Log</h2>
+<h3>2026-12-10, RFC 0050</h3>
+<p>Raised with RFC 0050. G1 was chosen by the owner on 2026-12-05 while going
+through draft RFC 0014 (pull request #95, branch
+<code>rfc-0014-compile-time-language</code>, never merged): that branch's
+<code>issues/compile-time-language.md</code> records &quot;The owner chose G1: glob imports
+are removed, enum-variant globs included&quot;, and its entry of 2026-12-06
+records &quot;Tests without globs qualify names.&quot; RFC 0014 stated G1 in prose
+only: it changed no rule and added no example. On 2026-12-10 the owner
+asked for the decision to be found or an RFC written. G2 to G4 are new
+with this RFC and await the owner.</p>
+<h3>2026-12-10, the rest of RFC 0014</h3>
+<p>The owner asked for RFC 0014's other live items to be added to RFC 0050
+and updated for the language since. That branch's issue records, on
+2026-12-06, &quot;The owner chose C1′ and deferred C2, possibly for good&quot; and
+&quot;the owner chose U1 (unused imports are errors) and U2 (warnings for
+unused parameters, <code>needs</code> entries and locals unless named with <code>_</code>)&quot;.
+C1′a and U2a are new with this RFC and await the owner. RFC 0014's proof
+search items are not carried: the owner's decisions of 2026-12-09 and
+2026-12-10 and RFC 0047 replaced them.</p>
+<h3>2026-12-10, the owner's review</h3>
+<p>The owner said G1 and U2 are clear and chose to make U1 a warning instead
+of an error. The rule <code>mod.use.unused</code> and its examples are withdrawn from
+the RFC; U1 is specified with U2 as a diagnostic. The owner asked what
+C1′ changes from RFC 0014; the answer is the RFC's list under section 2
+(gates supplied through <code>when</code>, literal and pattern fields, trait
+members). C1′ and C1′a await the owner.</p>
+<h3>2026-12-10, C1′ approved</h3>
+<p>After reading the three changes to C1′ (gates supplied through <code>when</code>, no
+<code>cfg</code> on a field of a struct literal or of a pattern, trait members), the
+owner answered &quot;Yep sounds good. Approved&quot;. C1′ and C1′a are chosen as the
+RFC states them. The RFC's status is unchanged until the owner asks for
+acceptance to be recorded.</p>
+<h3>2026-12-10, adversarial review</h3>
+<p>A fresh session reviewed the RFC. The owner had chosen to record
+acceptance after the review. What changed in answer to it:</p>
+<ul>
+<li><code>named-for-glob.accept.json</code> re-exported a private module more widely
+and so broke <code>mod.vis.local</code>; the module is now public.</li>
+<li>C1′a is reversed. The draft removed <code>cfg</code> on a field of a struct literal
+and of a pattern &quot;since the fields they name are present in every
+configuration&quot;. That is false for a struct declared twice under opposite
+gates, which the RFC itself recommends. The positions are kept. This
+differs from what the owner approved earlier today and awaits the owner.</li>
+<li>C1′'s claim is narrowed: a selected declaration has one text; what it
+refers to (a gated alias, an impl or class supplied through
+<code>cfg_attr</code>) can still differ and is seen by recorded lookups.
+<code>cfg.placement</code> now names type elements (C1′b) and use-tree entries,
+keeps the sentence on contract clauses, and drops positions the grammar
+never allowed.</li>
+<li>The glob error is reported by resolution, not the parser, and does not
+depend on whether the path resolves. The grammar keeps <code>*</code> with a note.</li>
+<li><code>mod.use.forms</code> keeps the old rule's statement that type members are
+not imported, with <code>import-type-member.reject.json</code>.</li>
+<li>G5 is added: with named imports a variant missing from the list makes
+its arm a catch-all, so a warning is asked for.
+<code>pattern-names-always-bind</code> is carried to <code>main</code>.</li>
+<li>W1 is added: the project had no definition of a source warning.</li>
+<li>U1 no longer offers <code>#[cfg(test)]</code> automatically; U2 counts uses in the
+signature and contract and exempts trait impl members.</li>
+<li>In <code>import-index-without-rounds</code>, &quot;as <code>mod.use</code> already says&quot; refers to
+the sentence now in <code>mod.vis.local</code>, and its target is restated on a
+benchmark under <code>perf/</code> when built.</li>
+</ul>
+<h3>2026-12-10, accepted</h3>
+<p>Shown the four changes the review forced (C1′a reversed, C1′b, G5, W1),
+the owner answered &quot;sounds good, please proceed&quot;. RFC 0050 is accepted
+with every recommendation in the tables above: G1 to G5, C1′, C1′a, C1′b,
+U1 as a warning, U2, U2a and W1. C2 stays deferred. The build follows the
+RFC's implementation sequence; <code>import-index-without-rounds</code> and
+<code>configuration-in-every-key</code> are its tasks.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

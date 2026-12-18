@@ -1,0 +1,326 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Strings · Proverb</title>
+<meta name="description" content="Strings · Essays · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop active" href="../../essays/index.html">Essays</a><a class="desktop " href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../essays/index.html">Essays</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/strings.md">View source ↗</a></div>
+<h1>Strings</h1>
+<article><ul>
+<li><strong>Status:</strong> superseded</li>
+</ul>
+<p>A study of text in Proverb, kept for its reasoning. The outcome is chapter
+15 of the specification, which differs from the proposal below in three
+ways: a <code>str</code> is always valid UTF-8, with boundary facts required for
+slicing; <code>char</code> is a built-in type; and C strings are byte slices with a
+precondition.</p>
+<h2>What constrains the design</h2>
+<ul>
+<li><strong>No value holds a reference.</strong> A borrowed string is a parameter or
+result mode, as a slice is. It cannot be a struct field.</li>
+<li><strong>Containers take an allocator per call</strong> and are linear; the everyday
+form wraps one over the system allocator.</li>
+<li><strong>C expects a terminating zero</strong> and Proverb calls C directly.</li>
+<li><strong>Shape preconditions are proved, not checked.</strong> Any rule that a string
+must satisfy is a proof someone writes.</li>
+</ul>
+<h2>The main choice: bytes, or guaranteed text</h2>
+<table>
+<thead>
+<tr>
+  <th></th>
+  <th>Guaranteed UTF-8 (Rust)</th>
+  <th>Bytes, UTF-8 by convention (Go, Zig)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>A string value</td>
+  <td>Always valid UTF-8</td>
+  <td>Any bytes</td>
+</tr>
+<tr>
+  <td>Slicing <code>s[a..b]</code></td>
+  <td>Both ends must be character boundaries; Rust checks at run time</td>
+  <td>Any range</td>
+</tr>
+<tr>
+  <td>Decoding characters</td>
+  <td>Cannot fail</td>
+  <td>Total: an invalid sequence decodes to U+FFFD</td>
+</tr>
+<tr>
+  <td>Bytes from a file or socket</td>
+  <td>Validated before they are a string</td>
+  <td>Already a string</td>
+</tr>
+<tr>
+  <td>File paths, which are arbitrary bytes on Unix</td>
+  <td>A separate type</td>
+  <td>A string</td>
+</tr>
+</tbody>
+</table>
+<p>In Proverb the left column's run-time check becomes a proof. Every slice
+of a string would need a proof that its ends are character boundaries, and
+every function building a string a proof that the result is valid. That is
+a large recurring cost for a property most code never relies on.</p>
+<p><strong>Proposal: strings are bytes.</strong> Validity is a predicate in the library,
+<code>utf8(s) -&gt; Prop</code>, with a <code>validate</code> function that turns a run-time check
+into the fact. A function that truly needs valid text asks for it in
+<code>needs</code>. A literal comes with the fact, proved by evaluation.</p>
+<h2>The types</h2>
+<table>
+<thead>
+<tr>
+  <th>Type</th>
+  <th>What it is</th>
+  <th>Where it comes from</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>str</code></td>
+  <td>Text, unsized, used as <code>&amp;str</code> and <code>&amp;mut str</code>. Same representation as <code>[u8]</code></td>
+  <td>The language, as <code>[T]</code> is</td>
+</tr>
+<tr>
+  <td><code>StaticStr</code></td>
+  <td>A <code>Copy</code> handle on immutable bytes that live as long as the program. May be stored anywhere</td>
+  <td>The standard library, over one trusted fact</td>
+</tr>
+<tr>
+  <td><code>String</code></td>
+  <td>Owned and growable over the system allocator; has <code>Drop</code></td>
+  <td>The standard library, wrapping <code>StringIn&lt;SYS&gt;</code></td>
+</tr>
+<tr>
+  <td><code>StringIn&lt;a&gt;</code></td>
+  <td>Owned and growable; takes its allocator per call; <code>!Discard</code></td>
+  <td>The standard library, over <code>VecIn&lt;a, u8&gt;</code></td>
+</tr>
+<tr>
+  <td><code>CStr</code>, <code>CString</code></td>
+  <td>Borrowed and owned text ending in a zero byte with none inside, as proof fields</td>
+  <td>The standard library</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Why <code>str</code> and not <code>[u8]</code> alone.</strong> They hold the same thing. The
+difference is what traits they implement: a <code>str</code> displays as text and
+a <code>[u8]</code> as a list of numbers, and a signature that says <code>&amp;str</code> says what
+its bytes are for. Converting between them is free and total in both
+directions: <code>s.bytes()</code> and <code>str::from(bytes)</code>.</p>
+<p><strong><code>StaticStr</code>.</strong> A struct cannot hold <code>&amp;str</code>, so an error message or a
+table of names needs a value. Static data is never written and never
+freed, so the right to read it can be duplicated: it is a proof, not a
+permission.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>#[derive(Copy)]
+struct StaticStr { ptr: Ptr&lt;u8&gt;, len: usize, lives: @Static(ptr.addr, len) }
+impl StaticStr { fn get(&amp;self) -&gt; &amp;str }           // no permission needed</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p><code>Static</code> is created only by the compiler, for literals and for <code>const</code>
+arrays. That it holds is the one trusted fact strings add.</p>
+<h2>Literals</h2>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>let greeting = &#34;hello&#34;;                 // names the constant place, for this block
+print_name(&#34;bob&#34;);                      // a literal where &amp;str is expected needs no &amp;
+let e: StaticStr = &#34;out of range&#34;;      // a value, because the type asks for one
+let path = c&#34;/etc/hosts&#34;;               // ends in a zero byte; for C
+let pattern = r&#34;\d+\.\d+&#34;;               // no escapes</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<ul>
+<li>A string literal is a constant place of type <code>str</code>. Its model is known,
+so <code>utf8(&quot;hello&quot;)</code> and its length follow by evaluation.</li>
+<li>Where a <code>StaticStr</code> is expected, the literal is that handle. This is the
+rule integer literals already follow: the expected type picks the form.</li>
+<li>Escapes are <code>\n</code>, <code>\t</code>, <code>\\</code>, <code>\&quot;</code>, <code>\0</code>, <code>\xNN</code> and <code>\u{..}</code>.</li>
+<li><code>'a'</code> is an integer literal, the code point, typed by what is expected.
+There is no character type in the language; the library may define one.</li>
+</ul>
+<h2>Operations</h2>
+<table>
+<thead>
+<tr>
+  <th>Operation</th>
+  <th>Form</th>
+  <th>Proof needed</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Length in bytes</td>
+  <td><code>s.len()</code></td>
+  <td>None</td>
+</tr>
+<tr>
+  <td>A byte</td>
+  <td><code>s[i]</code></td>
+  <td><code>i &lt; s.len()</code></td>
+</tr>
+<tr>
+  <td>A sub-string</td>
+  <td><code>s[a..b]</code></td>
+  <td><code>a &lt;= b &amp;&amp; b &lt;= s.len()</code></td>
+</tr>
+<tr>
+  <td>Decode one character</td>
+  <td><code>s.decode_at(i) -&gt; (code: u32, width: usize)</code></td>
+  <td><code>i &lt; s.len()</code></td>
+</tr>
+<tr>
+  <td>Compare, order, hash</td>
+  <td><code>==</code>, <code>cmp</code>, <code>hash</code></td>
+  <td>None; by bytes</td>
+</tr>
+<tr>
+  <td>Append</td>
+  <td><code>string.push_str(s)</code></td>
+  <td>None</td>
+</tr>
+<tr>
+  <td>Build from text</td>
+  <td><code>String::from(f&quot;..&quot;)</code>, <code>StringIn::from(alloc, f&quot;..&quot;)</code></td>
+  <td>None</td>
+</tr>
+<tr>
+  <td>To a C string</td>
+  <td><code>CString::from(s)</code>, which copies and adds the zero</td>
+  <td><code>s</code> has no zero byte, or the result is an error</td>
+</tr>
+</tbody>
+</table>
+<p>There is no <code>+</code> on strings: it allocates, and allocation is always a
+visible call. There is no character iterator yet, because <code>for</code> covers
+integer ranges only; a loop steps by <code>decode_at</code>'s width.</p>
+<p>The model of a <code>str</code> is the sequence of its bytes. Text-level reasoning
+uses a logic function from that sequence to code points.</p>
+<h2>C</h2>
+<p>A C function that takes a string is imported with a pointer and a
+precondition, as any C function is:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>trusted &#34;POSIX open(2)&#34;
+fn open(path: Ptr&lt;u8&gt;, flags: c_int) -&gt; (fd: c_int)
+    needs(&amp;Range&lt;u8&gt;(path.addr, 0, n, f), @(ends_in_zero(n)));</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p><code>CStr</code> and <code>CString</code> carry that fact as a proof field, so a caller passes
+<code>path.ptr()</code> and the hole finds the rest. <code>c&quot;..&quot;</code> gives a <code>CStr</code> with no
+copy.</p>
+<h2>What this gives up</h2>
+<ul>
+<li><strong>A <code>str</code> is not known to be valid text.</strong> Rust programmers will expect
+it to be. Code that needs validity says so, and gets it from a literal,
+from <code>validate</code>, or from a function that promises it.</li>
+<li><strong>Lossy decoding can hide a bug</strong> that Rust would surface as an error at
+the boundary.</li>
+<li><strong><code>str</code> is one more built-in type.</strong></li>
+</ul>
+<h2>Decisions needed</h2>
+<table>
+<thead>
+<tr>
+  <th>#</th>
+  <th>Decision</th>
+  <th>Recommendation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>S1</td>
+  <td>Strings are bytes; UTF-8 is a library predicate and not an invariant of the type</td>
+  <td>Yes</td>
+</tr>
+<tr>
+  <td>S2</td>
+  <td><code>str</code> is built in, with the representation of <code>[u8]</code> and free conversion both ways</td>
+  <td>Yes. The alternative is <code>[u8]</code> everywhere, as in Zig</td>
+</tr>
+<tr>
+  <td>S3</td>
+  <td>A literal is a constant place of type <code>str</code>, written bare where <code>&amp;str</code> is expected</td>
+  <td>Yes</td>
+</tr>
+<tr>
+  <td>S4</td>
+  <td><code>StaticStr</code>, a <code>Copy</code> handle over the trusted fact <code>Static</code></td>
+  <td>Yes</td>
+</tr>
+<tr>
+  <td>S5</td>
+  <td><code>String</code> and <code>StringIn&lt;a&gt;</code>, mirroring the vector types</td>
+  <td>Yes</td>
+</tr>
+<tr>
+  <td>S6</td>
+  <td><code>'a'</code> is an integer literal; no character type in the language</td>
+  <td>Yes</td>
+</tr>
+<tr>
+  <td>S7</td>
+  <td><code>c&quot;..&quot;</code> literals; <code>CStr</code> and <code>CString</code> in the library</td>
+  <td>Yes</td>
+</tr>
+</tbody>
+</table>
+<h2>Not done</h2>
+<ul>
+<li>The functions of the string library beyond those listed.</li>
+<li>Whether <code>Static</code> also serves <code>const</code> arrays taken by address, and what
+the accessor origin rule says about a constant as a root.</li>
+<li>UTF-16 and Windows paths.</li>
+<li>Formatting of floats.</li>
+</ul>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

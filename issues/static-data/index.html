@@ -1,0 +1,333 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Static data: `Static&lt;T&gt;`, `Literal` and `Structural` · Proverb</title>
+<meta name="description" content="Static data: `Static&lt;T&gt;`, `Literal` and `Structural` · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/static-data.md">View source ↗</a></div>
+<h1>Static data: `Static&lt;T&gt;`, `Literal` and `Structural`</h1>
+<article><ul>
+<li><strong>Kind:</strong> decision</li>
+<li><strong>Status:</strong> closed</li>
+<li><strong>Closed by:</strong> the owner's acceptance of RFC 0052 on 2026-12-10, recorded below</li>
+<li><strong>Blocks:</strong> the revision of the macros RFC (RFC 0016), whose parameters, options and attribute values are stated with these classes</li>
+<li><strong>Rules:</strong> <code>types.class.literal</code>, <code>types.class.structural</code>, <code>types.static</code>, <code>types.static.form</code>, <code>types.static.read</code>, <code>static.class</code>, <code>const.item</code>, <code>text.static</code>, <code>text.lit.trait</code></li>
+</ul>
+<h2>Question</h2>
+<p><a href="../../rfcs/0052-static-data/index.html">RFC 0052</a> gives the language one
+vocabulary for data that is in the compiled program. Accept, change or
+reject it. The choices inside it, each with the recommendation the RFC
+is written to:</p>
+<table>
+<thead>
+<tr>
+  <th></th>
+  <th>Choice</th>
+  <th>Recommendation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>S1</td>
+  <td>The names: the type <code>Static&lt;T&gt;</code>, the classes <code>Literal</code> and <code>Structural</code></td>
+  <td>As the owner chose on 2026-12-10</td>
+</tr>
+<tr>
+  <td>S2</td>
+  <td>The proposition <code>Static(a, v)</code> of <code>text.static</code>, whose name the type now takes</td>
+  <td>Rename it <code>StaticAt&lt;T&gt;(a, v)</code> and let it speak of a value of any <code>Literal</code> type, not only bytes</td>
+</tr>
+<tr>
+  <td>S3</td>
+  <td>The trait <code>Literal</code> of <code>text.lit.trait</code>, whose name the class now takes</td>
+  <td>Rename it <code>FromStatic</code>, with <code>fn from_static(s: Static&lt;str&gt;) -&gt; Self</code></td>
+</tr>
+<tr>
+  <td>S4</td>
+  <td>Whether function pointers and closures are <code>Literal</code></td>
+  <td>No, for now. Nothing in this RFC or in macros needs it, and a later RFC can add them</td>
+</tr>
+<tr>
+  <td>S5</td>
+  <td>How a <code>Static&lt;T&gt;</code> is formed</td>
+  <td>By the expected type alone: a constant expression or the name of a static, where <code>Static&lt;T&gt;</code> is expected. The other choice is a method on each static plus the literal rule</td>
+</tr>
+<tr>
+  <td>S6</td>
+  <td>Whether a constant's &quot;plain data&quot; becomes <code>Literal</code></td>
+  <td>Yes: one word for one property. A struct or enum used as a constant's or a static's type then writes <code>#[derive(Literal)]</code></td>
+</tr>
+<tr>
+  <td>S7</td>
+  <td>Whether logical types such as <code>Nat</code> are <code>Literal</code></td>
+  <td>Not decided here; left for the macros work, which is where it would be used</td>
+</tr>
+<tr>
+  <td>S8</td>
+  <td>Where the names live</td>
+  <td><code>Static</code> in <code>std::mem</code>, the classes beside <code>Copy</code>, all three in the prelude</td>
+</tr>
+<tr>
+  <td>S9</td>
+  <td>Whether the address of static data can be observed</td>
+  <td>Equality never observes it, so data with the same representation may be kept once. Amended after the review: see S10</td>
+</tr>
+<tr>
+  <td>S10</td>
+  <td>Whether a handle gives its address</td>
+  <td>Yes, <code>as_ptr</code>, with the <code>StaticAt</code> fact; two equal handles may or may not give the same address. The accepted strings design needs it for <code>CStr</code></td>
+</tr>
+<tr>
+  <td>S11</td>
+  <td>What a <code>static mut</code> requires of its type</td>
+  <td><code>Discard</code>, as today. Only a <code>static</code> requires <code>Literal</code>, and a <code>static mut</code> never has a handle</td>
+</tr>
+<tr>
+  <td>S12</td>
+  <td>What <code>Structural</code> is</td>
+  <td>A trait over <code>Eq</code> with one law: equal models imply identical snapshots. So run-time <code>==</code>, model <code>==</code> and snapshot <code>===</code> coincide. The derive proves it for the structural model; other types prove it by hand. The snapshot of a <code>Static&lt;T&gt;</code> is that of its value, without the address</td>
+</tr>
+<tr>
+  <td>S13</td>
+  <td>When the expected type forms a handle</td>
+  <td>Only when <code>T</code> in <code>Static&lt;T&gt;</code> is known before the expression is looked at; a handle may sit inside a constant expression; a static cannot name itself</td>
+</tr>
+<tr>
+  <td>S14</td>
+  <td>Whether <code>#[derive(Structural)]</code> alone asks for <code>Model</code>, <code>PartialEq</code>, <code>Eq</code> and the model's relations</td>
+  <td>No. Each is written out, and a missing one is an error that names what to add</td>
+</tr>
+<tr>
+  <td>S15</td>
+  <td>Whether an ordinary generic function may take <code>str</code> or <code>[U]</code> for a type parameter</td>
+  <td>No (provisional, owner's card open): only <code>Static</code>'s own declaration, impls and members; elsewhere P0263. A written sizedness marker is left to its own RFC</td>
+</tr>
+<tr>
+  <td>S16</td>
+  <td>How Core keeps the address out of a <code>Static&lt;T&gt;</code> snapshot</td>
+  <td>A Core type of its own, <code>static T</code>, with <code>Snap (static T) = Snap T</code> (provisional, owner's card open). Alternatives: Core special-cases the std struct by lang item; no exception and <code>Static&lt;T&gt;</code> not <code>Structural</code></td>
+</tr>
+<tr>
+  <td>S17</td>
+  <td>What <code>as_ptr</code> gives for an empty text or slice</td>
+  <td>A non-null pointer aligned for the element type, with the <code>StaticAt</code> fact over the empty sequence (provisional, owner's card open). Alternatives: <code>Option&lt;Ptr&lt;U&gt;&gt;</code>; a non-empty precondition</td>
+</tr>
+</tbody>
+</table>
+<h2>Log</h2>
+<h3>2026-12-10, conversation with the owner</h3>
+<p>Raised while reviewing the macros RFC. A macro's parameters that are not
+code, a macro's options and an attribute's value all need &quot;a value the
+compiler can hold when the program is compiled and compare by its parts&quot;.
+The owner asked for a trait <code>Structural</code> for the second half and, after
+weighing <code>Static</code> as the trait name, chose <code>Static</code> for the data and
+<code>Literal</code> for the trait. <code>Const</code> and <code>Constant</code> were rejected as names.
+A reference with a lifetime that never ends, written with <code>Ref</code>, was
+rejected: the lifetimes library has no such lifetime. The owner does not
+want <code>&amp;</code> to be part of a type's name, which the language already rules out
+(<code>values.modes.syntax</code>). The owner asked for this as its own RFC, ahead of
+the macros revision.</p>
+<h3>2026-12-10, owner on S2 to S9</h3>
+<p>Shown the draft and the table above, the owner answered yes to every
+recommendation. S7 (logical types) and the question of function pointers
+under S4 stay open for a later RFC, as recommended.</p>
+<h3>2026-12-10, adversarial review in a fresh session</h3>
+<p>A reviewer with no part in the design read the RFC, the chapter and the
+examples against the specification on main. It ran <code>cargo xtask check</code>
+only. Findings and what was done:</p>
+<table>
+<thead>
+<tr>
+  <th>Finding</th>
+  <th>Done</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>StaticStr</code> is named by the accepted <code>builtin.assert</code> and by two decided programs</td>
+  <td>Revision of <code>builtin.assert</code> listed; the two programs listed as source changes with unchanged outcomes</td>
+</tr>
+<tr>
+  <td>The name of a <code>static mut</code> could form a handle</td>
+  <td>Excluded in <code>types.static.form</code>; reject example added</td>
+</tr>
+<tr>
+  <td><code>Structural</code> ignored <code>gen.derive.model.relations</code>, did not imply <code>Eq</code>, and <code>std</code> writes <code>Option</code>'s equality by hand</td>
+  <td>Rule and examples require the model's relations; <code>Structural</code> implies <code>Eq</code>; the <code>std</code> change is stated as waiting for derives (S12)</td>
+</tr>
+<tr>
+  <td>&quot;Adds nothing to the trusted base&quot;</td>
+  <td>Withdrawn; the widening of <code>trusted.static-fact</code> is stated</td>
+</tr>
+<tr>
+  <td>No operation gave the address, though <code>CStr</code> needs it</td>
+  <td><code>as_ptr</code> added (S10)</td>
+</tr>
+<tr>
+  <td>The Core chapter was not addressed</td>
+  <td>Revisions of <code>core.dyn.static</code>, <code>core.check.accessor-def</code> and <code>core.ctx.unsized</code> listed; Core gains no form</td>
+</tr>
+<tr>
+  <td><code>static mut</code> of a pointer type became illegal</td>
+  <td><code>static mut</code> keeps <code>Discard</code> (S11)</td>
+</tr>
+<tr>
+  <td><code>types.static.form</code> left open: handles inside constants, where the expected type reaches, generic callers, the length in the model, cycles, generic constant expressions</td>
+  <td>Each stated in the rule (S13), with examples for nesting and for an unknown <code>T</code></td>
+</tr>
+<tr>
+  <td>Three accept examples did not follow from the rules, five reject examples had a second reason</td>
+  <td>Rewritten; the float-in-a-struct example removed with the reason given in the RFC</td>
+</tr>
+<tr>
+  <td>Revision table incomplete; generic wording; &quot;equal data&quot;; unsized parameters; <code>model!</code>; receivers; proof fields; stale design records</td>
+  <td>Added or reworded</td>
+</tr>
+</tbody>
+</table>
+<p>Not done: whether a bound that fails in a field's type should have its
+own diagnostic code is left to the build. S10 to S13 change what the
+owner agreed to on S9 and S6 and await the owner; S14 is new and open.</p>
+<h3>2026-12-10, owner on S10 to S12</h3>
+<p>Walked through one at a time. S10 (<code>as_ptr</code>): yes, after asking whether
+it adds a soundness risk (no permission comes with the pointer, so
+checked code cannot write through it; a C import that writes has a false
+trusted declaration, as any import can) and whether it touches stack
+addresses (no: a handle is never formed from a local). S11 (<code>static mut</code>
+keeps <code>Discard</code>): yes. S12: the owner asked whether a hand-written <code>eq</code>
+could be allowed with a proof that it is structural. It can with no new
+proof: <code>PartialEq</code>'s contract over a structural model already says so.
+The rule now excludes a hand-written model and not a hand-written <code>eq</code>.</p>
+<h3>2026-12-10, owner defines <code>Structural</code> by a law</h3>
+<p>The owner: <code>Structural</code> should require <code>Eq</code>, should not imply <code>Literal</code>,
+and should be defined by what it means, &quot;<code>==</code> implies <code>===</code> on the
+snapshot&quot;, so that type <code>==</code>, model <code>==</code> and snapshot <code>===</code> are all the
+same. Adopted as the definition. The syntactic conditions of the earlier
+drafts are now only what the derive handles. The owner also agreed that
+the snapshot of a <code>Static&lt;T&gt;</code> leaves the address out, and asked what
+sets <code>Static</code> apart from <code>Vec</code>: a <code>Vec</code> holds a permission about its
+buffer's address, a <code>Static&lt;T&gt;</code> holds none and its data is never
+written or freed.</p>
+<h3>2026-12-10, owner on S13</h3>
+<p>Agreed: a handle is formed only when the expected type is a <code>Static&lt;T&gt;</code>
+with <code>T</code> known, a handle may sit inside a constant expression, and a
+static cannot name itself. The owner asked what a string literal is when
+no <code>Static</code> is expected, since <code>&amp;str</code> is not a type. Answer recorded: by
+<code>text.lit.str</code> it is a constant place of type <code>str</code>. It is passed where
+a <code>&amp;str</code> parameter is expected, or named with <code>let s = &amp;&quot;hi&quot;;</code>, which
+binds an alias of the place (<code>values.alias</code>) and not a value. <code>&amp;</code> is a
+mode in both.</p>
+<h3>2026-12-10, owner on S14</h3>
+<p><code>#[derive(Structural)]</code> implies no other derive. <code>Model</code>, <code>PartialEq</code>,
+<code>Eq</code> and the model's relations are written out, and a missing one is
+reported with what to add. With this S10 to S14 are all answered.</p>
+<h3>2026-12-10, accepted</h3>
+<p>After going through S10 to S14 one at a time, the owner was asked in the
+project conversation to accept RFC 0052 and answered &quot;sure&quot;. RFC 0052 is
+accepted with S1 to S6 and S8 to S14 as the tables and the log above
+record them. S7 (logical types as <code>Literal</code>) and function pointers and
+closures as <code>Literal</code> (the deferred half of S4) stay open and block
+nothing. The build follows the RFC's implementation sequence.</p>
+<h3>2026-12-12, owner's review of PR #165</h3>
+<p>The owner reviewed the PR before merging it and asked for changes. All
+five findings are fixed:</p>
+<ol>
+<li>The law of <code>Structural</code> applied <code>model!</code> to logical snapshots, which
+stay themselves under <code>logic.capture</code>. It now reads
+<code>h: @(Self::model(a) == Self::model(b))</code>.</li>
+<li><code>as_ptr</code> had one signature, <code>Ptr&lt;T&gt;</code>, that <code>str</code> would instantiate as
+<code>Ptr&lt;str&gt;</code>. It now has three: <code>Ptr&lt;T&gt;</code> for a sized <code>T</code>, <code>Ptr&lt;U&gt;</code> for
+<code>Static&lt;[U]&gt;</code>, <code>Ptr&lt;u8&gt;</code> for <code>Static&lt;str&gt;</code>. The first names <code>T</code>
+outside <code>Static</code>, where a type parameter never stands for an unsized
+type (<code>types.static</code>), so the three never apply to one handle.</li>
+<li><code>literal-generic.accept</code> matched the static <code>LIMIT</code> by value, a move
+<code>core.check.static</code> forbids; it matches <code>&amp;LIMIT</code>.</li>
+<li><code>structural-written-model.reject</code> wrote a model that dropped <code>note</code>,
+so the derived <code>PartialEq</code> broke its contract on its own; the model is
+now faithful (both fields), and only P0261 is left to report.</li>
+<li><code>Structural</code> for tuples follows RFC 0064 (<code>gen.std.tuple-impl</code>): 1 to
+12 components, since a longer tuple has no <code>Eq</code>.</li>
+</ol>
+<p>Main merged in (CHANGELOG: both entries kept). The 15 litmus marks of
+the RFC's new cases are not recorded here: a design PR may not change
+<code>litmus_marks.txt</code> (pr-check), and design-only CI runs the base corpus;
+the build PR records them.</p>
+<h3>2026-12-12, fresh review after the fixes</h3>
+<p>A fresh-session review confirmed fixes 1, 3 and 5 and found that fix 2's
+three <code>as_ptr</code> impls overlap under <code>mod.method.clash</code> and
+<code>gen.impl.coherence</code>: nothing in the language separates a sized <code>T</code> from
+<code>str</code> or <code>[U]</code> by its head. Pending the owner's choice, <code>as_ptr</code> is
+defined only for <code>Static&lt;str&gt;</code> and <code>Static&lt;[U]&gt;</code>, whose heads are
+distinct; a sized value that C must see is a one-element slice. The
+alternative is an explicit sizedness marker (<code>T: ?Sized</code> style) with a
+coherence clause, a new language mechanism. Also fixed: the written
+model in <code>structural-written-model</code> and <code>Meters</code> used <code>Snap&lt;u32&gt;</code> where
+<code>Nat</code> is expected (<code>u32::model(..)</code>); <code>Meters</code> derives <code>PartialEq, Eq</code>;
+<code>read-without-permission</code> used <code>model(s)</code>, which source logic does not
+have; tuple cap in the RFC text; <code>Structural</code> called a trait, not a
+class, throughout; CHANGELOG on what <code>from_static</code> took; the rule on
+where a type parameter stands for an unsized type lists every position;
+the handle's own <code>get</code>/<code>as_ptr</code> shadow <code>T</code>'s; distinct statics are not
+proved to have distinct addresses.</p>
+<h3>2026-12-12, owner on <code>as_ptr</code></h3>
+<p>The owner chose &quot;only text and slices&quot;: <code>as_ptr</code> is defined for
+<code>Static&lt;str&gt;</code> (a <code>Ptr&lt;u8&gt;</code>) and <code>Static&lt;[U]&gt;</code> (a <code>Ptr&lt;U&gt;</code>), with no new
+sizedness mechanism. A sized case can come with a later RFC on
+sizedness without breaking these.</p>
+<h3>2026-12-12, owner's second review at 44e5ec622</h3>
+<p>Five findings. Fixed without a choice: the <code>from-static</code> example imports
+<code>std::text::FromStatic</code>, and the revision of <code>text.lit.trait</code> says the
+trait is declared there and is not in the prelude; the P0261 page uses
+the corrected faithful model of the litmus example. Three needed a
+choice; each was put to the owner on a card, and the text follows the
+recommendation until he answers:</p>
+<ul>
+<li>S15: <code>g(a)</code> with <code>T = str</code> contradicted the rule that only <code>Static</code>'s
+own items take an unsized type. The example is now a rejection
+(P0263, new planned code), with <code>unsized-type-argument.reject</code>; the
+revision of <code>types.param.type</code> is listed.</li>
+<li>S16: the snapshot exception was not in the revision table, and Core
+called the handle an ordinary struct, which <code>types.logical.snapshot</code>
+would snapshot field by field. The handle is now the Core type
+<code>static T</code>, whose snapshot type is <code>Snap T</code>; revisions of
+<code>core.syntax.types</code> and <code>types.logical.snapshot</code> are listed, and the
+claim that Core gains no form is withdrawn.</li>
+<li>S17: <code>as_ptr</code> on an empty text or slice gives a non-null, aligned
+pointer whose fact is over the empty sequence;
+<code>empty-text-address.accept</code> covers it.</li>
+</ul>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

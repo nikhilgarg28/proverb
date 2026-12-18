@@ -1,0 +1,106 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LLVM backend · Proverb</title>
+<meta name="description" content="LLVM backend · Reference · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop active" href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop " href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../reference/index.html">Reference</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/compiler/crates/backend_llvm/README.md">View source ↗</a></div>
+<h1>LLVM backend</h1>
+<article><p>This backend lowers verified runtime IR directly to LLVM 19 IR and emits PIC
+ELF objects for Linux x86-64. It does not translate through C. Install the
+LLVM 19 shared library (<code>libllvm19</code> on Debian/Ubuntu); compilation loads
+<code>libLLVM-19.so</code> lazily. <code>PROVERB_LLVM_LIBRARY</code> can select its absolute path.
+Other backends and <code>check</code> do not load LLVM. The version is checked before
+initializing the target. Rust builds need neither LLVM development headers
+nor <code>llvm-config</code>; the small C API boundary is isolated in <code>src/llvm.rs</code>.</p>
+<p><code>emit</code> performs shared backend preparation; <code>emit_prepared</code> reuses it.
+<code>emit_executable_prepared</code> additionally requires the sealed entry token from
+checked core. Both compilation profiles accept the same concrete runtime IR,
+including generic specialization and dictionary callbacks. Supported forms
+match Cranelift: fixed integers, bool, unit, structs, tagged enums, arrays,
+slices, borrowed arguments, function pointers, immutable statics and the five
+explicit model memory bindings. Unknown trusted calls require an explicit
+binding. Publication eligibility remains shared backend policy.</p>
+<p>Development uses LLVM's <code>default&lt;O0&gt;</code> pass pipeline and no machine optimization;
+release uses <code>default&lt;O3&gt;</code> and aggressive machine optimization. There is no
+fast math, LTO, host-specific CPU tuning, source debug information, unwind
+information, incremental cache or cross compilation. The x86-64 baseline CPU
+makes output independent of the build machine's optional instructions.
+Objects retain frame pointers. Core target assumptions must match the host.</p>
+<p>Signed/unsigned overflow intrinsics preserve checked addition, subtraction
+and multiplication at every supported width. Division/remainder use signed
+or unsigned instructions; signed MIN / -1 is guarded. Shifts use <code>shl</code>,
+<code>lshr</code> or <code>ashr</code> without no-overflow flags; bitwise operations retain operand
+width. u32 counts are converted to the instruction width after core proves
+they are below the operand width. Core also proves nonzero divisors. Assertions, explicit aborts and allocation failures print a
+message and call libc <code>abort</code>, including at O3. Division retains a nonzero
+guard before LLVM <code>udiv</code>; checked core already requires that fact. No lowering
+adds <code>nsw</code>, <code>nuw</code>, <code>inbounds</code> or alias promises to object accesses. Aggregate
+copies use <code>memmove</code>, including overlapping storage. Temporaries are allocated
+in the function entry, so loops do not accumulate stack allocations.
+Zero-sized values consume no storage or ABI payload; effects still execute.</p>
+<p>Native layouts are shared with Cranelift in <code>proverb-codegen::native_layout</code>.
+Private aggregate calls use addresses with callee copies and an explicit result
+destination. Function pointers use this internal convention. Extern adapters
+implement the Linux x86-64 System V integer-class C ABI: aggregate eightbytes,
+whole-argument register exhaustion, stack arguments, and memory results.
+Eightbyte marshaling uses padded storage rather than out-of-bounds loads.
+Only named exports have external linkage; ordinary functions and private
+extern adapters are internal. The C backend renders the common public header.
+Internal representations make no public ABI stability promise.</p>
+<p>Text lowering runs in parallel per function with deterministic assembly order.
+A single LLVM module permits optimization across private functions. Each
+emission owns a separate context and target machine; only API pointers and
+once-only target registration are shared. LLVM verifies the input module,
+each optimization pass and the resulting module before object generation.
+<code>Output</code> reports lowering, LLVM setup/verification, optimization and machine
+code/object emission separately. <code>--emit llvm-ir</code> retains the verified module
+after the selected optimization pipeline; like <code>--emit clif</code>, this still runs
+object generation. C compilation is zero for this backend; executable linking
+uses <code>CC</code> and is timed separately by the driver.</p>
+<p><code>cargo xtask diff-run --fuzz 200</code> compares sanitized optimized C, both Cranelift
+profiles and LLVM O0/O3 with Lean. <code>--backend llvm</code> runs just the LLVM pair.
+The testkit also executes the accepted Lean fixtures, rejects invalid inputs,
+compares generic source in both compilation strategies, checks separate C
+callers and shared-library symbols, exercises C aggregate register/stack
+boundaries, and checks deterministic output across worker counts. Native
+objects are not sanitizer-instrumented. These are differential regression
+tests, not a proof of backend equivalence.</p>
+<p>The same lowering handles 128-bit internal scalars using LLVM <code>i128</code>,
+including the signed and unsigned overflow intrinsics. Linking may need
+the system compiler runtime for wide division and remainder.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

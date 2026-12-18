@@ -1,0 +1,99 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>P0224: no matching permission in scope · Proverb</title>
+<meta name="description" content="P0224: no matching permission in scope · Reference · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop active" href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop " href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../reference/index.html">Reference</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/diagnostics/P0224.md">View source ↗</a></div>
+<h1>P0224: no matching permission in scope</h1>
+<article><ul>
+<li><strong>Status:</strong> implemented for <code>Alive(k)</code>, typed primitive <code>Deed&lt;R&gt;</code> contracts and Chapter 13 root requirements</li>
+</ul>
+<p>A call's <code>needs</code> block names the permissions it takes. Each one not passed
+with <code>#</code> is found among the permissions in scope by its exact type. A
+shared <code>Alive(k)</code> need can use any shared borrow of its fixed capability.
+The diagnostic also covers calls and returns that require ownership of an
+<code>Alive(k)</code> permission. The lifetime and passing mode must both match.</p>
+<p>For a primitive deed, the carrier, asset and stake all have to
+match. An owned entry also needs a live owned deed. When several live
+deeds match, pass the intended one explicitly with <code>#</code>.</p>
+<p>On the Chapter 13 path this also covers a missing root permission at
+a call. For example, to call an imported function that requires
+<code>&amp;Abort</code>, the caller can request <code>needs(&amp;Abort)</code> in its own signature.
+The same requirement applies to <code>abort!()</code>. A function holding only
+<code>&amp;Heap</code> cannot use it to stop the process.
+A borrowed root cannot supply an owned result.</p>
+<p>A named primitive-deed argument or result uses a label from the selected
+function's <code>needs</code> or <code>gives</code> block. Each label can occur once in a list.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>proverb reject P0224</summary>
+<div class="slip"><pre>use std::lifetime::{Lifetime, Ref};
+fn wrong&lt;k: Lifetime&gt;(r: Ref&lt;k, u32&gt;) -&gt; u32 { r.get() }</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>The reference's type identifies the required lifetime. The caller can
+borrow its <code>Alive(k)</code> from an enclosing lending scope or write
+<code>needs(&amp;Alive(k))</code> in its own signature.</p>
+<p>An owned permission can be returned. A shared borrow cannot supply that
+owned result.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>proverb reject P0224</summary>
+<div class="slip"><pre>use std::lifetime::{Alive, Lifetime};
+logic fn relay&lt;k: Lifetime&gt;() needs(own: &amp;Alive(k)) gives(Alive(k)) {}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>proverb check</summary>
+<div class="slip"><pre>use std::lifetime::{Alive, Lifetime};
+logic fn relay&lt;k: Lifetime&gt;(own: Alive(k)) -&gt; Alive(k) { own }</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>Enforces: <a href="../../spec/04-functions/index.html#fn.contract.discharge">fn.contract.discharge</a>,
+<a href="../../spec/04-functions/index.html#fn.contract.return">fn.contract.return</a>, <a href="../../spec/09-memory/index.html#mem.frac">mem.frac</a>.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

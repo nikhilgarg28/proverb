@@ -1,0 +1,275 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RFC 0035: Comparison chains · Proverb</title>
+<meta name="description" content="RFC 0035: Comparison chains · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/rfcs/0035-comparison-chains.md">View source ↗</a></div>
+<h1>RFC 0035: Comparison chains</h1>
+<article><ul>
+<li><strong>Status:</strong> accepted</li>
+<li><strong>Issue:</strong> issues/comparison-chains.md</li>
+<li><strong>Supersedes:</strong> none</li>
+</ul>
+<h2>Summary</h2>
+<p>Comparisons chain in one direction: <code>0 &lt;= i &lt; n</code> means <code>0 &lt;= i &amp;&amp; i &lt; n</code>,
+and <code>a == b == c</code> means <code>a == b &amp;&amp; b == c</code>. A chain holds <code>&lt;</code>, <code>&lt;=</code> and
+<code>==</code>, or <code>&gt;</code>, <code>&gt;=</code> and <code>==</code>; <code>===</code> counts as <code>==</code>. A chain that mixes
+directions, or holds <code>!=</code> or <code>!==</code>, is an error that suggests <code>&amp;&amp;</code>. Each
+operand is evaluated at most once, left to right, and the chain stops at
+the first false link, as <code>&amp;&amp;</code> does. What a chain makes known is what its
+<code>&amp;&amp;</code> reading makes known.</p>
+<p>This revises <code>ops.precedence.chain</code>, which makes every chain an error
+today (P0014), and adds <code>ops.compare.chain</code> and <code>ops.compare.chain.eval</code>.
+The owner decided on 2026-12-09 that comparisons chain in one direction,
+with <code>==</code> in either, as Dafny's do (C1 on
+<a href="../../issues/comparison-chains/index.html">comparison-chains</a>).</p>
+<p>Accepting this RFC authorizes the proposed chapter 36 and its 17 package
+examples. Nothing has run: two examples parse today, and the others are
+marked <code>unparsed</code> until the parser is built.</p>
+<h2>Motivation</h2>
+<p>Contracts and loop conditions state ranges constantly:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>fn get(v: &amp;[u32], i: usize) -&gt; u32 { if 0 &lt;= i &amp;&amp; i &lt; v.len() { v[i] } else { 0 } }
+fn mid(lo: u32, hi: u32) -&gt; (r: u32) needs(@(lo &lt; hi &amp;&amp; hi &lt; 1000)) gives(@(lo &lt;= r &amp;&amp; r &lt; hi)) { lo }
+forall |i: Nat| 0 &lt;= i &amp;&amp; i &lt; n ==&gt; s[i] &lt;= s[i + 1]</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>Each range writes its middle twice, and a typo in one copy (<code>i &lt; n &amp;&amp; j &lt; m</code> for <code>i &lt; m</code>) is easy to miss. The chained form says it once:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>fn get(v: &amp;[u32], i: usize) -&gt; u32 { if 0 &lt;= i &lt; v.len() { v[i] } else { 0 } }
+fn mid(lo: u32, hi: u32) -&gt; (r: u32) needs(@(lo &lt; hi &lt; 1000)) gives(@(lo &lt;= r &lt; hi)) { lo }
+forall |i: Nat| 0 &lt;= i &lt; n ==&gt; s[i] &lt;= s[i + 1]</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<h2>Design</h2>
+<p>The rules are in
+<a href="../../spec/36-proposed-comparison-chains/index.html">spec/36-proposed-comparison-chains.md</a>.</p>
+<p><strong>Which chains.</strong> A chain is two or more comparisons in a row with no
+parentheses between them. Its operators all come from <code>&lt;</code>, <code>&lt;=</code>, <code>==</code>,
+<code>===</code> (ascending) or all from <code>&gt;</code>, <code>&gt;=</code>, <code>==</code>, <code>===</code> (descending). A
+chain of <code>==</code> alone is both. These are errors, each suggesting <code>&amp;&amp;</code>:</p>
+<ul>
+<li><code>a &lt; b &gt; c</code>, mixing directions: it reads as &quot;b is the largest&quot;, which
+the <code>&amp;&amp;</code> reading states only by accident of the operands;</li>
+<li><code>a != b != c</code>: it reads as &quot;all different&quot;, but <code>a != b &amp;&amp; b != c</code>
+allows <code>a == c</code>.</li>
+</ul>
+<p><strong>Meaning.</strong> <code>e0 op1 e1 .. opn en</code> is <code>e0 op1 e1 &amp;&amp; .. &amp;&amp; e(n-1) opn en</code>
+with each <code>ei</code> evaluated at most once. Each link is checked as the lone
+comparison it is: its operands must be comparable by its operator, and
+<code>===</code> is allowed only in logical code, as it is alone (<code>logic.eq</code>). The
+links are joined as <code>&amp;&amp;</code> joins them where the chain is written, so in
+logical code (contracts, logic functions, <code>prove!</code>, quantifier bodies) a
+chain may join <code>==</code> and <code>===</code> links. A link whose operands do not compare
+is one error, at the first such link. The facts are the
+<code>&amp;&amp;</code> reading's: the then branch of <code>if 0 &lt;= i &lt; n</code> knows both links, and
+the third operand of <code>i &lt; v.len() &lt;= v[i]</code> is checked knowing the first
+link, so <code>v[i]</code> is in bounds.</p>
+<p><strong>Evaluation.</strong> Left to right, stopping at the first false link; each
+operand is evaluated, and each link checked, knowing that the links
+before it hold. A middle operand that is a place (<code>values.place</code>: a
+local, a field, an element, an accessor's result) is evaluated to its
+place once and borrowed shared from then until its second link is
+compared, as each lone comparison borrows its operands
+(<code>values.modes.operators</code>). No copy is made, so a non-<code>Copy</code> operand is
+fine, and a later operand that needs the place exclusively is rejected:
+in <code>lo &lt; x &lt; f(&amp;mut x)</code> the second link would otherwise compare a value
+the first link never saw. Any other middle operand is evaluated into a
+temporary, dropped when the chain ends, in reverse order of creation,
+whether or not evaluation stopped early; a temporary that may not be
+dropped (<code>types.class.discard</code>) is rejected, as for a lone comparison.
+<code>0 &lt; next(&amp;mut c) &lt;= 9</code> calls <code>next</code> once.</p>
+<p><strong>Facts.</strong> Those of the <code>&amp;&amp;</code> reading: where the chain is true, each link;
+where it is false, only that not all of them hold. In logical code a
+chain is the conjunction of its links, each well formed knowing the
+links before it, so <code>@(i &lt; s.len() &lt;= s[i])</code> is well formed.</p>
+<p><strong>What stays.</strong> A comparison in parentheses is an operand like any other,
+so <code>(a == b) == c</code> compares a <code>bool</code> with <code>c</code>, as in Rust. Ranges still do
+not chain. The precedence of the comparison row is unchanged.</p>
+<p><strong>Type arguments.</strong> The parser reads <code>f&lt;T&gt;(x)</code> by lookahead (RFC 0028,
+proposed in #140, <code>syntax.expr.generic-args</code>; built in
+<code>compiler/crates/syntax/src/exprs.rs</code>): <code>&lt;</code> after a name begins type
+arguments only if they close with <code>&gt;</code> followed by <code>(</code> or <code>::</code>. Chains
+leave the lookahead unchanged, and it has the same two hazards with
+chains as with lone comparisons:</p>
+<ul>
+<li>across a comma: in <code>g(lo &lt; x &lt; hi, y &gt; (z))</code>, <code>x&lt;hi, y&gt;(z)</code> reads as a
+call with type arguments. Write <code>(y &gt; z)</code>.</li>
+<li>after <code>as</code>: a type is read whole, so <code>0 &lt;= i as usize &lt; n</code> reads
+<code>usize&lt;n ..</code> as type arguments, as <code>i as usize &lt; n</code> does today. Write
+<code>(i as usize)</code>.</li>
+</ul>
+<p>A valid chain never mixes directions, so the lookahead cannot turn a
+valid chain's own <code>&lt;</code> and <code>&gt;</code> into a pair.</p>
+<h2>Rules</h2>
+<table>
+<thead>
+<tr>
+  <th>Rule</th>
+  <th>Examples</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>ops.compare.chain</code></td>
+  <td><code>litmus-packages/comparison-chains/bounds-check.accept.json</code>, <code>litmus-packages/comparison-chains/contract-chain.accept.json</code>, <code>litmus-packages/comparison-chains/descending.accept.json</code>, <code>litmus-packages/comparison-chains/equality-chain.accept.json</code>, <code>litmus-packages/comparison-chains/equality-in-ascending.accept.json</code>, <code>litmus-packages/comparison-chains/link-types.reject.json</code>, <code>litmus-packages/comparison-chains/logical-sameness-chain.accept.json</code>, <code>litmus-packages/comparison-chains/mixed-direction.reject.json</code>, <code>litmus-packages/comparison-chains/not-equal-chain.reject.json</code>, <code>litmus-packages/comparison-chains/not-same-chain.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>ops.compare.chain.eval</code></td>
+  <td><code>litmus-packages/comparison-chains/else-knows-negation.reject.json</code>, <code>litmus-packages/comparison-chains/later-link-order.reject.json</code>, <code>litmus-packages/comparison-chains/middle-borrowed.reject.json</code>, <code>litmus-packages/comparison-chains/middle-once.accept.json</code>, <code>litmus-packages/comparison-chains/short-circuit.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>ops.precedence.chain</code></td>
+  <td><code>litmus-packages/comparison-chains/parenthesized-bool.accept.json</code>, <code>litmus-packages/comparison-chains/parenthesized-operand.reject.json</code>, <code>litmus/ops-precedence/comparisons-joined.accept.prvb</code></td>
+</tr>
+</tbody>
+</table>
+<h2>Revised rules</h2>
+<table>
+<thead>
+<tr>
+  <th>Rule</th>
+  <th>Revision</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>ops.precedence.chain</code></td>
+  <td>Comparisons chain as <code>ops.compare.chain</code> says; the comparison row of the precedence table reads &quot;Chain&quot;. Text in chapter 36.</td>
+</tr>
+</tbody>
+</table>
+<h2>Interactions</h2>
+<table>
+<thead>
+<tr>
+  <th>Area</th>
+  <th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Types and interfaces</td>
+  <td>Each link is typed alone; a chain's type is <code>bool</code>, or a proposition in a contract.</td>
+</tr>
+<tr>
+  <td>Contracts, logic and proofs</td>
+  <td>A chain in a proposition is the conjunction of its links. Facts are those of the <code>&amp;&amp;</code> reading (<code>logic.facts.flow</code>).</td>
+</tr>
+<tr>
+  <td>Ownership and permissions</td>
+  <td>A middle place is borrowed by both of its links, as a lone comparison borrows; a middle value lives in a temporary until the chain ends.</td>
+</tr>
+<tr>
+  <td>Erasure and runtime behavior</td>
+  <td>Elaboration writes the <code>&amp;&amp;</code> reading with the middle operands bound once. No new Core construct.</td>
+</tr>
+<tr>
+  <td>Modules, compilation and caching</td>
+  <td>None.</td>
+</tr>
+<tr>
+  <td>C interoperability</td>
+  <td>None.</td>
+</tr>
+<tr>
+  <td>Diagnostics</td>
+  <td>P0014 changes: a mixed-direction chain and a chain with <code>!=</code> or <code>!==</code> get their own messages, suggesting <code>&amp;&amp;</code>. A valid chain is no longer an error, so the P0014 page's reject example (<code>a &lt; b &lt; c</code>), the parser's UI test <code>tests/ui/chained-comparison</code>, the chained-comparison case in <code>compiler/xtask/src/rfc.rs</code> and <code>GRAMMAR.md</code> change in the build.</td>
+</tr>
+<tr>
+  <td>Trust model and Lean model</td>
+  <td>No trust change. The Lean grammar model and the elaboration model gain chains.</td>
+</tr>
+</tbody>
+</table>
+<h2>Alternatives</h2>
+<ul>
+<li><strong>Keep Rust's rule</strong> (no chains): no new semantics, but every range
+writes its middle twice, in exactly the code (contracts) where a slip is
+costly.</li>
+<li><strong>Ordering only, no <code>==</code></strong>: simpler to state, but <code>a == b == c</code> is common
+in specifications, and the C reading <code>(a == b) == c</code> changes no program
+that compiles today, since that form is an error now.</li>
+<li><strong>Python's chains</strong> (any mix, <code>!=</code> included): <code>a &lt; b &gt; c</code> and
+<code>a != b != c</code> read as something they do not mean.</li>
+<li><strong>Copy a middle place into a temporary</strong>: no borrow across the chain,
+but a non-<code>Copy</code> middle operand could not be compared, and
+<code>lo &lt; x &lt; f(&amp;mut x)</code> would silently compare two versions of <code>x</code>.</li>
+<li><strong>No short-circuit</strong>: every operand evaluated. It loses the facts a
+later link needs (<code>i &lt; v.len() &lt;= v[i]</code>) and differs from <code>&amp;&amp;</code>.</li>
+</ul>
+<h2>Prior art</h2>
+<ul>
+<li>Dafny chains <code>==</code>, <code>&lt;</code>, <code>&lt;=</code> together or <code>==</code>, <code>&gt;</code>, <code>&gt;=</code> together:
+<code>A &lt;= B &lt; C == D &lt;= E</code> is <code>A &lt;= B &amp;&amp; B &lt; C &amp;&amp; C == D &amp;&amp; D &lt;= E</code>, and
+<code>A &lt; B &gt; C</code> is not allowed (Dafny reference manual, numeric and boolean
+types).</li>
+<li>Python chains any comparisons, <code>!=</code> included, each operand evaluated
+once, stopping at the first false link.</li>
+<li>Rust rejects chains, with an error suggesting <code>a &lt; b &amp;&amp; b &lt; c</code>.</li>
+</ul>
+<h2>Unresolved questions</h2>
+<p>C1 to C4 are decided (the owner, 2026-12-09). C2 (<code>===</code> and <code>!==</code> follow <code>==</code> and <code>!=</code>), C3 (short-circuit)
+and C4 (a middle place is borrowed in place) are on
+<a href="../../issues/comparison-chains/index.html">comparison-chains</a>; the owner took
+(a) for each. No question remains open.</p>
+<p>Implementation sequence, in one build PR after acceptance:</p>
+<ol>
+<li>The parser reads a chain as one node with its operators in order, and
+reports P0014's two new messages; the Lean grammar model follows and
+<code>cargo xtask lean-compare parse</code> compares them. The P0014 page gets
+the two new rejections as its examples; the parser's UI test, <code>rfc.rs</code>
+and <code>GRAMMAR.md</code> follow. <code>mixed-direction</code>, <code>not-equal-chain</code> and
+<code>not-same-chain</code> swap their <code>unparsed</code> marks for <code>&quot;stage&quot;: &quot;syntax&quot;</code>
+(an expectation change named in that PR).</li>
+<li>Type checking checks each link alone; the Lean check reference follows.</li>
+<li>Elaboration writes the <code>&amp;&amp;</code> reading with middle operands bound once,
+with the Lean elaboration model.</li>
+<li>The examples' <code>unparsed</code> marks are dropped as each stage runs them.</li>
+</ol>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

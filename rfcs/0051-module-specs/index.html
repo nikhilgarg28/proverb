@@ -1,0 +1,779 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RFC 0051: Module specs · Proverb</title>
+<meta name="description" content="RFC 0051: Module specs · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/rfcs/0051-module-specs.md">View source ↗</a></div>
+<h1>RFC 0051: Module specs</h1>
+<article><ul>
+<li><strong>Status:</strong> accepted</li>
+<li><strong>Issue:</strong> issues/module-specs.md</li>
+<li><strong>Supersedes:</strong> none</li>
+</ul>
+<h2>Summary</h2>
+<p>A module may be written in two blocks: <code>spec mod m</code>, which holds its
+declarations, and <code>impl mod m</code>, which holds the bodies and hidden fields
+the spec leaves open. The pair means exactly the regular module obtained
+by merging the two. A person can review and freeze the spec while an agent
+writes and rewrites the implementation, and the compiler checks that the
+implementation restates each open signature without change.</p>
+<p>This replaces the unaccepted proposal on
+<a href="https://github.com/nikhilgarg28/proverb/pull/60">PR #60</a>
+(&quot;RFC 0007: inline module interfaces and checked implementations&quot;), which
+was never merged and whose number now belongs to generic declarations. The
+owner and a review thread went through that proposal rule by rule on
+2026-12-10. This RFC keeps its core and drops four of its parts: hidden
+type members, hidden constants, trait associated constants and the
+crate-wide instance rule. It changes no accepted rule's meaning for
+modules written with plain <code>mod</code>.</p>
+<p>Accepting it authorizes the nine rules of
+<a href="../../spec/51-proposed-module-specs/index.html">chapter 51</a> and the revisions
+listed at the end of that chapter. It does not authorize module
+parameters, several implementations of one spec in one build, or pairing
+across parents.</p>
+<p>Nothing has been run. The examples are paper examples, marked as awaiting
+syntax. No parser, checker, Lean model or measurement exists for this
+feature.</p>
+<p>It depends on rules that are accepted or built but not all on <code>main</code>:
+<code>unfold!</code> as a term (RFC 0046), restated signatures
+(<code>gen.trait.contract.restate</code>, RFC 0041), the surface grammar (RFC 0028),
+and the removal of glob imports (RFC 0050, accepted, on PR #163).</p>
+<h2>Motivation</h2>
+<p>A reviewer wants a short, stable text that says what a module promises.
+Today that text is spread through the module, between the bodies:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>proverb</summary>
+<div class="slip"><pre>pub mod arith {
+    pub fn next(x: u32) -&gt; (r: u32)
+        needs(@(x &lt; 100))
+        gives(@(r === x + 1))
+    { x + 1 }
+    fn helper() -&gt; u32 { 1 }
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>An edit to this module may change a body, a private helper or the
+contract, and a reviewer has to read the diff to learn which. With a spec
+the question has a mechanical answer: an edit to the implementation alone
+changes no name, type, signature or contract that the spec gives a
+client. The one exception is what any struct with private fields allows:
+facts that depend on hidden fields, such as <code>size_of</code>, and a spec constant
+or type computed from them. Edits elsewhere are outside the claim: another
+module the spec names, another module's impls for the spec's types, or a
+different <code>cfg</code> selection.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>proverb</summary>
+<div class="slip"><pre>pub spec mod arith {
+    pub fn next(x: u32) -&gt; (r: u32)
+        needs(@(x &lt; 100))
+        gives(@(r === x + 1));
+}
+
+impl mod arith {
+    fn next(x: u32) -&gt; (r: u32)
+        needs(@(x &lt; 100))
+        gives(@(r === x + 1))
+    { x + 1 }
+    fn helper() -&gt; u32 { 1 }
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>The other uses follow from the same split: clients can be written and
+checked before a body exists; <code>cfg</code> can select one of several
+implementations of one spec; and a struct's representation can change
+without a spec edit.</p>
+<p>The compiler already reads every signature before any body and checks
+bodies against signatures alone (<code>mod.signature</code>, <code>mod.check</code>). A spec is
+that signature, written by hand. So this feature is not what makes
+checking parallel or what lets dependents skip rework; plain modules have
+both. Its compile-time effect is a cost: each open signature is parsed,
+resolved and compared twice. Nothing has been measured.</p>
+<h2>Design</h2>
+<h3>The principle</h3>
+<p>A spec and its implementation mean exactly the regular module you get by
+merging them. Items the spec declares take their visibility from the spec,
+and their bodies or fields from whichever block writes them. Everything
+else in the implementation is private to the module.</p>
+<p>Every rule about clients, privacy, imports, models, layout, logical
+unfolding and coherence is therefore the regular module's rule. The rules
+this RFC adds only reject a pair. None changes what the merged module
+means. Each rule below was checked against this principle. Several reject
+a pair whose merged module would be legal, such as a spec that names an
+implementation item, or an undeclared trait implementation. Each of those
+exists so that the spec's text fixes what clients may rely on.</p>
+<h3>Pairing (<code>mod.spec</code>, <code>mod.spec.syntax</code>)</h3>
+<p><code>spec mod m</code> and <code>impl mod m</code> are paired by simple name in the same parent
+module. Callers write <code>m::f</code> and cannot tell how <code>m</code> was written. After
+<code>cfg</code> selects the active declarations there is one spec and at most one
+implementation. An <code>impl mod</code> with no spec beside it is an error.</p>
+<p>Both forms are ordinary declarations. Each is inline or loads a file by
+the existing <code>mod.no-declaration</code> and <code>mod.path</code> rules, with no new naming
+convention. Since one file cannot be loaded as both blocks, at least one
+is inline or carries <code>#[path]</code>. Specs and implementations can be kept in
+two directory trees:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>proverb</summary>
+<div class="slip"><pre>// src/lib.prvb
+#[path = &#34;spec/ring/mod.prvb&#34;] pub spec mod ring;
+#[path = &#34;impl/ring/mod.prvb&#34;] impl mod ring;</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>Below the top-level pair the two trees mirror each other with no
+attributes, because a path-loaded file's children load from its own
+directory. This holds for the <code>mod.prvb</code> layout shown. With a flat
+<code>#[path = &quot;ring_impl.prvb&quot;]</code>, a nested <code>impl mod cursor;</code> loads
+<code>cursor.prvb</code> beside that file and usually needs its own <code>#[path]</code>.</p>
+<p><code>spec</code> is a word only before <code>mod</code>. The grammar treats <code>mod</code> the same way.
+<code>interface</code> is not used: it is reserved as Proverb's former word for
+<code>trait</code>, with an error that says so (RFC 0004).</p>
+<h3>What a spec holds (<code>mod.spec.items</code>)</h3>
+<p>A spec holds declarations. Each is complete or open.</p>
+<table>
+<thead>
+<tr>
+  <th>Item</th>
+  <th>Complete</th>
+  <th>Open</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Function of any kind, free or in a declared <code>impl</code></td>
+  <td>Has its body</td>
+  <td>Ends in <code>;</code></td>
+</tr>
+<tr>
+  <td>Struct</td>
+  <td>No <code>..</code> in its fields</td>
+  <td>Field list ends in <code>..</code></td>
+</tr>
+<tr>
+  <td>Anything else</td>
+  <td>Always</td>
+  <td>Never</td>
+</tr>
+</tbody>
+</table>
+<p>Constants and statics are written with their initializers, because a
+constant's value is known to every user (<code>const.use</code>). Enums and unions
+are written whole, because a client's <code>match</code> needs every variant. A trait
+is written whole with its default bodies: a default is a template that
+every implementor inherits or overrides, so which methods have one is part
+of the trait's signature.</p>
+<p>A declared <code>impl</code> lists its head, the value of each associated type, and
+the members it supplies. A member it does not list uses the trait's
+default.</p>
+<p>For restating, <code>trusted &quot;reason&quot;</code> and <code>extern</code> are part of a function's
+signature. They are written in the spec and repeated when the function is
+restated. The body may be in either block. No function inside an
+implementation is <code>trusted</code> unless the spec declares it
+(<code>mod.spec.private</code>). So a frozen spec lists every function that rests on
+an assumption, with its reason and contract; a private trusted helper
+costs one declaration line in the spec. The <code>assume!</code> sites themselves
+stay in the trust report. For the same reason a C import block, whose
+every function is an assumed contract
+(<a href="../../spec/11-trust-and-c/index.html#trust.import.all-trusted">trust.import.all-trusted</a>), is written in
+the spec.</p>
+<p><code>extern</code> alone adds nothing a client relies on. Only an unrestricted
+<code>pub extern fn</code> exports a symbol, and only an unrestricted <code>pub extern</code>
+type is published in the C header
+(<a href="../../spec/11-trust-and-c/index.html#trust.abi.export">trust.abi.export</a>,
+<a href="../../spec/11-trust-and-c/index.html#trust.abi.type.export">trust.abi.type.export</a>). So an
+implementation may hold a private <code>extern fn</code>, such as a callback, and
+may not hold a <code>pub extern</code> declaration in a child module. An earlier
+draft required every <code>extern</code> function to be declared in the spec, on the
+mistaken reading that each exports a symbol.</p>
+<p>A child module declared in a spec is a nested <code>spec mod</code>, completed by a
+nested <code>impl mod</code> inside the parent's implementation.</p>
+<h3>A spec does not depend on its implementation (<code>mod.spec.closed</code>)</h3>
+<p>Outside function bodies, nothing written in a spec may resolve to a
+declaration or an import written in an implementation. Without this rule
+the merged module accepts programs that change what clients see with no
+spec edit:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>proverb</summary>
+<div class="slip"><pre>pub spec mod m { pub const WIDTH: usize = HIDDEN; }
+impl mod m     { const HIDDEN: usize = 8; }        // error: `HIDDEN` is declared in the implementation</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>The same holds for a signature that names a type the implementation
+imports, a re-export of an implementation item, a field whose type the
+implementation declares, and a contract whose method call selects a method
+the implementation added. It is what lets a client be checked against a
+spec alone, and it is the rule PR #60 called <code>iface.names</code>.</p>
+<p>The rule rejects; it does not hide. Names are resolved in the merged
+module, and the error is raised when the result lies in an implementation.
+So an implementation that declares its own <code>Option</code> makes every <code>Option</code>
+in the spec an error, where a scoping rule would have made the spec and
+its bodies silently disagree.</p>
+<p>&quot;Inside an implementation&quot; means textually inside an <code>impl mod</code>, at any
+depth: of the module or of any enclosing module with a spec, their plain
+child modules, nested <code>impl mod</code>s and bodies. A restated function or
+struct is declared by the spec, not by its copy in the implementation. A nested spec cannot reach
+<code>super::HIDDEN</code> in the enclosing implementation.</p>
+<p>Function bodies are the exception: a body written in a spec may call a
+helper the implementation declares, since callers see only its contract.</p>
+<p>An import in a spec is in scope in the implementation too. An import
+never completes an open item: a spec either declares
+<code>push</code> (and the module must supply it) or re-exports another module's
+<code>push</code> with <code>pub use</code>. Writing both is the ordinary name collision.</p>
+<h3>Bodies in a spec are final (<code>mod.spec.final</code>)</h3>
+<p>A function with its body in the spec is complete. The implementation may
+not write it again. This holds for runtime and logic functions alike, so a
+module of small functions can be a spec alone.</p>
+<p>A body in a spec is not a default. A module has one implementation, so an
+overridable body would be dead code whenever it was overridden.</p>
+<p>For a logic function the choice matters to a reviewer. With the body in
+the spec, the meaning is fixed, and an implementation cannot weaken
+<code>full(r)</code> to <code>True</code>. With <code>;</code>, the implementation owns the meaning and
+clients have only the signature and the lemmas the spec declares.</p>
+<p>Opacity is unchanged. A logic body in a spec is opaque at calls like any
+other (<code>logic.fn.opaque</code>); writing it there fixes it and does not publish
+it. Publishing is done as RFC 0046 says, by <code>unfold!</code> in a signature or a
+lemma.</p>
+<p><strong>The limit on <code>unfold!</code>.</strong> No <code>unfold!</code> written in a spec may open a
+function whose body is inside an implementation, of the module or of an
+enclosing one, unless it is in the body of a function that is not a logic
+function. A body written in the spec that names an item of an
+implementation cannot be opened there either: the expansion callers see
+would carry that name. RFC
+0046 expands an <code>unfold!</code> in a signature once, and callers see the
+expansion. If a body from the implementation could reach that expansion,
+the contract callers see would change with no spec edit. The limit covers
+logic bodies as well as signatures because an <code>unfold!</code> inside a body is
+part of that body: a signature that opens <code>b</code>, where <code>b</code>'s body in the
+spec opens <code>a</code>, shows <code>a</code>'s body too.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>proverb</summary>
+<div class="slip"><pre>pub spec mod m {
+    pub logic fn small(n: Nat) -&gt; Prop;                    // body in the implementation
+    pub fn next(x: u32) -&gt; (r: u32)
+        needs(@(unfold!(small(x))));                       // error: `small` is not written in the spec
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<h3>Restating (<code>mod.spec.restate</code>)</h3>
+<p>The implementation writes each open function again in full: kind,
+generics with bounds and defaults, parameters, results, and <code>needs</code> and
+<code>gives</code> with their entry names. The two copies must be equal after
+renaming parameters, results and generic parameters, seeing through
+transparent aliases and expanding written <code>unfold!</code>. Renaming is what
+trait implementations allow (<code>gen.trait.contract</code>), and expansion is
+<code>gen.trait.contract.restate</code>; alias transparency is stated here. Nothing
+is proved; <code>x &lt; 100</code> and <code>x &lt;= 99</code> differ.</p>
+<p>For a declared <code>impl</code>, the implementation writes an <code>impl</code> block with the
+same head and restates its open members. It does not repeat associated
+types, and for a trait it may not supply a member the spec left to the
+trait's default, since that would change behavior with no spec edit.</p>
+<p>Callers always see the spec's copy. This is the one difference from a
+trait, where a caller at a concrete type sees the implementation's
+restated signature. A module has one audience.</p>
+<p>Nothing written directly in an implementation carries a visibility
+modifier: not an item, not a field, not a member of an <code>impl</code>. A plain child module inside the
+implementation is an ordinary module and keeps the ordinary rules, so
+<code>mod helpers { pub(super) fn f() {} }</code> is written as usual.</p>
+<p>The duplication is deliberate. Each contract sits beside its body, and
+trait implementations already restate in full. The implementation still
+relies on the spec's imports, which it cannot repeat.</p>
+<h3>Hidden fields (<code>mod.spec.fields</code>)</h3>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>proverb</summary>
+<div class="slip"><pre>pub spec mod ring {
+    pub struct Ring { .. }                       // every field hidden
+    pub struct Stats { pub pushes: u64, .. }     // one listed, the rest hidden
+}
+impl mod ring {
+    struct Ring { buf: [u32; 64], n: usize }
+    struct Stats { pushes: u64, dropped: u64 }
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>Outside the module, such a struct is a struct with private fields, and
+nothing more is hidden. A client can name it, hold it, read listed fields
+and match with <code>..</code>. It cannot write a struct literal. Its model is the
+structural model with the private fields not visible
+(<code>types.logical.model.visibility</code>), so a client can hold and compare whole
+models.</p>
+<p>Some facts about a struct depend on all of its fields, and so on the
+hidden ones. Examples are <code>size_of</code> and <code>align_of</code>, whether <code>Wrap&lt;Ticket&gt;</code>
+is <code>Discard</code> for a <code>?Discard</code> parameter, whether a client type that holds
+the struct inline is finite, whether the struct is plain data, and what a
+derive builds from its shape. These behave as they do for private fields
+today. A hidden-field edit can therefore change them with
+no spec edit, and a use of one needs the implementation to exist.</p>
+<p>The listed fields come first in the implementation's struct, in the
+spec's order, so a listed field's type can mention only listed fields.
+The generic parameters and bounds match. Derives and classes are written
+in the spec only. An <code>extern</code> struct cannot be open: its whole layout is
+published in the C header.</p>
+<p><code>pub struct Ring;</code> was PR #60's spelling. In the RFC 0028 grammar that is
+a unit struct. <code>..</code> already means &quot;parts written elsewhere&quot; in a field
+list (<code>syntax.body-to-come</code>, std only today); this gives it a second use.</p>
+<h3>Extras are private (<code>mod.spec.private</code>)</h3>
+<p>An implementation may add helpers, types, constants, imports, private
+inherent methods on spec types, and plain child modules such as tests.
+Items written directly in it are private because no visibility is written
+there.</p>
+<p>The aim is that nothing written inside an implementation is used outside
+the module unless the spec declares it. Visibility gives most of that,
+since what is declared inside an implementation is private. The aim is
+not itself checkable, so the rule is the list of five things that escape
+visibility,
+from anywhere inside an implementation, including a child module or a
+declaration local to a body, and each is an error.</p>
+<p><strong>Trait implementations.</strong> A trait implementation has no visibility of
+its own: once it exists, every client that can name the trait and the
+types can use it, and it takes part in coherence. An undeclared one is an
+error unless the trait is declared inside an implementation, or the
+outermost constructor of the implementing type, after aliases are
+replaced, is declared inside an implementation. A private trait declared
+in the spec does not qualify: the spec could select its impl, as in a
+constant <code>size_of::&lt;&lt;u32 as Rep&gt;::R&gt;()</code>, and so depend on text in the
+implementation. <code>impl Tag for Hidden</code> is private in effect. <code>impl Tag for u32</code> adds surface, and <code>impl Tag for Pair&lt;Hidden&gt;</code> would decide whether a
+client's <code>impl&lt;T&gt; Tag for Pair&lt;T&gt;</code> is coherent, so both must be declared;
+the second cannot be, because a spec cannot name <code>Hidden</code>.</p>
+<p><strong>Inherent members.</strong> A member of an inherent <code>impl</code> for any type not
+declared inside an implementation, when its written visibility is wider
+than the outermost module with a spec around it. Without this a child module could write
+<code>impl super::Ring { pub fn secret(&amp;self) .. }</code>, or add a public method to
+a type of another module and so change which method a contract there
+selects.</p>
+<p><strong>Trusted functions, C import blocks, and <code>pub extern</code> declarations</strong>, as
+above.</p>
+<p>A <code>spec mod</code> is not written inside an implementation. A private pair
+there would have a spec that names the implementation's own items, which
+<code>mod.spec.closed</code> forbids, and its trusted declarations would be missing
+from the module's spec. Allowing it later needs both rules to speak of
+the outermost spec.</p>
+<p>The rule stops at the module. Another module of the crate, or another
+crate, may implement a trait for a spec type under the ordinary coherence
+and orphan rules, as for any type. Such an implementation cannot see the
+hidden fields.</p>
+<h3>Completeness (<code>mod.spec.complete</code>)</h3>
+<table>
+<thead>
+<tr>
+  <th>Spec</th>
+  <th>Implementation</th>
+  <th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Nothing open</td>
+  <td>Omitted, or holds only private items</td>
+  <td>Complete</td>
+</tr>
+<tr>
+  <td>Something open</td>
+  <td>Completes all of it</td>
+  <td>Complete</td>
+</tr>
+<tr>
+  <td>Something open</td>
+  <td>Misses an item, even an unused one</td>
+  <td>Error at the spec item</td>
+</tr>
+<tr>
+  <td>Something open</td>
+  <td>Omitted</td>
+  <td>The module is incomplete: clients check, and checking reports it</td>
+</tr>
+</tbody>
+</table>
+<p>A missing item is an error when the crate is checked, not only when it
+is built. An incomplete module is the &quot;clients before bodies&quot; case.
+Checking the crate succeeds and lists it. The crate cannot be built,
+tested, run or used as a dependency until it is complete, so an open lemma
+with no proof never supports anything that ships. It also cannot be opened
+(<code>logic.unfold.checked</code>).</p>
+<p>A client of an incomplete module that uses a fact depending on hidden
+fields, such as <code>size_of</code> of an open struct, is an error naming the
+missing implementation. The example format has no way to say &quot;checks but
+does not build&quot;, so that half of the rule has an accept case for checking
+only.</p>
+<h3>What PR #60 had and this RFC leaves out</h3>
+<table>
+<thead>
+<tr>
+  <th>Dropped</th>
+  <th>What it was</th>
+  <th>Write instead</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Hidden type members</td>
+  <td><code>pub type Element;</code> completed by <code>type Element = u32;</code>. Equal to <code>u32</code> inside the module, unknown outside</td>
+  <td>An open struct wrapping the type. A one-field struct has its field's layout</td>
+</tr>
+<tr>
+  <td>Hidden constants</td>
+  <td><code>pub const WIDTH: usize;</code> usable in types but unknown in proofs</td>
+  <td>An open logic function, a runtime function whose <code>gives</code> ties its result to it, and lemmas for what clients may rely on</td>
+</tr>
+<tr>
+  <td>Trait associated constants</td>
+  <td>A new kind of trait member, added to support hidden constants</td>
+  <td>A trait member function</td>
+</tr>
+<tr>
+  <td>Crate-wide instance rule</td>
+  <td>Every impl for a spec type anywhere in the crate declared in its spec</td>
+  <td>The module-local rule above</td>
+</tr>
+</tbody>
+</table>
+<p>The first two make type or constant equality depend on which module the
+reader is in. No other part of the language does. They would need two
+views of each signature in the type checker, the same notion in Core and
+in the Lean model of every stage, a rule for whether a hidden type holds a
+permission, and a second evaluation of constants that keeps hidden values
+out of proofs. The one thing lost is using a hidden value as an array
+length or a <code>const</code> argument; such a value fixes a client's layout and
+belongs in the spec.</p>
+<p>Each of the four can be added by a later RFC without changing the meaning
+of a program valid under this one.</p>
+<p>PR #60 also had <code>iface.layout</code>, which kept the size of a hidden type
+symbolic in proofs. This RFC does not: an open struct's layout is known as
+any struct's is. PR #60's rule that a spec does not depend on its
+implementation (<code>iface.names</code>) and its rule against reversing a default
+are kept, as <code>mod.spec.closed</code> and in <code>mod.spec.restate</code>.</p>
+<h2>Rules</h2>
+<p>All rules are new and staged in
+<a href="../../spec/51-proposed-module-specs/index.html">chapter 51</a>. Every example is a
+paper example awaiting syntax; none has been run.</p>
+<table>
+<thead>
+<tr>
+  <th>Rule</th>
+  <th>Examples</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>mod.spec</code></td>
+  <td><code>litmus-packages/module-specs/configured-implementations.accept.json</code>, <code>litmus-packages/module-specs/nested-spec.accept.json</code>, <code>litmus-packages/module-specs/pair.accept.json</code>, <code>litmus-packages/module-specs/trait-impl-elsewhere.accept.json</code>, <code>litmus-packages/module-specs/different-parent.reject.json</code>, <code>litmus-packages/module-specs/impl-without-spec.reject.json</code>, <code>litmus-packages/module-specs/mod-beside-spec.reject.json</code>, <code>litmus-packages/module-specs/two-implementations.reject.json</code>, <code>litmus-packages/module-specs/two-specs.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>mod.spec.syntax</code></td>
+  <td><code>litmus-packages/module-specs/separate-files.accept.json</code>, <code>litmus-packages/module-specs/spec-is-a-name.accept.json</code>, <code>litmus-packages/module-specs/same-file.reject.json</code>, <code>litmus-packages/module-specs/visibility-on-impl-mod.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>mod.spec.items</code></td>
+  <td><code>litmus-packages/module-specs/c-import-in-spec.accept.json</code>, <code>litmus-packages/module-specs/extern-declared.accept.json</code>, <code>litmus-packages/module-specs/inherent-impl.accept.json</code>, <code>litmus-packages/module-specs/items.accept.json</code>, <code>litmus-packages/module-specs/nested-spec.accept.json</code>, <code>litmus-packages/module-specs/trusted-declared.accept.json</code>, <code>litmus-packages/module-specs/extern-struct-open.reject.json</code>, <code>litmus-packages/module-specs/impl-mod-in-spec.reject.json</code>, <code>litmus-packages/module-specs/plain-mod-in-spec.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>mod.spec.closed</code></td>
+  <td><code>litmus-packages/module-specs/body-in-spec.accept.json</code>, <code>litmus-packages/module-specs/spec-body-uses-implementation-import.accept.json</code>, <code>litmus-packages/module-specs/spec-import-shared.accept.json</code>, <code>litmus-packages/module-specs/hidden-field-in-spec-contract.reject.json</code>, <code>litmus-packages/module-specs/implementation-shadows-spec-name.reject.json</code>, <code>litmus-packages/module-specs/member-lookup-through-implementation-import.reject.json</code>, <code>litmus-packages/module-specs/nested-spec-names-outer-implementation.reject.json</code>, <code>litmus-packages/module-specs/spec-field-of-implementation-type.reject.json</code>, <code>litmus-packages/module-specs/spec-names-implementation-constant.reject.json</code>, <code>litmus-packages/module-specs/spec-reexports-implementation-item.reject.json</code>, <code>litmus-packages/module-specs/spec-uses-implementation-import.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>mod.spec.final</code></td>
+  <td><code>litmus-packages/module-specs/body-in-spec.accept.json</code>, <code>litmus-packages/module-specs/unfold-spec-body.accept.json</code>, <code>litmus-packages/module-specs/body-written-again.reject.json</code>, <code>litmus-packages/module-specs/constant-written-again.reject.json</code>, <code>litmus-packages/module-specs/nested-spec-opens-outer-implementation.reject.json</code>, <code>litmus-packages/module-specs/unfold-exports-implementation-name.reject.json</code>, <code>litmus-packages/module-specs/unfold-implementation-body.reject.json</code>, <code>litmus-packages/module-specs/unfold-through-spec-body.reject.json</code>, <code>litmus-packages/module-specs/complete-member-written-again.reject.json</code>, <code>litmus-packages/module-specs/inherent-member-written-again.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>mod.spec.restate</code></td>
+  <td><code>litmus-packages/module-specs/child-module-visibility.accept.json</code>, <code>litmus-packages/module-specs/extern-declared.accept.json</code>, <code>litmus-packages/module-specs/inherent-impl.accept.json</code>, <code>litmus-packages/module-specs/pair.accept.json</code>, <code>litmus-packages/module-specs/renamed-binders.accept.json</code>, <code>litmus-packages/module-specs/trusted-declared.accept.json</code>, <code>litmus-packages/module-specs/contract-differs.reject.json</code>, <code>litmus-packages/module-specs/contract-missing.reject.json</code>, <code>litmus-packages/module-specs/field-visibility-in-implementation.reject.json</code>, <code>litmus-packages/module-specs/member-visibility-in-implementation.reject.json</code>, <code>litmus-packages/module-specs/trusted-in-implementation.reject.json</code>, <code>litmus-packages/module-specs/trusted-mark-missing.reject.json</code>, <code>litmus-packages/module-specs/trusted-reason-differs.reject.json</code>, <code>litmus-packages/module-specs/unlisted-default-supplied.reject.json</code>, <code>litmus-packages/module-specs/visibility-in-implementation.reject.json</code>, <code>litmus-packages/module-specs/restating-block-associated-type.reject.json</code>, <code>litmus-packages/module-specs/unfold-expanded-differently.reject.json</code>, <code>litmus-packages/module-specs/unfold-expanded-in-implementation.accept.json</code>, <code>litmus-packages/module-specs/trusted-mark-on-restated-member.reject.json</code>, <code>litmus-packages/module-specs/generic-default-differs.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>mod.spec.fields</code></td>
+  <td><code>litmus-packages/module-specs/hidden-fields.accept.json</code>, <code>litmus-packages/module-specs/model-compared.accept.json</code>, <code>litmus-packages/module-specs/size-of-whole-struct.accept.json</code>, <code>litmus-packages/module-specs/hidden-field-named.reject.json</code>, <code>litmus-packages/module-specs/layout-before-implementation.reject.json</code>, <code>litmus-packages/module-specs/listed-field-missing.reject.json</code>, <code>litmus-packages/module-specs/listed-field-type-differs.reject.json</code>, <code>litmus-packages/module-specs/open-struct-missing.reject.json</code>, <code>litmus-packages/module-specs/struct-literal-outside.reject.json</code>, <code>litmus-packages/module-specs/open-struct-attribute-in-implementation.reject.json</code>, <code>litmus-packages/module-specs/open-struct-class-in-spec.accept.json</code>, <code>litmus-packages/module-specs/open-struct-generics-differ.reject.json</code>, <code>litmus-packages/module-specs/open-struct-bound-differs.reject.json</code>, <code>litmus-packages/module-specs/open-struct-generic-header.accept.json</code>, <code>litmus-packages/module-specs/open-struct-const-default.accept.json</code>, <code>litmus-packages/module-specs/open-struct-const-default-dropped.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>mod.spec.private</code></td>
+  <td><code>litmus-packages/module-specs/body-in-spec.accept.json</code>, <code>litmus-packages/module-specs/child-module-visibility.accept.json</code>, <code>litmus-packages/module-specs/extern-private.accept.json</code>, <code>litmus-packages/module-specs/inherent-impl.accept.json</code>, <code>litmus-packages/module-specs/module-wide-method-in-child-module.accept.json</code>, <code>litmus-packages/module-specs/private-extras.accept.json</code>, <code>litmus-packages/module-specs/private-trait-for-spec-type.accept.json</code>, <code>litmus-packages/module-specs/public-trait-for-private-type.accept.json</code>, <code>litmus-packages/module-specs/public-trait-for-type-in-child-module.accept.json</code>, <code>litmus-packages/module-specs/trait-impl-elsewhere.accept.json</code>, <code>litmus-packages/module-specs/c-import-in-implementation.reject.json</code>, <code>litmus-packages/module-specs/extra-used-outside.reject.json</code>, <code>litmus-packages/module-specs/open-struct-undeclared-impl.reject.json</code>, <code>litmus-packages/module-specs/private-method-outside.reject.json</code>, <code>litmus-packages/module-specs/private-spec-trait-impl-undeclared.reject.json</code>, <code>litmus-packages/module-specs/private-type-inside-head.reject.json</code>, <code>litmus-packages/module-specs/public-extern-in-child-module.reject.json</code>, <code>litmus-packages/module-specs/public-method-in-child-module.reject.json</code>, <code>litmus-packages/module-specs/public-method-on-other-type.reject.json</code>, <code>litmus-packages/module-specs/public-trait-for-other-type.reject.json</code>, <code>litmus-packages/module-specs/spec-inside-implementation.reject.json</code>, <code>litmus-packages/module-specs/trait-impl-in-child-module.reject.json</code>, <code>litmus-packages/module-specs/trusted-helper-undeclared.reject.json</code>, <code>litmus-packages/module-specs/trusted-in-child-module.reject.json</code>, <code>litmus-packages/module-specs/undeclared-trait-impl.reject.json</code>, <code>litmus-packages/module-specs/trusted-member-of-undeclared-impl.reject.json</code>, <code>litmus-packages/module-specs/trait-impl-for-alias-of-other-type.reject.json</code>, <code>litmus-packages/module-specs/trait-impl-for-alias-of-private-type.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>mod.spec.complete</code></td>
+  <td><code>litmus-packages/module-specs/client-before-implementation.accept.json</code>, <code>litmus-packages/module-specs/spec-alone.accept.json</code>, <code>litmus-packages/module-specs/layout-before-implementation.reject.json</code>, <code>litmus-packages/module-specs/nested-implementation-missing.reject.json</code>, <code>litmus-packages/module-specs/open-struct-missing.reject.json</code>, <code>litmus-packages/module-specs/unused-item-missing.reject.json</code>, <code>litmus-packages/module-specs/open-member-missing.reject.json</code>, <code>litmus-packages/module-specs/holder-before-implementation.reject.json</code>, <code>litmus-packages/module-specs/constant-before-implementation.reject.json</code>, <code>litmus-packages/module-specs/borrow-before-implementation.accept.json</code>, <code>litmus-packages/module-specs/nested-open-member-missing.reject.json</code>, <code>litmus-packages/module-specs/dependency-before-implementation.reject.json</code>, <code>litmus-packages/module-specs/pointer-wrapper-before-implementation.accept.json</code>, <code>litmus-packages/module-specs/second-instantiation-before-implementation.reject.json</code></td>
+</tr>
+</tbody>
+</table>
+<p>The revisions to existing rules are listed at the end of chapter 51 and
+are not applied by this PR. Four of them name rules of RFC 0028, which is
+not on <code>main</code>.</p>
+<h2>Interactions</h2>
+<table>
+<thead>
+<tr>
+  <th>Area</th>
+  <th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Types and interfaces</td>
+  <td>Coherence and the orphan rule are unchanged. A declared <code>impl</code> gives each associated type its value. Trait impls and outward-visible inherent members inside an implementation are declared in the spec, with the exceptions of <code>mod.spec.private</code>; an unlisted trait default cannot be supplied</td>
+</tr>
+<tr>
+  <td>Contracts, logic and proofs</td>
+  <td>Callers see the spec's signatures. Opacity and <code>unfold!</code> access are RFC 0008's and RFC 0046's, with the limit on <code>unfold!</code> in a spec outside runtime bodies. An open lemma is never assumed. A lemma about a hidden logic function is therefore an open function, proved in the implementation</td>
+</tr>
+<tr>
+  <td>Ownership and permissions</td>
+  <td>None. Classes and <code>Drop</code> of an open struct are declared in the spec and checked against the whole struct</td>
+</tr>
+<tr>
+  <td>Erasure and runtime behavior</td>
+  <td>None. No dispatch, wrapper or indirection. The merged module is what is compiled</td>
+</tr>
+<tr>
+  <td>Modules, compilation and caching</td>
+  <td>The spec, with the fields of its open structs, is the module's declaration signature. <code>mod.spec.closed</code> means it can be resolved without the implementation. No caching gain over a plain module is claimed. Each open signature is parsed, resolved and compared twice</td>
+</tr>
+<tr>
+  <td>C interoperability</td>
+  <td>C import blocks and <code>pub extern</code> declarations are written in the spec; an <code>extern</code> function there may be open. A private <code>extern fn</code> may be in the implementation. An <code>extern</code> struct is written whole. An open function is not an imported declaration</td>
+</tr>
+<tr>
+  <td>Diagnostics</td>
+  <td>A mismatch points at both copies and the first part that differs. A missing item points at the spec. Messages use the words &quot;spec&quot; and &quot;implementation&quot;</td>
+</tr>
+<tr>
+  <td>Trust model and Lean model</td>
+  <td>No trust entry. The model needs pairing, restating and completeness as a check before the merged module is formed; the merged module is checked by the existing model</td>
+</tr>
+<tr>
+  <td>Finite types and impl termination (RFC 0045, RFC 0044)</td>
+  <td>Run on the merged module, where every struct is whole. Finiteness of a client type can depend on hidden fields (<code>mod.spec.fields</code>)</td>
+</tr>
+<tr>
+  <td>Glob imports and <code>cfg</code> (RFC 0050, accepted)</td>
+  <td>No globs, so imports in both blocks are lists of names. No <code>cfg</code> inside a declaration, so a restated signature is one text in every configuration</td>
+</tr>
+</tbody>
+</table>
+<h2>Alternatives</h2>
+<ul>
+<li><strong>Keep PR #60 as written.</strong> Thirty-two rules. It predates RFC 0008's
+opacity, RFC 0046, restated trait signatures and the RFC 0028 grammar,
+and four of its parts are the ones listed as dropped above.</li>
+<li><strong>A checked-in signature snapshot.</strong> The compiler writes each module's
+signature to a file and fails the build if it differs from the committed
+one. No new language rules and no duplication. It gives no hidden
+fields, no clients before bodies and no <code>cfg</code>-selected implementations.</li>
+<li><strong>Pair across the crate.</strong> <code>impl mod crate::specs::ring { .. }</code> written
+anywhere. It needs a path after <code>impl mod</code>, a rule that the block
+resolves names as if written at the spec's location, and crate-wide
+pairing. The directory layout it aims for is reachable with <code>#[path]</code>.
+It can be added later.</li>
+<li><strong>No bodies in a spec.</strong> Keeps &quot;the spec changed&quot; equal to &quot;the contract
+changed&quot;. It makes logic functions a special case, since their bodies
+must be allowed, and forces two blocks for a module of small functions.</li>
+<li><strong>Overridable bodies in a spec.</strong> One implementation per module makes an
+overridden body dead code. The only use found is a generic body with
+<code>cfg</code> overrides.</li>
+<li><strong>Each block has its own imports.</strong> The implementation would read
+entirely by itself, at the price of writing each shared import twice.</li>
+<li><strong>A default file name for <code>impl mod m;</code>.</strong> Removes one <code>#[path]</code>. It is
+a new loading rule and can be added later.</li>
+</ul>
+<h2>Prior art</h2>
+<p>Written from memory; the sources were not re-read for this draft.</p>
+<ul>
+<li>OCaml pairs <code>m.mli</code> with <code>m.ml</code> by base name, and attaches a nested
+module's signature where the module is defined. Its signatures have
+abstract types, which this RFC leaves out.</li>
+<li>Ada requires a nested package's body in the same declarative region as
+its spec. This is the closest match to <code>mod.spec</code>.</li>
+<li>Modula-2 pairs a definition module and an implementation module by name.</li>
+<li>C++20 lets implementation units anywhere in a program name their
+module, and relies on the build system to find them.</li>
+</ul>
+<h2>Unresolved questions</h2>
+<p>The owner's decisions are queued in
+<a href="../../issues/module-specs/index.html">module-specs</a>. The owner agreed to S1 to
+S15 in the review thread and project chat on 2026-12-10. That agreement
+shaped the proposal; acceptance of the RFC is still his separate
+decision. S16 to S19 come from the third review; he agreed to them the
+same day.</p>
+<p>Two gaps were found that exist for the private items of any module, and
+only within one crate (one rooted module tree,
+<a href="../../spec/16-modules/index.html#mod.package">mod.package</a>). First, a private inherent
+method that an implementation adds to a type clashes with a method of the
+same name that another module of the crate writes for it. The owner chose
+to leave this as it is for a regular module (S20). Second, a hidden
+<code>impl Tag for Hidden</code> decided whether another module of the crate may
+write the one blanket implementation of <code>Tag</code>; another crate, of the same
+package or not, cannot write it, by the orphan rule. The owner chose to
+close this for every module (S21): the blanket implementation of a
+derived trait is written in the module that declares the trait
+(<a href="../../spec/07-generics/index.html#gen.impl.no-blanket">gen.impl.no-blanket</a>, revised on
+acceptance). For a trait of a spec it is then declared in the spec, and a
+clash with a hidden impl is the module's own error. What this RFC claims
+is therefore
+that a spec is checked without its implementation, and that an
+implementation adds nothing other modules can name or select; it does not
+claim that no edit to an implementation can ever make another module of
+the same crate fail.</p>
+<p>Not settled by this RFC, and blocking only themselves: hidden type
+members, hidden constants, trait associated constants, pairing across
+parents, a default file for <code>impl mod</code>, and whether std's <code>{ .. }</code> bodies
+(<code>mod.std.pending</code>) should later be expressed as specs with no
+implementation.</p>
+<h3>Implementation sequence</h3>
+<ol>
+<li>Lean: a checker for pairing, restating and completeness that produces
+the merged module, with a differential test against the Rust side.</li>
+<li>Parser and grammar chapter: the two forms, <code>..</code> in a spec's struct.
+Remove <code>unparsed</code> markers as sources parse.</li>
+<li>Resolution: pair the blocks, build one module scope, report the
+pairing errors.</li>
+<li>Types: compare restated signatures with the relation trait
+implementations use, then hand the merged module to the existing
+stages.</li>
+<li>Driver: report incomplete modules; measure the doubled signature
+work.</li>
+</ol>
+<h3>Review</h3>
+<p>A fresh reviewer, which did not write the proposal, read the first draft
+(commit <code>a73daaab</code> on PR #164) against chapters 2, 3, 5, 7, 9, 11, 16, 19 and
+22 on <code>main</code>, chapter 30 and RFC 0044 to 0046 on the build branches, and
+PR #60. It reported two blockers and nine should-fix findings; each is
+answered in the issue log. In short:</p>
+<ul>
+<li>A spec could name things written in the implementation, so its text did
+not fix what clients see. Fixed by <code>mod.spec.closed</code>.</li>
+<li>The <code>unfold!</code> limit was defeated through a logic body in the spec. Fixed
+by applying it to logic bodies too.</li>
+<li>Facts that depend on hidden fields, the status of an incomplete module
+at check, trait impls that add surface for other types, declared <code>impl</code>
+matching, <code>trusted</code> and <code>extern</code>, the grammar revisions and nesting were
+underspecified. Each is now stated.</li>
+<li>Four examples would not have had their stated verdict for the stated
+reason, and about twenty boundary cases were missing. The first are
+fixed and most of the second are added.</li>
+</ul>
+<p>A second fresh reviewer read the revised text (commit <code>b309120b</code>) and
+found three more holes of the same kind, each now closed:</p>
+<ul>
+<li><code>mod.spec.closed</code> was written as a scoping rule, so a name shadowed by
+the implementation changed meaning. It is now a rejection on the merged
+module's resolution, and covers paths and member lookup.</li>
+<li>A nested spec could reach the enclosing module's implementation. Both
+<code>mod.spec.closed</code> and the <code>unfold!</code> limit now name enclosing modules.</li>
+<li>A child module of the implementation could add a public inherent method
+to a spec type. <code>mod.spec.private</code> now covers it.</li>
+</ul>
+<p>It also found that a private <code>trusted</code> helper in the implementation
+defeated the purpose of writing <code>trusted</code> in the spec, and that <code>extern</code>
+was inconsistent (both marks are now part of the signature and need a
+declaration in the spec), gaps in
+the restating relation and the hidden-field facts, and several sentences
+the rules did not support. Each is answered in the issue log.</p>
+<p>A third fresh reviewer read commit <code>57cdef5b</code>, limited to
+<code>mod.spec.closed</code>, the <code>unfold!</code> limit, <code>mod.spec.private</code> and the
+<code>trusted</code> and <code>extern</code> text. It found two more holes of the same kind and
+three that depend on a reading, each now closed:</p>
+<ul>
+<li>A child module of an implementation could add a public inherent method
+to a type of another module, and so change the method a contract of
+that module selects. <code>mod.spec.private</code> now covers every type.</li>
+<li><code>impl Tag for Vec&lt;Hidden&gt;</code> was allowed and decided whether a client's
+<code>impl&lt;T&gt; Tag for Vec&lt;T&gt;</code> is coherent. The exception is now the outermost
+constructor only.</li>
+<li>A C import block in an implementation added assumed contracts. It is
+now written in the spec.</li>
+<li>The <code>unfold!</code> limit named signatures and logic bodies and missed
+proposition arms and alias targets. It is now stated for everything but
+runtime bodies.</li>
+<li>A <code>pub extern</code> type in a child module was published in the C header.
+Now an error.</li>
+</ul>
+<p>It also found that the reason given for constraining a private
+<code>extern fn</code> contradicted chapter 11 (the constraint is removed), that a
+trait imported in the implementation could take part in member lookup in
+a spec, that a private pair inside an implementation had no stated
+status, that &quot;visible outside the module&quot; was undefined, and that one
+example was rejected by two rules. Each is answered in the issue log.</p>
+<p><code>mod.spec.private</code> was a list of channels, and each review found one the
+list omitted. It is now stated as one sentence with the list derived from
+it. That restatement, and the fixes above, have not been reviewed.</p>
+<p>A fourth fresh reviewer read commit <code>b5a85d16</code>, limited to the text the
+third review changed. It found two more holes of the same kind, now
+closed:</p>
+<ul>
+<li>An undeclared impl of a private trait that the spec declares could fix
+a public constant or a struct of the spec, through <code>&lt;u32 as Rep&gt;::R</code>.
+The exception is now for traits declared inside an implementation.</li>
+<li>A signature could <code>unfold!</code> a logic body written in the spec that names
+a <code>pub</code> constant of a child module of the implementation, and so show
+callers a value from the implementation. The limit now covers it.</li>
+</ul>
+<p>It found two more that are properties of privacy in any module of a
+crate, not of specs, and are left open as S20 and S21: a private
+inherent method added by an implementation is a duplicate of one another
+module of the crate writes for the same type
+(<a href="../../spec/16-modules/index.html#mod.method.clash">mod.method.clash</a>); and a hidden
+<code>impl Tag for Hidden</code> decides whether another module of the crate may
+write the single blanket implementation of <code>Tag</code>. It also found that the
+<code>assume!</code> sites in a declared trusted function's body change the trusted
+base with no spec edit, which S14 chose. The other findings were
+definitions and examples; each is answered in the issue log.</p>
+<p>Limits of the reviews: nothing was parsed or run; RFC 0050, RFC 0018 and
+the full records of RFC 0028 and RFC 0041 were not read; expected error
+texts were not compared with the compiler's wording; the order of
+receiver candidates in method lookup was not found in the specification;
+macros, derives and <code>derive impl</code> inside an implementation were not
+examined. Three rounds each found holes in the rules that keep a spec
+independent of its implementation, so more may remain.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

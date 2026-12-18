@@ -1,0 +1,203 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RFC 0047: The `linear` procedure · Proverb</title>
+<meta name="description" content="RFC 0047: The `linear` procedure · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/rfcs/0047-linear-procedure.md">View source ↗</a></div>
+<h1>RFC 0047: The `linear` procedure</h1>
+<article><ul>
+<li><strong>Status:</strong> accepted</li>
+<li><strong>Issue:</strong> issues/linear-procedure.md</li>
+<li><strong>Supersedes:</strong> none</li>
+</ul>
+<h2>Summary</h2>
+<p>This RFC states what the hole procedure <code>linear</code> (<code>logic.hole.linear</code>)
+decides, how far it searches and what proof it writes. Before it, the rule
+said that <code>linear</code> &quot;decides linear arithmetic over <code>Int</code> and <code>Nat</code> with the
+propositional connectives&quot;, which has no bound and would grow toward an
+SMT solver. The owner chose a narrow, bounded procedure (2026-12-10 01:54Z):</p>
+<ul>
+<li>the facts are found by reach from the goal's atoms;</li>
+<li>the only case splits are on <code>!=</code> and <code>Nat</code> subtraction;</li>
+<li>the method is Fourier–Motzkin with integer tightening;</li>
+<li>the result is a certificate that the kernel checks with a handful of
+prelude lemmas.</li>
+</ul>
+<p>The procedure is not trusted. This RFC records that decision; the build
+follows in the elaboration PR (#126).</p>
+<h2>Motivation</h2>
+<p>Contracts on indices and lengths need small linear steps that no single
+fact states. For example, <code>get(rest, i - 1)</code> needs <code>i - 1 &lt; len(rest)</code> from
+<code>i &lt; len(rest) + 1</code> and <code>i != 0</code>. Writing each such step by hand is noise,
+and an unbounded procedure costs compile time and becomes unpredictable.</p>
+<h2>Design</h2>
+<p>See <code>logic.hole.linear</code> and its sub-rules in <code>spec/05-logic.md</code>. In short:</p>
+<ul>
+<li><strong>Terms.</strong> Numerals, atoms, <code>+</code>, <code>-</code> and numeral products. Everything
+else is an atom, compared as written once numerals are evaluated.</li>
+<li><strong>Facts.</strong> The closure from the goal's atoms over the comparisons in
+scope, plus <code>0 &lt;= x</code> for <code>Nat</code> atoms. At most 32 facts and 32 atoms.</li>
+<li><strong>Splits.</strong> On <code>!(a === b)</code> and on <code>Nat</code> <code>a - b</code>. At most 3 splits.</li>
+<li><strong>Method.</strong> Omega's equality step (gcd check, then substitution through a unit coefficient), then Fourier–Motzkin with gcd tightening; no dark or grey shadows, as Lean's <code>omega</code> also does without them. At most 256 rows. Complete
+over the rationals with tightening. Refutations that need the omega
+test's shadows are not found.</li>
+<li><strong>Certificate.</strong> Each fact is restated in a <code>Nat</code> normal form
+<code>Σ c·x + a &lt;= Σ d·x + b</code> by normal-form lemmas. The facts are combined
+with numeral multipliers and tightened with checked quotients. The result
+is refuted by <code>Lin.farkas</code>, because atoms are non-negative.</li>
+<li><strong>Never.</strong> No opening of definitions, library lemmas, quantifiers,
+products of atoms, or <code>||</code>/<code>==&gt;</code> facts.</li>
+<li><strong>Failure.</strong> The error names the goal, lists the facts considered, says
+why it stopped (a named cap was reached; non-linear terms were read as
+atoms; an inexact elimination would need integer case splits; or the
+facts do not imply the goal) and suggests <code>by</code>. The caps are generous:
+ordinary code should not reach them.</li>
+</ul>
+<h2>Rules</h2>
+<table>
+<thead>
+<tr>
+  <th>Rule</th>
+  <th>Examples</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>logic.hole.linear</code></td>
+  <td><code>litmus/logic-hole/linear-nonlinear.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>logic.hole.linear.goal</code></td>
+  <td><code>litmus/logic-hole/linear-tightening.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>logic.hole.linear.facts</code></td>
+  <td><code>litmus/logic-hole/linear-multi-hop.accept.prvb</code>, <code>litmus/logic-hole/linear-pow-numerals.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>logic.hole.linear.split</code></td>
+  <td><code>litmus/logic-hole/linear-nat-sub-split.accept.prvb</code>, <code>litmus/logic-hole/linear-ne-split.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>logic.hole.linear.method</code></td>
+  <td><code>litmus/logic-hole/linear-combination.accept.prvb</code>, <code>litmus/logic-hole/linear-tightening.accept.prvb</code>, <code>litmus/logic-hole/linear-omega-shadow.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>logic.hole.linear.certificate</code></td>
+  <td><code>litmus/logic-hole/linear-combination.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>logic.hole.linear.never</code></td>
+  <td><code>litmus/logic-hole/linear-no-unfold.reject.prvb</code>, <code>litmus/logic-hole/linear-implies-fact.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>logic.hole.fact</code></td>
+  <td><code>litmus/logic-hole/or-fact-cases.accept.prvb</code>, <code>litmus/logic-hole/constructor-facts.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>logic.hole.linear.fail</code></td>
+  <td><code>litmus/logic-hole/linear-nonlinear.reject.prvb</code></td>
+</tr>
+</tbody>
+</table>
+<h2>Interactions</h2>
+<table>
+<thead>
+<tr>
+  <th>Area</th>
+  <th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Types and interfaces</td>
+  <td>None.</td>
+</tr>
+<tr>
+  <td>Contracts, logic and proofs</td>
+  <td>Holes prove more linear steps. Facts must still be in scope; nothing is opened.</td>
+</tr>
+<tr>
+  <td>Ownership and permissions</td>
+  <td>None.</td>
+</tr>
+<tr>
+  <td>Erasure and runtime behavior</td>
+  <td>None. Proofs are erased.</td>
+</tr>
+<tr>
+  <td>Modules, compilation and caching</td>
+  <td>Bounded cost per hole; the caps bound compile time.</td>
+</tr>
+<tr>
+  <td>C interoperability</td>
+  <td>None.</td>
+</tr>
+<tr>
+  <td>Diagnostics</td>
+  <td>A failed hole lists the facts <code>linear</code> considered and the reason it stopped.</td>
+</tr>
+<tr>
+  <td>Trust model and Lean model</td>
+  <td>The certificate is checked by both kernels. The normal-form and Farkas lemmas are proved in Lean and exported to the prelude. The search is untrusted.</td>
+</tr>
+</tbody>
+</table>
+<h2>Alternatives</h2>
+<ul>
+<li><strong>The previous unbounded wording</strong>, i.e. propositional structure plus
+arithmetic. Rejected: it is an SMT solver in scope and cost.</li>
+<li><strong>Difference constraints only</strong> (the first cut, b2b49008). These are
+cheap but miss sums of two atoms and multipliers.</li>
+<li><strong>The full omega test with shadows.</strong> Complete over the integers, at the
+cost of exponential case splits. Deferred (issue D2).</li>
+<li><strong>A trusted solver without certificates.</strong> Rejected: only checking is
+trusted.</li>
+</ul>
+<h2>Prior art</h2>
+<p>Lean 4's <code>omega</code> (a decision procedure, with proofs by reflection), Pugh's
+omega test, and Dafny's and Verus's use of Z3 for linear integer
+arithmetic. Unlike those, this procedure reads no boolean structure and
+stops at fixed caps.</p>
+<h2>Unresolved questions</h2>
+<ul>
+<li>D2, the omega shadows: decided 2026-12-10, not searched for now; the
+failure says when they would have been needed. Optimization later.</li>
+<li>D3, order of work: <code>Nat</code> first, then signed <code>Int</code> atoms.</li>
+</ul>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

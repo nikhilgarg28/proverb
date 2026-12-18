@@ -1,0 +1,211 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Visibility of logical operation bodies while proving implementation laws · Proverb</title>
+<meta name="description" content="Visibility of logical operation bodies while proving implementation laws · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/trait-law-implementation-opacity.md">View source ↗</a></div>
+<h1>Visibility of logical operation bodies while proving implementation laws</h1>
+<article><ul>
+<li><strong>Kind:</strong> decision</li>
+<li><strong>Status:</strong> open</li>
+<li><strong>Blocks:</strong> source implementations of dependent logical trait laws and proved generic max</li>
+<li><strong>Rules:</strong> <code>gen.trait.default.contract</code>, <code>gen.trait.contract</code>, <code>logic.fn.opaque</code>, <code>core.check.generic-logic</code>, <code>mod.check</code>, <code>mod.signature</code></li>
+</ul>
+<h2>Question</h2>
+<p>The current proposal is <a href="../../rfcs/0008-explicit-logical-unfolding/index.html">RFC 0008</a>:
+a common implementation context and explicit, scoped logical unfolding. Earlier
+options below explain the discussion; they have not been accepted.</p>
+<p>May a supplied implementation law use that implementation's logical operation
+bodies while constructing its checked witness, before the witness is sealed?</p>
+<p>For example, a trait declares a logical relation <code>le</code> and a law returning
+<code>@(Self::le(a, a))</code>. An implementation for <code>u32</code> defines <code>le(a, b)</code> as <code>a &lt;= b</code>.
+A proof of reflexivity can use the checked definition of that relation, but
+cannot establish it from the opaque signature <code>le: Nat -&gt; Nat -&gt; Prop</code> alone.</p>
+<p>The existing trait rule says a caller knows only the declared contract and
+never the body, even when it defines the method itself. The general rule for
+logical functions allows same-file body visibility; it does not explicitly
+exempt implementation-law checking from the stronger trait rule. G1 requires
+checked laws but does not settle this visibility boundary. G2 retains exact
+source signatures and does not authorize exporting stronger contracts.</p>
+<h2>Current decision status</h2>
+<p>The owner agreed with the rest of RFC 0008, then requested module wording for
+free logical helpers and asked for child modules to qualify. The revised rule
+uses the defining module and descendants for both free helper access and
+implementation bodies; implementations additionally require the same canonical
+receiver constructor. The direction is downward only, not reciprocal parent or
+sibling access. All openings remain explicit and normal visibility still applies.</p>
+<p>The wording does not prescribe file-private defaults. It is expressed against
+resolved module ancestry and the language's ordinary visibility rules, to align
+with the parallel Rust-like organization work. PR #57's current O4 recommendation
+explicitly excludes descendant unfolding; that overlapping proposal needs this
+same decision before integration. We do not rewrite the owner's parallel branch.</p>
+<p>The revised direction is proposed for review, not a claim that the complete
+RFC has been implemented. No parent/sibling body grant, inherited-default
+transparency or cross-crate ancestry is inferred. Compiler reconciliation
+continues separately in PR #59.</p>
+<h2>Options</h2>
+<p>A. Permit a supplied implementation law to use previously checked logical
+operation definitions from that same implementation during witness admission.
+Check dependencies and totality before sealing; never assume the law being
+proved. Callers, generic bodies and trait defaults still use only declared
+contracts and laws. This permits ordinary relation/law implementations with
+no runtime work or added trust, but adds an explicit source-proof visibility
+exception. This is the recommendation.</p>
+<p>B. Keep trait operations opaque even to implementation laws. Such a law must
+follow solely from the declared interface. This keeps the visibility rule
+uniform but the example cannot be implemented as written. A separately
+approved explicit operation/witness construction mechanism or richer declared
+contracts would be required for ordinary relation/law implementations; neither
+is silently introduced by this option.</p>
+<p>An ordinary dependent kernel pair can soundly contain an operation and a proof
+about it. That fact does not itself authorize the source visibility exception.
+The generic-core build can continue model, signature and independent pipeline
+work while this source-proof choice is pending.</p>
+<h2>Scope clarification under discussion</h2>
+<p>The owner has asked about folding, implementations outside the type's module,
+and default bodies; no option has been accepted. The narrower recommendation
+for A is:</p>
+<ul>
+<li>Permit definition conversion in both directions for already checked logical
+operations explicitly supplied by the same trait implementation. This is
+available while establishing that implementation's declared laws and method
+contracts, including a runtime comparison's agreement with its logical
+relation. It grants no logical interpretation of a runtime function body.
+General rewriting with propositional equalities still follows <code>logic.eq.use</code>
+and <code>logic.rewrite</code>; this proposes no automatic rewriting of arbitrary facts
+and no new fold/unfold syntax. Generic implementations are checked with
+their parameters abstract and their declared bounds only; operations reached
+through those bounds stay opaque.</li>
+<li>Tie this permission to the exact implementation being checked, not every
+method on its receiver or every declaration in its file/module/package.
+It grants no field, name or helper-body visibility. Ordinary logical helper
+visibility remains file-based under <code>logic.fn.opaque</code>; an ordinary helper
+checked separately does not inherit its caller's implementation privileges.</li>
+<li>Keep calls through generic bounds and trait defaults abstract. A default
+cannot unfold another overridable default: a supplied implementation may
+replace it. Required contracts and previously established laws remain usable;
+no law may assume itself or a cyclic witness while being established.</li>
+<li>Keep an inherited default opaque even when checking a particular
+implementation, including when an explicitly supplied operation calls it.
+Forwarding through a local definition does not reopen an opaque dependency.
+An alternative would unfold the actual selected logical
+default with all overridden dependencies correctly bound. That is a broader
+proposal, not an automatic consequence of A: it introduces cross-file and
+possibly cross-package body dependencies and would require an explicit
+exception to <code>mod.signature</code>. A richer declared contract or an explicitly
+supplied local operation avoids that extra dependency at a boilerplate cost.</li>
+<li>Ordinary <code>impl Type</code> placement remains the defining package under N5;
+trait implementations remain in the module of the trait or type. Neither
+gains special access to the type's private fields. Other implementations for
+that type do not become transparent merely because the receiver is the same.</li>
+<li>A proof using a permitted body must be invalidated when that body changes,
+even if its signature does not. Thus A also requires a narrow exception to
+<code>mod.check</code>'s unconditional claim that a body change rechecks nothing else.
+Clients using only the unchanged declared contracts/laws keep signature-only
+checking; implementation proofs must be checked before their evidence is
+admitted. The existing ordinary same-file logical visibility rule also needs
+consistent dependency wording. None of this adds runtime state or trust.</li>
+</ul>
+<h2>Log</h2>
+<h3>2026-12-02, PR #59 implementation and owner discussion</h3>
+<p>Raised while implementing model-dependent logical interfaces. Independent
+adversarial review found no accepted record or decided fixture settling the
+exception. The existing accepted law/default example proves a closed fact and
+does not unfold a trait operation. No source unfolding exception has been
+implemented. The owner is asked to choose the admission boundary.</p>
+<h3>2026-12-03, owner follow-up on proof visibility</h3>
+<p>The owner requested examples and then asked about fold/unfold, implementations
+outside the type's defining module, and inherited/default members. Recorded the
+scope refinements above as proposals only. Reading <code>mod.check</code> and
+<code>mod.signature</code> exposed the required local proof-dependency exception and the
+additional dependency cost of inherited-default unfolding; fresh review
+confirmed the latter. The question remains open and no opacity exception has
+been enabled in either checker.</p>
+<h3>2026-12-03, explicit contexts requested by the owner</h3>
+<p>The owner requested a generalized context for inherent and trait implementations,
+and an explicit operation that can diagnose unauthorized body access. RFC 0008
+proposes a context keyed by declaring module and canonical receiver constructor,
+with <code>unfold f(args);</code> on one captured application. It also makes ordinary
+same-file logical unfolding explicit, retains opaque inherited defaults and
+separate privacy, and records proof-body dependencies for invalidation.
+All rules and fixture outcomes remain proposals. No acceptance or implementation
+is recorded; the generic build must not implement them until the owner decides.</p>
+<h3>2026-12-03, RFC 0008 independent review</h3>
+<p>A fresh reviewer examined the proposed rules and 36 paper boundary cases.
+Refined call obligations, named declaration selection, exact type/capture
+identity, private helper closure and cache-test requirements; re-review found
+no remaining design blocker. Marked the RFC proposed, not accepted. The owner
+has not selected a context boundary or approved implementation.</p>
+<h3>2026-12-03, owner agrees with the rest and questions file scope</h3>
+<p>The owner asked why ordinary free logical helpers are restricted to their file
+rather than their module, said &quot;The rest of it looks good&quot;, and asked whether
+this is a separate PR. Recorded agreement with the rest of the presented
+proposal and kept the helper boundary open. Explained that file scope was
+inherited from the prior rule, not required for soundness; recommended module
+scope with ordinary visibility and explicit dependency tracking. Design PR #65
+is separate from generic implementation PR #59. No module-scope rule or fixture
+outcome has been substituted without the owner's answer.</p>
+<h3>2026-12-03, module wording and descendants</h3>
+<p>The owner asked whether child modules qualify and requested module instead of
+file wording while preparing Rust-like code organization in parallel. Revised
+free helpers to module/descendant scope and described implementation access as
+same receiver plus downward module ancestry. Parent/sibling permission is not
+introduced. Updated only this proposal, neutralized assumptions about default
+private visibility, added child/grandchild/sibling controls and changed the
+proposed cross-file free-helper outcome to accept. The earlier exact-module and
+file-only proposals remain in the history above. No existing accepted example
+is changed by this revision. PR #57's O4 has the narrower competing wording and
+must be reconciled before integration. The RFC remains proposed pending review
+of this precise revised boundary; no implementation has been made.</p>
+<h3>2026-12-03, descendant revision review</h3>
+<p>Independent re-review found no remaining material issue in the directional
+ancestry rule and 44 cases, followed by review of three additional import-alias
+cases. All 47 cases are paper requirements. Current-main repository validation
+reports zero errors and the pending-syntax/coverage warnings. Cross-crate and
+re-export integration remains explicitly pending with the organization proposal;
+no semantic execution or compiler support is claimed.</p>
+<h3>2026-12-03, implementation authorization and proof-producing refinement</h3>
+<p>The owner declared #65 tentatively final and authorized #59 to proceed assuming
+acceptance, with #65 merged first. They then selected proof-producing unfolding
+expressions and authorized updating RFC and implementation. Revised the source
+form to <code>unfold!(call)</code>, returning a regular <code>===</code> proof with no ambient effect;
+ordinary rewrite and equality lemmas supply its uses. The separate
+<code>unfold-proof-result.md</code> decision is closed by that selection. The full RFC
+remains proposed; this records implementation authorization without asserting
+formal acceptance or completion of the compiler work.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

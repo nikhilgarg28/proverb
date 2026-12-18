@@ -1,0 +1,348 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Handles · Proverb</title>
+<meta name="description" content="Handles · Essays · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop active" href="../../essays/index.html">Essays</a><a class="desktop " href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../essays/index.html">Essays</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/handles.md">View source ↗</a></div>
+<h1>Handles</h1>
+<article><ul>
+<li><strong>Status:</strong> superseded</li>
+</ul>
+<p>Superseded. Iteration and lookups use references from the lifetime library
+(chapter 10); there are no handle traits. The text below is kept for
+its reasoning.
+A study of the traits behind &quot;check, then access&quot; and behind
+<code>for x in &amp;xs</code> (<a href="../../essays/optional-places/index.html">optional-places</a>). Nothing here is in
+the specification, and none of the code has been checked.</p>
+<p>Iteration no longer uses handles (<a href="../../essays/iteration/index.html">iteration</a>); <code>Walk</code> and
+<code>Scan</code> below are superseded. What remains is the pattern for lookups that
+carry a proof about a position.</p>
+<h2>What a handle is</h2>
+<p>A handle is a small <code>Copy</code> value that names one element of one collection.
+It is not a reference: it grants nothing and may be stored anywhere. To
+reach the element you give the handle back to the collection.</p>
+<table>
+<thead>
+<tr>
+  <th>Collection</th>
+  <th>Handle</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>A vector, a slice</td>
+  <td>An offset</td>
+</tr>
+<tr>
+  <td>A hash map</td>
+  <td>A bucket number</td>
+</tr>
+<tr>
+  <td>A tree map</td>
+  <td>A node number</td>
+</tr>
+<tr>
+  <td>A linked list in an arena</td>
+  <td>A node number</td>
+</tr>
+</tbody>
+</table>
+<p>What makes it more than an index is a fact: this handle is live in this
+collection as the collection is now. The functions that hand out handles
+give the fact; the accessor that takes one needs it. No <code>assert</code> is
+involved.</p>
+<h2>What &quot;as it is now&quot; means</h2>
+<p>Changing an element does not disturb the other handles. Adding or removing
+an element may. So liveness must depend on which elements exist and where,
+and not on what they hold. Each collection therefore says what its
+<em>arrangement</em> is: a logical value that an insertion or removal replaces and
+that a write to an element leaves alone.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>trait Slots {
+    type Slot: Copy;
+    type Item;
+    type Arrangement: Logical;
+
+    logic fn arrangement(c: Snap&lt;Self&gt;) -&gt; Arrangement;
+    logic fn live(a: Arrangement, s: Slot) -&gt; Prop;
+
+    fn at(&amp;self, s: Slot) -&gt; &amp;Item
+        needs(@(live(arrangement(snap(self)), s)));
+}
+
+trait SlotsMut: Slots {
+    fn at_mut(&amp;mut self, s: Slot) -&gt; &amp;mut Item
+        needs(@(live(arrangement(snap(self)), s)))
+        gives(@(arrangement(snap(final(self))) === arrangement(snap(self))));
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p><code>c[s]</code> is <code>at</code>, and <code>c[s] = v</code> or <code>c[s] += 1</code> goes through <code>at_mut</code>.</p>
+<p>The one promise <code>at_mut</code> makes about the collection as a whole is that its
+arrangement is the same afterwards. Every fact about every other handle is
+a fact about that arrangement, so all of them still stand.</p>
+<p>For a vector the arrangement is its length and <code>live(n, i)</code> is <code>i &lt; n</code>. For
+a hash map it is which buckets are occupied and by which keys.</p>
+<h2>Getting a handle</h2>
+<p>How a handle is found is each collection's own business and is not part of
+a trait. Each such function gives liveness, and says what the handle
+names in terms of the model:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>impl&lt;K: Hash + Eq, V&gt; HashMap&lt;K, V&gt; {
+    fn find(&amp;self, key: &amp;K) -&gt; (r: Option&lt;Slot&gt;)
+        gives(@(match r {
+            Some(s) =&gt; live(arrangement(snap(self)), s) &amp;&amp; self.has(key) &amp;&amp; key_at(snap(self), s) == key,
+            None    =&gt; !self.has(key),
+        }));
+}
+
+impl&lt;T&gt; Vec&lt;T&gt; {
+    fn position(&amp;self, pred: |&amp;T| -&gt; bool) -&gt; (r: Option&lt;usize&gt;)
+        gives(@(match r { Some(i) =&gt; i &lt; self.len(), None =&gt; true }));
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>Used:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>let slot = users.find(&amp;id).ok_or(Error::NoUser(id))?;
+let user = &amp;users[slot];
+
+match counts.find(&amp;word) {
+    Some(s) =&gt; counts[s] += 1,
+    None =&gt; counts.insert(word, 1),
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<h2>Walking a collection</h2>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>trait Walk: Slots {
+    fn first_slot(&amp;self) -&gt; (r: Option&lt;Slot&gt;)
+        gives(@(match r { Some(s) =&gt; live(arrangement(snap(self)), s) &amp;&amp; rank(arrangement(snap(self)), s) === 0,
+                          None    =&gt; count(arrangement(snap(self))) === 0 }));
+
+    fn next_slot(&amp;self, s: Slot) -&gt; (r: Option&lt;Slot&gt;)
+        needs(@(live(arrangement(snap(self)), s)))
+        gives(@(match r { Some(t) =&gt; live(arrangement(snap(self)), t)
+                                     &amp;&amp; rank(arrangement(snap(self)), t) === rank(arrangement(snap(self)), s) + 1,
+                          None    =&gt; rank(arrangement(snap(self)), s) + 1 === count(arrangement(snap(self))) }));
+
+    logic fn count(a: Arrangement) -&gt; Nat;                 // how many slots are live
+    logic fn rank(a: Arrangement, s: Slot) -&gt; Nat;         // a live slot&#39;s position in the walk
+
+    logic fn rank_bound(a: Arrangement, s: Slot, l: @(live(a, s))) -&gt; @(rank(a, s) &lt; count(a));
+    logic fn rank_one(a: Arrangement, s: Slot, t: Slot, ls: @(live(a, s)), lt: @(live(a, t)),
+                      same: @(rank(a, s) === rank(a, t))) -&gt; @(s === t);
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>The walk visits the live slots in an order the collection chooses. <code>rank</code>
+says where a slot comes in that order, which gives a proof that needs it
+something to count: <code>count - rank</code> falls at every step.</p>
+<h2><code>for x in &amp;xs</code></h2>
+<p><code>for</code> over a collection is defined by this trait, as <code>for</code> over a range
+is defined by integers.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>for x in &amp;xs { body }</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>means</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>{
+    let c = &amp;xs;                                   // xs is read-only for the whole loop
+    let mut at = c.first_slot();
+    loop {
+        match at {
+            None =&gt; break,
+            Some(s) =&gt; {
+                { let x = &amp;c.at(s); body }
+                at = c.next_slot(s);
+            }
+        }
+    }
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>and <code>for x in &amp;mut xs</code> is the same with <code>&amp;mut xs</code> and <code>at_mut</code>.</p>
+<ul>
+<li><strong>The collection cannot change shape during the loop.</strong> <code>c</code> is an alias
+of <code>xs</code> for the loop's block, so the body cannot touch <code>xs</code> except
+through <code>x</code>. This is what other languages call iterator invalidation,
+ruled out by the alias rule with nothing added.</li>
+<li><strong>Liveness is carried for you.</strong> The fact that <code>s</code> is live is kept from
+one step to the next by what <code>next_slot</code> gives. In the <code>&amp;mut</code> form the
+arrangement is unchanged by each <code>at_mut</code>, and the expansion rewrites
+with that equation at the end of each step.</li>
+<li><strong><code>return</code>, <code>break</code>, <code>continue</code> and <code>?</code> work</strong>, because the body is
+ordinary code in the enclosing function.</li>
+</ul>
+<p>A loop that must keep a fact of its own about the elements seen so far is
+written out by hand with <code>first_slot</code> and <code>next_slot</code>, using <code>rank</code> to say
+how far it has got.</p>
+<h2>Keeping a handle</h2>
+<p>A handle with its fact can be stored. The fact is a proof field whose type
+mentions the arrangement it is about:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>struct Cursor&lt;a: Arrangement&gt; { at: Slot, ok: @(live(a, at)) }</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>It is usable with any collection whose arrangement is <code>a</code>, which the
+checker asks for where it is used. This is the same device as a node
+number tied to its graph.</p>
+<h2>What is not covered here</h2>
+<table>
+<thead>
+<tr>
+  <th>Case</th>
+  <th>Where it is taken up</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>for x in xs</code>, consuming the collection</td>
+  <td><a href="../../essays/iteration/index.html">iteration</a></td>
+</tr>
+<tr>
+  <td>A loop body as a closure: <code>each</code>, <code>try_each</code></td>
+  <td><a href="../../essays/iteration/index.html">iteration</a></td>
+</tr>
+<tr>
+  <td>Adapters: <code>filter</code>, <code>map</code>, <code>zip</code>, <code>enumerate</code></td>
+  <td><a href="../../essays/iteration/index.html">iteration</a>, over the lifetime library</td>
+</tr>
+<tr>
+  <td>Several walks of one collection, and characters of a string</td>
+  <td><a href="../../essays/views/index.html">views</a> and <code>Scan</code> in <a href="../../essays/iteration/index.html">iteration</a></td>
+</tr>
+<tr>
+  <td><code>for (k, v) in &amp;mut map</code> with <code>k</code> read-only and <code>v</code> writable</td>
+  <td>Not designed: one <code>at_mut</code> yields one item at one mode</td>
+</tr>
+<tr>
+  <td>Removing elements while walking</td>
+  <td><code>retain</code> with a closure</td>
+</tr>
+<tr>
+  <td>A handle that is not <code>Copy</code></td>
+  <td>Not supported</td>
+</tr>
+</tbody>
+</table>
+<h2>Decisions needed</h2>
+<table>
+<thead>
+<tr>
+  <th>#</th>
+  <th>Decision</th>
+  <th>Recommendation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>H1</td>
+  <td>Handles as <code>Copy</code> values, with liveness a fact about a collection's arrangement</td>
+  <td>Yes</td>
+</tr>
+<tr>
+  <td>H2</td>
+  <td><code>Slots</code> and <code>SlotsMut</code>, with <code>at_mut</code> promising an unchanged arrangement</td>
+  <td>Yes</td>
+</tr>
+<tr>
+  <td>H3</td>
+  <td><code>Walk</code>, with <code>rank</code> and <code>count</code></td>
+  <td>Yes</td>
+</tr>
+<tr>
+  <td>H4</td>
+  <td><code>for x in &amp;xs</code> and <code>for x in &amp;mut xs</code> defined by <code>Walk</code>, holding the collection for the loop</td>
+  <td>Yes</td>
+</tr>
+<tr>
+  <td>H5</td>
+  <td>The standard library writes <code>find</code>-style functions to return handles, in place of optional borrows</td>
+  <td>Yes</td>
+</tr>
+</tbody>
+</table>
+<h2>Not done</h2>
+<ul>
+<li>No collection has been written against these traits. A hash map's
+arrangement, and the proof that <code>at_mut</code> leaves it alone, are the real
+test.</li>
+<li>The names <code>Slots</code>, <code>Walk</code>, <code>arrangement</code>, <code>live</code>, <code>rank</code> are provisional.</li>
+<li>How a <code>for</code> body learns which element it has, when it needs to, is not
+designed; this is the same gap as for ranges.</li>
+<li>Whether the expansion of <code>for x in &amp;mut xs</code> may contain a <code>rewrite</code> that
+the programmer did not write needs a rule.</li>
+</ul>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

@@ -1,0 +1,262 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The compiler · Proverb</title>
+<meta name="description" content="The compiler · Essays · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop active" href="../../essays/index.html">Essays</a><a class="desktop " href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../essays/index.html">Essays</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/compiler.md">View source ↗</a></div>
+<h1>The compiler</h1>
+<article><ul>
+<li><strong>Status:</strong> accepted</li>
+</ul>
+<p>The shape of the reference compiler, at the level of its stages and the
+boundaries between them. Internal design is left to the work.</p>
+<h2>Stages</h2>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>source → parse → resolve → type-check → elaborate → check core → erase → generate code
+                    ↓                        ↑
+            package signature           proof search</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<table>
+<thead>
+<tr>
+  <th>Stage</th>
+  <th>Output</th>
+  <th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Parse</td>
+  <td>Syntax tree</td>
+  <td>No macros</td>
+</tr>
+<tr>
+  <td>Resolve</td>
+  <td>Resolved tree</td>
+  <td>Names and imports; <code>for</code>, <code>using</code>, <code>?</code>, format literals and closures rewritten. The package signature comes from here, from declarations alone</td>
+</tr>
+<tr>
+  <td>Type-check</td>
+  <td>Typed tree</td>
+  <td>Types, trait implementations, modes, <code>.</code> through <code>Deref</code>; contracts attached; holes located</td>
+</tr>
+<tr>
+  <td>Elaborate</td>
+  <td>Core, with proof terms</td>
+  <td>Moves and copies, ends of scope, <code>pack</code> and <code>unpack</code>, permission arguments, joins. Proof search runs here and is not trusted</td>
+</tr>
+<tr>
+  <td>Check</td>
+  <td>A verdict</td>
+  <td>The core checker, which asks the kernel about each logical term</td>
+</tr>
+<tr>
+  <td>Erase</td>
+  <td>Erased core</td>
+  <td>Permissions, proofs and logical values removed. Generic code stays in dictionary form or is specialized</td>
+</tr>
+<tr>
+  <td>Generate</td>
+  <td>C</td>
+  <td>Later, machine code from the same erased core</td>
+</tr>
+</tbody>
+</table>
+<p>Errors a programmer sees come from the stages up to and including
+elaboration (<a href="../../essays/diagnostics/index.html">diagnostics</a>). A rejection by the core
+checker is a bug in the compiler.</p>
+<h2>Fixed boundaries</h2>
+<ul>
+<li><strong>The core is a serialized, versioned format</strong> with one schema, from
+which the compiler's types and the Lean model's reader are both derived.
+It is the only thing a checker sees.</li>
+<li><strong>The checker and the kernel depend on nothing in the front end.</strong> They
+build as a library and as a tool that reads core files.</li>
+<li><strong>Checking is done before specialization</strong>, so a generic function is
+checked once.</li>
+<li><strong>Nothing assumes C</strong> beyond the last stage.</li>
+</ul>
+<h2>Who is trusted</h2>
+<p>The compiler is written in Rust and has its own core checker and kernel.
+The Lean model in <code>lean/</code> is the reference for the core's rules. The two
+are compared in continuous integration. A later mode may run the Lean
+checker, linked in or as a tool, on the very program being built; the
+boundaries above are what keep that possible.</p>
+<p>The compiler's proof kernel is an independent implementation in Rust of
+the logic's type theory. Lean's kernel is its reference. In continuous
+integration, both check the same terms against the same claimed types and
+logical environment, including declarations and axioms. Their verdicts
+are compared on accepted and rejected examples, generated terms and
+mutations; every term the Rust kernel accepts in the comparison is
+exported and checked again by Lean. A disagreement is investigated against
+the logic's rules, and a weakened checking rule must make the tests fail.
+This comparison tests the Rust kernel; it does not prove its correctness.</p>
+<p>The stages before the core have Lean references of their own, compared
+with the compiler stage by stage: <a href="../../essays/lean-references/index.html">lean references</a>.</p>
+<h2>Keeping the checkers in agreement</h2>
+<table>
+<thead>
+<tr>
+  <th>What</th>
+  <th>How</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Verdicts</td>
+  <td>Both checkers on every program of the corpus and every package built</td>
+</tr>
+<tr>
+  <td>Reasons</td>
+  <td>Both report the rule that rejected; the rules are compared</td>
+</tr>
+<tr>
+  <td>Steps</td>
+  <td>Both write their state after each statement; the traces are compared</td>
+</tr>
+<tr>
+  <td>The boundary of acceptance</td>
+  <td>Accepted core programs changed in one small way; both must agree on each</td>
+</tr>
+<tr>
+  <td>All small programs</td>
+  <td>Every core program up to a small size, compared</td>
+</tr>
+<tr>
+  <td>Unexplored code</td>
+  <td>A fuzzer on the compiler's checker with the Lean checker as oracle</td>
+</tr>
+<tr>
+  <td>Behaviour</td>
+  <td>The compiled program against the Lean interpreter, and under sanitizers</td>
+</tr>
+<tr>
+  <td>The tests themselves</td>
+  <td>Each rule weakened in turn; a weakening no test notices is a missing test</td>
+</tr>
+<tr>
+  <td>Coverage</td>
+  <td>Each rule has a program accepted under it and one rejected by it alone</td>
+</tr>
+<tr>
+  <td>The kernel</td>
+  <td>The Rust kernel's verdicts compared with Lean on the same terms, claimed types and logical environment; every accepted term in the comparison checked again by Lean</td>
+</tr>
+<tr>
+  <td>The format</td>
+  <td>Writer and reader from one schema; round trips tested</td>
+</tr>
+</tbody>
+</table>
+<h2>Layout</h2>
+<p>One workspace, <code>compiler/</code>, with a crate for each stage: <code>syntax</code>,
+<code>resolve</code>, <code>types</code>, <code>logic</code>, <code>core</code>, <code>elab</code>, <code>erase</code>, <code>backend_c</code>,
+<code>driver</code>, and <code>testkit</code> for the shared test machinery. Every stage's output
+can be printed from the command line.</p>
+<h2>Order of work</h2>
+<p>From the core outward, because the core is the contract and has a
+reference.</p>
+<table>
+<thead>
+<tr>
+  <th></th>
+  <th>Deliverable</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>M0</td>
+  <td>The core's schema and serialization; the Lean model's litmus programs as core files; a core checker that agrees with Lean on them</td>
+</tr>
+<tr>
+  <td>M1</td>
+  <td>Erasure and C generation; the accepted programs run and match the Lean interpreter</td>
+</tr>
+<tr>
+  <td>M2</td>
+  <td>Parser, resolution and types for the first slice</td>
+</tr>
+<tr>
+  <td>M3</td>
+  <td>Elaboration of plain programs, end to end from source</td>
+</tr>
+<tr>
+  <td>M4</td>
+  <td>Elaboration of ownership: linear types, <code>&amp;</code> and <code>&amp;mut</code>, <code>pack</code> and <code>unpack</code>, permissions, contracts</td>
+</tr>
+<tr>
+  <td>M5</td>
+  <td>Proof terms and an independent Rust kernel, compared with Lean's kernel</td>
+</tr>
+<tr>
+  <td>M6</td>
+  <td>Chosen programs from <code>litmus/</code> pass from source; one small real program runs</td>
+</tr>
+</tbody>
+</table>
+<p>The first slice is what the Lean model covers, without lifetimes: <code>u32</code> and
+<code>bool</code>, structs, enums and <code>match</code>, functions with <code>&amp;</code> and <code>&amp;mut</code>
+parameters, <code>let</code>, <code>if</code>, loops, linear types, a trusted one-cell memory
+module, contracts over arithmetic, <code>assert</code>.</p>
+<p>After it the language is widened along one real program, feature by
+feature, in this order each time: the Lean model with its litmus and random
+tests, then the compiler, then the comparison of the two. The
+specification is corrected by what breaks.</p>
+<h2>Language work ahead of the compiler</h2>
+<p>What a first release for single-threaded systems software still needs from
+the design, in the order it is to be taken. Each is an
+<a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/README.md">issue</a>.</p>
+<ol>
+<li><a href="../../issues/cleanup-on-early-exit/index.html">Cleanup on early exit</a>.</li>
+<li><a href="../../issues/constant-functions/index.html">Functions callable in a constant</a>.</li>
+<li>A worked example that needs both and the binary operations of chapter 6:
+a package that decodes a length-prefixed column of <code>f32</code>, rejects
+truncated input, round-trips every bit pattern, releases its buffer on
+every error path, and is callable from C.</li>
+<li>Text, second pass, and <a href="../../issues/iteration-leftovers/index.html">what is left of iteration</a>.</li>
+</ol>
+<p>After the first release, in no fixed order: threads, trait values and
+function pointer types with contracts, invariants and shared mutation,
+concurrent I/O, layout and views.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

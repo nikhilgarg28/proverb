@@ -1,0 +1,112 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Comparison chains · Proverb</title>
+<meta name="description" content="Comparison chains · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/comparison-chains.md">View source ↗</a></div>
+<h1>Comparison chains</h1>
+<article><ul>
+<li><strong>Kind:</strong> decision</li>
+<li><strong>Status:</strong> closed</li>
+<li><strong>Closed by:</strong> the owner’s acceptance of RFC 0035 on 2026-12-09, recorded on PR #141</li>
+<li><strong>Blocks:</strong> RFC 0035; chains in the parser, type checking, elaboration and their Lean models</li>
+<li><strong>Rules:</strong> <code>ops.precedence.chain</code>, <code>ops.compare.chain</code>, <code>ops.compare.chain.eval</code></li>
+</ul>
+<h2>Scope</h2>
+<p><code>a &lt; b &lt; c</code> is an error today (<code>ops.precedence.chain</code>, P0014). Contracts
+and quantifiers write <code>0 &lt;= i &amp;&amp; i &lt; n</code> again and again.
+<a href="../../rfcs/0035-comparison-chains/index.html">RFC 0035</a> lets comparisons
+chain in one direction, as Dafny does.</p>
+<h2>Decision</h2>
+<table>
+<thead>
+<tr>
+  <th>#</th>
+  <th>Question</th>
+  <th>Options</th>
+  <th>Recommended</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>C1</td>
+  <td>Which operators chain?</td>
+  <td>(a) one direction: <code>&lt;</code> <code>&lt;=</code> with <code>==</code>, or <code>&gt;</code> <code>&gt;=</code> with <code>==</code>; <code>!=</code> never; (b) only <code>&lt;</code> <code>&lt;=</code> or <code>&gt;</code> <code>&gt;=</code>; (c) any, as Python</td>
+  <td>(a)</td>
+</tr>
+<tr>
+  <td>C2</td>
+  <td>Do <code>===</code> and <code>!==</code> follow <code>==</code> and <code>!=</code>?</td>
+  <td>(a) yes: <code>===</code> chains, <code>!==</code> does not; (b) neither chains</td>
+  <td>(a)</td>
+</tr>
+<tr>
+  <td>C3</td>
+  <td>Is a chain short-circuit?</td>
+  <td>(a) yes, it stops at the first false link, as <code>&amp;&amp;</code>; (b) every operand is evaluated</td>
+  <td>(a)</td>
+</tr>
+<tr>
+  <td>C4</td>
+  <td>A middle operand that is a place</td>
+  <td>(a) evaluated to its place once and borrowed shared until its second link, so a later operand cannot change it; (b) always copied into a temporary, so it must be <code>Copy</code></td>
+  <td>(a)</td>
+</tr>
+</tbody>
+</table>
+<h2>Log</h2>
+<h3>2026-12-09</h3>
+<p>Raised with RFC 0035. The owner decided C1 (a): comparisons chain, in one
+direction, with <code>==</code> allowed in either and <code>!=</code> never (Dafny's rule).
+C2 to C4 follow from C1 and the <code>&amp;&amp;</code> reading; they are recommendations.</p>
+<h3>2026-12-09, review</h3>
+<p>A fresh review found: <code>result</code> is not a name (examples now name results);
+no rule for a later operand that changes a middle place (now borrowed
+shared until its second link, with a rejection); the lookahead's hazards
+across a comma and after <code>as</code>; the P0014 page, UI test and xtask case that
+assert the old error; no example for <code>===</code>, <code>!==</code>, a parenthesized
+operand, the order of links or the else branch; temporaries of types that
+may not be dropped. All fixed in RFC 0035.</p>
+<h3>2026-12-09, C2 to C4 decided</h3>
+<p>The owner took the recommendation for each: C2 (a) <code>===</code> chains as <code>==</code>
+does and <code>!==</code> does not; C3 (a) a chain stops at its first false link;
+C4 (a) a middle place is borrowed shared until its second link. Every
+question is decided; the issue closes when RFC 0035 is accepted.</p>
+<h3>2026-12-09, accepted</h3>
+<p>The owner accepted RFC 0035 (2026-12-09, 08:09 UTC) with every decision recorded above.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

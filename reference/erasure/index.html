@@ -1,0 +1,253 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Erased core · Proverb</title>
+<meta name="description" content="Erased core · Reference · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop active" href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop " href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../reference/index.html">Reference</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/compiler/crates/erase/README.md">View source ↗</a></div>
+<h1>Erased core</h1>
+<article><p><code>Checked::new</code> checks serialized core before preparing its runtime
+declarations. <code>erase</code> then processes each function independently, in parallel.
+No source tree, proof term, permission, lifetime key or C construct occurs in
+the output. Types and declarations have program-wide dense identifiers;
+locals and loop labels have per-function identifiers.
+Structured statements live in a per-function array, with child IDs instead
+of individual boxed allocations. Reference types introduced by lending
+are interned per function and merged deterministically after workers finish.</p>
+<p>The supported input includes resolved 8/16/32/64-bit integer constants,
+bool, unit, pointers, structs, enums, fixed arrays, slices, indirect calls,
+immutable scalar/array statics, structured control flow and holds. Integer
+arithmetic remains the model's u32 fragment, including remainder, shifts,
+and bitwise operators. Boolean bitwise operators retain boolean results.
+Shift counts and nonzero divisors have been proved before erasure. A hold on a local or dereference reuses its storage.
+A projected hold captures its address once, including any dynamic index.
+The model's trusted monomorphic lifetime declarations use the same
+one-pointer representation as legacy references. Logical keys and deeds
+never become pointer fields. General accessor bodies, arbitrary trusted
+accessor implementations, projected references beyond the represented
+place forms, and generic source elaboration remain unsupported.</p>
+<p>Permission state and proof-field invariants are checked before erasure.
+Unit, empty structs, all-erased structs and arrays of zero-sized elements
+have no payload. The typed IR retains their logical component positions;
+the backend omits their physical fields and storage. Calls still execute.
+Optional linkage and public type-alias metadata classify foreign entries
+and layouts. The core checker validates every extern function definition
+before erasure, including unused functions. Publication requests are left
+for the backend. Erasure retains Copy/Discard flags and whether logical
+fields were removed, as well as enum linkage and alias targets (an erased
+logical target is represented by absence). This lets the backend reject
+ineligible standalone types after erasure without putting publication
+checks in the core checker.</p>
+<p>The IR keeps function calls even when they return unit. Moves and copies
+both become reads. Logical fields and operations disappear. Runtime struct
+identity, enum tags, borrows, references and assertions remain. Locals are
+storage slots; <code>End</code> ends their logical lifetime, with no destructor invented
+by this stage. Reusing a slot after <code>End</code> is valid because checked core has
+already accounted for every access and drop.</p>
+<p>Development dictionary bodies also reuse such slots when their core types are
+exactly equal. Different type parameters or logical indices do not become the
+same type because an instance has equal layouts. Repeated local names with
+different core types remain explicitly unsupported by dictionary lowering.</p>
+<p>A whole-local hold in a shared development body reuses the current slot
+address. Field and element holds ask the instance's layout callback for the
+address. An element hold evaluates its index when the hold is made.
+A branch on a projected Boolean reads it through the layout callback
+before the shared body chooses a successor. Release restores the slot's home address. Nested holds therefore
+read and write the original storage, including across calls.</p>
+<p>Bindings use an undo journal across branches and loops. Only changes are
+saved for a control-flow exit; the local table is not copied at branches.
+The output order is the declaration order regardless of thread scheduling.</p>
+<h2>Chapter 13 item requests</h2>
+<p><code>chapter13::Erasure::new</code> takes a checked program, target and specialization
+policy. It builds the declaration and specialization indexes once. A
+non-generic runtime declaration can be requested with <code>root(name)</code>. Its
+<code>Request::lower</code> returns a <code>LocalBody</code> without lowering callees. Following a
+callee yields another request pinned to this environment. Callers can key
+work by <code>Request::identity</code>. The <code>InstanceKey</code> distinguishes functions,
+shared bodies, thunks and cleanup routines even if their display names
+coincide. A specialized function and its adapter implement one symbol.
+Thunks use trait and method names, the runtime receiver and the exact
+type arguments used in dispatch, even if an argument itself erases. A key alone gives no assurance that the defining inputs match.
+For priority requests, <code>InstanceKey::scheduling_key</code> groups specializations
+and adapters with the originating declaration. Thunks and cleanup routines
+use their generated symbols directly.</p>
+<p>The local function's types, constructor indices, calls and static operands
+address its own tables. A data slot describes a named static, member table
+or type record. The batch collector uses the same lowering function and
+assigns program-wide numbers only at link time. It also expands witness
+tables and checks the whole erasure. For a linked subset, <code>Request::collect</code>
+places the requested instance at function slot zero and follows calls,
+table entries and named data imports. It gives reachable statics dense
+slots in discovery order. Neither this subset nor a single local body
+authorizes execution. The driver still requires whole-target validation.</p>
+<p>Chapter 13 uses the same lowering for a single checked request and eager
+collection. The <a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/compiler/crates/work/src/lib.rs">scheduler</a> publishes results in input
+order. On publication, the collector assigns each newly referenced instance
+its permanent index for this build. Workers can pick it up while earlier
+siblings finish. A recursive edge only records the existing index. No worker
+waits on its own dependency. Relocation runs as each result is published.
+Discovery errors still take precedence over relocation errors.</p>
+<p>Follow a local static operand through <code>LocalBody::data_requests</code>. Its
+<code>DataRequest::identity</code> distinguishes named statics, type records and member
+tables. A table key includes the complete bound in Core tree form, so it
+preserves logical indices across stores. The batch linker compares bounds
+directly in the revision and skips this serialization.
+<code>DataRequest::lower</code> returns a local initializer, runtime types and function
+imports. Size and alignment operands use that initializer's type slots.
+Function address operands refer to its imports, including witness thunks
+and record drop glue. Reading a table does not lower the functions it
+names. The batch collector consumes the same initializers and relocates
+them into its single data address space. Exact bounds distinguish member
+tables even when their rendered names coincide.</p>
+<h3>Trait values</h3>
+<p>In a runtime trait value the first field is the payload. Each hidden type
+then contributes a pointer to its static type record and a pointer to each
+member table in shared-ABI order, including supertraits. Both kinds of
+static use the ordinary local data requests. Opening a value loads those
+addresses at the open site. Nested opens may read outer witnesses. Hiding
+an opened type again forwards the same addresses. A payload projection is
+a place, so borrowing it keeps the original storage. Only the payload
+needs cleanup. Logical trait values contribute no runtime fields.</p>
+<p>This path covers concrete payload types with argument-free bounds.
+Payload types that still name a hidden parameter, parameterized bounds
+and general calls at opened type arguments need further lowering. The
+checked Core fixtures exercise a subset of the source language.</p>
+<h3>Live edits</h3>
+<p>For fully filled Core, keep a <code>LiveSession</code> and call <code>update</code> with the
+current store, program, target, specialization policy and worker count.
+A successful <code>Revision</code> exposes checked Core and an immutable linked program.
+Clone the latter's <code>Arc</code> to keep a running image pinned across edits.</p>
+<p>For elaborated source with proof holes, use
+<code>LiveSession::with_search(search, library)</code> and call <code>update_and_fill</code>
+with each revision's unfilled program. Use deterministic search such as
+<code>proverb_elab::from_typed::FactSearch</code>. The session fixes the search and
+library for its lifetime. Start another session to change either. Each
+update validates the library prefix. Cached solutions belong to a specific
+declaration, its unfilled body and the store holding the terms. They are
+applied to the current body slots only after all checks succeed. On a
+check error the caller's program is unchanged. An erasure error leaves
+the checked solutions in the program. A strict session cannot see these
+cached results.</p>
+<p>Core rebuilds the namespace on each revision. Within one store lineage
+and fixed library, the session can fork the admitted logic if the generated
+and written inductives, reserved names and full definitions still match.
+A runtime signature change alone can retain this result even when it
+invalidates all body checks.
+A successful live check can retain the erased call graph verdict when the
+declaration environment, body membership and all erased bodies match.
+This includes erased steps in ordinary body storage. Scalar values and
+logical definitions alone cannot add an edge. A changed graph is checked
+in full, expanding each requested trait member across implementations and
+defaults, then removing leaves through reverse edges. Diagnostics retain
+the original order of all remaining callers.</p>
+<p>The session can retain other declaration checks when store ancestry,
+generated and written declarations,
+static initializers and the set of functions with bodies all match.
+Admission checks a changed opaque value even when its type and opacity
+are unchanged. Clients can then retain their judgments. An explicit
+opening exports a separate equation. A changed equation, transparent
+body, statement or opacity flag requires fresh declaration and body checks.
+Erasure does not consult these equations. After a successful check it can
+keep the linked program if the runtime environment, bodies and all newly
+filled terms match. A rejected edit publishes neither checks nor IR.</p>
+<p>A no-op retains the linked program. In sharing profiles each generic declaration
+records whether it requires specialization or depends on the availability
+of shared callees. A Closed type parameter, a missing body or an unavailable
+member table forces specialization. A body edit refreshes only the edited
+declarations' constraints. When an edge changes, walk reverse edges to the
+affected callers. Clear their decisions, then propagate concrete requirements
+and constraints from unaffected callees. A cycle can lose its last reason to
+specialize without revisiting unrelated components. Fully specialized builds skip that analysis. Changing the
+runtime declaration environment, store ancestry, target or profile prevents reuse
+of local instances. Within one profile a change in forced specialization
+invalidates only definitions entering or leaving the forced set, including
+dependent callers. If any have live instances, rediscover their imports
+and keep unrelated local bodies. Otherwise ordinary patching still works.
+The threshold decision depends on the instance's own definition.</p>
+<p>For a compatible edit, an index maps each changed definition to its
+previous instances, including adapters and shared bodies. Lower them on
+the usual workers. If every ordered list of types, callees, data and
+witness requests still matches, discovery would assign the same numbers.
+Apply the saved relocations only to changed functions. A proof edit that
+produces identical local IR can keep the linked image. <code>linked_instances</code>
+counts the functions relocated, independently of how many were lowered.
+For a successful local patch, <code>Revision::patch_since</code> supplies
+the ordered function and scalar initializer slots to a consumer holding
+a weak reference to the exact previous IR. A copied or unrelated
+base, or a full relink, gives no such list. An empty function list means
+that the functions survived unchanged. The patch owns the function rows
+displaced by relocation for the lifetime of the revision. This lets the
+verifier check old signatures even after the old arena has been released.</p>
+<p>All batch roots have fixed positions before discovery starts. A caller
+may add, remove or redirect calls to those roots if its remaining callees
+keep their exact inputs and order and its other imports still match.
+Rebuild the caller's call relocations even when its local instructions
+are identical. A different generic instance can change discovery order,
+so changing those imports still triggers a full relink. An instance with exactly matching inputs can supply its current
+local body. If speculative lowering failed, discard that attempt and run
+the ordinary collector. This preserves diagnostic order and avoids
+reporting failures in instances no longer required. A new image always
+requires interface verification.</p>
+<p>An initializer edit to an immutable scalar with the same name, type and
+position causes a fresh check of its readers. Proof search has the
+admitted logic and records any initializer it consults through
+<code>SearchContext::static_decl</code>. Workers share an immutable name index.
+The checker records positions only within the matched declaration
+environment. A rename, insertion or reorder discards those positions.
+A proof unrelated to a scalar value edit stays reusable.
+Unchanged bodies with identical filled terms can retain their lowering.
+If only scalar data changed, look up the changed source positions in the
+sorted relocation list and refresh only their linked slots,
+including any unused declarations. The existing function arena can stay
+in place when there is no other owner. Pinned readers keep their old
+revision, and the new data still requires interface verification.
+A change to string storage can affect the length in a function and therefore
+still invalidates the environment.</p>
+<p>A rejected check leaves the last successful pair intact. If erasure fails
+after checking advances, discard the old IR before the next edit.</p>
+<p>This opt-in path retains local and linked bodies plus relocation maps.
+Relocation borrows the local type, callee, data and witness tables. Live
+workers copy only the function for patching. One-shot workers move both
+the function and its tables to the collector. A one-shot CLI invocation
+fills fresh holes against the selected library and uses the ordinary collector.</p>
+<p>A caller that needs to report warnings or inspect checked signatures before
+lowering can use <code>check_and_fill</code> followed by <code>PendingRevision::erase</code>.
+A failed check preserves the previous revision. Dropping a successful
+admission before erasing it discards the previous IR because the next body
+delta will be relative to the newly admitted program. The ordinary
+<code>update_and_fill</code> entry performs both operations together.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

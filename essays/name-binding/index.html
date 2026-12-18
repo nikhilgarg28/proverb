@@ -1,0 +1,206 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Names, visibility and package ownership · Proverb</title>
+<meta name="description" content="Names, visibility and package ownership · Essays · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop active" href="../../essays/index.html">Essays</a><a class="desktop " href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../essays/index.html">Essays</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/name-binding.md">View source ↗</a></div>
+<h1>Names, visibility and package ownership</h1>
+<article><ul>
+<li><strong>Status:</strong> accepted</li>
+</ul>
+<h2>Decisions</h2>
+<p>The owner accepted N1-N16 in
+<a href="../../issues/resolution-choices/index.html">the decision record</a>. Types and values
+resolve independently. Lookup chooses the nearest binding in the required
+namespace and never retries an outer binding after a type error. Modules
+share the type namespace; named-field struct construction uses it too.</p>
+<p>Collisions are visibility-aware. Private helpers in separate files may
+coexist, but widening one exposes a collision. Every dependency of an
+exposed signature or contract is equally visible. Publishing logical
+declarations leaves their bodies opaque. Ordinary methods default to
+file-private; trait members inherit their trait's visibility.
+Ordinary implementations stay within the defining package and gain no
+private-field privilege.</p>
+<p>Pattern lookup distinguishes constants and constructors from bindings.
+Missing constructor payloads and static patterns are errors. Generic
+parameters have whole-list scope but unique spellings; ordinary parameters
+and dependent fields have earlier-only scope. Named block declarations
+have whole-block scope, while local initializers see only earlier bindings.
+Input contract names enter the body; output contract names do not create
+body variables or establish the evidence they promise.</p>
+<p>Imports bind only selected names, permit direct declaration imports and
+per-entry aliases, and import all visible bindings of a name across
+namespaces. Duplicate imports are errors even for identical declarations.
+A package's declared name survives relocation of its checkout.</p>
+<h2>Costs and alternatives</h2>
+<p>Separate namespaces let a named-field struct and a function share a name;
+syntax and use context select the binding. Keeping all names together
+would avoid such reuse but create additional collisions. Importing both
+namespaces means an upstream addition can introduce a downstream import
+collision. Explicit module qualification avoids unwanted unqualified names.</p>
+<p>Whole-block declarations support forward references and mutual recursion
+without changing execution order. Whole-list generic scope similarly
+supports mutually referring bounds. Distinct spellings within a parameter
+list keep those bounds readable even where separate namespaces could
+disambiguate them.</p>
+<p>The decisions add compile-time checks, not runtime flags or namespace
+metadata. Source privacy is enforced in the frontend; the resolved core
+does not reconstruct source modules or file visibility. Comparison with
+independent Lean frontend implementations is testing, not a preservation
+proof for the whole source-to-core translation. Omitted diagnostic codes
+must not be counted as covered by a successful comparison.</p>
+<h2>Packaging boundary</h2>
+<p>N16 decides explicit source names and errors for missing naming metadata
+in normal package builds. The broader package-management design in
+<a href="https://github.com/nikhilgarg28/proverb/pull/36">PR #36</a> separately covers
+identity, dependency aliases and <code>Proverb.toml</code>; its exact manifest schema
+is still an owner decision in <code>issues/package-formats.md</code> on that branch.
+This record does not invent a competing encoding, dependency resolver or
+registry. Explicit in-memory frontend inputs retain their supplied names.
+The distinction between normal package builds and the loose-source
+compatibility mode in #36 must remain explicit when the changes combine.</p>
+<h2>Rules</h2>
+<table>
+<thead>
+<tr>
+  <th>Rule</th>
+  <th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>mod.module</code></td>
+  <td>Shared namespaces respect file privacy</td>
+</tr>
+<tr>
+  <td><code>mod.names.collision</code></td>
+  <td>Only co-visible same-namespace declarations conflict</td>
+</tr>
+<tr>
+  <td><code>mod.package.name</code></td>
+  <td>Manifest names survive checkout relocation</td>
+</tr>
+<tr>
+  <td><code>mod.names.namespace</code></td>
+  <td>Type and value namespaces are separate</td>
+</tr>
+<tr>
+  <td><code>mod.names.lookup</code></td>
+  <td>Nearest binding, without type-directed retry</td>
+</tr>
+<tr>
+  <td><code>mod.names.module</code></td>
+  <td>Modules and module aliases use the type namespace</td>
+</tr>
+<tr>
+  <td><code>mod.names.struct</code></td>
+  <td>Named-field construction uses the type namespace</td>
+</tr>
+<tr>
+  <td><code>mod.names.block</code></td>
+  <td>Named declarations have whole-block scope</td>
+</tr>
+<tr>
+  <td><code>mod.names.binders</code></td>
+  <td>One binding group has distinct names</td>
+</tr>
+<tr>
+  <td><code>mod.names.pattern</code></td>
+  <td>Bare patterns distinguish bindings and named patterns</td>
+</tr>
+<tr>
+  <td><code>mod.vis.signature</code></td>
+  <td>Exposed dependencies are equally visible</td>
+</tr>
+<tr>
+  <td><code>mod.vis.method</code></td>
+  <td>Ordinary methods default to file-private</td>
+</tr>
+<tr>
+  <td><code>mod.vis.trait</code></td>
+  <td>Trait members inherit visibility</td>
+</tr>
+<tr>
+  <td><code>mod.use</code></td>
+  <td>A path imports a module or declaration</td>
+</tr>
+<tr>
+  <td><code>mod.use.forms</code></td>
+  <td>Explicit selection and per-entry aliases</td>
+</tr>
+<tr>
+  <td><code>mod.use.namespaces</code></td>
+  <td>Imports bind every visible target namespace</td>
+</tr>
+<tr>
+  <td><code>mod.use.clash</code></td>
+  <td>Duplicate imports are errors, including identical targets</td>
+</tr>
+<tr>
+  <td><code>mod.impl.package</code></td>
+  <td>Ordinary implementations stay in the defining package</td>
+</tr>
+<tr>
+  <td><code>values.local.scope</code></td>
+  <td>Local bindings follow their initializer</td>
+</tr>
+<tr>
+  <td><code>fn.param.scope</code></td>
+  <td>Parameter types depend on earlier parameters</td>
+</tr>
+<tr>
+  <td><code>fn.contract.scope</code></td>
+  <td>Input evidence and output obligations have distinct scopes</td>
+</tr>
+<tr>
+  <td><code>gen.param.scope</code></td>
+  <td>Generic bounds see the whole generic list</td>
+</tr>
+<tr>
+  <td><code>gen.trait.members</code></td>
+  <td>Trait implementations supply declared members only</td>
+</tr>
+</tbody>
+</table>
+<h2>Implementation</h2>
+<p>The separate <a href="../../issues/name-binding-implementation/index.html">implementation task</a>
+tracks Rust/Lean reconciliation, comparison coverage and validation. No
+implementation is claimed by this design PR. New litmus examples are
+decided expectations; current compiler snapshots can expose the gap until
+the implementation PR follows.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

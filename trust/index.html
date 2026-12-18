@@ -1,0 +1,246 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trust model · Proverb</title>
+<meta name="description" content="Trust model · Trust · Proverb, a systems language with proofs.">
+<link rel="icon" href="../assets/tape-mark.svg">
+<link rel="stylesheet" href="../assets/site.css">
+<script defer src="../assets/proverbSearch.js"></script>
+
+<script defer src="../assets/site.js"></script>
+</head>
+<body data-root="../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../index.html" class="brand"><img src="../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../tour/index.html">Tour</a><a class="desktop " href="../reference/index.html">Reference</a><a class="desktop active" href="../trust/index.html">Trust</a><a class="desktop " href="../performance/index.html">Performance</a><a class="desktop " href="../essays/index.html">Essays</a><a class="desktop " href="../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../trust/index.html">Trust</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/TRUST.md">View source ↗</a></div>
+<h1>Trust model</h1>
+<article><p>What must be believed for a checked Proverb program to mean what its
+contracts say. This page changes only with an accepted
+<a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/README.md">design record</a>.</p>
+<h2>Not trusted</h2>
+<p>The parser, name resolution, type checking, elaboration and proof search.
+Whatever they produce is a core program with proof terms, and the core
+checker and the kernel examine all of it. A mistake in them yields a
+program that is rejected, or one that is safe and not what was meant.
+Name resolution, type checking and elaboration are each compared with a
+second implementation in Lean, and the parser with property tests
+(<a href="../essays/lean-references/index.html">lean references</a>), to find mistakes of the second
+kind.</p>
+<h2>Trusted components</h2>
+<table>
+<thead>
+<tr>
+  <th>ID</th>
+  <th>Component</th>
+  <th>What it must get right</th>
+  <th>What would detect a violation</th>
+  <th>Discharged by</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>trusted.core-checker</code></td>
+  <td>The compiler's core checker</td>
+  <td>Accepting a core program only when the rules of chapter 13 do</td>
+  <td>Comparison with the Lean checker on the corpus, on random and mutated programs and on all small programs; the litmus examples that must be rejected</td>
+  <td>Tested. A proof exists only for a smaller language (<code>lean/Proverb/MemSound.lean</code>)</td>
+</tr>
+<tr>
+  <td><code>trusted.kernel</code></td>
+  <td>The independent Rust proof kernel</td>
+  <td>Accepting a proof term only if it proves its proposition</td>
+  <td>Verdicts compared with Lean on the same terms, claimed types and logical environment; every accepted term in the comparison checked again by Lean</td>
+  <td>Design accepted: <a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/compiler.md#who-is-trusted">compiler</a>. Implementation and comparison remain M5 work; correctness is not proved</td>
+</tr>
+<tr>
+  <td><code>trusted.core-format</code></td>
+  <td>Reading and writing the core</td>
+  <td>That the program checked is the program compiled</td>
+  <td>Round trips; one schema for both sides</td>
+  <td>Tested</td>
+</tr>
+<tr>
+  <td><code>trusted.erasure</code></td>
+  <td>Erasure</td>
+  <td>Removing permissions, proofs and logical values without changing what runs, and preserving checked foreign-entry classification and the type properties needed for backend publication checks</td>
+  <td>The compiled program against the model's interpreter</td>
+  <td>Not proved</td>
+</tr>
+<tr>
+  <td><code>trusted.backend</code></td>
+  <td>Code generation, the C compiler and the linker</td>
+  <td>Preserving the meaning of the erased core, selecting executable entries from checked original signatures before erasure, and exposing only approved foreign entries and type layouts</td>
+  <td>Run results against the interpreter; sanitizers</td>
+  <td>Not proved</td>
+</tr>
+<tr>
+  <td><code>trusted.model</code></td>
+  <td>The Lean model</td>
+  <td>That it states the rules the specification intends</td>
+  <td>Review; the litmus examples</td>
+  <td>The specification is the authority; a disagreement is a defect in one of them</td>
+</tr>
+</tbody>
+</table>
+<h2>Trusted rules</h2>
+<p>Rules the checker assumes. Each is a function with a contract and no checked
+body.</p>
+<table>
+<thead>
+<tr>
+  <th>ID</th>
+  <th>Rules</th>
+  <th>What they assert</th>
+  <th>What would detect a violation</th>
+  <th>Discharged by</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>trusted.deeds</code></td>
+  <td>Create, Split, Join, Update, Validate, Validate-two (<code>perm.rules</code>)</td>
+  <td>Each preserves the invariant on deeds</td>
+  <td>–</td>
+  <td><code>Charter.step_inv</code>, <code>validate</code>, <code>validate_two</code> in <code>lean/Proverb/Ledger.lean</code> prove the existing nonempty-ledger formulation. The empty-validity law and unconditional invariant of <a href="../essays/charter-empty/index.html">charter-empty</a> await <a href="../issues/core-semantics-reconciliation/index.html">reconciliation</a></td>
+</tr>
+<tr>
+  <td><code>trusted.memory</code></td>
+  <td>The memory primitives (<code>mem.trusted</code>)</td>
+  <td>Each, given the permission for the matching logical cell or region, preserves its holdings, physical storage agreement and provenance</td>
+  <td>Random programs run by the interpreter</td>
+  <td>Proved for the existing one-cell blocks: <code>alloc_ok</code>, <code>init_ok</code>, <code>read_ok</code>, <code>take_ok</code>, <code>free_ok</code> in <code>lean/Proverb/Memory.lean</code>. Ranges, fractions, <code>Raw</code> and the revised zero-sized cell identities await reconciliation. Origin creation reuses Create; no new primitive is trusted</td>
+</tr>
+<tr>
+  <td><code>trusted.lifetimes</code></td>
+  <td>The eleven rules of the lifetime library (<code>life.rules</code>), trusted declarations of <code>std::lifetime</code> (<code>mod.std.trusted</code>). The core has no rule for them</td>
+  <td>That a reference is usable exactly while its lifetime's deed exists, and that each run of <em>New</em>, or of a lending scope's <code>enter</code>, gives a lifetime distinct from every existing one; given that a hold lasts until its <code>release</code> and a scope's deed reaches <code>exit</code> before it (<code>core.check.hold</code>, <code>core.check.enter.pinned</code>). Shared reference creation and projection capture the model of the exact place. Read produces a place or copy with that model while the shared hold and capability are valid (<code>life.shared-model</code>)</td>
+  <td>Litmus examples and random programs with lifetimes</td>
+  <td>Assumed</td>
+</tr>
+<tr>
+  <td><code>trusted.statics</code></td>
+  <td><code>acquire</code> and <code>release</code> of a <code>static mut</code> (<code>static.mut</code>)</td>
+  <td>That the permission is given out at most once at a time</td>
+  <td>Litmus examples</td>
+  <td>Assumed</td>
+</tr>
+<tr>
+  <td><code>trusted.roots</code> (RFC 0003)</td>
+  <td>The grant at an entry (<code>fn.entry.roots</code>)</td>
+  <td>That the launcher or test harness creates one of each root an entry lists, and nothing else creates one</td>
+  <td>The examples of <code>fn.entry.roots</code> and <code>trust.import.roots.give</code></td>
+  <td>Accepted, not implemented; assumed</td>
+</tr>
+<tr>
+  <td><code>trusted.static-fact</code></td>
+  <td><code>StaticAt</code> for literals, placed constants and statics, and <code>debug</code></td>
+  <td>That a value of a <code>Literal</code> type placed by the compiler lives for the whole run at its address, in the layout of its type and with the model the fact states, valid text included for <code>str</code>; that <code>debug</code> changes nothing a contract can see</td>
+  <td>–</td>
+  <td>Assumed</td>
+</tr>
+</tbody>
+</table>
+<h2>Assumptions</h2>
+<table>
+<thead>
+<tr>
+  <th>ID</th>
+  <th>Assumption</th>
+  <th>Why it is needed</th>
+  <th>What would narrow it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>assumed.source-sites</code> (RFC 0011)</td>
+  <td>Each explicit proposition assumed in an admitted trusted body holds for every admitted instantiation and valuation satisfying the logical context and path facts at its site, including erased proofs</td>
+  <td>Its proof can be exported directly or used to establish an ordinary public contract</td>
+  <td>The site-level report, review of its stated reason and replacing it with a checked proof</td>
+</tr>
+<tr>
+  <td><code>assumed.c-contracts</code></td>
+  <td>Every imported C function does what its declared contract says, touches nothing else the program owns, and performs no operation of a root its <code>needs</code> block does not borrow (<code>trust.import.roots</code>, RFC 0003)</td>
+  <td>C code is not checked</td>
+  <td>Listing every such contract in a build's report; testing bindings against the library</td>
+</tr>
+<tr>
+  <td><code>assumed.c-headers</code></td>
+  <td>An import block agrees with its header</td>
+  <td>A wrong prototype or layout is undefined behaviour</td>
+  <td>The generated assertions of <code>trust.import.check</code></td>
+</tr>
+<tr>
+  <td><code>assumed.foreign-callers</code> (RFC 0003)</td>
+  <td>Whoever calls an exported function from outside checked code holds what its <code>needs</code> block lists</td>
+  <td>Foreign code is not checked</td>
+  <td>A designated foreign entry that is granted its roots</td>
+</tr>
+<tr>
+  <td><code>assumed.target</code></td>
+  <td>The selected target's integer/pointer widths, byte order, C types, alignment and calling convention are as the compiler believes</td>
+  <td>Numeric bounds, proofs, concrete-width lowering, layout and ABI must agree; cached artifacts retain these assumptions</td>
+  <td>Target-specific checks and assertions compiled against the target's headers</td>
+</tr>
+<tr>
+  <td><code>assumed.logic</code></td>
+  <td>Lean's type theory, with the axioms the logic uses, is consistent</td>
+  <td>Every proof rests on it</td>
+  <td>–</td>
+</tr>
+</tbody>
+</table>
+<h2>Open questions about soundness</h2>
+<p>Recorded as <a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/README.md">issues</a> of kind <code>soundness</code>.</p>
+<h2>Type and numeric reconciliation obligations</h2>
+<p><a href="../rfcs/0005-type-and-numeric-decisions/index.html">RFC 0005</a> adds no trusted rule or
+proof shortcut. Tuple comparisons (library implementations for up to 12
+components, <a href="../rfcs/0064-tuple-comparison-arity/index.html">RFC 0064</a>) and accessor
+restoration are checked; address comparisons must retain the distinction between physical
+addresses and erased cell identity, including zero-sized cells and reuse.
+The existing backend obligation includes defined C address ordering and
+finite-bit operations without undefined shifts or remainder. The target
+assumption above applies before proofs and remains part of artifact/cache
+identity. Logical signed division/remainder use explicit checked definitions
+corresponding to Lean <code>Int.tdiv</code>/<code>Int.tmod</code>, not ambient notation or a new
+axiom. Differential tests are evidence, not a preservation proof. These
+obligations are not claimed discharged by the specification PR.</p>
+<h2>Generic reconciliation obligations</h2>
+<p>RFC 0007 adds no trusted operation or axiom. Generic bodies, laws, logical
+members and defaults are checked under declared evidence; indirect dispatch
+must not let a law justify itself. Independent frontend/core coherence and
+termination checks remain implementation obligations. Intrinsic metadata
+validates the binding to an already authorized primitive and its contract;
+it is not a global admission table for explicitly trusted assumptions.
+Dictionary lowering and specialization are post-check transformations in
+the existing trusted compiler/erasure preservation boundary; this record
+does not claim them proved or production-rechecked. Both strategies must preserve
+contracts, logical equalities, declaration identity and runtime layouts.
+Proof erasure and agreement on differential tests do not prove preservation.
+These obligations remain open in core-generics-reconciliation.md.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../index.html" class="brand"><img src="../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

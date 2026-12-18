@@ -1,0 +1,409 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RFC 0028: The surface grammar · Proverb</title>
+<meta name="description" content="RFC 0028: The surface grammar · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/rfcs/0028-surface-grammar.md">View source ↗</a></div>
+<h1>RFC 0028: The surface grammar</h1>
+<article><ul>
+<li><strong>Status:</strong> accepted</li>
+<li><strong>Issue:</strong> issues/surface-grammar.md</li>
+<li><strong>Supersedes:</strong> none</li>
+</ul>
+<h2>Summary</h2>
+<p>The specification has no chapter on syntax. The parser chose the grammar,
+and <a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/compiler/crates/syntax/GRAMMAR.md">compiler/crates/syntax/GRAMMAR.md</a>
+describes what it chose. This RFC makes the grammar a chapter of the
+specification, chapter 30, with rules a parser can be wrong against. It
+records the owner's eleven choices of 2026-12-09
+(<a href="../../issues/surface-grammar/index.html">surface-grammar</a>).</p>
+<p>Most rules state what the parser already does. Two are changes:</p>
+<ul>
+<li>the attributes are a closed set, and an unknown one is an error rather
+than ignored (<code>syntax.attr</code>). Three attributes change:
+<code>#[ignore]</code> folds into <code>#[test(ignore)]</code>, <code>#[cfg_attr(p, a)]</code> is
+renamed <code>#[when(p, a)]</code>, and <code>#[model(derive(..))]</code> folds into
+<code>#[derive(Model(derive(..)))]</code>, by a new rule that a derive may take
+arguments (<code>gen.derive.args</code>);</li>
+<li><code>@true</code> and <code>@false</code> are proof types (<code>syntax.type.proof</code>).</li>
+</ul>
+<p>It also revises <code>logic.facts.flow</code> to say what an <code>else</code> branch knows:
+the negation of its condition, and for <code>else if d</code>, <code>!c &amp;&amp; d</code>. The
+checker already does this; the rule did not say so.</p>
+<p>It revises <code>cfg.helpers</code>, <code>test.selection</code>, <code>gen.derive.model</code> and
+<code>gen.derive.model.relations</code> for the folded attributes.</p>
+<p>It also corrects <code>text.search</code>'s example, which wrote a quantifier as
+<code>forall j: Nat.</code>, the only place the specification does.</p>
+<p>Parsing gets a Lean model, replacing the property tests alone that
+<code>design/lean-references.md</code> planned for it, as the owner asked on
+2026-12-09.</p>
+<p>The grammar is the one parser that remains after RFC 0026 removes loose
+mode, so visibility, <code>use</code> and <code>mod</code> follow chapter 16, not the legacy
+mode's <code>pub(mod)</code> and <code>pub(pkg)</code>.</p>
+<p>Accepting this RFC authorizes chapter 30, the new rule <code>gen.derive.args</code>, the revisions, and the 68
+package examples under <code>litmus-packages/surface-grammar/</code>. Nothing here
+has run beyond the checker's parse: 31 rejections are parser errors, and
+<code>cargo xtask check</code> confirms that each one's first parser message is the
+expected one. The 30 acceptances parse, except <code>proof-of-true</code>, which is
+marked <code>unparsed</code> until the change is built. Seven rejections belong to
+later stages (an unknown attribute, the three folded attributes, a derive
+argument that is not taken, a body to come, an unknown fact) and are not
+run.</p>
+<h2>Motivation</h2>
+<p>The parser is the only statement of what a program looks like. So no one
+can tell whether <code>if p == P { x: 1 } { }</code> is a struct literal, whether
+<code>#[inline]</code> means anything, or whether <code>@true</code> is a type, except by
+running it. And the Lean model of parsing that the owner asked for (each
+stage has a Lean model and a differential test) has nothing to be written
+from.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>#[inline]                       // today: kept and ignored, silently
+fn f(p: @true) -&gt; u32 {         // today: &#34;expected a proposition after `@`&#34;
+    if d == 0 { 0 } else { n / d }   // today: checks, but no rule says why
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<h2>Design</h2>
+<p>The chapter is in <a href="../../spec/30-proposed-surface-grammar/index.html">spec/30-proposed-surface-grammar.md</a>.
+It is organized as words and marks, declarations, types, patterns,
+statements and expressions. Each production names the rule that gives its
+meaning. Where a chapter already states part of the grammar (16 for
+visibility and <code>use</code>, 19 for <code>cfg</code> placement, 20 for built-in forms, 15
+for formatting literals, 28 for frontmatter, 31 for the new patterns), it
+points there and does not restate it.</p>
+<p>The owner's choices, as numbered on the issue:</p>
+<ol>
+<li><p><strong><code>f&lt;T&gt;(x)</code> against <code>a &lt; b</code></strong> (<code>syntax.expr.generic-args</code>): by
+lookahead. Type arguments must close and be followed by <code>(</code> or <code>::</code>.
+<code>::&lt;</code> is its own error.</p>
+</li>
+<li><p><strong>Struct literals in a head</strong> (<code>syntax.expr.head</code>): not in the head of
+<code>if</code>, <code>while</code>, <code>for</code>, <code>match</code> or <code>using</code>, except inside brackets.</p>
+</li>
+<li><p><strong>Precedence</strong>: chapter 6's <code>ops.precedence</code>, unchanged. A range is
+not an operand of a range (<code>ops.precedence.chain</code>); the parser, which
+groups <code>a..b..c</code> to the left, is to be fixed to match.</p>
+</li>
+<li><p><strong>Contextual words</strong> (<code>syntax.lex.contextual</code>): <code>needs</code>, <code>gives</code>,
+<code>by</code>, <code>take</code>, <code>derive</code>, <code>perm</code> and <code>mod</code> stay names outside their
+position. <code>pkg</code> leaves the list, since <code>pub(pkg)</code> is rejected by
+chapter 16; <code>crate</code> and <code>super</code> join it, from chapter 16's paths.</p>
+</li>
+<li><p><strong>Strings</strong> stay on one line (<code>syntax.lex.strings</code>).</p>
+</li>
+<li><p><strong>Attributes</strong> are a closed set (<code>syntax.attr</code>). The owner named
+<code>derive</code>, <code>cfg</code>, <code>test</code> and <code>attr(..)</code>. The set is every attribute the
+specification defines, so it also holds <code>path</code> and <code>decreases</code>, which
+chapters 16 and 5 define. The owner then changed the three others the
+specification defined:</p>
+<ul>
+<li><code>#[ignore]</code> and <code>#[ignore = &quot;..&quot;]</code> become <code>#[test(ignore)]</code> and
+<code>#[test(ignore = &quot;..&quot;)]</code> (<code>test.selection</code>);</li>
+<li><code>#[cfg_attr(p, a)]</code> becomes <code>#[when(p, a)]</code> (<code>cfg.helpers</code>), &quot;add
+these attributes if <code>p</code>&quot;. <code>cfg(p)</code> keeps its one meaning, &quot;remove
+this unless <code>p</code>&quot;. A separate word was chosen over a <code>cfg(p =&gt; a)</code>
+form, which a slip of the arrow would turn into a plain <code>cfg</code>;</li>
+<li><code>#[model(derive(..))]</code> becomes <code>#[derive(Model(derive(..)))]</code>. The
+owner asked for a general form, since deriving on generated types is
+common: a derive may take arguments, and a derive that generates a
+type takes <code>derive(..)</code> for it (<code>gen.derive.args</code>).</li>
+</ul>
+<p>The old spellings are errors that name the new ones. <code>wrap(..)</code> joins
+if the macros RFC is accepted.</p>
+</li>
+<li><p><strong><code>..</code> as a body or member list</strong> (<code>syntax.body-to-come</code>): part of the
+language, allowed only in <code>std</code>.</p>
+</li>
+<li><p><strong><code>@true</code> and <code>@false</code></strong> are proof types (<code>syntax.type.proof</code>).</p>
+</li>
+<li><p><strong>Chapter 15's <code>forall j: Nat.</code></strong> is a slip, corrected in <code>text.search</code>.</p>
+</li>
+<li><p><strong>Rust spellings</strong> keep their dedicated errors (<code>syntax.rust</code>).</p>
+</li>
+<li><p><strong><code>if</code></strong> (<code>syntax.expr.if</code>): braces required, no parentheses needed.
+The then branch knows <code>c</code>, the else branch <code>!c</code>, and an <code>else if d</code>
+branch <code>!c &amp;&amp; d</code> (<code>logic.facts.flow</code>).</p>
+</li>
+</ol>
+<p>What the chapter does not say: how the parser recovers from errors, and
+the shape of its tree. Those are the implementation's, and the Lean model
+of the tree is written against them in the build.</p>
+<h2>Rules</h2>
+<table>
+<thead>
+<tr>
+  <th>Rule</th>
+  <th>Examples</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>syntax.type</code></td>
+  <td><code>litmus-packages/surface-grammar/array-without-length.reject.json</code>, <code>litmus-packages/surface-grammar/types.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>syntax.lex.tokens</code></td>
+  <td><code>litmus-packages/surface-grammar/block-comment.reject.json</code>, <code>litmus-packages/surface-grammar/comments.accept.json</code>, <code>litmus-packages/surface-grammar/unknown-character.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>syntax.body-to-come</code></td>
+  <td><code>litmus-packages/surface-grammar/body-to-come-in-program.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>syntax.expr.builtin</code></td>
+  <td><code>litmus-packages/surface-grammar/built-in-arity.reject.json</code>, <code>litmus-packages/surface-grammar/built-in-forms.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>syntax.expr</code></td>
+  <td><code>litmus-packages/surface-grammar/chained-comparison.reject.json</code>, <code>litmus-packages/surface-grammar/expression-forms.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>syntax.lex.contextual</code></td>
+  <td><code>litmus-packages/surface-grammar/contextual-position.reject.json</code>, <code>litmus-packages/surface-grammar/contextual-words.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>syntax.data</code></td>
+  <td><code>litmus-packages/surface-grammar/data-declarations.accept.json</code>, <code>litmus-packages/surface-grammar/variant-value.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>syntax.item</code></td>
+  <td><code>litmus-packages/surface-grammar/declaration-without-name.reject.json</code>, <code>litmus-packages/surface-grammar/declarations.accept.json</code>, <code>litmus-packages/surface-grammar/trailing-visibility.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>logic.facts.flow</code></td>
+  <td><code>litmus-packages/surface-grammar/early-return-fact.accept.json</code>, <code>litmus-packages/surface-grammar/else-if-knows-both.accept.json</code>, <code>litmus-packages/surface-grammar/else-knows-negation.accept.json</code>, <code>litmus-packages/surface-grammar/fact-after-if.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>syntax.expr.if</code></td>
+  <td><code>litmus-packages/surface-grammar/else-without-braces.reject.json</code>, <code>litmus-packages/surface-grammar/if-forms.accept.json</code>, <code>litmus-packages/surface-grammar/if-without-braces.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>syntax.generics</code></td>
+  <td><code>litmus-packages/surface-grammar/empty-bound.reject.json</code>, <code>litmus-packages/surface-grammar/generic-parameters.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>syntax.pattern</code></td>
+  <td><code>litmus-packages/surface-grammar/expression-pattern.reject.json</code>, <code>litmus-packages/surface-grammar/patterns.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>syntax.lex.format</code></td>
+  <td><code>litmus-packages/surface-grammar/format-empty-hole.reject.json</code>, <code>litmus-packages/surface-grammar/format-holes.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>syntax.expr.generic-args</code></td>
+  <td><code>litmus-packages/surface-grammar/generic-arguments-or-comparison.accept.json</code>, <code>litmus-packages/surface-grammar/turbofish.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>syntax.trait-impl</code></td>
+  <td><code>litmus-packages/surface-grammar/impl-without-body.reject.json</code>, <code>litmus-packages/surface-grammar/statement-in-trait.reject.json</code>, <code>litmus-packages/surface-grammar/traits-and-impls.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>gen.derive.args</code></td>
+  <td><code>litmus-packages/surface-grammar/derive-arguments-unknown.reject.json</code>, <code>litmus-packages/surface-grammar/derive-on-model.accept.json</code>, <code>litmus-packages/surface-grammar/model-attribute-gone.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>cfg.helpers</code></td>
+  <td><code>litmus-packages/surface-grammar/cfg-attr-adds-attributes.accept.json</code>, <code>litmus-packages/surface-grammar/when-unknown.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>test.selection</code></td>
+  <td><code>litmus-packages/surface-grammar/ignore-attribute-gone.reject.json</code>, <code>litmus-packages/surface-grammar/test-ignore.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>syntax.attr</code></td>
+  <td><code>litmus-packages/surface-grammar/known-attributes.accept.json</code>, <code>litmus-packages/surface-grammar/two-derive-lists.reject.json</code>, <code>litmus-packages/surface-grammar/unknown-attribute.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>syntax.stmt</code></td>
+  <td><code>litmus-packages/surface-grammar/missing-semicolon.reject.json</code>, <code>litmus-packages/surface-grammar/statements.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>syntax.lex.names</code></td>
+  <td><code>litmus-packages/surface-grammar/names.accept.json</code>, <code>litmus-packages/surface-grammar/reserved-word.reject.json</code>, <code>litmus-packages/surface-grammar/underscore-name.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>syntax.lex.numbers</code></td>
+  <td><code>litmus-packages/surface-grammar/number-no-digits.reject.json</code>, <code>litmus-packages/surface-grammar/number-suffix.reject.json</code>, <code>litmus-packages/surface-grammar/numbers.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>syntax.lex.marks</code></td>
+  <td><code>litmus-packages/surface-grammar/one-character-marks.accept.json</code>, <code>litmus-packages/surface-grammar/split-operator.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>syntax.fn</code></td>
+  <td><code>litmus-packages/surface-grammar/parameter-without-type.reject.json</code>, <code>litmus-packages/surface-grammar/signatures.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>syntax.type.proof</code></td>
+  <td><code>litmus-packages/surface-grammar/proof-of-nothing.reject.json</code>, <code>litmus-packages/surface-grammar/proof-of-true.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>syntax.rust</code></td>
+  <td><code>litmus-packages/surface-grammar/proverb-spellings.accept.json</code>, <code>litmus-packages/surface-grammar/rust-lifetime.reject.json</code>, <code>litmus-packages/surface-grammar/rust-unsafe.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>text.search</code></td>
+  <td><code>litmus-packages/surface-grammar/quantifier-dot.reject.json</code>, <code>litmus-packages/surface-grammar/quantifier-spelling.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>syntax.lex.strings</code></td>
+  <td><code>litmus-packages/surface-grammar/string-spans-lines.reject.json</code>, <code>litmus-packages/surface-grammar/strings.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>syntax.expr.head</code></td>
+  <td><code>litmus-packages/surface-grammar/struct-literal-in-brackets.accept.json</code>, <code>litmus-packages/surface-grammar/struct-literal-in-head.reject.json</code></td>
+</tr>
+</tbody>
+</table>
+<p><code>syntax.body-to-come</code> has a rejection only: its acceptance is a declaration of the standard library, which a package example cannot be. The standard library itself is that example.</p>
+<h2>Revised rules</h2>
+<p>| Rule | Revision |
+|---|---|
+| <code>logic.facts.flow</code> | The <code>else</code> branch knows the negation; <code>else if d</code> knows <code>!c &amp;&amp; d</code>; neither fact outlives the conditional. Text in chapter 30. |
+| <code>text.search</code> | Its example's quantifiers are written <code>forall |j: Nat| ..</code>. |
+| <code>cfg.helpers</code> | <code>#[when(p, attributes)]</code> replaces <code>#[cfg_attr(p, attributes)]</code>. Text in chapter 30. |
+| <code>test.selection</code> | Ignored tests are marked <code>#[test(ignore)]</code> or <code>#[test(ignore = &quot;reason&quot;)]</code>. |
+| <code>gen.derive.model</code> | Its pointer to <code>#[model(derive(..))]</code> reads <code>#[derive(Model(derive(..)))]</code>. |
+| <code>gen.derive.model.relations</code> | The relations are asked for with <code>#[derive(Model(derive(PartialEquiv, Equiv)))]</code> (<code>gen.derive.args</code>). |</p>
+<h2>Interactions</h2>
+<table>
+<thead>
+<tr>
+  <th>Area</th>
+  <th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Types and interfaces</td>
+  <td><code>@true</code> and <code>@false</code> are proof types, as <code>@(true)</code> and <code>@(false)</code>.</td>
+</tr>
+<tr>
+  <td>Contracts, logic and proofs</td>
+  <td><code>logic.facts.flow</code> now states the <code>else</code> facts and the facts after a branch that does not finish, which the checker already gives.</td>
+</tr>
+<tr>
+  <td>Ownership and permissions</td>
+  <td>None.</td>
+</tr>
+<tr>
+  <td>Erasure and runtime behavior</td>
+  <td>None.</td>
+</tr>
+<tr>
+  <td>Modules, compilation and caching</td>
+  <td>An unknown attribute is reported where it is written, by name resolution. A crate that used one compiles no longer; none in the repository does.</td>
+</tr>
+<tr>
+  <td>C interoperability</td>
+  <td>None.</td>
+</tr>
+<tr>
+  <td>Diagnostics</td>
+  <td>New errors: an unknown attribute, naming it and the nearest known one; each folded attribute, naming its new form; a derive argument that is not taken. Every other error in the examples exists today.</td>
+</tr>
+<tr>
+  <td>Generics and derives</td>
+  <td>A derive may take arguments (<code>gen.derive.args</code>). <code>Model</code> is the only derive that takes one today. Deriving on any generated type, such as a shape, uses the same <code>derive(..)</code> argument.</td>
+</tr>
+<tr>
+  <td>Trust model and Lean model</td>
+  <td>No trust change. Parsing gains a Lean model, a grammar-to-tree reference compared with the parser by <code>cargo xtask lean-compare parse</code>, as the lexer already is. This replaces the Parse row of <code>design/lean-references.md</code>, which had property tests only.</td>
+</tr>
+</tbody>
+</table>
+<h2>Alternatives</h2>
+<ul>
+<li><strong>Keep the grammar in GRAMMAR.md.</strong> Nothing would be decided, and the
+Lean model would be written from the parser it is meant to check.</li>
+<li><strong><code>#[cfg(p =&gt; a)]</code></strong> for <code>cfg_attr</code>. One attribute fewer, but a
+mistyped arrow silently gives a different <code>cfg</code>; <code>when</code> is one plain
+word with one meaning.</li>
+<li><strong>Keep <code>cfg_attr</code>, <code>ignore</code> and <code>model</code></strong> as Rust has them. The owner
+chose fewer attributes, each with one job, since Proverb's attributes and
+macros already differ from Rust's.</li>
+<li><strong>A <code>model</code> argument list outside <code>derive</code>.</strong> It would need a rule for
+each derive that generates a type; <code>derive(..)</code> arguments are one rule.</li>
+<li><strong>Open attributes</strong> (keep ignoring unknown ones). A misspelt <code>#[tset]</code>
+silently removes a test.</li>
+<li><strong>Reserve every contextual word.</strong> Simpler to lex, but <code>take</code>, <code>needs</code>,
+<code>by</code> and <code>perm</code> are common names, and each has one position.</li>
+<li><strong>Multi-line strings.</strong> Every unclosed string would swallow the rest of
+the file into one error. The owner kept one line.</li>
+</ul>
+<h2>Prior art</h2>
+<ul>
+<li>Rust's reference states its grammar in a notation close to this one,
+and its parser has the same struct-literal restriction in conditions
+and the same <code>&gt;&gt;</code> splitting. Proverb drops <code>::&lt;</code> because its lookahead
+decides type arguments.</li>
+<li>Rust ignores unknown tool attributes and lints and rejects others; Proverb
+has no tools namespace, so every attribute is known or an error.</li>
+</ul>
+<h2>Unresolved questions</h2>
+<p>The eleven choices are recorded on the issue. The review found one more
+form, G1 on <a href="../../issues/surface-grammar/index.html">surface-grammar</a>: named
+match arms <code>h: pattern =&gt;</code>, which the parser read with no rule behind
+them. The owner decided them together with named <code>if</code> branches
+(<code>if h: c</code>); RFC 0029 states both as <code>ops.match.named</code>, and this chapter's
+grammar reads both.</p>
+<p>The examples' acceptance of RFC 0018's <code>#[attr(..)]</code> and RFC 0027's
+defaults depends on those RFCs; chapter 28 and 31 references depend on
+RFCs 0026 and 0029.</p>
+<p>Implementation sequence, in one build PR after acceptance:</p>
+<ol>
+<li><code>@true</code> and <code>@false</code> in the parser; drop <code>proof-of-true</code>'s <code>unparsed</code>
+mark.</li>
+<li>Ranges that do not chain (<code>ops.precedence.chain</code>), a parser fix.</li>
+<li>The unknown-attribute error in name resolution, with its page; the
+new forms <code>test(ignore)</code>, <code>when(p, a)</code> and derive arguments, and
+the errors for the old spellings, in the parser and in <code>configuration.rs</code>,
+with the repository's uses (driver tests, <code>design/derivation.md</code>)
+moved to the new forms.</li>
+<li>The <code>else</code> facts in elaboration, with the Lean elaboration model.</li>
+<li>The Lean grammar-to-tree model and <code>cargo xtask lean-compare parse</code> on
+trees, on the repository's texts and generated programs.</li>
+<li>GRAMMAR.md shrinks to the parser's recovery and tree shape, pointing at
+chapter 30.</li>
+</ol>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

@@ -1,0 +1,325 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RFC 0042: facts of the left operands of `&amp;&amp;`, `||` and `==&gt;`, and their names · Proverb</title>
+<meta name="description" content="RFC 0042: facts of the left operands of `&amp;&amp;`, `||` and `==&gt;`, and their names · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/rfcs/0042-operand-facts.md">View source ↗</a></div>
+<h1>RFC 0042: facts of the left operands of `&amp;&amp;`, `||` and `==&gt;`, and their names</h1>
+<article><ul>
+<li><strong>Status:</strong> accepted</li>
+<li><strong>Issue:</strong> issues/operand-facts.md</li>
+<li><strong>Supersedes:</strong> none</li>
+</ul>
+<h2>Summary</h2>
+<p><code>logic.facts.flow</code> says that the right operand of <code>&amp;&amp;</code> is checked
+knowing the left is true, and the right operand of <code>||</code> knowing it is
+false. On 2026-12-09 the owner confirmed that rule, Dafny's, for the
+proofs the checker finds, and extended it to <code>==&gt;</code>: in <code>a ==&gt; b</code>, <code>b</code> is
+checked knowing <code>a</code>. That fact has no name today. The owner asked that
+it be nameable, as <code>if h: c</code> names a condition (<code>ops.match.named</code>) and
+RFC 0039 names <code>let</code> links.</p>
+<p>This RFC revises <code>logic.facts.flow</code> to cover <code>==&gt;</code> and adds one form,
+<code>(h: c)</code>, a name on a condition. Written as an operand of a chain of
+<code>&amp;&amp;</code>, of <code>||</code> or of <code>==&gt;</code>, it binds <code>h</code> in the later operands of that
+chain: to a proof of <code>c</code> for <code>&amp;&amp;</code> and <code>==&gt;</code>, and to a proof of <code>!c</code> for
+<code>||</code>. It is in scope nowhere else: not in the branch, body or arm that a
+condition guards. There, <code>if g: c</code> names the whole condition, as today,
+and a part of it is named from <code>g</code> with <code>prove!</code>. Accepting it authorizes the two rules and their examples. Nothing
+here is implemented; the examples are design fixtures and have not run.</p>
+<h2>Motivation</h2>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>fn pick(v: &amp;[u32], i: usize) -&gt; u32 needs(@(i &lt; v.len())) { v[i] }
+
+fn f(v: &amp;[u32], i: usize) -&gt; bool {
+    i &lt; v.len() &amp;&amp; pick(v, i) &gt; 0          // the hole finds i &lt; v.len()
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>The search finds the proof because the left operand is a known fact. A
+user who wants to pass it explicitly, as <code>pick(v, i)#(h)</code>, or who needs
+it where search does not look (an argument of a lemma, or a proof made
+stable against changes in what search finds) has nothing to name. The
+ways around it today restate the fact (<code>prove!(i &lt; v.len())</code>) or change
+the shape of the condition (<code>if h: i &lt; v.len() { pick(v, i)#(h) &gt; 0 } else { false }</code>).</p>
+<p>std's integer contracts are the first users, for example
+<code>self &gt; 0 ==&gt; r &lt; 32 &amp;&amp; pow2(32 - r - 1) &lt;= self</code> in <code>std/prim.prvb</code>,
+where <code>32 - r - 1</code> is an <code>Int</code> converted to a <code>Nat</code> with a proof that
+uses <code>r &lt; 32</code>.</p>
+<h2>Design</h2>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>fn f(v: &amp;[u32], i: usize) -&gt; bool {
+    (h: i &lt; v.len()) &amp;&amp; pick(v, i)#(h) &gt; 0                    // h: @(i &lt; v.len())
+}
+fn g(x: u32) -&gt; bool {
+    (h: x == 0) || inverse(x)#(h) &gt; 1                          // h: @(!(x == 0))
+}
+logic fn bounded(x: Nat) -&gt; Prop {
+    forall |y: Nat| (h: y &gt; 0) ==&gt; ratio(x, y)#(h) &lt;= x        // h: @(y &gt; 0)
+}
+fn k(v: &amp;[u32], i: usize) -&gt; u32 {
+    if g: (h: i &lt; v.len()) &amp;&amp; pick(v, i)#(h) &gt; 0 {            // h: in the later link only
+        let a = prove!(i &lt; v.len());                           // a part of g, named
+        pick(v, i)#(a) + both(v, i)#(g)                        // g: @(i &lt; v.len() &amp;&amp; pick(..) &gt; 0)
+    } else {
+        0                                                      // g: @!(..); h, a not in scope
+    }
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<h3>Chains and what each operand knows</h3>
+<p>A <em>chain</em> is a maximal run of one operator, <code>&amp;&amp;</code>, <code>||</code> or <code>==&gt;</code>, read
+without regard to its associativity: <code>a &amp;&amp; b &amp;&amp; c</code> is one chain of three
+operands, and so is <code>a ==&gt; b ==&gt; c</code>. A parenthesized operand is a chain
+of its own: <code>(a &amp;&amp; b) &amp;&amp; c</code> has the operands <code>(a &amp;&amp; b)</code> and <code>c</code>. A
+tighter operator's expression is one operand: by <code>ops.precedence</code>,
+<code>a || b &amp;&amp; c</code> is the <code>||</code> chain <code>a</code>, <code>b &amp;&amp; c</code>, and <code>(h: a) ==&gt; b &amp;&amp; c</code>
+the <code>==&gt;</code> chain <code>(h: a)</code>, <code>b &amp;&amp; c</code>. The links of an <code>if</code> or <code>while</code>
+condition and of a match guard (<code>ops.match.if-let</code>, RFC 0029) are a
+chain of <code>&amp;&amp;</code> whose operands may be <code>let</code> links.</p>
+<p><code>logic.facts.flow</code> (as RFC 0028 revised it) gains: every operand of a
+chain is checked knowing the operands before it, true for <code>&amp;&amp;</code> and
+<code>==&gt;</code>, false for <code>||</code>. For <code>==&gt;</code> this is new text, as the owner chose;
+Dafny does the same.</p>
+<h3>A name on an operand</h3>
+<p><code>( name : expr )</code> names a condition. <code>name</code> is one identifier: no <code>_</code>,
+no <code>mut</code>, no pattern. The parentheses are the form. It is allowed as an
+operand of a chain other than its last. Anywhere else it is an error, &quot;a
+name on a condition goes on an operand of <code>&amp;&amp;</code>, <code>||</code> or <code>==&gt;</code> that has a
+later operand&quot;: alone, as the last operand, under <code>!</code>, as an operand of
+<code>&lt;==&gt;</code>, of a comparison or of any other operator, or inside extra
+parentheses (<code>((h: c)) &amp;&amp; d</code>).</p>
+<p><code>h</code> is a proof of exactly <code>c</code> for <code>&amp;&amp;</code> and <code>==&gt;</code>, and of <code>!c</code> for <code>||</code>,
+with <code>c</code> as written. A run-time <code>bool</code> gives its proposition as an <code>if</code>
+condition does (<code>ops.match.named</code>, <code>b === true</code> for a plain <code>bool</code>). A
+comparison chain names the conjunction of its links (<code>ops.compare.chain</code>).
+Passing <code>h</code> where another proposition is expected follows the existing
+rules for proof arguments.</p>
+<h3>Scope</h3>
+<p><code>h</code> is in scope in every later operand of its chain, everything inside
+them included (closures and quantifier bodies too), and in no earlier
+operand. It is in scope nowhere else (F5, as the owner chose): not
+after the chain, and not in the then branch, <code>else</code> branch, loop body or
+arm of a condition or guard it is a link of. An operand name is a name
+inside one expression; what a condition proves for the code it guards
+is the whole condition's proof.</p>
+<p>A <code>let</code> link's bindings still reach the branch (<code>ops.match.if-let</code>,
+RFC 0039). They are values the pattern binds, which the branch is
+there to use; an operand name is a proof, and the branch's proof is the
+whole condition's. The two do not compete: <code>if let Some(i) = m &amp;&amp; (h: i &lt; n) &amp;&amp; f(i)#(h) { g(i) }</code> binds <code>i</code> in the branch and <code>h</code> in <code>f(i)#(h)</code>.</p>
+<h3>Naming the whole condition, and a part of it in the branch</h3>
+<p><code>if g: c</code> names the whole condition (<code>ops.match.named</code>) and is the one
+name the branches get. In <code>if g: (h: a) &amp;&amp; b { X } else { Y }</code>, <code>g</code> is
+<code>@(a &amp;&amp; b)</code> in <code>X</code> and <code>@!(a &amp;&amp; b)</code> in <code>Y</code>, and <code>h</code> is <code>@a</code> in <code>b</code>
+only. <code>while g: ..</code> (RFC 0040) and a named arm <code>k: p if G =&gt;</code> (RFC 0039:
+<code>k</code> proves the pattern's proposition <code>&amp;&amp; G</code>) are the same: names on the
+links of the condition or guard stay inside it.</p>
+<p>A part of the whole is named in the branch with <code>prove!</code>, which this
+RFC does not change (<code>logic.prove</code>):</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>if g: i &lt; v.len() &amp;&amp; v.len() &gt; 1 {
+    let a = prove!(i &lt; v.len());                 // found from g: a conjunct of a fact in scope
+    let b = prove!(v.len() &gt; 1) by and_right(g); // or explicitly, by a std lemma (F6)
+    ..
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>Every link of a condition is a fact in its then branch
+(<code>logic.facts.flow</code>: a condition gives its fact to the branch, and <code>&amp;&amp;</code>
+gives each operand to the next), so <code>prove!(a)</code> finds <code>a</code> with no proof
+written, from the facts in scope. Where a user wants no search,
+<code>and_left(g)</code> and <code>and_right(g)</code>, two lemmas of std's lemma library,
+are the explicit projections (F6); they also serve any other proof of a
+conjunction, such as a <code>needs</code> entry. A part of a longer chain is a
+nested projection, <code>and_right(and_left(g))</code> for the second of three
+links, since <code>&amp;&amp;</code> is left-associative (<code>ops.precedence</code>): <code>a &amp;&amp; b &amp;&amp; c</code>
+is <code>(a &amp;&amp; b) &amp;&amp; c</code>.</p>
+<p>One condition, guard or chain binds each name once: <code>if h: (h: a) &amp;&amp; b</code>
+is an error (&quot;<code>h</code> is named twice&quot;); otherwise a name is an ordinary
+local and hides an outer binding.</p>
+<h3>What the proposition is</h3>
+<p>The name changes neither the value nor the evaluation: <code>&amp;&amp;</code> and <code>||</code>
+still short-circuit, and the name is erased. When the later operand
+<code>d</code> does not depend on the proof of <code>c</code> (no <code>#(h)</code> or filled hole there
+mentions it), the proposition of <code>(h: c) &amp;&amp; d</code> is <code>c &amp;&amp; d</code>. When it does,
+<code>d</code> is only meaningful where <code>c</code> holds, so the proposition is the
+dependent one, <code>c &amp;&amp; (c ==&gt; d)</code> with <code>d</code> under the binder. This is how
+elaboration lowers any <code>&amp;&amp;</code> whose right side needs the left, named or
+not. Likewise <code>(h: c) || d</code> with <code>d</code> depending on <code>!c</code> is <code>c || (!c ==&gt; d)</code>,
+which for a decided <code>c</code> is equivalent to <code>c || d</code> (F4).</p>
+<h3>Grammar</h3>
+<p>After <code>(</code>, the tokens <code>name :</code> begin a named condition. A single <code>:</code>
+after a name never begins anything else in an expression: Proverb has
+no type ascription on expressions; <code>::</code> is its own token; struct literals
+and <code>#{name: e}</code> put <code>name :</code> inside braces; closure and quantifier
+parameters put <code>pattern : type</code> inside <code>|..|</code>; contract entries
+<code>needs(h: @P)</code> and named results <code>-&gt; (item: T)</code> are not expressions. So
+the parser decides with two tokens of lookahead, as it does for
+<code>if h: c</code>. The generic-argument pre-scan (<code>syntax.expr.generic-args</code>)
+is unchanged: <code>(h: a &lt; b) &amp;&amp; c</code> reads <code>a &lt; b</code> as a comparison.</p>
+<h3>Interactions with other forms</h3>
+<p>| Form | Example | Reading |
+|---|---|---|
+| <code>if h: c</code> | <code>if g: (h: a) &amp;&amp; b</code> | <code>g</code> the whole, in the branches; <code>h</code> in <code>b</code> only; above |
+| <code>if let</code> chain | <code>if let Some(i) = m &amp;&amp; (h: i &lt; n) &amp;&amp; f(i)#(h)</code> | a named test link; in scope in later links only; <code>i</code> reaches the branch |
+| match guard | <code>Some(i) if (h: i &lt; n) &amp;&amp; f(i)#(h) &gt; 0 =&gt; ..</code> | in later guard links only; a named arm gets the whole |
+| <code>while</code>, <code>while h:</code> | <code>while (h: i &lt; n) &amp;&amp; f(i)#(h) &lt; 9 { .. }</code> | in later links only; <code>while g:</code> gives the body the whole |
+| <code>==&gt;</code> in a quantifier | <code>forall |y: Nat| (h: y &gt; 0) ==&gt; r(y)#(h) &lt;= 1</code> | the common logic case |
+| comparison chain | <code>(h: 0 &lt; i &lt; n) &amp;&amp; m(i)#(h)</code> | <code>h: @(0 &lt; i &amp;&amp; i &lt; n)</code>; a link alone cannot be named |
+| <code>by</code> slot (RFC 0036) | <code>(h: i &lt; v.len()) &amp;&amp; (v[i] by h) &gt; 0</code> | <code>h</code> is the slot's proof |
+| <code>#</code> arguments | <code>f(x)#((h: a) &amp;&amp; g(x)#(h))</code> | an expression like any other |
+| mixed operators | <code>(h: a) &amp;&amp; b \|\| c</code> | <code>h</code> in <code>b</code> only |
+| <code>&lt;==&gt;</code>, <code>!</code>, comparisons | <code>(h: a) &lt;==&gt; b</code>, <code>!(h: a)</code>, <code>(h: a) == b</code> | errors |
+| logic and run-time code | both | same rule; in run-time code the name is erased |</p>
+<h2>Rules</h2>
+<table>
+<thead>
+<tr>
+  <th>Rule</th>
+  <th>Examples</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>logic.facts.flow</code></td>
+  <td><code>litmus-packages/operand-facts/unnamed-and-after.reject.json</code>, <code>litmus-packages/operand-facts/unnamed-and-later-operand.accept.json</code>, <code>litmus-packages/operand-facts/unnamed-implies.accept.json</code>, <code>litmus-packages/operand-facts/unnamed-or.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>logic.facts.flow.named</code></td>
+  <td><code>litmus-packages/operand-facts/named-alone.reject.json</code>, <code>litmus-packages/operand-facts/named-and.accept.json</code>, <code>litmus-packages/operand-facts/named-by-slot.accept.json</code>, <code>litmus-packages/operand-facts/named-chain.accept.json</code>, <code>litmus-packages/operand-facts/named-comparison-chain.accept.json</code>, <code>litmus-packages/operand-facts/named-comparison-operand.reject.json</code>, <code>litmus-packages/operand-facts/named-duplicate.reject.json</code>, <code>litmus-packages/operand-facts/named-forall.accept.json</code>, <code>litmus-packages/operand-facts/named-guard.accept.json</code>, <code>litmus-packages/operand-facts/named-implies.accept.json</code>, <code>litmus-packages/operand-facts/named-in-contract.accept.json</code>, <code>litmus-packages/operand-facts/named-last.reject.json</code>, <code>litmus-packages/operand-facts/named-let-chain.accept.json</code>, <code>litmus-packages/operand-facts/named-middle.accept.json</code>, <code>litmus-packages/operand-facts/named-nested-not-in-branch.reject.json</code>, <code>litmus-packages/operand-facts/named-not-in-arm.reject.json</code>, <code>litmus-packages/operand-facts/named-not-in-branch.reject.json</code>, <code>litmus-packages/operand-facts/named-not-in-else.reject.json</code>, <code>litmus-packages/operand-facts/named-not-in-while-body.reject.json</code>, <code>litmus-packages/operand-facts/named-or-nested.accept.json</code>, <code>litmus-packages/operand-facts/named-or-not-in-branch.reject.json</code>, <code>litmus-packages/operand-facts/named-or.accept.json</code>, <code>litmus-packages/operand-facts/named-other-operator.reject.json</code>, <code>litmus-packages/operand-facts/named-under-not.reject.json</code>, <code>litmus-packages/operand-facts/named-whole-and-link.accept.json</code>, <code>litmus-packages/operand-facts/named-whole-projected.accept.json</code>, <code>litmus-packages/operand-facts/named-wildcard.reject.json</code></td>
+</tr>
+</tbody>
+</table>
+<p><code>litmus/logic-facts/short-circuit-fact.accept.prvb</code> already covers <code>&amp;&amp;</code>
+without a name and is unchanged.</p>
+<h2>Interactions</h2>
+<table>
+<thead>
+<tr>
+  <th>Area</th>
+  <th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Types and interfaces</td>
+  <td><code>h</code> is typed <code>@c</code> or <code>@(!c)</code>. No new types.</td>
+</tr>
+<tr>
+  <td>Contracts, logic and proofs</td>
+  <td>Allowed in contracts and logic bodies. Elaboration lowers <code>a &amp;&amp; b</code>, when <code>b</code> needs a proof of <code>a</code>, as <code>a ∧ (a → b)</code> with the name as the binder, and <code>a \|\| b</code> as <code>a ∨ (¬a → b)</code>.</td>
+</tr>
+<tr>
+  <td>Ownership and permissions</td>
+  <td>None: proofs are duplicable.</td>
+</tr>
+<tr>
+  <td>Standard library</td>
+  <td>Two lemmas in std's lemma library, <code>and_left(h: @(a &amp;&amp; b)) -&gt; @a</code> and <code>and_right(..) -&gt; @b</code>, for an explicit projection (F6).</td>
+</tr>
+<tr>
+  <td>Erasure and runtime behavior</td>
+  <td>None: the name is erased, and evaluation and short-circuiting are unchanged.</td>
+</tr>
+<tr>
+  <td>Modules, compilation and caching</td>
+  <td>None.</td>
+</tr>
+<tr>
+  <td>C interoperability</td>
+  <td>None.</td>
+</tr>
+<tr>
+  <td>Diagnostics</td>
+  <td>New errors: a name on a condition in a place it is not allowed, and a name bound twice in one condition. An out-of-scope use is the existing &quot;nothing named <code>h</code> is in scope&quot;.</td>
+</tr>
+<tr>
+  <td>Trust model and Lean model</td>
+  <td>The Lean reference parser and checker model the form with the build.</td>
+</tr>
+</tbody>
+</table>
+<h2>Alternatives</h2>
+<ul>
+<li><strong>No syntax; restate with <code>prove!(c)</code></strong> in the later operand. Works
+today, but restates the fact and depends on search, which a name avoids.</li>
+<li><strong>Rewrite as <code>if h: c { d } else { false }</code>.</strong> Works today; verbose,
+and in a contract it changes the proposition's shape.</li>
+<li><strong>Name after the operator, <code>c &amp;&amp;[h] d</code>.</strong> Puts the name away from the
+fact it names, unlike <code>if h: c</code>.</li>
+<li><strong><code>h: c &amp;&amp; d</code> without parentheses.</strong> Ambiguous with <code>if h: c &amp;&amp; d</code>,
+which names the whole condition.</li>
+<li><strong>Names on links reach the branch, body or arm</strong>, from the top-level
+<code>&amp;&amp;</code> chain only, as <code>let</code> bindings do. This was the first proposal.
+The owner chose the simpler rule: a branch has one proof, the whole
+condition's, and a part is named from it with <code>prove!</code>. It also
+removes the case analysis of which links are top-level.</li>
+<li><strong>Scope over the immediate right operand only.</strong> Follows the grammar,
+but <code>(h: c) &amp;&amp; d &amp;&amp; e</code> would hide <code>h</code> from <code>e</code>, and <code>a &amp;&amp; (h: b) &amp;&amp; c</code>
+would be an error.</li>
+</ul>
+<h2>Prior art</h2>
+<p>Dafny checks the right operand of <code>&amp;&amp;</code>, <code>||</code> and <code>==&gt;</code> assuming what
+short-circuit evaluation guarantees, without naming it. Lean's dependent
+<code>if</code> (<code>if h : c then .. else ..</code>) names a condition for its branches;
+this RFC uses the same <code>name : condition</code> shape for operands. F* and
+Liquid Haskell treat <code>&amp;&amp;</code> refinements as path conditions, unnamed.</p>
+<h2>Unresolved questions</h2>
+<p>The decisions are in <a href="../../issues/operand-facts/index.html">issues/operand-facts.md</a>:
+F1 spelling, F2 scope in a chain, F3 <code>==&gt;</code>, F4 the meaning of a dependent <code>||</code>,
+F5 names never reaching the guarded branch (the owner's choice), F6 the
+explicit projection of a part of the whole condition. Each has a
+recommendation. The build order after acceptance is: the
+parser and its Lean model, then resolution and typing (Lean reference
+first), then elaboration with the binder. At each stage the fixtures
+above move from <code>unparsed</code> to run cases.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

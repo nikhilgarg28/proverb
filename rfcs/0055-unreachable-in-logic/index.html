@@ -1,0 +1,116 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RFC 0055: `unreachable` in logical code · Proverb</title>
+<meta name="description" content="RFC 0055: `unreachable` in logical code · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/rfcs/0055-unreachable-in-logic.md">View source ↗</a></div>
+<h1>RFC 0055: `unreachable` in logical code</h1>
+<article><ul>
+<li><strong>Status:</strong> accepted</li>
+<li><strong>Issue:</strong> issues/provisional-rules.md</li>
+<li><strong>Supersedes:</strong> none</li>
+</ul>
+<h2>Summary</h2>
+<p><code>unreachable(p)</code> (<code>logic.unreachable</code>, the language item &quot;unreachable&quot;)
+may also be called in logical code: there it is the empty match on <code>p</code>
+at whatever type is expected where the call stands. Its argument may be a
+hole, so <code>unreachable(_)</code> marks an arm that the facts in scope rule out.
+The rule was written while building basic std (agents 2, 3 and 5,
+2026-12-10) and is listed in issues/provisional-rules.md: it stays
+provisional until the owner confirms it.</p>
+<h2>Motivation</h2>
+<p>A logic fn with a <code>needs</code> often has an arm that the <code>needs</code> rules out,
+such as <code>List::Nil</code> in <code>get(l, i)</code> under <code>i &lt; len(l)</code>. Without this rule,
+that arm needs a made-up value of the result type, which does not exist
+for a type parameter <code>T</code>. Run-time code already writes such an arm as
+<code>unreachable(_)</code>. The same spelling in logic keeps one way to say it.</p>
+<h2>Design</h2>
+<ul>
+<li><strong>Typing.</strong> In logical code, a call of the language item <code>unreachable</code>
+has the type expected where it stands; its argument has type <code>False</code>
+(<code>@(false)</code>).</li>
+<li><strong>Meaning.</strong> It is the empty match on its argument: <code>False.elim</code> at the
+expected type (Core: <code>False.elim T p</code>, at level 0 when <code>T</code> is a
+proposition and 1 otherwise).</li>
+<li><strong>Holes.</strong> <code>unreachable(_)</code> leaves a hole for <code>False</code>, filled from the
+facts in scope like any hole (<code>logic.hole</code>); when they do not prove
+<code>False</code>, the program is rejected with the hole's error.</li>
+<li><strong>Arms.</strong> In an arm of a <code>match</code> on a logical variable, the facts the arm
+states about the variable are stated at the arm's constructor
+(<code>logic.match.refine</code>), so <code>prove!(len(l) === unfold!(len(l)))</code> in the
+<code>Nil</code> arm gives <code>len(Nil) === 0</code> against the <code>needs</code>.</li>
+</ul>
+<h2>Interactions</h2>
+<ul>
+<li><strong>Run-time code.</strong> Unchanged: a run-time call is Core's <code>absurd</code>
+(<code>logic.unreachable</code>).</li>
+<li><strong>Holes and search.</strong> The hole is an ordinary <code>False</code> goal; the search
+refutes it from the facts (including <code>linear</code>) and opens nothing.</li>
+<li><strong>Termination and models.</strong> The call has no recursive structure and
+reads no model, so it adds nothing to <code>logic.fn.total</code>.</li>
+</ul>
+<h2>Prior art</h2>
+<p>Lean's <code>absurd</code> / <code>False.elim</code> and the empty <code>nomatch</code>; Rust's
+<code>unreachable!()</code> in the run-time sense.</p>
+<h2>Alternatives</h2>
+<ul>
+<li><strong>A made-up value per type.</strong> Not available for type parameters, and it
+hides that the arm cannot happen.</li>
+<li><strong>A separate logical spelling</strong> (for example <code>absurd!(p)</code>). A second word
+for the same thing in two kinds of code.</li>
+</ul>
+<h2>Unresolved questions</h2>
+<ul>
+<li>None. The owner accepted the RFC, and with it the rule, on 2026-12-13.</li>
+</ul>
+<h2>Rules</h2>
+<table>
+<thead>
+<tr>
+  <th>Rule</th>
+  <th>Examples</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>logic.unreachable.logic</code></td>
+  <td><code>litmus/logic-unreachable/empty-arm.accept.prvb</code>, <code>litmus/logic-unreachable/reachable-arm.reject.prvb</code>, <code>litmus/logic-match-refine/arm-states-variable.accept.prvb</code></td>
+</tr>
+</tbody>
+</table>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

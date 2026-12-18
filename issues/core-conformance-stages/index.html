@@ -1,0 +1,280 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How steps 2 and 3 of core conformance are staged · Proverb</title>
+<meta name="description" content="How steps 2 and 3 of core conformance are staged · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/core-conformance-stages.md">View source ↗</a></div>
+<h1>How steps 2 and 3 of core conformance are staged</h1>
+<article><ul>
+<li><strong>Kind:</strong> decision</li>
+<li><strong>Status:</strong> open</li>
+<li><strong>Blocks:</strong> <a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/core-conformance.md">core-conformance</a>, steps 2 and 3</li>
+<li><strong>Rules:</strong> <code>core.syntax.functions</code>, <code>core.syntax.steps</code>, <code>core.syntax.terms</code>, <code>core.syntax.none</code>, <code>core.check.step</code>, <code>core.sound.kernel</code>, <code>logic.hole</code>, <code>logic.hole.linear</code>, <code>logic.hole.store</code></li>
+</ul>
+<h2>Question</h2>
+<p>Step 1 of <a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/core-conformance.md">core-conformance</a> is done: chapter 13 is
+stated as relations (<code>lean/Proverb/CoreSpec/Rules.lean</code>), and
+<code>CoreSpec.Exec</code> is an executable checker for the same syntax.
+<code>lean/CoreCensus.lean</code> counts what the litmus corpus uses that the chapter
+does not have. Of 1450 programs, 132 use only forms of the chapter; 1123
+use a form or a contract that step 2 removes; 715 rest on search or
+matching that step 3 replaces with terms; 26 use a lifetime intrinsic.</p>
+<p>Reading the compiler's core for step 2 found that steps 2 and 3 cannot be
+done one after the other as the task lists them. Three facts decide this:</p>
+<ul>
+<li>The old <code>needs</code>/<code>gives</code> contract is written in the untyped term language
+(<code>syntax::Term</code>) and is discharged by the search inside the core checker
+(<code>core/src/search.rs</code>, <code>core/src/linear.rs</code>). The other two contracts are
+written in kernel terms. &quot;One contract&quot; needs one term language, and the
+untyped one cannot be dropped while the core still searches.</li>
+<li>No part of the compiler produces a kernel term for a linear-arithmetic
+fact. <code>linear</code> is a decision procedure in the core and in the model
+(<code>Lin.linear</code>). <code>elab/src/logic/search.rs</code> produces terms only for
+conjunction elimination, implication and Boolean discrimination.
+<code>logic.hole.store</code> and <code>core.sound.kernel</code> require every found proof to
+be a term the kernel checks.</li>
+<li>The deed forms (<code>DeedStep</code>, <code>DeedRecordStep</code>, <code>deedContract</code>) are already
+in kernel terms, so they can move to the one signature and the one <code>step</code>
+form without touching the search.</li>
+</ul>
+<p>The questions below are how to stage the work. Each stage is one build PR,
+with the Lean model first, and keeps every decided litmus outcome.</p>
+<ol>
+<li><p><strong>Order.</strong> Proposed stages:</p>
+<p>| Stage | What changes | Removes |
+|---|---|---|
+| A | Lean: <code>CoreSpec</code> instantiated with the proof kernel (<code>L \|- t : A</code> is the kernel's check; snapshot types from <code>RuntimeModel</code>). The six deed rules stated as step signatures. Litmus programs for deeds rewritten in <code>CoreSpec.Syntax</code>. | nothing yet |
+| B | Compiler: one <code>Contract</code> on <code>FnDecl</code> (logical parameters, <code>needs</code>, <code>gives</code>, in kernel terms). <code>deedContract</code> and the deed call and return forms are expressed through it. | <code>DeedContract</code>, six <code>DeedStep</code> call and return forms |
+| C | The deed primitives become <code>step</code> on the six deed rules, and <code>transfer</code> becomes <code>cast</code>. A local record of deeds becomes a local of a struct type with permission fields, under <code>unpack</code>, <code>put</code>, <code>take</code>, <code>pack</code> and <code>move</code> as they are. Building and taking apart a <code>perm</code> record held as a permission variable become the two steps its declaration gives (<code>core.syntax.steps</code>). | the rest of <code>DeedStep</code>, <code>DeedRecordStep</code>, the deed ledger as a separate pass |
+| D | Elaboration resolves each hole to a kernel term: a known fact, <code>compute</code>, <code>linear</code>. The core checks the term. | <code>core/src/search.rs</code>, <code>core/src/linear.rs</code> as checker code, <code>Prove</code>, <code>let</code> by search |
+| E | Old <code>needs</code>/<code>gives</code> propositions and struct invariants move to kernel terms on the one <code>Contract</code>, with proofs at call, <code>return</code> and <code>pack</code>. | <code>syntax::Term</code>, <code>needs_p</code>, <code>gives_p</code>, <code>lparams</code> matching |
+| F | Joins and loops carry signatures and proofs at each jump (<code>elab.join</code>, <code>elab.kept</code>); <code>typedPostcondition</code> becomes <code>gives</code> entries proved at <code>return</code>. | <code>TypedPostcondition</code>, both whole-body generators |</p>
+<p>Options: this order (recommended); or D to F first, so the search goes
+before the deed forms.</p>
+</li>
+<li><p><strong>How <code>linear</code> yields a term.</strong> <code>logic.hole.linear</code> decides linear
+arithmetic over <code>Int</code> and <code>Nat</code>. For the kernel to check the result,
+elaboration must emit a term. Options:</p>
+<ul>
+<li>(a) A certificate (the multipliers of a refutation and the case
+splits) expanded to a term over a small library of checked lemmas.
+The kernel checks an ordinary term. Terms grow with the size of the
+problem, so compile time needs watching.</li>
+<li>(b) Reflection: one checker function for certificates, defined and
+proved sound once in the logic; each proof is that lemma applied to a
+certificate, checked by evaluation in the kernel. Small terms, but the
+soundness proof must itself be written in the kernel's vocabulary, and
+the Rust kernel must evaluate fast.</li>
+<li>(c) Keep <code>linear</code> as a procedure the core trusts. This departs from
+<code>core.sound.kernel</code> and needs an RFC.</li>
+</ul>
+<p>Recommended: (a), written as a design record before stage D, with a
+spike that measures term size and checking time on the litmus corpus.
+(b) can replace (a) later without changing what the core accepts.</p>
+</li>
+<li><p><strong>Primitive operations.</strong> The model and the compiler have <code>prim</code> and
+<code>unary</code> right-hand sides (393 litmus programs). Chapter 13 has no such
+form: an operation is a call to a trusted declaration whose contract
+states its precondition. Options: make them calls in stage E, each
+primitive a trusted declaration with a <code>needs</code> proposition
+(recommended); or add a primitive form to chapter 13 by RFC.</p>
+</li>
+<li><p><strong><code>drop</code>.</strong> <code>Stmt::Drop</code> is its own form (74 litmus programs).
+<code>core.syntax.none</code> says the core has no implicit drop; an explicit one
+is a call to the <code>Drop</code> member. Options: lower it to that call in stage
+E (recommended); or keep the form and add it to the chapter by RFC.</p>
+</li>
+<li><p><strong>A field of a borrowed permission record.</strong> <code>DeedRecordStep</code> has
+<code>borrow</code>, <code>borrowMut</code> and <code>borrowAs</code>: one deed field of a record is
+lent. For a record that is a local, chapter 13 has this already: <code>&amp;p</code>
+and <code>&amp;mut p</code> lend a permission held in a place. For a <code>perm</code> record
+held as a permission variable (<code>borrowAs</code>), chapter 13 has <code>&amp;k</code> for the
+whole variable, and the taking apart of a record is a step that
+consumes it; nothing lends one field of a permission variable. Options: taking a record apart by <code>&amp;</code> or <code>&amp;mut</code> is
+also a step, giving its fields at the same mode until the borrow ends
+(recommended; it needs a sentence in <code>core.check.step</code>, so a short
+RFC); or a borrowed record is never opened, and a library passes whole
+records only.</p>
+</li>
+<li><p><strong>The shape of the one contract in the compiler (stage B).</strong> Today
+<code>FnDecl</code> has <code>lparams</code>/<code>needs</code>/<code>needs_p</code>/<code>gives</code>/<code>gives_p</code> (untyped
+terms), <code>deed_contract</code> (kernel terms by de Bruijn index, with six
+separate lists for records passed whole: <code>shared_records</code>,
+<code>owned_records</code>, <code>mutable_records</code>, <code>post_record_domains</code>,
+<code>record_gives</code>, <code>record_result_indices</code>) and <code>typed_postcondition</code>.
+Proposed: the compiler's signature is the model's <code>CoreSpec.FnSig</code>,
+field for field:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>rust</summary>
+<div class="slip"><pre>pub struct Contract {
+    /// The generic logical group `y: A` (may appear in types).
+    pub generic: Vec&lt;(String, LogicalTy)&gt;,
+    /// The `needs` block, in order: a term&#39;s type or a permission with its mode.
+    pub needs: Vec&lt;Need&gt;,            // { name, mode, ty: LogicalTy, after: Option&lt;LogicalTy&gt; }
+    /// The `gives` block; types may mention parameters, `result`, `final x`.
+    pub gives: Vec&lt;(String, LogicalTy)&gt;,
+}
+pub enum LogicalTy {
+    /// A type or proposition of the kernel.
+    Term(kernel::Term),
+    /// `Name&lt;T..&gt;(t..)`: a deed, or a `perm` record, by its declaration.
+    Perm { name: String, types: Vec&lt;Ty&gt;, indices: Vec&lt;kernel::Term&gt; },
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>A whole <code>perm</code> record passed by value, <code>&amp;</code> or <code>&amp;mut</code> is one <code>needs</code>
+entry of a <code>Perm</code> type with that mode, so the six record lists go. A
+logical variable is written by name and the kernel adapter binds the
+telescope where a term is checked, as <code>CoreSpec.Kernel</code> does. Options:
+this shape (recommended); or keep de Bruijn telescopes in the stored
+form and name variables only in diagnostics.</p>
+</li>
+<li><p><strong>What the compiler's core is compared with.</strong> <code>xtask</code> compares the
+compiler's checker with the model's old checker (<code>Proverb.Check</code>) on
+<code>litmus-core/*.json</code>, in the old syntax. Options:</p>
+<ul>
+<li>(a) From stage B on, the compiler's core is compared with
+<code>CoreSpec.Kernel</code>. The export gains the chapter 13 form (one JSON
+shape for <code>CoreSpec.Syntax</code>), a generator moves to it when its stage
+lands, and the old model's forms are deleted as their last generator
+moves. One refactor of the compiler per stage, none of the old model
+(recommended).</li>
+<li>(b) Refactor the old model (<code>Proverb.Syntax</code>, <code>Check.lean</code>) in step
+with the compiler at every stage and retire <code>CoreSpec</code>'s separate
+syntax at the end. Two refactors per stage, but one model at every
+moment.</li>
+</ul>
+</li>
+<li><p><strong>How the compiler's core moves to chapter 13.</strong> With question 7
+decided, the compiler's core is compared with <code>CoreSpec.Kernel</code> on
+<code>litmus-chapter13/</code>, which <code>compiler/crates/core/src/chapter13.rs</code>
+already reads. Options:</p>
+<ul>
+<li>(a) A second checker in <code>compiler/crates/core</code>, a port of
+<code>CoreSpec.Exec</code> over the Rust proof kernel, one function per relation,
+on the <code>chapter13</code> types. It is compared with the model from its first
+commit. Elaboration then emits the chapter 13 form one stage at a time
+(deeds first, then holes, contracts, joins), and the old checker, its
+syntax and its search are deleted when nothing emits them. The
+signature is <code>chapter13::FnSig</code>, which answers question 6 (recommended).</li>
+<li>(b) Refactor <code>check.rs</code> and <code>syntax.rs</code> in place, stage by stage, and
+export the old syntax from the model until the end.</li>
+</ul>
+<p>(a) keeps two checkers in the crate for a while; (b) keeps the old
+syntax, with its three contract forms, until the last stage.</p>
+</li>
+</ol>
+<h2>What it blocks</h2>
+<p>Stages B to F. Stage A needs no answer and is in progress: the checker
+runs over the proof kernel and the six deed rules are stated as steps
+(<code>lean/Proverb/CoreSpec/Kernel.lean</code>, <code>Deeds.lean</code>,
+<code>lean/CoreSpecKernelTests.lean</code>). Fourteen of the model's litmus generators
+for deeds are rewritten in chapter 13 form (<code>DeedLitmus.lean</code>), and the
+model's checker and the chapter 13 checker give the same verdict on all 122
+programs.</p>
+<p>Stage B has begun on the route of question 8 (a): <code>compiler/crates/core/src/chapter13/</code>
+holds a port of <code>CoreSpec.Exec</code> over the Rust proof kernel, and it gives the
+model's verdict and message on all 153 programs of <code>litmus-chapter13/</code> (the
+122 deed programs and the 31 of <code>CoreSpec.KernelLitmus</code>).</p>
+<h2>Log</h2>
+<h3>2026-12-08, core-conformance step 2</h3>
+<p>Raised after reading <code>compiler/crates/core</code> and <code>compiler/crates/elab</code> for
+step 2. Counts are from <code>lake env lean --run CoreCensus.lean</code> on the branch
+of PR #126.</p>
+<h3>2026-12-08, core-conformance stage B</h3>
+<p>Questions 6 and 7 added after reading <code>compiler/crates/core/src/syntax.rs</code>
+(<code>FnDecl</code>, <code>DeedContract</code>) for stage B. Stage A converted fourteen deed
+generators; the rest wait on question 5 or on stages D to F.</p>
+<h3>2026-12-08, question 8</h3>
+<p>Question 7 decided by the owner: compare with <code>CoreSpec.Kernel</code>. The model
+exports <code>litmus-chapter13/</code> and the compiler reads it. Question 8 added.</p>
+<h3>2026-12-09, question 8 decided</h3>
+<p>The owner chose 8 (a): a second checker, a port of <code>CoreSpec.Exec</code>, beside
+the old one. By the text of 8 (a), the signature is <code>chapter13::FnSig</code>, which
+settles question 6 on the shape recommended there. The port is
+<code>compiler/crates/core/src/chapter13/{kernel,context,check}.rs</code>; its test
+requires the model's verdict and exact message on every program of
+<code>litmus-chapter13/</code>, and with <code>L |- t : A</code> made to accept everything, 20
+of them disagree. The 31 programs of <code>lean/CoreSpecKernelTests.lean</code> moved
+to <code>CoreSpec.KernelLitmus</code> and are exported too.</p>
+<h3>2026-12-09, questions 1 to 5 decided</h3>
+<p>The owner took every recommendation. Question 1: stages A to F in that
+order, with stage C lowering the deed primitives to calls of erased
+functions (RFC 0023) in place of <code>step</code>. Question 2: (a), a certificate
+expanded to a kernel term, after a design record and a spike that
+measures term size and checking time. Question 3: primitive operations
+become calls of trusted declarations whose <code>needs</code> states the
+precondition. Question 4: an explicit <code>drop</code> lowers to a call of the
+<code>Drop</code> member. Question 5: a <code>perm</code> record declares erased functions that
+open it by <code>&amp;</code> and by <code>&amp;mut</code>, giving its fields at that mode until the
+borrow ends; their exact signatures are drafted with stage C and added to
+RFC 0023's <code>fn.erase.generated</code> for the owner's review.</p>
+<h3>2026-12-09, the owner's direction: an end-to-end subset first</h3>
+<p>The owner wants a subset of the language to work end to end (parsing,
+resolution, type checking, elaboration, a nearly complete core, erasure,
+codegen) before the language grows; after that, each change to the
+language is a vertical slice through every layer. Decided with it:
+closures leave the core and are structs of their captures with an
+implementation of <code>Fn</code> (an RFC for the owner's review), which needs trait
+member calls in the core; <code>str</code> stays in the core; enums, pointers and
+place tuples are added to the core now; <code>Seq</code> stays out of the core and
+out of type resolution, as an ordinary <code>std</code> type; the specification gets
+a grammar chapter and the parser is made to match it (<code>?</code>, try blocks and
+<code>cfg</code> follow their RFCs); type checking gains <code>Ptr</code>, structs with proof or
+permission fields, and recursive logical enums.</p>
+<p>Revised order: C (erased functions, done) → C2, the core completed (enums
+and pointers done; place tuples and closures-as-structs by RFC; trait
+member calls) → the old stages D to F as elaboration only, emitting the
+chapter 13 core and deleting the old one, with erasure's lowering ported →
+the type-checking gaps → the grammar chapter and parser conformance.</p>
+<h3>2026-12-09, the subset's match forms and tuple structs</h3>
+<p>The owner put every match form in the end-to-end subset except binding a
+value while testing it (Rust's <code>n @ pat</code>), whose spelling clashes with
+proof patterns: <a href="../../issues/match-binding-spelling/index.html">match-binding-spelling</a>. In the
+subset: literals, <code>_</code>, bindings, nested destructuring of tuples, structs,
+enums and slices with rest patterns, or-patterns, ranges, guards, <code>if let</code>,
+<code>let .. else</code> and <code>while let</code>. The core needs no new form; one match
+compiler in elaboration builds a decision tree, carries each test's fact
+into its arm, and checks exhaustiveness. Tuple structs <code>struct P(u16, bool);</code>
+are in the subset too, by a short RFC: every field type is allowed, and no
+field's type mentions another field.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

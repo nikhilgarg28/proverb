@@ -1,0 +1,173 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Amendments to trait values after the language review · Proverb</title>
+<meta name="description" content="Amendments to trait values after the language review · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/trait-values-amendment.md">View source ↗</a></div>
+<h1>Amendments to trait values after the language review</h1>
+<article><ul>
+<li><strong>Kind:</strong> decision</li>
+<li><strong>Status:</strong> closed</li>
+<li><strong>Closed by:</strong> the owner, 2026-12-10, accepting RFC 0053 (PR #166)</li>
+<li><strong>Blocks:</strong> acceptance of RFC 0053; revising the draft RFC 0022; the build of trait values on the chapter 13 pipeline</li>
+<li><strong>Rules:</strong> <code>gen.any.layout</code>, <code>gen.any.closed</code>, <code>gen.any.keys</code>, <code>gen.any.construct</code>, <code>gen.any.held</code>, <code>gen.any.compile</code></li>
+</ul>
+<h2>Question</h2>
+<p>RFC 0012 was accepted on 2026-12-07. A review on 2026-12-10 against the
+language as it then stood (shared bodies with member tables, the finite-types
+relation, <code>using</code> keys of any logical type) raised three choices.
+<a href="../../rfcs/0053-trait-values-amendment/index.html">RFC 0053</a> writes out the
+option the owner chose for each. Should it be accepted?</p>
+<h2>Decisions</h2>
+<h3>A1. How trait values are compiled</h3>
+<ul>
+<li><strong>(a) Member tables read from the value; each destructure compiled once</strong>
+(chosen). Packages compile separately. A method call under a destructure
+is an indirect call.</li>
+<li><strong>(b) One copy of each destructure per witness list</strong> (RFC 0012, decision
+14). Direct calls; needs the whole program.</li>
+</ul>
+<h3>A2. How a body's layout is checked</h3>
+<ul>
+<li><strong>(a) Inferred, by the finite-types relation</strong> (chosen). No declaration
+on the holder.</li>
+<li><strong>(b) Declared with <code>#[derive(LayoutIndependent(T))]</code></strong> (RFC 0012).</li>
+<li><strong>(c) Inferred, with the marker as an optional assertion.</strong> Can be added
+later.</li>
+</ul>
+<h3>A3. What a trait value may hide</h3>
+<p>A soundness gap: a generic function's lifetime parameter is not a <code>using</code>
+key, so <code>gen.any.keys</code> lets it hide one.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>fn wrap&lt;k: Lifetime&gt;(r: Ref&lt;k, Set&lt;u32&gt;&gt;) -&gt; AnyShow {
+    AnyShow(Box::new(Keep { r, n: 0 }))          // accepted by RFC 0012
+}
+
+fn leak(v: &amp;mut Vec&lt;AnyShow&gt;, set: &amp;Set&lt;u32&gt;) {
+    using r = set.lend();
+    v.push(wrap(r));                              // the key of r is hidden in v
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<ul>
+<li><strong>(a) One rule on local names: <code>using</code> keys, destructured names, and
+parameters not bounded <code>Closed</code>; <code>Closed</code> allowed on logical
+parameters</strong> (chosen).</li>
+<li><strong>(b) Count lifetime parameters as keys.</strong> Leaves keys of other logical
+types and destructured logical values.</li>
+</ul>
+<h3>A4. Which names are open (after the review of the first draft)</h3>
+<p>The first draft listed the local names. The review found that a closure's
+lifetime parameter (<code>life.scope</code>), a trait's <code>Self</code>, and a call result equal
+to a key were not on the list.</p>
+<ul>
+<li><strong>(a) Every type, const and logical variable is open unless it is a
+<code>Closed</code> parameter or a logical result its function declares
+<code>Closed</code></strong> (chosen).</li>
+<li><strong>(b) The same with no <code>Closed</code> on results.</strong> An allocator identity
+created at run time could never be hidden.</li>
+<li><strong>(c) Keep a list and extend it.</strong></li>
+</ul>
+<h3>A5. Hiding a destructured type under another trait</h3>
+<p><code>impl&lt;T: Show&gt; Describe for T</code> lets a destructured <code>S: Show</code> satisfy
+<code>Describe</code>, but no static <code>Describe</code> table exists for it.</p>
+<ul>
+<li><strong>(a) Only under traits of the bound it was destructured with, and their
+supertraits</strong> (chosen).</li>
+<li><strong>(b) Any trait it satisfies,</strong> with a table built at run time.</li>
+</ul>
+<h3>A6. <code>Closed</code> on a trait method's own parameters</h3>
+<ul>
+<li><strong>(a) Rejected</strong> (chosen): a method reached through a table has one
+compiled body.</li>
+<li><strong>(b) Allowed, callable only on a concrete receiver.</strong></li>
+</ul>
+<h3>A7. The name of the class</h3>
+<p><code>Prebuilt</code> describes dictionaries built ahead of time; the class now also
+bounds logical parameters and results, which have none.</p>
+<ul>
+<li><strong>(a) <code>Closed</code></strong> (chosen), with the rule renamed <code>gen.any.closed</code>.</li>
+<li><strong>(b) Keep <code>Prebuilt</code>.</strong> Others considered: <code>Static</code>, <code>Unscoped</code>,
+<code>Escapable</code>, <code>Standalone</code>, <code>Durable</code>.</li>
+</ul>
+<h3>Left open by RFC 0053</h3>
+<p>Where the type record's address lives in a trait value; how a class on a
+logical parameter or result is represented in the compiler; compiling a
+declaration per <code>Closed</code> argument list while sharing its other
+parameters. None blocks acceptance.</p>
+<h2>Log</h2>
+<h3>2026-12-10, owner, project thread</h3>
+<ul>
+<li>A1: after an example and a comparison with Rust's <code>dyn</code>, &quot;Okay I follow
+your recommendation&quot;: (a).</li>
+<li>A2: &quot;Sure that works for me&quot;: (a), with (c) possible later.</li>
+<li>A3: asked whether the general rule loses expressive power; told that it
+rejects RFC 0012's <code>make</code> unless a logical parameter can be bounded
+<code>Closed</code>; &quot;sure, that works&quot;: (a) with that bound.</li>
+<li>Also decided, outside this RFC: the model stays opaque for the first
+build, with a transparent model designed separately; the core shape of
+the draft RFC 0022 takes the place-based open, binders by position with
+canonical bounds, and logical trait values through a place; build PR #107
+is closed and trait values are rebuilt on the chapter 13 pipeline.</li>
+</ul>
+<h3>2026-12-10, RFC 0053 (draft)</h3>
+<p>Opened with RFC 0053. The gap in A3 was first found by the review of the
+draft RFC 0022 on 2026-12-08.</p>
+<h3>2026-12-10, fresh review of the first draft, and owner</h3>
+<p>A separate review session read the first draft and reported 14 findings.
+Four needed design changes: closure parameters and other bindings missing
+from the list of local names; three accepted programs whose tables were not
+statics; a trait's <code>Self</code>; and &quot;mentions&quot; not defined under aliases. The
+owner then chose A4 (a), A5 (a) and A6 (a) on decision cards. The RFC was
+revised to those and to the remaining findings. The revised text has not
+had a second fresh review.</p>
+<h3>2026-12-10, owner, project thread (A7)</h3>
+<p>&quot;prebuilt as name isn't resonating with me even now. What else can we
+call it? Closed?&quot; and, after the candidates were listed, &quot;let's do closed.&quot;</p>
+<h3>2026-12-10, owner, project thread (acceptance)</h3>
+<p>&quot;Yes I accept it - please start building it now.&quot; RFC 0053 is accepted.
+Chapter 23 carries the revised rules, <code>gen.any.prebuilt</code> is renamed
+<code>gen.any.closed</code>, <code>gen.any.layout.marker</code> is removed, and the decided cases
+listed in the RFC are changed. The points under &quot;Left open by RFC 0053&quot;
+remain for the build.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

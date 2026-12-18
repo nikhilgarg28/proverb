@@ -1,0 +1,328 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RFC 0074: Decisions recorded during the subset build · Proverb</title>
+<meta name="description" content="RFC 0074: Decisions recorded during the subset build · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/rfcs/0074-subset-build-decisions.md">View source ↗</a></div>
+<h1>RFC 0074: Decisions recorded during the subset build</h1>
+<article><ul>
+<li><strong>Status:</strong> accepted</li>
+<li><strong>Issue:</strong> issues/subset-build-decisions.md</li>
+<li><strong>Supersedes:</strong> none</li>
+</ul>
+<h2>Summary</h2>
+<p>While the language subset was built end to end (December 2026), the owner
+settled a number of questions in the build threads, and the specification
+was changed to say what he decided. Those changes never went through an
+RFC, so <code>pr-check</code> cannot match them to one. This RFC is the record: each
+changed rule is listed with the decision behind it and examples that cite
+it. Nine more rules changed only in spelling, when the capture forms
+became <code>final!</code>, <code>snap!</code>, <code>model!</code>, <code>held!</code> and <code>prove!</code>, and one did not
+change at all; they are listed under <a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/rfcs/0074-subset-build-decisions.md#reworded-rules">Reworded rules</a>.</p>
+<p>Accepting this RFC confirms that the specification text now in the
+repository is what was decided. It changes no rule beyond that text, and
+authorizes nothing new. Where a decision here is only the build's own
+reading of an owner decision, the row says so and the issue asks for
+confirmation.</p>
+<p><code>core.ctx.own</code> is not listed here: its change belongs to RFC 0067
+(<code>replace</code>), which lists it.</p>
+<h2>Motivation</h2>
+<p><code>pr-check</code> requires every added or changed rule to be listed by an RFC
+that the same pull request changes, and decided RFCs are immutable. The
+integration branch changes 23 rules that no RFC lists, so landing it fails
+that check. Writing a separate RFC for each decision after the fact would
+add 13 records for choices already made and built. One record keeps the
+history readable and gives the owner one place to confirm them.</p>
+<h2>Design</h2>
+<p>Each decision below was made by the owner, or recorded by the build as
+his reading, on the date given. The specification text is the authority;
+the summary here is for review.</p>
+<table>
+<thead>
+<tr>
+  <th>Rule</th>
+  <th>What changed</th>
+  <th>Decision</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>types.class.copy</code></td>
+  <td>A <code>Copy</code> type is <code>Discard</code> and has no <code>Drop</code> implementation; declaring <code>Copy</code> with <code>!Discard</code> or with a <code>Drop</code> implementation is an error.</td>
+  <td>Owner, 2026-12-09 (commit a803dddac).</td>
+</tr>
+<tr>
+  <td><code>types.slice</code></td>
+  <td>A slice's length fits <code>usize</code>, and its snapshot carries that fact.</td>
+  <td>Owner, 2026-12-12 15:22Z: &quot;Length &lt; 2^W in the snapshot&quot;.</td>
+</tr>
+<tr>
+  <td><code>core.check.len</code></td>
+  <td><code>len(&amp;p)</code> of a slice is a <code>usize</code> value, from the fact in its snapshot.</td>
+  <td>Same decision as <code>types.slice</code>.</td>
+</tr>
+<tr>
+  <td><code>values.match.move</code></td>
+  <td>A scrutinee that is not plain is moved in every arm if any arm moves it.</td>
+  <td>Owner, 2026-12-09 (commit 73a01df54).</td>
+</tr>
+<tr>
+  <td><code>values.open.join</code></td>
+  <td>An owned local that is not plain may be whole on some paths to a join and moved on others; it is dropped at the end of the paths where it is whole.</td>
+  <td>Owner, 2026-12-09 (commit 73a01df54).</td>
+</tr>
+<tr>
+  <td><code>core.check.join</code></td>
+  <td>A local partly moved in the same shape at every jump to a join enters the join in that shape.</td>
+  <td>Owner, 2026-12-12 06:13Z (join question 3, option A).</td>
+</tr>
+<tr>
+  <td><code>core.check.drop-def</code></td>
+  <td>A <code>Drop</code> implementation is written for the type at its own parameters with exactly the bounds the type declares.</td>
+  <td>Owner, 2026-12-09: a <code>Drop</code> implementation's bounds equal the type's.</td>
+</tr>
+<tr>
+  <td><code>core.check.accessor-def</code></td>
+  <td>The components an accessor yields with one exclusive are apart from each other.</td>
+  <td>RFC 0005 (accepted), decision T8: the Core form of <code>fn.accessor.one</code>'s &quot;coexisting exclusive results must be disjoint&quot; (commit d53f40b6b).</td>
+</tr>
+<tr>
+  <td><code>core.check.select</code></td>
+  <td><code>select</code> on a union by value moves the payload out.</td>
+  <td>Not yet decided: the build's choice of Core form (commit b3a6a2aab), logged for the owner; decision L2 in the issue.</td>
+</tr>
+<tr>
+  <td><code>core.check.trait</code></td>
+  <td>Implementation selection, coherence and witnesses: generic witnesses instantiated at selection, index parameters, interfaces over <code>Self</code>.</td>
+  <td>Builds of RFC 0022 and the index-parameter decision; to be cited, see the issue.</td>
+</tr>
+<tr>
+  <td><code>core.ctx</code></td>
+  <td>A primitive operation's result is a defined logical variable (a context <code>let</code>), not a restated term.</td>
+  <td>Owner, 2026-12-11 04:32Z (results named SSA-style).</td>
+</tr>
+<tr>
+  <td><code>core.syntax.decls</code></td>
+  <td>The kernel admits logical declarations first; library bodies are checked once, when the library is built.</td>
+  <td>Owner, 2026-12-10 16:41Z (std checked once).</td>
+</tr>
+<tr>
+  <td><code>core.syntax.terms</code></td>
+  <td>Core has its own <code>cases</code> and <code>model</code> terms over the snapshot encoding.</td>
+  <td>Owner, 2026-12-09 (models of runtime structs and enums).</td>
+</tr>
+</tbody>
+</table>
+<h2>Rules</h2>
+<table>
+<thead>
+<tr>
+  <th>Rule</th>
+  <th>Examples</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>types.class.copy</code></td>
+  <td><code>litmus/types-class/copy-not-discard.reject.prvb</code>, <code>litmus/types-class/copy-with-drop.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>types.slice</code></td>
+  <td><code>litmus/types-slice/length-is-usize.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>core.check.len</code></td>
+  <td><code>litmus/types-slice/length-is-usize.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>values.match.move</code></td>
+  <td><code>litmus/values-match/match-moves-per-arm.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>values.open.join</code></td>
+  <td><code>litmus/core-semantics/plain-join-unused.accept.prvb</code>, <code>litmus/core-semantics/plain-join-read.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>core.check.join</code></td>
+  <td><code>litmus/core-semantics/plain-join-reinitialize.accept.prvb</code>, <code>litmus/core-semantics/plain-join-read.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>core.check.drop-def</code></td>
+  <td><code>litmus/values-drop/drop-same-bounds.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>core.check.accessor-def</code></td>
+  <td><code>litmus/type-numeric/accessor-forward.accept.prvb</code>, <code>litmus/type-numeric/accessor-forward.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>core.check.select</code></td>
+  <td><code>litmus/ops-union/union-known-variant.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>core.check.trait</code></td>
+  <td><code>litmus/gen-impl/two-types.accept.prvb</code>, <code>litmus/gen-impl/identity-differs.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>core.ctx</code></td>
+  <td><code>litmus/ops-proved/chained-adds.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>core.syntax.decls</code></td>
+  <td><code>litmus/ops-union/union-known-variant.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>core.syntax.terms</code></td>
+  <td><code>litmus/ops-union/union-known-variant.accept.prvb</code></td>
+</tr>
+</tbody>
+</table>
+<p><code>core.check.drop-def</code>, <code>core.check.len</code>, <code>core.check.select</code>,
+<code>core.ctx</code>, <code>core.syntax.decls</code> and <code>core.syntax.terms</code> have no rejection
+example. The Core rules reject only what elaboration should never emit, so
+a source program cannot reach those rejections; <code>types.slice</code> states a
+fact and rejects nothing. A source program that breaks the <code>Drop</code> bound
+rule (<code>impl&lt;T: Copy&gt; Drop for Wrap&lt;T&gt;</code> for <code>struct Wrap&lt;T&gt;</code>) is accepted
+today; that is a missing front-end check, recorded in the issue, and its
+rejection example waits for it.</p>
+<h2>Reworded rules</h2>
+<table>
+<thead>
+<tr>
+  <th>Rule</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>values.alias.result</code></td>
+</tr>
+<tr>
+  <td><code>fn.accessor</code></td>
+</tr>
+<tr>
+  <td><code>fn.accessor.final</code></td>
+</tr>
+<tr>
+  <td><code>fn.contract.final</code></td>
+</tr>
+<tr>
+  <td><code>logic.rewrite</code></td>
+</tr>
+<tr>
+  <td><code>ops.float.bits</code></td>
+</tr>
+<tr>
+  <td><code>mem.trusted</code></td>
+</tr>
+<tr>
+  <td><code>mem.containers</code></td>
+</tr>
+<tr>
+  <td><code>life.final</code></td>
+</tr>
+<tr>
+  <td><code>logic.unreachable</code></td>
+</tr>
+</tbody>
+</table>
+<p>The first nine rules changed only in spelling: <code>final(x)</code>, <code>snap(x)</code>,
+<code>model(x)</code>, <code>held(x)</code> and <code>prove(..)</code> became the bang forms (commit
+34f361588, coordinator-approved 2026-12-11). The text of
+<code>logic.unreachable</code> did not change at all: RFC 0055 added the rule
+<code>logic.unreachable.logic</code> after it, and the check counts the text up to
+the next rule as part of the rule before.</p>
+<h2>Interactions</h2>
+<table>
+<thead>
+<tr>
+  <th>Area</th>
+  <th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Types and interfaces</td>
+  <td>None beyond the recorded text.</td>
+</tr>
+<tr>
+  <td>Contracts, logic and proofs</td>
+  <td>None beyond the recorded text.</td>
+</tr>
+<tr>
+  <td>Ownership and permissions</td>
+  <td>None beyond the recorded text.</td>
+</tr>
+<tr>
+  <td>Erasure and runtime behavior</td>
+  <td>None.</td>
+</tr>
+<tr>
+  <td>Modules, compilation and caching</td>
+  <td><code>core.syntax.decls</code> records that libraries are checked once.</td>
+</tr>
+<tr>
+  <td>C interoperability</td>
+  <td>None.</td>
+</tr>
+<tr>
+  <td>Diagnostics</td>
+  <td>The <code>Drop</code> bound check needs a front-end error (issue).</td>
+</tr>
+<tr>
+  <td>Trust model and Lean model</td>
+  <td>Each Core change was made in the Lean model first; nothing new.</td>
+</tr>
+</tbody>
+</table>
+<h2>Alternatives</h2>
+<ul>
+<li>One RFC per decision: the same content in 13 records, written after the
+fact.</li>
+<li>Reverting the specification text until each decision has an RFC: the
+compiler and the Lean model already follow the text, so they would
+disagree with the specification.</li>
+</ul>
+<h2>Prior art</h2>
+<p>None: this is a record of decisions, not a design.</p>
+<h2>Unresolved questions</h2>
+<p>None. The owner accepted this RFC on 2026-12-13, including L2: Core
+<code>select</code> reads a union's variant by value. The citation behind the
+<code>core.check.trait</code> row is still to be added to the issue's log; acceptance
+confirms the text as written. The missing front-end error for a <code>Drop</code>
+implementation whose bounds differ from the type's is a build item
+(issues/subset-build-decisions.md).</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

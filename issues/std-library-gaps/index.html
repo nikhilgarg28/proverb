@@ -1,0 +1,200 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What the standard library cannot be written without · Proverb</title>
+<meta name="description" content="What the standard library cannot be written without · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/std-library-gaps.md">View source ↗</a></div>
+<h1>What the standard library cannot be written without</h1>
+<article><ul>
+<li><strong>Kind:</strong> decision</li>
+<li><strong>Status:</strong> open</li>
+<li><strong>Blocks:</strong> <code>std::mem</code>, <code>std::alloc</code>, <code>std::vec</code>, <code>std::iter</code>, <code>std::lifetime</code>, and the contracts the integer methods leave out</li>
+<li><strong>Rules:</strong> <code>mem.trusted</code>, <code>ops.int.variants</code>, <code>ops.int.bit-methods</code>, <code>ops.int.convert</code>, <code>ops.int.bytes</code>, <code>types.never</code>, <code>gen.std</code></li>
+</ul>
+<h2>Question</h2>
+<p>The first files of <code>std</code> are written: <code>Option</code>, <code>Result</code>, <code>Drop</code>, the
+comparison traits, <code>Clone</code>, <code>Model</code>, <code>assert</code>, and the methods of the
+integer types. Writing the rest as declarations the front end checks needs
+answers the specification does not give:</p>
+<ol>
+<li><strong>Free names in the trusted primitives' contracts.</strong> <code>cell_ref</code> takes
+<code>&amp;PointsTo&lt;T&gt;(p.addr, f)</code> and <code>range_at</code> takes <code>&amp;Range&lt;T&gt;(p.addr, lo, hi, f)</code>, with <code>f</code>, <code>lo</code> and <code>hi</code> declared nowhere. Are such names bound
+implicitly, for every value, or written as logical generic parameters,
+<code>fn cell_ref&lt;T: ?Discard, f: Frac&gt;(..)</code>? This blocks <code>std::mem</code> and so
+everything that allocates. The signature-determinacy rule and primitive
+repairs are now tracked in <a href="https://github.com/nikhilgarg28/proverb/pull/46">PR #46</a>,
+RFC 0003 F3/F7/F8; do not decide them again here. That RFC is still draft.</li>
+<li><strong>The type of a fraction</strong>, the <code>f</code> above and the <code>1/2</code> of
+<code>PointsTo&lt;u8&gt;(p.addr, 1/2)</code>.</li>
+<li><strong><code>%</code> on <code>Int</code> in the logic.</strong> The signed wrapping methods are stated
+as <code>(x + pow2(W - 1)) % pow2(W) - pow2(W - 1)</code>, which is two's
+complement only if <code>%</code> is Euclidean: never negative for a positive
+divisor. <a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/type-checking-choices.md#t15-signed-division-and-remainder-in-code-and-logic">T15</a>
+now accepts truncating <code>/</code> and <code>%</code> in both runtime and logical code.
+The wrapping contracts must use an explicit named Euclidean remainder
+instead. The convention is settled; library and proof reconciliation
+remain pending.</li>
+<li><strong>The width of <code>usize</code> and <code>isize</code> in contracts.</strong> The generated files
+take 64 bits, as type checking does for literals. On a 32-bit target
+the contracts would be false. The width choice is now accepted in
+<a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/type-checking-choices.md#t12-target-widths-for-usize-and-isize">T12</a>:
+use the compilation target's pointer width. Reconciliation remains
+pending. T12a accepts selected-target proof checking, and T12b requires
+concrete-width lowering and emission for that target.</li>
+<li><strong>Contracts the specification does not state:</strong> shifts of a negative
+integer; what a saturating shift is (<code>ops.int.variants</code> gives every
+operation four non-aborting forms, shifts included, and a shift has no
+obvious bound to saturate to); the bit methods, over which logic
+functions; the byte conversions for widths other than <code>u32</code>'s example;
+<code>PartialOrd::partial_cmp</code>; and the order <code>Ord::cmp</code> agrees with, which
+needs <code>TotalOrder</code>'s <code>le</code>. <a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/type-checking-choices.md#t17-whether-to-provide-saturating-shift-methods">T17</a>
+now accepts omission of the saturating shift pair; removal remains for
+reconciliation. <a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/type-checking-choices.md#t18-results-and-flags-of-the-retained-shift-methods">T18</a>
+accepts count-only checked/overflowing shifts, wrapping counts and the
+signed bit contracts, preserving <code>ops.int.bits</code> sign extension.
+<a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/type-checking-choices.md#t19-zero-inputs-to-leading_zeros-and-trailing_zeros">T19</a>
+accepts both leading/trailing zero counts on zero, returning the width.
+Their logical definitions and implementations remain to be reconciled.
+<a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/type-checking-choices.md#t21-rotation-counts-at-or-beyond-the-integer-width">T21</a>
+accepts every <code>u32</code> rotation count modulo the integer width. These
+numeric decisions are complete; their contracts and pipeline coverage
+continue in <a href="../../issues/type-checking-reconciliation/index.html">type-checking-reconciliation</a>.
+The comparison relation laws and associated bounds still belong to
+their generic/trait work; this does not close the wider issue.</li>
+<li><strong><code>unreachable</code> returns <code>!</code></strong> (<code>types.never</code>), and the grammar has no
+<code>!</code> type yet.</li>
+<li><strong><code>T::truncate(x)</code> and <code>T::try_from(x)</code> take an integer of any type.</strong>
+That is one trait over the integer types, or one function for each
+pair of types; neither exists. RFC 0003 owns the assurance-based
+<code>narrow</code> method and <code>as</code> policy. Pair coverage and the contracts of
+<code>try_from</code>/<code>truncate</code> still need reconciliation without introducing a
+competing conversion/assurance trait.
+<a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/type-checking-choices.md#t20-signed-sources-and-wider-destinations-in-truncate">T20</a>
+now accepts <code>truncate</code> as the source mathematical value modulo the
+destination width, with the destination signedness interpretation.
+Reconcile the signed contracts and pair declarations accordingly.</li>
+<li><strong>The bounds of <code>gen.std</code>.</strong> <code>PartialEq</code> builds on <code>Model</code> &quot;with
+<code>ModelOf&lt;Self&gt;: PartialEquiv</code>&quot;: a condition on an associated type of
+the trait it builds on. The files write <code>PartialEq: Model</code> and
+leave the condition out until there is a way to write it.</li>
+</ol>
+<h2>Options</h2>
+<p>For each, an answer, or &quot;leave it&quot; to keep the declaration without the
+contract until the area is designed.</p>
+<h2>Log</h2>
+<h3>2026-11-30, the standard library's first files</h3>
+<p>Found writing <code>std</code> from the specification.</p>
+<h3>2026-12-01, owner, type-related numeric review (T12)</h3>
+<p>Item 4's width choice is settled: <code>usize</code> and <code>isize</code> follow the compilation
+target's pointer width, not the compiler host and not an unconditional
+64-bit convention. Cross-recorded the accepted decision from
+<a href="../../issues/type-checking-choices/index.html">type-checking-choices</a>. The generated contracts
+and pipeline have not yet been reconciled; the wider issue stays open.</p>
+<h3>2026-12-01, owner, target proof checking and lowering (T12a/T12b)</h3>
+<p>Accepted proof checking for the selected compilation target and early
+concrete-width lowering, including fixed-width output for future exports
+to Rust. Target-specific library bounds and contracts must use the same
+width as snapshots, proof checking and generated code. Cross-recorded
+T12a/T12b without changing the generated library or implementation.</p>
+<h3>2026-12-02, owner, deduplicate needs and assurance with PR 46</h3>
+<p>Linked item 1's needs/permission-determinacy questions to RFC 0003 F3/F7/F8
+and separated item 7's remaining method coverage from that RFC's assurance
+conversion policy. The owner authorized deduplication and expects a
+separate implementation for the contracts work. This cross-record does
+not accept the draft RFC or close the remaining library gaps.</p>
+<h3>2026-12-02, numeric review continued (T15)</h3>
+<p>Cross-linked item 3 to the pending division/remainder brief. The brief
+compares logical Euclidean versus truncating arithmetic together with the
+runtime convention and requires operator contracts to model the chosen
+runtime result correctly. No remainder convention is newly accepted by
+this entry; the other library gaps remain open.</p>
+<h3>2026-12-02, owner, truncating logical operators (T15)</h3>
+<p>Settled item 3 through T15 option B: logical <code>Int</code> operators use the same
+truncating convention as runtime signed operators, explicitly mapped to
+Lean's truncating definitions. Signed wrapping contracts must use a named
+Euclidean remainder. Cross-recorded the accepted decision; generated
+library files and proofs remain unchanged pending reconciliation.</p>
+<h3>2026-12-02, numeric review continued (T17)</h3>
+<p>Cross-linked item 5's saturating shift gap to pending T17 and distinguished
+the existing sign-extension rule from missing signed shift contracts.
+The other shift-family contracts and library gaps remain open. No method
+or normative rule is removed by this recording-only brief.</p>
+<h3>2026-12-02, owner, saturating shifts omitted (T17)</h3>
+<p>Cross-recorded accepted T17 option A: omit the two saturating shift
+methods during reconciliation. Linked the retained families' result/flag
+and signed-model contracts to pending T18. Other bit-method, byte and
+library gaps remain open; generated declarations and proofs are unchanged.</p>
+<h3>2026-12-02, owner, retained shift contracts (T18)</h3>
+<p>Cross-recorded accepted T18 option A and linked the zero-count input
+boundary to pending T19. Shift semantics are settled; their library and
+model reconciliation is still pending. Other bit-method, byte and
+conversion gaps remain open.</p>
+<h3>2026-12-02, owner, zero counts and signed conversion review (T19/T20)</h3>
+<p>Cross-recorded accepted T19 option A and linked the unresolved signed
+<code>truncate</code> result contract to pending T20. The latter does not create a
+second needs/assurance design or decide its generic-call syntax. Other
+bit, byte and library reconciliation work remains open.</p>
+<h3>2026-12-02, owner, truncate result contract (T20)</h3>
+<p>Cross-recorded accepted T20 option A and linked rotation count admission
+to pending T21. Conversion declaration mechanisms remain coordinated with
+RFC 0003. No library or compiler implementation is claimed complete.</p>
+<h3>2026-12-02, owner, rotation counts and numeric handoff (T21)</h3>
+<p>Cross-recorded accepted T21 option A. The reviewed numeric choices are
+settled; precise contracts, byte/bit definitions and implementation remain
+in the type-checking reconciliation task. The other library gaps remain
+open, including comparison-interface laws and associated bounds.</p>
+<h3>2026-12-02, type/numeric build progress</h3>
+<p>The integer template now instantiates selected pointer width and native
+byte order. It states finite-bit shifts, counts, rotations, byte conversion
+and signed wrapping contracts, with explicit Euclidean normalization that
+does not change truncating logical <code>%</code>. Saturating shifts are removed.
+Option and Result have conditional ordinary comparison bodies.</p>
+<p>The independent mathematical integer model exercises these contracts at
+8/16/32/64 bits. Frontend checking of declarations is not verification of
+their contracts or runtime bodies: generic core, proof checking, intrinsic
+dispatch and RFC 0003 conversion declarations/calls remain prerequisites.
+The wider library gaps and this issue remain open.</p>
+<h3>2026-12-05, written empty result</h3>
+<p>The parser and both frontend checkers recognize <code>!</code>. Core validates it as
+an empty enum, including when calls returning it compose. Item 6 still needs
+checked elimination of a proof argument in the source body of <code>unreachable</code>.</p>
+<p>The body of the prelude's <code>std::ops::unreachable(p: @False) -&gt; !</code> now compiles
+with callers. An empty proof match checks its subject and supplies a typed
+Core elimination. An unproved call rejects and the proof parameter erases.
+This completes the library definition in item 6.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

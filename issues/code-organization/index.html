@@ -1,0 +1,328 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Code organization, packaging, configuration and testing · Proverb</title>
+<meta name="description" content="Code organization, packaging, configuration and testing · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/code-organization.md">View source ↗</a></div>
+<h1>Code organization, packaging, configuration and testing</h1>
+<article><ul>
+<li><strong>Kind:</strong> decision</li>
+<li><strong>Status:</strong> closed</li>
+<li><strong>Closed by:</strong> owner acceptance of the revised RFC 0006</li>
+<li><strong>Rules:</strong> <code>mod.module</code>, <code>mod.vis</code>, <code>mod.coherence</code>, <code>cfg.selection</code>, <code>test.declaration</code>, <code>test.termination</code>, <code>test.report</code>, <code>test.isolation</code>, <code>builtin.syntax</code>, <code>builtin.assert</code>, <code>text.debug</code>, <code>pkg.manifest</code>, <code>pkg.fetch</code>, <code>pkg.crate.dependencies</code>, <code>mod.dependency.exposure</code></li>
+</ul>
+<h2>Question</h2>
+<p>Adopt the complete recommendations in <a href="../../rfcs/0006-code-organization/index.html">RFC 0006</a>?
+The owner requested the module/descendant-privacy direction, selected-program
+cfg semantics, unit/custom/Result-returning tests, fast iteration, and one RFC.
+This issue makes the remaining precise boundaries reviewable, not silently accepted.</p>
+<table>
+<thead>
+<tr>
+  <th>Decision</th>
+  <th>Recommendation</th>
+  <th>Alternative / consequence</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>O1: module roots</td>
+  <td>Explicit inline/out-of-line mod; lib.prvb, main.prvb, bin/</td>
+  <td>Keep implicit directories/file privacy; moving tests changes access</td>
+</tr>
+<tr>
+  <td>O2: privacy and paths</td>
+  <td>Descendant privacy, crate/self/super paths, restricted pub, explicit re-exports</td>
+  <td>Keep package visibility and canonical-only paths; layout leaks into APIs</td>
+</tr>
+<tr>
+  <td>O3: compilation</td>
+  <td>Module signatures and separate compilation, item caches within them</td>
+  <td>Crate-sized body work would violate the compile-time goal</td>
+</tr>
+<tr>
+  <td>O4: proof opacity</td>
+  <td>Preserve RFC 0008 explicit opening and its module/receiver authority; track body dependencies</td>
+  <td>Implicit body visibility would hide proof dependencies</td>
+</tr>
+<tr>
+  <td>O5: implementation placement</td>
+  <td>Owner crate, declaration-only coherence index; trait methods require the trait in scope</td>
+  <td>Keep module-local impls, limiting source rearrangement; covered local trait-argument ownership adopted in P12</td>
+</tr>
+<tr>
+  <td>O6: cfg</td>
+  <td>Declared predicates, Rust structural placements, cfg! and cfg_attr, selected program only</td>
+  <td>Whole-item-only gating duplicates declarations</td>
+</tr>
+<tr>
+  <td>O7: cfg composition</td>
+  <td>Additive features plus exact cfg; no per-caller duplicate instances</td>
+  <td>Defaults/local groups adopted in P03a; context boundaries and independent production validation adopted in P03b; optional activation/forwarding adopted in P05</td>
+</tr>
+<tr>
+  <td>O8: test API</td>
+  <td>#[test] fn() -&gt; R where R: Termination; consuming Report conversion, unit/Result/custom returns; both assert! and expect_eq(...)?</td>
+  <td>TestResult-only restricts ordinary test functions; an exit code loses structured diagnostics</td>
+</tr>
+<tr>
+  <td>O9: isolation</td>
+  <td>Fresh process per test, bounded concurrency, reusable executables</td>
+  <td>Threads cannot contain abort; process reuse weakens state isolation</td>
+</tr>
+<tr>
+  <td>O10: workflow</td>
+  <td>Normal-config validation plus unit/integration test targets; Cargo-style path filters with optional strict matching and warm item caches</td>
+  <td>Test-only validation can hide production cfg errors</td>
+</tr>
+<tr>
+  <td>O11: built-in syntax</td>
+  <td>Reserve bare name!(...) for fixed built-ins, checked assertion wrappers, no general macros; debug! alone is removable</td>
+  <td>Ordinary functions cannot provide the same capture and lazy evaluation</td>
+</tr>
+<tr>
+  <td>O12: error reporting</td>
+  <td>Explicit consuming IntoTestFailure, bounded owned diagnostics, always-enabled fatal output adapter over existing diagnostic trust boundary</td>
+  <td>Blanket formatting may discard linear errors; removable debug output loses failures</td>
+</tr>
+</tbody>
+</table>
+<p>| O13: package/crate units | One library per package, multiple binaries/tests and multiple independently versioned packages per repository | Several libraries in a package share a version and complicate selection |
+| O14: manifest | Proverb.toml format 1; shared package dependencies plus additive crate-local source entries under P06a | Replacement lists allow exclusions but make empty tables remove shared edges; automatic own-library edges adopted in P06b |
+| O15: distribution | Authority/package-path identities, fixed GitHub repo/subdir split, authorized domain discovery, repository snapshot fetch cache | Registry-only discovery is unnecessary; package-only acquisition can come later |
+| O16: selection | Owner chose incompatible-version coexistence and mandatory unification within each compatibility line; exact cfg plus feature unions per P03; lock preference and exact path snapshots retained | Cargo requirement grammar adopted in P02; same-version snapshots and release ambiguity settled in P17 |
+| O17: visibility | Private crate edges by default; public closure covers contracts/models/traits/C layouts and re-exports | Package-wide exposure could let one sibling authorize another's API |
+| O18: remaining formats | Preserve explicit wire/native/registry follow-ups in package-formats | Paper manifests do not authorize guessed discovery/lock protocols |</p>
+<h2>Related work</h2>
+<p>The subsequent <a href="../../issues/code-organization-audit/index.html">Rust audit decision queue</a> records
+the completed policy audit: routine Rust/Cargo alignment, three approved material
+bundles and preserved agreements. The owner accepted the consolidated RFC. Its implementation is tracked in PR #72.</p>
+<p>RFC 0002 supplies local try boundaries; it remains proposed. Root capabilities
+are governed by the executable-entry rules and their own open decisions.
+The dependency-visibility proposal and registry-free package model are now
+consolidated in RFC 0006. PR #43 retains the original RFC 0001 review history;
+PR #36 retains the predecessor package record. Wire formats remain in
+<a href="../../issues/package-formats/index.html">package-formats</a>.
+Feature union is now an explicit P03 decision; it was not implied by cfg syntax.
+Defaults/local groups are P03a decisions; P03b adds modern Cargo context boundaries
+and independent production feature validation during the default test command.
+P04a adds platform dependency tables; P04b retains their off-platform requirements
+in version resolution and lock coverage while compilation stays platform-selected.
+P05 adds Cargo-style optional dependencies and strong/weak feature forwarding.
+P06a uses shared package requirements plus additive crate-local requirements.
+P06b/P06c3 give binaries/integration tests an automatic own-library edge when the
+package has a library, preserving crate privacy and direct/transitive distinctions.
+P06c3 removes explicit own-library configuration and executable dependency-exposure
+checks; matching external aliases are rejected and library API checks remain.
+P06c1 rejects unconditional shared/local key repetition; authors move requirements
+into the individual crates instead of merging declarations.
+Matching platform requests compose per selected crate, target and kind.
+All-platform resolution and the unconditional shared/local ban remain.
+The build tasks are tracked in <a href="../../issues/code-organization-build/index.html">code-organization-build</a>.
+P07 allows compatible normal/dev entries to share a key, combining active test
+requests without activating development edges in production. P08 uses nearest
+manifest discovery and an owning workspace resolution context, including when
+selecting a member by explicit manifest path.
+Scope::Needs is recorded in RFC 0006 for traceability, with its actual spec
+patch in a separate stacked PR, as requested. No second RFC is created.</p>
+<h2>Log</h2>
+<h3>2026-12-02, owner request</h3>
+<p>Requested one RFC and PR for Rust-like modules, descendant privacy,
+crate/package terminology, fine compilation, cfg and the test structure/harness.
+Requested a separate Scope::Needs change, without another RFC.</p>
+<h3>2026-12-02, owner refinement</h3>
+<p>The owner agreed to Termination-style test returns, both aborting assertions and
+fallible expect helpers, fresh processes initially with pooling deferred, and
+reserved bang syntax for built-ins. Requested updating the existing RFC.
+The revision preserves linear cleanup through consuming report/error conversion
+and distinguishes removable debug output from always-enabled failure diagnostics.
+The record remains proposed pending the complete RFC decision; main is unchanged.</p>
+<h3>2026-12-02, owner packaging request</h3>
+<p>Requested consolidating packaging/manifests and public/private dependencies into
+the code organization RFC. Confirmed one library per package, multiple packages
+per Git repo, independently versioned package selections and shared repository
+snapshot fetching. Added O13–O18 and concrete crate-edge/repository boundaries.
+The full record remains proposed; no implementation or semantic acceptance is
+claimed merely by combining the records.</p>
+<h3>2026-12-02, owner audit follow-up</h3>
+<p>Requested removal of low-value Rust divergences and individual review of major
+policy differences. Started the local revision and decision queue in
+code-organization-audit.md. Keep one amended local commit and defer the PR update
+until the decisions finish. Historical entries above describe the published
+proposal; the in-progress local RFC is draft.</p>
+<h3>2026-12-02, owner decision P01</h3>
+<p>The owner chose option B: incompatible versions of one canonical package may
+coexist, with compatible-version unification preferred and nominal types distinct
+per selected instance. Updated the local RFC, rules and paper boundaries; the
+same local commit is amended. The full RFC remains draft and unpushed. Feature
+composition, release grammar and source-selection refinements remain pending.</p>
+<h3>2026-12-02, owner decision P02</h3>
+<p>The owner agreed to Cargo-compatible version requirements and prerelease
+matching, including zero-major and partial requirements. Recorded in the audit
+queue and local draft; no implementation or PR update. Conflicting exact pins
+within a compatible release line remain the separate P02b decision.</p>
+<h3>2026-12-02, owner decision P02b</h3>
+<p>The owner agreed to one selected release per compatible line, with conflicting
+exact pins rejected instead of duplicated. Recorded the numeric line keys and
+resolution boundaries in the local draft. Feature composition remains P03 and
+exact-source reconciliation remains P17. The full RFC is draft and unpushed.</p>
+<h3>2026-12-02, owner decision P03</h3>
+<p>The owner agreed to additive features and separate exact cfg selections. Recorded
+leaf syntax, union/candidate/checking/cache boundaries and pending defaults,
+forwarding and context decisions. The local commit is amended without publication.</p>
+<h3>2026-12-02, owner decision P03a</h3>
+<p>The owner agreed to Cargo-style defaults, local feature groups, per-edge opt-out
+and root feature flags. Recorded closure/validation, default request provenance
+and the distinction between root opt-out and dependency defaults. P03b context
+boundaries and P05 dependency forwarding remain pending. No PR update.</p>
+<h3>2026-12-02, owner decision P03b</h3>
+<p>The owner agreed to modern Cargo host/target/dev feature boundaries and a separate
+production feature graph for the default test command's normal checking/proving.
+Integration dependencies keep test=false while sharing test-expanded features;
+that does not replace production validation. Recorded artifact/cache boundaries
+without introducing build hooks or conditional table syntax. The draft remains
+local and the published PR is unchanged.</p>
+<h3>2026-12-02, owner decision P04a</h3>
+<p>The owner agreed to platform-specific normal/dev tables with target-only cfg
+predicates and exact target selectors. Recorded selection rules and paper examples;
+source-level arbitrary cfg is unchanged. Resolver/lock participation of inactive
+requirements and repeated catalogue-key composition remain pending. The owner
+also requested investigating Cargo implementation reuse; the audit issue records
+candidate libraries, the resolver adapter boundary and unresolved differences.</p>
+<h3>2026-12-03, owner decision P04b</h3>
+<p>The owner agreed to across-platform version resolution. Recorded that inactive
+platform requirements constrain release and candidate-feature selection and lock
+coverage, but add no build features, exact cfg requests or source/proof checks.
+Broader workspace/all-feature lock scope remains pending. The local commit is
+amended and the published PR remains unchanged.</p>
+<h3>2026-12-03, owner decision P05</h3>
+<p>The owner agreed to Cargo-style optional dependencies, implicit features and
+strong/weak forwarding. Recorded the activation and validation boundaries while
+preserving crate/platform/context selection. P11 retains disabled-optional lock
+coverage. The RFC remains draft locally and the published PR is unchanged.</p>
+<h3>2026-12-03, owner decision P06a</h3>
+<p>The owner chose shared package dependencies plus additive crate-specific source
+entries, without replacement or subtraction. Updated rules, RFC and earlier paper
+fixtures to reflect that empty crate tables preserve shared external edges.
+Own-library defaults and repeated-key composition remain separate decisions. The
+local commit is amended without publishing the RFC revision.</p>
+<h3>2026-12-03, owner decision P06b</h3>
+<p>The owner agreed to automatic private own-library dependencies, independently of
+extra dependency tables. Clarified direct alias access versus transitive build
+requirements and preserved library item privacy. Added normal-library configuration
+and no-self/no-library boundary examples. The RFC remains local and draft; repeated
+key composition remains pending and the published PR is unchanged.</p>
+<h3>2026-12-03, owner decision P06c1</h3>
+<p>The owner chose to reject shared/local duplicate dependency keys and refactor the
+entry into the crates that need it. Recorded the manifest error, diagnostics and
+per-crate repair while preserving resolved-instance feature unions. Platform-table,
+own-library and normal/dev collisions remain pending. The local revision remains
+draft and unpushed.</p>
+<h3>2026-12-03, owner decision P06c2</h3>
+<p>The owner accepted platform-key alternative B. Only one declaration may match
+per selected crate/target/kind, even for identical or disabled optional entries.
+Checks use selected target facts, while version resolution still retains
+platform-inactive requirements. Added paper examples; own-library alias and
+normal/dev composition remain separate questions. Continue local amendment
+without updating the published PR or treating the complete RFC as accepted.</p>
+<h3>2026-12-03, owner decision P06c3</h3>
+<p>After the Rust comparison, the owner agreed to automatic own-library access,
+no explicit own-library configuration, and early rejection of conflicting external
+aliases. Executable pub signatures need no public-dependency authorization; library
+APIs retain it. This revises the private-exposure part of P06b. Removed local-crate
+syntax and replaced its earlier local-only private-edge rejection with acceptance.
+Paper boundaries retain item privacy and normal-library checking. P07 normal/dev
+composition and P15 library exposure policies remain open. Review also identified
+the automatic own-library path in an explicitly published C interface as a P15
+question; the ordinary executable exemption does not settle that authorization.</p>
+<h3>2026-12-03, owner decision P07</h3>
+<p>The owner agreed to compatible normal/development entries sharing one alias.
+Requests combine within the test graph under existing feature/default/cfg rules;
+source/instance conflicts remain errors. Optional normal entries remain independently
+activated, and normal library public authorization is preserved. Added paper cases
+and retained separate production validation. P08 root discovery and remaining
+source/lock/exposure questions stay open; amend locally without updating the PR.</p>
+<h3>2026-12-03, owner decision P08 and expedited audit</h3>
+<p>The owner accepted ancestor package discovery and workspace-owned lock/cache/root
+configuration, and asked to batch minor Rust divergences. Updated root rules and
+paper scenarios. The audit now records 16 decisions through P08 and groups its
+remaining 17 rows into routine alignments, existing agreements, three material
+policy discussions and implementation follow-ups. No remaining substantive policy
+is silently accepted; the same local commit remains unpushed.</p>
+<h3>2026-12-03, routine Rust/Cargo alignment batch</h3>
+<p>Following the owner's expedited-review approval, recorded workspace conveniences,
+module path/glob forms and conventional manifest behavior as one batch in the
+audit issue and RFC. The remaining owner review is three material policy groups;
+prior cfg/test/compilation agreements remain. Unknown-key/root-metadata fixtures
+from this draft now expect warnings rather than rejection; known unsupported
+hooks remain errors. This is a local design revision, not implementation or full
+RFC acceptance; the published PR is unchanged.</p>
+<h3>2026-12-03, owner acceptance of resolution/distribution group</h3>
+<p>The owner accepted all four recommendations. Recorded whole-workspace lock
+resolution with selected compilation, authority/path identities, Git selector and
+version-assertion forms, snapshot distinctions, and root candidate patches. Updated
+RFC-only fixture expectations explicitly; no implementation or whole-RFC acceptance.
+Two material review groups remain. Keep the same local amended commit unpublished.</p>
+<h3>2026-12-03, owner acceptance of coherence/API group</h3>
+<p>The owner agreed to P12/P15 together. Updated impl ownership, effective API exposure
+and own-library C authorization, including runtime/proof/inference and private-edge
+boundaries. Resolved the RFC's own-library C open example to acceptance. The final
+build/native/target group remains; no implementation or whole-RFC acceptance.</p>
+<h3>2026-12-03, completed Rust policy audit</h3>
+<p>The owner approved the last build/native/target bundle. All audit rows are now
+handled; task/protocol/platform prerequisites remain in package-formats. Consolidate
+and publish the single revision after final independent review. Keep this issue
+open for a separate whole-RFC decision; no implementation or acceptance is implied.</p>
+<h3>2026-12-03, integration with current main</h3>
+<p>Preserved main's accepted generic-overlap rules and proposed RFC 0008 explicit
+opening policy when reconciling concurrent spec changes. RFC 0006 no longer
+proposes a competing module-only opening boundary; its lemma example uses unfold!.</p>
+<h3>2026-12-03, second Rust/Cargo audit decisions</h3>
+<p>The owner approved the eight recommendations. Matching platform requests compose.
+Workspace inheritance follows Cargo for supported fields and admits identical exact
+cfg restatements. Structural cfg, cfg! and cfg_attr use declared inputs. Invalid
+test registration remains an error. Test filters use module paths, with unique
+internal identities and optional strict matching. The CLI and target failure
+scheduling follow Cargo.</p>
+<h3>2026-12-03, owner acceptance</h3>
+<p>The owner accepted the complete revised RFC and directed implementation on PR #72.
+PR #57 remains open for the owner to merge later. Protocol follow-ups remain open.</p>
+<h3>2026-12-03, qualified receiver mode</h3>
+<p>The owner confirmed explicit borrowing in both trait-qualified call forms.
+The RFC and its method-collision fixture now use the ordinary call-site mode.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

@@ -1,0 +1,114 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>`using` blocks · Proverb</title>
+<meta name="description" content="`using` blocks · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/using-blocks.md">View source ↗</a></div>
+<h1>`using` blocks</h1>
+<article><ul>
+<li><strong>Kind:</strong> decision</li>
+<li><strong>Status:</strong> closed</li>
+<li><strong>Closed by:</strong> the owner’s acceptance of RFC 0030 on 2026-12-09, recorded on PR #134</li>
+<li><strong>Blocks:</strong> RFC 0030; the compiler foundations task's generic scope work</li>
+<li><strong>Rules:</strong> <code>ops.using</code>, <code>ops.using.as</code>, <code>ops.using.head</code>, <code>ops.using.key</code>, <code>ops.using.only</code>, <code>ops.using.deed</code>, <code>ops.using.order</code>, <code>ops.using.block</code>, <code>ops.using.pattern</code>, <code>gen.scope.tuple</code>, <code>core.check.enter.tuple</code>, <code>perm.tuple</code>, <code>ops.for.lend</code>, <code>life.lend</code>, <code>elab.table</code></li>
+</ul>
+<h2>Question</h2>
+<p>The owner decided (2026-12-09) that a scope always has a body, that
+several scopes are written as a tuple head
+(<code>using (a, b) as (x, y) { .. }</code>), and that a tuple of scopes is a
+scope, with a tuple of permissions a permission.
+<a href="../../rfcs/0030-using-blocks/index.html">RFC 0030</a> is the proposal. Three
+choices were put to the owner; all are decided.</p>
+<table>
+<thead>
+<tr>
+  <th>#</th>
+  <th>Question</th>
+  <th>Options</th>
+  <th>Recommended</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>W1</td>
+  <td>How is the key named, now that <code>as (x, y)</code> matches a tuple scope's values?</td>
+  <td>(a) A binder before the head: <code>using&lt;k&gt; e as x</code>, <code>using&lt;(j, k)&gt; (a, b) as (x, y)</code>. (b) A clause after the pattern: <code>using e as x key k</code>. (c) Keep the pair pattern for one scope only (<code>as (k, x)</code>), and no way to name the keys of a tuple scope</td>
+  <td>(a): a key is a logical variable local to the block, and logical variables are introduced in angle brackets elsewhere</td>
+</tr>
+<tr>
+  <td>W2</td>
+  <td>Which keyword names the block?</td>
+  <td>(a) <code>with</code>, reserved, with chapter 10's lookup convention <code>with(&amp;key, \|v\| ..)</code> renamed <code>get_with</code>. (b) <code>with</code>, contextual. (c) Keep <code>using</code>, already reserved, and leave <code>with</code> free as a name</td>
+  <td>(a) was recommended; the owner chose (c)</td>
+</tr>
+<tr>
+  <td>W3</td>
+  <td>How does a tuple of scopes reach generic code (<code>fn f&lt;S: Scope&gt;(s: &amp;S) { using s { .. } }</code>), where elaboration cannot expand it?</td>
+  <td>(a) A built-in implementation, with one core rule checking its <code>enter</code> and <code>exit</code> as the components' in order (<code>core.check.enter.tuple</code>), a Lean relation and a lemma. (b) Tuples are scopes only in a <code>using</code> head of known type; they do not satisfy a <code>Scope</code> bound</td>
+  <td>(a): a tuple of scopes is then a scope everywhere, as decided, at the cost of one core rule that composes existing ones</td>
+</tr>
+</tbody>
+</table>
+<h2>Log</h2>
+<h3>2026-12-09, RFC 0030</h3>
+<p>The owner asked to require a body, rename to <code>with</code>, and use the tuple
+form, then proposed a structural <code>Scope</code> for tuples to remove the
+tuple-or-list ambiguity, and agreed that a tuple of permissions is a
+permission. RFC 0030 drafted; W1 and W2 raised.</p>
+<h3>2026-12-09, RFC 0030 review</h3>
+<p>A fresh review found that the tuple implementation cannot be an ordinary
+core declaration (a token is pinned to its hold and never returned) and
+that generic bodies cannot be expanded; W3 raised. Also fixed: <code>as</code> in the
+head versus the cast operator, the tuple token versus <code>perm.tuple</code>, the
+<code>lend()</code> result being a reference, nested heads, hold-then-enter order,
+and the migration list.</p>
+<h3>2026-12-09, W1 and W3 decided</h3>
+<p>The owner took W1 (a), the key binder before the head, and W3
+(a), a built-in tuple <code>Scope</code> checked by <code>core.check.enter.tuple</code>. W2 is
+open: the owner asked for its reasons.</p>
+<h3>2026-12-09, W2 decided</h3>
+<p>The owner chose to keep the keyword <code>using</code> for the block, reserved as it
+is today, and to leave <code>with</code> free as an ordinary name (option (c)). The
+RFC, chapter 32 and the examples are respelled <code>using</code>; the files are
+renamed from <code>with-blocks</code> to <code>using-blocks</code>. The <code>ops.using</code> rules are
+now revised rather than replaced, and <code>ops.using.block</code> and
+<code>ops.using.pattern</code> are removed.</p>
+<h3>2026-12-09, accepted</h3>
+<p>The owner accepted RFC 0030 (2026-12-09, 05:27 UTC) with W1 (a), W2 (c)
+and W3 (a) as decided above.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

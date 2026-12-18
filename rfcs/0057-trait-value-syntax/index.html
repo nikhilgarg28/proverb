@@ -1,0 +1,427 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RFC 0057: How trait values are written · Proverb</title>
+<meta name="description" content="RFC 0057: How trait values are written · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/rfcs/0057-trait-value-syntax.md">View source ↗</a></div>
+<h1>RFC 0057: How trait values are written</h1>
+<article><ul>
+<li><strong>Status:</strong> accepted</li>
+<li><strong>Issue:</strong> issues/trait-value-syntax.md</li>
+<li><strong>Supersedes:</strong> none</li>
+</ul>
+<h2>Summary</h2>
+<p>RFC 0012 chose how trait values look: the type <code>Any&lt;|S: B| Body&gt;</code>, the
+constructor <code>Any(e)</code> and the pattern <code>Any::&lt;T&gt;(p)</code>. It was accepted
+before the surface grammar (RFC 0028) and the pattern chapter (RFC 0029)
+were written, and those give the forms no production. This RFC fits them
+in, as the owner decided on 2026-12-10:</p>
+<ul>
+<li>the type gains an arrow, <code>Any&lt;|S: B| -&gt; Body&gt;</code>. Its argument is then
+written exactly as a closure's type with a result, which the parser
+already reads in types and in expressions. Name resolution, seeing it
+under <code>Any</code>, reads the entries as hidden types.</li>
+<li>the pattern keeps <code>::&lt;</code>: <code>Any::&lt;T, _&gt;(p)</code>, and after an alias
+<code>Node&lt;a&gt;::&lt;S&gt;(p)</code>. In a pattern <code>&lt;..&gt;</code> supplies type arguments and
+<code>::&lt;..&gt;</code> introduces names. In an expression <code>::&lt;</code> stays an error.</li>
+</ul>
+<p>It adds <code>syntax.any.type</code> and <code>syntax.any.pattern</code>, revises the closure
+type's production in <code>syntax.type</code>, and respells <code>gen.any.type</code>,
+<code>gen.any.construct</code>, <code>gen.any.destructure</code>, <code>gen.any.held</code> and the
+surface types written in chapter 25. No rule about what a trait value means changes. Accepting it
+authorizes chapter 57, its 25 package examples and the
+respelling of the 96 decided examples that write a trait value type.
+Nothing has run: 13 examples parse today, and the others are paper
+source marked <code>unparsed</code>.</p>
+<h2>Motivation</h2>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>trait Show { fn show(&amp;self) -&gt; u32; }
+type AnyShow = Any&lt;|S: Show| Box&lt;S&gt;&gt;;
+
+fn twice(d: &amp;AnyShow) -&gt; u32 {
+    let Any::&lt;S&gt;(b) = d;          // chapter 23 today
+    &lt;S as Show&gt;::show(b) + b.show()
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>Under the accepted grammar this program does not parse, twice over:</p>
+<ol>
+<li>In a type, <code>|</code> begins a closure's type, <code>|x: A, B| -&gt; C</code>
+(<code>syntax.type</code>). <code>|S: Show|</code> reads as a closure's type with one
+parameter, and <code>Box&lt;S&gt;</code> after it is an error.</li>
+<li><code>::&lt;</code> is an error with a fix that removes the <code>::</code>
+(<code>syntax.expr.generic-args</code>): type arguments follow the name directly,
+<code>id&lt;u32&gt;(a)</code>. The grammar has no pattern that takes <code>::&lt;</code>.</li>
+</ol>
+<h2>Design</h2>
+<h3>The type</h3>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>type AnyShow  = Any&lt;|S: Show| -&gt; Box&lt;S&gt;&gt;;
+type Node&lt;a&gt;  = Any&lt;|S: Show + ?Discard, b: AllocId| -&gt; (BoxIn&lt;a, S&gt;, BoxIn&lt;b, u8&gt;)&gt;;
+fn all(v: &amp;List&lt;Any&lt;|S: Show| -&gt; Box&lt;S&gt;&gt;&gt;) -&gt; u32 { .. }
+let d = Any&lt;|S: Show| -&gt; Box&lt;S&gt;&gt;(Box::new(p));
+let v = Vec&lt;a, Any&lt;|S: Show| -&gt; BoxIn&lt;a, S&gt;&gt;&gt;::new(al);</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>With the arrow, the argument of <code>Any</code> has the form of a closure's type
+with a result. It reads as what it is: for a hidden <code>S: Show</code>, a
+<code>Box&lt;S&gt;</code>. The parser needs no way to tell the two apart, and does not
+try. All of the lines above but the second parse today, in types and in
+the type arguments of an expression, because <code>g&lt;|x: u32| -&gt; u32&gt;(a)</code>
+already does.</p>
+<p>The one addition to the grammar is what may stand between the bars. A
+closure's parameter is <code>(name :)? type</code>; a binder is <code>name : bounds</code>,
+with <code>+</code>, <code>?Discard</code> and bindings such as <code>Handler&lt;Needs = Alive(k)&gt;</code>.
+So the entry becomes <code>(name :)? bounds</code>:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>type1 = .. | `|` list((name `:`)? bounds) `|` (`-&gt;` type)?</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>A second bound, a <code>?</code> and a binding between the bars are parse errors
+today, in a type and in the type arguments of an expression (the
+read-ahead of <code>syntax.expr.generic-args</code> stops at them). Allowing them
+therefore changes how no valid program reads. An entry takes no
+attribute, as today; <code>cfg</code> must not change a type's shape.</p>
+<p><strong>Name resolution tells the two apart</strong>, by the path before the <code>&lt;</code>:</p>
+<ul>
+<li>it resolves to the prelude's <code>Any</code>: the one argument has this form
+with a result. Each entry is a binder with a name and at least one
+bound; there is at least one. The names are in scope in the bounds and
+the body. <code>Any&lt;|S: Show|&gt;</code>, <code>Any&lt;|Show| -&gt; Box&lt;u8&gt;&gt;</code>, <code>Any&lt;Box&lt;u32&gt;&gt;</code>
+and <code>Any&lt;|| -&gt; Box&lt;u8&gt;&gt;</code> are rejected.</li>
+<li>anything else: the form is a closure's type, and each entry is one
+type. <code>Wrap&lt;|x: Show + Send| -&gt; u32&gt;</code> is rejected.</li>
+</ul>
+<p><code>Any</code> is a name in the prelude, not a keyword, so resolution is the
+earliest stage that can know. The consequence is that some mistakes a
+parser could have caught are reported one stage later:
+<code>Any&lt;|x: u32| -&gt; u8&gt;</code> parses, and resolution says that <code>u32</code> is not a
+trait.</p>
+<h3>The constructor</h3>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>let d: AnyShow = Any(Box::new(p));                 // expected type
+let d = AnyShow(Box::new(p));                      // alias
+let d = Any&lt;|S: Show| -&gt; Box&lt;S&gt;&gt;(Box::new(p));     // the type, written</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>The third form falls out of the grammar. <code>gen.any.construct</code> gains a
+sentence saying that it needs no expected type.</p>
+<h3>The pattern</h3>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>let Any(b) = d;                   // no names
+let Any::&lt;S&gt;(b) = &amp;d;             // names the hidden type
+let Any::&lt;_, a&gt;(pair) = h;        // names the second binder only
+let Node&lt;a&gt;::&lt;S&gt;(b) = d;          // through an alias: a is supplied, S is introduced
+match e {
+    Shape::Dyn(Any(b)) =&gt; b.show(),
+    Shape::Pair(Any::&lt;S&gt;(l), Any(r)) =&gt; &lt;S as Show&gt;::describe(l) + r.show(),
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>pattern1    = .. | path any-names? `(` list(attr* (pattern | `..`)) `)`
+any-names   = `::` `&lt;` list(name | `_`) `&gt;`</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>In a pattern, angle brackets directly after a name hold type arguments,
+as everywhere, and <code>::&lt;..&gt;</code> introduces names. The parser knows which is
+which without knowing what the path is: between <code>::&lt;</code> and <code>&gt;</code> it reads
+only names and <code>_</code>. Name resolution checks that the path is a trait
+value type, the prelude's <code>Any</code> or an alias of one, and introduces one
+name for each binder in order (<code>gen.any.destructure.fresh</code>). After any
+other path <code>::&lt;..&gt;</code> is rejected.</p>
+<p>Naming is optional, and a pattern that does not need the hidden type's
+name does not write <code>::&lt;..&gt;</code>: calling the bound's methods on the body
+needs no name. The name is needed to write <code>&lt;S as Show&gt;::f(..)</code>, an
+annotation, or a type argument.</p>
+<p>The same form works on <code>Any</code> and on every alias, which was the trouble
+with writing the names as type arguments: <code>Node&lt;a, S&gt;(b)</code> could tell the
+alias's own argument from the new name only by counting, and
+<code>Any&lt;S&gt;(b)</code> could not be used through an alias at all. The owner first
+chose <code>Any&lt;T&gt;(p)</code> and then, considering aliases, chose <code>::&lt;..&gt;</code> for both
+(G2 and G4 in the issue log).</p>
+<p><code>Any&lt;S&gt;(b)</code> in a pattern is rejected, since <code>S</code> there would be a type
+argument that is not of <code>Any</code>'s form; the message gives <code>Any::&lt;S&gt;(b)</code>.
+In an expression <code>::&lt;</code> remains an error with its fix: an expression
+supplies type arguments and never introduces names.</p>
+<p>Chapter 30's <code>path</code> production already allows type arguments in a
+pattern's path, as in <code>Node&lt;a&gt;(b)</code>, but the parser does not read them
+yet (<code>Opt&lt;u32&gt;::Some(b)</code> is an error today). Building this rule builds
+that.</p>
+<h2>Rules</h2>
+<table>
+<thead>
+<tr>
+  <th>Rule</th>
+  <th>Examples</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>syntax.any.type</code></td>
+  <td><code>litmus-packages/trait-value-syntax/arrow-form.accept.json</code>, <code>litmus-packages/trait-value-syntax/binding-in-bound.accept.json</code>, <code>litmus-packages/trait-value-syntax/closure-type-argument.accept.json</code>, <code>litmus-packages/trait-value-syntax/constructor-with-type.accept.json</code>, <code>litmus-packages/trait-value-syntax/in-expression-arguments.accept.json</code>, <code>litmus-packages/trait-value-syntax/nested-in-argument.accept.json</code>, <code>litmus-packages/trait-value-syntax/several-binders.accept.json</code>, <code>litmus-packages/trait-value-syntax/trailing-comma.accept.json</code>, <code>litmus-packages/trait-value-syntax/any-with-plain-argument.reject.json</code>, <code>litmus-packages/trait-value-syntax/attribute-on-binder.reject.json</code>, <code>litmus-packages/trait-value-syntax/bounds-in-closure-type.reject.json</code>, <code>litmus-packages/trait-value-syntax/constructor-plain-argument.reject.json</code>, <code>litmus-packages/trait-value-syntax/entry-without-name.reject.json</code>, <code>litmus-packages/trait-value-syntax/no-binders.reject.json</code>, <code>litmus-packages/trait-value-syntax/no-result.reject.json</code>, <code>litmus-packages/trait-value-syntax/two-arguments.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>syntax.any.pattern</code></td>
+  <td><code>litmus-packages/trait-value-syntax/alias-own-arguments.accept.json</code>, <code>litmus-packages/trait-value-syntax/names-after-alias.accept.json</code>, <code>litmus-packages/trait-value-syntax/names-after-any.accept.json</code>, <code>litmus-packages/trait-value-syntax/names-in-match-arm.accept.json</code>, <code>litmus-packages/trait-value-syntax/underscore-name.accept.json</code>, <code>litmus-packages/trait-value-syntax/double-colon-in-expression.reject.json</code>, <code>litmus-packages/trait-value-syntax/names-on-other-type.reject.json</code>, <code>litmus-packages/trait-value-syntax/names-without-colons.reject.json</code>, <code>litmus-packages/trait-value-syntax/type-as-name.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>syntax.type</code></td>
+  <td><code>litmus-packages/trait-value-syntax/several-binders.accept.json</code>, <code>litmus-packages/trait-value-syntax/bounds-in-closure-type.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>gen.any.construct</code></td>
+  <td><code>litmus-packages/trait-value-syntax/constructor-with-type.accept.json</code>, <code>litmus-packages/trait-value-syntax/constructor-plain-argument.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>gen.any.destructure</code></td>
+  <td><code>litmus-packages/trait-value-syntax/names-after-alias.accept.json</code>, <code>litmus-packages/trait-value-syntax/names-on-other-type.reject.json</code></td>
+</tr>
+</tbody>
+</table>
+<h2>Revised rules</h2>
+<table>
+<thead>
+<tr>
+  <th>Rule</th>
+  <th>Revision</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>syntax.type</code></td>
+  <td>The closure type's production is <code>\|</code> list((name <code>:</code>)? bounds) <code>\|</code> (<code>-&gt;</code> type)?, with the entries checked by name resolution as <code>syntax.any.type</code> says.</td>
+</tr>
+<tr>
+  <td><code>gen.any.type</code></td>
+  <td>&quot;<code>Any&lt;\|S: B\| Body&gt;</code>&quot; becomes &quot;<code>Any&lt;\|S: B\| -&gt; Body&gt;</code>&quot;, and its two examples gain the arrow.</td>
+</tr>
+<tr>
+  <td><code>gen.any.construct</code></td>
+  <td>After &quot;<code>AnyShow(e)</code>.&quot; add: &quot;<code>Any</code> written with its type argument, <code>Any&lt;\|S: Show\| -&gt; Box&lt;S&gt;&gt;(e)</code>, is the constructor of that type and needs no expected type.&quot;</td>
+</tr>
+<tr>
+  <td><code>gen.any.destructure</code></td>
+  <td>After &quot;<code>Any::&lt;T&gt;(p)</code>, with one name for each binder in order,&quot; add: &quot;or <code>Alias::&lt;T&gt;(p)</code> after an alias and its own type arguments,&quot; (<code>syntax.any.pattern</code>).</td>
+</tr>
+<tr>
+  <td><code>gen.any.held</code></td>
+  <td>Its text and example write <code>Any&lt;\|S: B\| -&gt; Held&lt;Body&gt;&gt;</code>.</td>
+</tr>
+</tbody>
+</table>
+<p>Every other place chapters 7, 23 and 25 write a surface trait value type
+gains the arrow. The core's own notation in chapters 13 and 25,
+<code>Any&lt;|S: I + .., a: A| T&gt;</code> with <code>open</code> and <code>Any&lt;..&gt;[C..; t..](o)</code>, is
+not surface syntax and does not change; the core printer and its 33
+fixtures stay as they are.</p>
+<p>The 96 decided examples under <code>litmus-packages/trait-values/</code> (68) and
+<code>litmus-packages/core-any/</code> (28) write a trait value type and are
+respelled with the arrow when this RFC is accepted. Their patterns do
+not change, <code>let AnyShow::&lt;S&gt;(b) = d;</code> in
+<code>litmus-packages/core-any/rehide-destructured.accept.json</code> included. No
+verdict or message changes. They are paper source today, and this PR
+leaves them and the accepted chapters as they are.</p>
+<h2>Reworded rules</h2>
+<table>
+<thead>
+<tr>
+  <th>Rule</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>gen.no-dyn</code></td>
+</tr>
+<tr>
+  <td><code>gen.any.type</code></td>
+</tr>
+<tr>
+  <td><code>gen.any.held</code></td>
+</tr>
+<tr>
+  <td><code>core.any.kernel</code></td>
+</tr>
+</tbody>
+</table>
+<p>These write a surface trait value type and gain the arrow; their meaning
+does not change.</p>
+<h2>Interactions</h2>
+<table>
+<thead>
+<tr>
+  <th>Area</th>
+  <th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Types and interfaces</td>
+  <td>None beyond the spelling. What <code>Any&lt;..&gt;</code> means is chapter 23's.</td>
+</tr>
+<tr>
+  <td>Contracts, logic and proofs</td>
+  <td>None.</td>
+</tr>
+<tr>
+  <td>Ownership and permissions</td>
+  <td>None.</td>
+</tr>
+<tr>
+  <td>Erasure and runtime behavior</td>
+  <td>None.</td>
+</tr>
+<tr>
+  <td>Modules, compilation and caching</td>
+  <td>The parser gains nothing but bounds between a closure type's bars. Resolution ties the form and the pattern's names to <code>Any</code>; it resolves the path before its arguments.</td>
+</tr>
+<tr>
+  <td>C interoperability</td>
+  <td>None.</td>
+</tr>
+<tr>
+  <td>Diagnostics</td>
+  <td>Parser: something other than a name or <code>_</code> between <code>::&lt;</code> and <code>&gt;</code> in a pattern. Resolution: <code>::&lt;..&gt;</code> after a path that is not a trait value type; <code>Any&lt;S&gt;(p)</code> in a pattern; <code>Any</code> without exactly one argument of the form; no result; no entry; an entry without a name; bounds or a binding in a closure's type that is not under <code>Any</code> (a parser error today, reported one stage later); Codes are assigned in the build.</td>
+</tr>
+<tr>
+  <td>Trust model and Lean model</td>
+  <td>None in the core. The Lean models of the parser and of resolution gain the forms with the build.</td>
+</tr>
+<tr>
+  <td>Expressions</td>
+  <td>No valid expression changes its reading: the read-ahead for type arguments already takes a closure's type with a result, and the bounds it newly takes between bars are errors today.</td>
+</tr>
+<tr>
+  <td><code>Some</code></td>
+  <td>The static form RFC 0012 reserves would be written <code>Some&lt;\|S: B\| -&gt; Body&gt;</code>; its own RFC decides.</td>
+</tr>
+</tbody>
+</table>
+<h2>Alternatives</h2>
+<ul>
+<li><strong>No arrow</strong>, <code>Any&lt;|S: Show| Box&lt;S&gt;&gt;</code>, RFC 0012's spelling and this
+RFC's first proposal. The parser must tell it from a closure's type by
+the token after the closing bar, and it cannot be read in an
+expression's type arguments at all: <code>h(a &lt; b, |x: u32| x &gt; (c))</code>, a
+comparison and a closure today, would become type arguments. So
+<code>Any&lt;|..| ..&gt;(e)</code> and <code>Vec&lt;a, Any&lt;|..| ..&gt;&gt;::new()</code> could not be
+written. The owner chose the arrow for this reason.</li>
+<li><strong>A mark before the bars</strong>, such as <code>Any&lt;for |S: Show| Box&lt;S&gt;&gt;</code>.
+Unambiguous, but a new use of a keyword and further from closures.</li>
+<li><strong>Decide by the name <code>Any</code> in the parser.</strong> Breaks when <code>Any</code> is
+renamed or shadowed, and makes the grammar depend on resolution.</li>
+<li><strong>Bounds between bars only directly under a type argument</strong>, so that
+<code>|x: A + B|</code> elsewhere stays a parser error. A special case in the
+grammar to keep one message a stage earlier.</li>
+<li><strong>Names as type arguments</strong>, <code>Any&lt;T&gt;(p)</code>, the owner's first choice
+for G2. Through an alias the names either cannot be written
+(<code>Node&lt;a&gt;(b)</code>) or follow the alias's own arguments and are told from
+them by count (<code>Node&lt;a, S&gt;(b)</code>), and the parser cannot tell a new name
+from a type until resolution.</li>
+<li><strong>Names between bars in the pattern</strong>, <code>Any(|S| b)</code>. Bars in a
+pattern are alternatives (RFC 0029).</li>
+<li><strong>No names in the pattern</strong>, with a separate form to name hidden
+types. New design for something the pattern already does.</li>
+</ul>
+<h2>Prior art</h2>
+<p>Rust has no binder types of this shape; its <code>for&lt;'a&gt;</code> binder uses a
+keyword, and <code>dyn Trait</code> hides one type implicitly. Rust decides whether
+a name in a pattern binds or refers to a constant during resolution, as
+this RFC does for the names after <code>Any</code>. Swift writes <code>any P</code> and
+<code>some P</code> with keywords and opens existentials implicitly. Type theory
+writes an existential as a function from the hidden type to the body,
+which is how the arrow form reads.</p>
+<h2>Unresolved questions</h2>
+<p>Every question on
+<a href="../../issues/trait-value-syntax/index.html">trait-value-syntax</a> is decided by
+the owner: the arrow (G1 and G3 fall away), <code>::&lt;..&gt;</code> for names in a
+pattern, after <code>Any</code> and after an alias (G2 and G4), no attribute on a
+binder (G5). What remains is the owner's acceptance of the RFC.</p>
+<p>Two fresh reviews (2026-12-11) examined the earlier, arrowless text. The
+arrow form has been checked against the parser by hand (the issue log
+lists the probes) but not by a fresh review.</p>
+<p>Not covered by an example: <code>Any</code> renamed by <code>use .. as</code>, a qualified path
+to the prelude's <code>Any</code>, and a user's type that shadows <code>Any</code>, because how
+the prelude's names are written in a path is not this RFC's.</p>
+<p><code>Any</code> may also carry its type in a pattern,
+<code>Any&lt;|S: Show| -&gt; Box&lt;S&gt;&gt;::&lt;T&gt;(b)</code>; the grammar allows it and no example
+covers it.</p>
+<p>Three decided examples write <code>show_all::&lt;T&gt;</code> in an expression with no
+call after it (<code>trait-values/fn-address-*</code>, <code>core-any/fn-address-at-opened</code>).
+That is also <code>::&lt;</code>, and <code>show_all&lt;T&gt;</code> with no <code>(</code> is not type arguments
+under <code>syntax.expr.generic-args</code>. How a function's address is written
+with type arguments is a separate question, not this RFC's.</p>
+<p>Tuple structs (RFC 0025) are not accepted. The constructor call and the
+pattern <code>path(p)</code> are already in the grammar for enum variants, so this
+RFC does not depend on it; examples that declare a tuple struct do.</p>
+<p>Build sequence after acceptance: the parser and its Lean model; name
+resolution; type checking of <code>gen.any.*</code>; elaboration to the core forms
+of chapter 25. Each is checked against the examples here and in
+<code>litmus-packages/trait-values/</code>, which stop being paper source as their
+syntax is built.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

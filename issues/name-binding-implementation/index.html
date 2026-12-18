@@ -1,0 +1,200 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Implement the accepted name-binding rules across the pipeline · Proverb</title>
+<meta name="description" content="Implement the accepted name-binding rules across the pipeline · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/name-binding-implementation.md">View source ↗</a></div>
+<h1>Implement the accepted name-binding rules across the pipeline</h1>
+<article><ul>
+<li><strong>Kind:</strong> task</li>
+<li><strong>Status:</strong> open</li>
+<li><strong>Rules:</strong> <code>mod.names.namespace</code>, <code>mod.vis.signature</code>, <code>mod.impl.package</code>, <code>mod.use.forms</code>, <code>mod.package.name</code></li>
+</ul>
+<h2>Goal</h2>
+<p>Implement the accepted N1-N16 decisions in
+<a href="../../issues/resolution-choices/index.html">resolution-choices</a>, whose closure records owner
+decisions rather than completed implementation. Preserve declaration
+identity, namespaces, visibility, scope and package ownership through
+parsing, Rust and Lean resolution, type checking and elaboration.</p>
+<h2>Required work</h2>
+<ul>
+<li>Represent independent type/value lookup and multi-namespace imports,
+retaining unique declaration identities through aliases.</li>
+<li>Implement direct declaration imports and per-entry aliases, rejecting
+whole-list aliases and duplicate imports, including identical targets.</li>
+<li>Check signature/contract dependencies, field and ordinary method
+visibility, inherited interface visibility and implementation location.</li>
+<li>Enforce patterns, generic/value/contract scopes, declaration scope and
+binding-group uniqueness without silently accepting unsupported forms.</li>
+<li>Reconcile changed references in elaboration and backend entry paths;
+preserve resolved identity instead of reconstructing it from spellings.</li>
+<li>Extend independent Lean frontend checks and comparison coverage to
+include the formerly omitted resolver P0105-P0107/P0109 and type P0204
+checks. A successful comparison of other codes does not validate these
+rules.</li>
+<li>Update diagnostics, litmus outcomes, stage descriptions and fixtures.
+Run meaningful rejection/mutation checks, Lean comparisons, repository,
+Rust and core/backend regression checks, and relevant performance checks.</li>
+</ul>
+<h2>Package naming boundary</h2>
+<p>N16 requires manifest-supplied names for normal packages and permits
+explicitly named frontend test inputs. The accepted package-management
+work in <a href="https://github.com/nikhilgarg28/proverb/pull/36">PR #36</a> supplies
+the broader model but leaves exact format choices in its package-formats
+issue. Implement the naming policy against that agreed input boundary;
+do not silently choose an incompatible manifest schema or conflate short
+source names with canonical package identities. Report any remaining
+format decision as a concrete blocker, completing independent work first.</p>
+<h2>Verification and publication</h2>
+<p>Keep implementation in a build PR separate from the name-binding design
+PR. Report actual covered checks and unsupported surfaces. Do not merge
+or push to main. Compiler slowdown may be accepted when required, but
+measure and report it and use the repository's existing performance gate.</p>
+<h2>Log</h2>
+<h3>2026-12-01, owner-authorized background reconciliation</h3>
+<p>The owner completed N1-N16 and requested a specification PR followed by
+compiler/Lean/litmus synchronization in the background while interactive
+type-checker review proceeds. Opened this task to separate implementation
+completion from the closed decision record.</p>
+<h3>2026-12-01, pipeline reconciliation</h3>
+<p>Implemented namespace-aware Rust and independent Lean resolution, direct
+and per-entry imports, visibility/scope/pattern checks, interface-member
+rules, package ownership through type/import aliases, inherited method
+visibility in both type checkers, and declaration-preserving core naming.
+Added noncapturing block-local function collection/lowering and scalar-call
+rejection. Added frontend verdict tests and backend execution coverage.
+Resolver comparisons now include P0105-P0107/P0109, and type comparisons
+include P0204; multi-namespace imports no longer discard one compared binding.
+These comparisons are not source-to-core preservation proofs.</p>
+<p>The task stays open. Exact manifest encoding remains in the existing
+package-formats decision of PR #36. <code>read_named</code> tests relocation and
+invalid explicit metadata, but the CLI compatibility loader is not a
+normal manifest build and does not satisfy the missing-manifest requirement.
+The separate proposition-namespace-qualification decision records the
+competing logical-family prefix that N1/N12 do not settle. P0114 marks that
+case unsupported without selecting a meaning. Existing unsupported logical,
+generic, closure/capture and full interface-default elaboration remain
+reported by their stages; the name-binding work does not claim that those
+language fragments are executable merely because name resolution succeeds.</p>
+<h3>2026-12-01, validation and remaining coverage</h3>
+<p>All 62 name-binding litmus cases (30 accepted, 32 rejected) have explicit
+frontend verdict checks. Of the 30 accepted cases, 17 elaborate completely;
+13 still report P0300 for existing unsupported logic functions, generics,
+interfaces, tuples, proof-result expressions, constants or scalar matches.
+Those outcomes have not been weakened. The new execution test combines
+imports and aliases, same-spelled type/value declarations, file-private
+helpers, forward block-local functions and an aliased Copy class; it returns
+44 through sanitized optimized C and both Cranelift profiles.</p>
+<p>The Rust workspace passed 90 tests, formatting and clippy. The repository
+check reported 496 rules, 247 examples and 81 issues, with zero errors and
+two existing warning categories. The build-only PR check against the design
+commit reported zero errors and zero expectation changes.</p>
+<p>The independent Lean resolver compared 399 of 400 programs (6,615 names,
+144 errors) with zero disagreements; one C-header program remains omitted.
+The type reference compared all 400 programs (4,904 types, 105 errors), with
+zero disagreements, but still omits function bodies containing ProveExpr
+(14), UsingExpr (1), UsingStmt (11), WithPerms (8) or WitnessExpr (3).
+Mutation checks detected disabled signature visibility, package ownership,
+method privacy and Lean P0105 checks; all mutations were restored.</p>
+<p>Lean's 190 core litmus cases and 20,000 random checks passed with no accepted
+undefined behavior. Rust/Lean core comparison found no disagreements in
+those fixtures and random programs. Runtime comparison checked 200 random
+programs and executed 138 through sanitized C and both native profiles,
+with zero disagreements. These core regressions do not establish a proof
+that source elaboration preserves meaning.</p>
+<p>The isolated instruction gate against the design parent <code>ea423a5</code> measured
+resolution at +5.48%, types at +14.81% and elaboration at +4.31%. Resolution
+and types therefore fail its 5% threshold; the owner authorized necessary
+compiler slowdown, which is reported with the <code>compile-time-change</code> label.
+Core checker counts were effectively unchanged and parser counts fell 0.26%.
+An earlier overlapping benchmark regenerated the gate's inputs midway;
+that invalid gate result was discarded and the gate rerun alone.</p>
+<h3>2026-12-01, remove avoidable compile-time overhead</h3>
+<p>Profiling the implementation found that rediscovering block-local functions
+with a recursive body walk consumed 12.49% of type-checking instructions.
+Resolution now retains those declaration nodes while visiting their scopes,
+and type signature collection reuses the index. Name lookup also avoids
+temporary candidate vectors, and successful signature visibility checks no
+longer clone the diagnostic owner's name.</p>
+<p>The instruction gate against <code>ea423a5</code> now passes: resolution is +4.59%,
+types +0.31%, and elaboration +2.80%. The earlier figures were +5.48%,
++14.81%, and +4.31%, respectively. Parser and core checker measurements
+remain within the gate. No accepted rule or rejection was removed.</p>
+<p>All 91 Rust tests, clippy, repository checks, core regressions and the
+independent Lean frontend comparisons passed; comparison omissions are
+unchanged. The execution test now exercises sibling local declarations
+after an inner block. A new test verifies that an unused local function's
+body is checked; disabling declaration indexing made that test fail, and
+restoring it made it pass.</p>
+<h3>2026-12-01, resolution hot paths</h3>
+<p>On the owner's request to speed resolution further, removed heap allocation
+for single-segment paths and deferred generic-argument declaration lookup
+until a segment actually has arguments. Typo-distance calculation rotates
+references to its three rows instead of copying two 64-cell rows for every
+character; its results are unchanged. An exhaustive comparison of short
+ASCII/Unicode names against a full distance table checks that representation.</p>
+<p>The final gate against <code>ea423a5</code> passes: resolution -7.44%, types +0.31%,
+elaboration +2.79%, parser -0.18%, and both core programs effectively
+unchanged. On an additional error-free input of 32 modules and 3,200
+functions, resolution fell from 43,214,331 to 37,656,747 instructions
+(-12.86%) relative to the initial implementation; both runs reported zero
+errors. The separately profiled mixed corpus fell 12.06%. These are stage
+instruction counts, not a claim about total application build wall time.</p>
+<p>All 92 Rust tests, formatting, clippy and both Lean frontend comparisons
+passed after these changes. Name bindings, diagnostic snapshots and the
+previously reported comparison omissions are unchanged. The implementation
+no longer needs a compile-time regression waiver.</p>
+<h3>2026-12-01, restack after the specification merge</h3>
+<p>Rebased the single implementation commit onto <code>c6592da</code>, retaining the
+upstream core-checker and alias-lowering changes. Resolved the sole text
+conflict by retaining all 22 common, 3 upstream and 6 name-binding benchmark
+records, and regenerated the question index's decision count.</p>
+<p>Post-rebase validation passed: 92 Rust tests, formatting, clippy, repository
+checks (496 rules, 251 examples, 81 issues; zero errors and two warning
+categories), and the PR guard against main with zero expectation changes.
+Lean resolution compared 413 of 414 programs (one C-header omission), and
+types compared all 414; both reported zero disagreements. Type-body omissions
+are now UsingExpr (1), UsingStmt (11) and WitnessExpr (3). The 190 core litmus
+cases, 20,000 random core comparisons and 138 runtime executions out of 200
+checked programs also passed without disagreements or accepted undefined
+behavior in the model.</p>
+<p>The instruction gate against current main passed: resolution -7.40%, types
++0.53%, elaboration +3.32%, parser +0.03%, and both core programs slightly
+below the baseline. The PR is ready for review with the existing owner
+decisions and unsupported surfaces still tracked above.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

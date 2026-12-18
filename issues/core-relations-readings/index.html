@@ -1,0 +1,211 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Readings the chapter 13 relations had to take · Proverb</title>
+<meta name="description" content="Readings the chapter 13 relations had to take · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/core-relations-readings.md">View source ↗</a></div>
+<h1>Readings the chapter 13 relations had to take</h1>
+<article><ul>
+<li><strong>Kind:</strong> decision</li>
+<li><strong>Status:</strong> open</li>
+<li><strong>Blocks:</strong> nothing yet; each reading is the least committal one, and the executable checker of <code>core-conformance</code> step 2 will follow whatever is decided</li>
+<li><strong>Rules:</strong> <code>core.check.closure</code>, <code>core.syntax.places</code>, <code>core.check.case</code>, <code>core.check.join</code>, <code>core.check.step</code>, <code>core.check.call</code>, <code>core.syntax.statements</code>, <code>core.check.accessor.pass</code>, <code>core.check.accessor-def</code>, <code>core.check.return</code>, <code>core.check.end</code>, <code>core.check.pack</code>, <code>core.check.put</code>, <code>core.syntax.steps</code>, <code>logic.fn.step.calls</code>, <code>core.check.trait</code>, <code>core.check.hold.exit</code></li>
+</ul>
+<h2>Question</h2>
+<p>Writing &quot;Checking statements&quot; of chapter 13 as Lean relations
+(<code>lean/Proverb/CoreSpec</code>, <a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/core-conformance.md">core-conformance</a> step 1)
+met ten places where the text allows more than one rule, and five more
+when the checker was run over the proof kernel. The relation takes
+one reading of each, listed in <code>lean/LOG.md</code>. Each needs the owner's answer
+before the reading is relied on.</p>
+<ol>
+<li><p><strong>Closures and the tuple of places.</strong> <code>core.check.closure</code> gives a
+closure no type and does not say how the places it mentions are checked
+at the call it is passed to. <code>(p, ..)</code> is in <code>core.syntax.places</code> with no
+rule that uses it. The relation has neither form.
+<a href="../../issues/undesigned-areas/index.html">undesigned-areas</a> already lists closures in the
+core. Options: leave both out of the core until designed; or specify
+them.</p>
+</li>
+<li><p><strong><code>case M p</code> with <code>M = val</code>.</strong> The grammar allows it and
+<code>core.check.case</code> does not say what the place holds after an arm moves
+part of the payload out. The relation gives <code>case</code> on a place for <code>&amp;</code> and
+<code>&amp;mut</code> only; by value there is <code>case o</code>. Options: remove <code>val</code> from
+<code>case M p</code>; or say that a by-value arm leaves the place moved-out.</p>
+</li>
+<li><p><strong>A by-value arm that binds nothing.</strong> &quot;The scrutinee operand is moved
+only in arms that bind a payload field by value.&quot; Read literally, in
+<code>case move p of { None =&gt; s | Some(x) =&gt; s' }</code> the place <code>p</code> is still
+whole in the <code>None</code> arm. The relation does exactly that. Options: keep
+it; or move the operand in every arm of a <code>case move p</code>.</p>
+</li>
+<li><p><strong>Which locals merge as unavailable.</strong> <code>core.check.join</code> lets an owned,
+unborrowed plain local differ across jumps and merge as unavailable, and
+the join's syntax does not list such locals. The relation chooses the set
+at the join point: those locals are moved-out in the join's body, and a
+jump may arrive with one in any state. Options: keep the set implicit; or
+write it in the <code>join</code> and <code>loop</code> forms so a checker reads it.</p>
+</li>
+<li><p><strong>A lent permission across a join.</strong> A permission the <code>needs</code> block
+lends by <code>&amp;mut</code> gets a fresh snapshot at each call that borrows it. If
+two branches leave different snapshots, the join has nothing that names
+the merged one. The relation requires the same snapshot at every jump.
+Options: keep that (elaboration must not borrow it mutably in one branch
+only); or let a join list permission variables as it lists places.</p>
+</li>
+<li><p><strong>The type a <code>&amp;mut</code> permission comes back at.</strong> <code>core.check.step</code> says a
+variable passed by <code>&amp;mut</code> is &quot;replaced by a fresh variable of the type
+the step gives back&quot;; <code>core.check.call</code> says it &quot;is given a fresh
+snapshot afterwards&quot;. The relation lets a step's signature name another
+type and keeps the type across a call. Options: keep; or make both the
+same.</p>
+</li>
+<li><p><strong><code>[o; n]</code> of a value that is not <code>Copy</code>.</strong> <code>core.syntax.statements</code>
+has the form and no rule limits it. The relation requires <code>Copy</code> unless
+<code>n</code> is 1, because <code>n &gt; 1</code> would duplicate the value and <code>n = 0</code> would
+lose it. Options: keep; or require <code>Copy</code> always.</p>
+</li>
+<li><p><strong>Where an accessor's <code>gives</code> proofs are checked.</strong>
+<code>core.check.accessor.pass</code> says the <code>gives</code> and the restoration &quot;are
+checked symbolically with those final contents&quot;. The relation gives each
+<code>&amp;mut</code> component a fresh variable, releases the holds that pass to the
+caller as the caller will, and checks every proof of <code>return places</code> in
+that state. Options: keep; or check the entries that do not mention
+<code>final</code> in the state at the <code>return</code>.</p>
+</li>
+<li><p><strong>&quot;Storage reached through a permission held by <code>&amp;</code> or <code>&amp;mut</code>.&quot;</strong>
+<code>core.check.accessor-def</code> lists it as a root. The relation reads it as:
+a place yielded by an accessor call whose permission arguments are
+borrowed from the <code>needs</code> block. A permission the body owns is not a
+root. Options: keep; or name the trusted accessors this is for.</p>
+</li>
+<li><p><strong>Open locals at <code>return</code>.</strong> <code>core.check.return</code> asks each local to be
+&quot;moved-out or plain&quot;; <code>core.check.end</code> also accepts an open place whose
+obligation was consumed and whose fields are plain or moved-out. The
+relation accepts the same at <code>return</code>. Options: keep; or require <code>end</code>'s
+stricter form of words in both.</p>
+</li>
+<li><p><strong>The body of a permission step.</strong> <code>core.syntax.steps</code> says a logic fn
+whose signature mentions a permission is a step, and <code>core.check.step</code>
+checks a call of it from its signature. No rule says how its body is
+checked, how a body with no runtime result returns (<code>return (o; t..)</code>
+has an operand), or which rule rejects a step that calls itself
+(<code>logic.fn.step.calls</code> allows calls between steps; chapter 5 limits
+recursion for logic fns). Options: a step's body is checked as a
+function with no runtime parameters and the result <code>()</code>, by the same
+rules, and a step may call only steps declared before it
+(recommended); or state a separate judgement for step bodies.</p>
+</li>
+<li><p><strong>Equal permission types.</strong> <code>core.check.call</code> and <code>core.check.step</code>
+ask that a permission's type &quot;equal the declared type given the proofs
+in scope&quot;. The model's kernel instance takes this as: same name, and
+indices the kernel converts pairwise; an equality that needs a proof
+is a <code>cast</code>. Options: keep (recommended); or also rewrite with the
+equalities in <code>L</code>.</p>
+</li>
+<li><p><strong>A type parameter in a logical term.</strong> <code>core.check.trait</code> says an
+abstract receiver uses its declared bound and a concrete one its
+implementation, and that logical members share this selection; the
+chapter does not say what a type parameter is inside a term of <code>L</code>.
+The model's kernel instance takes it as: a type parameter <code>a</code> in scope
+is a variable <code>a : Type</code>, the snapshot type of its values, and each
+bound <code>a: I</code> is a variable of the type of <code>I</code>'s logical members and
+laws at <code>a</code>; a type argument replaces the first by its snapshot type
+and the second by what its implementation gives, or by its own
+variable when it is a parameter in scope. This is how the deed rules
+already take a charter (carrier and witness). Options: keep
+(recommended); or state trait members as declared constants applied
+to a type, with no dictionary term.</p>
+</li>
+<li><p><strong>A written type whose arguments miss their bounds.</strong> No rule of
+&quot;Checking statements&quot; checks a type as written (<code>var x: S&lt;bool&gt;</code> where
+<code>S&lt;R: Charter&gt;</code>). The model's kernel instance gives such a type no
+fields and no snapshot type, so the first statement that opens it or
+describes it is rejected, with a cause that names that statement and
+not the bound. Options: add a rule that every type written in a
+function meets the bounds of the declarations it names, checked where
+it is written (recommended); or keep the late rejection.</p>
+</li>
+<li><p><strong>A hold released on every path to a join.</strong> <code>core.check.hold.exit</code>
+says the holds in force &quot;must agree across the jumps to one join
+point&quot;, and <code>core.check.join</code> checks the join's body with every
+unlisted place &quot;as at the <code>join</code> statement&quot;. The relation asks the
+holds at each jump to be those at the <code>join</code> statement, so a hold made
+before a <code>case</code> cannot be released in both arms that go on to one
+join. The model accepts that program (its litmus case &quot;both
+continuing arms may end the same inherited deed field loan&quot;); the
+surface language cannot write it, because an alias lasts to the end
+of its block (<code>values.alias.extent</code>). Options: keep (recommended, and
+drop that litmus case when the model's old forms go); or let the
+jumps agree on fewer holds than the <code>join</code> statement has, and check
+the join's body with those.</p>
+</li>
+</ol>
+<p>Two smaller points need wording, not a choice: <code>core.check.case</code> writes
+<code>G[p@Vi -&gt; ti.payload]</code> though <code>G</code> maps locals, and <code>core.check.put</code> and
+<code>core.check.pack</code> use type equality &quot;given proofs&quot; without naming the
+kernel judgement.</p>
+<h2>Log</h2>
+<h3>2026-12-08, core conformance step 1b</h3>
+<p>Raised while stating the rules for fields, elements, <code>pack</code> and <code>unpack</code>,
+accessors, function pointers, statics and generics as relations. The
+relation takes the reading named in each item.</p>
+<h3>2026-12-08, core-conformance stage A</h3>
+<p>Readings 11 and 12 added while converting the model's deed litmus programs
+to chapter 13 form (<code>lean/Proverb/CoreSpec/DeedLitmus.lean</code>).</p>
+<h3>2026-12-08, core-conformance stage A, type parameters</h3>
+<p>Readings 13 and 14 added with type parameters, traits and implementations
+in the kernel instance (<code>lean/Proverb/CoreSpec/Kernel.lean</code>). Reading 15
+added while converting the model's shared record loans.</p>
+<h3>2026-12-09, decided</h3>
+<p>The owner took every recommendation. Reading 1: closures and the tuple of
+places stay out of the core until designed. Reading 2: <code>val</code> is removed
+from <code>case M p</code>. Readings 3, 4 (the set is inferred at the join point), 5,
+7, 8, 9, 10, 12 and 13: the relation's reading stands. Reading 6: a
+permission passed by <code>&amp;mut</code> comes back at the type the signature names,
+or at its own type where none is named (RFC 0023, E6). Reading 11 is
+superseded: RFC 0023 removes <code>step</code>, and an erased function's body is
+checked as any function's, with no cycle among erased calls. Reading 14:
+a rule is added that every type written in a function meets the bounds
+of the declarations it names, checked where it is written. Reading 15:
+the holds at each jump equal those at the <code>join</code> statement; the model's
+litmus case for a hold released in both arms goes with the old forms.
+The text changes to chapter 13 these imply (readings 2, 6 and 14, and the
+two wording points) go in a spec PR of their own, under the RFC that
+authorizes them.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

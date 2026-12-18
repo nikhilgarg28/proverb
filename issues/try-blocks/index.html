@@ -1,0 +1,141 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Try blocks, lawful carriers and linear cleanup · Proverb</title>
+<meta name="description" content="Try blocks, lawful carriers and linear cleanup · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/try-blocks.md">View source ↗</a></div>
+<h1>Try blocks, lawful carriers and linear cleanup</h1>
+<article><ul>
+<li><strong>Kind:</strong> decision</li>
+<li><strong>Status:</strong> closed</li>
+<li><strong>Closed by:</strong> the owner's acceptance of RFC 0002, 2026-12-14</li>
+<li><strong>Blocks:</strong> adoption and implementation of RFC 0002</li>
+<li><strong>Rules:</strong> <code>ops.try</code>, <code>ops.try.linear</code>, <code>ops.try.fact</code>, <code>ops.try.block</code>, <code>ops.try.target</code>, <code>ops.try.residual</code>, <code>ops.try.control</code>, <code>ops.try.trait</code>, <code>gen.assoc.discard</code>, <code>ops.try.laws</code>, <code>ops.try.standard</code>, <code>ops.try.cleanup</code>, <code>ops.try.join</code>, <code>elab.table</code></li>
+</ul>
+<h2>Question</h2>
+<p>Should Proverb adopt <a href="../../rfcs/0002-try-blocks/index.html">RFC 0002</a>, its
+proposed rules and paper examples?</p>
+<table>
+<thead>
+<tr>
+  <th>Decision</th>
+  <th>Recommendation</th>
+  <th>Alternative / consequence</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>T1: local propagation</td>
+  <td><code>try { ... }</code>, automatic success wrapping and lexical <code>?</code> destinations; other exits retain their targets</td>
+  <td>Keep explicit matches/helpers; no local syntax</td>
+</tr>
+<tr>
+  <td>T2: carrier typing</td>
+  <td>Expected type from an annotation/signature, exact nominal Residual agreement, explicit conversion</td>
+  <td>Infer a family with a new generics mechanism or special-case std; that needs a separate decision</td>
+</tr>
+<tr>
+  <td>T3: lawful user protocol</td>
+  <td>A total pure snapshot view and checked contracts for branch/from_output/from_residual; linear Self and associated payloads allowed</td>
+  <td>Unchecked conventions weaken proofs; a closed Option/Result switch excludes user types</td>
+</tr>
+<tr>
+  <td>T4: live linear values</td>
+  <td>Check the scopes actually crossed; outer resources may survive a local exit, inner ones must be consumed/transferred</td>
+  <td>Preserve the blanket ban, losing the explicit-cleanup pattern</td>
+</tr>
+<tr>
+  <td>T5: joins and scopes</td>
+  <td>Keep existing join compatibility, pinned tokens, lifetime nonescape and ordered cleanup; no rollback or new drop flags</td>
+  <td>Infer conditional ownership or arbitrary deferred cleanup, a broader feature</td>
+</tr>
+<tr>
+  <td>T6: examples before parser support</td>
+  <td>Per-file <code>unparsed</code> reasons in RFC package fixtures, reported as pending and removed once parseable</td>
+  <td>New-syntax RFCs cannot pass artifact checks before their parser is implemented</td>
+</tr>
+</tbody>
+</table>
+<p>The owner accepted T1-T5 with the RFC on 2026-12-14; T6 is how the paper
+examples stay checkable until the parser lands.</p>
+<h2>Related work</h2>
+<p><a href="../../issues/core-generics-choices/index.html">Generic-core decision G6</a> accepts the shared
+associated-type class rule: Discard by default, explicit ?Discard to allow
+linear instantiations, and Copy only when supported by a bound or known
+type equality. Reconcile the generic part of <code>gen.assoc.discard</code> with that
+decision during specification work. This does not accept the Try-specific
+Self/associated-type declarations or any T1-T6 choice above; this issue
+remains open.</p>
+<p><a href="../../issues/cleanup-on-early-exit/index.html">Cleanup on early exit</a> remains open for resources
+created inside a fallible block and cleanup needing runtime arguments.
+The proposal supplies a local destination, not general defer/errdefer.
+The existing implemented-core/interface gap also remains an implementation
+constraint; no specialization or trusted-body bypass is authorized here.</p>
+<h2>Log</h2>
+<h3>2026-12-01, RFC 0002</h3>
+<p>Raised at the owner's request for try blocks, a lawful Try interface,
+user-defined carriers and linear cleanup. The RFC is design-only apart
+from explicit paper-fixture validation in xtask. No semantic case or law
+proof has been executed.</p>
+<h3>2026-12-02, generic-core G6 accepted independently</h3>
+<p>The owner accepted G6 A in the generic-core discussion. Cross-recorded the
+common associated-type class semantics, without accepting RFC 0002's Try
+protocol, carrier behavior or cleanup choices. No proposed rule or paper
+example was changed here; reconciliation remains pending.</p>
+<h3>2026-12-13, syntax refresh</h3>
+<p>The RFC text and paper examples were brought up to today's syntax
+(<code>trait</code>, <code>snap!(x)</code>, <code>#[derive(!Discard)]</code>). No rule or expected outcome
+changed. The owner asked to build try blocks and <code>?</code> together.</p>
+<h3>2026-12-14, view returns Branch's model</h3>
+<p>The owner agreed to drop the separate <code>TryView</code> enum: <code>Try::view</code> maps the
+carrier's model to the model of <code>Branch&lt;Output, Residual&gt;</code>, and the laws
+use Branch's constructors. This follows <code>logic.capture</code>: a runtime value
+named in a contract reads as its model, and a runtime enum's constructors
+in logic build its structural model, as <code>Option::unwrap</code> and
+<code>Iterator::step</code> already use. A payload with its own <code>Model</code> is therefore
+preserved up to its model, as every other contract sees it. (A snapshot
+form was considered and dropped: logic has no constructors for snapshots.)
+The std declarations check through Core in this form.</p>
+<h3>2026-12-14, accepted</h3>
+<p>The owner accepted RFC 0002 (PR #249) with <code>view</code> over models. The build
+follows: Lean model first, then parser, type checker and lowering.</p>
+<h3>2026-12-18, binding the success proof (D134)</h3>
+<p>The owner chose outermost binding. In <code>let x # known = f()?;</code>, the
+continuing arm names the proof from <code>Try::branch</code> specialized to
+<code>Continue(x)</code>. Bind the carrier first to name proofs from <code>f</code> too.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

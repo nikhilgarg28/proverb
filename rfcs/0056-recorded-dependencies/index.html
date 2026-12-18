@@ -1,0 +1,461 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RFC 0056: Recorded dependencies for item caches · Proverb</title>
+<meta name="description" content="RFC 0056: Recorded dependencies for item caches · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/rfcs/0056-recorded-dependencies.md">View source ↗</a></div>
+<h1>RFC 0056: Recorded dependencies for item caches</h1>
+<article><ul>
+<li><strong>Status:</strong> accepted</li>
+<li><strong>Issue:</strong> issues/recorded-dependencies.md</li>
+<li><strong>Supersedes:</strong> none</li>
+</ul>
+<h2>Summary</h2>
+<p>The compiler caches five per-item results: module signatures, typed
+bodies, lowered bodies, proof results and Core-check memos. Each is
+keyed today by hashes that cover the whole program or numeric indices.
+This RFC stores each result under the item's path-based identity, and
+reuses it only when the item's own text and everything the item
+consulted while it was computed are unchanged. Then a test build, a
+feature change or an edit elsewhere reuses every item that did not
+consult what changed.</p>
+<p>This is the recorded-dependencies part (W2) of the draft RFC 0013
+(pull request #92), taken out on its own. The rest of RFC 0013 (content
+store, test launcher, debug information, rename inheritance) is not
+part of this RFC.</p>
+<p>Performance work that changes no language meaning does not need an RFC
+under the README's scope. The owner asked for one here (issue log,
+2026-12-10), because a missed dependency is a soundness risk. Accepting
+it authorizes the cache-key build below and one new build option,
+<code>--verify-incremental</code>. No language rule changes.</p>
+<p>This RFC depends on the configuration-free item stores built on the
+build branch of pull request #135 (RFC 0050, issue
+<code>configuration-in-every-key.md</code> on the RFC 0050 branch). Nothing here
+has been built or measured, apart from the figures quoted from the
+existing compiler.</p>
+<h2>Motivation</h2>
+<p>Pull request #135 shares item stores across configurations. A dev check
+followed by a release check of the spike generator's 20-module package
+(1,616 bodies) reused all 1,616 typed bodies, 1,600 lowered bodies and
+1,600 Core checks. A test build of the same package reuses none of them,
+for three reasons:</p>
+<ol>
+<li>The shared store's directory is named by a digest that includes
+<code>test_build</code> and the entry's needs (<code>driver/src/cache.rs</code>,
+<code>Cache::new</code>). A test build reads another directory.</li>
+<li>Archives are addressed by module index (<code>source_archive</code>), and a
+test module shifts the indices.</li>
+<li>The typed-body key (<code>types/src/replay.rs</code>, <code>Revisions::body</code>) hashes
+one value over the whole program (every item's name, kind,
+visibility, module and file in order, plus the header of every
+declaration that is not a function), with the body's <code>FnId</code> and file
+number. Module signatures hash the same value with their numeric
+module range (<code>signature_shard</code>). Lowered bodies, proof results and
+Core memos follow.</li>
+</ol>
+<p>The same happens when a <code>cfg</code> gates any item in or out, or when any
+struct, trait or impl header changes anywhere.</p>
+<p>For example, take a package with 500 functions in <code>src/</code> and this test
+module:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>#[cfg(test)]
+mod tests {
+    use crate::parse;
+    #[test]
+    fn empty() { assert!(parse(&#34;&#34;).is_none()); }
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p><code>proverb test</code> rechecks all 500 bodies, though none of them names
+anything in <code>tests</code>. Under this RFC it checks <code>empty</code> and nothing else.</p>
+<h2>Design</h2>
+<h3>Identities</h3>
+<p>A stored result is filed under the item's identity:</p>
+<ul>
+<li>the package instance;</li>
+<li>the module path;</li>
+<li>the item's name and kind;</li>
+<li>for an implementation, its full head by identity: the trait path with
+all its arguments, the self type with its generic arguments, and the
+implementation's own generic parameters and bounds;</li>
+<li>an ordinal among the siblings that share all of the above, counted in
+the parsed file before <code>cfg</code> selection, so gating an item in or out
+never renumbers another;</li>
+<li>for a nested item, the parent's identity followed by the nested
+item's name, kind and ordinal by the same rule.</li>
+</ul>
+<p>Two <code>cfg</code> alternatives of the same item get different ordinals, so each
+keeps its own stored result and switching features back reuses both.</p>
+<p>A rename is a new identity. RFC 0013's rename inheritance can come later
+without changing these keys, since it only decides which identity a
+declaration gets (R1).</p>
+<p>The numeric <code>ItemId</code>, <code>FnId</code>, <code>ImplId</code> and type indices stay in memory.
+A stored result names every declaration it refers to by identity,
+including the item part of <code>Associated</code> types, and every position by its
+offset from the start of its own declaration. Indices local to a body
+(<code>ScopedIndex</code>, <code>LocalIndex</code>) are stored as they are. Loading maps each
+identity back to the current index and fails over to a miss when any
+reference no longer resolves; it never only bounds-checks an index.</p>
+<h3>What a computation records</h3>
+<p>Each stage reads the program through queries. Every query records a
+dependency key and the revision it observed into the scope of the item
+being computed.</p>
+<table>
+<thead>
+<tr>
+  <th>Dependency</th>
+  <th>Its revision covers</th>
+  <th>Recorded when the stage</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Header of item X</td>
+  <td>X's signature and contract, or its fields, variants, bounds and associated items</td>
+  <td>reads a callee, a type, a constant or an associated type</td>
+</tr>
+<tr>
+  <td>Trait declaration T</td>
+  <td>T's header, supertraits and <code>where</code> bounds</td>
+  <td>reads T; supertrait and <code>where</code> closures record each trait they pass through</td>
+</tr>
+<tr>
+  <td>Implementations of trait T</td>
+  <td>the full heads and headers of every implementation of T, ordered by identity</td>
+  <td>selects an implementation, meets a bound of T, checks coherence of T, or reads evidence for a class trait (<code>Copy</code>, <code>Discard</code>) or <code>Drop</code>, whether it finds one or none</td>
+</tr>
+<tr>
+  <td>Inherent members of type head H</td>
+  <td>H's inherent implementations and their headers</td>
+  <td>resolves a method or associated name on H, whether it finds one or none</td>
+</tr>
+<tr>
+  <td>Field closure of type X</td>
+  <td>the headers of every type reached through X's fields</td>
+  <td>asks whether X holds a type (drop, finite and class checks)</td>
+</tr>
+<tr>
+  <td>Name N in module M</td>
+  <td>what N resolves to there, or that it resolves to nothing</td>
+  <td>resolves a name (resolution's per-name record, hashed by identity)</td>
+</tr>
+<tr>
+  <td>Derived set S</td>
+  <td>the members of S by identity, for each whole-program set (traits that require themselves, traits with invalid associated items)</td>
+  <td>asks whether something is in S</td>
+</tr>
+<tr>
+  <td>Build flag F</td>
+  <td>the value of F (<code>impl_equalities</code>, <code>test_build</code>, the entry's needs)</td>
+  <td>reads it</td>
+</tr>
+<tr>
+  <td>Standard library</td>
+  <td>the digest of the standard library in use, including one given by <code>--std</code></td>
+  <td>reads a standard or lang item</td>
+</tr>
+<tr>
+  <td>Core declaration D</td>
+  <td>D's Core form, or its admission</td>
+  <td>(proof results, Core memos) refers to or unfolds D, with the access that allowed it</td>
+</tr>
+<tr>
+  <td>Lowered form of item X</td>
+  <td>X's lowered signature, or the lowered form that is embedded</td>
+  <td>(elaboration) embeds or calls X</td>
+</tr>
+</tbody>
+</table>
+<p>A lookup that finds nothing is recorded too, because adding a
+declaration can change its answer.</p>
+<p>The trait imports in scope of a body are part of the body's own text and
+resolved names, so the &quot;inherent members&quot; record does not depend on
+scope, and one revision per type head serves every body.</p>
+<p>Target facts (pointer width, endianness) are not recorded: the target is
+in the store's directory key.</p>
+<p>Revisions are computed once per build, one per dependency key that some
+item recorded. They are hashes of the declaration's selected text and
+resolved names, using identities, never numeric indices.</p>
+<h3>Memos inside a build</h3>
+<p>A memo shared across items (for example <code>CheckedPrograms</code> in the solver
+and <code>foreign::Values.seen</code>) stores, with each memoized answer, the
+dependencies recorded while computing it. A later item that hits the
+memo has those dependencies replayed into its own scope. A memo that
+cannot do this is not shared across items.</p>
+<h3>The key</h3>
+<ol>
+<li>The store files entries under each identity, with no cap per
+identity. Each entry has a <strong>content hash</strong>, a <strong>dependency list</strong>
+(the dependency keys recorded when it was computed), the hash of
+those keys' revisions at that time, and the result.</li>
+<li>The content hash covers the item's selected text, its tree shape and
+its resolved names by identity, and nothing that depends on
+numbering. The item's parent (an implementation or trait header) is
+always one of its recorded dependencies.</li>
+<li>Entries of one identity and content hash that recorded the same keys
+share one stored dependency list. Their revisions differ (a dev and a
+test build see different implementations of a trait), so each entry
+is filed under (identity, content hash, revision hash).</li>
+<li>To look up, the stage takes each distinct dependency list stored for
+the identity and content hash, hashes the current revisions of its
+keys, and probes for that entry. A hit costs one hash per distinct
+list, usually one, however many configurations are stored. On a miss
+the item is computed and its entry added.</li>
+<li>The whole store has one size budget (a default, and a configuration
+key to change it). A hit marks the entry used. When a build ends over
+budget, the least recently used entries are removed, so a
+configuration no longer built ages out (R4).</li>
+</ol>
+<p>Two bodies with the same text in different implementations have
+different identities and different parents, so one never reuses the
+other's result.</p>
+<p>The store's directory key keeps only the compiler version and the
+target. <code>test_build</code> and the entry's needs leave it, and are recorded as
+build flags by the items that read them. Archives are addressed by
+module identity, not module index.</p>
+<p>A typed body with errors is not stored, as today. Its diagnostics are
+computed again on the next build.</p>
+<h3>Stages</h3>
+<table>
+<thead>
+<tr>
+  <th>Stage</th>
+  <th>Today</th>
+  <th>Records</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Module signatures (resolution)</td>
+  <td>whole-program hash and numeric module range; standard modules by layout and indices</td>
+  <td>names, headers and trait declarations the module's signatures consult</td>
+</tr>
+<tr>
+  <td>Type checking of a body</td>
+  <td>whole-program hash, <code>FnId</code>, file number</td>
+  <td>the dependencies in the table above that it consults</td>
+</tr>
+<tr>
+  <td>Elaboration (lowered bodies)</td>
+  <td>whole-program hash and callee names; refuses reuse when a node index or span moved</td>
+  <td>what type checking records, plus the lowered forms it embeds; positions relative to the declaration</td>
+</tr>
+<tr>
+  <td>Proof results (<code>logical-body</code>, <code>-predicate</code>, <code>-certificate</code>)</td>
+  <td>hash of every admitted definition, in order</td>
+  <td>the Core declarations each proof unfolds or refers to, with the access that allowed each unfold</td>
+</tr>
+<tr>
+  <td>Core-check memo</td>
+  <td>every struct, enum, logical definition, static, generic, permission, scope, type export, abstract and discard type, shape slot, deed-step admission and source overlay</td>
+  <td>the Core declarations, scopes and exports the item refers to, each by identity</td>
+</tr>
+</tbody>
+</table>
+<p>Core names become identity-based (derived from the item's identity, not
+from node positions or <code>FnId</code>), so a Core memo's receipt is filed by a
+unique name and the first-declaration-wins rule for duplicate names is
+no longer needed.</p>
+<p>The standard library is checked once when the compiler is built. Its
+results are keyed by the standard library's digest, and a user item that
+reads it records that digest.</p>
+<h3>Positions and trust</h3>
+<p>Stored payloads are relative to their own declaration: node offsets and
+spans are counted from the declaration's start, and literal deed indices
+and proof events are relative too. Loading re-anchors them at the
+declaration's current position. A trust record's provenance is
+re-anchored the same way, and loading checks that the text at the
+re-anchored location is the text recorded; if not, the entry is a miss,
+so <code>trust.assume.report</code> never reports a stale location.</p>
+<h3>Warnings</h3>
+<p>Warnings are stored and replayed with the item's result, as RFC 0050 W1
+requires. A warning that depends on more than the item (for example an
+unused import, which depends on the whole module's uses) is computed in
+the stage that owns that scope (resolution, per module) and recorded
+there. The build audits every warning in <code>check/unused.rs</code> and the
+resolver for this before switching a stage.</p>
+<h3>Checks</h3>
+<p>A missed dependency would be unsound: the reused result could accept a
+program that a build without caches rejects. Four measures stand
+against that.</p>
+<ol>
+<li><strong>Recording happens in the queries.</strong> The signature tables (<code>Sigs</code>
+and their kin) lose their public fields and are read only through
+recording accessors. Today there are about 190 direct reads in the
+type checker and solver; replacing them is part of the build. While
+an item is computed, reading outside a recording scope is a debug
+assertion failure.</li>
+<li><strong>Order by identity.</strong> Any choice that depends on order (for example
+the first matching implementation) iterates in identity order, so
+cached and uncached builds pick the same one.</li>
+<li><strong><code>--verify-incremental</code>.</strong> A build option that computes every item
+again, compares each result with the reused one in a canonical
+encoding (identities instead of indices, sorted maps), and reports
+any difference as an internal compiler error, under a code of the
+<code>P09xx</code> series given when it is built.</li>
+<li><strong>A randomized edit test</strong> in continuous integration. It generates
+packages, applies random edits (adding, removing and renaming items,
+editing headers and bodies, toggling <code>cfg</code>, adding tests, alternating
+dev and test builds, reverting), and requires the cached and uncached
+builds to give the same diagnostics, typed trees and Core program
+after each edit. The generator must produce implementations with
+identical heads, identical method bodies in different
+implementations, and uses of standard and lang items.</li>
+</ol>
+<p>A stage switches to recorded keys only once these pass for it.</p>
+<h2>Rules</h2>
+<p>None: no language rule changes.</p>
+<p>The existing rules on reuse, <code>types.target.proofs</code> (&quot;a proof or cached
+artifact is reused only when its target assumptions remain valid&quot;) and
+<code>trust.assume.report</code> (trust records survive caching), continue to
+hold. The checks above are how this design keeps them.</p>
+<h2>Interactions</h2>
+<table>
+<thead>
+<tr>
+  <th>Area</th>
+  <th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Types and interfaces</td>
+  <td>Type checking and resolution read declarations through recording queries. No rule changes.</td>
+</tr>
+<tr>
+  <td>Contracts, logic and proofs</td>
+  <td>Proof results are cached per item and record the definitions they unfold, with the access used (RFC 0046).</td>
+</tr>
+<tr>
+  <td>Ownership and permissions</td>
+  <td>Unchanged.</td>
+</tr>
+<tr>
+  <td>Erasure and runtime behavior</td>
+  <td>Unchanged. Object caching is not covered.</td>
+</tr>
+<tr>
+  <td>Modules, compilation and caching</td>
+  <td>Item keys no longer depend on unrelated items, their numbering, or the test or entry settings of the build.</td>
+</tr>
+<tr>
+  <td>C interoperability</td>
+  <td>An <code>extern</code> declaration's header is a dependency like any other.</td>
+</tr>
+<tr>
+  <td>Diagnostics</td>
+  <td><code>--verify-incremental</code> reports a difference as an internal error. Warnings are replayed with their item; typed bodies with errors are not stored.</td>
+</tr>
+<tr>
+  <td>Trust model and Lean model</td>
+  <td>Trust records are re-anchored and validated on load. The Lean models describe uncached computation and are unchanged.</td>
+</tr>
+</tbody>
+</table>
+<h2>Alternatives</h2>
+<ul>
+<li><strong>Keep whole-program keys.</strong> Simple and obviously sound, but a test
+build or any header edit rechecks the whole package.</li>
+<li><strong>File results under the content hash alone.</strong> Lets a moved item keep
+its result, but two identical bodies in different implementations
+then share one entry and one reuses the other's checks. Rejected.</li>
+<li><strong>Key by each item's transitive dependencies computed syntactically
+before checking.</strong> This needs no recording, but method and impl
+selection are only known after inference, so it over-approximates
+heavily (every impl of every trait named anywhere) or misses
+dependencies.</li>
+<li><strong>Finer lookup records</strong> (per type and method name, per candidate
+impl). Fewer rechecks when one impl changes, but more entries per body.
+Recommended later, if measurements show the per-trait records recheck
+too much (R2).</li>
+<li><strong>One entry per identity.</strong> Smaller store, but a test-only
+implementation of a trait makes dev and test builds overwrite each
+other's entries for every body that meets that trait.</li>
+<li><strong>A fixed number of entries per identity.</strong> Bounds lookups and disk,
+but a fifth configuration evicts one per item. Shared dependency lists
+bound lookups and the global budget bounds disk without that (R4).</li>
+<li><strong>Adopt RFC 0013 whole.</strong> It brings rename inheritance and the content
+store with it. That is a larger decision, and W2 does not need it.</li>
+</ul>
+<h2>Prior art</h2>
+<ul>
+<li>rustc's query system records the queries each query reads and reuses a
+result when their fingerprints are unchanged (&quot;red-green&quot; marking):
+<a href="https://rustc-dev-guide.rust-lang.org/queries/incremental-compilation.html">rustc dev guide, incremental compilation</a>.
+Its results are filed by stable <code>DefPath</code> identities, as here.</li>
+<li>Salsa does the same for rust-analyzer, with a revision counter per
+input, and replays a memoized query's dependencies into its caller.</li>
+<li>Bazel's action cache keys an action by its declared inputs. Here the
+inputs are discovered while computing, as in the two above, rather
+than declared.</li>
+</ul>
+<h2>Unresolved questions</h2>
+<p>None. The owner decided R1 to R4 (<code>issues/recorded-dependencies.md</code>):
+path identities only (R1), one revision per trait and per type head (R2),
+<code>--verify-incremental</code> and the randomized edit test as gates (R3), and a
+global least-recently-used size budget with shared dependency lists (R4).</p>
+<p>Build sequence after acceptance:</p>
+<ol>
+<li>Identities in stored results and archive addresses, with the mapping
+back at load; relative positions; identity-based Core names; the
+directory key reduced to compiler and target.</li>
+<li>Signature tables behind recording accessors; memos that replay
+dependencies; identity order for choices. Type checking switches to
+the new key. <code>--verify-incremental</code> and the randomized edit test land
+in the same pull request.</li>
+<li>Module signatures, lowered bodies, proof results, then Core memos,
+one pull request each, each behind the same two checks.</li>
+<li>Measure the spike package (1,616 bodies; 1,600 lowered and Core
+checked) with callgrind on <code>xtask bench-one</code>, as for RFC 0050:<ul>
+<li>dev then test: all 1,616 <code>src</code> typed bodies, 1,600 lowered bodies
+and 1,600 Core checks reused; only test items computed;</li>
+<li>toggling a <code>cfg</code> on one item that no other body names: no other
+body computed;</li>
+<li>a hit costs under a fifth of computing the item (RFC 0013 found
+hits costing about as much as a recompute; that must not repeat);</li>
+<li>a cold build costs under 5% more instructions than before
+(the project's compile-time rule).</li>
+</ul>
+</li>
+</ol>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

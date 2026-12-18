@@ -1,0 +1,253 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RFC 0034: Consuming arms of a by-value `case` · Proverb</title>
+<meta name="description" content="RFC 0034: Consuming arms of a by-value `case` · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/rfcs/0034-consuming-arms.md">View source ↗</a></div>
+<h1>RFC 0034: Consuming arms of a by-value `case`</h1>
+<article><ul>
+<li><strong>Status:</strong> accepted</li>
+<li><strong>Issue:</strong> issues/core-case-consume.md</li>
+<li><strong>Supersedes:</strong> none</li>
+</ul>
+<h2>Summary</h2>
+<p>A by-value <code>case</code> arm written with a binder list, <code>V(x..) =&gt;</code>, moves the
+scrutinee, and the list may be empty: <code>V() =&gt;</code> moves a variant that has no
+runtime payload. An arm written <code>V =&gt;</code> leaves the scrutinee as it is
+today. Elaboration drops an enum value by a <code>case</code> whose every arm is
+written with a binder list, then drops the payload each arm binds.</p>
+<p>Accepting this authorizes the revision of <code>core.check.case</code> (by value)
+and of the drop row of <code>elab.table</code> given in spec chapter 35 (proposed),
+and the grammar line of chapter 13 that goes with them. It does not change
+what the surface accepts: <code>values.open.join</code> still rejects a by-value
+<code>match</code> that moves a non-plain scrutinee on some paths only (K2 of the
+issue, left open). Nothing here is implemented or run; the examples are paper
+examples until the build PR.</p>
+<h2>Motivation</h2>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>enum Maybe&lt;T&gt; { Nothing, Just(T) }
+
+fn ignore&lt;T&gt;(m: Maybe&lt;T&gt;) {}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p><code>Maybe&lt;T&gt;</code> is not plain, since <code>T</code> is a type parameter, so <code>m</code> is dropped
+at the return (<code>elab.table</code>, &quot;A place going out of scope&quot;). The drop of an enum value is the drop of its payload, which
+depends on its variant, so it is a <code>case</code>. Chapter 13 says &quot;by value, the
+scrutinee operand is moved only in arms that bind a payload field by
+value&quot;. In the <code>Nothing</code> arm nothing is bound, so <code>m</code> stays whole there,
+of a type that is not plain. <code>end m</code> rejects it, and dropping it again is
+the same <code>case</code>. No Core program ends <code>m</code>, so <code>ignore</code> has no translation. The same
+holds for every local, parameter, field or overwritten place of a
+non-plain enum type: a <code>Vec&lt;T&gt;</code> slot, an <code>Option&lt;T&gt;</code> result ignored, a
+nested <code>Maybe&lt;Maybe&lt;T&gt;&gt;</code>.</p>
+<p>A by-value <code>match</code> that moves the scrutinee in one arm and not another
+is a different question. <code>values.open.join</code> rejects it at the surface
+(P0305: &quot;there are no run-time drop flags&quot;), before Core is involved, and
+this RFC leaves that so (K2).</p>
+<h2>Design</h2>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>join k() = { return (()) } in
+case move m of {
+    Nothing() =&gt; { jump k() }                         // m moved: nothing left to drop
+    Just(x) =&gt; { u := drop&lt;T&gt;(move x); end u; end x; jump k() }
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>A by-value arm is one of:</p>
+<ul>
+<li><code>V(x..) =&gt; s</code>: the arm moves the scrutinee and binds <code>x..</code> to the
+variant's runtime payload fields, one name for each, as today. With no
+runtime payload the list is empty, <code>V() =&gt; s</code>, and the arm still moves
+the scrutinee.</li>
+<li><code>V =&gt; s</code>: the arm leaves the scrutinee where it is, as today's arm that
+binds nothing.</li>
+</ul>
+<p>So the rule &quot;moved only in arms that bind a payload field&quot; becomes &quot;moved
+only in arms written with a binder list&quot;. A moving arm also takes each
+permission field of the payload into <code>L</code> as a permission variable, its
+payload name (<code>h.i</code>, as the arm's fact names it): a permission in an enum
+is never lost when the enum is moved. Today an arm that binds runtime
+fields moves the scrutinee and puts only the snapshots of its permission
+fields into <code>L</code>; this RFC fixes that gap for every moving arm.</p>
+<p>An arm of a <code>case</code> on a <code>bool</code> is written without a list, as today. An
+arm with a list on a <code>copy</code> operand moves nothing, as a <code>copy</code> never does.
+A variant whose payload is all logical has no runtime payload, so its
+moving arm is <code>V()</code>. Which arms move is written in
+the program, as it is today for arms with a payload; the change is that a
+variant with no runtime payload can now be written either way. A <code>case</code> on
+a <code>bool</code> or on a <code>copy</code> operand is unaffected in meaning: moving a copied
+operand moves nothing.</p>
+<p>Elaboration drops a value of an enum type that is not plain with a <code>case</code>
+on <code>move p</code> whose every arm has a binder list naming every runtime payload
+field, plain ones included. Each arm drops its bound fields in order, ends
+each, and jumps to a join point where the rest of the block continues.
+<code>p</code> is moved on every path into the join, so the join lists nothing for
+it. A permission the arm takes into <code>L</code> is dropped as a permission is: an
+error if it is linear, as for any value holding one (the drop row's &quot;An
+error if <code>T</code> is linear&quot;). For an enum that implements <code>Drop</code>, the <code>case</code>
+follows the call of its <code>drop</code>, as &quot;the drops of its fields&quot; follow it for
+a struct. A payload of an enum type is dropped by the same rule, so a
+nested enum gives nested <code>case</code>s, one level per enum in the type; a
+recursive enum's recursion goes through a box, whose drop is a call. The
+match compiler is unchanged: a source <code>match</code> arm that binds nothing still
+writes <code>V =&gt;</code>.</p>
+<p>A <code>!Discard</code> enum's obligation is consumed by a moving arm, as it is today
+by an arm that binds a payload: a by-value <code>match</code> is its explicit
+destructuring. Its drop is still an error (the drop row).</p>
+<h3>Why a binder list</h3>
+<p>The owner chose this, K1 (a) of issue <code>core-case-consume.md</code>, over two
+alternatives:</p>
+<ul>
+<li><strong><code>end</code> accepts a known payloadless variant.</strong> <code>end x</code> would also accept
+<code>x</code> when a fact in <code>L</code> says its value is a variant with no payload that
+needs a drop. The checker would need a proof search in <code>end</code>, and Lean
+and Rust would have to agree on it.</li>
+<li><strong>A by-value <code>case</code> always moves.</strong> Simpler to state, but a <code>match</code> that
+uses its scrutinee in an arm that binds nothing (<code>None =&gt; s.head</code>, as
+<code>values.match.move</code> allows) would need a <code>case</code> on the place instead.</li>
+</ul>
+<p>With a binder list, the checker reads the arm's form, and the existing
+rule for arms with a payload is unchanged.</p>
+<h2>Rules</h2>
+<table>
+<thead>
+<tr>
+  <th>Rule</th>
+  <th>Examples</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>core.check.case</code></td>
+  <td><code>litmus/core-case-consume/generic-enum-ignored.accept.prvb</code>, <code>litmus/core-case-consume/nested-enum-ignored.accept.prvb</code>, <code>litmus/core-case-consume/generic-enum-matched.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>elab.table</code></td>
+  <td><code>litmus/core-case-consume/generic-enum-ignored.accept.prvb</code>, <code>litmus/core-case-consume/nested-enum-ignored.accept.prvb</code>, <code>litmus/core-case-consume/generic-enum-field-dropped.accept.prvb</code>, <code>litmus/core-case-consume/dropped-in-loop.accept.prvb</code>, <code>litmus/core-case-consume/overwritten.accept.prvb</code>, <code>litmus/core-case-consume/linear-payload-not-dropped.reject.prvb</code></td>
+</tr>
+</tbody>
+</table>
+<p><code>generic-enum-matched.reject</code> is rejected by <code>values.open.join</code>, before
+and after this RFC: it marks the boundary that a consuming arm in Core
+does not make a one-path move legal at the surface (K2).</p>
+<p>The existing <code>litmus/values-match/match-moves-per-arm.accept.prvb</code> keeps
+its meaning: its <code>None</code> arm is <code>V =&gt;</code> and leaves <code>s.head</code> in place.</p>
+<p><code>linear-payload-not-dropped</code> is rejected by the drop row as today: the
+drop of <code>m</code> reaches a payload of a type parameter marked <code>?Discard</code>. No
+other surface program is rejected by the revision of <code>core.check.case</code>,
+since elaboration writes the binder lists, so its rejections are Core
+level. Its Core rejections (an empty list for a variant with a
+runtime payload, a list of the wrong length, a moved scrutinee used in an
+arm with a binder list) are added to <code>litmus-chapter13/</code> by the build PR
+from the Lean model; a design PR does not touch <code>lean/</code>.</p>
+<h2>Interactions</h2>
+<table>
+<thead>
+<tr>
+  <th>Area</th>
+  <th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Types and interfaces</td>
+  <td>None. Plainness is chapter 13's definition.</td>
+</tr>
+<tr>
+  <td>Contracts, logic and proofs</td>
+  <td>None. The arm's fact <code>h: @(t === V(..))</code> is the same in both forms.</td>
+</tr>
+<tr>
+  <td>Ownership and permissions</td>
+  <td>A moving arm takes the payload's permissions into <code>L</code>, closing a gap where today's binding arm kept only their snapshots. An enum holding a linear permission has no drop, as before.</td>
+</tr>
+<tr>
+  <td>Erasure and runtime behavior</td>
+  <td><code>core.dyn.erasure</code> and <code>core.dyn.steps</code> are unchanged: the <code>case</code> is a match on the tag, and an arm <code>V() =&gt;</code> runs no code for the move. Lowering to the IR (the erasure crate) reads the optional list.</td>
+</tr>
+<tr>
+  <td>Modules, compilation and caching</td>
+  <td>The JSON form of a by-value arm's binders becomes optional (<code>null</code> for <code>V =&gt;</code>). The form has no version number; the Lean export, the Rust form, the IR lowering and both Core printers (<code>V =&gt;</code> and <code>V() =&gt;</code>) change together in the build.</td>
+</tr>
+<tr>
+  <td>C interoperability</td>
+  <td>None.</td>
+</tr>
+<tr>
+  <td>Closures</td>
+  <td>None.</td>
+</tr>
+<tr>
+  <td>Diagnostics</td>
+  <td>None: elaboration writes the lists. A Core rejection is an internal error.</td>
+</tr>
+<tr>
+  <td>Trust model and Lean model</td>
+  <td>The Lean CoreSpec relation and executable checker change first, then the Rust checker; the Lean/Rust differential test covers it.</td>
+</tr>
+</tbody>
+</table>
+<h2>Alternatives</h2>
+<p>See &quot;Why a binder list&quot;. Leaving the rule as it is would leave generic
+enums without drops.</p>
+<h2>Prior art</h2>
+<p>Rust's MIR drops an enum through drop glue that switches on the
+discriminant and drops the fields of the active variant. This RFC writes
+that glue as a <code>case</code> whose arms consume the value. Rust also allows a
+<code>match</code> that moves its scrutinee on some paths only, by drop flags;
+Proverb has none (<code>values.open.join</code>), which is why that stays rejected.</p>
+<h2>Unresolved questions</h2>
+<p>K1 is decided (a) (issue <code>core-case-consume.md</code>). K2, a by-value <code>match</code> that
+moves a non-plain scrutinee on some paths only, is recorded there and left
+open: it is a surface question that needs its own proposal.</p>
+<p>Implementation, once accepted: Lean <code>Syntax</code>/<code>Rules</code>/<code>Exec</code> (an arm's
+binders become optional; <code>armState</code> moves the scrutinee and takes the
+payload's permissions when they are present), the chapter 13 export,
+fixtures and printer; the Rust chapter 13 form, checker and printer; the
+IR lowering; then elaboration's enum drops.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

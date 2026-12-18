@@ -1,0 +1,527 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RFC 0017: Charter, asset, deed and stake; `perm` records · Proverb</title>
+<meta name="description" content="RFC 0017: Charter, asset, deed and stake; `perm` records · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/rfcs/0017-charter-deed-vocabulary.md">View source ↗</a></div>
+<h1>RFC 0017: Charter, asset, deed and stake; `perm` records</h1>
+<article><ul>
+<li><strong>Status:</strong> accepted</li>
+<li><strong>Issue:</strong> issues/charter-deed-vocabulary.md</li>
+<li><strong>Supersedes:</strong> none</li>
+</ul>
+<h2>Summary</h2>
+<p>This RFC renames the vocabulary of the permission algebra and gives
+permission records their own declaration keyword. It changes spellings and
+rule identifiers. It changes no rule's meaning, with one exception: a
+permission record is always <code>Logical</code>, where the previous spelling wrote
+the class. It also extends the RFC process so that an RFC can record
+renamed and reworded rules.</p>
+<table>
+<thead>
+<tr>
+  <th>Before</th>
+  <th>After</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>trait Resource</code></td>
+  <td><code>trait Charter</code></td>
+</tr>
+<tr>
+  <td><code>Loc&lt;R&gt;</code>, a location</td>
+  <td><code>Asset&lt;C&gt;</code>, an asset</td>
+</tr>
+<tr>
+  <td><code>Token&lt;R&gt;(loc, v)</code>, a token</td>
+  <td><code>Deed&lt;C&gt;(asset, stake)</code>, a deed</td>
+</tr>
+<tr>
+  <td>a contribution</td>
+  <td>a stake</td>
+</tr>
+<tr>
+  <td>the token rules</td>
+  <td>the deed rules</td>
+</tr>
+<tr>
+  <td>a resource step</td>
+  <td>a permission step</td>
+</tr>
+<tr>
+  <td><code>Scope::Token&lt;k&gt;</code>, <code>Assurance::Token</code></td>
+  <td><code>Scope::Deed&lt;k&gt;</code>, <code>Assurance::Deed</code></td>
+</tr>
+<tr>
+  <td><code>#[derive(Logical)] struct Name(indices) { fields }</code></td>
+  <td><code>perm Name(indices) { fields }</code></td>
+</tr>
+</tbody>
+</table>
+<p>Create, Split, Join, Validate, Update and Validate-two keep their names.</p>
+<p>The owner requested the rename and settled each choice in this table on
+2026-12-08. The specification, the Lean model, the compiler, the standard
+library and the examples are changed together by a design pull request and
+a build pull request. The validation that was run is stated in those pull
+requests, not here.</p>
+<h2>Motivation</h2>
+<p>The algebra's words were borrowed from separation-logic papers and each
+collided with a more common meaning. &quot;Token&quot; also names what the lexer
+produces, &quot;location&quot; also names a position in source text, and &quot;resource&quot;
+is ordinary English for anything a program holds. A reader of</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>tok: Token&lt;Credits&gt;(pool.loc, share(left))</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>had to know which sense was meant. The new words name the roles directly:
+a <em>charter</em> says how ownership of one kind of thing combines and which
+combinations are valid; an <em>asset</em> is one thing governed by a charter; a
+<em>deed</em> is the permission that records a holder's <em>stake</em> in an asset.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>deed: Deed&lt;Credits&gt;(pool.asset, share(left))</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>A record with indices was written as a struct with a parenthesized index
+list. Every such record in the specification, the standard library and
+the examples was a logical wrapper around a deed, so the declaration is a
+permission in everything but its keyword.</p>
+<h2>Design</h2>
+<h3>Vocabulary</h3>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>trait Charter: Logical { .. }                     // was Resource
+struct Asset&lt;C: ?Discard + Charter&gt; { .. }        // was Loc&lt;R&gt;
+perm Deed&lt;C: ?Discard + Charter&gt;(asset: Asset&lt;C&gt;, stake: C);   // was Token&lt;R&gt;(loc, value)</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>Only the algebra's sense of each word changes. A lexer token, a source
+location and &quot;resource&quot; in its ordinary sense keep their words.</p>
+<p>&quot;Token&quot; was also used for any permission: the permission a scope's <code>enter</code>
+gives, the memory permissions of chapter 9, the associated permission of
+<code>Scope</code> and of <code>Assurance</code>. Those uses become &quot;deed&quot;, except in the core:
+the core does not know which permission a scope's <code>enter</code> gives, so its
+rule names it the <em>pinned permission</em> (<code>core.check.enter.pinned</code>). A logic fn with a
+permission in its signature was a &quot;resource step&quot;; it is a <em>permission
+step</em>. The six trusted primitive steps are the <em>deed rules</em>.</p>
+<h3>Permission records</h3>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>perm Budget(pool: Asset&lt;Credits&gt;) {
+    left: Nat,
+    deed: Deed&lt;Credits&gt;(pool, Credits { n: left }),
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p><code>perm Name(indices) { fields }</code> declares a permission record
+(<code>perm.record</code>). It is a struct whose type is written <code>Name(indices)</code>. It
+is always <code>Logical</code>, so <code>#[derive(Logical)]</code> is not written; other classes,
+such as <code>!Discard</code>, are written with <code>#[derive(..)]</code> as before.</p>
+<p><code>struct Name(index: T) { .. }</code> is rejected with a fix that writes <code>perm</code>.
+There is no period in which both spellings are accepted.</p>
+<p>The settled forms are unchanged: <code>struct Name { .. }</code>, a struct indexed
+through its generics such as <code>struct NodeId&lt;g: GraphId&gt; { .. }</code>, and the
+bodiless primitive <code>perm Name(indices);</code>.</p>
+<h3>Rule identifiers</h3>
+<p>The renamed rules are listed under <a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/rfcs/0017-charter-deed-vocabulary.md#renamed-rules">Renamed rules</a>, and
+the rules whose text changes only in vocabulary under
+<a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/rfcs/0017-charter-deed-vocabulary.md#reworded-rules">Reworded rules</a>.</p>
+<h3>Process: renaming and rewording rules</h3>
+<p>The RFC process had no way to record a change that renames a rule or
+changes only its words. A renamed rule looked like a new rule with no
+examples, and a reworded rule had to be claimed by a Rules row with
+examples even where the frozen inventory had none. This RFC adds two
+optional sections to an RFC, and <code>cargo xtask check</code> and <code>pr-check</code> read
+them.</p>
+<ul>
+<li><code>## Renamed rules</code> is a table of the old identifier and the new one. The
+new identifier inherits the standing of the old: a rule renamed from the
+frozen inventory needs no Rules row. The old identifier may not remain
+in the specification.</li>
+<li><code>## Reworded rules</code> lists rules whose text changes and whose meaning does
+not. <code>pr-check</code> accepts a change to such a rule in a pull request that
+changes the RFC. The list is a claim the owner reviews: it authorizes no
+change of meaning.</li>
+</ul>
+<h2>Rules</h2>
+<table>
+<thead>
+<tr>
+  <th>Rule</th>
+  <th>Examples</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>perm.record</code></td>
+  <td><code>litmus/perm-record/declared.accept.prvb</code>, <code>litmus/perm-record/struct-with-indices.reject.prvb</code></td>
+</tr>
+</tbody>
+</table>
+<h2>Renamed rules</h2>
+<table>
+<thead>
+<tr>
+  <th>Before</th>
+  <th>After</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>perm.resource</code></td>
+  <td><code>perm.charter</code></td>
+</tr>
+<tr>
+  <td><code>perm.resource.empty</code></td>
+  <td><code>perm.charter.empty</code></td>
+</tr>
+<tr>
+  <td><code>perm.loc</code></td>
+  <td><code>perm.asset</code></td>
+</tr>
+<tr>
+  <td><code>perm.token</code></td>
+  <td><code>perm.deed</code></td>
+</tr>
+<tr>
+  <td><code>logic.kept.token</code></td>
+  <td><code>logic.kept.deed</code></td>
+</tr>
+<tr>
+  <td><code>ops.using.token</code></td>
+  <td><code>ops.using.deed</code></td>
+</tr>
+<tr>
+  <td><code>mem.tokens</code></td>
+  <td><code>mem.deeds</code></td>
+</tr>
+<tr>
+  <td><code>core.check.enter.token</code></td>
+  <td><code>core.check.enter.pinned</code></td>
+</tr>
+</tbody>
+</table>
+<h2>Reworded rules</h2>
+<table>
+<thead>
+<tr>
+  <th>Rule</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>overview.sorts</code></td>
+</tr>
+<tr>
+  <td><code>overview.partial</code></td>
+</tr>
+<tr>
+  <td><code>types.logical.snapshot.perm</code></td>
+</tr>
+<tr>
+  <td><code>types.logical.opaque</code></td>
+</tr>
+<tr>
+  <td><code>types.param.perm</code></td>
+</tr>
+<tr>
+  <td><code>fn.contract.explicit</code></td>
+</tr>
+<tr>
+  <td><code>logic.fn.kinds</code></td>
+</tr>
+<tr>
+  <td><code>logic.fn.step.results</code></td>
+</tr>
+<tr>
+  <td><code>logic.fn.step.calls</code></td>
+</tr>
+<tr>
+  <td><code>ops.using</code></td>
+</tr>
+<tr>
+  <td><code>perm.value</code></td>
+</tr>
+<tr>
+  <td><code>perm.index-eq</code></td>
+</tr>
+<tr>
+  <td><code>perm.invariant</code></td>
+</tr>
+<tr>
+  <td><code>perm.rules</code></td>
+</tr>
+<tr>
+  <td><code>perm.rules.validate-two</code></td>
+</tr>
+<tr>
+  <td><code>perm.rules.validate-two.borrowed</code></td>
+</tr>
+<tr>
+  <td><code>perm.define</code></td>
+</tr>
+<tr>
+  <td><code>perm.state</code></td>
+</tr>
+<tr>
+  <td><code>perm.state.why</code></td>
+</tr>
+<tr>
+  <td><code>perm.state.choose</code></td>
+</tr>
+<tr>
+  <td><code>mem.model</code></td>
+</tr>
+<tr>
+  <td><code>mem.cell.origin</code></td>
+</tr>
+<tr>
+  <td><code>mem.no-local-ptr</code></td>
+</tr>
+<tr>
+  <td><code>mem.frac</code></td>
+</tr>
+<tr>
+  <td><code>mem.retype</code></td>
+</tr>
+<tr>
+  <td><code>mem.abandon</code></td>
+</tr>
+<tr>
+  <td><code>mem.derived</code></td>
+</tr>
+<tr>
+  <td><code>mem.lend.slice</code></td>
+</tr>
+<tr>
+  <td><code>mem.inline</code></td>
+</tr>
+<tr>
+  <td><code>mem.containers.release</code></td>
+</tr>
+<tr>
+  <td><code>life.lend</code></td>
+</tr>
+<tr>
+  <td><code>trust.base</code></td>
+</tr>
+<tr>
+  <td><code>trust.assume.local</code></td>
+</tr>
+<tr>
+  <td><code>trust.conditional</code></td>
+</tr>
+<tr>
+  <td><code>trust.abi.definition</code></td>
+</tr>
+<tr>
+  <td><code>core.shape</code></td>
+</tr>
+<tr>
+  <td><code>core.syntax.types</code></td>
+</tr>
+<tr>
+  <td><code>core.syntax.steps</code></td>
+</tr>
+<tr>
+  <td><code>core.syntax.statements</code></td>
+</tr>
+<tr>
+  <td><code>core.ctx.own.cell</code></td>
+</tr>
+<tr>
+  <td><code>core.check.pack</code></td>
+</tr>
+<tr>
+  <td><code>core.check.call</code></td>
+</tr>
+<tr>
+  <td><code>core.check.release</code></td>
+</tr>
+<tr>
+  <td><code>core.check.enter</code></td>
+</tr>
+<tr>
+  <td><code>core.ghost</code></td>
+</tr>
+<tr>
+  <td><code>core.ghost.homes</code></td>
+</tr>
+<tr>
+  <td><code>core.ghost.heap</code></td>
+</tr>
+<tr>
+  <td><code>core.sound.trusted</code></td>
+</tr>
+<tr>
+  <td><code>core.sound.kernel</code></td>
+</tr>
+<tr>
+  <td><code>elab.table</code></td>
+</tr>
+<tr>
+  <td><code>elab.hold</code></td>
+</tr>
+<tr>
+  <td><code>elab.drop-order</code></td>
+</tr>
+<tr>
+  <td><code>mod.std.trusted</code></td>
+</tr>
+<tr>
+  <td><code>perm.fungible.same.kind</code></td>
+</tr>
+<tr>
+  <td><code>perm.fungible.builtin</code></td>
+</tr>
+<tr>
+  <td><code>perm.root</code></td>
+</tr>
+<tr>
+  <td><code>ops.assurance</code></td>
+</tr>
+<tr>
+  <td><code>mem.alloc.heap</code></td>
+</tr>
+<tr>
+  <td><code>trust.import.roots</code></td>
+</tr>
+<tr>
+  <td><code>ops.try.cleanup</code></td>
+</tr>
+<tr>
+  <td><code>ops.try.join</code></td>
+</tr>
+<tr>
+  <td><code>logic.unfold.checked</code></td>
+</tr>
+<tr>
+  <td><code>logic.unfold.diagnostic</code></td>
+</tr>
+</tbody>
+</table>
+<h2>Interactions</h2>
+<table>
+<thead>
+<tr>
+  <th>Area</th>
+  <th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Types and interfaces</td>
+  <td><code>Charter</code>, <code>Asset</code> and <code>Deed</code> replace three standard names. A permission record is a <code>perm</code>, and is logical</td>
+</tr>
+<tr>
+  <td>Contracts, logic and proofs</td>
+  <td>None beyond the names</td>
+</tr>
+<tr>
+  <td>Ownership and permissions</td>
+  <td>None. The invariant, the six rules and their conditions are unchanged</td>
+</tr>
+<tr>
+  <td>Erasure and runtime behavior</td>
+  <td>None. Permission records were already erased as logical structs</td>
+</tr>
+<tr>
+  <td>Modules, compilation and caching</td>
+  <td>The serialized core spells the renamed constructors and fields with the new words; exported core programs are regenerated</td>
+</tr>
+<tr>
+  <td>C interoperability</td>
+  <td>None</td>
+</tr>
+<tr>
+  <td>Diagnostics</td>
+  <td>Messages use the new words. <code>P0017</code> reports a struct with an index list and offers <code>perm</code></td>
+</tr>
+<tr>
+  <td>Trust model and Lean model</td>
+  <td>The trusted steps are the same six, renamed in <code>design/TRUST.md</code>. The Lean model is renamed with no change to a definition or a proof</td>
+</tr>
+</tbody>
+</table>
+<h2>Alternatives</h2>
+<ul>
+<li><strong>Keep the words.</strong> No migration, and the collisions with lexer tokens
+and source locations remain in every chapter and in the compiler.</li>
+<li><strong>Rename the words and keep <code>struct Name(indices)</code>.</strong> A smaller change,
+but the declaration of a permission would still read as data, and the
+<code>Logical</code> class would still be written on every one.</li>
+<li><strong>Accept both record spellings for a time.</strong> Nothing outside this
+repository uses the old spelling, so a deprecation period buys nothing
+and leaves two spellings to check.</li>
+<li><strong>Let <code>perm</code> take an optional <code>#[derive(Logical)]</code>.</strong> The compiler in
+the build pull request accepts the redundant class without complaint.
+Rejecting it would give one spelling. This is an open choice below.</li>
+</ul>
+<h2>Prior art</h2>
+<p>Iris (Jung et al., &quot;Iris from the ground up&quot;, 2018) calls the algebra a
+resource algebra, its names ghost locations and its ownership assertion
+<code>own</code>. Those are the papers' words for the same structure; this RFC only
+chooses different words for Proverb's source and documents.</p>
+<h2>Unresolved questions</h2>
+<ul>
+<li><strong>Is a redundant <code>#[derive(Logical)]</code> on a <code>perm</code> an error?</strong> Recorded in
+<a href="../../issues/charter-deed-vocabulary/index.html">the decision issue</a>. It blocks
+nothing. The recommendation is to reject it, so that a permission record
+has one spelling.</li>
+<li>Accepted RFCs, dated issue logs and earlier changelog entries keep the
+words they were written with.</li>
+</ul>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

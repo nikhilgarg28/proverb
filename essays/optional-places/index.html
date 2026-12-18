@@ -1,0 +1,492 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A place, or nothing · Proverb</title>
+<meta name="description" content="A place, or nothing · Essays · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop active" href="../../essays/index.html">Essays</a><a class="desktop " href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../essays/index.html">Essays</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/optional-places.md">View source ↗</a></div>
+<h1>A place, or nothing</h1>
+<article><ul>
+<li><strong>Status:</strong> superseded</li>
+</ul>
+<p>Superseded. A lookup that may fail returns <code>Option&lt;Ref&lt;k, V&gt;&gt;</code> under a
+<code>using</code> scope (chapter 10, Lookups); the language has no optional place.
+The text below is kept for its reasoning.
+A study of how Proverb writes what Rust writes as <code>Option&lt;&amp;T&gt;</code> and
+<code>Result&lt;&amp;T, E&gt;</code>. Nothing here is in the specification, and none of the code
+has been checked.</p>
+<h2>The problem</h2>
+<p>A borrow in Proverb is not a value. It is a mode on a parameter, a mode on
+an accessor's result, or a name for a place. An accessor can yield a place,
+or a tuple of places. It cannot yield &quot;a place or nothing&quot;, because that
+would be a value with a reference inside it.</p>
+<p>Three ways to write it are compared on six pieces of code.</p>
+<table>
+<thead>
+<tr>
+  <th></th>
+  <th>Variant</th>
+  <th>Language change</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>A</td>
+  <td><strong>Closure.</strong> The function takes a closure and runs it on the place if there is one</td>
+  <td>None</td>
+</tr>
+<tr>
+  <td>B</td>
+  <td><strong>Check, then access.</strong> One call answers the question and gives a fact or a handle; a second, which cannot fail, yields the place</td>
+  <td>None</td>
+</tr>
+<tr>
+  <td>C</td>
+  <td><strong>A result form for &quot;place or else&quot;.</strong> Written <code>-&gt; ?&amp;T</code> or <code>-&gt; &amp;T else E</code>, usable only where the call is written</td>
+  <td>A new result form and three ways to consume it</td>
+</tr>
+</tbody>
+</table>
+<p>For C, the consuming forms are <code>let x = &amp;f() else { .. };</code> where the block
+must leave, <code>if let x = &amp;f() { .. } else { .. }</code>, and <code>let x = &amp;f()?;</code>.</p>
+<h2>1. The first element, leaving early if there is none</h2>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>rust</summary>
+<div class="slip"><pre>// Rust
+let Some(x) = v.first() else { return 0 };
+score(x) + bonus</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>// A: closure
+match v.first(|x| score(x)) {             // Option&lt;u32&gt;
+    Some(s) =&gt; s + bonus,
+    None =&gt; 0,
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>// B: check, then access
+if v.len() == 0 { return 0; }
+score(&amp;v[0]) + bonus                      // the bound follows from the test</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>// C: place or else
+let x = &amp;v.first() else { return 0 };
+score(x) + bonus</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>A turns the early exit inside out: whatever uses <code>x</code> must be inside the
+closure, and the function's own <code>return</code> is not available there. B is the
+shortest and is how Proverb code already reads.</p>
+<h2>2. A lookup that is an error when it misses</h2>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>rust</summary>
+<div class="slip"><pre>// Rust
+let user = users.get(&amp;id).ok_or(Error::NoUser(id))?;
+audit(user);
+send(user, msg)</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>// A: closure
+match users.with(&amp;id, |user, here| { audit(user); send(user, msg) }) {
+    Some(r) =&gt; r,
+    None =&gt; Err(Error::NoUser(id)),
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>// B: check, then access
+let slot = users.find(&amp;id).ok_or(Error::NoUser(id))?;     // Option&lt;Slot&gt;, a plain value
+let user = &amp;users[slot];                                  // no search and no failure
+audit(user);
+send(user, msg)</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>// C: place or else
+let user = &amp;users.get(&amp;id) else { return Err(Error::NoUser(id)) };
+audit(user);
+send(user, msg)</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p><code>find</code> gives a handle and the fact that it is valid for this map as it is
+now. <code>users[slot]</code> needs that fact. If the map is changed in between, the
+fact is about an old version and the access is rejected, which is the
+right answer.</p>
+<p>In A the proof that <code>user</code> is the entry for <code>id</code> has to be passed as a
+second closure argument, <code>here</code>, because a closure type has no contract.</p>
+<h2>3. Changing an entry, or inserting it</h2>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>rust</summary>
+<div class="slip"><pre>// Rust
+if let Some(c) = counts.get_mut(&amp;word) { *c += 1 } else { counts.insert(word, 1); }</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>// A: closure
+if !counts.with_mut(&amp;word, |c| { c += 1; }) { counts.insert(word, 1); }</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>// B: check, then access
+match counts.find(&amp;word) {
+    Some(slot) =&gt; counts[slot] += 1,
+    None =&gt; counts.insert(word, 1),
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>// C: place or else
+if let c = &amp;mut counts.get_mut(&amp;word) { c += 1; } else { counts.insert(word, 1); }</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>All three are fine. Nothing leaves early, so the closure costs nothing
+here. In each, the map is free again in the &quot;missing&quot; branch.</p>
+<h2>4. A result with an error</h2>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>rust</summary>
+<div class="slip"><pre>// Rust
+let text = std::str::from_utf8(bytes)?;
+parse(text)</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>// A: closure
+str::from_utf8(bytes, |text| parse(text))?          // Result&lt;R, Utf8Error&gt;; `?` cannot be used inside</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>// B: check, then access
+utf8_check(bytes)?;                                 // Result&lt;(), Utf8Error&gt;; success gives @(utf8(bytes))
+let text = &amp;str::from(bytes);                       // needs that fact; cannot fail
+parse(text)</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>// C: place or else
+let text = &amp;str::from_utf8(bytes)?;                 // fn from_utf8(b: &amp;[u8]) -&gt; &amp;str else Utf8Error
+parse(text)</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>B is the natural form in a language with proofs: validation is a function
+whose success is a fact, and the conversion is then unconditional. The
+check and the use are separate, so one check serves many uses.</p>
+<h2>5. Text after a prefix</h2>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>rust</summary>
+<div class="slip"><pre>// Rust
+if let Some(rest) = line.strip_prefix(&#34;GET &#34;) { route(rest) } else { reject() }</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>// A: closure
+line.strip_prefix(&#34;GET &#34;, |rest| route(rest)).unwrap_or_else(|| reject())</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>// B: check, then access
+if line.starts_with(&#34;GET &#34;) { route(&amp;line[4..]) } else { reject() }</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>// C: place or else
+if let rest = &amp;line.strip_prefix(&#34;GET &#34;) { route(rest) } else { reject() }</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p><code>starts_with</code> gives the fact that position 4 is a character boundary, so
+the slice in B needs no <code>assert</code>. The <code>4</code> repeats the literal's length; a
+library form that returns the offset avoids that.</p>
+<h2>6. Going through a collection, stopping early</h2>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>rust</summary>
+<div class="slip"><pre>// Rust
+for user in &amp;users { if user.expired() { return Err(Error::Expired(user.id)); } }</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>// A: closure
+users.each(|user| { if user.expired() { /* cannot return from the function here */ } });</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>// B: walk by handle
+let mut at = users.first_slot();                    // Option&lt;Slot&gt;
+while let Some(slot) = at {
+    let user = &amp;users[slot];
+    if user.expired() { return Err(Error::Expired(user.id)); }
+    at = users.next_slot(slot);
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>// C: place or else
+// No form. An iterator that hands out `?&amp;T` would have to hold a borrow of the collection.</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>Only B iterates by reference with ordinary control flow, and it is verbose.
+But it is a fixed pattern, so it can be what <code>for x in &amp;xs</code> means:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>trait Walk {
+    type Slot: Copy;
+    type Item;
+    fn first_slot(&amp;self) -&gt; Option&lt;Slot&gt;;
+    fn next_slot(&amp;self, s: Slot) -&gt; Option&lt;Slot&gt;;
+    fn at(&amp;self, s: Slot) -&gt; &amp;Item;
+}
+
+for user in &amp;users { if user.expired() { return Err(Error::Expired(user.id)); } }</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>The loop borrows the collection by <code>&amp;</code> for its whole extent, so the facts
+that keep each slot valid survive from one step to the next with nothing
+written. This would answer the open question about <code>for x in &amp;xs</code>.</p>
+<h2>Findings</h2>
+<table>
+<thead>
+<tr>
+  <th></th>
+  <th>A: closure</th>
+  <th>B: check, then access</th>
+  <th>C: place or else</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Language change</td>
+  <td>None</td>
+  <td>None</td>
+  <td>A result form, two spellings, three consuming forms</td>
+</tr>
+<tr>
+  <td><code>return</code>, <code>break</code>, <code>?</code> in the &quot;found&quot; code</td>
+  <td>Not available</td>
+  <td>Ordinary</td>
+  <td>Ordinary</td>
+</tr>
+<tr>
+  <td>Facts about the place</td>
+  <td>An extra closure argument</td>
+  <td>From the check, as any fact</td>
+  <td>From the result's contract</td>
+</tr>
+<tr>
+  <td>Lines against Rust</td>
+  <td>More when leaving early; equal otherwise</td>
+  <td>One more in cases 2 and 4; fewer in case 1</td>
+  <td>Equal</td>
+</tr>
+<tr>
+  <td>Cost at run time</td>
+  <td>None</td>
+  <td>None where the handle makes access direct; a repeated test if a library offers only a predicate</td>
+  <td>None</td>
+</tr>
+<tr>
+  <td>Iteration by reference</td>
+  <td>Without early exit</td>
+  <td>Yes, and can back <code>for x in &amp;xs</code></td>
+  <td>No</td>
+</tr>
+<tr>
+  <td>Reads like Rust</td>
+  <td>No</td>
+  <td>Partly</td>
+  <td>Yes</td>
+</tr>
+<tr>
+  <td>Risk of confusion</td>
+  <td>Low</td>
+  <td>Low</td>
+  <td>The result looks like a value and is not one</td>
+</tr>
+</tbody>
+</table>
+<ol>
+<li><strong>B covers every case with no language change.</strong> It leans on what
+Proverb already does well: a check produces a fact, and the access that
+needs the fact cannot fail. Its cost is a second line where Rust has
+one, and the library work of giving each collection a handle type.</li>
+<li><strong>A is the weakest where code leaves early</strong>, which is the most common
+shape, and is fine for a short computation or an update in place.</li>
+<li><strong>C is the closest to Rust and buys the least.</strong> Everything it does, B
+does in at most one more line, and it does not reach iteration.</li>
+<li><strong>Iteration needs handles whichever is chosen.</strong></li>
+<li><strong>None of them stores a borrow.</strong> A struct that keeps borrowed text or
+borrowed elements uses <code>Ref&lt;k, T&gt;</code> from the lifetime library.</li>
+</ol>
+<p>A handle here is not a bare index. It is a <code>Copy</code> value whose validity is a
+fact about one collection at one version. Using it needs no <code>assert</code>, and
+using it after the collection changed is rejected. For a vector or a
+string the handle is an offset; for a map it is a typed slot.</p>
+<h2>Recommendation</h2>
+<p>Make B the convention of the standard library: a function that would
+return <code>Option&lt;&amp;T&gt;</code> in Rust returns a handle or a fact, and a second
+accessor yields the place. Offer A beside it where a closure reads well
+(<code>with_mut</code>, <code>each</code>). Do not add C. Define <code>for x in &amp;xs</code> over a handle
+trait.</p>
+<h2>Not done</h2>
+<ul>
+<li>How a map's slot stays valid, and what its validity fact says, is not
+written.</li>
+<li><code>Walk</code> for a collection whose handles are not <code>Copy</code> values is not
+considered.</li>
+<li>Whether <code>utf8_check(bytes)?</code> leaves its fact in scope after <code>?</code> relies on
+<code>ops.try.fact</code> and is not checked against that rule's wording.</li>
+</ul>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

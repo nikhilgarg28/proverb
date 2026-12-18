@@ -1,0 +1,90 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ending an enum value in an arm with no payload · Proverb</title>
+<meta name="description" content="Ending an enum value in an arm with no payload · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/core-case-consume.md">View source ↗</a></div>
+<h1>Ending an enum value in an arm with no payload</h1>
+<article><ul>
+<li><strong>Kind:</strong> decision</li>
+<li><strong>Status:</strong> closed</li>
+<li><strong>Closed by:</strong> the owner’s acceptance of RFC 0034 on 2026-12-09, recorded on PR #139; K2 is left to a future proposal</li>
+<li><strong>Blocks:</strong> drops of enum values in elaboration (RFC 0034 build)</li>
+<li><strong>Rules:</strong> <code>core.check.case</code>, <code>elab.table</code></li>
+</ul>
+<p>A by-value <code>case</code> moves its scrutinee only in arms that bind a payload
+field, so in an arm for a variant with no runtime payload a non-plain enum
+value stays whole and nothing can end it: <code>end</code> needs a plain type, and a
+drop of it is the same <code>case</code> again.</p>
+<h2>K1: how Core ends the value in such an arm</h2>
+<ul>
+<li>(a) An arm written with a binder list moves the scrutinee, even an
+empty list: <code>V() =&gt;</code>. <code>V =&gt;</code> leaves it.</li>
+<li>(b) <code>end x</code> accepts <code>x</code> when a fact says its value is a variant with no
+payload that needs a drop.</li>
+<li>(c) A by-value <code>case</code> moves its scrutinee in every arm.</li>
+</ul>
+<p>Recommended: (a). It keeps today's rule for arms with a payload, writes
+the move in the program, and needs no proof search in <code>end</code>.</p>
+<p>Decided: (a).</p>
+<h2>K2: a by-value match that moves on some paths only</h2>
+<p><code>match m { Just(x) =&gt; .., Nothing =&gt; .. }</code> on a non-plain <code>m</code> moves <code>m</code> in
+one arm only, and <code>values.open.join</code> rejects it (P0305, no run-time drop
+flags). Options include: elaboration writes <code>Nothing() =&gt;</code> whenever every
+other arm leaves the scrutinee moved; a surface rule that a by-value match
+moves its scrutinee in every arm; or no change. Left open: a surface
+question for its own proposal. RFC 0034 does not change it.</p>
+<h2>Log</h2>
+<h3>2026-12-09, project thread</h3>
+<p>Found while building enum drops in elaboration: <code>fn ignore&lt;T&gt;(m: Maybe&lt;T&gt;) {}</code> has no Core translation. K1 put to the owner with (a)
+recommended; RFC 0034 drafts (a).</p>
+<h3>2026-12-09, RFC 0034 review</h3>
+<p>A fresh adversarial review found 10 issues, all addressed: the one-path
+match example is a P0305 reject (K2 recorded); a moving arm takes the
+payload's permissions into <code>L</code>; <code>!Discard</code>, <code>Drop</code>, nested, loop and
+overwrite cases are stated or exemplified; the spec text spells out the
+binders, ends and join; printers and IR lowering are in the plan; the
+notation follows the grammar. RFC marked proposed.</p>
+<h3>2026-12-09, K1 decided</h3>
+<p>The owner chose K1 (a) (05:52 UTC), after an explanation that <code>V()</code>
+takes the value apart with no fields to bind and so moves it, while <code>V</code>
+only tests the tag. K2 stays open.</p>
+<h3>2026-12-09, accepted</h3>
+<p>The owner accepted RFC 0034 (2026-12-09, 05:56 UTC) with K1 (a). K2 is
+not part of it.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

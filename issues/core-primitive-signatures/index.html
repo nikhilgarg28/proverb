@@ -1,0 +1,156 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The core accepts primitives the interpreter cannot execute · Proverb</title>
+<meta name="description" content="The core accepts primitives the interpreter cannot execute · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/core-primitive-signatures.md">View source ↗</a></div>
+<h1>The core accepts primitives the interpreter cannot execute</h1>
+<article><ul>
+<li><strong>Kind:</strong> soundness</li>
+<li><strong>Status:</strong> closed</li>
+<li><strong>Closed by:</strong> the M1 prerequisite fixing primitive signatures and literal bounds in Lean and both Rust checkers</li>
+<li><strong>Rules:</strong> <code>core.check.prim</code>, <code>core.dyn.stuck</code>, <code>core.sound.statement</code>, <code>types.primitive</code>, <code>types.logical.snapshot</code></li>
+</ul>
+<h2>What is accepted</h2>
+<p>At <code>e4202e6</code>, the Lean checker and both Rust core checkers accept a runtime
+<code>add</code> applied to two booleans and an unknown primitive applied to integers.
+The Lean interpreter gets stuck on both. The checkers compare operand
+types but do not establish that the operation exists and accepts that type.</p>
+<p>The checkers also accept a natural literal outside the range of <code>u32</code> as a
+runtime <code>u32</code>. The interpreter returns its unbounded value. C generation
+with <code>uint32_t</code> cannot preserve that result.</p>
+<p>There is a related result-type defect: runtime <code>ne</code> on integers returns a
+boolean in the interpreter, but the checker gives it the operand type.</p>
+<h2>Reproducers</h2>
+<p>Save this as a Lean file and run <code>lake env lean &lt;file&gt;</code> from <code>lean/</code> after
+building the model. These are core programs, not surface syntax.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>lean</summary>
+<div class="slip"><pre>import Proverb.Litmus
+open Proverb Proverb.Litmus
+
+def badBoolAdd := prog .bool [
+  letv &#34;x&#34; .bool (.prim &#34;add&#34; (.bool true) (.bool false)),
+  .ret (cp &#34;x&#34;) []]
+def badOpcode := prog u32 [
+  letv &#34;x&#34; u32 (.prim &#34;mystery&#34; (.nat 1) (.nat 2)),
+  .ret (cp &#34;x&#34;) []]
+def oversizedLiteral := prog u32 [.ret (.nat 4294967296) []]
+def neResult := prog .bool [
+  letv &#34;x&#34; .bool (.prim &#34;ne&#34; (.nat 1) (.nat 2)),
+  .ret (cp &#34;x&#34;) []]
+
+#eval checkProgram badBoolAdd
+#eval runMain badBoolAdd
+#eval checkProgram badOpcode
+#eval runMain badOpcode
+#eval checkProgram oversizedLiteral
+#eval runMain oversizedLiteral
+#eval checkProgram neResult
+#eval runMain neResult</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>Observed results:</p>
+<table>
+<thead>
+<tr>
+  <th>Program</th>
+  <th>Lean checker</th>
+  <th>Lean interpreter</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>badBoolAdd</code></td>
+  <td>accept</td>
+  <td>stuck: primitive add applied to the wrong values</td>
+</tr>
+<tr>
+  <td><code>badOpcode</code></td>
+  <td>accept</td>
+  <td>stuck: primitive mystery applied to the wrong values</td>
+</tr>
+<tr>
+  <td><code>oversizedLiteral</code></td>
+  <td>accept</td>
+  <td>returns 4294967296</td>
+</tr>
+<tr>
+  <td><code>neResult</code></td>
+  <td>reject: assignment has wrong type</td>
+  <td>returns true</td>
+</tr>
+</tbody>
+</table>
+<p>Equivalent serialized versions of the first three programs also print
+<code>compiler: accept</code> and <code>reference: accept</code> with <code>cargo xtask check-core</code>.</p>
+<h2>Impact and work needed</h2>
+<p>The first two cases violate the no-stuck-state claim without relying on
+a false trusted contract. The third violates the bounded runtime integer
+representation. Backend code should not silently reinterpret these
+accepted inputs.</p>
+<p>Define the supported primitive signatures for the current model, check
+operand and result types, and check runtime literal bounds. Add model and
+compiler regressions and extend random generation or mutation checks to
+exercise those boundaries. Extend the runtime fragment only through the
+model-first process; arbitrary <code>Int(width)</code> annotations in the serialized
+format do not establish that every width is implemented.</p>
+<h2>Log</h2>
+<h3>2026-11-30, M1 repository inspection</h3>
+<p>Reproduced the four cases with Lean 4.36.0 and the first three with both
+Rust checkers. Existing tests still pass: the Rust workspace, all 52 Lean
+litmus programs, and the model's 20,000 random programs (15,522 accepted,
+4,478 rejected; no accepted generated program gets stuck). The owner was
+asked whether to repair these defects before lowering in the M1 build PR
+or keep the fixes separate and reject unsupported input at the backend.</p>
+<h3>2026-11-30, M1 implementation</h3>
+<p>The owner approved fixing these defects before lowering. Lean and both
+Rust checkers now restrict runtime primitives to their modelled operand
+and result types and reject runtime literals above <code>u32::MAX</code>. <code>ne</code> returns
+bool. Nine new primitive litmus programs cover the failures and valid
+boundaries. Random generation now independently varies primitive names,
+operand types and boundary literals.</p>
+<p>Removing either primitive validation or the literal bound from Lean, and
+then separately from the optimized Rust checker, makes the tests fail.
+The restored checkers agree on 20,000 random programs: 14,542 accepted and
+5,458 rejected. No accepted generated program gets stuck in Lean.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

@@ -1,0 +1,242 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RFC 0033: Shifts by their mathematical meaning · Proverb</title>
+<meta name="description" content="RFC 0033: Shifts by their mathematical meaning · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/rfcs/0033-shift-meaning.md">View source ↗</a></div>
+<h1>RFC 0033: Shifts by their mathematical meaning</h1>
+<article><ul>
+<li><strong>Status:</strong> accepted</li>
+<li><strong>Issue:</strong> issues/shift-meaning.md</li>
+<li><strong>Supersedes:</strong> none</li>
+</ul>
+<h2>Summary</h2>
+<p><code>x &lt;&lt; n</code> means <code>x * 2^n</code> and <code>x &gt;&gt; n</code> means <code>floor(x / 2^n)</code>, for every
+count. A left shift is arithmetic like <code>*</code>: it aborts when its exact result
+does not fit, and it is proved, with no test, where facts show it fits.
+Wrapping stays explicit through <code>wrapping_shl</code>. A right shift always fits
+and has no obligation. The shift methods follow the same reading.</p>
+<p>This changes accepted decisions T17-T18 of RFC 0005, which made shifts
+require a count below the width, drop bits without notice, and reduce
+counts modulo the width in the wrapping methods, and the sentence of RFC
+0009 that 128-bit shift counts need a proof of being below 128. The owner decided the new
+meaning on 2026-12-09, in the project chat. Accepting this RFC authorizes
+the revised text of <code>ops.int.bits</code>, <code>ops.int.shift-methods</code>,
+<code>ops.result-facts</code>, <code>logic.runtime-arith</code> and the shift rows of
+<code>ops.split</code>, and the changed examples below.</p>
+<p>The chapter 13 core and runtime implement this meaning in PR #132, which is
+not merged and is not under this branch: there the IR's shifts, the C,
+Cranelift and LLVM backends, and the Lean models of the core and the IR
+agree on 23 runnable programs of shifts (<code>cargo xtask diff-run --core</code>). Elaboration of source shifts to
+those primitive operations is not built yet, so no example below has been
+run through the compiler.</p>
+<h2>Motivation</h2>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>proverb</summary>
+<div class="slip"><pre>fn bucket(h: u64, bits: u32) -&gt; u64 { h &gt;&gt; (64 - bits) }
+fn flags(x: u8) -&gt; u8 { x &lt;&lt; 4u32 }</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>Under the accepted rules <code>bucket</code> is rejected unless the caller proves
+<code>64 - bits &lt; 64</code>, although a right shift by 64 has an obvious answer, and
+<code>flags</code> silently drops the top four bits of <code>x</code>. Every other arithmetic
+operator in Proverb either fits or fails: <code>x * 16</code> aborts where <code>x &lt;&lt; 4</code>
+truncates, so the two spellings of one product disagree, and a proof
+about <code>x &lt;&lt; 4</code> must reason about bit truncation instead of
+multiplication.</p>
+<h2>Design</h2>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>proverb</summary>
+<div class="slip"><pre>fn scale(x: u8) -&gt; (r: u8) needs(@(x &lt; 16)) gives(@(r === x * 16)) { x &lt;&lt; 4u32 }
+fn hash_step(h: u32) -&gt; u32 { h.wrapping_shl(5u32) ^ h }
+fn top(x: u64, n: u32) -&gt; u64 { x &gt;&gt; n }            // 0 once n &gt;= 64</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<ul>
+<li><code>x &lt;&lt; n</code> is the integer <code>x * 2^n</code>. It is checked like <code>*</code>: it aborts
+when the result does not fit the type, and <code>ops.checked.elide</code> makes it
+proved where <code>linear</code> shows it fits. A count of <code>W</code> or more fits only
+for <code>x == 0</code>.</li>
+<li><code>x &gt;&gt; n</code> is <code>floor(x / 2^n)</code>: zeros come in for unsigned types and the
+sign for signed ones. It always fits, so it has no obligation and never
+aborts. A count of <code>W</code> or more gives <code>0</code> or <code>-1</code>.</li>
+<li>The amount of <code>&lt;&lt;</code> and <code>&gt;&gt;</code> may be any unsigned integer type; the
+methods keep <code>u32</code> (S1, recommended option b). A signed amount is
+rejected, so no rule for a negative amount is needed.</li>
+<li><code>checked_shl(n)</code> is <code>Some(x * 2^n)</code> when that fits, else <code>None</code>.
+<code>wrapping_shl(n)</code> is <code>x * 2^n</code> reduced into the type (<code>D_W(U_W(..))</code>,
+as for every wrapping method), so <code>0</code> once <code>n &gt;= W</code>.
+<code>overflowing_shl(n)</code> pairs that with whether <code>x * 2^n</code> does not fit
+(for a signed type, also when only the sign would change).</li>
+<li><code>checked_shr(n)</code> is always <code>Some(x &gt;&gt; n)</code>, <code>wrapping_shr(n)</code> is
+<code>x &gt;&gt; n</code>, and <code>overflowing_shr(n)</code> is <code>(x &gt;&gt; n, false)</code> (S2). That
+<code>wrapping_shr</code> does not reduce its count follows from <code>ops.int.variants</code>,
+which reduces the result, not the count.</li>
+<li>The <code>ops.split</code> table loses its proved shift row: <code>&lt;&lt;</code> joins <code>+</code>, <code>-</code>
+and <code>*</code> in the checked column, and a right shift has nothing to prove.</li>
+<li>The facts of a shift (<code>ops.result-facts</code>, <code>logic.runtime-arith</code>): the
+result of <code>x &lt;&lt; n</code> is <code>x * 2^n</code>; the result <code>r</code> of <code>x &gt;&gt; n</code> satisfies
+<code>r * 2^n &lt;= x &lt; (r + 1) * 2^n</code>. <code>2^n</code> for a variable <code>n</code> is not linear,
+so <code>ops.checked.elide</code> removes the check of <code>x &lt;&lt; n</code> only where <code>n</code> is
+a constant or the facts are otherwise linear.</li>
+</ul>
+<h2>Rules</h2>
+<table>
+<thead>
+<tr>
+  <th>Rule</th>
+  <th>Examples</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>ops.int.bits</code></td>
+  <td><code>litmus/ops-int/shift-by-usize.accept.prvb</code>, <code>litmus/ops-int/shift-by-signed.reject.prvb</code>, <code>litmus/ops-int/left-shift-fits.accept.prvb</code>, <code>litmus/ops-int/left-shift-overflow.accept.prvb</code>, <code>litmus/ops-int/left-shift-loses-bits.reject.prvb</code>, <code>litmus/ops-int/right-shift-past-width.accept.prvb</code>, <code>litmus/ops-int/right-shift-past-width.reject.prvb</code>, <code>litmus/type-numeric/signed-shift.accept.prvb</code>, <code>litmus/type-numeric/right-shift-families.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>ops.int.shift-methods</code></td>
+  <td><code>litmus/type-numeric/checked-shifts.accept.prvb</code>, <code>litmus/type-numeric/shift-families.accept.prvb</code>, <code>litmus/type-numeric/shift-families.reject.prvb</code>, <code>litmus/type-numeric/right-shift-families.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>ops.split</code></td>
+  <td><code>litmus/ops-int/left-shift-fits.accept.prvb</code>, <code>litmus/ops-int/left-shift-overflow.accept.prvb</code>, <code>litmus/ops-int/right-shift-past-width.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>ops.result-facts</code></td>
+  <td><code>litmus/ops-int/left-shift-fits.accept.prvb</code>, <code>litmus/ops-int/left-shift-loses-bits.reject.prvb</code>, <code>litmus/ops-int/right-shift-past-width.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>logic.runtime-arith</code></td>
+  <td><code>litmus/ops-int/left-shift-fits.accept.prvb</code>, <code>litmus/ops-int/left-shift-loses-bits.reject.prvb</code></td>
+</tr>
+</tbody>
+</table>
+<p><code>ops.split</code> has no new reject example of its own: the change removes an
+obligation, and the checked case it adds aborts at run time rather than
+being rejected, which <code>left-shift-overflow.accept</code> shows with a run line.
+A reject example cannot show the abort: after a left shift that cannot
+fit, the return point is unreachable and any contract holds there.</p>
+<p>The <code>needs(@(n &lt; 56))</code> in <code>litmus/ops-int/shift-by-u32.accept.prvb</code> is no
+longer needed but still correct, and is left unchanged. Under S1's
+recommended option, <code>litmus/ops-int/shift-by-usize.reject.prvb</code> becomes
+<code>shift-by-usize.accept.prvb</code>, and <code>shift-by-signed.reject.prvb</code> keeps a
+rejection for signed amounts. If the owner keeps <code>u32</code> (option a), those
+two return to the old example.</p>
+<p>Today's compiler still implements the old meaning, and the litmus records
+show it: <code>right-shift-past-width.reject</code> is reported, but for the old
+count obligation, not the result contract it marks. The build PR must
+re-record it after removing that obligation.</p>
+<p>Changed expectations of examples decided by RFC 0005:
+<code>signed-shift.accept</code> (<code>64i8 &lt;&lt; 1</code> no longer gives <code>-128</code>; the example now
+shifts <code>-64</code> and uses <code>wrapping_shl</code> for the truncating form),
+<code>checked-shifts.accept</code>, <code>shift-families.accept</code>, <code>shift-families.reject</code>
+and <code>right-shift-families.accept</code> (flags report lost bits; counts are not
+reduced), and <code>shift-by-usize.reject</code>, now an accepted example (S1). These need the <code>expectation-change</code> label.</p>
+<h2>Interactions</h2>
+<table>
+<thead>
+<tr>
+  <th>Area</th>
+  <th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Types and interfaces</td>
+  <td>The amount of <code>&lt;&lt;</code> and <code>&gt;&gt;</code> may be any unsigned integer type (S1); the shift methods keep <code>u32</code></td>
+</tr>
+<tr>
+  <td>Contracts, logic and proofs</td>
+  <td><code>x &lt;&lt; n</code> gives <code>r == x * 2^n</code> and <code>x &gt;&gt; n</code> gives floor division; the facts of <code>ops.result-facts</code> follow. No count obligation remains</td>
+</tr>
+<tr>
+  <td>Ownership and permissions</td>
+  <td>None</td>
+</tr>
+<tr>
+  <td>Erasure and runtime behavior</td>
+  <td><code>&lt;&lt;</code> elaborates to the core's left shift in the mode of <code>+</code> (checked or proved), <code>wrapping_shl</code> to the wrapping one, <code>&gt;&gt;</code> to the right shift; all exist in chapter 13 Core and the runtime IR</td>
+</tr>
+<tr>
+  <td>Modules, compilation and caching</td>
+  <td>None</td>
+</tr>
+<tr>
+  <td>C interoperability</td>
+  <td>The backends never give C, Cranelift or LLVM a count of <code>W</code> or more; they select the result apart</td>
+</tr>
+<tr>
+  <td>Diagnostics</td>
+  <td>A failing checked left shift aborts with &quot;integer shift overflow&quot;. The build PR removes the count obligation (<code>codes::shift_proof</code> in <code>compiler/crates/elab/src/codes.rs</code>) and its teaching in <code>diagnostics/P0312.md</code></td>
+</tr>
+<tr>
+  <td>Trust model and Lean model</td>
+  <td><code>CoreSpec/Prim.lean</code> states the meaning for both interpreters</td>
+</tr>
+</tbody>
+</table>
+<h2>Alternatives</h2>
+<ul>
+<li><strong>Keep RFC 0005's reading</strong> (Rust's): shifts need <code>n &lt; W</code>, drop bits,
+and the methods mask the count. Familiar to Rust users, but <code>&lt;&lt;</code> is the
+one arithmetic operator that loses information silently.</li>
+<li><strong><code>&lt;&lt;</code> wraps by default</strong> while <code>+</code> and <code>*</code> stay checked. Cheaper for
+hash and packing code ported from Rust, at the cost of one exception to
+the operator rule; the owner chose the uniform rule.</li>
+</ul>
+<h2>Prior art</h2>
+<p>Rust's <code>&lt;&lt;</code> drops bits and panics in debug builds only on a count of <code>W</code>
+or more; its <code>checked_shl</code> tests only the count. C leaves both an
+oversized count and signed overflow undefined. Python's <code>&lt;&lt;</code> and <code>&gt;&gt;</code> on
+unbounded integers are exactly <code>x * 2^n</code> and <code>floor(x / 2^n)</code>, the meaning
+proposed here, with the fixed width handled as for <code>*</code>.</p>
+<h2>Unresolved questions</h2>
+<p>S1 and S2 in <a href="../../issues/shift-meaning/index.html">shift-meaning</a>, each with a
+recommendation; neither blocks the other. Implementation order once
+accepted: elaboration lowers source shifts and the shift methods to the
+chapter 13 primitive operations (already built and tested at the core
+and runtime level), then the examples above run through the compiler.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

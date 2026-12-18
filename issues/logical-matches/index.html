@@ -1,0 +1,167 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Logical `matches!` and named arms of any shape · Proverb</title>
+<meta name="description" content="Logical `matches!` and named arms of any shape · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/logical-matches.md">View source ↗</a></div>
+<h1>Logical `matches!` and named arms of any shape</h1>
+<article><ul>
+<li><strong>Kind:</strong> decision</li>
+<li><strong>Status:</strong> open</li>
+<li><strong>Blocks:</strong> RFC 0039; <code>matches!</code> in the parser, type checking and elaboration; named arms with <code>_</code>, <code>..</code>, ranges or alternatives</li>
+<li><strong>Rules:</strong> <code>logic.matches</code>, <code>ops.match.named</code>, <code>builtin.syntax</code>, <code>syntax.expr.builtin</code></li>
+</ul>
+<h2>Scope</h2>
+<p>Named arms (<code>h: p =&gt;</code>, RFC 0029) prove <code>s == p</code>, which cannot be written
+when <code>p</code> has a part it does not name. The owner suggested a logical
+<code>matches!</code> to state such facts. <a href="../../rfcs/0039-logical-matches/index.html">RFC 0039</a>
+proposes it.</p>
+<h2>Decision</h2>
+<table>
+<thead>
+<tr>
+  <th>#</th>
+  <th>Question</th>
+  <th>Options</th>
+  <th>Recommended</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>M1</td>
+  <td>What is <code>matches!(e, p)</code>?</td>
+  <td>(a) a logical form, the match <code>match e { p =&gt; true, _ =&gt; false }</code>, with an optional guard <code>if c</code> over <code>p</code>'s bindings; (b) the same without guards</td>
+  <td>(a)</td>
+</tr>
+<tr>
+  <td>M2</td>
+  <td>What does a named arm prove?</td>
+  <td>(a) <code>s === p</code> when <code>p</code> names every part, else <code>matches!(s, q if x === y ..)</code>, tying each of its names; every arm also knows it unnamed; scrutinee needs a structural model; (b) always <code>matches!(s, p)</code>, names not tied; (c) keep RFC 0029 (<code>s == p</code>, no <code>_</code>/<code>..</code>/ranges/alternatives)</td>
+  <td>(a)</td>
+</tr>
+<tr>
+  <td>M3</td>
+  <td>Is <code>matches!</code> allowed in run-time code?</td>
+  <td>(a) not in this RFC: an error suggesting <code>if let</code>; (b) yes, the same form as a <code>bool</code>, built together, its condition making the logical reading known</td>
+  <td>(b)</td>
+</tr>
+<tr>
+  <td>M4</td>
+  <td>Fully named arms: <code>===</code> or <code>==</code>?</td>
+  <td>(a) <code>===</code>, sameness, which a case gives; (b) <code>==</code>, as RFC 0029 wrote, which on a struct or enum is the user's <code>PartialEquiv</code></td>
+  <td>(a)</td>
+</tr>
+<tr>
+  <td>M5</td>
+  <td>A <code>matches!</code> pattern that cannot fail</td>
+  <td>(a) an error, as in <code>if let</code>; (b) allowed, meaning its guard</td>
+  <td>(a)</td>
+</tr>
+<tr>
+  <td>M6</td>
+  <td>How is a proof of <code>matches!</code> used?</td>
+  <td>(a) through its meaning: it evaluates under a known constructor, excluded arms close with <code>unreachable(_)</code>, the selected arm knows the guard; <code>logic.match.refine</code> adds refined facts for run-time places; (b) a lemma library per type; (c) (a) without the refine revision, so only logical scrutinees</td>
+  <td>(a)</td>
+</tr>
+<tr>
+  <td>M7</td>
+  <td>How does a known <code>m === Some(x)</code> give <code>matches!(m, Some(_))</code>?</td>
+  <td>(a) a hole takes the goal at <code>v</code> for a known <code>x === v</code> with <code>v</code> closed or constructor-headed (revising <code>logic.hole</code>), and explicit <code>rewrite</code> works too; (b) only explicit <code>rewrite m =&gt; Some(x) using h;</code></td>
+  <td>(a)</td>
+</tr>
+<tr>
+  <td>M8</td>
+  <td>How are <code>if let</code>, <code>while let</code> and <code>let .. else</code> named?</td>
+  <td>(a) the name before the <code>let</code>: <code>if h: let p = e</code>, <code>while h: let p = e</code>, <code>h: let p = e else { .. };</code>; (b) before the pattern, <code>if let h: p = e</code> (no let-else: <code>let h: p</code> is a type ascription); (c) <code>if</code>/<code>while</code> as (a), let-else named by <code>let h = prove!(..)</code></td>
+  <td>(a)</td>
+</tr>
+<tr>
+  <td>M9</td>
+  <td>What does <code>h: p if g =&gt;</code> prove?</td>
+  <td>(a) the arm's proposition <code>&amp;&amp; G</code>, the name an error when <code>g</code> states nothing; (b) the arm's proposition without <code>G</code> (RFC 0029)</td>
+  <td>(a)</td>
+</tr>
+</tbody>
+</table>
+<h2>Log</h2>
+<h3>2026-12-09</h3>
+<p>Raised with RFC 0039, after the first build of named arms (PR #146)
+covered only patterns that name every part, and after the owner suggested
+a logical <code>matches!</code>.</p>
+<h3>2026-12-09, review</h3>
+<p>A fresh review found: no stated proof path for an unnamed arm (each arm
+now knows its proposition as a fact; the search evaluates it under the
+case fact, without rewriting); models that are not structural (named arms
+now need a structural model); literals, ranges and slices against model
+types (literals and ranges are comparisons, a <code>char</code> is its code point,
+slices are errors); an irrefutable pattern meaning <code>true</code> (now an error,
+M5); reference patterns, binding modes, <code>@</code> and proof patterns in named
+arms; the lists <code>logic.prop.forms</code> and <code>logic.forms</code>; P0244's note; fresh
+names, shadowing, conjunct order and what &quot;same proposition&quot; means;
+left-to-right alternatives and the guard over all of them; the expected
+error text of binding-escapes; a duplicate catch-all example (removed);
+missing rejects (added: cannot-fail, alternatives-different-names,
+slice-pattern, named-partial-other-part); and that examples parsing today
+read the arguments as expressions (the RFC now says so; the repository
+check allows <code>unparsed</code> only on text that fails to parse).</p>
+<h3>2026-12-09, owner</h3>
+<p>The owner accepted M1 (a). He asked for a run-time <code>matches!</code> and how the
+two relate, and how a proof is used. The RFC now has both readings of
+one form (<code>ops.matches</code>; M3 recommendation changed to (b), built
+together) and <code>logic.matches.use</code> with the <code>logic.match.refine</code>
+revision (M6). Six examples added; <code>runtime-use.reject</code> became
+<code>runtime-bool.accept</code>.</p>
+<p>The owner asked how to go from <code>m === Some(x)</code> to <code>matches!(m, Some(_))</code>.
+Added M7 and <code>logic.hole</code>'s revision, with three examples.</p>
+<h3>2026-12-09, acceptance</h3>
+<p>The owner accepted the proposed rules: M1 (a), M2 (a), M3 (b), M4 (a),
+M5 (a), M6 (a), M7 (a). He called <code>matches!</code> an operator of the same
+class as <code>+</code> (a <code>bool</code> at run time, a proposition in logic), and asked
+that its proofs compose with <code>match</code>, <code>if let</code> and the like to give more
+primitive facts. At his request chapter 39 gained a table of what every
+pattern and matching form puts in scope.</p>
+<h3>2026-12-09, amendment</h3>
+<p>The owner asked for names on <code>if let</code>, <code>let .. else</code> and <code>while let</code>, and
+for a named guarded arm to prove its guard too. Added
+<code>ops.match.named.let</code> (M8, spelling open) and the guard in
+<code>ops.match.named</code> (M9); the issue is open again until he answers. Six
+examples added.</p>
+<p>The owner chose M8 (a) on 2026-12-09: the name goes before the <code>let</code>.
+M9 follows his own suggestion (the guard is part of <code>h</code>); the error for a
+guard that states nothing is the recommendation awaiting his word.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

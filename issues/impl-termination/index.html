@@ -1,0 +1,120 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Termination of implementations by their form · Proverb</title>
+<meta name="description" content="Termination of implementations by their form · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/impl-termination.md">View source ↗</a></div>
+<h1>Termination of implementations by their form</h1>
+<article><ul>
+<li><strong>Kind:</strong> decision</li>
+<li><strong>Status:</strong> closed</li>
+<li><strong>Closed by:</strong> the owner’s acceptance of RFC 0044 on 2026-12-09, recorded on PR #158</li>
+<li><strong>Blocks:</strong> RFC 0044; removing the size-change analysis from the type checker and Core</li>
+<li><strong>Rules:</strong> <code>core.check.impl.founded</code>, <code>core.check.impl.founded.assoc</code>, <code>core.check.trait.acyclic</code>, <code>gen.derive.impl</code></li>
+</ul>
+<h2>Scope</h2>
+<p>The owner adopted a syntactic termination rule for trait resolution on
+2026-12-09 for compile time, and asked that it have no built-in
+exceptions. <a href="../../rfcs/0044-impl-termination/index.html">RFC 0044</a>
+proposes it.</p>
+<h2>Decision</h2>
+<table>
+<thead>
+<tr>
+  <th>#</th>
+  <th>Question</th>
+  <th>Options</th>
+  <th>Recommended</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>T1</td>
+  <td>When is an impl bound, or a projection in an associated type, small enough?</td>
+  <td>(a) its goal is below the head: receiver smaller, or receiver not larger and whole goal smaller (lexicographic), one relation for both; (b) whole goal smaller (Paterson); (c) bounds on bare parameters only (Haskell 98)</td>
+  <td>(a): keeps the accepted <code>wrapper-growing-destination</code> fixture, and one relation for bounds and definitions closes the loop the review found</td>
+</tr>
+<tr>
+  <td>T2</td>
+  <td>May a bound fix an associated type to a new parameter, <code>I: Source&lt;Item = X&gt;, X: P</code>?</td>
+  <td>(a) no: a fixed associated type's parameters must occur in the implementing type; (b) yes, which can loop</td>
+  <td>(a)</td>
+</tr>
+<tr>
+  <td>T3</td>
+  <td>What may an associated type definition name?</td>
+  <td>(a) associated types of smaller types, not nested (the type-family rule); (b) none</td>
+  <td>(a): std's and litmus's projections on smaller types stay accepted</td>
+</tr>
+<tr>
+  <td>T4</td>
+  <td>How are trait <code>where</code> clauses and supertraits kept from looping?</td>
+  <td>(a) the graph of required traits has no cycle, and each impl meets them where declared; (b) a size condition on each requirement</td>
+  <td>(a): std's operator traits on <code>ModelOf&lt;Self&gt;</code> fit, and no size condition can, since <code>ModelOf&lt;Self&gt;</code> is not smaller than <code>Self</code></td>
+</tr>
+<tr>
+  <td>T5</td>
+  <td>What bounds does a derived implementation get?</td>
+  <td>(a) <code>P: Tr</code> for each type parameter a field mentions, and the <code>where</code> clause checked once at the derive; (b) every type parameter (Rust); (c) inferred by solving the shape goal (GHC)</td>
+  <td>(a)</td>
+</tr>
+<tr>
+  <td>T6</td>
+  <td>What is the structural model of a struct, tuple or enum <code>S&lt;P..&gt;</code>?</td>
+  <td>(a) the logical type of its field models, indexed by <code>S</code>'s own parameters <code>P..</code>; (b) <code>S</code> over the arguments' models, <code>S&lt;ModelOf&lt;P&gt;..&gt;</code>, as built today</td>
+  <td>(a): (b) fails for a field like <code>Option&lt;I::Item&gt;</code>, and naming it through its fields breaks rule 2 for recursive types</td>
+</tr>
+<tr>
+  <td>T7</td>
+  <td>What bounds does <code>#[model(derive(PartialEquiv))]</code> put on the parameters?</td>
+  <td>(a) the runtime trait that requires the relation, <code>P: PartialEq</code>; (b) none, checked per use</td>
+  <td>(a)</td>
+</tr>
+</tbody>
+</table>
+<h2>Log</h2>
+<h3>2026-12-09, RFC 0044</h3>
+<p>The owner chose the syntactic rule over the size-change analysis, for
+compile time, with no built-in exceptions for <code>ModelOf</code> or derive. The
+RFC was written as a draft.</p>
+<h3>2026-12-09, acceptance</h3>
+<p>The owner accepted RFC 0044 with every recommended option, T1 (a) to
+T7 (a). The size-change analysis and the per-call termination checks
+go; implementations, associated type definitions, required traits and
+derives are checked by their form alone, with no built-in exceptions.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

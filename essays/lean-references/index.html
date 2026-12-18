@@ -1,0 +1,282 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lean references for the front end · Proverb</title>
+<meta name="description" content="Lean references for the front end · Essays · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop active" href="../../essays/index.html">Essays</a><a class="desktop " href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../essays/index.html">Essays</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/lean-references.md">View source ↗</a></div>
+<h1>Lean references for the front end</h1>
+<article><ul>
+<li><strong>Status:</strong> accepted</li>
+</ul>
+<p>Each stage of the compiler after parsing has a second implementation in
+Lean, written from the specification: name resolution, type checking and
+elaboration, as the core checker already has. Each stage is compared with
+its reference on its own input, in continuous integration, on the litmus
+programs, the compiler's test cases and generated programs. Parsing is
+checked by property tests instead. Erasure and code generation are left
+for later.</p>
+<h2>The problem</h2>
+<p>The front end is not trusted (<a href="../../trust/index.html">TRUST.md</a>): the core checker
+examines whatever it produces, so a mistake in it cannot make an unsafe
+program accepted. It can make a program that is accepted and means
+something else. Here an elaborator that read <code>a &gt; b</code> as <code>a &lt; b</code> writes a
+core program that returns the smaller number:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>fn max(a: u32, b: u32) -&gt; u32 {
+    if a &gt; b { a } else { b }
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>The core program checks: nothing in it says which number it should
+return. The program built is not the program written, and no stage
+notices. The same happens when a name resolves to the wrong declaration of
+the same type, when a number is given the wrong integer type and so
+overflows at another bound, when a method call is bound to the wrong
+function, or when a contract is translated into a weaker one. Tests catch
+the mistakes someone thought to test for.</p>
+<p>Most compilers rely on tests, and on random programs compiled by several
+compilers and compared. A few have been proved correct in a proof
+assistant, each at the cost of many person-years, with performance and
+diagnostics second.</p>
+<h2>Options</h2>
+<ol>
+<li><strong>Tests alone</strong>: the litmus programs, the test cases, each rule
+weakened in turn. Cheap, and they miss what nobody wrote a test for.</li>
+<li><strong>Checkers in Lean</strong> that confirm each stage's output against the
+rules, node by node, without computing it: a quarter of the code of a
+second implementation. A checker sees nothing when a valid program is
+wrongly rejected, and cannot fully confirm a choice that a rule makes
+only when nothing else constrains it, such as a number that defaults to
+<code>i32</code>.</li>
+<li><strong>A second implementation of each stage in Lean</strong>, compared with the
+compiler's. It sees both directions, a program wrongly accepted and one
+wrongly rejected, and every choice. It is the most code of the three
+that keep the compiler in Rust.</li>
+<li><strong>The compiler written in Lean</strong>, and proved. One implementation, so
+nothing to compare it with until the proofs exist; the proofs are the
+large cost; and the compile-time goals of <a href="../../essays/performance/index.html">performance</a>
+are harder to meet without control of memory layout and threads.</li>
+<li><strong>The Rust code translated into Lean and proved.</strong> The code must stay
+inside the subset the translation handles, which excludes threads and
+most of the standard library the compiler uses, and each stage still
+needs a specification and a proof against it.</li>
+</ol>
+<p>Option 3 is taken.</p>
+<h2>References for each stage</h2>
+<table>
+<thead>
+<tr>
+  <th>Stage</th>
+  <th>Reference</th>
+  <th>Compared</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Parse</td>
+  <td>A Lean lexer and reader of the grammar chapter (<code>lean/Reference/Parse</code>)</td>
+  <td>The tokens and lexical errors; for a text the compiler accepts, the tree, every node and token; for a text it rejects, that the reference's first error is one of the compiler's, code and place</td>
+</tr>
+<tr>
+  <td>Resolve</td>
+  <td>A Lean resolver</td>
+  <td>The verdict, and the code of each error; for each use of a name, the declaration it refers to</td>
+</tr>
+<tr>
+  <td>Type-check</td>
+  <td>A Lean type checker</td>
+  <td>The verdict, and the code of each error; the type of each expression and local; the function each call means; the mode of each argument; which numbers took their type by default</td>
+</tr>
+<tr>
+  <td>Elaborate</td>
+  <td>A Lean elaborator</td>
+  <td>The verdict, and the code of each error; each contract and proposition exactly; each function body by behaviour</td>
+</tr>
+<tr>
+  <td>Check core</td>
+  <td>The Lean model's checker</td>
+  <td>As now (<a href="../../essays/compiler/index.html">the compiler</a>)</td>
+</tr>
+<tr>
+  <td>Erase, generate</td>
+  <td>Later</td>
+  <td>The compiled program against the Lean interpreter, as now planned</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Each stage on its own input.</strong> The compiler writes the output of each
+stage, and each reference reads the compiler's output of the stage before
+it, not its own. A mistake upstream is then found at its own stage and
+does not hide one downstream. The parse tree, the resolved tree, the typed
+tree and the core are each written in one format from one schema, as the
+core already is.</p>
+<p><strong>Bodies by behaviour, first.</strong> Elaboration makes choices the
+specification does not fix: names of temporaries, where a place is closed,
+the order of <code>end</code>. Comparing core programs exactly would make the
+reference copy each of them. Until chapter 14 fixes them, two core
+programs are compared by running both in the Lean interpreter on the same
+arguments and requiring the same results and the same aborts. Contracts
+and propositions are compared exactly from the start: chapter 14 states
+the term for each form of proposition, so that both elaborators write the
+same one.</p>
+<p><strong>Coverage.</strong> A reference covers at least what its Rust stage covers. A
+construct one of them covers and the other does not yet is reported, not
+compared, and the count is printed.</p>
+<p><strong>The programs compared.</strong> The litmus programs, the compiler's test cases,
+the examples of the diagnostic pages, and generated programs, built up in
+steps:</p>
+<ol>
+<li>Litmus programs mutated: cut, reordered, a deed changed.</li>
+<li>Well-typed programs of the first slice: integers, <code>bool</code>, structs and
+enums, control flow, calls, contracts over arithmetic.</li>
+<li>Each widening of elaboration widens the generator.</li>
+</ol>
+<p>Every pull request runs a fixed number of generated programs from a fixed
+seed; a longer run is available on demand.</p>
+<h2>Who writes the references</h2>
+<p>A reference is written from the specification by someone other than the
+author of the Rust stage it checks, and neither reads the other's code. A
+disagreement is settled against the specification. One the specification
+does not settle is a defect in it, recorded as an issue.</p>
+<h2>Order</h2>
+<ol>
+<li>The resolution reference, with the comparison command and its job in
+CI, and exporters of the parse trees and the resolved tree.</li>
+<li>The type-checking reference, with an exporter of the typed tree.</li>
+<li>The elaboration reference, with an exporter of the core.</li>
+</ol>
+<p>The parser's property tests and the first generated programs come with the
+first. From the time a reference catches up with its stage, a pull request
+that widens the stage widens the reference too.</p>
+<h2>Size</h2>
+<table>
+<thead>
+<tr>
+  <th>Part</th>
+  <th>Lines</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Resolution reference</td>
+  <td>800–1,200</td>
+</tr>
+<tr>
+  <td>Type-checking reference</td>
+  <td>2,000–3,000</td>
+</tr>
+<tr>
+  <td>Elaboration reference</td>
+  <td>2,000–3,000</td>
+</tr>
+<tr>
+  <td>Exporters, in Rust</td>
+  <td>500–800</td>
+</tr>
+<tr>
+  <td>Generator</td>
+  <td>500–1,000</td>
+</tr>
+<tr>
+  <td>Parser property tests, in Rust</td>
+  <td>about 200</td>
+</tr>
+</tbody>
+</table>
+<p>The references live in their own Lean library, apart from the model of
+the core, which states trusted rules: they are tools for finding
+mistakes, not part of what must be believed.</p>
+<h2>Trust</h2>
+<p>Nothing new is trusted, and nothing stops being. The front end stays
+outside the trusted base; its references find the second kind of mistake
+<a href="../../trust/index.html">TRUST.md</a> names, a program accepted that is not what was
+meant.</p>
+<h2>Decisions</h2>
+<table>
+<thead>
+<tr>
+  <th>Decision</th>
+  <th>Decided</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>How the stages before the core are checked</td>
+  <td>A full second implementation in Lean of resolution, type checking and elaboration, each compared with the compiler on its own input</td>
+</tr>
+<tr>
+  <td>Parsing</td>
+  <td>Property tests in Rust; no reference</td>
+</tr>
+<tr>
+  <td>How elaboration's output is compared</td>
+  <td>Contracts and propositions exactly; bodies by behaviour in the Lean interpreter until chapter 14 fixes elaboration's choices</td>
+</tr>
+<tr>
+  <td>Who writes a reference</td>
+  <td>Someone other than the author of the Rust stage, from the specification</td>
+</tr>
+<tr>
+  <td>Order</td>
+  <td>Resolution, type checking, elaboration</td>
+</tr>
+<tr>
+  <td>Generated programs</td>
+  <td>Mutated litmus programs, then well-typed programs of the first slice, widened with elaboration</td>
+</tr>
+<tr>
+  <td>Erasure and code generation</td>
+  <td>Later</td>
+</tr>
+</tbody>
+</table>
+<h2>Rules</h2>
+<p>None: this record decides how the compiler is checked, not the language.
+The terms of propositions that exact comparison needs are added to
+chapter 14 with the elaboration reference.</p>
+<p>Work: <a href="../../issues/lean-reference-elaboration/index.html">lean-reference-elaboration</a>,
+<a href="../../issues/lean-reference-types/index.html">lean-reference-types</a>,
+<a href="../../issues/lean-reference-resolution/index.html">lean-reference-resolution</a>,
+<a href="../../issues/program-generator/index.html">program-generator</a>,
+<a href="../../issues/parser-property-tests/index.html">parser-property-tests</a>.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

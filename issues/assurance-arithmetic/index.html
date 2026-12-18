@@ -1,0 +1,645 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reconcile the type batch with RFC 0003 · Proverb</title>
+<meta name="description" content="Reconcile the type batch with RFC 0003 · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/assurance-arithmetic.md">View source ↗</a></div>
+<h1>Reconcile the type batch with RFC 0003</h1>
+<article><ul>
+<li><strong>Kind:</strong> task</li>
+<li><strong>Status:</strong> open</li>
+<li><strong>Blocks:</strong> integration of the type/numeric batch with the separate contracts-and-capabilities implementation</li>
+<li><strong>Rules:</strong> <code>ops.split</code>, <code>ops.int.convert</code>, <code>ops.checked.elide</code>, <code>compile.overflow</code>, <code>core.check.prim</code>, <code>core.dyn.steps</code>, <code>gen.assoc</code>, <code>gen.compile</code>, <code>fn.contract.only</code>, <code>fn.contract.discharge</code>, <code>logic.fn.kinds</code>, <code>types.ptr</code>, <code>text.char</code></li>
+</ul>
+<h2>Scope</h2>
+<p>Coordinate the current type/numeric batch with
+<a href="https://github.com/nikhilgarg28/proverb/pull/46">PR #46</a>, RFC 0003, and carry
+forward the arithmetic migration audit below. The owner asked to deduplicate
+this work on 2026-12-02 and expects the contracts work to have its own
+implementation. This file is an integration task, not a second decision
+queue for the semantics covered by that RFC. Its permanent filename and
+historical log are retained.</p>
+<p>The reviewed head is <code>554dde7efbafcf9785174c9ab75a6334554be302</code>:</p>
+<ul>
+<li><a href="https://github.com/nikhilgarg28/proverb/blob/554dde7efbafcf9785174c9ab75a6334554be302/design/rfcs/0003-fungible-contracts.md">RFC 0003</a></li>
+<li><a href="https://github.com/nikhilgarg28/proverb/blob/554dde7efbafcf9785174c9ab75a6334554be302/issues/fungible-contracts.md">F1-F25 decision record</a></li>
+<li><a href="https://github.com/nikhilgarg28/proverb/blob/554dde7efbafcf9785174c9ab75a6334554be302/spec/18-proposed-fungible-contracts.md">Proposed rules</a></li>
+</ul>
+<p>PR #46 is open and draft. Its decision log records owner choices about
+explicit type arguments, assurance as a type argument, the exemption lemma
+rather than an associated <code>Bound(p)</code> type, and <code>Allocator::Needs</code>. Preserve
+those choices; do not treat every F1-F25 recommendation as accepted or
+mark the whole draft accepted. Fetch the latest head before implementation.
+No work here changes #46's branch or claims it has been implemented.</p>
+<h2>Ownership of the overlapping work</h2>
+<table>
+<thead>
+<tr>
+  <th>Topic previously discussed here</th>
+  <th>Canonical home</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Which entries <code>needs</code>/<code>gives</code> admit, <code>Fungible</code>, declaration determinacy, exact-type lookup and candidate selection</td>
+  <td>RFC 0003 F1-F9</td>
+</tr>
+<tr>
+  <td>Roots, entry grants, <code>Abort</code>, and the empty token/<code>()</code></td>
+  <td>RFC 0003 F10-F12, F18, F25</td>
+</tr>
+<tr>
+  <td>Proved bare arithmetic, assurance calls, cast admission and narrowing</td>
+  <td>RFC 0003 F13-F15</td>
+</tr>
+<tr>
+  <td>Allocator/container capability plumbing, host/global effects and trusted imports</td>
+  <td>RFC 0003 F16-F22</td>
+</tr>
+<tr>
+  <td>Migration of decided examples</td>
+  <td>RFC 0003 F6/F23, with this task's arithmetic audit as supporting evidence</td>
+</tr>
+<tr>
+  <td>Direct <code>Proved</code> code versus dictionary-based generic development code</td>
+  <td>RFC 0003 F24 and its compilation table</td>
+</tr>
+<tr>
+  <td>Accepted target-sized integers, proof-checking target and concrete-width lowering</td>
+  <td>T12/T12a/T12b in <a href="../../issues/type-checking-choices/index.html">type-checking-choices</a></td>
+</tr>
+<tr>
+  <td>Remaining numeric contracts, conversion-method coverage, and unrelated accepted type/expression decisions</td>
+  <td>The type batch, subject to RFC 0003's eventual operator/cast policy</td>
+</tr>
+</tbody>
+</table>
+<p>The former T13a <code>IntFrom</code> alternatives and local <code>Bound(p)</code> assurance sketch
+are no longer competing live proposals. Their discussion is preserved in
+history; do not implement them separately or ask the owner the same
+questions again here. <code>as</code> in RFC 0003 is a fixed primitive conversion rule,
+not a user-implemented conversion trait.</p>
+<p>The current assurance contract uses an ordinary proof:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>rust</summary>
+<div class="slip"><pre>needs(&amp;A::Token, @(A::exempt() || p))</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>That replaces the associated proof family and <code>intro</code>/<code>weaken</code> under review
+here. <code>Asserted::exempted</code> provides the fact for an asserted caller; an
+explicit assurance type argument fixes the token type. Root provisioning
+is also specified there: an outside entry grants the listed roots, while
+an ordinary Proverb call must supply them. The earlier comments that these
+had no proposed definitions described main alone and are not current open
+questions in this task.</p>
+<p>The <code>char as u32</code> correction remains valid: <code>text.char</code> already contains
+it, and RFC 0003 retains it. Pointer casts are excluded by RFC 0003 F15;
+the owner's tentative suggestion is not an accepted extension. Generic
+parameter defaults and generic-argument expressions have their own issues
+on #46 and must not be absorbed into this type batch by inference.</p>
+<h2>Implementation sequence and boundaries</h2>
+<ol>
+<li>Finish and accept the applicable RFC 0003 decisions and example changes
+in its own design PR. This task does not approve draft semantics or
+changed litmus verdicts.</li>
+<li>Implement RFC 0003 in a separate build stream, possibly staged into
+dependent build PRs. Its first phase covers <code>Fungible</code>, standard
+implementations, declaration checks and lookup in Rust and the Lean
+frontend references. Its second phase is model first for root grants,
+abort operands and proved primitives, followed by <code>Assurance</code>, operator
+and cast elaboration, libraries, containers and foreign/global effects.
+Both phases belong to that stream, not a duplicate implementation here.</li>
+<li>The type/numeric build retains the non-overlapping accepted type changes
+and T12 target handling. Independent work may proceed independently;
+overlapping call sites, contracts and examples depend on the RFC 0003
+implementation and must be reconciled once against its actual APIs.
+Stack/rebase that work as required by AGENTS.md and identify the precise
+design/build dependencies in its PR. Do not merge either stream here.</li>
+<li>Reuse the required core-generics work rather than assuming it exists.
+RFC 0003 notes that #44 leaves trait laws out: checked <code>Fungible</code>
+laws and calls through generic bounds need actual support. No green
+comparison may stand in for omitted law/proof checking.</li>
+</ol>
+<p>The foreground remains recording-only, the type section retains one
+amended commit, and its background handoff remains paused until the
+remaining batch decisions are complete. This task starts no implementation
+or automation and publishes no new PR.</p>
+<h2>Integration and verification still required</h2>
+<ul>
+<li>Preserve T15's truncating signed division/remainder in both runtime code
+and logical contracts. Lean correspondence uses <code>Int.tdiv</code>/<code>Int.tmod</code>
+explicitly; solver translations must not substitute Euclidean operators.
+Signed wrapping contracts use a named Euclidean remainder instead of
+bare logical <code>%</code>. T16 requires proof excluding <code>MIN, -1</code> for bare
+fixed-width runtime signed remainder, in addition to a nonzero divisor.
+Carry that stronger precondition into the contracts and core checks;
+logical <code>Int</code> division/remainder remain unbounded and unrestricted by
+runtime widths. Do not replace the proof obligation with an implicit
+runtime guard.</li>
+<li>Carry T12's selected target bounds through literals, snapshots, contracts,
+proofs, core types and generated fixed-width code. Under RFC 0003,
+<code>usize as u64</code> has no obligation for the discussed 32/64-bit widths;
+do not promise this for arbitrary future wider pointer types.</li>
+<li>Reuse #46's proof-shaped <code>exempt() || p</code> obligations. Verify actual proof
+transport through generic arithmetic, unit-token handling, and release
+and development code generation. #46's package examples have only been
+parsed, not resolved, type checked or elaborated.</li>
+<li>Preserve the compilation distinction already stated in #46: direct
+operators/concrete <code>Proved</code> calls have no test in either profile;
+assurance-generic development bodies retain a dictionary and redundant
+test. This needs a justified lowering rule and measured implementation,
+not a new discussion of the policy in this issue.</li>
+<li>The partial type-argument spelling <code>u8::narrow&lt;Asserted&gt;(x)</code> remains an
+acknowledged inference/syntax gap in #46. Resolve it there or in its
+linked generic work; do not silently invent a second rule locally.</li>
+<li>The RFC's asserted property that an arbitrary assurance-generic body
+reaches <code>fail</code> only when its numeric bound is false is stronger than
+<code>fail</code>'s signature alone gives. If <code>A::exempt()</code> is known independently,
+a body can call <code>fail</code> even when that bound is true. The standard numeric
+implementation branches on overflow, but that fact about its body is
+not a general trait law. State and prove the appropriate property:
+no reachable <code>Proved::fail</code> under valid proofs, plus the intended
+failure behavior of each verified numeric body. This is a verification
+note for RFC 0003, not a new alternative assurance mechanism.</li>
+<li>Provide the F23 audit below to the RFC's migration work. It is narrower
+than all of F23: root grants, allocation/container changes, global access,
+rejected-example diagnostics and other fixture families still need
+review. Do not report F23 complete or approved from these counts.</li>
+</ul>
+<h2>Completion criteria</h2>
+<p>There is one accepted source for each overlapping rule and one build
+implementation of it. The numeric target decisions remain intact. Every
+changed expectation has owner authorization, Rust and independent Lean
+logic implement the same accepted rules, missing comparison coverage is
+reported explicitly, and meaningful runtime/profile/performance checks
+cover the integration. Record actual design/build PR links when they exist;
+PR #46 currently names a design dependency, not a completed implementation.</p>
+<h2>Decided-example audit</h2>
+<p>Baseline: <code>origin/main</code> at <code>9c54b96dbab7b0ed57ba05b4a04411ccd00df971</code>,
+with the type decision branch at <code>9a87f81abc06f55dcb7408b441f2e839ec7e2d4d</code>.
+The existing surface corpus has 251 decided files: 113 accept and 138 reject.
+The exported core corpus has 190 files, of which 81 accept.</p>
+<p>This is a static contract/semantic audit, not a run of the proposed checker.
+Candidate source searches were inspected to separate runtime arithmetic from
+logical expressions, imports, type bounds and already-proved operations.
+Core JSON was traversed for runtime <code>Prim</code> operations, including function
+bodies even when unused. Existing expectations and program files were not
+changed. Counts measure files, not operators or independent language rules.</p>
+<p><strong>14 accepted surface files lack the new arithmetic bounds.</strong> Some have
+actual overflowing inputs; two need stronger callee signatures despite
+their shown bodies being safe. Existing modular checking uses those
+signatures, not arbitrary inspection of the callee body.</p>
+<table>
+<thead>
+<tr>
+  <th>Existing accepted example</th>
+  <th>Why it needs migration</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus/fn-closure/move-closure-stored.accept.prvb">fn-closure/move-closure-stored</a></td>
+  <td>The closure adds unconstrained <code>u32</code> inputs <code>n</code> and <code>k</code>; <code>k = MAX</code>, <code>n = 1</code> overflows.</td>
+</tr>
+<tr>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus/fn-pointer/fn-pointer-table.accept.prvb">fn-pointer/fn-pointer-table</a></td>
+  <td><code>inc</code> and <code>dbl</code> have no upper-bound preconditions; both bodies admit overflowing inputs.</td>
+</tr>
+<tr>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus/mod-prelude/prelude-name-hidden.accept.prvb">mod-prelude/prelude-name-hidden</a></td>
+  <td><code>width * height</code> has no product bound; both fields are arbitrary <code>u32</code>.</td>
+</tr>
+<tr>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus/name-binding/module-and-member.accept.prvb">name-binding/module-and-member</a></td>
+  <td>Neither <code>one</code> signature promises its returned value. Their sum is not bounded by the contracts, even though both shown bodies return 1.</td>
+</tr>
+<tr>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus/name-binding/module-value-coexist.accept.prvb">name-binding/module-value-coexist</a></td>
+  <td><code>flush</code> has no result contract; adding 7 cannot be proved safe from its signature, even though its shown body returns 0.</td>
+</tr>
+<tr>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus/name-binding/pattern-unique.accept.prvb">name-binding/pattern-unique</a></td>
+  <td>The tuple can contain <code>(u32::MAX, 1)</code>.</td>
+</tr>
+<tr>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus/ops-for/for-consume.accept.prvb">ops-for/for-consume</a></td>
+  <td>The sum has no bound on accumulated values.</td>
+</tr>
+<tr>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus/ops-for/for-lend.accept.prvb">ops-for/for-lend</a></td>
+  <td>The sum has no bound on accumulated values.</td>
+</tr>
+<tr>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus/ops-for/for-range-fact.accept.prvb">ops-for/for-range-fact</a></td>
+  <td>The index bound does not bound the sum of array elements.</td>
+</tr>
+<tr>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus/ops-using/using-in-loop.accept.prvb">ops-using/using-in-loop</a></td>
+  <td>A <code>u32</code> count has neither an upper-bound invariant nor an input-length bound. On a 64-bit target the number of matches may exceed <code>u32::MAX</code>.</td>
+</tr>
+<tr>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus/types-param/linear-elements-consumed.accept.prvb">types-param/linear-elements-consumed</a></td>
+  <td>The sum of redeemed ticket IDs has no bound.</td>
+</tr>
+<tr>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus/values-alias/alias-read-keeps-root-readable.accept.prvb">values-alias/alias-read-keeps-root-readable</a></td>
+  <td>Length bounds do not bound the sum of the three <code>u32</code> elements.</td>
+</tr>
+<tr>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus/values-alias/alias-root-after-block.accept.prvb">values-alias/alias-root-after-block</a></td>
+  <td>Setting <code>p.x</code> to 3 leaves <code>p.y</code> unrestricted; their sum can overflow.</td>
+</tr>
+<tr>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus/values-exclusive/alias-disjoint-fields.accept.prvb">values-exclusive/alias-disjoint-fields</a></td>
+  <td><code>b + 1</code> has no upper bound on the borrowed <code>u32</code> field.</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Two additional schematic examples need clarification:</strong></p>
+<ul>
+<li><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus/fn-closure/for-filter-captures-ref.accept.prvb">for-filter-captures-ref</a>
+accumulates <code>u.score</code>, but omits the definition/invariants of <code>User</code>.</li>
+<li><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus/values-alias/alias-per-iteration.accept.prvb">alias-per-iteration</a>
+increments <code>cell.count</code>, but omits the definition/invariants of <code>Cell</code>.</li>
+</ul>
+<p>As written neither supplies a safety bound. If the omitted fields are
+ordinary unbounded <code>u32</code> values, both also need migration, giving 16.
+Do not report that conditional count as a checked exact verdict count.</p>
+<p>Examples with usable bounds include the <code>n &lt; 100</code> increment examples,
+<code>j &gt; 0</code> before <code>j - 1</code>, the <code>len &gt;= 2</code> slice-end subtraction, the
+<code>i + 4 &lt;= len</code> byte loader and bounded loop increments. Literal arithmetic
+and the signed minimum literal also stay distinct from an overflowing
+operation. These observations do not claim that today's incomplete proof
+pipeline can discharge every newly required proof automatically.</p>
+<p><strong>25 accepted core files contain arithmetic that cannot satisfy the new
+preconditions unchanged:</strong> 22 include unconstrained <code>bump</code>, <code>double</code> or
+<code>tick</code> bodies; three deliberately overflow. Several repeat common helper
+declarations, so this is not 25 independent design cases. The core checks
+all declared bodies, not merely the inputs used by each run annotation.</p>
+<table>
+<thead>
+<tr>
+  <th>Existing accepted core fixture</th>
+  <th>Cause</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-core/a-call-through-a-function-pointer.accept.json">a call through a function pointer</a></td>
+  <td>Unbounded <code>bump</code>, <code>double</code></td>
+</tr>
+<tr>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-core/a-fact-about-the-version-before-a-change.accept.json">a fact about the version before a change</a></td>
+  <td>Unbounded <code>bump</code></td>
+</tr>
+<tr>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-core/a-hold-of-mut-writes-back-at-its-release.accept.json">a hold of &amp;mut writes back at its release</a></td>
+  <td>Unbounded <code>bump</code>, <code>double</code></td>
+</tr>
+<tr>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-core/a-hold-that-spans-a-loop.accept.json">a hold that spans a loop</a></td>
+  <td>Unbounded <code>bump</code>, <code>double</code></td>
+</tr>
+<tr>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-core/a-place-held-by-is-read.accept.json">a place held by &amp; is read</a></td>
+  <td>Unbounded <code>bump</code>, <code>double</code></td>
+</tr>
+<tr>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-core/a-slice-reads-within-its-length.accept.json">a slice reads within its length</a></td>
+  <td>Unbounded <code>bump</code>, <code>double</code></td>
+</tr>
+<tr>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-core/a-static-is-read.accept.json">a static is read</a></td>
+  <td>Unbounded <code>bump</code>, <code>double</code></td>
+</tr>
+<tr>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-core/a-struct-literal-and-a-borrowed-field.accept.json">a struct literal and a borrowed field</a></td>
+  <td>Unbounded <code>bump</code></td>
+</tr>
+<tr>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-core/a-write-through-a-hold-of-a-part-of-a-hold.accept.json">a write through a hold of a part of a hold</a></td>
+  <td>Unbounded <code>bump</code>, <code>double</code></td>
+</tr>
+<tr>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-core/an-element-exchanged-by-replace.accept.json">an element exchanged by replace</a></td>
+  <td>Unbounded <code>bump</code>, <code>double</code></td>
+</tr>
+<tr>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-core/an-element-read-in-bounds.accept.json">an element read in bounds</a></td>
+  <td>Unbounded <code>bump</code>, <code>double</code></td>
+</tr>
+<tr>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-core/an-exchange-leaves-the-other-elements-known.accept.json">an exchange leaves the other elements known</a></td>
+  <td>Unbounded <code>bump</code>, <code>double</code></td>
+</tr>
+<tr>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-core/an-index-known-in-bounds-from-a-test.accept.json">an index known in bounds from a test</a></td>
+  <td>Unbounded <code>bump</code>, <code>double</code></td>
+</tr>
+<tr>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-core/multiplication-overflow-aborts.accept.json">multiplication overflow aborts</a></td>
+  <td>Deliberate overflow/underflow</td>
+</tr>
+<tr>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-core/overflow-aborts.accept.json">overflow aborts</a></td>
+  <td>Deliberate overflow/underflow</td>
+</tr>
+<tr>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-core/subtraction-underflow-aborts.accept.json">subtraction underflow aborts</a></td>
+  <td>Deliberate overflow/underflow</td>
+</tr>
+<tr>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-core/the-caller-learns-a-field-s-new-value.accept.json">the caller learns a field's new value</a></td>
+  <td>Unbounded <code>bump</code>, <code>double</code></td>
+</tr>
+<tr>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-core/the-caller-learns-what-mut-did.accept.json">the caller learns what &amp;mut did</a></td>
+  <td>Unbounded <code>bump</code></td>
+</tr>
+<tr>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-core/the-length-of-a-range.accept.json">the length of a range</a></td>
+  <td>Unbounded <code>bump</code>, <code>double</code></td>
+</tr>
+<tr>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-core/the-other-fields-are-known-after-mut-of-one.accept.json">the other fields are known after &amp;mut of one</a></td>
+  <td>Unbounded <code>bump</code>, <code>double</code></td>
+</tr>
+<tr>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-core/two-elements-at-different-literal-indices-passed-by-mut.accept.json">two elements at different literal indices passed by &amp;mut</a></td>
+  <td>Unbounded <code>bump</code>, <code>double</code></td>
+</tr>
+<tr>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-core/two-elements-known-to-differ-passed-by-mut.accept.json">two elements known to differ passed by &amp;mut</a></td>
+  <td>Unbounded <code>bump</code>, <code>double</code></td>
+</tr>
+<tr>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-core/two-fields-of-one-struct-passed-by-mut.accept.json">two fields of one struct passed by &amp;mut</a></td>
+  <td>Unbounded <code>bump</code>, <code>double</code></td>
+</tr>
+<tr>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-core/write-through-mut.accept.json">write through &amp;mut</a></td>
+  <td>Unbounded <code>bump</code></td>
+</tr>
+<tr>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-core/zero-sized-call-results-retain-effects.accept.json">zero-sized call results retain effects</a></td>
+  <td>Unbounded <code>tick</code></td>
+</tr>
+</tbody>
+</table>
+<p>The three overflow/underflow fixtures should eventually be split into
+proved-operation rejection cases and explicitly asserted-operation abort
+cases, if the owner accepts the proposal. No expectation change is made now.</p>
+<p><strong>Abort-authority migration is additional.</strong> At least the two accepted
+<code>ops-assert</code> files and <code>life-lend/using-lend-mut</code> need an <code>Abort</code> source or
+changed assertion calls under the proposed signatures. Their arithmetic
+is not the reason. Allocation and transitive library effects need a separate
+audit once <code>Abort</code> provision and library signatures are decided. Rejected
+examples may also gain unrelated arithmetic/permission diagnostics and must
+be kept focused on their original rejection reason.</p>
+<p>This audit excludes compiler UI fixtures, property generators, examples/
+programs, inline spec snippets and multi-package fixtures. Those belong in
+the implementation/design reconciliation inventory; the counts above are
+not a repository-wide migration total.</p>
+<h2>F23 audit of decided examples</h2>
+<p>Baseline: <code>origin/main</code> at <code>715732c2</code>, with 364 decided source examples
+and 1,450 tracked Core cases. Each source candidate of the 2026-12-06
+inventory was read by hand against the chapter 18 rules of RFC 0003 part
+two. Core cases were traversed for runtime <code>Prim</code> arithmetic and for
+<code>abort</code>. This is still a reading, not a run of the new checker. Classes:</p>
+<ul>
+<li><strong>Keep:</strong> the verdict and reason stand as written.</li>
+<li><strong>Bound:</strong> an accepted example needs a precondition, a result contract
+or a changed literal to prove its arithmetic; or a rejected example
+would gain a second, arithmetic error and needs the same change to stay
+rejected by its cited rule alone.</li>
+<li><strong>Abort:</strong> the example calls <code>abort</code> or <code>assert</code> and needs <code>&amp;Abort</code>
+(<code>ops.abort.authority</code>), so its <code>main</code> lists <code>Abort</code> (<code>fn.entry.roots</code>)
+and the permission is passed down.</li>
+<li><strong>Alloc:</strong> the example allocates through a container or <code>Box</code> and needs
+<code>&amp;A::Needs</code> at the call (<code>mem.alloc.heap</code>); under F16 <code>VecIn&lt;a, T&gt;</code> is
+spelled <code>Vec&lt;a, T&gt;</code>, and a <code>Vec&lt;T&gt;</code> user takes an allocator and ends the
+container by a call that takes it.</li>
+<li><strong>Globals:</strong> the example acquires a <code>static mut</code> and needs <code>&amp;Globals</code>
+(<code>static.mut.globals</code>).</li>
+<li><strong>Reason:</strong> the verdict and code stand but the message changes.</li>
+</ul>
+<p>No decided <code>main</code> has parameters or a <code>needs</code> block today, so
+<code>fn.entry.roots</code> changes no example except by the roots the Abort, Alloc
+and Globals examples now list.</p>
+<h3>Source, accepted</h3>
+<table>
+<thead>
+<tr>
+  <th>Class</th>
+  <th>Examples</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Keep</td>
+  <td>conservative-extern/explicit-guard, nested-extern, plain-public, plain-struct, private-callback, publication, restricted-visibility, standalone-type; gen-impl/identity-matches; gen-instance/index-tied-to-logical-parameter; logic-facts/short-circuit-fact, negated-condition-no-break; logic-kept/kept-fact-in-while; mod-std/interface-for-primitive; name-binding/let-initializer-outer; ops-int/le-load, shift-by-u32; ops-precedence/arithmetic-groups; type-numeric/remainder-min, remainder-assignment, signed-division, signed-divisor, signed-shift, target-proof, target-type-identity, unsigned-negation; types-primitive/unfixed-number-is-i32; values-element/fact-about-old-version-kept, part-updates-whole; values-exclusive/two-mut-slice-elements; values-hold/nested-alias-writes-through; values-open/dependent-fields-reassigned</td>
+</tr>
+<tr>
+  <td>Bound</td>
+  <td>fn-closure/move-closure-stored, for-filter-captures-ref (<code>User</code> is undefined); fn-pointer/fn-pointer-table (a function pointer cannot carry a <code>needs</code> block, so the table's operations become <code>/ 2</code> and <code>% 3</code>); mod-prelude/prelude-name-hidden; name-binding/module-and-member, module-value-coexist, pattern-unique; type-numeric/arithmetic-copies; types-param/linear-elements-consumed; values-alias/alias-per-iteration (<code>Cell</code> is undefined), alias-read-keeps-root-readable, alias-root-after-block; values-exclusive/alias-disjoint-fields; ops-for/for-consume, for-lend, for-range-fact; ops-using/using-in-loop</td>
+</tr>
+<tr>
+  <td>Abort</td>
+  <td>ops-assert/assert-gives-fact, assert-is-ordinary-code; life-lend/using-lend-mut (also Bound; <code>*r</code> has no model)</td>
+</tr>
+<tr>
+  <td>Alloc</td>
+  <td>fn-accessor/accessor-write-updates-model; mem-cell/nested-ownership (spelling); mod-prelude/prelude-names-need-no-import; ops-for/for-consume, for-lend; ops-using/using-block-value; trust-conditional/conditional-result-perm (<code>aligned_alloc</code> needs <code>Heap</code>); types-logical/model-of-opaque-element; values-alias/alias-returned-final, alias-slice; values-exclusive/access-ends-with-expression; values-modes/modes-at-call-site; values-open/open-and-restore</td>
+</tr>
+<tr>
+  <td>Globals</td>
+  <td>static-mut/static-mut-acquire</td>
+</tr>
+</tbody>
+</table>
+<h3>Source, rejected</h3>
+<table>
+<thead>
+<tr>
+  <th>Class</th>
+  <th>Examples</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Keep</td>
+  <td>conservative-extern (all eleven rejects); fn-pointer/fn-pointer-contract; gen-* rejects; logic-kept/kept-fact-not-reassigned; mem-alloc/free-with-empty-block; mem-frac/write-with-half; ops-int/shift-by-usize, shift-on-bool; ops-split/divide-without-fact; static-mut/static-mut-no-permission; trust-abi/extern-fn-call-untrusted; type-numeric/cast-domain and the remainder and signed rejects; types-float/float-arithmetic-fact; types-primitive/unfixed-number-out-of-i32; values-element/fact-about-old-version</td>
+</tr>
+<tr>
+  <td>Bound</td>
+  <td>fn-closure/move-closure-captures-borrow; fn-pointer/fn-pointer-compare, fn-pointer-result-fact (also Abort); mod-method/method-outside-not-imported; mod-std/impl-on-primitive-outside-std; mod-use/import-keyword; ops-try/try-past-linear; values-open/nested-stale-field, stale-field</td>
+</tr>
+<tr>
+  <td>Abort</td>
+  <td>fn-pointer/fn-pointer-result-fact</td>
+</tr>
+<tr>
+  <td>Alloc</td>
+  <td>fn-accessor/accessor-no-yield-fact; mem-alloc/free-with-wrong-allocator; mem-cell/cell-freed-with-value-inside (spelling); mem-containers/container-not-released, deinit-nonempty; ops-for/for-lend-holds; types-param/linear-in-unmarked-param; trust-conditional/conditional-result-perm-unmatched; values-alias/alias-root-read-in-proof, alias-root-used; values-exclusive/two-mut-one-place, two-mut-vec-elements; values-open/open-at-end-of-borrow, states-differ-at-join</td>
+</tr>
+<tr>
+  <td>Globals</td>
+  <td>static-mut/static-mut-initial-value (also Abort), static-mut-not-released</td>
+</tr>
+<tr>
+  <td>Reason</td>
+  <td>ops-int/as-narrowing-fact: <code>as</code> is now proved, so the error stays P0312 but states the bound <code>x &lt;= 255</code></td>
+</tr>
+</tbody>
+</table>
+<h3>Core</h3>
+<p>The Core cases are exported from the model, so they change with the
+model's export and are not edited by hand.</p>
+<ul>
+<li><strong>The shared <code>assert</code>.</strong> 540 Core cases, 342 accepted and 198 rejected,
+declare the same <code>assert</code> whose <code>false</code> arm is a bare <code>abort</code>; only 6
+call it. Under <code>ops.abort.authority</code> that body is rejected. The general
+change is in the exporter: <code>assert</code> takes <code>&amp;Abort</code>, and a case declares
+only the <code>std</code> items it uses. That second half is the per-package
+checking of <code>std</code> the owner chose on 2026-12-08.</li>
+<li><strong>Other <code>abort</code>s.</strong> Accepted: explicit-abort,
+process-abort-does-not-consume-a-linear-logical-wrapper,
+process-abort-needs-no-token-field-loan-cleanup,
+a-selected-enum-arm-transfers-its-linear-payload,
+two-borrowed-enum-tag-reads-preserve-a-linear-payload and
+unreachable-statements-have-no-runtime-effect need <code>&amp;Abort</code> from
+<code>main</code>. Rejected: eleven cases (seven in <code>main</code>, two in <code>check</code>, two in
+<code>foreign_identity</code>) would gain a second error.</li>
+<li><strong>Arithmetic, accepted.</strong> 31 cases declare unbounded <code>bump</code>, <code>double</code> or
+<code>tick</code> (Bound; the same few helpers, so one change to the exporter's
+helpers). function-and-implementation-member-retain-distinct-declaration-identities
+adds two results with no contract (Bound). overflow-aborts,
+multiplication-overflow-aborts and subtraction-underflow-aborts overflow
+on purpose: each splits into a rejected proved operation and an accepted
+<code>add&lt;Asserted&gt;</code> that aborts. counting-loop,
+continue-to-an-outer-loop-from-an-inner-one, plain-values and
+division-by-a-difference-known-to-be-positive are Keep.</li>
+<li><strong>Arithmetic, rejected.</strong> 38 cases declare the same unbounded helpers
+and would gain a second error; the helper change above covers them.
+a-float-is-not-an-integer-arithmetic-operand,
+arithmetic-on-bool-is-not-a-primitive,
+a-loop-keeps-a-fact-about-a-local-it-changes and
+division-by-a-difference-that-may-be-zero are Keep.</li>
+</ul>
+<h3>Additions from the review of 2026-12-08</h3>
+<ul>
+<li>Also Alloc, for one-argument <code>Vec&lt;T&gt;</code>: fn-closure/for-filter-captures-ref,
+ops-using/using-in-loop, values-alias/alias-read-keeps-root-readable.
+types-param/linear-elements-consumed is also Alloc for the <code>VecIn</code>
+spelling.</li>
+<li>Keep, as schematic: ops-using/using-early-return, using-enter-called,
+using-key-escapes, using-place-held, using-token-ended,
+token-borrowed-by-helper, token-hidden-in-struct, token-to-helper;
+fn-closure/closure-needs-kept, move-closure-called-twice. <code>Set</code> and
+<code>String</code> are not declared by the specification; these examples only
+take or return them and make no allocating call. When <code>std</code> declares
+them, they take an allocator identity as <code>Vec&lt;a, T&gt;</code> does.</li>
+<li>fn-contract/perm-ambiguous is retired by F6, not Keep.</li>
+<li>Package cases of accepted RFCs were outside this reading. RFC 0006's
+code-organization/report-abort, assert-evaluation, assert-library and
+assert-borrow use <code>abort!()</code> or <code>assert</code> without <code>Abort</code>, and
+assert-evaluation has an unbounded <code>n += 1u32</code>. How a test entry and
+<code>Termination::report</code> obtain <code>Abort</code> is an owner question.</li>
+</ul>
+<h3>What acceptance changes</h3>
+<p>Source: 18 Bound, 3 Abort, 17 Alloc and 1 Globals accepted examples;
+on the rejected side 9 Bound, 1 Abort, 14 Alloc, 2 Globals and 1 Reason, and 1 retired by F6. An example can be in more than one class.
+Core: two exporter changes (the shared <code>assert</code> and the arithmetic
+helpers), three overflow cases split, and the accepted <code>abort</code> cases
+given <code>&amp;Abort</code>. Each rewrite is proposed with the acceptance PR as an
+expectation change, for the owner to approve file by file.</p>
+<h2>Log</h2>
+<h3>2026-12-01, owner, assurance arithmetic proposal during T13a</h3>
+<p>The owner supplied the Assurance/Asserted/Proved design, proposed extending
+casts to <code>char</code> to <code>u32</code>, and raised pointer-to-integer casts without a firm
+preference. Recorded the supplied design, a static accepted-example audit,
+and the unresolved proof-family, abort-authority and compilation-mode
+requirements. The full proposal is not accepted by this review. No
+specification, model, compiler, library or decided example was changed.</p>
+<h3>2026-12-02, owner, deduplicate against PR 46</h3>
+<p>The owner pointed to the more exhaustive needs/gives proposal in PR #46,
+expected a separate implementation and authorized deduplication. Reviewed
+head <code>554dde7efbafcf9785174c9ab75a6334554be302</code>, its F1-F25 record, proposed
+rules and relevant RFC sections. Replaced the duplicate live proposal with
+an integration task, kept this filename, the arithmetic audit and the
+existing log, and made RFC 0003 the home of overlapping decisions and build
+work. The newer exemption-proposition design replaces the local associated
+proof-family sketch. No RFC acceptance, PR mutation or implementation is
+implied; foreground work remains recording-only.</p>
+<h3>2026-12-02, owner, T15 integration constraint</h3>
+<p>Cross-recorded the accepted truncating runtime/logical operator convention
+and explicit Lean mapping so the contracts implementation preserves T15.
+Euclidean wrapping helpers and the outstanding signed remainder edge case
+remain visible in the integration requirements. No RFC 0003 policy change
+or implementation is made here.</p>
+<h3>2026-12-02, owner, T16 integration constraint</h3>
+<p>Cross-recorded the accepted static precondition for runtime signed
+remainder and the owner's clarification that logical <code>Int</code> has no fixed
+bit size. Replaced the pending edge-case note with the accepted behavior
+for the later contracts/core reconciliation. No implementation or change
+to RFC 0003's assurance policy is made here.</p>
+<h3>2026-12-06, refreshed F23 candidate inventory</h3>
+<p>At main <code>06b8361a</code>, the tracked decided source corpus contains 364
+examples. A lexer pass over their source identified 93 candidate files
+across arithmetic, conversions, assertion and abort, allocation,
+acquisition and entry. Thirteen source examples have parser errors,
+including deliberately rejected syntax, and need separate classification.
+The tracked Core corpus contains 1,024 JSON cases, 482 accepted and 542
+rejected. Generated files outside that tracked set are excluded.</p>
+<p>The pass also counts tokens in logical expressions and declaration syntax.
+A candidate can retain its verdict as written, need an explicit proof or
+authority, or already fail for a different reason. Before switching
+operators, rerun against the checked proof and authority path, classify
+these outcomes and preserve the reason of each unrelated rejection.</p>
+<h3>2026-12-08, F23 reading</h3>
+<p>Read each candidate of the 2026-12-06 inventory and the Core corpus at
+<code>715732c2</code> and recorded the classes under &quot;F23 audit of decided
+examples&quot;. New since the 2026-12-02 audit: 540 Core cases carry one
+shared <code>assert</code> with a bare <code>abort</code>, so the Core change is one change to
+the exporter rather than one per case. The owner chose on 2026-12-08 to
+finish this audit and a fresh review before RFC 0003 is accepted.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

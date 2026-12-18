@@ -1,0 +1,435 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>P0312: a fact that cannot be proved · Proverb</title>
+<meta name="description" content="P0312: a fact that cannot be proved · Reference · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop active" href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop " href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../reference/index.html">Reference</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/diagnostics/P0312.md">View source ↗</a></div>
+<h1>P0312: a fact that cannot be proved</h1>
+<article><p>Where a fact is needed, at a call's <code>needs</code>, a hole, a <code>prove</code>, a
+division, remainder, shift or index, or a function's <code>gives</code> at its return, it is proved
+from the facts known there. This one cannot be. The message gives the
+fact; give the facts that prove it with <code>needs</code>, an <code>assert</code> or a proof
+passed with <code>#</code>.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>proverb reject P0312</summary>
+<div class="slip"><pre>fn ratio(a: u32, b: u32) -&gt; u32 {
+    a / b
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>For <code>prove!(p) by compute</code>, the named procedure must supply the proof.
+It can establish a reflexive equality or evaluate a closed comparison.
+To use a fact already in scope, omit <code>by compute</code> or name the proof explicitly.</p>
+<p>Establish the divisor's bound in the signature:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>proverb check</summary>
+<div class="slip"><pre>fn ratio(a: u32, b: u32) -&gt; u32 needs(@(b != 0)) {
+    a / b
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>A proof hole in a pure logical definition must also be justified:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>proverb reject P0312</summary>
+<div class="slip"><pre>logic fn impossible(n: Nat) -&gt; @(n === n + 1) { _ }</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>proverb check</summary>
+<div class="slip"><pre>logic fn reflexive(n: Nat) -&gt; @(n === n) { _ }</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>Elaboration currently reports this code for represented pure logical proof
+holes, represented typed runtime postconditions, explicit runtime proof
+statements and failed division, remainder, shift and bounds obligations when the source operation is
+unambiguous. For a typed postcondition, the message identifies both the
+guarantee and the body whose returned values must establish it.
+For a legacy arithmetic contract with one straight-line tail, the primary
+asset is that returned expression and the signature is labelled separately.
+Branches retain the function-level asset until exact return provenance is available.
+The current typed search uses checked callee guarantees, branch facts,
+computation, reflexivity, conjunction and declared logical laws. It can use
+a law directly or apply a one-argument law to an available logical value;
+it does not yet synthesize arbitrary chains of law applications.
+Anonymous facts learned inside a source block end at that block. A call's
+<code>gives</code> or a standalone <code>prove</code> does not make the fact available outside it.
+Keep a proof value explicitly when later code needs it:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>proverb check</summary>
+<div class="slip"><pre>logic fn same(n: Nat) -&gt; Prop { n === n }
+fn f(n: u32) {
+    let h = {
+        rewrite same(n) =&gt; (n === n) using prove!(same(n) === unfold!(same(n)));
+        prove(same(n))
+    };
+    prove(same(n)) by h;
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>Facts from enclosing blocks remain available. Assigning to a runtime place
+does not update an earlier proof's captured value. Both typed proof terms and
+legacy arithmetic proof statements enforce lexical scope; arithmetic <code>prove</code>
+errors retain their exact source statement and generic member identity.
+Other runtime obligations still use the core rejection diagnostic until
+statement-level proof provenance is available. A proof hole synthesizes a proof;
+it never synthesizes an ordinary logical value.</p>
+<p>Logical trait witnesses cannot establish themselves. A helper requiring
+<code>T: Trait</code> may use the trait's laws only after that implementation is checked.
+A cycle from an implementation's law through such a helper, or through its own
+default, reports <code>logical definition depends on itself</code>. Establish the law
+independently before making it available through the trait.</p>
+<p>Enforces: <a href="../../spec/05-logic/index.html#logic.hole">logic.hole</a>, <a href="../../spec/04-functions/index.html#fn.contract.discharge">fn.contract.discharge</a>, <a href="../../spec/06-operations/index.html#ops.split">ops.split</a>, <a href="../../spec/13-core/index.html#core.check.call">core.check.call</a>.</p>
+<p>A left shift multiplies by a power of two. The result must fit the
+left operand's type. Even a count of one can overflow, for example when
+the high bit of a <code>u32</code> is set.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>proverb reject P0312</summary>
+<div class="slip"><pre>fn shift(x: u32, n: u32) -&gt; u32 needs(@(n &lt; 32)) { x &lt;&lt; n }</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>proverb check</summary>
+<div class="slip"><pre>use std::logical::{pow, pow2};
+fn shift(x: u32, n: u32) -&gt; u32
+    needs(@(x * pow2(n) &lt; pow(2, 32))) { x &lt;&lt; n }</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>A remainder needs the same nonzero divisor proof as division:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>proverb reject P0312</summary>
+<div class="slip"><pre>fn remainder(x: u32, d: u32) -&gt; u32 { x % d }</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>proverb check</summary>
+<div class="slip"><pre>fn remainder(x: u32, d: u32) -&gt; u32 needs(@(d != 0)) { x % d }</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>For a signed left shift, the product must lie between the signed minimum
+and maximum. For <code>i8</code> that means at least −128 and less than 128.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>proverb reject P0312</summary>
+<div class="slip"><pre>fn shift(x: i8, count: u32) -&gt; i8 { x &lt;&lt; count }</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>proverb check</summary>
+<div class="slip"><pre>use std::logical::{pow, pow2};
+fn shift(x: i8, count: u32) -&gt; i8
+    needs(@(0 - pow(2, 7) &lt;= x * pow2(count) &amp;&amp; x * pow2(count) &lt; pow(2, 7))) {
+    x &lt;&lt; count
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>Signed remainder must exclude the signed minimum with divisor -1, as well
+as proving a nonzero divisor. This is a proof obligation even though the
+mathematical remainder would be zero.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>proverb reject P0312</summary>
+<div class="slip"><pre>fn remainder(x: i32) -&gt; i32 { x % -1 }</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>proverb check</summary>
+<div class="slip"><pre>fn remainder(x: i32) -&gt; i32 needs(@(x != -2147483648)) { x % -1 }</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>An array or slice index needs a proof that it is smaller than the length.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>proverb reject P0312</summary>
+<div class="slip"><pre>fn first(xs: &amp;[u32]) -&gt; u32 { xs[0] }</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>proverb check</summary>
+<div class="slip"><pre>fn first(xs: &amp;[u32]) -&gt; u32 needs(@(xs.len() &gt; 0)) { xs[0] }</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>A code passed to <code>char::from</code> needs proof that it is a Unicode scalar value.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>proverb reject P0312</summary>
+<div class="slip"><pre>fn scalar(n: u32) -&gt; char { char::from(n) }</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>proverb check</summary>
+<div class="slip"><pre>fn ascii(n: u32) -&gt; char needs(@(n &lt; 128)) { char::from(n) }</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>A loop that assigns a mutable proof binding requires that binding's template
+on entry and every continuing iteration. Learning the right fact from a call
+does not update a stored proof. Update the stored proof before
+continuing on every path that changes the value it describes.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>proverb reject P0312</summary>
+<div class="slip"><pre>logic fn same(n: Nat) -&gt; Prop { n === n }
+fn learn(n: u32) -&gt; (r: u32) gives(@(same(r))) {
+    rewrite same(n) =&gt; n === n using prove!(same(n) === unfold!(same(n)));
+    n
+}
+fn example(stop: bool) {
+    let mut n = learn(0);
+    let mut h: @(same(n)) = _;
+    loop {
+        n = learn(1);
+        if stop { h = _; break; } else { continue; }
+    }
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>proverb check</summary>
+<div class="slip"><pre>logic fn same(n: Nat) -&gt; Prop { n === n }
+fn learn(n: u32) -&gt; (r: u32) gives(@(same(r))) {
+    rewrite same(n) =&gt; n === n using prove!(same(n) === unfold!(same(n)));
+    n
+}
+fn example(stop: bool) {
+    let mut n = learn(0);
+    let mut h: @(same(n)) = _;
+    loop {
+        n = learn(1);
+        h = _;
+        if stop { break; } else { continue; }
+    }
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>A logical default is checked for totality at declaration, even when unused or
+overridden. Without a declared measure, a recursive call with exactly the same inputs cannot establish a
+smaller structural argument or measure:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>proverb reject P0312</summary>
+<div class="slip"><pre>trait Bad {
+    logic fn law(n: Nat) -&gt; @(n === n) { Self::law(n) }
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>Prove the law directly, or use an independently declared law:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>proverb check</summary>
+<div class="slip"><pre>trait Good {
+    logic fn law(n: Nat) -&gt; @(n === n) { _ }
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>A change of arguments alone does not establish a decrease.
+See <a href="../../spec/05-logic/index.html#logic.fn.total">logic.fn.total</a> and the
+<a href="../../issues/unused-logical-default-recursion/index.html">decision on unused defaults</a>.</p>
+<p>Mutual logical recursion is also rejected at default declarations. Providing
+overrides later does not exempt the defaults:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>proverb reject P0312</summary>
+<div class="slip"><pre>trait Bad {
+    logic fn first(n: Nat) -&gt; @(n === n) { Self::second(n) }
+    logic fn second(n: Nat) -&gt; @(n === n) { Self::first(n) }
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>A required member has no default body edge. Implementations must establish it
+independently, and other defaults may use it:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>proverb check</summary>
+<div class="slip"><pre>trait Good {
+    logic fn first(n: Nat) -&gt; @(n === n) { Self::second(n) }
+    logic fn second(n: Nat) -&gt; @(n === n);
+}
+struct S {}
+impl Good for S {
+    logic fn second(n: Nat) -&gt; @(n === n) { _ }
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>The same distinction applies when a proof helper receives <code>Self</code>.
+The helper below tries to use the law currently being defined.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>proverb reject P0312</summary>
+<div class="slip"><pre>trait Bad {
+    logic fn law(n: Nat) -&gt; @(n === n) { helper&lt;Self&gt;(n) }
+}
+logic fn helper&lt;T: ?Discard + Bad&gt;(n: Nat) -&gt; @(n === n) {
+    T::law(n)
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>A helper can instead use an independently required member:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>proverb check</summary>
+<div class="slip"><pre>trait Good {
+    logic fn base(n: Nat) -&gt; @(n === n);
+    logic fn law(n: Nat) -&gt; @(n === n) { helper&lt;Self&gt;(n) }
+}
+logic fn helper&lt;T: ?Discard + Good&gt;(n: Nat) -&gt; @(n === n) {
+    T::base(n)
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>A helper that needs the whole implementation before the default is
+checked may still encounter <a href="../../diagnostics/P0900/index.html">P0900</a>.</p>
+<p>A call must establish the precondition declared by its callee.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>proverb reject P0312</summary>
+<div class="slip"><pre>fn div(a: u32, b: u32) -&gt; u32 needs(@(b != 0)) {
+    a / b
+}
+
+fn main() -&gt; u32 {
+    div(10, 0)
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>proverb check</summary>
+<div class="slip"><pre>fn div(a: u32, b: u32) -&gt; u32 needs(@(b != 0)) {
+    a / b
+}
+
+fn main() -&gt; u32 {
+    div(10, 2)
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

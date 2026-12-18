@@ -1,0 +1,93 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rename `import` to `use` · Proverb</title>
+<meta name="description" content="Rename `import` to `use` · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/rename-import-to-use.md">View source ↗</a></div>
+<h1>Rename `import` to `use`</h1>
+<article><ul>
+<li><strong>Kind:</strong> design</li>
+<li><strong>Status:</strong> closed</li>
+<li><strong>Closed by:</strong> the landing of RFC 0004, which implements it</li>
+<li><strong>Rules:</strong> <code>mod.use</code>, <code>mod.use.forms</code>, <code>mod.use.namespaces</code>, <code>mod.use.file</code>, <code>mod.use.clash</code>, <code>mod.use.c</code></li>
+</ul>
+<h2>Scope</h2>
+<p>The owner has decided that <code>import</code> is renamed to <code>use</code> everywhere, for
+now. The construct already behaves as Rust's does, and a different word
+buys nothing where the rest of the language is close to Rust.</p>
+<p>Later, <code>import</code> and <code>export</code> are to come back with a different meaning:
+dealing with code that is not Proverb.</p>
+<p>The work is an RFC, since the keyword is in accepted rules, and then the
+change to the specification, the standard library, the examples, the
+litmus programs and the parser.</p>
+<h2>Questions it must answer</h2>
+<ol>
+<li>Is <code>import</code> reserved meanwhile, and <code>export</code> with it, so that the later
+meaning breaks no program?</li>
+<li>Which decided examples change, and is each change an edit of spelling
+only?</li>
+<li>How are the rule ids renamed? The owner has decided that they change
+now. The ids are recorded in <code>design/rfcs/legacy-rules.txt</code>, cited by
+every example and issue, and described as permanent in <code>AGENTS.md</code>, so
+the RFC says what the new ids are and makes the rename in one step.</li>
+</ol>
+<p>Answered by the owner: the C import becomes <code>use &quot;header.h&quot; { .. }</code> for
+now, with the rest.</p>
+<h2>Where</h2>
+<p><a href="../../spec/16-modules/index.html">spec/16-modules.md</a>, imports;
+<a href="../../spec/11-trust-and-c/index.html">spec/11-trust-and-c.md</a>, the C import.</p>
+<h2>Log</h2>
+<h3>2026-12-02, owner's decision</h3>
+<p>The owner decided to rename <code>import</code> to <code>use</code> everywhere for now, and to
+use <code>import</code> and <code>export</code> later for dealing with non-Proverb code. An RFC
+is to follow.</p>
+<h3>2026-12-02, owner's answers</h3>
+<p>The C import is written with <code>use</code> for now, like every other import. The
+rule ids <code>mod.use.*</code> are renamed now and not kept: the language is
+pre-alpha. This is to be done in a single RFC with
+<a href="../../issues/rename-interface-to-trait/index.html">rename-interface-to-trait</a> and
+<a href="../../issues/derive-for-classes/index.html">derive-for-classes</a>.</p>
+<h3>2026-12-02, RFC 0004 accepted</h3>
+<p>The owner accepted RFC 0004, which covers this. The questions above are
+answered there. This stays open until the rewrite and the implementation
+land.</p>
+<h3>2026-12-02, landed</h3>
+<p>Implemented with RFC 0004: the specification, library, examples and
+tests use the new spelling, the parser reports the old one (P0017), and
+the rule ids are renamed.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

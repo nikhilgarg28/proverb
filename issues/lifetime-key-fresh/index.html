@@ -1,0 +1,91 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A lifetime&#39;s key must be new at every entry · Proverb</title>
+<meta name="description" content="A lifetime&#39;s key must be new at every entry · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/lifetime-key-fresh.md">View source ↗</a></div>
+<h1>A lifetime&#39;s key must be new at every entry</h1>
+<article><ul>
+<li><strong>Kind:</strong> soundness</li>
+<li><strong>Status:</strong> open</li>
+<li><strong>Rules:</strong> <code>ops.using.key</code></li>
+</ul>
+<h2>Question</h2>
+<p>A lifetime's key must be new at every entry. <code>ops.using.key</code> says
+the key is local to the block. It must also differ from every key made
+before, including by an earlier pass through the same statement in a loop.
+Otherwise a reference from an ended lifetime could be read with the token
+of a later one that happens to have the same key. The model takes the key
+from its counter of fresh names. The rule should say &quot;fresh&quot;.</p>
+<h2>Where it was found</h2>
+<p>The Lean model of the core (<a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/lean/LOG.md">lean/LOG.md</a>, entry 12).</p>
+<h2>Decision</h2>
+<p>Every dynamic entry into a lifetime scope creates a semantically fresh
+lifetime, including each entry through the same statement in a loop. It
+must not reuse an earlier lifetime's identity so that an old reference
+could become usable with a new <code>Alive</code> token. This is a promise of the
+trusted lifetime rule <em>New</em> and the lending <code>enter</code> declarations that rest
+on it, recorded in the trust model and soundness obligations.</p>
+<p>Fresh logical variable names alone do not establish distinct values:
+different call results may be equal. The general core binds the result
+and checks the declared contracts; it does not gain a lifetime-specific
+freshness rule. Lifetime keys and tokens remain erased, without native
+runtime counters or token tracking required by this decision.</p>
+<p>This is the C14 consequence of the scope design the owner accepted after
+reviewing PR #27's corrected freshness explanation. The decision is
+settled; this soundness issue remains open until the specification, trust
+obligations and affected implementations have been reconciled and
+validated through
+<a href="../../issues/core-semantics-reconciliation/index.html">core-semantics-reconciliation</a>.</p>
+<h2>Log</h2>
+<h3>2026-11-30, restructure</h3>
+<p>Moved here from the list of open questions.</p>
+<h3>2026-12-01, core revision</h3>
+<p>The key is a logical result of <code>enter</code>. That it differs from every key made
+before, including on an earlier pass through the same statement, is the
+promise of the rule <em>New</em>, on which the lending scopes' <code>enter</code> rests, for
+each run of the call (<code>life.rules</code>). It is listed among the assumptions of
+<code>trusted.lifetimes</code> and stated as a proof obligation in
+<code>core.sound.trusted</code>. The core binding each call's results to new variables
+does not give it: two variables may stand for equal values.</p>
+<h3>2026-12-01, owner, C14 consequence of the accepted scope design</h3>
+<p>The owner adopted the reviewed PR #27 scope design after its freshness
+claim was corrected to rely on <em>New</em>, not different result names. Record
+the semantic guarantee now and retain implementation verification as an
+open soundness task; do not claim that review of the text proves it.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

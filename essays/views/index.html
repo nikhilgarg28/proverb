@@ -1,0 +1,183 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Viewing a place as another type · Proverb</title>
+<meta name="description" content="Viewing a place as another type · Essays · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop active" href="../../essays/index.html">Essays</a><a class="desktop " href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../essays/index.html">Essays</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/views.md">View source ↗</a></div>
+<h1>Viewing a place as another type</h1>
+<article><ul>
+<li><strong>Status:</strong> parked</li>
+</ul>
+<p>A study of how a place of one type is used as a place of another type over
+the same memory. Nothing here is in the specification. The question is
+parked: the need is real but narrow, and the cost is a general account of
+unsized types. Iteration no longer depends on it (<a href="../../essays/iteration/index.html">iteration</a>).</p>
+<h2>The need</h2>
+<table>
+<thead>
+<tr>
+  <th>Wanted</th>
+  <th>In Rust</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>A map walked by its keys: <code>for k in &amp;map.keys()</code></td>
+  <td><code>keys()</code> returns an iterator value holding a borrow</td>
+</tr>
+<tr>
+  <td>A string walked by characters</td>
+  <td><code>chars()</code> returns an iterator value holding a borrow</td>
+</tr>
+<tr>
+  <td>Bytes treated as a path, an identifier, a validated message</td>
+  <td>A cast between a slice and a wrapper struct, usually <code>unsafe</code></td>
+</tr>
+<tr>
+  <td>A number with a unit</td>
+  <td>A one-field struct; conversion by reference needs <code>unsafe</code> or a library</td>
+</tr>
+</tbody>
+</table>
+<p>In each, the same memory is seen through a second type that has its own
+functions and its own trait implementations. Proverb cannot return a
+value that holds a borrow, so the second type has to be reached as a place.</p>
+<h2>What exists</h2>
+<p>A tuple of places is already a place: <code>(&amp;mut x, &amp;mut y)</code> may stand where
+one place of tuple type is expected, and is defined as moving the parts
+into a tuple and back.</p>
+<h2>Proposal: a struct of one place is a place</h2>
+<p>A struct with exactly one runtime field is laid out as that field. So a
+place of the field's type can be used as a place of the struct's type
+without moving anything.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>struct Keys&lt;K, V&gt; { map: HashMap&lt;K, V&gt; }
+
+impl&lt;K, V&gt; HashMap&lt;K, V&gt; {
+    fn keys(&amp;self) -&gt; &amp;Keys&lt;K, V&gt; { Keys { map: &amp;self } }
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p><strong>The rule.</strong> A struct literal whose one runtime field is given as a place,
+with a mode, is a place of the struct's type at that mode. It refers to the
+same memory. The struct's logical and proof fields are given as usual.</p>
+<p>Everything else is what the language already says:</p>
+<ul>
+<li><strong>Going back</strong> is field access: <code>keys.map</code> is a place of the field's
+type.</li>
+<li><strong>Who may do it.</strong> Writing the literal needs the field to be visible, so
+only the struct's own module can create the view. A view type with an
+invariant is protected by the ordinary privacy rule.</li>
+<li><strong>Invariants.</strong> A proof field must be supplied where the view is made.
+Through <code>&amp;mut</code>, writing to the runtime field opens the struct and the
+proof must be given again before it closes
+(<a href="../../spec/03-values-and-places/index.html#values.open.dependent">values.open.dependent</a>).</li>
+<li><strong>The field may be unsized.</strong> <code>struct Path { bytes: [u8] }</code> is then
+unsized, and <code>&amp;Path</code> has the representation of <code>&amp;[u8]</code>.</li>
+</ul>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>struct Path { bytes: [u8], clean: @(no_zero(bytes)) }
+
+impl Path {
+    fn from(b: &amp;[u8]) -&gt; &amp;Path needs(ok: @(no_zero(b))) { Path { bytes: &amp;b, clean: ok } }
+    fn bytes(&amp;self) -&gt; &amp;[u8] { self.bytes }
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<h2>What it gives</h2>
+<ul>
+<li><code>map.keys()</code>, <code>map.values()</code>, <code>text.chars()</code> as places with their own
+<code>Walk</code>, so one collection can be walked in several ways
+(<a href="../../essays/handles/index.html">handles</a>).</li>
+<li>Validated bytes as a type, with the validation a proof field.</li>
+<li>Units and other one-field wrappers used by reference at no cost.</li>
+</ul>
+<h2>An observation about <code>str</code></h2>
+<p>With this rule <code>str</code> could be written in the library as a view of <code>[u8]</code>
+with <code>utf8</code> as a proof field, and string literals already reach library
+types through the <code>Literal</code> trait. <code>str</code> is built in today. Moving it
+to the library would be possible later and is not proposed here.</p>
+<h2>What it does not give</h2>
+<ul>
+<li><strong>A view with two runtime fields</strong>, such as a slice paired with a
+position. That is a value holding a borrow.</li>
+<li><strong>The shapes used by derivation.</strong> Those view a type as nested pairs,
+whose layout the compiler arranges; they are a separate built-in.</li>
+<li><strong>A view between unrelated types</strong> of equal size. Only the one-field
+struct and its field.</li>
+</ul>
+<h2>Decisions needed</h2>
+<table>
+<thead>
+<tr>
+  <th>#</th>
+  <th>Decision</th>
+  <th>Recommendation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>V1</td>
+  <td>A struct literal with its one runtime field given as a place is a place</td>
+  <td>Yes</td>
+</tr>
+<tr>
+  <td>V2</td>
+  <td>A struct with exactly one runtime field has that field's layout, and may be unsized if the field is</td>
+  <td>Yes</td>
+</tr>
+</tbody>
+</table>
+<h2>Not done</h2>
+<ul>
+<li>The core rule: this should be the tuple-of-places rule with no copy, and
+that has not been written.</li>
+<li>Whether a view may be made from an alias, and what the alias then blocks.</li>
+<li>Enums with one variant and one field.</li>
+</ul>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

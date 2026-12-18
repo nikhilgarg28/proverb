@@ -1,0 +1,425 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Module specs · Proverb</title>
+<meta name="description" content="Module specs · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/module-specs.md">View source ↗</a></div>
+<h1>Module specs</h1>
+<article><ul>
+<li><strong>Kind:</strong> decision</li>
+<li><strong>Status:</strong> closed</li>
+<li><strong>Closed by:</strong> the owner's acceptance of RFC 0051 on 2026-12-10, with S1 to S21 as recorded below</li>
+<li><strong>Blocks:</strong> nothing; implementation of RFC 0051 follows in build PRs</li>
+<li><strong>Rules:</strong> <code>mod.spec</code>, <code>mod.spec.syntax</code>, <code>mod.spec.items</code>, <code>mod.spec.closed</code>, <code>mod.spec.final</code>, <code>mod.spec.restate</code>, <code>mod.spec.fields</code>, <code>mod.spec.private</code>, <code>mod.spec.complete</code></li>
+</ul>
+<h2>Question</h2>
+<p>Adopt <a href="../../rfcs/0051-module-specs/index.html">RFC 0051</a>: a module written as
+<code>spec mod m</code> and <code>impl mod m</code>, meaning the regular module obtained by
+merging them?</p>
+<p>S1 to S15 record what the owner agreed to in the review thread on
+2026-12-10. They are part of the proposal and are not an acceptance of
+it. S9 to S11 were put to him before the adversarial review, and S12 to
+S15 come from it. The second review tightened S10, S12 and S14 after he
+agreed to them; he confirmed the tightened S10 and S12 and a smaller S14
+in the project chat. S16 to S19 come from the third review and revise S9,
+S10, S12 and S14; he agreed to them in the project chat the same day. S20
+and S21 come from the fourth review; he chose the proposal for each.</p>
+<table>
+<thead>
+<tr>
+  <th>Decision</th>
+  <th>Proposal</th>
+  <th>Alternative</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>S1: principle</td>
+  <td>The pair is a regular module with some private fields and members; spec rules only reject</td>
+  <td>Rules that change meaning by block</td>
+</tr>
+<tr>
+  <td>S2: spelling</td>
+  <td><code>spec mod m</code> and <code>impl mod m</code>; <code>spec</code> a word only before <code>mod</code></td>
+  <td><code>interface mod</code>, which reuses the reserved former word for <code>trait</code></td>
+</tr>
+<tr>
+  <td>S3: pairing</td>
+  <td>Same parent module, by simple name</td>
+  <td>Anywhere in the crate, by path</td>
+</tr>
+<tr>
+  <td>S4: files</td>
+  <td>Each form is inline or loads a file as <code>mod</code> does, with <code>#[path]</code>; no new convention</td>
+  <td>Inline only; or a default file for <code>impl mod</code></td>
+</tr>
+<tr>
+  <td>S5: visibility</td>
+  <td>None written directly in an implementation, on items or fields</td>
+  <td>Repeated and checked</td>
+</tr>
+<tr>
+  <td>S6: bodies</td>
+  <td>Allowed in a spec on any function, and final</td>
+  <td>No runtime bodies in a spec; or overridable bodies</td>
+</tr>
+<tr>
+  <td>S7: hiding</td>
+  <td>Struct fields with <code>..</code>, and function bodies. No hidden type members, hidden constants or trait associated constants</td>
+  <td>PR #60's full set</td>
+</tr>
+<tr>
+  <td>S8: instances</td>
+  <td>Declared trait impls are required only for impls written in the implementation block</td>
+  <td>Every impl in the crate declared in the spec</td>
+</tr>
+<tr>
+  <td>S9: <code>unfold!</code></td>
+  <td>Neither a signature nor a logic body in a spec opens a body written in the implementation</td>
+  <td>Any logic function of the module, as in a regular module; the contract callers see can then change with no spec edit</td>
+</tr>
+<tr>
+  <td>S10: surface added from inside an implementation</td>
+  <td>A trait impl (unless its trait or a head type is not visible outside the module) is declared in the spec. Tightened: so is any inherent member for a spec type that is visible outside the module, wherever inside the implementation it is written. S8 depends on this</td>
+  <td>Allowed undeclared, as in a regular module</td>
+</tr>
+<tr>
+  <td>S11: attributes of an open struct</td>
+  <td>Derives and classes written in the spec only, checked against the whole struct</td>
+  <td>Restated in the implementation</td>
+</tr>
+<tr>
+  <td>S12: a spec does not depend on its implementation</td>
+  <td>Outside function bodies, nothing in a spec resolves to a declaration or import of an implementation (<code>mod.spec.closed</code>). Bodies in a spec may. Tightened: it is a rejection on the merged module's resolution, not a scoping rule, and it covers enclosing modules' implementations, paths and member lookup</td>
+  <td>One scope everywhere, as agreed for imports on 2026-12-10; a spec constant could then take its value from the implementation</td>
+</tr>
+<tr>
+  <td>S13: incomplete modules</td>
+  <td>Checking succeeds and reports them; the crate is not built, tested, run or depended on</td>
+  <td>An error at check, which removes &quot;clients before bodies&quot;; or allowed in dependencies</td>
+</tr>
+<tr>
+  <td>S14: <code>trusted</code> and <code>extern</code></td>
+  <td>Part of a function's signature: written in the spec, repeated when restating, and on no function the spec does not declare. The body may be in either block. An <code>extern</code> struct cannot be open</td>
+  <td>Bodies of such functions required in the spec; or undeclared <code>trusted</code> helpers allowed in the implementation</td>
+</tr>
+<tr>
+  <td>S15: trait defaults</td>
+  <td>An implementation may not supply a trait member the spec's declared impl leaves to the default</td>
+  <td>Allowed, as in a regular module</td>
+</tr>
+<tr>
+  <td>S16: one rule for what an implementation may add</td>
+  <td>Nothing written inside an implementation is used or observed outside the module unless the spec declares it. Derived cases: trait impls (unless the trait cannot be named outside, or the outermost constructor of the implementing type is declared in the implementation), outward-visible inherent members for any type, <code>trusted</code> functions, C import blocks, <code>pub extern</code> declarations. Also: the <code>unfold!</code> limit covers every place in a spec except runtime bodies, and a trait imported in an implementation is no candidate for member lookup in a spec</td>
+  <td>The earlier lists (S9, S10, S12 as worded before), which each review found a way around</td>
+</tr>
+<tr>
+  <td>S17: <code>extern</code></td>
+  <td>Revises S14. <code>extern</code> is compared when restating, but a private <code>extern fn</code> may be written in an implementation undeclared, since it exports nothing (<code>trust.abi.export</code>). An unrestricted <code>pub extern</code> function or type is never written inside an implementation</td>
+  <td>Every <code>extern</code> function declared in the spec, as S14 said on a mistaken reading of chapter 11</td>
+</tr>
+<tr>
+  <td>S18: C import blocks</td>
+  <td>Written in the spec, never in an implementation, because every imported function is an assumed contract</td>
+  <td>Allowed in an implementation, which adds trusted contracts the spec does not show; or allowed there with each function also declared in the spec</td>
+</tr>
+<tr>
+  <td>S19: a spec inside an implementation</td>
+  <td>Not allowed, for now</td>
+  <td>Allowed, with &quot;the spec&quot; in S12, S14 and S16 meaning the outermost one</td>
+</tr>
+<tr>
+  <td>S20: how far the guarantee goes</td>
+  <td>A spec is checked without its implementation, and an implementation adds nothing other modules can name or select. Clashes that the private items of any module can cause inside one crate (a duplicate private inherent method name) are left as they are for a regular module</td>
+  <td>No undeclared inherent member at all for a type other modules can name, so helpers on spec types are declared in the spec as private members</td>
+</tr>
+<tr>
+  <td>S21: the blanket impl of a derived trait</td>
+  <td>Revise <code>gen.impl.no-blanket</code> for every module: the one blanket implementation is written in the module that declares the trait</td>
+  <td>Leave it; a hidden impl in one module can then decide whether another module's blanket impl is accepted</td>
+</tr>
+</tbody>
+</table>
+<h2>What it blocks</h2>
+<p>RFC 0051 and every build step under it. S9 to S15 block only the rules
+each names: <code>mod.spec.final</code> (S9), <code>mod.spec.private</code> (S10),
+<code>mod.spec.fields</code> (S11), <code>mod.spec.closed</code> (S12), <code>mod.spec.complete</code>
+(S13), <code>mod.spec.items</code> and <code>mod.spec.restate</code> (S14, S15). S16 to S19
+block <code>mod.spec.private</code>, and the parts of <code>mod.spec.closed</code>,
+<code>mod.spec.final</code> and <code>mod.spec.items</code> they name.</p>
+<h2>Follow-ups not decided here</h2>
+<p>Hidden type members; hidden constants; trait associated constants; pairing
+across parents; a default file for <code>impl mod</code>; expressing std's <code>{ .. }</code>
+bodies as specs with no implementation.</p>
+<h2>Log</h2>
+<h3>2026-12-10, review thread</h3>
+<p>The proposal on PR #60 (2026-12-02, &quot;RFC 0007: inline module interfaces&quot;)
+was reviewed against the language as it stands. It has no compiler or Lean
+code. The owner went through a seven-rule reduction one rule at a time,
+then the dropped parts. He agreed to S1 to S8 in that thread: same parent
+&quot;for now&quot;, after asking for same-crate pairing and seeing the layout
+<code>#[path]</code> gives; <code>spec</code> in place of <code>interface</code>; no visibility anywhere
+directly in the implementation; bodies allowed in a spec and final, after
+questioning why runtime bodies were excluded; an open struct treated as a
+struct with private fields, with the ordinary structural model and
+ordinary <code>size_of</code>. He asked for a sweep of every rule against S1. The
+sweep found two restrictions beyond a regular module, S9 and S10, which
+were put to him and are not yet answered. S11 was not discussed.</p>
+<p>RFC 0051 was drafted from that thread. No adversarial review has been
+done and nothing has been run.</p>
+<h3>2026-12-10, adversarial review of the first draft</h3>
+<p>A fresh reviewer read commit <code>a73daaab</code>. Findings and answers:</p>
+<ol>
+<li>Blocker: a spec could resolve names against the implementation (a
+constant initialized from an implementation constant, a signature
+naming an implementation import, a re-export of an implementation
+item, a field of an implementation type). Answered by the new rule
+<code>mod.spec.closed</code>, S12. This narrows what the owner was told in the
+thread, that both blocks share one scope: that now holds for bodies and
+for spec imports seen by the implementation, not for spec declarations.</li>
+<li>Blocker: the <code>unfold!</code> limit was avoided through a logic body in the
+spec that opens an implementation body. Answered in <code>mod.spec.final</code>:
+the limit covers logic bodies in a spec. S9 restated.</li>
+<li>Facts that depend on hidden fields beyond layout (conditional
+<code>Discard</code>, finiteness, <code>Held</code>), and what a use means with no
+implementation. Answered in <code>mod.spec.fields</code> and <code>mod.spec.complete</code>;
+the Motivation claim is narrowed.</li>
+<li>A package with an unproved open lemma could check clean, and the error
+for a missing item was only in the RFC. Answered in
+<code>mod.spec.complete</code>, S13.</li>
+<li>Undeclared trait impls for other types, or in a child module, added
+public surface. Answered by widening <code>mod.spec.private</code>, S10.</li>
+<li>Declared <code>impl</code>s: matching, associated types, inherent impls,
+overriding a default. Answered in <code>mod.spec.items</code> and
+<code>mod.spec.restate</code>, S15.</li>
+<li><code>trusted</code>, <code>extern</code>, defaults and entry names were not in the restated
+signature; result names contradicted an example. Answered in
+<code>mod.spec.restate</code>, S14. Attributes other than derives and classes are
+not compared; <code>#[decreases]</code> and <code>#[test]</code> go with the body.</li>
+<li>The comparison was attributed to a rule that does not state it.
+Answered: defined in <code>mod.spec.restate</code>.</li>
+<li>Grammar: <code>impl mod</code> lookahead, the wrong lexical rule revised, missing
+revisions, <code>..</code> position, std. Answered in <code>mod.spec.syntax</code>,
+<code>mod.spec.items</code> and the revision table.</li>
+<li>Nesting. Answered: a spec holds no <code>impl mod</code> and no plain <code>mod</code>;
+members of an <code>impl</code> in an implementation take no visibility. Not
+answered: whether a private spec and implementation pair may be
+written directly inside an implementation. As written it may not.</li>
+<li>Open structs: generics, field order, repeated attributes. Answered in
+<code>mod.spec.fields</code>. S11 still has no example with a derive.</li>
+<li>to 14. The dropped list, the compile-time claim and smaller
+inconsistencies. Answered in the RFC text. No caching gain is claimed.</li>
+<li>to 17. Examples: four fixed, one removed (an open enum is a parse
+error, which the paper format cannot hold together with new syntax),
+twenty added. Still missing: kind, generics and mode mismatches;
+alias and <code>unfold!</code> expansion in restating; <code>spec</code> as a type or
+module name; <code>..</code> not last; <code>impl mod</code> for a type named <code>mod</code>.</li>
+</ol>
+<p>The revised text has not been re-reviewed. Nothing has been run.</p>
+<h3>2026-12-10, review thread, after the adversarial review</h3>
+<p>S9 to S15 were put to the owner with the recommendations in the table. He
+answered &quot;I agree&quot;. RFC 0051 was marked proposed. Its acceptance is still
+open. Asked whether to accept, he chose to hold for a second review.</p>
+<h3>2026-12-10, second adversarial review</h3>
+<p>A second fresh reviewer read commit <code>b309120b</code>. It judged the first
+review's findings partly fixed and reported three blockers and ten further
+findings. Answers:</p>
+<ol>
+<li>Blocker: <code>mod.spec.closed</code> was a scoping rule (&quot;not in scope&quot;), so an
+implementation that declares <code>Option</code> changed what <code>Option</code> means in
+the spec while spec bodies saw the other one; member lookup was not
+covered. Answered: the rule now resolves in the merged module and
+rejects, and names paths and members.</li>
+<li>Blocker: a nested spec could name, or <code>unfold!</code>, items of the enclosing
+module's implementation. Answered: both rules name the implementation
+&quot;of that module or of any enclosing module that has a spec&quot;.</li>
+<li>Blocker: a plain child module, or a declaration local to a body, could
+add a public inherent method to a spec type. Answered in
+<code>mod.spec.private</code>.</li>
+<li>The Motivation claim was wider than the rules (spec constants computed
+from <code>size_of</code> of an open struct, other modules, <code>cfg</code>). Answered: the
+claim is restated as being about edits to the implementation alone.</li>
+<li>A private <code>trusted</code> helper in the implementation defeated S14's
+purpose. Answered: no function in an implementation is <code>trusted</code>.</li>
+<li><code>extern</code> contradicted &quot;same kind&quot;, and an open trusted function was
+impossible. Answered: both kinds are written whole in the spec.</li>
+<li>The restating relation: resolved signatures, where-clauses, <code>mut</code>,
+order, attributes. Answered in <code>mod.spec.restate</code>. Not answered: <code>self</code>
+forms, unnamed against named results and literal spelling are compared
+as written after resolution, with no example.</li>
+<li>The hidden-field fact list was used as complete. Answered: &quot;every
+fact&quot;, with the list as examples; <code>extern</code> structs cannot be open.</li>
+<li>Revision table: the <code>syntax.body-to-come</code> row was lost and the
+<code>impl mod</code> wording changed today's meaning of <code>impl mod { .. }</code>.
+Answered. Which rule on <code>main</code> rejects a bodiless free function outside
+std was not found by either reviewer.</li>
+<li><code>mod.spec.complete</code> did not say that check succeeds. Answered. &quot;Built&quot;,
+&quot;tested&quot;, &quot;run&quot; and &quot;dependency&quot; still have no defining rule in the
+specification; the rule says such a crate produces no artifact.</li>
+<li>No reason for field order. Answered: a listed field's type may refer
+only to listed fields.</li>
+<li>Placement: restating blocks are written directly in the
+implementation; a nested <code>impl mod</code> goes in the enclosing
+implementation; &quot;private to the module&quot; became &quot;not visible outside
+the module&quot;. Not answered: a trait impl written inside a function
+body in a spec.</li>
+<li>Sentences the rules did not support, in the RFC. Answered.</li>
+<li>Examples: one fixed (<code>two-specs</code>), twelve added. <code>model-compared</code> is
+still weak, and <code>extra-used-outside</code> and <code>private-method-outside</code> fail
+by <code>mod.vis.default</code>, which is what <code>mod.spec.private</code> relies on.</li>
+</ol>
+<p>RFC 0051 is <code>draft</code> again. Two reviews each found ways for a spec to
+depend on its implementation; the text as it stands has not been reviewed.</p>
+<h3>2026-12-10, project chat</h3>
+<p>The owner confirmed the tightened S10 and S12. On S14 he asked whether a
+trusted function's whole body must be in the spec, and why <code>extern</code> was
+constrained at all. The second review's answer had required both to be
+written whole in the spec. The smaller rule in the table was proposed and
+he agreed: the marks are part of the signature, a declaration in the spec
+is enough, and neither mark may be on a function the spec does not
+declare.</p>
+<h3>2026-12-10, third adversarial review</h3>
+<p>The owner asked for a third review limited to S10, S12 and S14 before
+deciding. A fresh reviewer read commit <code>57cdef5b</code> and reported five
+blockers of the same class (two firm, three depending on a reading) and
+nine further findings. Answers:</p>
+<ol>
+<li>Blocker: a child module of an implementation could add a public
+inherent member to a type of another module. Answered in
+<code>mod.spec.private</code>: any type that can be named outside the module.</li>
+<li>Blocker: <code>impl Tag for Vec&lt;Hidden&gt;</code> was allowed and decided a client's
+coherence. Answered: the exception is the outermost constructor.
+Not answered: a client that writes the one blanket implementation of
+the trait (see the RFC's unresolved questions).</li>
+<li>A C import block in an implementation added assumed contracts.
+Answered: S18.</li>
+<li>The <code>unfold!</code> limit missed proposition arms, alias targets and other
+places. Answered: stated for everything but runtime bodies.</li>
+<li>A <code>pub extern</code> type in a child module was published. Answered: S17.</li>
+<li>A trait imported in the implementation, even as <code>_</code>, took part in
+member lookup in a spec. Answered in <code>mod.spec.closed</code>.</li>
+<li>The reason given for constraining private <code>extern fn</code> contradicted
+<code>trust.abi.export</code>. Answered: S17; <code>extern-undeclared</code> is replaced by
+<code>extern-private.accept</code>.</li>
+<li>A private pair inside an implementation. Answered: S19.</li>
+<li>&quot;Visible outside the module&quot; was undefined. Answered: defined in
+<code>mod.spec.private</code> as &quot;can be named outside the module&quot;; a <code>pub</code> type
+in a private child module cannot.</li>
+<li>Nested <code>impl mod</code>s were missing from &quot;an implementation&quot;. Answered:
+&quot;textually inside, at any depth&quot;.</li>
+<li><code>trusted-in-implementation</code> was rejected by two rules. Answered: the
+ban on undeclared trusted functions moved to <code>mod.spec.private</code> and
+applies only to functions the spec does not declare.</li>
+<li>std: a trusted <code>;</code> function in a spec had two readings. Answered in
+<code>mod.spec.items</code>.</li>
+<li>Missing boundary examples. Fifteen added. Still missing: a <code>crate::</code>
+path, an associated type value, a where-clause and a static
+initializer under <code>mod.spec.closed</code>; a trait default logic body under
+the <code>unfold!</code> limit; an impl local to a body; a trusted member of a
+declared impl. Three examples were drafted and dropped because their
+sources used forms that could not be checked against a parser.</li>
+<li>Notes. Answered: attributes written with a body are exempt from
+<code>mod.spec.closed</code>; the marks are part of the signature &quot;for
+restating&quot;. Kept as costs: no <code>unfold!</code> of an implementation body in
+a lemma body in a spec, and no <code>trusted</code> function in a test module of
+an implementation.</li>
+</ol>
+<p>The restated <code>mod.spec.private</code> and these fixes have not been reviewed.
+The RFC stays <code>draft</code>.</p>
+<h3>2026-12-10, project chat, after the third review</h3>
+<p>S16 to S19 were put to the owner with an example each. He agreed to them
+as proposed. The RFC stays <code>draft</code>; whether to run another review pass
+over the restated <code>mod.spec.private</code> or to accept is his next decision.</p>
+<h3>2026-12-10, fourth adversarial review</h3>
+<p>The owner asked for one more pass over the restated rule. A fresh
+reviewer read commit <code>b5a85d16</code> and reported four blockers and nine
+further findings. Answers:</p>
+<ol>
+<li>Blocker: an undeclared impl of a private trait declared in the spec
+fixed a public constant or a complete struct of the spec. Answered:
+the exception is for traits declared inside an implementation, and
+<code>mod.spec.closed</code> rejects reliance on an undeclared impl.</li>
+<li>Blocker: <code>unfold!</code> in a signature of a spec logic body that names a
+<code>pub</code> item of the implementation's child module. Answered in
+<code>mod.spec.final</code>.</li>
+<li>A private inherent method added by an implementation duplicates one
+another module of the crate writes. Not answered: S20.</li>
+<li>The blanket impl gap is real inside one crate and closed across
+crates by the orphan rule. Not answered: S21.</li>
+<li>A restated copy read as a declaration inside the implementation.
+Answered in <code>mod.spec.closed</code>.</li>
+<li>The outermost constructor is taken after aliases and associated types
+are replaced. Answered.</li>
+<li>The one-sentence principle was normative and not checkable. Answered:
+it is now stated as the aim, and the cases are the rule. Recorded: the
+<code>assume!</code> sites of a declared trusted function change the trusted base
+with no spec edit, as S14 chose.</li>
+<li>Member lookup was written as scoping. Answered: a rejection.</li>
+<li>&quot;The module&quot; inside a nested <code>impl mod</code>. Answered: the outermost
+module with a spec.</li>
+<li>to 12. Examples: <code>hidden-field-in-spec-contract</code> made private,
+<code>private-type-inside-head</code> given a message that can be followed,
+<code>unfold-in-alias</code> removed (RFC 0046 does not list an alias target).</li>
+<li>Text mismatches. Answered, except <code>derive impl</code>, which is neither
+allowed nor forbidden in a spec.</li>
+</ol>
+<p>Three examples added. These answers have not been reviewed.</p>
+<h3>2026-12-10, project chat, terms</h3>
+<p>The owner pointed out that a package (one manifest) holds crates, and a
+crate is one module tree. The boundaries this RFC relies on are the
+crate's: <code>mod.impl.package</code> lets only the defining crate write
+<code>impl Type</code>, and <code>mod.coherence.orphan</code> is stated per crate. The RFC,
+chapter and this issue said &quot;package&quot; where they meant the crate; that is
+corrected, including in <code>mod.spec.complete</code>.</p>
+<h3>2026-12-10, project chat, S20</h3>
+<p>The owner chose the proposal for S20: the guarantee is that of a regular
+module, with the crate as the boundary. S21 is still open.</p>
+<h3>2026-12-10, project chat, S21</h3>
+<p>The owner agreed to S21: the blanket implementation of a derived trait is
+written in the module that declares the trait. It revises
+<code>gen.impl.no-blanket</code> for every module and is listed in the chapter's
+revision table; it has no example of its own yet. With S1 to S21 agreed
+and each review finding answered or recorded, RFC 0051 is marked
+<code>proposed</code>. The answers to the fourth review have not been reviewed.
+Acceptance is the owner's decision.</p>
+<h3>2026-12-10, project chat, acceptance</h3>
+<p>Told that the answers to the fourth review are unreviewed and that every
+example is a paper example, the owner accepted RFC 0051. Recorded on
+PR #164. The rules stay in chapter 51 until the build moves them to
+chapter 16. No compiler or Lean work has started.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

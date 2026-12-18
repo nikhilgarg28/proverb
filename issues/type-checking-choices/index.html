@@ -1,0 +1,1409 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Choices type checking made where the specification is silent · Proverb</title>
+<meta name="description" content="Choices type checking made where the specification is silent · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/type-checking-choices.md">View source ↗</a></div>
+<h1>Choices type checking made where the specification is silent</h1>
+<article><ul>
+<li><strong>Kind:</strong> decision</li>
+<li><strong>Status:</strong> closed</li>
+<li><strong>Closed by:</strong> the owner's T1-T21 decisions, including T12a/T12b, completed on 2026-12-02; specification and implementation reconciliation remain open</li>
+<li><strong>Rules:</strong> <code>gen.std</code>, <code>gen.impl.conditional</code>, <code>gen.impl.no-blanket</code>, <code>gen.derive.checked</code>, <code>gen.compile</code>, <code>mem.model</code>, <code>mem.cell.identity</code>, <code>logic.eq</code>, <code>logic.eq.equiv</code>, <code>mod.vis.default</code>, <code>values.place</code>, <code>fn.result.logical</code>, <code>types.class.discard</code>, <code>values.drop</code>, <code>fn.accessor.one</code>, <code>values.alias.tuple</code>, <code>values.match.assign</code>, <code>values.match.modes</code>, <code>types.param.logical</code>, <code>values.modes.operators</code>, <code>types.primitive</code>, <code>types.literal.range</code>, <code>core.syntax.types</code>, <code>ops.int.convert</code>, <code>gen.trait.contract</code>, <code>ops.int.variants</code>, <code>logic.ops.total</code>, <code>ops.split</code>, <code>ops.int.bits</code>, <code>ops.int.bit-methods</code></li>
+</ul>
+<h2>Question</h2>
+<p>Type checking checks the runtime code of each body. Where the
+specification does not say, it chose.
+<a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/compiler/crates/types/TYPES.md">compiler/crates/types/TYPES.md</a> lists
+the original checker conventions. All nine choices are now settled by
+this record, N4 or existing rules. The compiler documentation and pipeline
+remain to be reconciled; closing this decision issue does not certify them.
+The initial questions included:</p>
+<ol>
+<li><strong>What <code>==</code> and <code>&lt;</code> are defined on.</strong> Equality: the primitive types,
+<code>Ptr</code>, tuples, <code>Option</code> and <code>Result</code> whose parts have it, and a type of
+the program that implements <code>PartialEq</code> or <code>Eq</code>. Ordering: numbers,
+<code>char</code>, tuples whose parts have it, and a type that implements
+<code>PartialOrd</code> or <code>Ord</code>. <code>gen.std</code> says <code>a == b</code> calls <code>PartialEq::eq</code>;
+until the library declares which standard types implement it, this is
+the recorded checker convention. T1 and T2 settle aggregate equality
+and ordering, T3 settles Boolean ordering, and T4-T5 settle pointer
+equality and ordering. The remaining original choices are accounted for
+in the completion table below.</li>
+<li><strong>How visible a method is with no keyword.</strong> As any declaration: its
+file alone (<code>mod.vis.default</code>). Name resolution left this open (its
+choice 9, in <a href="../../issues/resolution-choices/index.html">resolution-choices</a>).</li>
+<li><strong>A call as a place.</strong> A call is a place when the function returns by
+<code>&amp;</code> or <code>&amp;mut</code>, so <code>first_mut(&amp;mut v) = 7</code> is accepted and <code>get() = 3</code>
+is not. The current <code>fn.accessor</code> and <code>values.place</code> rules already
+specify this distinction; the checker exemptions for unknown calls
+and method calls are implementation follow-up, not an accepted
+extension of what counts as a place.</li>
+</ol>
+<h2>Options</h2>
+<p>For each: confirm the choice, or say otherwise and the checker changes
+with a test that fails today.</p>
+<h2>Accepted method visibility</h2>
+<p>Choice 2 is settled by N4 in
+<a href="../../issues/resolution-choices/index.html">resolution-choices</a>: ordinary methods default to
+file-private visibility; trait members and their implementations
+inherit the trait's visibility without independent modifiers. This
+includes default/logical methods and associated types. The implementation
+and tests were deferred to completion of the name-binding section. This
+settles method visibility independently of the decisions below.</p>
+<h2>Accepted decisions</h2>
+<h3>T1: conditional equality for standard aggregates</h3>
+<p>Tuples, arrays, slices, <code>Option</code> and <code>Result</code> provide <code>PartialEq</code> when all
+their component types provide it, and <code>Eq</code> when all their component types
+provide it. This is a type-level condition, including for an empty value
+or a variant that carries no payload. Comparisons use the existing
+same-type trait (<code>other: &amp;Self</code>); no cross-type <code>PartialEq&lt;Rhs&gt;</code> is
+introduced.</p>
+<ul>
+<li>Tuples and arrays compare corresponding elements. Slices compare their
+lengths and corresponding elements, independently of storage identity.</li>
+<li><code>Option</code> and <code>Result</code> compare their variants and, for matching variants,
+their payloads. Different variants are unequal.</li>
+<li>Comparisons use component equality, not raw memory equality. Padding
+and storage representation do not define equality.</li>
+<li>Floating-point components retain <code>PartialEq</code> without <code>Eq</code>; aggregation
+does not add reflexivity. User-defined types still require an explicit
+implementation or derive, with the existing checks against their models.</li>
+</ul>
+<p>Use ordinary conditional library implementations for <code>Option</code>, <code>Result</code>,
+arrays and slices. These implement a trait for a specific type family,
+as <code>gen.impl.conditional</code> already permits; the restriction on general
+blanket implementations such as <code>impl&lt;T: A&gt; B for T</code> remains unchanged.</p>
+<p>For tuples, the compiler generates checked implementations for the tuple
+arity used, without a fixed library arity cap or a new variadic-generics
+feature. Generated bodies, contracts and proof terms are checked through
+the ordinary pipeline. Generation is not a trusted equality shortcut;
+implementations must agree with the aggregate's logical model and the
+applicable relation laws. The exact implementation is deferred with the
+rest of this section.</p>
+<p>These implementations follow the existing generic compilation policy:
+dictionary passing in development builds and specialization in release
+builds. This decision adds no separate dispatch mechanism and makes no
+new guarantee that development builds have zero dispatch cost.</p>
+<p>Ordering, pointer comparison semantics and comparison availability outside
+these standard aggregates are not decided by T1.</p>
+<h3>T2: lexicographic and variant ordering for standard aggregates</h3>
+<p>Tuples, arrays, slices, <code>Option</code> and <code>Result</code> provide conditional ordering
+implementations under their component types' applicable <code>PartialOrd</code> and
+<code>Ord</code> bounds. Comparisons use the same-type trait. Partial ordering
+does not become total merely by placing a value in an aggregate.</p>
+<ul>
+<li>Tuples and arrays compare corresponding elements from left to right.
+Continue only when a component comparison reports equality; the first
+less, greater or unordered result decides the aggregate comparison.
+All equal components give equality.</li>
+<li>Slices use the same comparison of their common prefix. If that entire
+prefix is equal, the shorter slice is less; equal lengths give equality.</li>
+<li><code>Option</code> has the fixed order <code>None &lt; Some(_)</code>. Two <code>None</code> values compare
+equal; two <code>Some</code> values compare their payloads.</li>
+<li><code>Result</code> has the fixed order <code>Ok(_) &lt; Err(_)</code>. Matching variants compare
+their payloads. These variant precedences are standard-library contracts,
+independent of the declarations' current textual variant order.</li>
+<li>An unordered component comparison that the algorithm reaches makes the
+aggregate comparison unordered. Components after an earlier decisive
+result are not compared. For example, a NaN in an unexamined later
+component does not invalidate an order established by an earlier one.</li>
+</ul>
+<p>For example, <code>(1u32, 100u32)</code> is less than <code>(2u32, 0u32)</code>; a slice with
+elements <code>[1, 2]</code> is less than one with elements <code>[1, 2, 0]</code>. The former
+uses lexicographic ordering, not the componentwise partial order.</p>
+<p>Use ordinary conditional library implementations for <code>Option</code>, <code>Result</code>,
+arrays and slices, and checked generated implementations for tuples, as
+in T1. Their contracts must agree with the corresponding logical model
+relations, with the required laws checked. No general blanket
+implementation, specialization override or new trust is introduced.</p>
+<p>Primitive and pointer comparison choices, cross-type comparisons, and a
+general rule for the ordering of user-defined enums are outside T2.</p>
+<h3>T3: total ordering for Boolean values</h3>
+<p><code>bool</code> provides <code>PartialOrd</code> and <code>Ord</code> with <code>false &lt; true</code>, consistently
+with its equality. Equal Boolean values compare equal, and comparing two
+Boolean values never produces an unordered result. The standard
+implementations and their contracts use that same order on the logical
+<code>Bool</code> model.</p>
+<p>This allows Boolean sorting keys and their use in the conditional
+aggregate implementations accepted in T2. For example,
+<code>(false, 100u32) &lt; (true, 0u32)</code> is true; sorting by <code>(is_archived, id)</code>
+places non-archived records first and then orders each group by <code>id</code>.
+The source checker's current rejection of Boolean ordering is to be
+reconciled after this section's decisions are complete.</p>
+<h3>T4: runtime pointer equality and logical cell identity</h3>
+<p><code>Ptr&lt;T&gt;</code> provides <code>PartialEq</code> and <code>Eq</code> by comparing runtime addresses for
+pointers of the same type. Comparison does not read the pointees and needs
+no permission to access their contents. It requires no equality bound on
+<code>T</code>. This includes pointers to values whose types have no equality
+implementation.</p>
+<p>A pointer copy compares equal to its source. Distinct logical cells,
+including adjacent zero-sized cells, may also have equal runtime addresses
+and compare equal. The result establishes address equivalence only: it
+does not establish equality of the full logical pointer values, an
+allocation's identity, or permission to exchange or access their cells.
+In particular, runtime <code>==</code> does not supply logical sameness (<code>===</code>) for
+substitution of cell identities or permissions.</p>
+<p>The logical relation used by the equality contract must express observable
+address equivalence while retaining the pointer model's distinct cell
+identity. Reconciliation must account for the memory model's block/offset
+addresses, zero-sized cells and allocation reuse: an old and a new cell
+cannot acquire the same logical identity merely because their runtime
+addresses coincide. This is a model/backend obligation, not a claim that
+the current model already expresses native address reuse.</p>
+<p>Cell identities remain erased. The decision adds no runtime identity words
+or tracking and no new authority to access memory. The alternative of
+requiring a named address-comparison operation instead of providing pointer
+equality traits was not chosen. Pointer ordering and cross-type
+comparisons are separate decisions.</p>
+<h3>T5: runtime pointer ordering</h3>
+<p><code>Ptr&lt;T&gt;</code> provides <code>PartialOrd</code> and <code>Ord</code> over runtime addresses, including
+pointers from unrelated allocations. No pointee ordering bound or
+permission to read the pointee is required. The traits use the same
+pointer type on both sides and allow generic sorting and address-keyed
+ordered collections. This replaces the checker's current convention of
+rejecting pointer ordering; implementation is deferred.</p>
+<p>A pointer at runtime address <code>0x1000</code> compares less than one at
+<code>0x2000</code>, regardless of allocation identity. Equal addresses compare equal,
+consistently with T4, including distinct zero-sized cells. The order is an
+address order for that execution, not allocation order, logical slot order
+or an order promised to persist across runs. Comparison supplies no
+same-allocation, bounds or access proof and introduces no source-level
+pointer/integer casts or runtime identity tracking.</p>
+<p>The model and backends must give the same comparison meaning. In
+particular, the C backend cannot implement unrestricted pointer ordering
+by emitting C relational comparisons between unrelated allocations; it
+needs a defined target address-comparison lowering. The obligation belongs
+with T4's address-model reconciliation. Retaining equality without ordering
+was considered and not chosen. This does not extend comparison to function
+pointers or introduce cross-type pointer comparisons.</p>
+<h3>T6: explicit fields in struct literals</h3>
+<p>Every field must be explicitly supplied in a struct literal: runtime data,
+logical data, proofs and permissions. Existing field shorthand still
+explicitly supplies the named field. A proof field may contain an explicit
+proof or <code>_</code>, which creates an ordinary checked proof obligation; the hole
+does not assume the proposition. Erasure does not justify omitting a field.</p>
+<p>For <code>struct Small { n: u32, small: @(n &lt; 100) }</code>, <code>Small { n: 7 }</code> is
+rejected for the missing <code>small</code> field, even though the proposition is easy
+to prove. Write <code>Small { n: 7, small: _ }</code> and discharge the obligation.
+<code>Small { n: 200, small: _ }</code> cannot be accepted without a checked proof of
+its required proposition.</p>
+<p>Logical witnesses must be explicitly supplied. Permission fields receive
+real owned permissions under the ordinary transfer rules, with no
+duplication or creation from erasure. Construction remains subject to the
+existing visibility rules. This decision does not change permission lookup
+at function calls or the erasure of logical fields from runtime layout.</p>
+<p>The owner chose A over automatically generating obligations for omitted
+proof fields. Explicit construction makes every field visible and avoids
+an omission rule specific to proofs. This follows the language's design
+priorities in <a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/AGENTS.md">AGENTS.md</a>: Proverb is for AI agents, extra
+boilerplate is acceptable, and runtime speed, compilation speed and strong
+guarantees from signatures matter. Explicit <code>_</code> still invokes proof
+discharge; this decision makes no claim of a measured compilation speedup.
+Reconciliation of the checker and the rest of the pipeline is deferred.</p>
+<h3>T7: explicit discarding of statement results</h3>
+<p>A non-tail block-form expression without a trailing <code>;</code> must produce unit
+on every path that completes normally. With <code>;</code>, its expression may
+produce a value, but that result may be discarded only under the ordinary
+<code>Discard</code> and drop rules. This applies to block and control-flow
+expressions used as statements, rather than as a binding initializer,
+argument or other value-producing expression.</p>
+<p>For example, <code>if flag { 10u32 } else { 20u32 }</code> followed by <code>work();</code> is
+rejected: the intermediate <code>if</code> produces a number without explicitly
+discarding it. Write <code>if flag { 10u32 } else { 20u32 };</code> to discard the
+number. A final expression without <code>;</code> still supplies the block's result,
+as in <code>fn answer() -&gt; u32 { 42 }</code>. Divergence does not need to manufacture
+a unit value.</p>
+<p>A semicolon cannot make <code>make_token();</code> legal when the returned token is
+<code>!Discard</code>: it must be consumed through an allowed operation. This
+decision does not change cleanup ordering or introduce a new discard
+operation. The statement-typing distinction requires no runtime tracking;
+ordinary destructor effects still apply.</p>
+<p>The owner chose A over automatically discarding non-unit results from
+intermediate block-form expressions without <code>;</code>. The current type checker
+already distinguishes these cases, while choice 9 in TYPES.md describes
+them too loosely. Reconcile that description, the specification and the
+complete pipeline after the section's decisions are finished.</p>
+<h3>T8: multiple places from an accessor and tuple alias patterns</h3>
+<p>An accessor may return a tuple of places, and a tuple pattern may name
+those places as aliases. This accepts <code>fn.accessor.one</code> and
+<code>values.alias.tuple</code>, subject to the checked restoration discipline below.
+Each result is a place with the mode in the signature; pattern bindings
+name those places rather than move their contents. Check every result
+against the existing origin, access and exclusivity rules, including
+disjointness wherever exclusive results coexist.</p>
+<p>For example,
+<code>fn split_at_mut(&amp;mut self, mid: usize) -&gt; (&amp;mut [T], &amp;mut [T])</code>.
+Its caller writes
+<code>let (left, right) = &amp;mut values.split_at_mut(mid);</code>
+and can pass the aliases together as <code>process_both(&amp;mut left, &amp;mut right)</code>.
+The split's bounds obligation must be met, and its implementation must
+establish the required disjointness of the yielded places.</p>
+<p>The owner chose A over restricting accessors to one result. This expresses
+a split directly and exposes access guarantees in its signature, with the
+cost of tracking multiple returned places and their restoration. A
+single-result restriction would require separate accessors where borrowing
+permits, callbacks or library reference wrappers for these API shapes.</p>
+<p>These are still second-class places, not first-class reference
+values that can be put in a collection or arbitrary field. The original
+root remains subject to the existing access restrictions while the aliases
+are in use. Tuple notation requires neither a heap allocation nor runtime
+borrow tracking; the backend may represent yielded places directly. This
+does not promise a particular calling convention or eliminate ordinary
+address calculations. It introduces no early-release policy, new lifetime
+inference or change to cleanup ordering. Mixed owned-value/place result
+forms are outside this decision.</p>
+<h4>Checked restoration</h4>
+<p>The owner asked whether this can be robust and how the two places join
+back into one. The accepted refinement is one parent hold for an
+accessor invocation, governing all its yielded places and preserving the
+connection to its borrowed arguments. Naming two results does not create
+two independent authorities that can each restore the parent.</p>
+<p>For <code>split_at_mut</code>, the original slice and its storage remain in place.
+The views name fixed subranges <code>[0, mid)</code> and <code>[mid, len)</code>. Writes through
+them change that storage directly. Rejoining ends the restricted access
+and restores authority to use the original slice; it does not concatenate
+or copy runtime buffers. The original bounds and origin are retained, not
+reconstructed by guessing from two pointers. Equal physical addresses,
+including for zero-sized elements, do not establish logical identity or
+authority to join unrelated views.</p>
+<p>At the end of the alias block, or an earlier exit that ends the access:</p>
+<ul>
+<li>All holds derived from either result must have ended first.</li>
+<li>Every exclusive result must be whole, with its owned permissions and
+dependent fields accounted for. A value moved out through an alias must
+have been replaced where the existing rules require that.</li>
+<li>The checked restoration must account for all yielded parts and any
+retained remainder, preserve origins and fixed extents, and re-establish
+each borrowed parent's required type and invariants from the final
+contents. Restoring one result alone cannot unlock a shared parent.</li>
+<li>Only then does the parent hold end, making the original arguments
+available and establishing the accessor's checked <code>final</code> facts. Facts
+about old contents remain about those old contents.</li>
+</ul>
+<p>Nested splits compose by restoring the inner views before their parent
+view can be restored. This follows the existing lexical alias extents and
+dependent-hold release order; it adds no inferred early release.</p>
+<p>The definition of the accessor must justify restoration for the mutations
+its result types and modes permit. Disjoint fields of an invariant-bearing
+struct are not automatically independently mutable: two unrestricted
+<code>&amp;mut</code> results cannot silently authorize breaking a relation required by
+the parent. Such an accessor must preserve the invariant through its
+exposed types and checked contract, or it must be rejected. No hidden
+caller obligation or reuse of a stale proof may justify restoration.</p>
+<p>For a slice split, the contract can relate the final parent sequence to
+the two final subsequences while preserving their extents. The caller uses
+that checked signature rather than rechecking the accessor body. Parent
+holds, restoration evidence and permission joins are static; this decision
+requires no runtime borrow counters or buffer-copying join operation.</p>
+<p>This is an accepted verification obligation, not an implementation claim.
+The current core hold representation has one yielded name and result mode,
+and both Rust and Lean core checkers explicitly reject accessor definitions
+with bodies as outside their model. General accessor-body verification and
+the multiple-result restoration rule must be modelled and checked during
+reconciliation. Coverage must reject overlapping outputs, premature parent
+release, missing restoration, escaped nested holds and stale dependent
+proofs, and accept nested splits restored in the proper order.</p>
+<h3>T9: replacing a matched place in an arm with no bindings</h3>
+<p>An arm of <code>match &amp;mut place</code> may assign the whole matched place when its
+pattern binds no names, subject to ordinary assignment, ownership and
+exclusivity checks. This confirms <code>values.match.assign</code>. Whole-place
+assignment remains forbidden while an arm's pattern bindings borrow it.</p>
+<p>For <code>enum Slot { Empty, Full(u32) }</code>, consider an arm
+<code>Slot::Empty =&gt; { slot = Slot::Full(7); }</code> in <code>match &amp;mut slot</code>.
+That arm has no alias into the old value. A pattern <code>Slot::Full(_)</code>
+also binds no name. By contrast, <code>Slot::Full(value)</code> in that match binds
+an exclusive alias of the payload, which lasts for the arm under
+<code>values.match.modes</code>. Replacing <code>slot</code> while that alias exists would
+invalidate the place it names.</p>
+<p>The owner chose A over forbidding whole-place assignment throughout every
+<code>match &amp;mut</code>. This supports direct state transitions with a local check on
+the pattern, instead of requiring inspection and assignment in separate
+control-flow constructs.</p>
+<p>This decision retains lexical pattern-borrow extents. It does not
+allow replacement merely because a bound name is unused, or infer the
+last use of that name. <code>_</code> introduces no binding; a named binding still
+does, including a binding of the whole matched value. An independent hold
+or another conflicting access can still prohibit assignment.</p>
+<p>Ordinary assignment must dispose of the old value lawfully: no arm may
+overwrite a value whose type is <code>!Discard</code> merely because its pattern
+binds nothing or its current variant has no payload. The existing rules
+for dependent fields and stale proofs continue to apply. A variant fact
+learned by matching describes the old content; assigning a new variant
+does not make that fact true of the new content. This decision adds no
+runtime borrow state and does not change by-value match consumption.</p>
+<h3>T10: user-defined opaque logical types as generic indices</h3>
+<p>A runtime struct, enum or union may have a logical parameter whose type is
+a user-defined logical struct made opaque by privacy. Eligibility is not
+restricted to built-in opaque logical types. This confirms
+<code>types.param.logical</code>, subject to the existing opacity and visibility
+rules and the restriction that a logical type argument is a variable or
+named constant, not an arbitrary expression.</p>
+<p>For example, a library exposes an opaque logical <code>GraphId</code>. A client can
+declare <code>struct NodeId&lt;g: GraphId&gt; { index: u32 }</code> and a function signature
+can require a node from the graph identified by <code>g</code>. The parameter is
+logical and erased; <code>NodeId&lt;g&gt;</code> need not store <code>g</code> at runtime. This can
+also describe identities for arenas or sessions without introducing a
+compiler-known identity type for each library.</p>
+<p>The owner chose A over restricting eligibility to built-in opaque types.
+Libraries can express these guarantees in signatures using the general
+logical-parameter mechanism. The checker must validate opacity and logical
+classification, rather than use a fixed list of eligible built-ins.</p>
+<p>This decision does not introduce arbitrary dependent expressions into
+runtime type equality, arithmetic normalization or proof search for
+matching type arguments. Opaque logical indices remain erased. It also
+does not create identities or establish freshness: a new name for a value
+does not make a new identity, and identity creation still requires the
+appropriate checked or already-trusted protocol. The accepted C16a
+origin-creation mechanism is unchanged. Reconciliation is deferred with
+the rest of the section.</p>
+<h3>T11: arithmetic operand modes</h3>
+<p>Runtime arithmetic operators take their operands by value under the
+ordinary <code>Copy</code> and move rules. Comparison operators borrow their operands,
+as the comparison traits used in T1-T5 require. This confirms
+<code>values.modes.operators</code> without reopening those trait signatures.</p>
+<p>With <code>let x = 10u32; let total = x + 5;</code>, passing by value still leaves
+<code>x</code> available because <code>u32</code> is <code>Copy</code>. The distinction matters for a
+non-<code>Copy</code> numeric value if arithmetic is admitted for that type: ownership
+would move into the operation, whereas borrowing would leave the inputs
+with the caller. This is a statement of the operand convention, not a
+claim that arbitrary user-defined arithmetic is already supported.</p>
+<p>Ownership makes input storage available for reuse by an implementation,
+subject to its contract. Callers that need to retain a non-<code>Copy</code> input
+must explicitly clone it where <code>Clone</code> is available or use a library
+function whose signature borrows it. The owner chose A over borrowing
+arithmetic operands read-only, which would preserve inputs but prevent
+the operation from consuming or mutating their owned storage.</p>
+<p>This decision keeps comparison borrowing and arithmetic value modes
+fixed, without choosing ownership from later uses or implicitly cloning
+an operand. Primitive numeric operands remain inexpensive copies. The
+mode rule itself needs no runtime ownership tracking, and no compilation
+speedup or allocation elimination is claimed without measurement.</p>
+<p>This choice does not introduce arithmetic traits, enable additional
+operator overloads or decide a new temporary-borrowing facility. It does
+not change pure logical arithmetic, arithmetic failure conditions,
+compound-assignment mutation rules or generic dispatch policy.
+Reconciliation is deferred with the rest of the section.</p>
+<h3>T12: target widths for <code>usize</code> and <code>isize</code></h3>
+<p>Accepted A: <code>usize</code> and <code>isize</code> have the compilation target's pointer
+width, with the corresponding unsigned and signed ranges. They are 32-bit
+on a 32-bit target and 64-bit on a 64-bit target. The width never comes
+implicitly from the host running the compiler. Fixed-width types retain
+their widths.</p>
+<p>For example, <code>let n: usize = 4294967296;</code> fits on a 64-bit target but is
+an out-of-range source literal on a 32-bit target under C15. A <code>u64</code> value
+converted to <code>usize</code> needs a range check on a 32-bit target under the
+existing checked-conversion rule, whereas every <code>u64</code> value fits a 64-bit
+<code>usize</code>.</p>
+<p>Literal validation, constant evaluation, standard-library bounds and
+contracts, Rust/Lean checking, layout and both backends must use the same
+target facts. A proof or cached result that depends on a 64-bit bound
+cannot be reused for a 32-bit target without validating the relevant
+assumptions. TYPES.md choice 8 and
+<a href="../../issues/std-library-gaps/index.html">std-library-gaps</a> item 4 record implementation gaps:
+the current hardcoded 64-bit convention and generated library bounds must
+be reconciled later.</p>
+<p>The owner chose native pointer-sized storage and arithmetic over B, which
+would keep both types 64-bit on every target. Uniform numeric width is
+already available through <code>u64</code>/<code>i64</code>. This is a compile-time target
+choice, with no runtime width dispatch. It does not decide which targets
+must be implemented now, integer/pointer casts, maximum allocation sizes,
+other ABI details or new numeric conversion semantics. The proof-checking
+scope is settled in T12a below; T12b records concrete-width lowering.</p>
+<h3>T12a: target scope of integer proofs</h3>
+<p>Accepted A: check proof obligations for the selected compilation target
+by default. A build for several targets validates each target's
+obligations; reuse is allowed only when the proof's assumptions remain
+valid. A successful build makes no verification claim for unbuilt targets.
+The owner accepted this after asking how bounded snapshots, overflow
+proofs and target widths fit together.</p>
+<p>The existing snapshot/model distinction supplies the intended account.
+For target width <code>W</code>, <code>Snap&lt;usize&gt;</code> is a compiler-owned bounded unsigned
+integer with mathematical range <code>0 &lt;= n &lt; 2^W</code>; <code>Snap&lt;isize&gt;</code> is bounded
+signed with <code>-2^(W-1) &lt;= n &lt; 2^(W-1)</code>. Their models are <code>Nat</code> and <code>Int</code>.
+These are descriptions of the ranges, not new source type names, a
+nominal alias to a fixed-width runtime type, or a choice of the kernel's
+internal representation. As with other integer snapshots, the named
+snapshot conversion exposes a mathematical value with its range fact.
+Logical code normally captures the mathematical model; it does not apply
+ordinary arithmetic operators to bounded snapshots.</p>
+<p>For unsigned <code>a + b</code>, the individual input bounds do not imply that the
+sum fits. The additional goal is <code>a + b &lt; 2^W</code>, equivalently
+<code>a + b &lt;= usize::MAX</code>, in mathematical arithmetic. For signed addition it
+is <code>-2^(W-1) &lt;= a + b &lt; 2^(W-1)</code>. For example, two unsigned inputs equal
+to <code>2^31</code> fit at either width; their sum fits at 64 bits but not at 32.
+An illustrative signature can state the required assumption explicitly:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>rust</summary>
+<div class="slip"><pre>fn add(a: usize, b: usize) -&gt; (r: usize)
+    needs(@(a + b &lt;= usize::MAX))
+    gives(@(r === a + b))
+{
+    a + b
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>Inside the contract, addition is unbounded <code>Nat</code> arithmetic, so the
+precondition itself does not overflow. A caller must establish it for the
+target's bound. Without this precondition, ordinary runtime addition
+remains checked and aborts on overflow under <code>ops.split</code>; it is not
+rejected merely because an overflow-safety proof was not supplied. A <code>gives</code>
+clause alone proves only partial correctness, not absence of abort.
+The provisional <code>ops.checked.elide</code> rule concerns removing checks proved
+unnecessary; T12 does not settle that separate policy or claim that the
+compiler implements it.</p>
+<p>The owner chose this over requiring every ordinary build to establish
+obligations for all supported pointer widths. That alternative would give
+a stronger portability requirement, but add work or proof complexity even
+for code intended for one target and require a defined set of widths.
+Selected-target checking keeps ordinary compilation focused on the
+artifact being built and supports target-specific bounds.</p>
+<p>Under A, a reusable lemma may still be proved parametrically in <code>W</code> and
+instantiated with the selected target's width. This is proof reuse, not a
+new runtime width parameter or an automatic all-target guarantee. Target
+facts must agree throughout the pipeline and be part of the relevant
+proof/cache identity; an assumption specific to 64 bits cannot be silently
+used at 32 bits. Reconciliation remains deferred with this section.</p>
+<h3>T12b: concrete integer widths before core validation and code generation</h3>
+<p>Accepted the owner's refinement: fix the numeric representation of
+<code>usize</code>/<code>isize</code> early from the selected Proverb compilation target, and
+emit concrete-width types even when exporting source for another language.
+For 32-bit targets, use unsigned/signed 32-bit integers; for 64-bit
+targets, use unsigned/signed 64-bit integers. A future Rust exporter must
+therefore represent these values as <code>u32</code>/<code>i32</code> or <code>u64</code>/<code>i64</code>, rather than
+leave their width to the downstream Rust compiler's <code>usize</code>/<code>isize</code>.
+C emission uses the corresponding fixed-width integer representation;
+native lowering uses the corresponding explicit machine width.</p>
+<p>Target facts must be available before source literal range checks,
+constant evaluation and proof obligations depend on them. Lower the
+numeric width to a concrete bit count during elaboration, before the
+resulting core and proofs are validated. Core numeric types, snapshots,
+bounds, operation contracts and the erased runtime IR must agree on that
+width. The existing <code>int(size, sign)</code> wording in <code>core.syntax.types</code> needs
+reconciliation; a checked target-specific artifact must not defer the
+meaning of <code>size</code> to its eventual backend or host machine.</p>
+<p>This is representation lowering, not a source-language alias declaration.
+Keep <code>usize</code>/<code>isize</code> as distinct source primitive identities through source
+type checking, trait/implementation selection and any later stage
+that still needs those identities. Preserve resolved declaration and
+instance identities when lowering; sharing a machine representation must
+not merge distinct implementations or silently permit new source
+conversions. Diagnostics should retain the programmer's type names.
+This does not choose a new general generic-specialization policy.</p>
+<p>At a downstream-language API or ABI boundary that requires its native
+size type (for example, Rust slice indexing), the backend supplies an
+explicit, justified adaptation. That boundary conversion must not
+reintroduce target-dependent integer widths throughout the generated
+program, truncate values silently or change Proverb's overflow semantics.
+The generated artifact must retain and enforce the relevant target
+requirements. Changing its downstream compilation target cannot silently
+invalidate the bounds, layouts or proofs established for the Proverb
+target; supported retargeting requires validation of the new assumptions.
+Fixed-width emitted integers alone do not establish cross-target layout
+or ABI portability.</p>
+<p>Width resolution introduces no runtime width dispatch. It does not add a
+Rust backend now, choose new foreign-interface eligibility rules or settle
+the separate provisional overflow-check-elision policy. Reconcile the
+specification, independent Lean/Rust references, compiler, libraries and
+litmus later in the same section's background work.</p>
+<h3>T13: the source and destination types supported by <code>as</code></h3>
+<p>Accepted A for ordinary numeric casts: <code>as</code> accepts integer source and destination types,
+including <code>usize</code>/<code>isize</code> with T12's selected target bounds. Floats and
+booleans are excluded. Preserve the existing <code>char</code>-to-<code>u32</code> exception in
+<code>text.char</code>, which the original brief overlooked and the owner explicitly
+included in the subsequent assurance proposal. This settles the ordinary
+integer cast boundary without removing that established character case.
+The existing integer conversion behavior preserves
+the mathematical value when it succeeds and aborts if the value is out of
+range, including when changing signedness. The owner's follow-up on
+trait desugaring and <code>needs</code> is considered separately in T13a below;
+no change to that failure policy is accepted by this decision alone.</p>
+<p>For example:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>rust</summary>
+<div class="slip"><pre>let wide: u64 = 42u8 as u64;       // accepted: preserves the value
+let n: u8 = 300u16 as u8;         // integer cast; aborts if evaluated
+let flag: u8 = true as u8;        // rejected: bool is not an integer type
+let code: u32 = &#39;A&#39; as u32;       // accepted: existing text.char exception
+let rounded: u32 = 3.5f64 as u32; // rejected: float conversion is not defined here</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>The out-of-range integer cast is a checked operation, not an out-of-range
+source literal: <code>300u16</code> itself fits its type. Constant-evaluation failure
+reporting remains a separate concern. The owner chose the small uniform
+rule over broader primitive casts with category-specific rounding,
+invalid-input and range behavior. Rust's broader <code>as</code> casts and truncating
+narrowing casts are not adopted. Future named conversions need their own
+explicit contracts.</p>
+<p>The existing named <code>truncate</code>, <code>try_from</code>, signedness bit casts, float
+<code>to_bits</code>/<code>from_bits</code> and byte conversions retain their specified roles.
+This decision does not introduce pointer casts or arbitrary user-defined
+casts. Whether integer conversions use a trait and how their methods
+are implemented remain separate from this accepted type boundary.</p>
+<h3>T14: unary negation of unsigned integers</h3>
+<p>Accepted A: bare unary <code>-</code> rejects operands of runtime unsigned integer
+types, including <code>usize</code>, during type checking. This includes <code>-1u32</code>
+and <code>-0u32</code>; a proof that an operand is zero does not make the operator
+admissible. Negation does not implicitly choose a wider signed result
+type. This confirms TYPES.md choice 3 and matches Rust's unsigned
+unary-minus boundary.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>rust</summary>
+<div class="slip"><pre>let x: u32 = 5;
+let a = -x;                 // rejected: unsigned operand
+let b = -0u32;              // rejected even though zero is representable
+let c = x.wrapping_neg();   // explicit modulo-2^32 result: 4294967291
+let d = -(x as i64);        // all u32 values and their negatives fit i64</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>Use an explicit named method for modular or fallible negation, or convert
+to a suitable signed type before negating. The existing <code>wrapping_neg</code>,
+<code>checked_neg</code>, <code>overflowing_neg</code> and <code>saturating_neg</code> retain their separate
+meanings. Whether an assurance-generic named unsigned <code>neg&lt;A&gt;</code> is also
+provided is coordinated with RFC 0003's method coverage; this decision
+does not ban such a named method.</p>
+<p>The rejected alternative admitted unsigned unary minus only with a proof
+that the operand equals zero. The owner chose a simple, value-independent
+type rule over proof work for that sole representable case. No runtime
+check, new general operator-overloading rule or change to literal
+inference follows. Logical <code>Nat</code>/<code>Int</code> operations and RFC 0003's assurance
+policy are outside this decision. Specification and implementation
+reconciliation remain deferred.</p>
+<h3>T15: signed division and remainder in code and logic</h3>
+<p>Accepted B: runtime signed integer <code>/</code> and <code>%</code> and logical <code>Int</code> <code>/</code> and
+<code>%</code> use truncating division and its corresponding remainder. For a
+nonzero divisor, division rounds toward zero, and a nonzero remainder has
+the dividend's sign. The mathematical quotient and remainder satisfy
+<code>a = (a / b) * b + a % b</code> and <code>abs(a % b) &lt; abs(b)</code>. Runtime results agree
+with their logical expressions on the admitted, representable cases.
+Unsigned runtime and logical <code>Nat</code> division/remainder are unchanged.</p>
+<table>
+<thead>
+<tr>
+  <th>Operands</th>
+  <th>Quotient</th>
+  <th>Remainder</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>-7</code>, <code>3</code></td>
+  <td><code>-2</code></td>
+  <td><code>-1</code></td>
+</tr>
+<tr>
+  <td><code>-7</code>, <code>-3</code></td>
+  <td><code>2</code></td>
+  <td><code>-1</code></td>
+</tr>
+<tr>
+  <td><code>7</code>, <code>-3</code></td>
+  <td><code>-2</code></td>
+  <td><code>1</code></td>
+</tr>
+</tbody>
+</table>
+<p>Proverb's source notation is independent of Lean's default notation. Map
+logical signed <code>/</code> and <code>%</code> to explicit definitions corresponding to
+<code>Int.tdiv</code> and <code>Int.tmod</code>, directly or through named wrappers. Do not
+translate them to Lean's default <code>Int</code> <code>/</code> and <code>%</code>, which are Euclidean.
+The independent Rust logical implementation and proof kernel must agree
+with these definitions; any solver translation must also preserve the
+truncating meaning rather than substitute an ambient Euclidean operator.
+These definitions and their checked lemmas introduce no new trusted axiom.</p>
+<p>Contracts can therefore write <code>r === a / b</code> or <code>r === a % b</code> to describe
+the corresponding admitted runtime operation without special truncating
+helper names at each use. The owner preferred this source-level
+consistency over option A's differing meanings across the two layers.
+Lean already provides both conventions, so its default notation is not a
+reason to expose that split in Proverb. Option C's Euclidean runtime
+operations are not adopted.</p>
+<p>Keep an explicitly named Euclidean logical remainder for modular
+arithmetic. Writing that helper as <code>emod</code> here, the signed wrapping formula
+must become:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>text</summary>
+<div class="slip"><pre>emod(x + pow2(W - 1), pow2(W)) - pow2(W - 1)</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>For an 8-bit result and mathematical <code>x = -129</code>, this is <code>127</code>; substituting
+truncating <code>%</code> would incorrectly give <code>-129</code>. Reconcile all affected signed
+wrapping contracts and their proofs accordingly. <code>emod</code> here denotes the
+required operation, without prescribing a new module layout or final
+public spelling. Explicit Euclidean operations map to Lean's corresponding
+Euclidean definitions. Logical helpers are erased; this choice adds no
+runtime wrapper calls or correction instructions to ordinary signed <code>/</code>
+and <code>%</code>.</p>
+<p>Preserve logical totality: <code>a / 0 = 0</code> and <code>a % 0 = a</code>, also satisfied by
+Lean's truncating definitions. This does not authorize runtime division
+or remainder by zero. Runtime range/proof requirements still apply, and
+RFC 0003 owns the arithmetic assurance policy. T16 separately settles the
+exceptional runtime <code>MIN % -1</code> case through a static precondition, without
+adopting another language's panic or undefined behavior.
+Logical <code>Int</code> remains unbounded, so runtime representability is still a
+separate obligation. Constant evaluation follows the expression's layer.</p>
+<p>The later reconciliation must cover negative dividends and divisors,
+logical zero-divisor results, correct runtime-to-logical facts, and signed
+wrapping values on both sides of the type's bounds in the independent
+Rust/Lean references and applicable litmus. Only the decision is recorded
+now; implementation and proof validation remain deferred.</p>
+<h3>T16: the runtime signed remainder of MIN by -1</h3>
+<p>Accepted A: for a fixed-width runtime signed integer type <code>T</code>, bare
+<code>a % b</code> requires proof of both <code>b != 0</code> and
+<code>!(a == T::MIN &amp;&amp; b == -1)</code>. <code>%=</code> has the same arithmetic obligation.
+For <code>isize</code>, use T12's selected target width. The restriction is uniform
+across targets and optimizations, including constant expressions; bare
+runtime <code>MIN % -1</code> is rejected even though its mathematical remainder is
+zero. A fact that the divisor is positive discharges both conditions.</p>
+<p>The extra condition excludes the overflowing quotient used by some
+native remainder implementations and disallowed by C/C++ and relevant
+backend operations. This is deliberately stronger than requiring only
+that the remainder result fit. The owner chose the static obligation to
+permit direct safe lowering without automatically inserted tests or
+corrections. It does not adopt undefined behavior or Rust's runtime panic.
+An undischarged obligation is a compile-time error.</p>
+<p><strong>Logical <code>Int</code> is unbounded.</strong> It has no bit width and no minimum value,
+so no <code>MIN / -1</code> overflow restriction applies to its arithmetic. Using the
+mathematical value corresponding to <code>i32::MIN</code> as an example:</p>
+<table>
+<thead>
+<tr>
+  <th>Logical <code>Int</code> expression</th>
+  <th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>-2147483648 / -1</code></td>
+  <td><code>2147483648</code></td>
+</tr>
+<tr>
+  <td><code>-2147483648 % -1</code></td>
+  <td><code>0</code></td>
+</tr>
+</tbody>
+</table>
+<p>T15's explicit Lean <code>Int.tdiv</code>/<code>Int.tmod</code> correspondence applies as before.
+A capture of a runtime signed value can carry facts about its original
+range, but operations on its logical <code>Int</code> model remain unbounded; the
+runtime width does not become an arithmetic limit on that model. The
+runtime remainder agrees with logical remainder whenever its runtime
+preconditions are met. Logical totality at zero is also unchanged.</p>
+<p>For callers that need zero for the exceptional pair, ordinary explicit
+code remains available. Given proof that <code>b != 0</code>,
+<code>if b == -1 { 0 } else { a % b }</code> covers every signed input; the else-branch
+fact proves the extra obligation. A library helper may express this
+broader domain without abort permission. This pattern does not establish
+a new library API, and the compiler does not insert it for bare <code>%</code>.
+Option B, automatic handling of the pair by bare remainder, is not adopted.</p>
+<p>This settles the runtime edge case left open by T15 without changing its
+rounding, unsigned remainder or RFC 0003's assurance policy. Carry the
+stronger signed remainder precondition into the corresponding contracts
+and core checks. Later reconciliation must cover constant and generic
+operands, <code>%=</code> and explicit handling, keep logical results unrestricted,
+and verify that C/native lowering cannot evaluate an invalid operation.
+Specification, Rust/Lean, library and litmus reconciliation remain deferred.</p>
+<p>Prior art: <a href="https://doc.rust-lang.org/reference/expressions/operator-expr.html#overflow">Rust overflow</a>,
+<a href="https://eel.is/c++draft/expr.mul">C++ multiplicative operators</a>, and
+<a href="https://llvm.org/docs/LangRef.html#srem-instruction">LLVM signed remainder</a>.</p>
+<h3>T17: whether to provide saturating shift methods</h3>
+<p>Accepted A: omit <code>saturating_shl</code> and <code>saturating_shr</code> from the initial
+standard integer API. During reconciliation, narrow <code>ops.int.variants</code>
+so its four-family promise does not mechanically apply to shifts and
+remove the two unsupported generated declarations. Retain <code>wrapping_shl</code>
+/ <code>wrapping_shr</code>, <code>checked_shl</code> / <code>checked_shr</code>, and <code>overflowing_shl</code> /
+<code>overflowing_shr</code>. Saturating <code>add</code>, <code>sub</code>, <code>mul</code> and <code>neg</code> are unaffected.</p>
+<p>The old promise had no contract distinguishing saturation of a result
+from clamping a count. For <code>1u8.saturating_shl(8)</code>, these interpretations
+could yield 255 or 128; allowing all bits to shift out would instead yield
+zero. Right shift has no ordinary overflowing numeric result to clamp.
+The owner chose the smaller API over introducing a saturating left-scale
+operation paired with a right shift accepting unrestricted counts.</p>
+<p>Applications needing such scaling can use an explicit helper; a future
+library addition can be designed for a concrete use. No implicit tests or
+new saturating operator are added. Preserve the <code>u32</code> count type, the
+bare-shift obligation <code>n &lt; W</code>, and signed right shift's sign extension.
+Exact result/flag contracts for the retained shift families are settled
+separately by T18. This decision does not accept every existing generator
+convention. The spec, library, Rust/Lean and litmus changes remain deferred.</p>
+<h3>T18: results and flags of the retained shift methods</h3>
+<p>Accepted A: checked and overflowing shifts check the count only, matching
+Rust. For runtime width <code>W</code> and a <code>u32</code> count <code>n</code>:</p>
+<table>
+<thead>
+<tr>
+  <th>Operation</th>
+  <th>Result/condition</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Bare <code>x &lt;&lt; n</code>, <code>x &gt;&gt; n</code></td>
+  <td>Require proof <code>n &lt; W</code>; no inserted count test</td>
+</tr>
+<tr>
+  <td><code>x.checked_shl(n)</code>, <code>x.checked_shr(n)</code></td>
+  <td><code>Some</code> of the ordinary shift if <code>n &lt; W</code>; <code>None</code> otherwise</td>
+</tr>
+<tr>
+  <td><code>x.wrapping_shl(n)</code>, <code>x.wrapping_shr(n)</code></td>
+  <td>Ordinary shift by <code>n % W</code></td>
+</tr>
+<tr>
+  <td><code>x.overflowing_shl(n)</code>, <code>x.overflowing_shr(n)</code></td>
+  <td>The wrapping result and a flag exactly equal to <code>n &gt;= W</code></td>
+</tr>
+</tbody>
+</table>
+<p>For a valid count, left shift discards bits beyond width <code>W</code> and inserts
+zero low bits. Read the remaining bits in the result type's signedness;
+this can change a signed result's sign. Unsigned right shift inserts
+zeros; signed right shift preserves the already-decided sign extension.
+These are bit operations, not a promise that mathematical multiplication
+or division by a power of two is lossless. No discarded-bit or arithmetic
+range condition is added to bare shifts. Compound shifts have the same
+bit results and count obligation.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>rust</summary>
+<div class="slip"><pre>128u8.checked_shl(1)       // Some(0): count fits; high bit is lost
+128u8.overflowing_shl(1)   // (0, false): flag describes the count
+1u8.checked_shl(8)         // None
+1u8.wrapping_shl(8)        // 1: count becomes 0, not a shift yielding 0
+1u8.overflowing_shl(8)     // (1, true)
+64i8.checked_shl(1)        // Some(-128): resulting bit pattern is signed
+3u8.checked_shr(1)         // Some(1): a low bit is discarded</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>These contracts give simple predicates and standard bit operations. Their
+cost is that a successful checked shift, or a false overflow flag, says
+nothing by itself about preserving the operand's numeric magnitude or
+recovering its discarded bits. Callers needing that stronger guarantee
+can require a separate proof or use a deliberately named exact-shift
+helper. No such new library API is accepted by this decision.</p>
+<p>Formalize signed results using width-indexed bit representations and
+checked logical definitions. A signed left result can
+be described by retaining the low <code>W</code> bits of <code>x * 2^n</code> and decoding two's
+complement; use the explicitly named Euclidean remainder from T15 for
+normalizing negative logical values. Signed right shift is floor division
+by the positive <code>2^n</code>, so <code>-3i8 &gt;&gt; 1</code> is -2 while logical/runtime
+truncating <code>-3 / 2</code> is -1. Its contract must use an explicit floor/bit
+operation, not rewrite it to T15's bare logical <code>/</code>. Logical <code>Int</code> is not
+made fixed-width by these definitions; width belongs to the modeled
+runtime operation. These facts preserve the existing sign-extension rule.</p>
+<p>Apply T12's target width to <code>usize</code>/<code>isize</code>, with identical Rust/Lean and
+backend results. Lower signed shifts in C without undefined signed left
+shift or unvalidated assumptions about signed right shift. Keep discarded
+bits, invalid counts, negative operands and target widths in later model,
+litmus and backend coverage. T18 does not add unbounded/rotating/exact
+shift APIs or revise RFC 0003's assurance policy. The rejected alternative
+would have made the named checked/overflowing methods report information
+loss as well as an invalid count. The owner accepted the count-only
+contracts; specification, Rust/Lean, library and litmus reconciliation
+remain deferred.</p>
+<p>Prior art: <a href="https://doc.rust-lang.org/std/primitive.u8.html#method.checked_shl">Rust checked shifts</a>,
+<a href="https://doc.rust-lang.org/std/primitive.u8.html#method.wrapping_shl">wrapping shifts</a>, and
+<a href="https://doc.rust-lang.org/std/primitive.u8.html#method.overflowing_shl">overflowing shifts</a>.</p>
+<h3>T19: zero inputs to leading_zeros and trailing_zeros</h3>
+<p>Accepted A: <code>leading_zeros</code> and <code>trailing_zeros</code> accept every value of
+the runtime integer type, with no nonzero-input proof obligation. Both
+return <code>W</code> on zero, where <code>W</code> is the type's width. They count zeros from
+the most significant or least significant end, respectively, stopping at
+the first set bit or at the end of the representation. Results have type
+<code>u32</code> and lie in <code>0..=W</code>; a result equals <code>W</code> exactly when the input is zero.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>rust</summary>
+<div class="slip"><pre>0u8.leading_zeros()    // 8
+0u32.trailing_zeros()  // 32
+8u32.leading_zeros()   // 28
+8u32.trailing_zeros()  // 3</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>Counts concern the runtime type's finite bit representation, including
+signed two's complement; <code>-1i8</code> has zero leading and trailing zeros.
+T12's selected target width applies to <code>usize</code>/<code>isize</code>. Logical <code>Int</code>
+remains unbounded: the logical contract describes a finite representation
+of a runtime value, not an intrinsic bit width of every <code>Int</code>.</p>
+<p>The owner chose the natural total result for empty bit masks over a
+nonzero-only public domain. Some targets provide the zero result directly;
+others may need additional instructions. Do not promise universal zero
+cost. Established nonzero facts may permit omitting zero handling, but
+that optimization must be justified and measured during reconciliation.
+Any necessary handling belongs in the method's verified implementation or
+justified lowering; invoking a zero-undefined primitive without its
+precondition is not permitted. This decision introduces no new trusted
+intrinsic, implicit abort, or separate nonzero-only API, and does not
+change the no-test policy for bare arithmetic operators.</p>
+<p>Later Rust/Lean, contract, litmus and backend checks must cover zero,
+one-bit values, signed negatives and widths. Population counts, rotations,
+byte permutations and conversion coverage remain separate reconciliation
+work. Only the decision is recorded here; implementation remains deferred.</p>
+<p>Prior art: <a href="https://doc.rust-lang.org/std/primitive.u32.html#method.leading_zeros">Rust leading zeros</a>
+and <a href="https://doc.rust-lang.org/std/primitive.u32.html#method.trailing_zeros">trailing zeros</a>.</p>
+<h3>T20: signed sources and wider destinations in truncate</h3>
+<p>Accepted A: <code>T::truncate(x)</code> takes the source integer's mathematical value
+modulo the destination width, then interprets those bits in the destination
+type. For destination width <code>W</code>, let <code>r = emod(x, pow2(W))</code>, where <code>emod</code>
+denotes T15's explicit Euclidean remainder. An unsigned destination returns
+<code>r</code>; a signed destination returns <code>r</code> below <code>pow2(W - 1)</code> and
+<code>r - pow2(W)</code> otherwise. This use of <code>emod</code> does not prescribe a new public
+helper spelling. Do not substitute T15's truncating logical <code>%</code> on negative
+inputs.</p>
+<p>The operation sign-extends signed inputs when widening, zero-extends
+unsigned inputs, retains low bits when narrowing, and reinterprets
+signedness at the same width. It preserves the mathematical value whenever
+that value fits the destination.</p>
+<table>
+<thead>
+<tr>
+  <th>Expression</th>
+  <th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>u8::truncate(300u16)</code></td>
+  <td><code>44</code></td>
+</tr>
+<tr>
+  <td><code>i8::truncate(255u16)</code></td>
+  <td><code>-1</code></td>
+</tr>
+<tr>
+  <td><code>u16::truncate(-1i8)</code></td>
+  <td><code>65535</code></td>
+</tr>
+<tr>
+  <td><code>i16::truncate(-1i8)</code></td>
+  <td><code>-1</code></td>
+</tr>
+<tr>
+  <td><code>i16::truncate(255u8)</code></td>
+  <td><code>255</code></td>
+</tr>
+</tbody>
+</table>
+<p>The owner chose consistency with mathematical values and ordinary sign
+extension over always zero-extending the source's finite bit pattern.
+That rejected alternative would have made <code>i16::truncate(-1i8)</code> equal 255.
+For raw source bits, the existing same-width bit cast expresses the intent:
+<code>u16::truncate(x.cast_unsigned())</code> yields 255 when <code>x: i8</code> is -1.</p>
+<p>These numeric results match Rust's integer-to-integer casts, without
+adopting Rust's broader <code>as</code> policy for Proverb. <code>truncate</code> always returns
+a value with no range check or fit-proof obligation. Its mathematical
+formula is a contract; generated code uses ordinary integer extension,
+truncation and bit interpretation, not arbitrary-precision arithmetic or
+runtime Euclidean division for this conversion.</p>
+<p>Apply the contract to the integer pairs already promised by
+<code>ops.int.convert</code>, including T12's selected widths for <code>usize</code>/<code>isize</code>.
+<code>try_from</code> remains value-preserving and returns <code>Some</code> exactly when the
+source value fits, otherwise <code>None</code>. No float, Boolean, character or
+pointer inputs are added. <code>cast_signed</code>/<code>cast_unsigned</code> and RFC 0003's
+<code>as</code>/<code>narrow</code> policy are unchanged. The declaration mechanism and generic
+call syntax remain coordinated with that work; this decision introduces
+no new general conversion trait.</p>
+<p>Later reconciliation must cover signed/unsigned sources and destinations,
+widening, narrowing, equal widths, value preservation when representable,
+and target-dependent pairs in Rust/Lean and applicable litmus. No
+specification, compiler, model or library implementation changes occur in
+this recording-only step.</p>
+<p>Prior art: <a href="https://doc.rust-lang.org/reference/expressions/operator-expr.html#numeric-cast">Rust integer casts</a>.</p>
+<h3>T21: rotation counts at or beyond the integer width</h3>
+<p>Accepted A: <code>rotate_left(n)</code> and <code>rotate_right(n)</code> accept every <code>u32</code>
+count and rotate by <code>n % W</code>, where <code>W</code> is the runtime integer's width.
+Zero and full-width turns are identities. Bits leaving one end return at
+the other; no bits are discarded. Signed integers rotate their finite
+two's-complement representation and interpret the resulting bits as
+signed. Rotation does not sign-extend like signed right shift. The result
+has the same type as the input, with no count proof or abort permission.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>rust</summary>
+<div class="slip"><pre>0x81u8.rotate_left(1)   // 0x03
+0x81u8.rotate_left(8)   // 0x81: a complete turn
+0x81u8.rotate_left(9)   // 0x03: one turn plus one bit
+(-128i8).rotate_left(1) // 1: the sign bit moves to the low position</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>Left and right rotations by the same count are inverses and preserve
+population count. The owner chose the circular operation, matching Rust,
+over requiring proof of <code>n &lt; W</code>. The latter could avoid normalization on
+some targets, but rejects harmless full turns and makes callers normalize
+counts themselves. T18's shift contracts remain unchanged.</p>
+<p>Normalization computes the method's result; it is not a failure test.
+Native rotate instructions often supply count masking; other targets may
+need explicit normalization. The current power-of-two widths allow a
+mask, but no universal instruction-count or zero-cost promise follows.
+Use T12's selected width for <code>usize</code>/<code>isize</code>; the logical contracts do not
+make logical <code>Int</code> bounded.</p>
+<p>Later lowering must handle zero normalized counts without evaluating a
+shift by <code>W</code> in a naive <code>(x &lt;&lt; k) | (x &gt;&gt; (W - k))</code> expansion, and preserve
+signed bit patterns without undefined operations. Independent models and
+tests must cover zero/full/multiple-width counts, <code>u32::MAX</code>, signed values,
+inverses and target widths. No new rotate operator, trusted primitive or
+extra bit-method family is introduced. Implementation remains deferred.</p>
+<p>Prior art: <a href="https://doc.rust-lang.org/std/primitive.u32.html#method.rotate_left">Rust rotations</a>.</p>
+<h2>Existing accessor rule</h2>
+<p><code>fn.accessor</code> already states that a result mode <code>&amp;T</code> yields a read-only
+place, <code>&amp;mut T</code> yields an exclusive place, and a plain result <code>T</code> is an
+owned value. <code>values.place</code> includes accessor results among places. Apply
+these rules to resolved function and method signatures during the later
+reconciliation. The type checker's temporary treatment of unknown calls
+and all method calls as places is not a language rule. This clarification
+does not decide a new temporary-borrowing facility or change the existing
+accessor origin, extent, alias or mutability rules.</p>
+<h2>Existing logical result rule</h2>
+<p><code>fn.result.logical</code> already permits logical values alongside runtime
+results, with later result types and <code>gives</code> referring to earlier logical
+results. Thus <code>-&gt; (found: bool, i: Nat)</code> has both components at source
+level; erasure of the logical component is a later operation. Choice 7 in
+TYPES.md does not need a new decision to remove that source-level
+component. The runtime checker's unknown placeholder is an implementation
+boundary, not permission for the complete pipeline to leave its type
+unchecked.</p>
+<h2>Coordination with RFC 0003</h2>
+<h3>T13a/T13b: conversion and assurance work delegated to PR 46</h3>
+<p>At the owner's direction, <a href="https://github.com/nikhilgarg28/proverb/pull/46">PR #46</a>
+(RFC 0003) is the home of the overlapping needs/gives, fungibility, root
+capability, assurance, arithmetic and cast decisions. The reviewed head is
+<code>554dde7efbafcf9785174c9ab75a6334554be302</code>. It is a draft design PR; its
+recorded owner choices are preserved without accepting all its remaining
+recommendations. Do not reopen these topics as independent decisions here.</p>
+<p>The newer proposal uses <code>@(A::exempt() || p)</code> and an explicit assurance type
+argument, rather than this discussion's <code>Bound(p)</code> family. It includes the
+root grant at main/foreign entry boundaries, unit, fixed primitive casts,
+<code>char</code> to <code>u32</code>, and the development/release compilation distinction.
+Earlier T13a A-C and <code>IntFrom</code> sketches are historical alternatives, not a
+second implementation plan. T13's older checked-narrowing behavior stays
+the current baseline until the relevant RFC revision is accepted.</p>
+<p><a href="../../issues/assurance-arithmetic/index.html">assurance-arithmetic</a> now tracks integration and
+retains our static arithmetic audit as input to RFC 0003 F23. It is a task,
+not another decision queue. The contracts/capabilities work gets its own
+build stream. This batch retains T1-T12, T12a/T12b, remaining numeric
+contracts and the independent type/expression work, and integrates against
+that build where required. Target widths and concrete-width lowering stay
+owned by T12; partial generic-argument syntax is coordinated with #46.</p>
+<h2>Review and reconciliation workflow</h2>
+<p>The type/expression and connected numeric batch is complete: T1-T21,
+including T12a/T12b, are recorded. T13a/T13b remain delegated to RFC 0003,
+not separate accepted decisions or a second implementation plan.</p>
+<table>
+<thead>
+<tr>
+  <th>Original TYPES.md choice</th>
+  <th>Resolution</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>1: comparisons</td>
+  <td>T1-T5</td>
+</tr>
+<tr>
+  <td>2: integer casts</td>
+  <td>T13; later assurance revision coordinated with RFC 0003</td>
+</tr>
+<tr>
+  <td>3: unsigned unary minus</td>
+  <td>T14</td>
+</tr>
+<tr>
+  <td>4: struct logical fields</td>
+  <td>T6</td>
+</tr>
+<tr>
+  <td>5: method visibility</td>
+  <td>N4, cross-recorded above</td>
+</tr>
+<tr>
+  <td>6: calls as places</td>
+  <td>Existing accessor rule above</td>
+</tr>
+<tr>
+  <td>7: logical results in source tuples</td>
+  <td>Existing logical result rule above</td>
+</tr>
+<tr>
+  <td>8: target-sized integer widths</td>
+  <td>T12/T12a/T12b</td>
+</tr>
+<tr>
+  <td>9: non-tail control-flow expressions</td>
+  <td>T7</td>
+</tr>
+</tbody>
+</table>
+<p>T8-T11 settle the connected accessor, matching, logical-index and operand
+mode choices. T15-T21 settle the remaining division, shift, bit-method and
+conversion boundaries reviewed in this batch. The existing population
+count, byte order and byte-conversion rules still need precise logical
+contracts and coverage; this is reconciliation work, not another pending
+alternative selected by this record. Other questions in
+<a href="../../issues/std-library-gaps/index.html">std-library-gaps</a>, such as fractions and associated
+bounds, remain open in their own groups.</p>
+<p>Continue through <a href="../../issues/type-checking-reconciliation/index.html">type-checking-reconciliation</a>:
+first a specification/design PR, then a separate model/compiler build PR,
+with RFC 0003's independent needs/assurance build coordinated rather than
+duplicated. The previously paused background handoff must include this
+entire expanded batch. Do not publish the earlier T1-T11 subset as complete.
+Use isolated worktrees; preserve one amended commit for the design section.</p>
+<p>The owner chose <code>using</code>, borrowing and cleanup as the next foreground
+group. PR #45/RFC 0002 is now on main as a proposed design, with its owner
+decisions still open; use that record rather than create a competing try
+protocol. Preserve already accepted core holds, restoration and token
+rules, and coordinate with PR #35 and the generic-core dependency.</p>
+<p>The owner's recording-only foreground workflow is unchanged. Reconcile
+Rust, Lean, the remaining pipeline, standard-library declarations and
+litmus in the background after the specification PR. This issue is closed
+only as a decision record, not as a claim that those changes are implemented
+or that their proofs have been checked.</p>
+<h2>Log</h2>
+<h3>2026-11-30, type checking</h3>
+<p>Raised with the type checker, which had to choose.</p>
+<h3>2026-11-30, owner, in conversation on #11</h3>
+<p>Decided, as Rust has them: a number nothing fixes is an <code>i32</code> or an
+<code>f64</code>; <code>&amp;</code>, <code>|</code> and <code>^</code> are defined on <code>bool</code>; <code>let x;</code> is part of the
+language, assigned before it is read and once unless <code>mut</code>. A shift
+amount is a <code>u32</code>, against Rust's any integer type. The rules are in
+#12; the checker follows them in the pull request stacked on #11. The
+other three choices remain open.</p>
+<h3>2026-12-01, owner, name-binding review (N4)</h3>
+<p>Accepted the split between ordinary method visibility and inherited
+interface-member visibility after comparing it with Rust. Recorded in
+resolution-choices; this closes the method-visibility subquestion only,
+not the other type-checking choices or their implementation work.</p>
+<h3>2026-12-01, owner, type-checking review (T1)</h3>
+<p>Accepted conditional equality for tuples, arrays, slices, <code>Option</code> and
+<code>Result</code>, including element/variant semantics, component-based <code>PartialEq</code>
+and <code>Eq</code> bounds, and explicit implementation or derive for user types.
+After comparing with Rust, accepted ordinary conditional library
+implementations and checked compiler-generated tuple implementations with
+no fixed arity cap. Retained same-type comparison, the restriction on
+general blanket implementations, checked agreement with logical models,
+and the existing development/release generic compilation policy. The
+owner replied, &quot;Yep I agree with everything.&quot;</p>
+<p>Record only now, in the type-checking section's single local commit.
+Ordering and the other type-checking questions remain open; keep this
+multi-question issue open until its remaining decisions are settled.</p>
+<h3>2026-12-01, owner, type-checking review (T2)</h3>
+<p>Accepted the proposed standard aggregate ordering after asking whether it
+matches Rust. It does for the same-type comparisons under discussion:
+lexicographic products/sequences, a shorter equal prefix first, <code>None</code>
+before <code>Some</code>, <code>Ok</code> before <code>Err</code>, and propagation of an unordered component
+comparison when reached. The owner said, &quot;If so, yes let's adopt them.&quot;
+Retain T1's checked tuple generation without Rust's current fixed library
+arity limit; no cross-type comparison support is added. Record only and
+amend the existing section commit; implementation remains deferred.</p>
+<h3>2026-12-01, owner, type-checking review (T3)</h3>
+<p>Accepted <code>PartialOrd</code> and <code>Ord</code> for <code>bool</code>, with <code>false &lt; true</code>, after the
+comparison with Rust and the example of a Boolean field in a tuple sorting
+key. The owner replied, &quot;Yep&quot; to the recommendation. Record only and amend
+the section's existing commit; defer implementation with the other
+type-checking decisions.</p>
+<h3>2026-12-01, owner, type-checking review (T4)</h3>
+<p>Accepted runtime address equality for same-type <code>Ptr&lt;T&gt;</code>, exposed through
+<code>PartialEq</code> and <code>Eq</code> without a pointee equality bound or permission to read
+the pointee. The examples distinguished a copied pointer from pointers to
+separate zero-sized logical cells with equal addresses. Preserve C16a's
+erased identities and separate access authority; comparison supplies no
+logical cell or allocation identity, including across address reuse. The
+owner replied, &quot;Yep, works&quot; to recommendation A. Record only and amend
+the existing section commit; defer model/backend reconciliation and tests.</p>
+<h3>2026-12-01, owner, type-checking review (T5)</h3>
+<p>Accepted <code>PartialOrd</code> and <code>Ord</code> for same-type <code>Ptr&lt;T&gt;</code> over runtime
+addresses, including unrelated allocations, after comparing with Rust.
+Keep the order consistent with T4's address equality and independent of
+pointee bounds, read permissions and logical identities. The presented
+implementation obligation requires a defined address-comparison lowering
+for C instead of unrestricted relational comparisons on C pointers. The
+owner replied, &quot;Yep let's do it&quot; to recommendation A. Record only and
+amend the section commit; defer model and pipeline reconciliation.</p>
+<h3>2026-12-01, owner, type-checking review (T6)</h3>
+<p>Chose A: explicitly supply every struct field, including proof, logical
+data and permission fields, with explicit <code>_</code> available for a checked
+proof obligation. This replaces the recommendation to allow omitted proof
+fields. The owner also stated the guiding principle: Proverb is a language
+for AI agents; extra boilerplate is acceptable, while fast runtime, fast
+compilation and strong guarantees from signatures matter. Recorded that
+principle in AGENTS.md for future work. Record only and amend the existing
+section commit; implementation remains deferred.</p>
+<h3>2026-12-01, owner, type-checking review (T11)</h3>
+<p>Accepted A: runtime arithmetic takes operands by value, copying <code>Copy</code>
+operands and moving non-<code>Copy</code> operands, while comparisons borrow. Keep
+ownership fixed and explicit, with no implicit cloning or selection based
+on later uses. The example used a copied <code>u32</code>; the discussion explained
+the storage-reuse opportunity for an owned non-<code>Copy</code> numeric value if
+arithmetic is admitted for that type, and Rust's by-value <code>Add</code> signature.
+The owner replied, &quot;Yep.&quot; This does not add operator-overloading features.
+Record only and amend the existing section commit; implementation remains
+deferred.</p>
+<h3>2026-12-01, type-and-expression batch handoff</h3>
+<p>T1-T11 are accepted. Prepare the specification PR and then reconcile the
+affected pipeline in an isolated background checkout, preserving the
+single amended design commit. Keep the numeric subquestions open and do
+not adopt unaccepted proposals from another section. Current upstream has
+adopted numbered RFCs; use that process for the specification record.
+PR #35's latest log records the owner's order: generic core declarations
+are designed and built first in PR #44/RFC 0001, then <code>using</code>. Preserve
+that order and its accepted E8/E9 decisions, while leaving RFC 0001's
+unaccepted design choices undecided. Foreground discussion proceeds to
+the using/borrowing/cleanup group.</p>
+<h3>2026-12-01, owner, type-checking review (T7)</h3>
+<p>Accepted A: a non-tail block-form expression without <code>;</code> must produce unit
+when it completes normally; <code>;</code> explicitly discards a result only where
+the ordinary <code>Discard</code> and drop rules allow it. Preserve final-expression
+results, divergence and the prohibition on discarding linear values. The
+owner replied, &quot;Yes&quot; after the examples and comparison with Rust. Record
+only and amend the existing section commit; implementation remains
+deferred.</p>
+<h3>2026-12-01, owner, type-checking review (T8)</h3>
+<p>Accepted A with the restoration refinement after asking how the yielded
+places join back together. One parent hold governs the returned views;
+restore all views and nested holds, account for permissions and retained
+parts, and establish parent invariants and checked final facts before
+restoring access to the original arguments. This is static restoration,
+with no buffer-copying join or runtime borrow counters. The accessor must
+justify restoration for the mutations its exposed types and modes permit;
+stale proofs and hidden caller obligations cannot supply it. The owner
+replied, &quot;Okay yeah sounds good&quot; after the explanation of these conditions
+and the current Rust/Lean accessor-body verification gap. Record only and
+amend the section commit; model and pipeline reconciliation remain deferred.</p>
+<h3>2026-12-01, owner, type-checking review (T9)</h3>
+<p>Accepted A after comparing with Rust. Permit replacing the matched place
+in an arm with no pattern bindings, subject to existing ownership and
+assignment rules, including <code>!Discard</code> and versioned facts. Retain
+lexical payload borrows: a named pattern binding prevents whole-place
+replacement for the arm even if unused or no longer used. Rust also
+accepts those latter cases through non-lexical lifetimes; the owner agreed
+to retain Proverb's local lexical rule, replying, &quot;Sure, sounds good.
+Let's do it.&quot; Record only and amend the existing section commit;
+implementation remains deferred.</p>
+<h3>2026-12-01, owner, type-checking review (T10)</h3>
+<p>Accepted A: user-defined logical structs made opaque by privacy qualify
+as logical parameter types for runtime structs, enums and unions. Retain
+variables or named constants as arguments, erased indices, existing
+visibility requirements and the separation between type indices and
+freshness. The examples used graph identities and node handles, with
+arenas and sessions as further uses. The owner replied, &quot;Yep, let's go
+with A. Please record it and continue.&quot; Record only and amend the existing
+section commit; implementation remains deferred.</p>
+<h3>2026-12-01, owner, numeric scope added to the type batch</h3>
+<p>The owner asked to go through numeric and target-width questions now and
+include them in this same batch of type-related spec changes. This
+supersedes the earlier handoff's separation of numeric questions. Paused
+the scheduled reconciliation task, retained T1-T11 and the single amended
+commit, and kept the foreground on the type branch. The next pending
+decision is T12 on <code>usize</code>/<code>isize</code> widths. The using/borrowing/cleanup
+group follows the expanded batch; no decision for that group was made.</p>
+<h3>2026-12-01, owner, numeric review (T12)</h3>
+<p>Accepted A: target-sized <code>usize</code> and <code>isize</code>. The owner replied, &quot;A is good&quot;
+and asked how snapshots, overflow proofs and checking across target widths
+work. Recorded the accepted width choice and a pending T12a brief that
+explains bounded snapshots versus mathematical models and recommends
+checking for the selected compilation target. The follow-up proof policy
+has not been accepted. Record only and amend the same section commit;
+specification and pipeline reconciliation remain deferred.</p>
+<h3>2026-12-01, owner, numeric review (T12a and T12b)</h3>
+<p>The owner accepted selected-target proof checking, replying, &quot;This works&quot;,
+and asked to resolve <code>usize</code>/<code>isize</code> to concrete-width types early and emit
+those types even for a future Rust export target. Recorded T12a as accepted
+and T12b as the concrete-width lowering requirement, with source type and
+implementation identities preserved until their checks are complete.
+Recorded downstream API adaptation and target consistency as requirements
+for preserving the already-checked meaning. Amended the same section
+commit; specification and implementation reconciliation remain deferred.</p>
+<h3>2026-12-01, owner review continued after T12b</h3>
+<p>The owner confirmed the target-width lowering explanation and asked to
+continue. Prepared T13 on the set of source/destination types admitted by
+<code>as</code>, recommending the current integer-only boundary while retaining the
+already-decided checked integer conversion semantics. T13 is not accepted
+yet. The discussion remains recording-only on the same amended commit.</p>
+<h3>2026-12-01, owner, numeric review (T13) and conversion interface question</h3>
+<p>The owner accepted the integer-only cast boundary, replying, &quot;This works&quot;,
+and asked whether <code>as</code> should desugar to an interface with a proof in
+<code>needs</code>, and what that interface would look like. Recorded T13 as accepted
+and prepared T13a with a proof-required <code>IntFrom</code> sketch and the separate
+choice between retaining checked <code>as</code> and making <code>as</code> require a proof.
+The interface and any change in failure policy remain proposals. Record
+only and amend the section commit; reconciliation stays deferred.</p>
+<h3>2026-12-01, owner, widening-only alternative for T13a</h3>
+<p>The owner proposed reserving <code>as</code> for wider integer types and using explicit
+methods, possibly with proof preconditions, for narrower conversions. Added
+option C and recommended refining wider width to whole-source-range
+containment, including same-range conversions. Recorded the signedness
+counterexample, selected-target behavior, and the deliberate rejection of
+narrowing <code>as</code> even when a particular value is known to fit. This is still
+a proposal: the owner has not accepted the range-containment refinement
+or a revised failure policy. Earlier accepted records and issue log entries
+remain intact. Recording-only work continues in the single amended commit.</p>
+<h3>2026-12-01, owner, broader assurance design and character correction</h3>
+<p>Recorded the owner's Assurance-based arithmetic proposal in
+<a href="../../issues/assurance-arithmetic/index.html">assurance-arithmetic</a>, with its static example
+audit and unresolved requirements. It supersedes option C as the active
+proposal to review, without accepting a new arithmetic/cast policy yet.
+Corrected the earlier T13 brief's character exclusion: <code>text.char</code> already
+permits <code>char as u32</code>, and the owner explicitly included that conversion.
+The old log remains intact; no existing rule or decided example was
+changed. The same single commit carries recording-only work.</p>
+<h3>2026-12-02, owner, coordination with PR 46</h3>
+<p>The owner asked to deduplicate with PR #46 and expected its own
+implementation. Replaced the local T13a/T13b proposal bodies with links and
+implementation boundaries for RFC 0003 at <code>554dde7</code>. Retained accepted
+T1-T13/T12a/T12b content, including the character correction, and every
+prior log entry. The narrower static arithmetic audit remains available
+for F23. The broader RFC stays draft and is not treated as fully accepted
+or implemented. No background implementation is started by this change.</p>
+<h3>2026-12-02, continued numeric review (T14)</h3>
+<p>The owner asked to continue with the current group's remaining spec
+clarifications. Rechecked PR #46 at <code>554dde7</code>: proved negation is proposed,
+but unsigned operand eligibility is not explicit. Prepared T14 with the
+current type-checker rule as option A and proof-restricted unsigned
+negation as option B, recommending A. The question remains pending;
+recording-only work and the paused background handoff continue.</p>
+<h3>2026-12-02, owner, unsigned negation (T14)</h3>
+<p>The owner replied &quot;sounds good&quot; to the recommendation. Accepted A:
+unsigned unary minus is a type error even for a provably zero operand;
+explicit negation methods and conversion to a suitable signed type remain
+available. Recorded the decision without changing the specification,
+compiler, Lean, library or litmus. Prepared T15 on signed division and
+remainder, including the explicit runtime/logical contract boundary. T15
+remains pending; the background handoff remains paused.</p>
+<h3>2026-12-02, owner, consistent signed division and remainder (T15)</h3>
+<p>After comparing C, C++, Go, Python and Zig, the owner chose option B and
+proposed mapping Proverb's logical operators to explicit named Lean
+operations. Accepted truncating division/remainder at both layers, with
+Lean <code>Int.tdiv</code>/<code>Int.tmod</code> as the explicit logical correspondence and a
+named Euclidean helper for signed wrapping contracts. Preserved logical
+totality and the separate runtime obligations. The exceptional runtime
+<code>MIN % -1</code> case remains open. Recording-only work continues in the same
+amended commit; no implementation or background reconciliation starts.</p>
+<h3>2026-12-02, continued numeric review (T16)</h3>
+<p>The owner confirmed the T15 recording and asked what comes next. Prepared
+T16 on runtime <code>MIN % -1</code>, contrasting an extra static proof obligation
+with automatic safe computation of zero. Recommended the static obligation
+with an explicit broader-domain helper pattern, in keeping with the
+owner's runtime-cost priorities. The question is pending; T15's accepted
+rounding rule and all prior log entries remain intact. The background
+handoff remains paused and the section retains one amended local commit.</p>
+<h3>2026-12-02, owner, signed remainder precondition (T16)</h3>
+<p>The owner explicitly accepted option A and emphasized that logical <code>Int</code>
+is not bounded by any bit size. Recorded the extra proof obligation only
+for fixed-width runtime signed remainder, including target-width <code>isize</code>,
+and clarified that logical division and remainder remain unbounded under
+T15. Logical division of the value corresponding to a runtime signed
+minimum by -1 yields its positive mathematical magnitude; the logical
+remainder is zero. Implementation remains deferred and the same section
+commit is amended.</p>
+<h3>2026-12-02, continued numeric review (T17)</h3>
+<p>The owner asked for the next question. Prepared T17 on the undefined
+saturating shift pair, recommending omission from the initial integer API
+rather than mechanically extending all four arithmetic families to shifts.
+The alternative defines clamped mathematical left scaling and right shift
+with unrestricted counts. Preserved already-specified count types and
+signed sign extension, and left the retained families' exact contracts
+for the next clarification. T17 remains pending; the section stays
+recording-only in one amended local commit with background work paused.</p>
+<h3>2026-12-02, owner, omit saturating shifts (T17)</h3>
+<p>The owner accepted option A and asked for the next question. Recorded
+omission of the saturating shift pair, preserving the other arithmetic
+families and existing bare-shift rules. Prepared T18 on the retained
+families' results and flags, recommending Rust-style count checks and
+explicit width-indexed signed contracts. T18 remains pending. All work
+is recording-only in the same amended commit; the background handoff
+remains paused.</p>
+<h3>2026-12-02, owner, count-based shift contracts (T18)</h3>
+<p>The owner replied &quot;sounds good&quot; to option A. Accepted the count-only
+checked/overflowing predicates, wrapping counts modulo width, fixed-width
+bit results and explicit signed logical contracts. Prepared T19 on zero
+inputs to leading/trailing zero counts, recommending a total result equal
+to the type's width while recording its target-dependent implementation
+cost. T19 remains pending; implementation is deferred and the section
+still has one amended local commit.</p>
+<h3>2026-12-02, owner, total leading/trailing zero counts (T19)</h3>
+<p>The owner replied &quot;Sounds good&quot; to option A. Recorded width as the result
+on zero, with finite runtime representations and no nonzero precondition.
+Reviewed the remaining numeric gaps and prepared T20 on signed-source
+<code>truncate</code> semantics, keeping its result contract separate from RFC 0003's
+conversion/assurance machinery. T20 is pending; foreground work remains
+recording-only in the same amended commit and background work stays paused.</p>
+<h3>2026-12-02, owner, signed truncate semantics (T20)</h3>
+<p>The owner accepted option A, replying &quot;sure, let's do it&quot;. Recorded the
+value-modulo-destination-width contract, ordinary sign extension and
+explicit raw-bit alternative. Preserved RFC 0003's ownership of the
+conversion/assurance machinery. Reviewed remaining numeric gaps and
+prepared T21 on rotation count admission, recommending all <code>u32</code> counts
+modulo width. Byte ordering and target-width rules already exist; their
+implementation is not treated as a new decision. T21 remains pending,
+with the background handoff paused and the same local commit amended.</p>
+<h3>2026-12-02, owner, total rotations and batch completion (T21)</h3>
+<p>The owner replied &quot;sounds good&quot; to option A. Recorded rotation counts
+modulo width, finite signed bit behavior, and the target-dependent cost
+of normalization. Reviewed all nine original TYPES.md choices and the
+connected numeric gaps: no further choice remains in this batch. Closed
+the decision record and added the separate reconciliation task. Rebased
+onto current main, retaining the newly merged proposed try RFC and its
+open decisions. The expanded background handoff covers T1-T21 and
+T12a/T12b, with needs/assurance work coordinated with PR #46 and its build
+PR #50. Foreground work remains recording-only in one amended commit.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

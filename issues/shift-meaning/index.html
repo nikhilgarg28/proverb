@@ -1,0 +1,93 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shifts by their mathematical meaning at the source level · Proverb</title>
+<meta name="description" content="Shifts by their mathematical meaning at the source level · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/shift-meaning.md">View source ↗</a></div>
+<h1>Shifts by their mathematical meaning at the source level</h1>
+<article><ul>
+<li><strong>Kind:</strong> decision</li>
+<li><strong>Status:</strong> closed</li>
+<li><strong>Closed by:</strong> the owner’s acceptance of RFC 0033 on 2026-12-09, recorded on PR #137</li>
+<li><strong>Blocks:</strong> acceptance of RFC 0033; elaboration of <code>&lt;&lt;</code>, <code>&gt;&gt;</code> and the shift methods to chapter 13 primitive operations</li>
+<li><strong>Rules:</strong> <code>ops.int.bits</code>, <code>ops.int.shift-methods</code>, <code>ops.split</code>, <code>ops.result-facts</code>, <code>logic.runtime-arith</code></li>
+</ul>
+<h2>Question</h2>
+<p>The owner decided on 2026-12-09 that shifts have their mathematical
+meaning and that <code>&lt;&lt;</code> takes the same mode as <code>+</code> and <code>*</code>. The accepted
+text (RFC 0005, T17-T18) says the opposite: shifts need a proof that the
+count is below the width, bits are dropped silently, and the shift
+methods reduce counts modulo the width. <a href="../../rfcs/0033-shift-meaning/index.html">RFC 0033</a>
+rewrites the rules. These choices are left to the owner (that
+<code>wrapping_shr</code> does not reduce its count follows from the decision):</p>
+<ul>
+<li><strong>S1. The count's type.</strong> Today every count is <code>u32</code>. Rust's
+operators take an amount of any integer type, and only its methods take
+<code>u32</code>. Options: (a) keep <code>u32</code> everywhere; (b) let <code>&lt;&lt;</code> and <code>&gt;&gt;</code> take
+any unsigned integer type and keep <code>u32</code> for the methods (recommended:
+<code>x &lt;&lt; i</code> with <code>i: usize</code> is common, and every unsigned amount is valid
+under the new meaning); (c) also allow signed amounts, which needs a
+rule for a negative amount (abort, or a proof that it is not negative).
+The core and runtime accept any integer type for the amount, so each
+option is cheap to build.</li>
+<li><strong>S2. Right-shift methods.</strong> <code>&gt;&gt;</code> can no longer fail, so
+<code>checked_shr</code> is always <code>Some</code> and <code>overflowing_shr</code>'s flag is always
+<code>false</code>. Keep them with that meaning (recommended: code written against
+Rust's names still compiles, and a generic caller can treat shifts
+alike), or remove them.</li>
+</ul>
+<h2>Log</h2>
+<h3>2026-12-09, RFC 0033 PR</h3>
+<p>Raised by the erasure thread after the owner's decision, which the
+runtime IR, the backends and the Lean models already implement
+(issues/ir-primitive-modes.md, PR #132).</p>
+<h3>2026-12-09, RFC 0033 PR (review)</h3>
+<p>A fresh review noted that S3 (whether <code>wrapping_shr</code> reduces its count)
+was not a real choice once a wrapping method reduces its result, so it is
+folded into the RFC's text; S1 and S2 remain.</p>
+<h3>2026-12-09, project chat</h3>
+<p>The first S1 recommendation (keep <code>u32</code>) rested on a wrong account of
+Rust, whose operators accept an amount of any integer type. The
+recommendation is now (b).</p>
+<h3>2026-12-09, accepted</h3>
+<p>The owner accepted RFC 0033 with S1 (b) and S2 as recommended
+(2026-12-09, 05:17 UTC): <code>&lt;&lt;</code> and <code>&gt;&gt;</code> take an amount of any unsigned
+integer type, the shift methods keep <code>u32</code>, and <code>checked_shr</code> and
+<code>overflowing_shr</code> stay. Its rules bind; the runtime side is built on
+PR #132.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

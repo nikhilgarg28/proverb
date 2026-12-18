@@ -1,0 +1,92 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Changing configuration recomputes every item · Proverb</title>
+<meta name="description" content="Changing configuration recomputes every item · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/configuration-in-every-key.md">View source ↗</a></div>
+<h1>Changing configuration recomputes every item</h1>
+<article><ul>
+<li><strong>Kind:</strong> task</li>
+<li><strong>Status:</strong> open</li>
+<li><strong>Rules:</strong> <code>cfg.identity</code>, <code>mod.check</code></li>
+</ul>
+<h2>Goal</h2>
+<p>An item whose selected text, consulted lookups and target facts are the
+same in two configurations is checked once for both: build and test, dev
+and release, feature sets.</p>
+<h2>What happens now</h2>
+<p>On the 4,000-function package of <code>spikes/name-lookup-costs/</code>, which has no
+<code>cfg</code> at all, a warm check takes 127 ms. Switching from dev to release, which
+changes only <code>debug_assertions</code>, recomputes all 4,014 typed bodies and 4,000
+core checks (255 ms); so does switching the pointer width (275 ms). The
+configuration is part of every key.</p>
+<h2>Required behavior</h2>
+<p>Key each item by the hash of its text after <code>cfg</code> selection, together with
+the lookups it consulted and the target facts it reads, as RFC 0013's W2
+keys them, instead of by the whole configuration. RFC 0014's C1′ keeps
+signatures out of <code>cfg</code>, so an item that exists has one signature.</p>
+<h2>Out of scope</h2>
+<p>Different public surfaces per configuration (RFC 0014's deferred C2).</p>
+<h2>How it is verified</h2>
+<p>A spike that checks a package, then checks it in test mode: only test items
+and items that look up test-only names are recomputed.</p>
+<h2>Log</h2>
+<h3>2026-12-06, RFC 0014</h3>
+<p>Found while studying configuration for RFC 0014.</p>
+<h3>2026-12-10, RFC 0050</h3>
+<p>Carried to <code>main</code> with RFC 0050, which takes over RFC 0014's item C1′. The
+text above is unchanged from pull request #95; read &quot;RFC 0014's C1′&quot; as
+RFC 0050's. The figures are from the compiler of 2026-12-06 and have not
+been re-measured.</p>
+<h3>2026-12-10, first step (agent 2)</h3>
+<p>The per-item stores (module signatures, typed bodies, lowered bodies)
+and the core-check memos moved out of the per-configuration cache
+directory into one shared by every configuration of the same packages
+and target. Their keys already hash each item's selected tree, its
+bindings and the target, so switching between dev and release (which
+changes <code>debug_assertions</code>) now reuses every body whose selected text is
+the same and rechecks the rest. On the spike generator's 20-module
+package (1,616 bodies), the first release check after a dev check reused
+all 1,616 typed bodies, 1,600 lowered bodies and 1,600 core checks.
+The test <code>configurations_share_the_items_they_select_alike</code> covers reuse
+and the recheck of a body that differs.</p>
+<p>Not done: a test build still recomputes everything, because the body key
+includes a package-wide environment hash and item numbering, which test
+items change. That needs keys by what each item consulted (RFC 0013's
+recorded dependencies, still a draft).</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

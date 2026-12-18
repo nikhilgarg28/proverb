@@ -1,0 +1,149 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Self calls in an unused logical default · Proverb</title>
+<meta name="description" content="Self calls in an unused logical default · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/unused-logical-default-recursion.md">View source ↗</a></div>
+<h1>Self calls in an unused logical default</h1>
+<article><ul>
+<li><strong>Kind:</strong> decision</li>
+<li><strong>Status:</strong> closed</li>
+<li><strong>Closed by:</strong> the owner’s choice to reject non-decreasing logical defaults at declaration, recorded below</li>
+<li><strong>Blocks:</strong> complete source logical-default totality checking</li>
+<li><strong>Rules:</strong> <code>logic.fn.total</code>, <code>gen.trait.default</code>, <code>core.check.generic-logic</code></li>
+</ul>
+<h2>Decision</h2>
+<p>The owner chose A: check logical defaults for recursion at declaration time,
+including defaults no implementation selects. A self call to the same logical
+trait member must demonstrably decrease under the ordinary structural/measure
+recursion rules. The non-decreasing <code>Self::law(n)</code> example below is rejected at
+the declaration; an override or absence of implementations does not exempt it.
+Actual cyclic implementation witnesses remain rejected independently.</p>
+<p>This closes the owner question, not the implementation task. P7 in
+<a href="../../issues/generic-proof-completion/index.html">generic-proof-completion</a> tracks declaration-level
+checking and structural/measure recursion support. No new recursion-depth limit,
+mutual-recursion exception or trusted witness is authorized by this decision.</p>
+<h2>Question</h2>
+<p>Is an abstract call to the same trait member in a logical default a recursive
+call under <code>logic.fn.total</code>, even when no implementation selects that default?</p>
+<p>For example:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>proverb</summary>
+<div class="slip"><pre>trait Bad {
+    logic fn law(n: Nat) -&gt; @(n === n + 1) { Self::law(n) }
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>The current source fragment checks a default as a function of its declared
+member evidence. This unused template is the total function that returns its
+argument; it establishes no implementation and no closed false proof. If an
+implementation selects the default, the logical witness dependency is cyclic
+and is rejected. Supplying an override does not select the template.</p>
+<p>The source totality rule says every recursive call must decrease, but does not
+explicitly settle whether abstract dispatch that an override could replace is
+a recursive call at this declaration boundary. The accepted core rule rejects
+self-assumed implementation witnesses; that protection remains required under
+either option.</p>
+<h2>Options</h2>
+<p>A. Reject a self call in a logical default at declaration time unless it meets
+the normal structural/measure recursion rule. This gives the strongest local
+signature/body check and rejects unusable templates early, but requires an
+explicit declaration-level dispatch criterion. Recommended for this example,
+subject to the owner's choice of the broader criterion.</p>
+<p>B. Permit the unused abstract template, then require a well-founded checked
+implementation witness for every actual instantiation. This preserves the
+current fragment's behavior and can accommodate override-dependent defaults,
+but a trait can contain defaults that no implementation can select. Define how
+this interacts with the existing ban on mutual logical recursion before claiming
+complete source totality support.</p>
+<p>This is separate from whether a supplied implementation law may unfold its
+own operation definitions. No acceptance boundary is changed while this question
+is open. Structural/measure recursion remains an implementation gap, and the
+current generic-core build is not described as providing full source totality.</p>
+<h2>Log</h2>
+<h3>2026-12-02, adversarial review during PR #59 implementation</h3>
+<p>Recorded while adding dependent logical signatures. Read-only review confirmed
+that the unused template is not itself a false-proof admission, and that the
+accepted rules do not explicitly settle the declaration-level recursion boundary.
+The existing rejection for selecting a cyclic default remains in place.</p>
+<h3>2026-12-04, owner chooses declaration-level rejection</h3>
+<p>The owner answered “A — reject non-decreasing logical defaults at declaration.”
+Recorded that choice and closed the decision. Implementation remains open in P7;
+the independent cyclic-witness check remains required.</p>
+<h3>2026-12-04, direct-call implementation in the completion branch</h3>
+<p>The build now detects direct self-calls by resolved member identity while
+checking an unused or overridden logical default. Without a declared measure,
+repeating every source parameter (including the zero-argument case) reports
+P0312 at the call and labels the declaration. Qualified and parenthesized calls
+are covered; other required laws remain callable. Changed arguments, declared
+measures and higher-order self references report the explicit P0300
+implementation gap. Measure obligations need their actual path premises,
+including unreachable paths, and are not decided from argument spelling.</p>
+<p>Native and source mutations demonstrate that the direct rejection tests fail
+when weakened. This is partial P7 implementation: helper-mediated and mutual
+source declaration cycles, decreasing recursion and the remaining totality
+obligations stay open in the completion task. The accepted decision is unchanged.</p>
+<h3>2026-12-04, direct mutual-default declaration cycles</h3>
+<p>The completion branch also builds a graph of direct resolved member references
+between default bodies. Mutually dependent groups reject when unused or
+overridden, with one source diagnostic per group; required members have no
+body edge. References stored in local logical function values retain their
+identity. The independent Lean graph model and Rust component checker agree
+on all 64 three-member graphs. Helper-mediated declaration cycles and complete
+decreasing recursion remain implementation work; this does not change the
+owner's decision or claim full source totality.</p>
+<p>Before publication, review distinguished definite calls from stored function
+values. Only definite mutual-call cycles report P0312. A reference cycle through
+function values remains P0300 pending higher-order call provenance; unused
+references are not declared to violate totality. Acyclic function values remain
+supported. This narrows the partial implementation claim, not the owner rule.</p>
+<h3>2026-12-04, represented helper-mediated declaration cycles</h3>
+<p>The completion branch now follows unchanged source type identity through ordinary
+generic helper arguments, including permutations and imported declarations.
+A cycle returning to a default on the same abstract Self rejects at declaration,
+even without an implementation or with an override. Another nominal type does
+not become Self because its runtime layout or logical model agrees. Native and
+source identity-propagation mutations fail when weakened and pass after restoring
+the checks. Higher-order calls, associated/indexed helper argument forms and
+complete structural/measure recursion remain in P7; the accepted decision is
+unchanged.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

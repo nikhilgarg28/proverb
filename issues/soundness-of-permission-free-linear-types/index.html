@@ -1,0 +1,81 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Soundness says nothing about a linear type that holds no permission · Proverb</title>
+<meta name="description" content="Soundness says nothing about a linear type that holds no permission · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/soundness-of-permission-free-linear-types.md">View source ↗</a></div>
+<h1>Soundness says nothing about a linear type that holds no permission</h1>
+<article><ul>
+<li><strong>Kind:</strong> soundness</li>
+<li><strong>Status:</strong> open</li>
+<li><strong>Rules:</strong> <code>core.sound.statement</code></li>
+</ul>
+<h2>Question</h2>
+<p>Soundness says nothing about a linear type that holds no permission.
+<code>core.sound.statement</code> speaks of stuck states and of the ledger. A
+<code>!Discard</code> struct with no permission in it (a ticket, a protocol state)
+appears in neither: duplicating or dropping one reaches no stuck state and
+changes no token. The checker does reject both. Of the randomly generated
+programs that the checker rejected, only about a quarter reach a stuck state when run
+anyway; most of the rest are leaks and reuses of such values. Either the theorem
+gains a clause for them (each linear value is consumed exactly once along
+every path that returns), or the text says their linearity is a checked
+discipline outside the theorem.</p>
+<h2>Where it was found</h2>
+<p>The Lean model of the core (<a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/lean/LOG.md">lean/LOG.md</a>, entry 4).</p>
+<h2>Decision</h2>
+<p>C3 is accepted: include linear ownership in the soundness guarantee,
+including <code>!Discard</code> values that contain no permissions. Ownership cannot
+be duplicated. On normal exit, each linear obligation has been consumed
+or transferred; returning a value or retaining it in a returned aggregate
+transfers its obligation rather than destroying it. The guarantee does
+not promise termination or cleanup after an abort.</p>
+<p>The formal model may use proof-only bookkeeping; this decision requires
+no runtime ownership bookkeeping. The specification, model, compiler and
+litmus reconciliation is deferred to the end of the core section in
+<a href="../../issues/core-semantics-reconciliation/index.html">core-semantics-reconciliation</a>.
+This soundness issue remains open until that work is complete.</p>
+<h2>Log</h2>
+<h3>2026-11-30, restructure</h3>
+<p>Moved here from the list of open questions.</p>
+<h3>2026-12-01, owner, core-semantics review (C3)</h3>
+<p>The owner accepted adding linear ownership to the soundness guarantee,
+with consumption or transfer on normal exit and no duplication. Record
+the decision now; defer specification, Lean, Rust, litmus and validation
+work until the end of the section, as requested for this review.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

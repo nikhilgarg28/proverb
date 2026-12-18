@@ -1,0 +1,487 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RFC 0004: Rust&#39;s spellings · Proverb</title>
+<meta name="description" content="RFC 0004: Rust&#39;s spellings · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/rfcs/0004-rust-spellings.md">View source ↗</a></div>
+<h1>RFC 0004: Rust&#39;s spellings</h1>
+<article><ul>
+<li><strong>Status:</strong> accepted</li>
+<li><strong>Issue:</strong> issues/rust-spellings-choices.md</li>
+<li><strong>Supersedes:</strong> none</li>
+</ul>
+<h2>Summary</h2>
+<p>Three constructs of Proverb are Rust's constructs under other words. This
+RFC gives them Rust's words.</p>
+<ol>
+<li><code>interface</code> becomes <code>trait</code>.</li>
+<li><code>import</code> becomes <code>use</code>, the C import included. <code>import</code> and <code>export</code>
+are reserved for a later use with code that is not Proverb.</li>
+<li>A class is written <code>#[derive(Copy)]</code> on the type, and no longer after a
+colon. The compiler derives <code>Copy</code>, <code>Logical</code> and <code>!Discard</code> itself.</li>
+</ol>
+<p>Nothing changes in what any program means. Every change is one of
+spelling, and each has a mechanical translation.</p>
+<p>It changes accepted rules: <code>gen.interface</code>, <code>mod.import</code>, <code>mod.import.c</code>
+and <code>types.class.syntax</code>, the keyword in every rule and example that uses
+one, and 27 rule ids. Rule ids are described as permanent; this RFC
+renames them while the language is before its first alpha, and says so.
+Accepting it authorizes the rewrite of the specification, the standard
+library, the examples and the litmus programs, and the build work in the
+parser, in name resolution and type checking, and in the Lean references
+for those two stages.</p>
+<p>Nothing here has been run beyond the parser. The thirteen examples parse
+with <code>proverb parse</code>. Four of them are rejections of the old spellings,
+written in those spellings because the parser does not yet accept <code>trait</code>
+or <code>use</code>.</p>
+<h2>Motivation</h2>
+<p>A reader who knows Rust meets this in Proverb.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>import std::cmp::{Ord};
+
+interface Shape {
+    fn area(&amp;self) -&gt; u32;
+}
+
+struct Point: Copy { x: i32, y: i32 }</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>Each line is a construct Rust has, and each is spelled differently. The
+difference tells the reader nothing: an interface here is a trait with
+laws added, an import is a <code>use</code> without re-exports, and <code>: Copy</code> is a
+derive. The rest of the surface is Rust's: <code>fn</code>, <code>struct</code>, <code>enum</code>,
+<code>impl .. for</code>, <code>match</code>, <code>&amp;mut</code>, <code>pub</code>. The parser already knows the
+reader will reach for the other words, and answers <code>trait</code> with &quot;<code>trait</code>
+is Rust's word; Proverb's is <code>interface</code>&quot;.</p>
+<p>A different word is worth its cost where the construct differs enough
+that the familiar word would mislead. None of these three does.</p>
+<h2>Design</h2>
+<h3><code>trait</code></h3>
+<p><code>trait Name: Super { .. }</code> declares what <code>interface</code> declares today
+(<code>gen.trait</code>). Members, laws, default methods, associated types, bounds
+and <code>impl Trait for Type</code> are unchanged. The prose of the specification
+says &quot;trait&quot; wherever it says &quot;interface&quot;, including the design rule that
+the language is aware of traits and never of library types.</p>
+<h3><code>use</code></h3>
+<p><code>use</code> takes every form <code>import</code> has (<code>mod.use</code>).</p>
+<table>
+<thead>
+<tr>
+  <th>Today</th>
+  <th>Proposed</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>import a::b::c;</code></td>
+  <td><code>use a::b::c;</code></td>
+</tr>
+<tr>
+  <td><code>import a::b::c as n;</code></td>
+  <td><code>use a::b::c as n;</code></td>
+</tr>
+<tr>
+  <td><code>import a::b::{X, Y as Z};</code></td>
+  <td><code>use a::b::{X, Y as Z};</code></td>
+</tr>
+<tr>
+  <td><code>import &quot;header.h&quot; { .. }</code></td>
+  <td><code>use &quot;header.h&quot; { .. }</code></td>
+</tr>
+</tbody>
+</table>
+<p>What a <code>use</code> does is what an import does now, which is less than Rust's
+<code>use</code> in two ways that the word does not change. There are no re-exports,
+so <code>pub use</code> is an error (<code>mod.vis.local</code>), and a <code>use</code> applies to the
+file it is written in (<code>mod.import.file</code>). Both get a diagnostic of their
+own, since a Rust reader will try them.</p>
+<p>The C import is written with <code>use</code> for now (<code>mod.use.c</code>). The owner
+intends <code>import</code> and <code>export</code> to come back later as the way to deal with
+code that is not Proverb, and the C import would move with them. So that
+the later change breaks no program, both words are reserved now
+(<code>mod.use.reserved</code>). <code>import</code> is reserved today; <code>export</code> is not.</p>
+<h3>Classes in <code>#[derive(..)]</code></h3>
+<p>A class moves from after the type's parameters to an attribute before the
+type (<code>types.class.derive</code>).</p>
+<table>
+<thead>
+<tr>
+  <th>Today</th>
+  <th>Proposed</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>struct Ref&lt;k: Lifetime, T&gt;: Copy { .. }</code></td>
+  <td><code>#[derive(Copy)] struct Ref&lt;k: Lifetime, T&gt; { .. }</code></td>
+</tr>
+<tr>
+  <td><code>struct GraphId: Logical { .. }</code></td>
+  <td><code>#[derive(Logical)] struct GraphId { .. }</code></td>
+</tr>
+<tr>
+  <td><code>struct Lent&lt;k: Lifetime, B&gt;: !Discard { .. }</code></td>
+  <td><code>#[derive(!Discard)] struct Lent&lt;k: Lifetime, B&gt; { .. }</code></td>
+</tr>
+</tbody>
+</table>
+<p>A class may share a list with derived traits:
+<code>#[derive(Copy, PartialEq)]</code>. The parser accepts all of these today.</p>
+<p>What each class requires is unchanged: every field of a <code>Copy</code> type is
+<code>Copy</code> and none is a permission, every field of a <code>Logical</code> type is
+logical, and <code>!Discard</code> makes a type linear. <code>!Discard</code> is still written
+only in a type's declaration and is still not a bound; <code>T: ?Discard</code> on a
+type parameter is untouched.</p>
+<p>The three classes are derived by the compiler
+(<code>types.class.derive.compiler</code>). None has a member, so there is nothing
+for a library <code>derive impl</code> to supply, and the compiler must know each of
+them in any case: <code>Copy</code> decides whether a use moves, <code>Logical</code> whether a
+value exists at run time, and <code>!Discard</code> whether a value may be dropped.
+An ordinary derived trait still follows from the type's shape through a
+library <code>derive impl</code> (<code>gen.derive.impl</code>). No implementation of a class is
+written by hand, so <code>impl Copy for Point { }</code> is an error, where Rust
+allows it.</p>
+<p><code>#[derive(Copy)]</code> does not ask for <code>Clone</code> beside it, as Rust's does.</p>
+<h3>Rule ids</h3>
+<p>Twenty-seven rule ids carry <code>interface</code> or <code>import</code>, or name the colon
+form. They are renamed, and the proposed chapter lists each beside its
+new id. The eleven <code>trust.import</code> rules keep theirs: they are about
+importing C declarations, and that word is meant to return.</p>
+<p>Ids are cited by every example, issue and RFC, so the rename is done in
+one step with the rewrite, by a script that the build pull request keeps
+with its record. <code>design/rfcs/legacy-rules.txt</code> takes the new ids.
+<code>AGENTS.md</code> says identifiers are permanent; that sentence changes to say
+that an RFC may rename ids until the first alpha, listing each old id
+beside its new one.</p>
+<h3>Where a class is read</h3>
+<p>Moving a class is not only a change to the parser. A class is read today
+from the bounds after a declaration's parameters, in four places:</p>
+<table>
+<thead>
+<tr>
+  <th>Stage</th>
+  <th>Rust</th>
+  <th>Lean reference</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Name resolution: is <code>g: X</code> a logical parameter of type <code>X</code> or a bound?</td>
+  <td><code>resolve::generic_type</code></td>
+  <td><code>Reference.Resolve</code></td>
+</tr>
+<tr>
+  <td>Type checking: is the type <code>Copy</code>, <code>Logical</code>, linear?</td>
+  <td><code>types::declared_class</code></td>
+  <td><code>Reference.Types.hasClass</code></td>
+</tr>
+</tbody>
+</table>
+<p>The parser keeps <code>#[..]</code> as attribute tokens and gives them no meaning. A
+build that changed only the parser would accept the new spelling and read
+no class from it: every such type would become move-only, droppable and
+a runtime type. Moves, the namespace of a generic parameter, erasure and
+the obligations of linear values would all change, with no error.</p>
+<p>So the parser gives a declaration's <code>#[derive(..)]</code> list the node the
+four readers already read a class from, the declaration's bounds, with
+each name a bound and <code>!</code> kept before <code>Discard</code>. The readers are
+unchanged, in Rust and in Lean, and nothing after them sees a difference.
+A class written after a type's parameters is the error of
+<code>types.class.derive</code>, and is not read.</p>
+<p>A declaration has one derive list. The readers look at the first, so a
+second would be read by none of them; the parser rejects it.</p>
+<p><em>Amended at landing, 2026-12-02.</em> As accepted, this section had each
+implementation gain one function that reads the classes from the
+attribute, and the readers call it. Giving the attribute the node they
+read has the same effect without touching the readers, and was built
+instead. The rule that a declaration has one derive list was added to
+<code>types.class.derive</code> at the same time.</p>
+<p><em>Also at landing:</em> RFC 0002, merged in the meantime, added the rule
+<code>ops.try.interface</code>. It is renamed <code>ops.try.trait</code> with the others,
+which makes twenty-seven.</p>
+<h3>Order of work</h3>
+<ol>
+<li>A build pull request adds fixtures that expect a syntax error
+(<a href="../../issues/syntax-reject-fixtures/index.html">syntax-reject-fixtures</a>).
+Without it the rejections of the old spellings cannot remain examples
+once the parser rejects them.</li>
+<li>A design pull request rewrites the specification, the standard
+library, the examples, the litmus programs and the fixtures, and
+renames the ids. It changes about 135 files: 66 trait declarations, 96
+imports and 47 classes after a colon, by a count of lines that begin
+so. The script skips every fixture marked as a syntax rejection, so the
+intended uses of <code>interface</code>, <code>import</code> and a class after a colon
+survive. It adds, beside each of those, the accepted example that
+differs only in the spelling.</li>
+<li>A build pull request changes the parser and its diagnostics for the old
+words, the function above in Rust and in Lean with its four readers,
+and the recorded results.</li>
+</ol>
+<p>Steps 2 and 3 land together. The guard keeps design and build changes in
+separate pull requests, and between a rewrite and a parser change the
+litmus programs would not parse; the owner allows the two as one landing,
+as an exception made when they land. Step 1 is separate and is needed in
+the final state.</p>
+<p>What step 3 must show, since &quot;no program changes meaning&quot; is a claim
+about it:</p>
+<ul>
+<li>Rust and Lean agree on resolution and on typing for every litmus
+program, as the comparison in continuous integration already requires.</li>
+<li>For every litmus program, what elaboration and the core checker make of
+it is what they made of it before the rewrite. The recorded results
+under <code>compiler/crates/elab/tests</code> are that comparison.</li>
+<li>Three behaviours are tested by programs that fail if a class is not
+read, each with its neighbour on the other side: a value of a type that
+derives <code>Copy</code> is used twice; a value of a type that derives <code>!Discard</code>
+is rejected when dropped; a type that derives <code>Logical</code> is read as the
+type of a logical parameter. They are the six examples of
+<code>types.class.derive.compiler</code> below.</li>
+</ul>
+<p>Parsing is checked by property tests and has no Lean reference
+(<code>design/lean-references.md</code>), so the keywords change in the parser and
+its tests only.</p>
+<h2>Rules</h2>
+<p>The rules were proposed in a chapter of their own, and with the rewrite
+they are in the chapters they belong to: <code>spec/02-types.md</code>,
+<code>spec/07-generics.md</code> and <code>spec/16-modules.md</code>.</p>
+<table>
+<thead>
+<tr>
+  <th>Rule</th>
+  <th>Examples</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>gen.trait</code></td>
+  <td><code>litmus-packages/rust-spellings/trait-keyword.accept.json</code>, <code>litmus-packages/rust-spellings/interface-keyword.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>mod.use</code></td>
+  <td><code>litmus-packages/rust-spellings/use-keyword.accept.json</code>, <code>litmus-packages/rust-spellings/import-keyword.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>mod.use.c</code></td>
+  <td><code>litmus-packages/rust-spellings/use-c-keyword.accept.json</code>, <code>litmus-packages/rust-spellings/import-c-keyword.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>mod.use.reserved</code></td>
+  <td><code>litmus-packages/rust-spellings/export-as-name.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>types.class.derive</code></td>
+  <td><code>litmus-packages/rust-spellings/derive-classes.accept.json</code>, <code>litmus-packages/rust-spellings/class-in-derive.accept.json</code>, <code>litmus-packages/rust-spellings/class-after-colon.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>types.class.derive.compiler</code></td>
+  <td><code>litmus-packages/rust-spellings/derive-classes.accept.json</code>, <code>litmus-packages/rust-spellings/class-implemented.reject.json</code>, <code>litmus-packages/rust-spellings/derived-copy-used-twice.accept.json</code>, <code>litmus-packages/rust-spellings/no-class-used-twice.reject.json</code>, <code>litmus-packages/rust-spellings/derived-linear-consumed.accept.json</code>, <code>litmus-packages/rust-spellings/derived-linear-unused.reject.json</code>, <code>litmus-packages/rust-spellings/derived-logical-parameter.accept.json</code>, <code>litmus-packages/rust-spellings/runtime-type-as-parameter.reject.json</code></td>
+</tr>
+</tbody>
+</table>
+<p>The four rejections of an old spelling are rejected by the parser. Each is
+marked as a syntax rejection, which the repository check enforces: the
+source must fail to parse with the error given. The rewrite leaves them
+as they are, and each has an accepted neighbour that differs only in the
+spelling. <code>mod.use.reserved</code> has no accepted side because it only
+forbids.</p>
+<p>Every decided example that declares a trait, imports, or declares a class
+changes its spelling on acceptance and keeps its verdict. Those are
+expectation changes in the guard's sense, and there are too many to list
+here; the rewrite's pull request lists them by its diff.</p>
+<h2>Interactions</h2>
+<table>
+<thead>
+<tr>
+  <th>Area</th>
+  <th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Types and interfaces</td>
+  <td><code>interface</code> is <code>trait</code>. Classes are declared in <code>#[derive(..)]</code></td>
+</tr>
+<tr>
+  <td>Contracts, logic and proofs</td>
+  <td>None</td>
+</tr>
+<tr>
+  <td>Ownership and permissions</td>
+  <td>None. <code>!Discard</code> and <code>?Discard</code> mean what they meant</td>
+</tr>
+<tr>
+  <td>Erasure and runtime behavior</td>
+  <td>None</td>
+</tr>
+<tr>
+  <td>Modules, compilation and caching</td>
+  <td><code>import</code> is <code>use</code>. No change to what is imported or to visibility</td>
+</tr>
+<tr>
+  <td>C interoperability</td>
+  <td>The C import is <code>use &quot;header.h&quot; { .. }</code> for now</td>
+</tr>
+<tr>
+  <td>Diagnostics</td>
+  <td>The errors for Rust's words turn round: <code>interface</code>, <code>import</code> and a class after a colon each get an error that names the new form. New errors for <code>pub use</code> and for <code>impl Copy</code></td>
+</tr>
+<tr>
+  <td>Trust model and Lean model</td>
+  <td>No trust changes. The Lean references for name resolution and type checking read a class from the derive list, as the Rust stages do. There is no Lean reference for parsing</td>
+</tr>
+<tr>
+  <td>Open pull requests</td>
+  <td>Each open design pull request uses the old words and ids. Whichever lands second is rewritten by the same script</td>
+</tr>
+</tbody>
+</table>
+<h2>Alternatives</h2>
+<ul>
+<li><strong>Keep the words.</strong> Nothing to do. Every Rust reader learns three
+translations that carry no meaning.</li>
+<li><strong>Rename and keep the rule ids.</strong> Ids stay stable, and <code>gen.interface</code>
+then names a construct that the language no longer calls an interface.
+The owner chose to rename while the cost is low.</li>
+<li><strong><code>use</code> for modules and <code>import</code> for C now.</strong> The C import would not
+change twice. It anticipates the later design of <code>import</code> and <code>export</code>
+before that design exists.</li>
+<li><strong>Classes as ordinary derived traits.</strong> <code>Copy</code> could go through the
+shape with a library <code>derive impl</code>. The compiler would still have to
+know it by name, and <code>Logical</code> and <code>!Discard</code> cannot be expressed that
+way at all.</li>
+<li><strong>A spelling of its own for linear types</strong>, as <code>#[linear]</code>. It reads
+better than deriving an absence. It adds a second place where a class is
+written and a second name for <code>!Discard</code>.</li>
+</ul>
+<h2>Prior art</h2>
+<p>Rust is the source of all three spellings. Its <code>#[derive(Copy)]</code> is a
+macro that writes <code>impl Copy</code>; here the compiler derives the class and no
+implementation exists. Rust has no linear types; its nearest form for the
+absence of a marker is the negative implementation <code>impl !Send for T</code>,
+which is unstable.</p>
+<h2>Unresolved questions</h2>
+<p>None is left. The owner accepted the RFC on 2026-12-02 with each choice of
+<a href="../../issues/rust-spellings-choices/index.html">rust-spellings-choices</a> as
+recommended, and with the landing as below.</p>
+<table>
+<thead>
+<tr>
+  <th>#</th>
+  <th>Choice</th>
+  <th>Decided</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>S1</td>
+  <td>How <code>!Discard</code> is written</td>
+  <td><code>#[derive(!Discard)]</code></td>
+</tr>
+<tr>
+  <td>S2</td>
+  <td>Which classes the compiler derives</td>
+  <td><code>Copy</code>, <code>Logical</code> and <code>!Discard</code></td>
+</tr>
+<tr>
+  <td>S3</td>
+  <td>Whether <code>import</code> and <code>export</code> are reserved now</td>
+  <td>Yes</td>
+</tr>
+<tr>
+  <td>S4</td>
+  <td>What becomes of the word <code>interface</code></td>
+  <td>Reserved, with an error that names <code>trait</code></td>
+</tr>
+<tr>
+  <td>S5</td>
+  <td>Whether the <code>trust.import</code> ids change</td>
+  <td>No</td>
+</tr>
+<tr>
+  <td>S6</td>
+  <td>The rule about renaming ids from now on</td>
+  <td>Allowed by RFC until the first alpha</td>
+</tr>
+<tr>
+  <td>S7</td>
+  <td>When it lands</td>
+  <td>Later, the rewrite and the implementation together, with an exception to the guard at that landing</td>
+</tr>
+<tr>
+  <td>S8</td>
+  <td>How a fixture says it expects a syntax error</td>
+  <td>A field of the fixture, checked by the repository tool</td>
+</tr>
+</tbody>
+</table>
+<p>Acceptance criteria: the specification, library, examples and litmus
+programs contain no <code>interface</code> declaration, no <code>import</code> and no class
+after a colon, except in a fixture that expects the syntax error for it;
+each such fixture has an accepted neighbour that differs only in the
+spelling; every decided example keeps its verdict; what elaboration and
+the core checker record for each litmus program is unchanged; the
+repository check passes with the renamed ids.</p>
+<p>Limits of what has been verified:</p>
+<ul>
+<li>At landing every example was run through the compiler. The four
+rejections of an old spelling and <code>export</code> as a name are rejected by the
+parser with the errors given, <code>class-implemented</code> by the type checker
+(P0223), and the three behaviours of <code>types.class.derive.compiler</code> by
+the core, each with its neighbour on the other side
+(<code>compiler/crates/testkit/tests/derived_classes.rs</code>). Several accepted
+examples stop in elaboration at constructs it does not translate yet,
+which is unrelated.</li>
+<li>At landing the Lean references were rebuilt and compared: name
+resolution on 417 programs and type checking on 418, with no
+disagreement.</li>
+<li>The counts of affected lines come from a search for lines that begin
+with the old forms. They undercount forms inside prose and overcount
+nothing known.</li>
+<li>The readers of a class were found by inspection of the four functions
+named. A fifth would read the same node, and the recorded results of
+every litmus program are unchanged.</li>
+<li>One review was made, on the owner's account, of the first draft; its
+four findings were answered. The text as accepted was not reviewed
+again.</li>
+</ul>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

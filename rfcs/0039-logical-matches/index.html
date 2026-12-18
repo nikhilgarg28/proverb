@@ -1,0 +1,360 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RFC 0039: `matches!` in logic, and named arms of any shape · Proverb</title>
+<meta name="description" content="RFC 0039: `matches!` in logic, and named arms of any shape · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/rfcs/0039-logical-matches.md">View source ↗</a></div>
+<h1>RFC 0039: `matches!` in logic, and named arms of any shape</h1>
+<article><ul>
+<li><strong>Status:</strong> accepted</li>
+<li><strong>Issue:</strong> issues/logical-matches.md</li>
+<li><strong>Supersedes:</strong> none</li>
+</ul>
+<h2>Summary</h2>
+<p>Adds the logical form <code>matches!(e, p)</code>, and <code>matches!(e, p if c)</code>: the
+proposition that <code>e</code>'s value has the shape of pattern <code>p</code> (and that <code>c</code>
+holds of <code>p</code>'s bindings). In run-time code the same form is a <code>bool</code>,
+as Rust's <code>matches!</code> is, and as a condition it makes the proposition
+known. In logic it means the logical
+<code>match e { p =&gt; c, _ =&gt; false }</code>, so it needs nothing new in the kernel.
+It is the fact a named arm states when its pattern has a part it does not
+name: <code>h: Some(_) =&gt;</code> proves <code>matches!(m, Some(_))</code>. That lifts two
+limits of RFC 0029: a named arm may now hold <code>_</code> or <code>..</code>, and may be a
+range or have alternatives (today P0244). A named arm whose pattern names
+every part keeps its equality, now written <code>s === p</code> (sameness) rather
+than <code>s == p</code> (the type's equivalence, <code>logic.eq.equiv</code>), since sameness
+is what a case gives.</p>
+<p>The owner suggested a logical <code>matches!</code> on 2026-12-09, after the first
+build of named arms supported only patterns that name every part.
+A proof of <code>matches!</code> is used through that meaning: in a match on <code>e</code>,
+the arms its pattern excludes are closed with <code>unreachable(_)</code>, and the
+arm it selects knows the guard of its parts (<code>logic.matches.use</code>, with
+<code>logic.match.refine</code> revised so that arms of a match on a run-time place
+see their facts refined).</p>
+<p>Accepting this RFC authorizes the proposed chapter 39, its 24 package
+examples, and the change of one RFC 0029 example
+(<code>litmus-packages/match-forms/named-arm.accept.json</code>, <code>==</code> to <code>===</code>, an
+expectation change). Nothing has run. Four examples do not parse yet and are marked
+<code>unparsed</code>. The others parse today only because the parser reads
+<code>matches!</code>'s arguments as expressions (<code>0 | 255</code> as bit-or, <code>Some(_)</code> as
+a call with a hole); the build reads a pattern and a guard instead, and
+until then name resolution rejects <code>matches!</code> as an unknown form.</p>
+<h2>Motivation</h2>
+<p>A caller often knows only a value's shape:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>fn unwrap_known(m: Option&lt;u32&gt;) -&gt; u32 needs(@(matches!(m, Some(_)))) { .. }
+
+fn f(m: Option&lt;u32&gt;) -&gt; u32 {
+    match m {
+        h: Some(_) =&gt; unwrap_known(m)#(h),
+        None =&gt; 0,
+    }
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>Without <code>matches!</code>, the requirement must be written as
+<code>exists |x: Nat| m === Some(x)</code>, or with a logic fn per enum
+(<code>is_some</code>), and the arm must name a payload it does not use. A range
+arm, <code>h: 0..=9 =&gt;</code>, cannot be named at all today, though
+<code>matches!(n, 0..=9)</code> says exactly what it knows.</p>
+<h2>Design</h2>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>logic fn small(n: Nat) -&gt; Prop { matches!(n, 0..=9) }
+fn long(s: Shape) -&gt; u32 needs(@(matches!(s, Shape::Line(a, b) if a &lt; b))) { .. }
+
+match s {
+    h: Shape::Line(a, _) =&gt; first(s, a)#(h),   // h: @matches!(s, Shape::Line(b, _) if b === a)
+    g: Shape::Dot =&gt; 0,                       // g: @(s === Shape::Dot)
+}
+match n { h: 0..=9 =&gt; digit(n)#(h), _ =&gt; 10 } // h: @matches!(n, 0..=9)</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<ul>
+<li><strong>The form</strong> (<code>logic.matches</code>). <code>e</code> is a logical term; a run-time
+place in it is read as its model. <code>p</code> is a pattern over <code>e</code>'s model
+type: literals (a <code>char</code> is its code point), constructors of logical
+and structural types, tuples, <code>_</code>, <code>..</code>, ranges, alternatives and
+<code>x @ q</code>. Slice, reference, proof and string-literal patterns and
+binding modes are errors. <code>p</code>'s names are fresh, and in scope only in
+<code>c</code>. The meaning is the logical match <code>match e { p =&gt; c, _ =&gt; false }</code>,
+alternatives left to right. Literal and range parts over <code>Nat</code>/<code>Int</code>
+are comparisons; constructor parts use the type's recursor. A pattern
+that cannot fail is an error, as in <code>if let</code>.</li>
+<li><strong>Two readings of one form</strong> (<code>ops.matches</code>). In run-time code
+<code>matches!(e, p if g)</code> is a <code>bool</code>, <code>match e { p if g =&gt; true, _ =&gt; false }</code>.
+A place is matched where it is, not moved; bindings are shared
+references, in scope in <code>g</code> only. A value is evaluated into a temporary,
+dropped after. As a condition it makes the logical reading known:
+<code>if h: matches!(m, Some(_)) { get(m)#(h) }</code>. This is the relation a
+comparison has between its <code>bool</code> and its proposition. There is no
+macro facility (<code>builtin.syntax</code>); both readings are the one built-in
+form, chosen by where it is written.</li>
+<li><strong>Using a proof</strong> (<code>logic.matches.use</code>). A proof means its match, so
+under a known constructor it evaluates. In a match on <code>e</code>, an excluded
+arm has the fact evaluate to <code>false</code> (closed by <code>unreachable(_)</code>), and
+the selected arm knows <code>c</code> of its parts (<code>prove!(x === a)</code>). No new
+lemma, procedure or kernel rule: holes already work up to evaluation
+(<code>logic.hole</code>). Parts are not extracted from the proof; a value is had
+by matching the value (<code>logic.prop.match.proof</code>). For a run-time place
+this needs the arms to see their facts with the place replaced by the
+pattern: <code>logic.match.refine</code> is revised to add those refined facts.</li>
+<li><strong>From sameness to shape</strong> (M7). A known <code>m === Some(x)</code> gives
+<code>matches!(m, Some(_))</code>: a hole takes the goal at <code>Some(x)</code>, where it
+evaluates to <code>true</code>. <code>logic.hole</code> is revised to allow exactly this,
+replacing a variable or place model by a closed or constructor-headed
+term that a known <code>===</code> fact gives it; the search already does this for
+closed terms (<code>rewrite</code> in <code>elab/src/from_typed/search.rs</code>), and the
+build extends it to constructor-headed ones. Written out, the proof is
+<code>rewrite m =&gt; Some(x) using h;</code>. A <code>==</code> fact on an enum is the user's
+<code>PartialEquiv</code> and is not used.</li>
+<li><strong>Named arms</strong> (<code>ops.match.named</code>, revised). Reference patterns and
+binding modes are removed first. A pattern of constructors, literals
+and bindings proves <code>s === p</code>. Any other pattern that can fail (with
+<code>_</code>, <code>..</code>, <code>@</code>, a range or alternatives) proves
+<code>matches!(s, q if x1 === y1 &amp;&amp; ..)</code>, with <code>q</code> being <code>p</code> with its
+bindings renamed to fresh names, the conjuncts in binding order, so
+each of the arm's names is tied to its part. This is <code>matches!(s, p)</code>
+when <code>p</code> binds nothing. Propositions are identified only up to the
+names bound inside <code>matches!</code>. Names on arms that cannot fail, on
+matches of values that are not places, and on scrutinees whose model
+is not structural (a user <code>impl Model</code>, <code>Vec</code>'s <code>Seq</code>) stay errors.</li>
+<li><strong>Guards</strong> (M9). <code>h: p if g =&gt;</code> proves the arm's proposition <code>&amp;&amp; G</code>.
+A guard that states no proposition (a run-time call) makes the name an
+error, since <code>h</code> would claim less than the arm knows; such an arm can
+name the condition inside its body with <code>if h: ..</code>.</li>
+<li><strong>Named <code>let</code> forms</strong> (<code>ops.match.named.let</code>, M8). <code>if h: let p = e</code>,
+<code>while h: let p = e</code> and the statement <code>h: let p = e else { .. };</code>
+name the <code>let</code>'s fact; the name goes before the condition, as in
+<code>if h: c</code>. The name cannot go before the pattern (<code>let h: p = e</code>),
+which is <code>let x: Type = e</code>. In a chain <code>h</code> proves the conjunction of the
+links. Else branches stay unnamed.</li>
+<li><strong>Every arm knows its proposition</strong> (<code>ops.match.facts</code>, revised), named
+or not, as an unnamed fact. So <code>Some(_) =&gt; get(m)</code> meets
+<code>needs(@(matches!(m, Some(_))))</code> from the fact, with no rewriting.</li>
+<li><strong>Grammar</strong> (<code>syntax.expr.builtin</code>). <code>matches!(expr, pattern)</code>, and
+optionally <code>if expr</code> after the pattern, read as an arm's pattern and
+guard.</li>
+</ul>
+<h3>Core and elaboration</h3>
+<p>There is no new Core term. Elaboration writes <code>matches!</code> as the logical
+match above: comparisons for literal and range parts, the recursor of the
+model's inductive for constructors (RFC 0031; for run-time structs and
+enums, the <code>T.model</code> inductive that elaboration emits). An arm's
+proposition is a fact after the arm's bindings, its proof a hole. The
+search closes that hole by the arm's case fact: the case fact makes the
+scrutinee's model a constructor application, and the proposition then
+evaluates to <code>true</code> (or to the ties, which hold by reflexivity). This is
+the existing &quot;facts, then compute&quot; step of the search, applied in the
+arm, not a rewrite of the goal (<code>logic.eq.use</code>). A goal written by the
+user is closed when it is exactly a known fact, up to bound names.</p>
+<h2>Rules</h2>
+<table>
+<thead>
+<tr>
+  <th>Rule</th>
+  <th>Examples</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>ops.matches</code></td>
+  <td><code>litmus-packages/logical-matches/runtime-bool.accept.json</code>, <code>litmus-packages/logical-matches/runtime-if-fact.accept.json</code>, <code>litmus-packages/logical-matches/runtime-else-negation.reject.json</code>, <code>litmus-packages/logical-matches/runtime-linear-temp.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>ops.match.named.let</code></td>
+  <td><code>litmus-packages/logical-matches/named-if-let.accept.json</code>, <code>litmus-packages/logical-matches/named-while-let.accept.json</code>, <code>litmus-packages/logical-matches/named-let-else.accept.json</code>, <code>litmus-packages/logical-matches/named-let-value.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>logic.matches.use</code></td>
+  <td><code>litmus-packages/logical-matches/from-sameness.accept.json</code>, <code>litmus-packages/logical-matches/from-sameness-explicit.accept.json</code>, <code>litmus-packages/logical-matches/from-equivalence.reject.json</code>, <code>litmus-packages/logical-matches/use-dead-arm.accept.json</code>, <code>litmus-packages/logical-matches/use-ties.accept.json</code>, <code>litmus-packages/logical-matches/use-no-extraction.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>logic.matches</code></td>
+  <td><code>litmus-packages/logical-matches/cannot-fail.reject.json</code>, <code>litmus-packages/logical-matches/alternatives-different-names.reject.json</code>, <code>litmus-packages/logical-matches/slice-pattern.reject.json</code>, <code>litmus-packages/logical-matches/is-some.accept.json</code>, <code>litmus-packages/logical-matches/is-some-unknown.reject.json</code>, <code>litmus-packages/logical-matches/guard.accept.json</code>, <code>litmus-packages/logical-matches/binding-escapes.reject.json</code>, <code>litmus-packages/logical-matches/ranges-alternatives.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>ops.match.named</code></td>
+  <td><code>litmus-packages/logical-matches/named-wildcard.accept.json</code>, <code>litmus-packages/logical-matches/named-partial.accept.json</code>, <code>litmus-packages/logical-matches/named-range.accept.json</code>, <code>litmus-packages/logical-matches/named-alternatives.accept.json</code>, <code>litmus-packages/logical-matches/named-full-same.accept.json</code>, <code>litmus-packages/logical-matches/named-partial-other-part.reject.json</code>, <code>litmus-packages/logical-matches/named-guard.accept.json</code>, <code>litmus-packages/logical-matches/named-guard-opaque.reject.json</code>, <code>litmus-packages/match-forms/named-catch-all.reject.json</code>, <code>litmus-packages/match-forms/named-arm.accept.json</code></td>
+</tr>
+</tbody>
+</table>
+<h2>Revised rules</h2>
+<table>
+<thead>
+<tr>
+  <th>Rule</th>
+  <th>Revision</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>ops.match.named</code></td>
+  <td>A fully named pattern proves <code>s === p</code> (was <code>s == p</code>); any other pattern that can fail, ranges and alternatives included, proves a <code>matches!</code> with each name tied; scrutinees need a structural model. Text in chapter 39.</td>
+</tr>
+<tr>
+  <td><code>ops.match.facts</code></td>
+  <td>Every arm knows its proposition as an unnamed fact.</td>
+</tr>
+<tr>
+  <td><code>syntax.expr.if</code>, <code>syntax.stmt</code></td>
+  <td>A <code>let</code> condition or <code>let .. else</code> may be preceded by <code>name :</code>.</td>
+</tr>
+<tr>
+  <td><code>logic.hole</code></td>
+  <td>A known <code>x === v</code>, <code>v</code> closed or constructor-headed, lets the goal be taken at <code>v</code> before evaluation.</td>
+</tr>
+<tr>
+  <td><code>logic.match.refine</code></td>
+  <td>In a match on a run-time place, facts naming its model are also known with the model replaced by the arm's pattern.</td>
+</tr>
+<tr>
+  <td><code>logic.prop.forms</code>, <code>logic.forms</code></td>
+  <td>Both lists gain <code>matches!</code>.</td>
+</tr>
+<tr>
+  <td><code>builtin.syntax</code></td>
+  <td><code>matches!</code> joins the bare forms.</td>
+</tr>
+<tr>
+  <td><code>syntax.expr.builtin</code></td>
+  <td>Row for <code>matches!</code>: an expression, a pattern, an optional guard.</td>
+</tr>
+</tbody>
+</table>
+<h2>Interactions</h2>
+<table>
+<thead>
+<tr>
+  <th>Area</th>
+  <th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Types and interfaces</td>
+  <td><code>p</code> is checked against <code>e</code>'s model type; the form has type <code>Prop</code>. Exhaustiveness is not checked (the form has its own <code>_</code> arm).</td>
+</tr>
+<tr>
+  <td>Contracts, logic and proofs</td>
+  <td>A new proposition form, defined by a logical match. No new axiom.</td>
+</tr>
+<tr>
+  <td>Ownership and permissions</td>
+  <td>In logic none. At run time a place is matched in place and its bindings are shared borrows that end with the guard; a value goes to a temporary dropped after the test, and a <code>!Discard</code> one is rejected.</td>
+</tr>
+<tr>
+  <td>Erasure and runtime behavior</td>
+  <td>The run-time reading lowers to the <code>match</code> it means; the logical reading is erased.</td>
+</tr>
+<tr>
+  <td>Modules, compilation and caching</td>
+  <td>None.</td>
+</tr>
+<tr>
+  <td>C interoperability</td>
+  <td>None.</td>
+</tr>
+<tr>
+  <td>Diagnostics</td>
+  <td>P0244 loses its range and alternatives cases, gains one for a scrutinee whose model is not structural, and its note changes. A pattern that cannot fail, and a slice, reference or proof pattern in <code>matches!</code> get errors. A binding of <code>p</code> used outside <code>c</code> is the existing &quot;nothing named <code>x</code> is in scope&quot;.</td>
+</tr>
+<tr>
+  <td>Trust model and Lean model</td>
+  <td>No trust change. The Lean grammar and check models gain the form, and the elaboration model lowers it to a match.</td>
+</tr>
+</tbody>
+</table>
+<h2>Alternatives</h2>
+<ul>
+<li><strong>Existentials</strong> (<code>exists |x| m === Some(x)</code>): no new form, but they
+are verbose. Every <code>_</code> needs a binder and its type, and goals need a
+witness instead of a reduction.</li>
+<li><strong>Per-enum logic fns</strong> (<code>is_some</code>): written by hand or derived, one
+per variant. They cover no nested or range shapes.</li>
+<li><strong>Named arms prove <code>matches!(s, p)</code> only</strong>, with bindings not tied:
+simpler, but <code>h: Line(a, _)</code> would not say what <code>a</code> is.</li>
+<li><strong>Keep <code>s == p</code> for fully named arms</strong>: matches the RFC 0029 text, but
+on an enum or struct <code>==</code> is the type's own <code>PartialEquiv</code>
+(<code>logic.eq.equiv</code>), which the user defines and need not be reflexive in
+any checked way. A case gives sameness. On integers and <code>Bool</code> the two
+are already the same.</li>
+<li><strong>Logic only, run-time <code>matches!</code> later</strong> (M3 (a)): a smaller RFC, but
+the two readings would be designed apart, and <code>if matches!(..)</code> would
+not give its fact meanwhile.</li>
+<li><strong>A lemma library for <code>matches!</code></strong> (<code>matches_some_get</code> and the like) in
+place of evaluation: lemmas per type, where evaluation needs none.</li>
+<li><strong>Extracting parts from the proof</strong> (a projection <code>h.0</code>): contradicts
+<code>logic.prop.match.proof</code> (proofs carry no witnesses); match the value.</li>
+</ul>
+<h2>Prior art</h2>
+<ul>
+<li>Rust's <code>matches!(e, p if c)</code> macro (run time, <code>bool</code>), whose spelling
+and guard this form follows.</li>
+<li>Lean's <code>match</code> producing <code>Prop</code>, and decidable <code>Option.isSome</code>;
+Dafny's datatype discriminators <code>m.Some?</code>; F*'s <code>Some? m</code>.
+Discriminators test one constructor; patterns also cover nested shapes
+and literals.</li>
+</ul>
+<h2>Unresolved questions</h2>
+<p>Decisions M1 to M7 are decided: the owner took (a) for M1 on 2026-12-09
+and accepted the proposed rules, with every recommendation (M3 (b), the
+others (a)), the same day. He then asked for named <code>let</code> forms and
+guards in named arms: M8 (spelling) is decided, (a); M9 (guards) follows his suggestion and awaits his word on its one addition, the error for a guard that states nothing
+(<a href="../../issues/logical-matches/index.html">logical-matches</a>). M9 blocks its part of the build.</p>
+<p>Implementation sequence, in one build PR after acceptance:</p>
+<ol>
+<li>Parser: <code>matches!</code> takes an expression, a pattern and an optional
+guard; Lean grammar model; <code>cargo xtask lean-compare parse</code>.</li>
+<li>Type checking: the pattern against the model type, bindings scoped to
+the guard, the run-time error, and the named-arm fact; Lean check
+reference; <code>lean-compare types</code>.</li>
+<li>Elaboration: the logical match, and the named arm's fact as a hole;
+search reduces <code>matches!</code> goals. The examples run as source-run tests
+as each stage lands.</li>
+</ol>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

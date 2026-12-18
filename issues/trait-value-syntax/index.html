@@ -1,0 +1,214 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How trait values are written · Proverb</title>
+<meta name="description" content="How trait values are written · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/trait-value-syntax.md">View source ↗</a></div>
+<h1>How trait values are written</h1>
+<article><ul>
+<li><strong>Kind:</strong> decision</li>
+<li><strong>Status:</strong> closed</li>
+<li><strong>Closed by:</strong> the owner's acceptance of RFC 0057 on 2026-12-10, recorded on PR #176</li>
+<li><strong>Blocks:</strong> RFC 0057; trait values in the parser, name resolution, type checking and elaboration (the surface slice of the trait values build)</li>
+<li><strong>Rules:</strong> <code>syntax.any.type</code>, <code>syntax.any.pattern</code>, <code>syntax.type</code>, <code>gen.any.type</code>, <code>gen.any.construct</code>, <code>gen.any.destructure</code>, <code>gen.any.destructure.fresh</code>, <code>gen.any.held</code></li>
+</ul>
+<h2>Scope</h2>
+<p>RFC 0012 chose the spellings <code>Any&lt;|S: B| Body&gt;</code>, <code>Any(e)</code> and
+<code>Any::&lt;T&gt;(p)</code> before the surface grammar was written (RFC 0028, RFC
+0029). The grammar has no production for the binder form, reads <code>|</code> in a
+type as a closure's type, and makes <code>::&lt;</code> an error everywhere.
+<a href="../../rfcs/0057-trait-value-syntax/index.html">RFC 0057</a> fits the forms
+into the grammar.</p>
+<h2>Decision</h2>
+<table>
+<thead>
+<tr>
+  <th>#</th>
+  <th>Question</th>
+  <th>Options</th>
+  <th>Recommended</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>G1</td>
+  <td>How is <code>\|S: B\| Body</code> told from a closure's type?</td>
+  <td>(a) a binder form is an argument of a type's path only; after the closing bar, <code>-&gt;</code>, <code>,</code> or <code>&gt;</code> means a closure's type and anything else a binder form; (b) a keyword or other mark before the bars; (c) decide by the name <code>Any</code> during parsing</td>
+  <td>(a)</td>
+</tr>
+<tr>
+  <td>G2</td>
+  <td>How does the pattern name hidden types?</td>
+  <td>(a) <code>Any&lt;T, _&gt;(p)</code>, as type arguments are written everywhere; resolution, seeing <code>Any</code>, introduces the names; (b) keep <code>Any::&lt;T&gt;(p)</code>, the one place <code>::&lt;</code> is legal; (c) names between bars, <code>Any&lt;\|T, _\|&gt;(p)</code>; (d) the pattern takes no names and another form names them</td>
+  <td>(a)</td>
+</tr>
+<tr>
+  <td>G3</td>
+  <td>May an expression's type arguments hold a binder form, as in <code>Any&lt;\|S: Show\| Box&lt;S&gt;&gt;(e)</code>?</td>
+  <td>(a) yes; this changes how <code>h(a &lt; b, \|x: u32\| x &gt; (c))</code> parses, a valid program today; (b) no: the constructor is <code>Any(e)</code> with an expected type or an alias, and a generic call names such a type through an alias or an annotation; <code>Vec&lt;a, Any&lt;\|S: Show\| Box&lt;S&gt;&gt;&gt;::new(..)</code> stays the syntax error it is today (&quot;expected <code>;</code> after a <code>let</code>, found <code>,</code>&quot;) until a message is designed</td>
+  <td>(b)</td>
+</tr>
+<tr>
+  <td>G4</td>
+  <td>May names follow an alias in a pattern, <code>AnyShow&lt;T&gt;(p)</code>? One decided example (<code>core-any/rehide-destructured.accept.json</code>, RFC 0022) writes <code>AnyShow::&lt;S&gt;(b)</code>.</td>
+  <td>(a) no: an alias's angle brackets hold its own arguments; write <code>Any&lt;T&gt;(p)</code>; that example's pattern is rewritten so, with the same verdict; (b) yes, after the alias's own arguments, <code>Node&lt;a, S&gt;(b)</code></td>
+  <td>(a)</td>
+</tr>
+<tr>
+  <td>G5</td>
+  <td>May a binder carry an attribute, such as <code>cfg</code>?</td>
+  <td>(a) no; (b) yes, as a generic parameter may</td>
+  <td>(a)</td>
+</tr>
+</tbody>
+</table>
+<h2>Log</h2>
+<h3>2026-12-11</h3>
+<p>Raised with RFC 0057. G2 was put to the owner as a card on 2026-12-10
+with options (a), (b) and (d); no answer yet. Nothing is decided.</p>
+<h3>2026-12-11, review</h3>
+<p>A fresh review of the first draft found:</p>
+<ol>
+<li>binder forms in expression type arguments change the reading of
+<code>h(a &lt; b, |x: u32| x &gt; (c))</code>; the draft recommended allowing them.
+G3's recommendation is now (b) and the rule says the lookahead never
+reads one;</li>
+<li>the pattern rule was conditioned on the name <code>Any</code>, which the parser
+cannot know. The rule now gives the parser's grammar (<code>_</code> among a
+pattern path's arguments) and what resolution does for each head;</li>
+<li>the parser reads no type arguments in a pattern's path today, though
+chapter 30 allows them. The RFC now says so;</li>
+<li>a binder form was grammatical in a default and a method call's
+arguments, which the rejection did not reach. The production is now
+on a type path's segment only;</li>
+<li>&quot;<code>Any</code> with no argument is rejected&quot; contradicted <code>Any(e)</code> and
+<code>Any(p)</code>. It now says <code>Any</code> written as a type;</li>
+<li>to 8. three examples did not isolate their rule; replaced;</li>
+<li>the expression lookahead stops at <code>+</code>, <code>?</code> and <code>=</code>; moot with G3 (b);</li>
+<li><code>!</code> is the never type in a closure's entry; an empty binder list and
+a trailing comma were unstated. Stated, with examples;</li>
+<li>&quot;no attribute on a binder&quot; was prose only. Now in the rule, with G5;</li>
+<li><code>Any::&lt;S&gt;(b)</code> does not get the <code>::&lt;</code> error in a pattern today. Stated
+as build work;</li>
+<li>21 decided examples write <code>Any::&lt;</code>, not 13;</li>
+<li>parser rejections did not carry their stage. The RFC's Diagnostics
+row now says which stage owns each error; the examples gain
+<code>&quot;stage&quot;: &quot;syntax&quot;</code> in the build, because the repository check
+compares a staged message with today's parser;</li>
+<li>the chapter list called the RFC proposed.</li>
+</ol>
+<p>New alternative recorded: names between bars in the pattern (G2 (c)).
+The revised text has not been reviewed again.</p>
+<h3>2026-12-11, second review</h3>
+<p>A second fresh review, of the revised text, found:</p>
+<ol>
+<li>a decided example names the hidden type after an alias
+(<code>core-any/rehide-destructured.accept.json</code>, <code>AnyShow::&lt;S&gt;(b)</code>), which
+G4 (a) rewrites; 22 examples write <code>::&lt;</code> in a pattern, not 21. Now in
+G4 and the RFC;</li>
+<li>&quot;a type after a closure type's closing bar is an error&quot; rejected
+programs that parse today (<code>|h: |u32|| -&gt; u32</code>). A closure's type now
+ends as today and only a message changes; two examples that parse
+today pin it;</li>
+<li>the pattern production gave <code>Any&lt;S&gt;(b)</code> two derivations. It now has
+its own path production;</li>
+<li>the RFC and the chapter disagreed on defaults, and &quot;at any depth&quot; was
+undefined. A binder form is now read wherever a type is read as a
+type; only the reading ahead in an expression excludes it, up to
+where an expression begins;</li>
+<li>the reading of entries before the form is known was underspecified
+(<code>!</code>, bindings, attributes, a lone name). Now stated;</li>
+<li>a follower that begins no type chose the binder form. The binder form
+is now chosen exactly when the next token can begin a type;</li>
+<li><code>Any&lt;u32&gt;(e)</code>, and <code>_</code> before <code>{</code>, had no stated verdict. Stated;</li>
+<li>no example for the expression that must not change. Added, with a
+trailing comma, a default and a cast, and constructor arguments;</li>
+<li>process narration in the design text removed; <code>show_all::&lt;T&gt;</code> as a
+function's address is noted as a separate question.</li>
+</ol>
+<p>The text after these changes has not been reviewed again.</p>
+<h3>2026-12-11, G2</h3>
+<p>The owner decided G2 (a) on the card: the pattern names hidden types as
+<code>Any&lt;T&gt;(p)</code>, with no <code>::</code>. G1, G3, G4 and G5 remain open.</p>
+<h3>2026-12-10 (owner's evening), the arrow</h3>
+<p>The owner accepted G1 and G5 as recommended, was uneasy about G3 and G4,
+and asked whether the type could be written with <code>-&gt;</code> like a closure. It
+can, and the owner adopted it after asking whether anything else became
+ambiguous: the type is <code>Any&lt;|S: B| -&gt; Body&gt;</code>.</p>
+<p>This replaces G1 and G3. The argument of <code>Any</code> is written as a closure's
+type with a result; the parser does not tell them apart and name
+resolution does. A binder form may be written in an expression's type
+arguments after all, so <code>Any&lt;|S: Show| -&gt; Box&lt;S&gt;&gt;(e)</code> is the constructor
+with its type.</p>
+<p>Probes against the parser of this branch, all with <code>proverb parse</code>:</p>
+<ul>
+<li>parse today: <code>let d = Any&lt;|S: Show| -&gt; Box&lt;S&gt;&gt;(e);</code>,
+<code>Vec&lt;a, Any&lt;|S: Show| -&gt; Box&lt;S&gt;&gt;&gt;::new(e)</code>, a type alias of the form,
+two binders with a tuple body, a closure's type as the body,
+<code>g&lt;|x: u32| -&gt; u32&gt;(a)</code> as a call with type arguments;</li>
+<li>errors today, so allowing them changes no valid program:
+<code>|S: Show + ?Discard| -&gt; ..</code> and <code>|S: Handler&lt;Needs = Alive(k)&gt;| -&gt; ..</code>
+in a type, and <code>h(a &lt; b, |x: A + B| -&gt; C &gt; (c))</code> and the same with a
+binding in an expression;</li>
+<li>an attribute on an entry is a parser error today and stays one (G5).</li>
+</ul>
+<p>Standing: G1 (superseded by the arrow), G2 (a), G3 (superseded: allowed),
+G5 (a) are decided. G4 is open; the owner asked to revisit it.</p>
+<p>The RFC, chapter 57 and the examples were rewritten for the arrow. The
+two fresh reviews above were of the arrowless text; the arrow text has
+not had a fresh review.</p>
+<h3>2026-12-10 (owner's evening), names in a pattern</h3>
+<p>Revisiting G4 after the arrow, the owner chose <code>::&lt;..&gt;</code> for the names a
+pattern introduces, after <code>Any</code> and after an alias: <code>Any::&lt;S&gt;(b)</code>,
+<code>Node&lt;a&gt;::&lt;S&gt;(b)</code>. In a pattern <code>&lt;..&gt;</code> supplies type arguments and
+<code>::&lt;..&gt;</code> introduces names; in an expression <code>::&lt;</code> stays an error. The
+owner asked whether match blocks get more cluttered: naming is optional,
+and a pattern writes <code>::&lt;..&gt;</code> only where the arm needs the hidden type's
+name.</p>
+<p>This reverses the G2 decision of the same evening (<code>Any&lt;T&gt;(p)</code>), which
+was made before aliases were considered, and keeps chapter 23's spelling
+of the pattern and all 22 decided patterns, the alias-headed one
+included. G2 and G4 are decided so. No question remains open.</p>
+<h3>2026-12-10, accepted</h3>
+<p>The owner accepted RFC 0057 (&quot;Yep I accept it. You can proceed with
+building it out&quot;). Recorded on PR #176: the closure type's production in
+chapter 30, the arrow in chapters 7, 23 and 25, the constructor and alias
+sentences of <code>gen.any.construct</code> and <code>gen.any.destructure</code>, and the 96
+decided examples respelled with the arrow. Expected messages that print
+a trait value type are respelled with it; no verdict changes.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

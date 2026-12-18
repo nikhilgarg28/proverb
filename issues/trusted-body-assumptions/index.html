@@ -1,0 +1,74 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Assumptions inside explicitly trusted function bodies · Proverb</title>
+<meta name="description" content="Assumptions inside explicitly trusted function bodies · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/trusted-body-assumptions.md">View source ↗</a></div>
+<h1>Assumptions inside explicitly trusted function bodies</h1>
+<article><ul>
+<li><strong>Kind:</strong> decision</li>
+<li><strong>Status:</strong> open</li>
+<li><strong>Rules:</strong> <code>mod.std.trusted</code>, <code>logic.prove</code></li>
+</ul>
+<p>A library sometimes needs to implement a runtime operation in Proverb while relying on one logical fact about its result. At present a trusted std declaration has no source body, and each executable declaration needs a validated runtime binding.</p>
+<p>The proposed source form keeps the executable body and the rest of its proof obligations checked. For example, a function marked <code>trusted &quot;platform clock contract&quot;</code> could write <code>let h: @ValidReading(r) = assume!(_);</code> after reading the clock. The explicit form is <code>assume!(ValidReading(r))</code>. Each use produces an erased proof of the indicated, well-typed proposition. The proof can then discharge an ordinary obligation. An inferred proposition requires an expected proof type at the expression.</p>
+<p>Restrict the expression to its lexically enclosing explicitly trusted function. An ordinary nested function acquires no authority from its parent. Ownership, initialization, permission transfer, call requirements and executable code remain subject to their usual checks. The operation returns a proof; transferring a linear permission still requires its carrier. A false logical assumption can invalidate any proof that depends on it. Each assumption therefore needs a location, proposition and reason in the build trust report, including when reached through a dependency.</p>
+<p>The owner proposed the local assumption operation. The open policy question is which packages can introduce such assumptions and how a build authorizes a dependency that contains one. Current approval for bodyless std bindings does not authorize adding an axiom to the kernel for every package. The existing first-class projection rule has a separate implementation task; defining this operation alone cannot supply a subplace, its checked extent or its executable address.</p>
+<h2>Log</h2>
+<h3>2026-12-05, proposed during the compiler foundations work</h3>
+<p>Keep this question with the tracked trusted-bodies work. A numbered RFC and explicit trust authorization precede admission of source assumptions in the compiler.</p>
+<h3>2026-12-05, dependency authorization alternatives</h3>
+<p>For a build with the dependency path <code>app → sensors → board_hal</code>, suppose only <code>board_hal::read_adc</code> uses <code>let h: @(raw &lt; 4096) = assume!(_);</code>. The function declares a trusted reason that the board configures the ADC for 12-bit readings. Both alternatives check the executable body, erase the proof and report the package, function, reason, proposition and source location.</p>
+<ul>
+<li>Under root package opt-in, the application explicitly allows <code>board_hal</code> to introduce assumptions. Calling a trusted dependency does not itself make <code>sensors</code> an assumption author. If <code>sensors</code> later adds an assumption of its own, a new approval is required. An added assumption within an approved package appears in the report under that package's existing approval.</li>
+<li>Under declaration-based authorization, the dependency author's explicit trusted annotation authorizes the assumption. Adding an assumption in either package changes the report and requires no consumer manifest edit.</li>
+</ul>
+<p>The suggested manifest spelling <code>[trust]</code> with <code>allow_assumptions_from = [&quot;board_hal&quot;]</code> is illustrative. The owner requested examples before choosing a policy.</p>
+<p>The owner assigned dependency-edge trust approval and version rules to the build driver. The compiler work here covers lexical authority for <code>assume!</code>, checking the proposition and the executable body, and emitting each assumption's proposition, reason and source location for the driver.</p>
+<h3>2026-12-05, compiler and build-driver ownership</h3>
+<p>The compiler owns both source forms, the first-class erased proof and its
+lexical authority. Lowering must preserve an identifiable assumption site in
+the trusted body's Core certificate. Both checkers must verify that the site
+belongs to this function, that its type is a proposition, and that its proof
+cannot be used outside the site's scope except through ordinary proof
+abstraction or a checked contract. An imported Core program must undergo the
+same checks. There is no globally usable constant of type <code>(p : Prop) → p</code>.</p>
+<p>The compiler also supplies the assumption's proposition, owning declaration,
+source location and declared trust reason. The build driver applies the
+consumer's dependency authorization policy to that information.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

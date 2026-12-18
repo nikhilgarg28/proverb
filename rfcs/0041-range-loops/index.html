@@ -1,0 +1,487 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RFC 0041: Range loops through `Range&lt;T&gt;`, and what an iterator keeps · Proverb</title>
+<meta name="description" content="RFC 0041: Range loops through `Range&lt;T&gt;`, and what an iterator keeps · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/rfcs/0041-range-loops.md">View source ↗</a></div>
+<h1>RFC 0041: Range loops through `Range&lt;T&gt;`, and what an iterator keeps</h1>
+<article><ul>
+<li><strong>Status:</strong> accepted</li>
+<li><strong>Issue:</strong> issues/range-loops.md</li>
+<li><strong>Supersedes:</strong> none</li>
+<li><strong>Depends on:</strong> RFC 0018 (language items, accepted), RFC 0040 (loop exits and
+<code>for x in &amp;mut it</code>, accepted)</li>
+</ul>
+<h2>Summary</h2>
+<p>The owner decided on 2026-12-09 to retire the built-in integer loop
+<code>for i in a..b</code> (<code>ops.for</code>) in favour of the general path. This RFC
+states what replaces it:</p>
+<ul>
+<li><code>a..b</code> in an expression builds a value of the standard type
+<code>Range&lt;T&gt; { pub start: T, pub end: T }</code>, the language item <code>range</code>
+(RFC 0018). Each integer type implements <code>Iterator</code> for its range,
+counting up by one (RFC 0040's <code>step</code>).</li>
+<li><code>for i in a..b</code> is then <code>ops.for.iter</code> over that range, like any other
+<code>for</code>. Nothing about ranges is built into <code>for</code>.</li>
+<li><code>Iterator</code> gains a member <code>within(origin, now)</code>: what stays true of an
+iterator from where a loop started it. It has two laws, <code>within_start</code>
+and <code>within_step</code>. A <code>for</code> loop knows <code>within(start, it)</code> at every
+step, and for a range that gives the <code>a &lt;= i &amp;&amp; i &lt; b</code> that <code>ops.for</code>
+used to build in.</li>
+<li>An implementation may restate its members' signatures with its own
+logic members written out, and a call that selects the implementation
+sees them. std's <code>Range</code> impls write <code>step</code> and <code>within</code> out, so user
+code sees what they say, and no body is opened outside std (RFC 0008 is
+unchanged).</li>
+</ul>
+<p>Accepting it authorizes chapter 41 (<code>ops.range</code>, <code>gen.std.iter.within</code>,
+<code>gen.trait.contract.restate</code>), the removal of <code>ops.for</code>, the revisions listed under
+&quot;Revised rules&quot;, and the examples in <code>litmus/range-loops/</code> and
+<code>litmus-packages/range-loops/</code>. The std side is partly built on the std
+Build PR (#144): <code>Iterator::step</code>, <code>Range&lt;T&gt;</code> and the twelve integer
+impls, without <code>within</code> and without restated signatures. Nothing in this RFC has
+run; the examples are paper examples.</p>
+<h2>Motivation</h2>
+<p><code>ops.for</code> builds one form into the language: the loop over an integer
+range, with its fact <code>a &lt;= i &amp;&amp; i &lt; b</code> stated by the rule itself. With
+RFC 0040 the same loop can be written over a named range,
+<code>let mut r = a..b; for i in &amp;mut r</code>, through std's <code>Range&lt;T&gt;</code>. That gives
+two meanings for <code>a..b</code> in a <code>for</code> head, and two paths to check, elaborate
+and compile. The owner chose one path.</p>
+<p>Over the general path alone, the body of</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>fn get(v: &amp;[u32; 8]) -&gt; u32 {
+    let mut s = 0u32;
+    for i in 0usize..8usize {
+        s = s.wrapping_add(v[i]);       // index: needs i &lt; 8
+    }
+    s
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>knows only what <code>next</code> gives: <code>step(it₀, Some(i), it)</code>. Two things stop
+the index from being proved.</p>
+<ol>
+<li><code>it₀</code> is the hidden iterator at the call of <code>next</code>, not the range the
+loop started with, so even an opened <code>step</code> (<code>it₀.start &lt; it₀.end &amp;&amp; i === it₀.start</code>) says nothing of <code>it₀.end === 8</code>. The fact the old
+rule gave has to come from something each iterator promises across its
+steps.</li>
+<li><code>step</code> is a logic fn of std's implementation, and a logic fn is opaque
+at calls (<code>logic.fn.opaque</code>). Explicit opening by <code>unfold!</code> is allowed
+only inside the same implementation (<code>logic.unfold.lookup</code>), never
+across packages (<code>logic.unfold.dependencies</code>), and the search never
+opens a body (<code>logic.unfold.scope</code>). The user cannot write the opening
+either: <code>it₀</code> and <code>it</code> have no names.</li>
+</ol>
+<p>RFC 0040's own examples over <code>&amp;mut r</code> (<code>step(r₀, Some(i), r)</code>, &quot;which
+unfolds to ...&quot;) meet the second problem too.</p>
+<h2>Design</h2>
+<h3><code>a..b</code> is a <code>Range</code></h3>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>let r = 3u32..7u32;                     // Range { start: 3u32, end: 7u32 }
+let n = r.start;                        // 3</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p><code>a..b</code>, as an expression, is <code>Range { start: a, end: b }</code>. <code>Range</code> is
+found by its language item <code>range</code> (<code>mod.std.lang</code>), not by its path.
+<code>a</code> and <code>b</code> have one type, and are evaluated once, <code>a</code> first. <code>for i in a..b</code> is <code>ops.for.iter</code> over that value.</p>
+<p>The grammar keeps its other range forms, with these meanings only:</p>
+<ul>
+<li><code>v[a..b]</code>, <code>v[a..]</code>, <code>v[..b]</code> and <code>v[..]</code> on an array or a slice are
+forms of the index operation (<code>ops.index</code>, <code>ops.split</code>), not <code>Range</code>
+values;</li>
+<li><code>a..=b</code> and the other forms keep their meaning in patterns
+(<code>syntax.pattern</code>);</li>
+<li>anywhere else, <code>a..=b</code>, <code>a..</code> and <code>..b</code> are errors (P0200, &quot;this range
+form is not a value&quot;). A future RFC may give them std types.</li>
+</ul>
+<h3>What an iterator keeps</h3>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>pub trait Iterator {
+    type Item;
+    type Needs;
+    logic fn step(before: ModelOf&lt;Self&gt;, item: ModelOf&lt;Option&lt;Self::Item&gt;&gt;, after: ModelOf&lt;Self&gt;) -&gt; Prop;
+    // what stays true of the iterator from where a loop started it
+    logic fn within(origin: ModelOf&lt;Self&gt;, now: ModelOf&lt;Self&gt;) -&gt; Prop;
+    logic fn within_start(o: ModelOf&lt;Self&gt;) -&gt; @(Self::within(o, o));
+    logic fn within_step(o: ModelOf&lt;Self&gt;, b: ModelOf&lt;Self&gt;, item: ModelOf&lt;Option&lt;Self::Item&gt;&gt;,
+        a: ModelOf&lt;Self&gt;, w: @(Self::within(o, b)), s: @(Self::step(b, item, a)))
+        -&gt; @(Self::within(o, a));
+    fn next(&amp;mut self) -&gt; (item: Option&lt;Self::Item&gt;)
+        needs(&amp;Self::Needs)
+        gives(@(Self::step(self, item, final!(self))));
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p><code>next</code> promises <code>step</code>; the two laws tie <code>within</code> to <code>step</code>, so <code>within</code>
+holds at every step a loop takes.</p>
+<p><strong>Where a loop starts.</strong> <code>it₁</code> is the iterator the loop steps, before its
+first call of <code>next</code>:</p>
+<ul>
+<li>in <code>for x in e</code> (<code>ops.for.iter</code>), the value of the hidden <code>let mut it = e</code>, after <code>e.into_iter()</code> (<code>ops.for.consume</code>) or the lending call
+(<code>ops.for.lend</code>) where those apply;</li>
+<li>in <code>for x in &amp;mut it</code> (<code>ops.for.place</code>), <code>it</code> at the loop's entry.</li>
+</ul>
+<p><strong>What the loop knows.</strong> In the body, with <code>it₀</code> the iterator at that
+step's call of <code>next</code> and <code>it</code> after it:</p>
+<ul>
+<li><code>I::within(it₁, it₀)</code> and <code>I::step(it₀, Some(x), it)</code>;</li>
+<li><code>I::within(it₁, it)</code>, which <code>within_step</code> gives from those two.</li>
+</ul>
+<p>In the <code>else</code> block of RFC 0040 (where the iteration ends),
+<code>I::within(it₁, it₀)</code> and <code>I::step(it₀, None, it)</code>. The compiler builds
+the proofs from the laws: <code>within_start(it₁)</code> before the first call, and
+<code>within_step</code> after each. No proof is written in the loop, and <code>continue</code>
+reaches the next call with <code>within(it₁, it)</code> already known.</p>
+<p><strong>Why it holds.</strong> Nothing but the loop's calls of <code>next</code> changes the
+iterator between steps. The hidden <code>it</code> of <code>ops.for.iter</code> has no name, and
+under <code>ops.for.place</code> the loop holds <code>it</code> exclusively while it runs. So
+<code>it₀</code> at each call is the <code>it</code> of the step before.</p>
+<p><strong>Names.</strong> <code>for x # (st, w) in ..</code> names <code>st: @(I::step(it₀, Some(x), it))</code> and <code>w: @(I::within(it₁, it₀))</code> in the body, and the <code>None</code> step and
+the same <code>within</code> in the <code>else</code> block. As RFC 0040 revised them, these
+names are never in scope after the loop; facts leave through the loop's
+<code>gives</code>.</p>
+<p><strong>A range.</strong> <code>within</code> says that the start only moves up and the end stays.
+std's implementation restates its members' signatures with <code>step</code> and
+<code>within</code> written out (<code>gen.trait.contract.restate</code>, below):</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>impl Iterator for Range&lt;u32&gt; {
+    type Item = u32;
+    type Needs = ();
+    logic fn step(b: ModelOf&lt;Self&gt;, item: ModelOf&lt;Option&lt;u32&gt;&gt;, a: ModelOf&lt;Self&gt;) -&gt; Prop {
+        if b.start &lt; b.end {
+            item === Some(b.start) &amp;&amp; a.start === b.start + 1 &amp;&amp; a.end === b.end
+        } else {
+            item === None &amp;&amp; a === b
+        }
+    }
+    logic fn within(o: ModelOf&lt;Self&gt;, n: ModelOf&lt;Self&gt;) -&gt; Prop {
+        o.start &lt;= n.start &amp;&amp; n.end === o.end
+    }
+    // the laws, with `within` and `step` written out, proved by the search
+    logic fn within_start(o: ModelOf&lt;Self&gt;) -&gt; @(o.start &lt;= o.start &amp;&amp; o.end === o.end) { _ }
+    logic fn within_step(o: ModelOf&lt;Self&gt;, b: ModelOf&lt;Self&gt;, item: ModelOf&lt;Option&lt;u32&gt;&gt;,
+        a: ModelOf&lt;Self&gt;, w: @(o.start &lt;= b.start &amp;&amp; b.end === o.end),
+        s: @(if b.start &lt; b.end {
+            item === Some(b.start) &amp;&amp; a.start === b.start + 1 &amp;&amp; a.end === b.end
+        } else {
+            item === None &amp;&amp; a === b
+        }))
+        -&gt; @(o.start &lt;= a.start &amp;&amp; a.end === o.end) { _ }
+    // `next`, with `step` written out
+    fn next(&amp;mut self) -&gt; (item: Option&lt;u32&gt;)
+        needs(&amp;())
+        gives(@(if self.start &lt; self.end {
+            item === Some(self.start) &amp;&amp; final!(self).start === self.start + 1
+                &amp;&amp; final!(self).end === self.end
+        } else {
+            item === None &amp;&amp; final!(self) === self
+        }))
+    {
+        if h: self.start &lt; self.end { let i = self.start; self.start = self.start + 1; Some(i) }
+        else { None }
+    }
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>In <code>for i in a..b</code>, the type of the hidden iterator is <code>Range&lt;T&gt;</code>, so the
+loop's calls of <code>next</code> and of the laws select this implementation and see
+its signatures as written. <code>it₁</code> is <code>Range { start: a, end: b }</code>, so the
+body knows <code>a &lt;= it₀.start &amp;&amp; it₀.end === b</code>, and from <code>next</code>,
+<code>it₀.start &lt; it₀.end &amp;&amp; i === it₀.start</code> (the <code>if</code>'s other branch says
+<code>item === None</code>, which <code>Some(i)</code> contradicts). That is <code>a &lt;= i &amp;&amp; i &lt; b</code>,
+the fact <code>ops.for</code> stated, and the search closes <code>v[i]</code> in <code>get</code> with no
+line written. No body of <code>std</code> is opened outside <code>std</code>: the facts are in
+signatures that std wrote and checked.</p>
+<p><strong>A user iterator</strong> restates its own:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>impl Iterator for Countdown {
+    type Item = u32;
+    type Needs = ();
+    logic fn step(b: ModelOf&lt;Self&gt;, item: ModelOf&lt;Option&lt;u32&gt;&gt;, a: ModelOf&lt;Self&gt;) -&gt; Prop {
+        if b.n === 0 { item === None &amp;&amp; a === b }
+        else { item === Some(b.n) &amp;&amp; a.n + 1 === b.n }
+    }
+    logic fn within(o: ModelOf&lt;Self&gt;, n: ModelOf&lt;Self&gt;) -&gt; Prop { n.n &lt;= o.n }
+    logic fn within_start(o: ModelOf&lt;Self&gt;) -&gt; @(o.n &lt;= o.n) { _ }
+    logic fn within_step(o: ModelOf&lt;Self&gt;, b: ModelOf&lt;Self&gt;, item: ModelOf&lt;Option&lt;u32&gt;&gt;,
+        a: ModelOf&lt;Self&gt;, w: @(b.n &lt;= o.n),
+        s: @(if b.n === 0 { item === None &amp;&amp; a === b } else { item === Some(b.n) &amp;&amp; a.n + 1 === b.n }))
+        -&gt; @(a.n &lt;= o.n) { _ }
+    fn next(&amp;mut self) -&gt; (item: Option&lt;u32&gt;)
+        needs(&amp;())
+        gives(@(if self.n === 0 { item === None &amp;&amp; final!(self) === self }
+                else { item === Some(self.n) &amp;&amp; final!(self).n + 1 === self.n }))
+    {
+        if h: self.n == 0 { None }
+        else { let k = self.n; self.n = self.n - 1; Some(k) }
+    }
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>An implementation that writes its signatures as the trait does, with
+<code>Self::step</code> and <code>Self::within</code>, is correct too; its callers then know
+only those opaque facts. An iterator that needs no loop fact states
+<code>within</code> as <code>true</code>.</p>
+<p><code>within</code> and its laws have no default. A trait default is checked once
+with <code>Self</code> abstract (<code>logic.unfold.defaults</code>), where nothing about <code>step</code>
+is known, so no default law could be proved; and laws have no defaults
+(<code>gen.trait.laws</code>). Each implementation writes the three members, as it
+restates <code>next</code>'s contract (<code>gen.trait.contract</code>).</p>
+<h3>Implementations restate contracts</h3>
+<p>The owner decided on 2026-12-09 that an implementation restates its
+trait's signatures in full, contracts included (<code>gen.trait.contract</code>).
+This RFC lets that restatement be written in the implementation's own
+terms:</p>
+<ul>
+<li><strong>What may differ.</strong> Where the trait's signature applies one of the
+implementation's own logic members (<code>Self::step(..)</code>,
+<code>Self::within(..)</code>), the implementation may write that member's body
+instead, at those arguments, one layer. Anywhere else the signatures
+are the same, after <code>Self</code> and associated types are put in place and
+parameters renamed, as today.</li>
+<li><strong>Where it is checked.</strong> In the implementation, which may open its own
+members (<code>logic.unfold.lookup</code>). The check is that the two signatures
+are equal once those applications are opened, so neither is stronger
+than the other.</li>
+<li><strong>What a caller sees.</strong> A call that selects the implementation, at
+concrete types, sees the signature as the implementation wrote it. A
+call through a bound, in generic code, sees the trait's
+(<code>logic.unfold.generic</code>). The loop's calls of <code>next</code> and of the laws
+(<code>gen.std.iter.within</code>) are such calls.</li>
+<li><strong>What stays hidden.</strong> Only what the implementation wrote. Its bodies
+stay opaque to everyone else (RFC 0008 is unchanged), and a restated
+signature is visible interface like any signature, so it names only what
+is visible wherever the member is. An edit to a body changes no caller
+unless the restated signature then fails its check.</li>
+</ul>
+<p>Why not a stronger contract (an implementation that gives more than its
+trait)? It would also serve here, but a call through the trait then needs
+the implementation adapted to the trait's weaker contract, which
+<code>gen.trait.contract</code> rules out (&quot;Elaboration does not adapt a differing
+source contract&quot;). Equality up to opening needs no adapting: the two
+contracts are the same proposition, and the core sees them as equal by
+unfolding the definitions it is given. The owner chose this form.</p>
+<p>RFC 0037's <code>Assurance::bound</code> can use the same rule: <code>Proved</code>'s and
+<code>Asserted</code>'s members whose contracts mention <code>Self::bound(p)</code> may write
+<code>p</code> and <code>true</code>. The std thread had made those two transparent as a
+building decision of RFC 0037; this rule replaces that special case.</p>
+<h2>Rules</h2>
+<table>
+<thead>
+<tr>
+  <th>Rule</th>
+  <th>Examples</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>ops.range</code></td>
+  <td><code>litmus/range-loops/range-value.accept.prvb</code>, <code>litmus/range-loops/range-ends-differ.reject.prvb</code>, <code>litmus/range-loops/range-inclusive-value.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>gen.std.iter.within</code></td>
+  <td><code>litmus/range-loops/for-range-bound.accept.prvb</code>, <code>litmus/range-loops/for-range-bound-past.reject.prvb</code>, <code>litmus/range-loops/within-kept.accept.prvb</code>, <code>litmus/range-loops/within-unproved.reject.prvb</code>, <code>litmus-packages/range-loops/within-named.accept.json</code>, <code>litmus-packages/range-loops/within-after-loop.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>gen.trait.contract.restate</code></td>
+  <td><code>litmus/range-loops/restated-concrete.accept.prvb</code>, <code>litmus/range-loops/restated-generic.reject.prvb</code>, <code>litmus/range-loops/not-restated.reject.prvb</code>, <code>litmus/range-loops/restated-stronger.reject.prvb</code>, <code>litmus-packages/range-loops/restated-other-package.accept.json</code>, <code>litmus-packages/range-loops/body-other-package.reject.json</code></td>
+</tr>
+</tbody>
+</table>
+<h2>Revised rules</h2>
+<table>
+<thead>
+<tr>
+  <th>Rule</th>
+  <th>Revision</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>ops.for</code></td>
+  <td>Removed. <code>for i in a..b</code> is <code>ops.for.iter</code> over the <code>Range</code> that <code>a..b</code> builds (<code>ops.range</code>); its fact comes from <code>gen.std.iter.within</code>. In <code>litmus/ops-for/for-range-fact.accept.prvb</code> the index <code>a[i]</code> is proved by those rules; its <code>total += a[i]</code> owes an overflow proof under RFC 0003, independently of this RFC, so that example's outcome is RFC 0003's to settle.</td>
+</tr>
+<tr>
+  <td><code>ops.for.kept</code></td>
+  <td>Its last sentence reads &quot;A loop that keeps a fact about its counter names its iterator (<code>ops.for.place</code>) or is written as a <code>while</code> over a <code>let mut</code> counter.&quot;</td>
+</tr>
+<tr>
+  <td><code>ops.for.facts</code></td>
+  <td>Reads &quot;What the body knows about <code>x</code> is what <code>next</code>'s contract and the iterator's <code>within</code> give (<code>gen.std.iter.within</code>).&quot;</td>
+</tr>
+<tr>
+  <td><code>gen.std.iter</code></td>
+  <td><code>Iterator</code> gains <code>step</code> (RFC 0040), <code>within</code>, <code>within_start</code> and <code>within_step</code>, and <code>next</code> gives <code>@(Self::step(self, item, final!(self)))</code>.</td>
+</tr>
+<tr>
+  <td><code>ops.for.place</code> (RFC 0040)</td>
+  <td>The body and the <code>else</code> block also know <code>within(it₁, it₀)</code>, <code>it₁</code> being <code>it</code> at the loop's entry, and the body <code>within(it₁, it)</code>; <code># (st, w)</code> names <code>st</code> and <code>w: @(within(it₁, it₀))</code>, in the body and the <code>else</code> block only. RFC 0040's sentence on the built-in <code>for i # (st) in a..b</code> is removed: that loop is <code>ops.for.iter</code> and binds <code># (st, w)</code> like any other.</td>
+</tr>
+<tr>
+  <td><code>gen.trait.contract</code></td>
+  <td>Its first sentence reads &quot;A trait member's signature is the signature every call through a bound sees; a call that selects an implementation sees the implementation's, which may restate it (<code>gen.trait.contract.restate</code>).&quot; Its second sentence adds &quot;or as <code>gen.trait.contract.restate</code> allows&quot;.</td>
+</tr>
+<tr>
+  <td><code>mod.std.lang</code> (RFC 0018)</td>
+  <td>The table of language items gains <code>range</code>, struct, named by <code>ops.range</code>. <code>Iterator</code>'s members (<code>next</code>, <code>step</code>, <code>within</code> and its laws) are found by name, as <code>mod.std.lang</code> says of a language item's members.</td>
+</tr>
+</tbody>
+</table>
+<h2>Interactions</h2>
+<table>
+<thead>
+<tr>
+  <th>Area</th>
+  <th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Types and interfaces</td>
+  <td><code>a..b</code> types as <code>Range&lt;T&gt;</code>, with <code>a</code> and <code>b</code> of one type <code>T</code>. <code>Iterator</code> has three more members, which every implementation writes. Each integer type implements <code>Iterator</code> for <code>Range</code> of it. A member's signature is now looked up at the implementation when the call selects one.</td>
+</tr>
+<tr>
+  <td>Contracts, logic and proofs</td>
+  <td>A loop's facts come from <code>step</code> and <code>within</code>, established by the laws, which each implementation proves. A restated signature is checked equal to the trait's by opening the implementation's own members, inside the implementation. No opening rule of chapter 22 changes.</td>
+</tr>
+<tr>
+  <td>Ownership and permissions</td>
+  <td>None. <code>Range</code> is <code>Copy</code> when <code>T</code> is. The soundness of <code>within</code> at each step rests on the loop's exclusive hold of the iterator (<code>ops.for.place</code>) or its hidden name (<code>ops.for.iter</code>).</td>
+</tr>
+<tr>
+  <td>Erasure and runtime behavior</td>
+  <td><code>for i in a..b</code> compiles to a <code>Range</code> and calls of its <code>next</code>, which the backend must inline to keep today's loop. Erasure inlines small concrete calls at release. In debug builds a range loop makes a call per iteration. Both are to be measured against the 5% rule before the built-in path is deleted. Restated signatures erase.</td>
+</tr>
+<tr>
+  <td>Modules, compilation and caching</td>
+  <td>A restated signature is part of the implementation's interface; callers depend on it as on any signature. Body edits are not visible to callers.</td>
+</tr>
+<tr>
+  <td>C interoperability</td>
+  <td>None</td>
+</tr>
+<tr>
+  <td>Diagnostics</td>
+  <td>A missing <code>within</code> or law names the member, as for any trait member. An unproved law is P0312 at the implementation. A restated signature that is not equal to the trait's is P0200 at the member, naming the part that differs.</td>
+</tr>
+<tr>
+  <td>Trust model and Lean model</td>
+  <td>No new trust: the equality is checked. The core is unchanged: loops, matches, calls, and definitions it already unfolds; a witness built for generic code uses the implementation's member, whose type the core sees as equal to the trait's. The Lean model of trait members checks restated signatures.</td>
+</tr>
+</tbody>
+</table>
+<h2>Alternatives</h2>
+<ul>
+<li><strong>Keep <code>ops.for</code> beside <code>ops.range</code></strong> (the design before the owner's
+decision). Two meanings for one head, and two compiler paths.</li>
+<li><strong>Only <code>step</code> facts.</strong> A range loop's body knows
+<code>i === it₀.start &lt; it₀.end</code> but not <code>a &lt;= i &lt; b</code>, so every loop over
+<code>a..b</code> that indexes needs a named range and a hand-written fact.</li>
+<li><strong>The compiler states the range fact.</strong> That is <code>ops.for</code> again,
+special-cased on <code>Range</code>.</li>
+<li><strong>Default <code>within = true</code>.</strong> Laws have no defaults, and a default
+<code>within</code> would make an iterator that forgets one silently useless in
+loops.</li>
+<li><strong>Open bodies to callers</strong> (an earlier draft: every implementation
+member at concrete types, then an opt-in <code>#[open]</code>). Reverses or adds to
+RFC 0008, and makes body edits visible to clients. The owner rejected
+it.</li>
+<li><strong>A stronger implementation contract</strong> (give more, need less).
+Needs adapting where the implementation is used through the trait.</li>
+<li><strong>A std lemma per loop.</strong> std exports <code>Range::bounds</code>, and each indexing
+loop calls it, with the hidden iterators as <code>_</code> arguments, which the
+language would have to infer.</li>
+<li><strong>Strengthening only <code>next</code>.</strong> The loop's <code>it₀.end === b</code> comes from the
+laws across steps, so <code>next</code> alone cannot give it.</li>
+</ul>
+<h2>Prior art</h2>
+<p>Rust's <code>for</code> loops over <code>IntoIterator</code> and has no built-in range loop.
+Its <code>Range&lt;Idx&gt;</code> is a library type built by <code>a..b</code>, a language item.
+Lean resolves a class method at a concrete instance to that instance's
+definition, so its equations become available there; here only the
+signature the implementation wrote does. Dafny lets a class's method
+refine a trait method's specification. Verus's <code>for</code> over a range adds the
+bound as a generated invariant special to ranges. Creusot's iterators
+carry <code>produces</code> and <code>completed</code> predicates with reflexivity and
+transitivity laws, the shape <code>within</code> takes here, specialized to a loop's
+start.</p>
+<h2>Unresolved questions</h2>
+<p>The decisions are in <a href="../../issues/range-loops/index.html">range-loops</a>:</p>
+<ul>
+<li>R1: <code>within</code> and its laws, without a default (agreed by the owner).</li>
+<li>R2: how user code sees what <code>Range::step</code> and <code>Range::within</code> say:
+implementations restate contracts with their own logic members written
+out (chosen by the owner).</li>
+<li>R3: <code>Range</code> impls for every integer type, signed included
+(accepted with the RFC).</li>
+</ul>
+<p>Implementation sequence after acceptance: std (<code>within</code>, the laws and
+restated signatures on each <code>Range</code> impl, and on <code>Assurance::bound</code>'s
+users); the typer for <code>a..b</code> as <code>Range</code>, the laws, and restated
+signatures (checked by opening, and looked up at the selected
+implementation) (agent 2); the <code>for</code> desugaring and the knowledge of
+<code>within</code> in elaboration (agent 1); the core's view of a witness member at
+the trait's type (agent 3); then compile time and debug run time measured
+against the old path before it is deleted.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

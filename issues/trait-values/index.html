@@ -1,0 +1,363 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trait values · Proverb</title>
+<meta name="description" content="Trait values · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/trait-values.md">View source ↗</a></div>
+<h1>Trait values</h1>
+<article><ul>
+<li><strong>Kind:</strong> decision</li>
+<li><strong>Status:</strong> open</li>
+<li><strong>Blocks:</strong> acceptance of RFC 0012; the parser, Lean model and compiler work for trait values</li>
+<li><strong>Rules:</strong> <code>gen.no-dyn</code>, <code>core.syntax.none</code>, <code>gen.any.type</code>, <code>gen.any.layout</code>, <code>gen.any.construct</code>, <code>gen.any.closed</code>, <code>gen.any.keys</code>, <code>gen.any.destructure</code>, <code>gen.any.scope</code>, <code>gen.any.model</code>, <code>gen.any.held</code>, <code>gen.any.compile</code></li>
+</ul>
+<h2>Question</h2>
+<p>Should Proverb have trait values as <a href="../../rfcs/0012-trait-values/index.html">RFC 0012</a>
+proposes, and how should the choices it leaves open be settled?</p>
+<h2>Decisions</h2>
+<ol>
+<li><p><strong>Accept RFC 0012</strong>, as rewritten to the owner's decisions of 2026-12-06:</p>
+<ul>
+<li>trait value types <code>Any&lt;|S: B| Body&gt;</code>, with a body whose runtime layout does not depend on the hidden types (<code>LayoutIndependent</code>, decision 10);</li>
+<li>a constructor that is the type itself, as for a tuple struct;</li>
+<li>an irrefutable destructuring pattern in <code>let</code> and <code>match</code> (3h);</li>
+<li>opaque snapshots and models, and a <code>Held</code> that is itself a logical trait value (decision 13);</li>
+<li>keys of hidden types visible in the trait value type (<code>gen.any.keys</code>);</li>
+<li>durable dictionaries (decision 2);</li>
+<li>no implementation of the bound and no method shorthand;</li>
+<li>dictionary compilation of code reached from a destructure, in every profile.</li>
+</ul>
+<p><strong>Decided by the owner, 2026-12-07: accepted.</strong> Items 4, 8 and 9, tuple structs and frame-local dictionaries stay separate work; acceptance does not settle them.</p>
+</li>
+<li><p><strong>Durable dictionaries.</strong> A trait value keeps its dictionary addresses
+after the code that packed it returns. A dictionary for an
+implementation resolved at compilation is a constant. These are not:</p>
+<ul>
+<li>one built at run time from other dictionaries, such as an instance
+<code>Pair&lt;T&gt;: Show</code> for a <code>T</code> from an unpack;</li>
+<li>an instance in a development build's generic code;</li>
+<li>an instance in a packed <code>move</code> closure that captures values of an
+unpacked type.</li>
+</ul>
+<p>Repacking in a loop (<code>d = twin(d)</code> with <code>Pair&lt;X&gt;: Show</code>) makes a new
+instance on every pass, the type growth that <code>gen.recursion</code> rejects
+statically.</p>
+<p>Options:</p>
+<ul>
+<li>(a) A runtime cache of instantiated dictionaries, built once and
+never freed, as Swift's runtime does. It needs a trust entry and,
+once there are threads, synchronization inside the runtime. Its
+memory is unbounded under type growth.</li>
+<li>(b) Construction only from implementations resolved at compilation.
+Generic signatures whose bodies construct a trait value from a type
+that mentions a parameter carry a marker, so that a caller passing a
+destructured type can be rejected. It
+keeps all dictionaries constant, but it makes <code>wrap&lt;C: Show&gt;</code> need the
+marker and puts a body property in signatures.</li>
+<li>(c) A dictionary built at run time is copied into the trait value's
+own allocation. Constructing such a type then needs an owning body and
+an allocator. Memory is freed with the value, at the cost of a larger
+allocation and a per-value copy.</li>
+</ul>
+<p><strong>Decided by the owner, 2026-12-06: option (b).</strong> The hidden type of a new <code>Any</code> must be one of:</p>
+<ul>
+<li>fully known at compile time, so its dictionaries are constants;</li>
+<li>exactly a type introduced by destructuring an <code>Any</code>, whose dictionaries already exist.</li>
+</ul>
+<p>A compound type around a hidden type, such as <code>Pair&lt;T&gt;</code> or a <code>move</code> closure capturing a value of type <code>T</code>, is rejected.</p>
+<p>In generic code, durability is stated by a class on type parameters (decision 12), so a dictionary passed into generic code is never a temporary. Decorating the trait value itself (<code>Logging { inner: AnyHandler }</code>) remains possible, at the cost of one more dispatch. Option (c) may be added later for owning bodies without breaking programs accepted under (b).</p>
+<p>The open cases follow from this. The generic wrapper is accepted when its parameter is <code>Prebuilt</code> and rejected otherwise, and the <code>Pair&lt;T&gt;</code> case is rejected.</p>
+</li>
+<li><p><strong>Spelling of the type.</strong> Every option below is open. In conversation the owner said he likes the closure form (3d) best, with E4 (3c) next.</p>
+<ul>
+<li>(3a) <code>Box&lt;dyn Show&gt;</code>: <code>dyn Bound</code> only as the pointee of a holder type.</li>
+<li>(3b) <code>Box&lt;any Show&gt;</code>: the same with another keyword.</li>
+<li>(3c) <code>Dyn&lt;Bound, Body&gt;</code> with a hole marking the hidden type. The hole is one of:<ul>
+<li>E1 <code>Box&lt;_&gt;</code></li>
+<li>E2 a contextual word (<code>Box&lt;it&gt;</code>)</li>
+<li>E3 <code>Box&lt;?&gt;</code></li>
+<li>E4 a binder in the argument list (<code>Dyn&lt;S: Show, Box&lt;S&gt;&gt;</code>)</li>
+<li>E5 the trait in hole position (<code>Dyn&lt;Box&lt;Show&gt;&gt;</code>)</li>
+<li><code>Self</code> as the hole</li>
+</ul>
+</li>
+<li>(3d) The closure form <code>Dyn&lt;|S: Show| Box&lt;S&gt;&gt;</code>. The argument is a function from types to types. The binder may also bind opaque logical parameters (<code>|a: AllocId|</code>) and possibly several names. It mirrors the closure form of unpacking (decision 3f).</li>
+<li>(3e) A declared type with a hidden parameter, <code>dyn struct AnyShow&lt;dyn S: Show&gt; { .. }</code>. Under 3d this is not needed: <code>struct AnyShow(Dyn&lt;|S: Show| Box&lt;S&gt;&gt;)</code> is a nominal newtype, and <code>type</code> gives an alias.</li>
+<li>(3f) Unpacking as a closure generic in a type, <code>d.unpack(|T, b: &amp;Box&lt;T&gt;| ..)</code>, against the <code>using</code> form. The closure form needs closures generic in a type, which extends the existing closures generic in a logical value. The <code>using</code> form keeps <code>return</code>, <code>break</code> and <code>?</code>, and lets facts survive. To be explored by the owner.</li>
+<li>(3g) The name of the type former. The owner prefers <code>Any</code> for this one and <code>Some</code> for the static form (decision 9), over <code>Dyn</code> and <code>Impl</code>: the names should say what the type means. Hiding static or dynamic dispatch is acceptable, as many types hide whether they live on the stack or the heap. Whether <code>Some</code> can be told apart from <code>Option::Some</code> cleanly, or which other pair to use, is open.</li>
+</ul>
+<p><strong>Chosen by the owner, 2026-12-06:</strong> the type is written <code>Any&lt;|S: B| Body&gt;</code> (3d with the name from 3g). The static form is <code>Some&lt;|S: B| Body&gt;</code>, and <code>One</code> is the fallback if the overlap with <code>Option::Some</code> proves confusing in practice. <code>Any</code> and <code>Some</code> are prelude names, kept apart from the <code>Some</code> variant by namespace (see 3h). The spelling of unpacking (3f) and the rest of the surface syntax are still open. The RFC has since been rewritten to this spelling.</p>
+</li>
+</ol>
+<p>3h. <strong>Unpacking and constructing (the owner's direction).</strong> An <code>Any</code> is conceptually a tuple struct with one field, <code>Any&lt;|S: B| Body&gt;(Body)</code>, so it has no <code>pack</code> or <code>unpack</code> operation in source. Tuple structs are to be added (<a href="../../issues/tuple-structs/index.html">tuple-structs</a>).</p>
+<ul>
+<li><p><strong>Construction</strong> uses the type as constructor: <code>AnyShow(Box::new(p))</code>, or bare <code>Any(..)</code> with an expected type. An alias of an <code>Any</code> type may be used as its constructor and pattern.</p>
+</li>
+<li><p><strong>Unpacking</strong> uses the pattern, in <code>let</code> or <code>match</code>. The mode is marked on the scrutinee:</p>
+<ul>
+<li><code>let AnyShow(b) = &amp;d;</code></li>
+<li><code>let Any::&lt;T&gt;(b) = &amp;mut d;</code> (named)</li>
+<li><code>let AnyShow(x) = d;</code> (by value)</li>
+</ul>
+<p><code>T</code> is optional and always newly bound. A name already in scope as a type is an error. Under <code>&amp;</code> or <code>&amp;mut</code>, the pattern binds aliases with the existing alias rules. Exits and facts work as in any block; facts that mention <code>T</code> end with its scope.</p>
+</li>
+<li><p><strong>There is exactly one constructor</strong>, so the pattern is irrefutable and <code>let</code> works. Sums with existential cases are enums with <code>Any</code> payloads, and patterns nest.</p>
+</li>
+<li><p><strong>Testing the hidden type</strong> uses <code>T::same::&lt;U&gt;()</code>, which returns <code>(r: bool)</code> with <code>gives(@(r &lt;==&gt; T == U))</code>. The fact reaches the branch by <code>logic.facts.flow</code>. <code>rewrite T =&gt; U;</code> then applies it, and <code>let h: @(T == U) = _;</code> names it. Structural and existential questions (whether it is a <code>Vec</code> of something, or a <code>Ref</code> with some lifetime) return an <code>Any</code> over proofs, which is taken apart by the same pattern.</p>
+</li>
+<li><p><strong>Match guards</strong> (<code>Any::&lt;T&gt;(b) if T::same::&lt;Point&gt;() =&gt; ..</code>) are a separate general feature.</p>
+</li>
+<li><p><strong>Alternatives considered:</strong></p>
+<ul>
+<li>the closure form <code>unpack!(mode d, |T, b| ..)</code>, with literal closures treated as inline;</li>
+<li><code>using</code> scopes;</li>
+<li>type-test patterns such as <code>is Point</code> and <code>T == Point</code>, which the owner disliked;</li>
+<li><code>pack</code> as an associated function;</li>
+<li><code>pack!</code> and <code>unpack!</code> as built-in forms or keywords.</li>
+</ul>
+</li>
+<li><p><strong>No method shorthand</strong> (decided by the owner). A method of the bound is called after destructuring. Where a user wants direct calls, they write a newtype (a tuple struct around the <code>Any</code>) with a forwarding implementation, which is ordinary Proverb. <code>Deref</code> cannot express a shorthand, because its <code>Target</code> would be the hidden type. Implicit opening (a built-in <code>d.m(..)</code> rule) and forwarding implementations on <code>Any</code> types themselves were considered, and either can be added later without breaking programs.</p>
+</li>
+<li><p><strong><code>Any</code> is a prelude name, not a keyword.</strong> In the type namespace it is a compiler-provided type former whose one argument has the form <code>|binders| Type</code>. In the value namespace it is the tuple-struct constructor. <code>Some</code> exists only in the type namespace and has no constructor, so it never clashes with <code>Option::Some</code>. Both may be shadowed like any prelude name.</p>
+</li>
+</ul>
+<ol start="4">
+<li><p><strong>Inline storage.</strong> Whether the body may also be an inline buffer,
+<code>Inline&lt;N, S&gt;</code>, with a proof at construction that the hidden type fits on
+the target. It saves an allocation per element. Recommendation: later, in
+its own RFC. Blocks nothing.</p>
+</li>
+<li><p><strong>Model.</strong> Opaque as proposed. The alternative is transparent: a
+dependent pair of a model type and a value. That lets the logic look
+inside a trait value, but raises the universe of every model that
+contains one. Recommendation: opaque. Blocks nothing now.</p>
+</li>
+<li><p><strong>Forwarding implementations.</strong> Whether a program may write
+<code>impl Show for Any&lt;|S: Show| Box&lt;S&gt;&gt;</code> by destructuring, which needs
+orphan rules for trait value types. Superseded for now by 3h: a newtype
+with a forwarding implementation needs no new rule. Recommendation: not
+in RFC 0012. Blocks nothing.</p>
+</li>
+<li><p><strong>Dictionary per trait.</strong> One dictionary address per trait of the
+bound, as proposed, or one combined dictionary. Per trait costs a word
+for each extra trait. It means an upcast never builds a dictionary.
+Recommendation: per trait. Blocks the erasure work.</p>
+</li>
+<li><p><strong>Downcasting.</strong> Proof-returning downcasting, in two parts, each its own RFC after this one.</p>
+<ul>
+<li>(8a) <strong>Type-equality propositions:</strong> <code>@(T == U)</code> over runtime types, and a zero-cost cast of a place, value, permission or proof along one. This is independent of trait values. Proof fields in enums then give GADTs (<code>enum Expr&lt;T&gt; { Int(i64, @(T == i64)), .. }</code>).</li>
+<li>(8b) <strong><code>Typed</code> and <code>same</code>.</strong> <code>Typed</code> is a compiler-derived trait with one blanket implementation. <code>T::same::&lt;U&gt;() -&gt; Option&lt;@(T == U)&gt;</code> compares runtime type identities and is the one trusted primitive. It is opt-in through the bound, which keeps generic code that does not ask for it parametric.</li>
+</ul>
+<p>What the proofs give over a narrow <code>downcast</code>:</p>
+<ul>
+<li>conversion of everything that mentions <code>T</code>, such as a whole <code>Vec&lt;T&gt;</code> column, permissions and proofs;</li>
+<li>sound explicit specialization, folded away in release builds;</li>
+<li>facts kept across the test;</li>
+<li>a check made once and its proof reused;</li>
+<li>type maps without trusted code.</li>
+</ul>
+<p>It needs at run time:</p>
+<ul>
+<li>one identity word per dictionary, never per value;</li>
+<li>identities that are truly unique: the address of a symbol deduplicated by the linker (one per type instance), or a structural descriptor. A hash is not enough, because a collision would give a false proof;</li>
+<li>canonical identities for instances built at run time, tied to decision 2.</li>
+</ul>
+<p>Logical parameters are erased, so <code>same::&lt;U&gt;</code> first accepts only types <code>U</code> without logical parameters. A later form may bind the erased parameters existentially: <code>Option&lt;Any&lt;|k: Lifetime| @(T == Ref&lt;k, u32&gt;)&gt;&gt;</code>.</p>
+<p>The owner chose proofs over a narrow downcast. Blocks nothing in RFC 0012.</p>
+</li>
+<li><p><strong>A static counterpart.</strong> A hidden type known to the compiler, one per declaration, with no dictionary. It covers results such as <code>fn counter(n: u32) -&gt; Some&lt;|S: Iterator&lt;Item = u32&gt;| S&gt;</code> and makes it possible to return <code>move</code> closures (a deferred item). It uses the same binder notation and needs no <code>Indirect</code>. Its name pairs with 3g: <code>Any</code>/<code>Some</code> as in Swift (but <code>Some</code> is also <code>Option</code>'s constructor), or <code>Dyn</code> with <code>Impl</code> or <code>Opaque</code>. Recommendation: a separate RFC; choose 3d and 3g with it in mind.</p>
+</li>
+<li><p><strong>Layout requirement.</strong> The body must have a layout independent of <code>S</code>, not merely put <code>S</code> behind a fixed list of pointer types. Uniformity is defined by structure:</p>
+<ul>
+<li>erased fields never matter;</li>
+<li><code>Ptr&lt;X&gt;</code> is always uniform;</li>
+<li>tuples and arrays are uniform when their components are;</li>
+<li>a struct or enum is uniform when the declaration of each type it applies to <code>S</code> declares itself indirect in that parameter.</li>
+</ul>
+<p>Indirectness is declared and checked against the declaration's own fields, not inferred, so it is a public commitment. The standard holder types and <code>Vec</code>/<code>VecIn</code> declare it, and users may declare their own holders. <code>Dyn&lt;|S: Column| Vec&lt;S&gt;&gt;</code> is then one contiguous column of a hidden element type, dispatched once per column. Sub-questions, each with the owner's stated preference or the agent's recommendation:</p>
+<ul>
+<li>the marker's spelling: <code>#[derive(Indirect(T))]</code>, a parameter keyword, or an attribute. Recommendation: <code>derive</code>;</li>
+<li>whether <code>Vec</code> and <code>VecIn</code> declare it. Recommendation: yes;</li>
+<li>whether a type whose parameter appears only in erased fields may declare it. Recommendation: yes.</li>
+</ul>
+<p><strong>Decided by the owner, 2026-12-06:</strong></p>
+<ul>
+<li>The marker uses <code>derive</code>. A future <code>#[mark(..)]</code> attribute may take this role if Proverb adds one.</li>
+<li><code>Vec</code> and <code>VecIn</code> declare it.</li>
+<li>A type whose parameter appears only in erased fields may declare it.</li>
+</ul>
+<p>The owner chose the name <code>LayoutIndependent(T)</code>. It is rarely written but read in diagnostics, so a name that explains itself was preferred over <code>Indirect</code>, <code>NonDirect</code> or <code>Uniform</code>.</p>
+<p>Blocks: nothing further; <code>gen.any.layout</code> and <code>gen.any.layout.marker</code> state it.</p>
+</li>
+<li><p><strong>Several binders.</strong> The rewritten RFC allows more than one binder, including opaque logical ones (<code>Any&lt;|S: Show, a: AllocId| BoxIn&lt;a, S&gt;&gt;</code>). The pattern names them in order. <strong>Decided by the owner, 2026-12-06: keep them.</strong></p>
+</li>
+<li><p><strong>The <code>Prebuilt</code> class</strong> (named <code>Durable</code> in the first rewrite). Decision 2 rejects compound types around a hidden type, and that must also hold in generic code. <strong>Decided by the owner, 2026-12-06:</strong></p>
+<ul>
+<li><code>Prebuilt</code> is a class for <em>closed</em> types. A type has it when it mentions no destructured type, no <code>using</code> key, and no type parameter that lacks it, like Rust's <code>T: 'static</code> extended to hidden types.</li>
+<li>A bound requests it, and it is checked where a declaration is instantiated.</li>
+<li>A witness is either exactly a destructured type (re-wrapping and upcasting), or a type that mentions no destructured type and no type parameter except <code>Prebuilt</code> ones.</li>
+<li>Generic functions that build a trait value from a witness that mentions a parameter are specialized in every profile.</li>
+</ul>
+<p>This closes two holes a reviewer found:</p>
+<ul>
+<li><code>Pair&lt;C&gt;</code> inside a generic helper, when <code>C</code> is secretly a destructured <code>T</code>;</li>
+<li>a caller's <code>using</code> key hidden through a generic wrapper.</li>
+</ul>
+<p><code>Static</code> was left unclaimed. The rule is <code>gen.any.prebuilt</code>.</p>
+</li>
+<li><p><strong><code>Held</code> and <code>abandon</code>.</strong> What is the <code>Held</code> of a trait value, so that an arena can release trait values by its erased walk (<code>mem.containers.release</code>)? The Lean spike (<a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/spikes/any-lean/README.md">spikes/any-lean</a>, <code>Held.lean</code>) checked three rules. All three are sound: an accepted release never gets stuck and returns exactly the value's blocks.</p>
+<ul>
+<li><strong>(a) Opaque</strong>, the current text of <code>gen.any.model</code>. The trait value's <code>Held</code> cannot be taken apart. This rejects even <code>Any&lt;|S: Show| BoxIn&lt;a, S&gt;&gt;</code>: the box's block is linear, so the <code>Held</code> is linear whatever <code>S</code> is. Yet every runtime value of that type releases cleanly. An arena holding trait values could never be destroyed.</li>
+<li><strong>(b) Through the dictionary when the bound includes <code>Dissolve&lt;a&gt;</code>.</strong> This is what the issue first leaned to. It accepts <code>Any&lt;|S: Job + ?Discard + Dissolve&lt;a&gt;| BoxIn&lt;a, S&gt;&gt;</code>, but still rejects the <code>Show</code> case above. It accepts nothing that (c) rejects.</li>
+<li><strong>(c) Transparent.</strong> <code>Held&lt;Any&lt;|S: B| Body&gt;&gt;</code> is the logical trait value <code>Any&lt;|S: B| Held&lt;Body&gt;&gt;</code>. Erased code takes it apart as a destructure, with a fresh <code>S</code> and the scope rules. The walk drops <code>Held&lt;S&gt;</code> when <code>S</code> is <code>Discard</code>, and dissolves it through the bound when the bound includes <code>Dissolve&lt;a&gt;</code>. Otherwise it rejects, which is required: <code>Any&lt;|S: Job + ?Discard| BoxIn&lt;a, S&gt;&gt;</code> has values that cannot be released.</li>
+</ul>
+<p><strong>Decided by the owner, 2026-12-07: (c).</strong> The rule is <code>gen.any.held</code>. It came with these changes:</p>
+<ul>
+<li><code>gen.any.model</code> keeps snapshots and models opaque, and only <code>Held</code> becomes transparent.</li>
+<li>A construction gives the fact <code>held(Any(e)) = Any(held(e))</code>.</li>
+<li><code>gen.any.destructure.fresh</code> says &quot;not known to equal&quot; instead of &quot;distinct from&quot;. With that fact, a provable <code>S ≠ C</code> would be inconsistent. The runtime soundness proof (<code>Exist.lean</code>) already treats a destructured type as unknown, not as unequal.</li>
+</ul>
+<p>Still open:</p>
+<ul>
+<li>The arena's static count (<code>outstanding === count(list)</code>) needs the count of a trait value. Under (c) it is computed from <code>Held</code>, but nothing in the model checks how user code states it.</li>
+<li>Logical binders are not modelled.</li>
+<li>Blocks: nothing in the surface rules.</li>
+</ul>
+</li>
+<li><p><strong>How trait values are compiled.</strong> The accepted text gave a trait value one dictionary address per trait, and compiled destructured code once with dictionaries in every profile. The existing development compiler never uses runtime-sized storage, and a destructure block has no per-instance adapter. Options: (A) full dictionaries with runtime-sized slots in erasure and all three backends; (B) dictionaries, but reject destructured code that needs the hidden type's layout; (C) specialize each destructure for every witness list, which is finite.
+<strong>Decided by the owner, 2026-12-07: C now, A later.</strong> <code>gen.any.compile</code> is revised to make the representation implementation-defined and to specialize per witness. A is recorded in <a href="../../issues/trait-value-dictionaries/index.html">trait-value-dictionaries</a>.</p>
+</li>
+</ol>
+<h2>Log</h2>
+<h3>2026-12-06, RFC 0012 design PR</h3>
+<ul>
+<li>In conversation, the owner asked whether Proverb should have something
+like Rust's <code>dyn</code>, and with what costs. Several designs were compared.</li>
+<li>The owner chose the sized existential with an explicit unpack over an
+automatic implementation of the bound by the trait value.</li>
+<li>He asked to call the operation <code>unpack</code>, to go with <code>pack</code>, and suggested
+tying it to <code>using</code>, as <code>x.unpack&lt;S&gt;()</code>.</li>
+<li>He asked for an RFC to be written and discussed afterwards.</li>
+<li>Writing it found decision 2. Nothing beyond the direction of decision 1
+is decided.</li>
+</ul>
+<h3>2026-12-06, adversarial review of PR #104</h3>
+<p>A fresh review agent reported twenty findings. The proposal was revised:</p>
+<ul>
+<li>It defines the snapshot and <code>Held</code> of a trait value.</li>
+<li>It lists revisions of <code>ops.using</code>, <code>core.syntax.none</code> and
+<code>builtin.syntax</code>.</li>
+<li>It keeps keys of hidden types in scope.</li>
+<li>It states the escape rule as a scoping rule, covering closures, member
+terms and linear values.</li>
+<li>It says which facts survive a block.</li>
+<li>It requires <code>Discard</code> at <code>pack!</code>.</li>
+<li>It rejects function addresses at unpacked types.</li>
+<li>It makes the layout rule an explicit list.</li>
+<li>It uses <code>pack!</code> instead of a keyword.</li>
+<li>It corrects several examples.</li>
+</ul>
+<p>Decision 2 gained type growth and closures, and lost its recommendation.
+Decisions 6 and 7 were added.</p>
+<h3>2026-12-06, conversation after the review</h3>
+<ul>
+<li>The owner found <code>dyn&lt;S: Show&gt; Box&lt;S&gt;</code> inconsistent with the rest of the syntax and asked for options; they are under decision 3.</li>
+<li>He likes the closure form <code>Dyn&lt;|S: Show| Box&lt;S&gt;&gt;</code> best, with E4 next. He asked that every option be kept open.</li>
+<li>He liked the closure form of unpacking and will explore it.</li>
+<li>He asked for the body requirement to be made precise and open to user-defined holders (decision 10).</li>
+<li>A comparison with Scala showed that <code>gen.dyn.pack.keys</code>, as revised after the review, tracked keys on values rather than in types. A key could then leave its block through a function signature. The owner approved the fix: a key or unpacked type the hidden type mentions must be mentioned by the trait value type.</li>
+<li>He approved recording a static counterpart (decision 9) and proof-returning downcasting (decision 8) as later work. He asked whether <code>Any</code> should be the name.</li>
+</ul>
+<h3>2026-12-06, later</h3>
+<ul>
+<li>The owner chose proof-returning downcasting (decision 8, now in two parts).</li>
+<li>He prefers <code>Any</code> and <code>Some</code> as names (3g).</li>
+<li>He asked whether the binder notation extends to other quantifiers, such as for-all and exists.</li>
+<li>The owner settled the type spelling as <code>Any&lt;|S: B| Body&gt;</code>, with <code>Some&lt;|S: B| Body&gt;</code> for the static form and <code>One</code> as the fallback (3g). He chose <code>Some</code> over <code>One</code> for Swift's <code>any</code>/<code>some</code> precedent.</li>
+<li>He asked to revisit the rest of the surface syntax for ergonomics.</li>
+<li>Later, the owner favoured the closure form of unpacking as the only form, with the mode marked on the trait value (<code>unpack!(&amp;mut d, |T, b| ..)</code>).</li>
+<li>He decided against a special rule for closures inside <code>pack!</code>; a helper with a bounded type parameter is used instead.</li>
+<li>He decided against an explicit hidden type <code>pack!::&lt;C&gt;</code>.</li>
+<li>He decided against an <code>unpack!</code> over several trait values at once.</li>
+<li>The method shorthand <code>d.m()</code> is still being considered, framed as a question of <code>Deref</code>.</li>
+<li>He asked whether <code>pack</code> and <code>unpack</code> could be methods on <code>Any</code> and <code>Some</code> instead of built-in forms.</li>
+<li>After exploring several forms, the owner settled on unpacking by pattern, as a tuple struct, with no <code>pack</code> operation (3h). Tuple structs are to be added generally (<a href="../../issues/tuple-structs/index.html">tuple-structs</a>). Type tests go through <code>same</code> and facts, not through type-test patterns.</li>
+<li>The owner decided against a method shorthand: users destructure, or write a newtype with a forwarding implementation (3h). He agreed that <code>Any</code> is a prelude name rather than a keyword.</li>
+<li>The owner chose option (b) for durable dictionaries: compound types around a hidden type are rejected, and development builds specialize functions that construct an <code>Any</code>. The language can widen this later.</li>
+<li>The owner decided the <code>Indirect</code> details: the marker uses <code>derive</code>, <code>Vec</code> and <code>VecIn</code> declare it, and erased-only holders are allowed. He noted that a <code>#[mark(..)]</code> attribute could be useful later. The marker's name is still open.</li>
+<li>The owner chose the name <code>LayoutIndependent</code> for the layout marker.</li>
+</ul>
+<h3>2026-12-06, RFC 0012 rewrite</h3>
+<ul>
+<li>The RFC, its proposed chapter and its package cases were rewritten to the decided design. Rule identifiers changed from <code>gen.dyn.*</code> to <code>gen.any.*</code>, and the drafts' revisions of <code>ops.using</code> and <code>builtin.syntax</code> were withdrawn.</li>
+<li>Writing it found that decision 2 also needs a way to state durability in generic signatures. That is decision 12.</li>
+<li>Decision 11 records that the RFC allows several binders.</li>
+<li>The owner decided to keep several binders (decision 11). He asked who would write, read and use <code>Durable</code> (decision 12).</li>
+<li>The owner named the class <code>Prebuilt</code> (decision 12), leaving <code>Static</code> free for later uses. He mentioned that the macro and compile-time design currently uses <code>Literal</code> for types that may be const parameters.</li>
+</ul>
+<h3>2026-12-06, review of the rewrite</h3>
+<p>Two reviewers read the rewrite.</p>
+<ul>
+<li><strong>Applied:</strong><ul>
+<li>The key rule now distinguishes the witness being hidden from its dependencies. The direct upcast is accepted, and a key the hidden value may carry stays visible.</li>
+<li>Logical witnesses are covered by the construct and scope rules, with a case that hides an allocator identity.</li>
+<li>Facts after an exclusive destructure are stated, as after any write.</li>
+<li>The dictionary layout is implementation-defined.</li>
+<li>Interoperability notes were added.</li>
+<li>Stale text in this issue was corrected.</li>
+<li>The reviewers' acceptance cases were added: a direct upcast is accepted; a generic wrapper hiding a key and a generic helper wrapping a destructured type in <code>Pair</code> are both rejected.</li>
+</ul>
+</li>
+<li><strong>Decided by the owner:</strong> <code>Prebuilt</code> is a class for closed types (decision 12). The frame-local exemption is recorded as a later extension in <a href="../../issues/frame-local-dictionaries/index.html">frame-local-dictionaries</a>.</li>
+<li><strong>Recorded as open:</strong> <code>Held</code> and <code>abandon</code> (decision 13).</li>
+</ul>
+<h3>2026-12-07, Lean spike</h3>
+<ul>
+<li>The owner asked for a standalone Lean model in the PR, kept out of <code>lean/</code>. It is in <a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/spikes/any-lean/README.md">spikes/any-lean</a>. It checks soundness of construction and destructuring, <code>gen.any.prebuilt</code> under instantiation, <code>gen.any.keys</code>, and <code>gen.any.layout</code>. The earlier rules that the reviews broke are each refuted there by a counterexample. It found no new problem with the current rules.</li>
+<li>The owner asked to test decision 13 with the model. The result is recorded under decision 13. The opaque <code>Held</code> rejects even trait values whose bound is <code>Discard</code>, as soon as the body holds an arena block. The dictionary rule covers only bounds that name <code>Dissolve</code>. The transparent rule covers both, and rejects only what must be rejected. It is recommended, with a narrower wording of freshness. Not decided.</li>
+<li>The owner chose (c) for decision 13, as the only rule that releases both cases. <code>gen.any.held</code> was added; <code>gen.any.model</code> and <code>gen.any.destructure.fresh</code> were revised; three package cases were added.</li>
+</ul>
+<h3>2026-12-07, acceptance</h3>
+<ul>
+<li>The owner accepted RFC 0012 (decision 1) and asked for implementation to start in a build PR. The RFC is marked <code>accepted</code>, chapter 23 loses its proposed marker, and the revisions of <code>gen.no-dyn</code> and <code>core.syntax.none</code> are applied. The task is <a href="../../issues/trait-values-impl/index.html">trait-values-impl</a>.</li>
+</ul>
+<h3>2026-12-07, compilation</h3>
+<ul>
+<li>While building, the dictionary representation turned out to need runtime-sized stack slots, which the development compiler does not have. The owner chose specialization per witness now, with dictionaries later (decision 14). <code>gen.any.compile</code> and the RFC's compilation section are revised; the planned work is <a href="../../issues/trait-value-dictionaries/index.html">trait-value-dictionaries</a>.</li>
+</ul>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

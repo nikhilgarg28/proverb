@@ -1,0 +1,84 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>P0901: the core cannot be lowered by this backend · Proverb</title>
+<meta name="description" content="P0901: the core cannot be lowered by this backend · Reference · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop active" href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop " href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../reference/index.html">Reference</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/diagnostics/P0901.md">View source ↗</a></div>
+<h1>P0901: the core cannot be lowered by this backend</h1>
+<article><p>The program passed core checking, but uses a type or runtime binding the
+current backend does not implement, or a foreign name cannot be emitted
+as an available C identifier. The diagnostic names the function or
+unsupported feature. It does not reinterpret the program or supply a
+default implementation of a trusted declaration.</p>
+<p>Here <code>main</code> calls <code>op</code>, which has neither a body nor a runtime binding.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>core reject P0901</summary>
+<div class="slip"><pre>{&#34;bodies&#34;:[[&#34;main&#34;,{&#34;var&#34;:{&#34;rest&#34;:{&#34;assign&#34;:{&#34;p&#34;:{&#34;loc&#34;:{&#34;x&#34;:&#34;r&#34;}},&#34;r&#34;:{&#34;call&#34;:{&#34;apart&#34;:[],&#34;args&#34;:[{&#34;val&#34;:{&#34;o&#34;:{&#34;const&#34;:{&#34;c&#34;:{&#34;bool&#34;:{&#34;value&#34;:true}}}}}}],&#34;binds&#34;:[],&#34;f&#34;:{&#34;callee&#34;:{&#34;fn&#34;:{&#34;g&#34;:&#34;op&#34;}},&#34;indices&#34;:[],&#34;types&#34;:[]},&#34;largs&#34;:[]}},&#34;rest&#34;:{&#34;ret&#34;:{&#34;gives&#34;:[],&#34;o&#34;:{&#34;copy&#34;:{&#34;p&#34;:{&#34;loc&#34;:{&#34;x&#34;:&#34;r&#34;}}}}}}}},&#34;ty&#34;:&#34;bool&#34;,&#34;x&#34;:&#34;r&#34;}}]],&#34;definitions&#34;:[],&#34;enums&#34;:[],&#34;erasedFns&#34;:[],&#34;fns&#34;:[[&#34;op&#34;,{&#34;cAbi&#34;:false,&#34;dropDef&#34;:false,&#34;erased&#34;:false,&#34;generic&#34;:[],&#34;gives&#34;:[],&#34;intrinsic&#34;:null,&#34;needs&#34;:[],&#34;params&#34;:[[&#34;a0&#34;,[&#34;val&#34;,&#34;bool&#34;]]],&#34;result&#34;:&#34;result&#34;,&#34;results&#34;:0,&#34;ret&#34;:{&#34;owned&#34;:{&#34;ty&#34;:&#34;bool&#34;}},&#34;scopeEnter&#34;:false,&#34;scopeExit&#34;:false,&#34;typeParams&#34;:[]}],[&#34;main&#34;,{&#34;cAbi&#34;:false,&#34;dropDef&#34;:false,&#34;erased&#34;:false,&#34;generic&#34;:[],&#34;gives&#34;:[],&#34;intrinsic&#34;:null,&#34;needs&#34;:[],&#34;params&#34;:[],&#34;result&#34;:&#34;result&#34;,&#34;results&#34;:0,&#34;ret&#34;:{&#34;owned&#34;:{&#34;ty&#34;:&#34;bool&#34;}},&#34;scopeEnter&#34;:false,&#34;scopeExit&#34;:false,&#34;typeParams&#34;:[]}]],&#34;impls&#34;:[],&#34;perms&#34;:[],&#34;records&#34;:[],&#34;structs&#34;:[],&#34;traits&#34;:[],&#34;trusted&#34;:[]}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>This version supplies an identity function as the checked body of <code>op</code>.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>core check</summary>
+<div class="slip"><pre>{&#34;bodies&#34;:[[&#34;main&#34;,{&#34;var&#34;:{&#34;rest&#34;:{&#34;assign&#34;:{&#34;p&#34;:{&#34;loc&#34;:{&#34;x&#34;:&#34;r&#34;}},&#34;r&#34;:{&#34;call&#34;:{&#34;apart&#34;:[],&#34;args&#34;:[{&#34;val&#34;:{&#34;o&#34;:{&#34;const&#34;:{&#34;c&#34;:{&#34;bool&#34;:{&#34;value&#34;:true}}}}}}],&#34;binds&#34;:[],&#34;f&#34;:{&#34;callee&#34;:{&#34;fn&#34;:{&#34;g&#34;:&#34;op&#34;}},&#34;indices&#34;:[],&#34;types&#34;:[]},&#34;largs&#34;:[]}},&#34;rest&#34;:{&#34;ret&#34;:{&#34;gives&#34;:[],&#34;o&#34;:{&#34;copy&#34;:{&#34;p&#34;:{&#34;loc&#34;:{&#34;x&#34;:&#34;r&#34;}}}}}}}},&#34;ty&#34;:&#34;bool&#34;,&#34;x&#34;:&#34;r&#34;}}],[&#34;op&#34;,{&#34;ret&#34;:{&#34;gives&#34;:[],&#34;o&#34;:{&#34;copy&#34;:{&#34;p&#34;:{&#34;loc&#34;:{&#34;x&#34;:&#34;a0&#34;}}}}}}]],&#34;definitions&#34;:[],&#34;enums&#34;:[],&#34;erasedFns&#34;:[],&#34;fns&#34;:[[&#34;op&#34;,{&#34;cAbi&#34;:false,&#34;dropDef&#34;:false,&#34;erased&#34;:false,&#34;generic&#34;:[],&#34;gives&#34;:[],&#34;intrinsic&#34;:null,&#34;needs&#34;:[],&#34;params&#34;:[[&#34;a0&#34;,[&#34;val&#34;,&#34;bool&#34;]]],&#34;result&#34;:&#34;result&#34;,&#34;results&#34;:0,&#34;ret&#34;:{&#34;owned&#34;:{&#34;ty&#34;:&#34;bool&#34;}},&#34;scopeEnter&#34;:false,&#34;scopeExit&#34;:false,&#34;typeParams&#34;:[]}],[&#34;main&#34;,{&#34;cAbi&#34;:false,&#34;dropDef&#34;:false,&#34;erased&#34;:false,&#34;generic&#34;:[],&#34;gives&#34;:[],&#34;intrinsic&#34;:null,&#34;needs&#34;:[],&#34;params&#34;:[],&#34;result&#34;:&#34;result&#34;,&#34;results&#34;:0,&#34;ret&#34;:{&#34;owned&#34;:{&#34;ty&#34;:&#34;bool&#34;}},&#34;scopeEnter&#34;:false,&#34;scopeExit&#34;:false,&#34;typeParams&#34;:[]}]],&#34;impls&#34;:[],&#34;perms&#34;:[],&#34;records&#34;:[],&#34;structs&#34;:[],&#34;traits&#34;:[],&#34;trusted&#34;:[]}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p><code>proverb emit-c</code> and the <code>build</code>/<code>run</code> pipeline supply only the model's five
+one-cell memory bindings. C and Cranelift share the same binding checks.
+An unsupported native target also uses P0901; select the C backend there.
+The test suite supplies <code>mint</code> and <code>redeem</code> separately; they are not language
+primitives. The supported runtime fragment and internal C representation
+are described in <code>compiler/crates/erase/README.md</code> and
+<code>compiler/crates/backend_c/README.md</code>. These examples use Chapter 13 Core declarations relative to the kernel
+prelude. A source export can also carry the target, library identity and
+foreign bindings.</p>
+<p>Enforces: <a href="../../spec/13-core/index.html#core.dyn.erasure">core.dyn.erasure</a>,
+<a href="../../spec/11-trust-and-c/index.html#compile.c">compile.c</a>.</p>
+<p>LLVM emission also uses P0901 when its runtime dependency cannot load. Install
+the LLVM 19 shared library (<code>libllvm19</code> on Debian/Ubuntu), or set
+<code>PROVERB_LLVM_LIBRARY</code> to its absolute path. Other backends do not require LLVM.
+Conflicting ABI signatures for the same explicitly bound foreign symbol must
+be corrected in the supplied bindings.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

@@ -1,0 +1,192 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RFC 0081: Dependent tuples · Proverb</title>
+<meta name="description" content="RFC 0081: Dependent tuples · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/rfcs/0081-dependent-tuples.md">View source ↗</a></div>
+<h1>RFC 0081: Dependent tuples</h1>
+<article><ul>
+<li><strong>Status:</strong> accepted</li>
+<li><strong>Issue:</strong> issues/dependent-pairs.md</li>
+<li><strong>Supersedes:</strong> none</li>
+</ul>
+<h2>Summary</h2>
+<p>A tuple type's later components may mention its earlier ones, anywhere a
+type is written: <code>(r: u32, @(a &lt;= r))</code> is a <code>u32</code> that carries a proof
+about itself. Structs already allow this (<code>types.struct.dependent</code>), and so
+do a function's results (<code>fn.result.logical</code>); a tuple is an anonymous
+struct (<code>types.tuple</code>), so this RFC lets the anonymous form be written as a
+type everywhere, with the struct rules unchanged. Accepting it authorizes
+the surface syntax, type checking and elaboration; Core needs only the
+dependent records the owner chose for M1-305. Nothing has been built or run.</p>
+<h2>Motivation</h2>
+<p>A value computed on several paths cannot carry what each path proved past
+the join (litmus 6a1c9e):</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>fn maximum(a: u32, b: u32) -&gt; u32 {
+    let m = if a &lt; b { b } else { a };
+    prove(a &lt;= m);          // no fact reaches here
+    m
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>The same gap appears for search results (<code>Option</code> of an index known to
+hit), collection elements (indices known in bounds) and iterator items.</p>
+<h2>Design</h2>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>fn maximum(a: u32, b: u32) -&gt; (r: u32) gives(@(a &lt;= r), @(b &lt;= r)) {
+    let (m, left, right): (r: u32, @(a &lt;= r), @(b &lt;= r)) =
+        if a &lt; b { (b, _, _) } else { (a, _, _) };
+    m
+}
+
+fn find(xs: &amp;[u32], key: u32) -&gt; Option&lt;(i: usize, @(i &lt; xs.len()), @(xs[i] === key))&gt; { .. }</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<ul>
+<li><strong>Spelling (P1).</strong> A component may be named, <code>r: T</code>; the name scopes over
+the later components of the same type only. Two tuple types that differ
+only in names are the same type. A value is read by position (<code>p.0</code>) or by
+a pattern; names are not field names.</li>
+<li><strong>Construction.</strong> A tuple expression checked against a dependent tuple
+type checks each component with the earlier components' values in place
+of their names. <code>_</code> in a proof component is a checked obligation, as in a
+struct literal (<code>types.struct.literal</code>).</li>
+<li><strong>Copy and move (P2).</strong> As <code>values.open.dependent</code>: proof components are
+<code>Copy</code> and <code>Discard</code>; the tuple is <code>Copy</code> when its runtime components
+are; assigning a component that a later one mentions, or borrowing it
+<code>&amp;mut</code>, opens the tuple and the later components are checked again when
+it closes.</li>
+<li><strong>Equality and model (P3).</strong> The model, and so <code>==</code> derived from it, leave
+proof components out.</li>
+<li><strong>Outside names (P4).</strong> A component's type may mention earlier components,
+logical names, parameters and immutable locals. Mentioning a <code>mut</code> local or
+a <code>&amp;mut</code> parameter is rejected; bind a snapshot first.</li>
+<li><strong>Joins (P5).</strong> Nothing is inferred at a join: each branch is checked
+against the expected tuple type.</li>
+<li><strong><code>gives</code> (P6).</strong> <code>-&gt; (r: T) gives(@P(r))</code> means returning <code>(r: T, @(P(r)))</code>
+whose proof the call unpacks into scope. No behaviour changes.</li>
+</ul>
+<h2>Rules</h2>
+<table>
+<thead>
+<tr>
+  <th>Rule</th>
+  <th>Examples</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>types.tuple.dependent</code></td>
+  <td><code>litmus-packages/types-tuple-dependent/max-join.accept.json</code>, <code>litmus-packages/types-tuple-dependent/wrong-branch.reject.json</code>, <code>litmus-packages/types-tuple-dependent/mut-local.reject.json</code>, <code>litmus-packages/types-tuple-dependent/in-option.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>syntax.type.tuple.dependent</code></td>
+  <td><code>litmus-packages/types-tuple-dependent/max-join.accept.json</code>, <code>litmus-packages/types-tuple-dependent/in-option.accept.json</code></td>
+</tr>
+</tbody>
+</table>
+<h2>Interactions</h2>
+<table>
+<thead>
+<tr>
+  <th>Area</th>
+  <th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Types and interfaces</td>
+  <td>Tuple types may name components; types equal up to names</td>
+</tr>
+<tr>
+  <td>Contracts, logic and proofs</td>
+  <td><code>gives</code> explained as a dependent result; proofs travel in values</td>
+</tr>
+<tr>
+  <td>Ownership and permissions</td>
+  <td>Struct open/close rules apply to tuples; a component may be a RFC 0080 permission</td>
+</tr>
+<tr>
+  <td>Erasure and runtime behavior</td>
+  <td>Proof components erase (<code>erase.phantom</code>); no runtime cost</td>
+</tr>
+<tr>
+  <td>Modules, compilation and caching</td>
+  <td>None</td>
+</tr>
+<tr>
+  <td>C interoperability</td>
+  <td>A tuple with proof components has the layout of its runtime components</td>
+</tr>
+<tr>
+  <td>Diagnostics</td>
+  <td>Uses existing codes (P0312, P0313)</td>
+</tr>
+<tr>
+  <td>Trust model and Lean model</td>
+  <td>Lean tuples gain the M1-305 dependent record form</td>
+</tr>
+</tbody>
+</table>
+<h2>Alternatives</h2>
+<ul>
+<li>A <code>std</code> subtype struct <code>Sub&lt;T, P&gt;</code>: needs a logic closure as a type
+argument and gives up the name-based spelling.</li>
+<li>Facts across joins inferred by search: rejected by the owner in favour of
+this (2026-12-16 15:42Z).</li>
+</ul>
+<h2>Prior art</h2>
+<p>Lean's <code>Subtype</code> and <code>PSigma</code>, Dafny's subset types, F*'s refinement types.
+Unlike those, the proof is an ordinary component the program writes.</p>
+<h2>Unresolved questions</h2>
+<p>None. P1-P6 in <a href="../../issues/dependent-pairs/index.html">dependent-pairs</a> were decided
+as recommended on 2026-12-16 15:45Z, and the owner accepted the RFC on
+2026-12-18 07:55Z, to build as slice 6 of the RFC 0080 build (Lean model,
+then Core, the parser, the typer and elaboration, in parallel).</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

@@ -1,0 +1,623 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Custom allocators · Proverb</title>
+<meta name="description" content="Custom allocators · Essays · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop active" href="../../essays/index.html">Essays</a><a class="desktop " href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../essays/index.html">Essays</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/allocators.md">View source ↗</a></div>
+<h1>Custom allocators</h1>
+<article><ul>
+<li><strong>Status:</strong> study</li>
+</ul>
+<p>A study of whether Proverb can support custom allocators from the ground
+up: an allocator written in Proverb, standard containers that work with any
+allocator, and static rejection of the usual mistakes. Everything here is
+on paper. Nothing has been checked by a tool.</p>
+<h2>Findings</h2>
+<ol>
+<li><strong>The design fits allocator-per-call, as in Zig, and makes it safe.</strong> A
+container does not store its allocator; each allocating call is passed
+one. The container's type carries the allocator's identity, so passing a
+different allocator is a type error, and the container is linear, so
+forgetting to release it is a compile error. Zig finds both mistakes at
+run time, if at all.</li>
+<li><strong>Storing the allocator in the container, as Rust does, does not fit.</strong>
+An arena is normally shared by many containers through a reference, and
+Proverb values cannot hold references.</li>
+<li><strong>An allocator can be written in Proverb with no trusted code</strong> beyond
+the memory primitives. A bump arena is about forty lines. Its <code>free</code> has
+no run-time work, so releasing a container allocated in it compiles to
+nothing beyond dropping the elements.</li>
+<li><strong>Four things are missing from the specification.</strong> The block deed
+must name its allocator. Memory needs a byte-level view and a rule for
+turning uninitialized bytes into uninitialized typed cells. Traits
+need logical parameters. The memory library needs a deed for a set of
+cells that is not an interval.</li>
+<li><strong>Freeing a whole arena without walking it needs two small additions.</strong>
+A walk that is erased costs nothing. Making it erasable needs a derived
+type for &quot;what a value holds&quot; and one trusted step. The alternative,
+through the lifetime library, would need a second definition of every
+container.</li>
+</ol>
+<h2>What an allocation is</h2>
+<p>Three things come back from a successful allocation: a pointer, the right to
+use the bytes, and the right to give them back. The third is the block
+deed. Today it reads <code>Block(a, n)</code>, with the system allocator assumed.</p>
+<p><strong>Proposal: the block deed names its allocator.</strong></p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>// &#34;Allocator `by` handed out n bytes at a, and will take them back.&#34;
+perm Block(by: AllocId, a: Addr, n: Nat) = Deed&lt;AllocMap&gt;(by.asset, frag(Map::one(a, n)));</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p><code>AllocId</code> is an opaque logical type, one value per allocator instance.
+<code>AllocMap</code> is an authoritative map, the same construction as the arena
+example's authoritative set: the allocator holds the map of everything it
+has handed out, and each allocation's owner holds one entry. So <code>Block</code> is a
+library permission built from the five deed rules, not a trusted one.</p>
+<p>For the system allocator there is a constant <code>SYS: AllocId</code>. Its entries are
+minted and consumed by the trusted declarations of C's allocation functions.
+For every other allocator they are minted and consumed by Update steps in
+verified code.</p>
+<p>This is also the proper form of the rule that an empty block is not
+authority to free: authority is an entry in a particular allocator's map.</p>
+<h2>Bytes and typed cells</h2>
+<p>An allocator deals in bytes. A container wants cells of <code>T</code>. The
+specification's memory model has only typed cells, so it needs two
+additions.</p>
+<p><strong>A byte-level view.</strong> Addresses count bytes. <code>Range&lt;T&gt;(a, lo, hi, f)</code>
+covers the bytes from <code>a + lo * size_of&lt;T&gt;()</code>. <code>size_of&lt;T&gt;()</code> and
+<code>align_of&lt;T&gt;()</code> are constants given by C's layout rules.</p>
+<p><strong>One trusted rule, in both directions</strong>, for memory that holds nothing:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>logic fn as_cells&lt;T&gt;(p: Ptr&lt;u8&gt;, n: Nat)
+    needs(UninitRange&lt;u8&gt;(p.addr, 0, n * size_of&lt;T&gt;()), @(aligned(p.addr, align_of&lt;T&gt;())))
+    gives(UninitRange&lt;T&gt;(p.addr, 0, n))
+
+logic fn as_bytes&lt;T&gt;(p: Ptr&lt;T&gt;, n: Nat)
+    needs(UninitRange&lt;T&gt;(p.addr, 0, n))
+    gives(UninitRange&lt;u8&gt;(p.addr, 0, n * size_of&lt;T&gt;()))</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>Both are permission steps with no run-time effect. Initialized memory is not
+covered: reinterpreting a value's bytes is a separate question.</p>
+<h2>The trait</h2>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>#[derive(!Discard)]
+struct Raw&lt;by: AllocId&gt; {                        // a successful allocation
+    ptr: Ptr&lt;u8&gt;,
+    size: usize,
+    align: usize,
+    block: Block(by, ptr.addr, size),
+    bytes: UninitRange&lt;u8&gt;(ptr.addr, 0, size),
+    aligned: @(aligned(ptr.addr, align)),
+}
+
+trait Allocator&lt;by: AllocId&gt; {
+    fn alloc(&amp;mut self, size: usize, align: usize) -&gt; (r: Option&lt;Raw&lt;by&gt;&gt;)
+        needs(@(size &gt; 0 &amp;&amp; is_pow2(align)))
+        gives(@(match r { Some(m) =&gt; m.size === size &amp;&amp; m.align === align, None =&gt; true }));
+
+    fn free(&amp;mut self, p: Ptr&lt;u8&gt;, size: usize)
+        needs(Block(by, p.addr, size), UninitRange&lt;u8&gt;(p.addr, 0, size), @(size &gt; 0));
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>The trait takes a logical parameter, the identity of the allocator that
+implements it. That is new: so far only structs take logical parameters.</p>
+<p><code>free</code> cannot be called with memory from another allocator, because the
+block deed would have the wrong identity. It cannot be called twice,
+because the deed is consumed. It cannot be skipped, because the deed is
+linear.</p>
+<h2>The system allocator</h2>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>struct System;                                     // zero-sized; anyone may make one
+
+use &#34;stdlib.h&#34; {
+    trusted &#34;C17 aligned_alloc: size bytes aligned to align, or null&#34;
+    fn aligned_alloc(align: usize, size: usize) -&gt; (r: Option&lt;Ptr&lt;u8&gt;&gt;)
+        needs(@(size &gt; 0 &amp;&amp; is_pow2(align)))
+        gives(Block(SYS, base(r), got(r, size)),
+              UninitRange&lt;u8&gt;(base(r), 0, got(r, size)),
+              @(r.is_some() ==&gt; aligned(base(r), align)));
+
+    trusted &#34;C free: releases a block obtained from aligned_alloc&#34;
+    fn free(p: Ptr&lt;u8&gt;)
+        needs(Block(SYS, p.addr, n), UninitRange&lt;u8&gt;(p.addr, 0, n), @(n &gt; 0));
+}
+
+logic fn base(r: Option&lt;Ptr&lt;u8&gt;&gt;) -&gt; Addr { match r { Some(p) =&gt; p.addr, None =&gt; Addr::NULL } }
+logic fn got(r: Option&lt;Ptr&lt;u8&gt;&gt;, n: Nat) -&gt; Nat { match r { Some(_) =&gt; n, None =&gt; 0 } }
+
+impl Allocator&lt;SYS&gt; for System {
+    fn alloc(&amp;mut self, size: usize, align: usize) -&gt; Option&lt;Raw&lt;SYS&gt;&gt; {
+        let r # (block, bytes, aligned) = aligned_alloc(align, size);
+        match r {
+            Some(ptr) =&gt; Some(Raw { ptr, size, align, block, bytes, aligned: aligned(_) }),
+            None =&gt; {
+                Block::discard_none(block);                // Block(SYS, _, 0): no allocation
+                UninitRange::discard_empty(bytes);
+                None
+            }
+        }
+    }
+    fn free(&amp;mut self, p: Ptr&lt;u8&gt;, size: usize) { free(p) }
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>Replacing the process-wide allocator is a link-time matter, since these are
+C symbols.</p>
+<h2>A bump arena, written in Proverb</h2>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>struct Bump&lt;a: AllocId, up: AllocId&gt; {             // a: its own identity; up: where its region came from
+    base: Ptr&lt;u8&gt;,
+    cap: usize,
+    used: usize,
+    live: Map&lt;Addr, Nat&gt;,                          // logical: what is handed out
+    returned: Set&lt;Nat&gt;,                            // logical: byte offsets given back or skipped
+    region: Block(up, base.addr, cap),
+    rest:   UninitRange&lt;u8&gt;(base.addr, used, cap),
+    stash:  UninitCells&lt;u8&gt;(base.addr, returned),  // bytes given back, in any order
+    auth:   Deed&lt;AllocMap&gt;(a.asset, auth(live)),
+    tiles:  @(partition(returned, spans(live, base.addr), cap, used)),
+}
+
+impl&lt;a: AllocId, up: AllocId&gt; Allocator&lt;a&gt; for Bump&lt;a, up&gt; {
+    fn alloc(&amp;mut self, size: usize, align: usize) -&gt; Option&lt;Raw&lt;a&gt;&gt; {
+        let start = align_up(self.used, align);
+        if start &gt; self.cap || size &gt; self.cap - start { return None; }
+        let (pad, tail) = split_at(self.rest, start);           // alignment padding
+        let (bytes, rest) = split_at(tail, start + size);
+        let p = self.base.offset(start);
+
+        // Ledger: one more entry. Update auth(live) to both(live + p, {p}), then split.
+        let grown = self.live.insert(p.addr, size);
+        let (auth, block) = split(update(self.auth, both(grown, Map::one(p.addr, size)), ..));
+
+        let kept = absorb(self.stash, pad);                     // the padding joins the stash
+        self.returned = self.returned.union(span(self.used, start));
+        self.used = start + size;
+        self.live = grown;
+        self.rest = rest;
+        self.stash = kept;
+        self.auth = auth;
+        self.tiles = ..;
+        Some(Raw { ptr: p, size, align, block, bytes: rebase(bytes), aligned: _ })
+    }
+
+    // No run-time work. The bytes join the stash and the entry leaves the ledger.
+    fn free(&amp;mut self, p: Ptr&lt;u8&gt;, size: usize)
+        needs(block: Block(a, p.addr, size), bytes: UninitRange&lt;u8&gt;(p.addr, 0, size), @(size &gt; 0))
+    {
+        let shrunk = self.live.remove(p.addr);
+        let auth = update(join(self.auth, block), auth(shrunk), ..);
+        let kept = absorb(self.stash, bytes);
+        self.returned = ..;
+        self.live = shrunk;
+        self.stash = kept;
+        self.auth = auth;
+        self.tiles = ..;
+    }
+}
+
+impl&lt;a: AllocId, up: AllocId&gt; Bump&lt;a, up&gt; {
+    logic fn outstanding(self) -&gt; Nat { self.live.len() }
+
+    // The only way to end an arena. Nothing allocated from it may remain.
+    fn destroy&lt;P: Allocator&lt;up&gt;&gt;(self, parent: &amp;mut P)
+        needs(@(self.outstanding() === 0))
+    {
+        // live is empty, so by `tiles` the stash and the rest cover every byte.
+        let whole = cells_to_range(join_cells(self.stash, self.rest), ..);
+        parent.free(self.base, self.cap) # (self.region, whole);
+    }
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>What this shows:</p>
+<ul>
+<li><strong>No trusted code.</strong> The arena uses range splitting, the deed rules and
+the parent's <code>free</code>.</li>
+<li><strong><code>free</code> is erased.</strong> Its body is permission steps and assignments to
+logical fields. A caller pays nothing at run time.</li>
+<li><strong>Why the stash is a set of cells.</strong> Allocations come back in any order,
+so the returned bytes are not an interval. A range deed cannot describe
+them. <code>UninitCells&lt;T&gt;(a, S)</code> is the same heap charter indexed by a set of
+offsets, with <code>UninitRange</code> as the interval case. It is derivable in the
+memory library; it is not in the specification yet.</li>
+<li><strong>The cost is in the proofs.</strong> <code>tiles</code> says the returned bytes, the live
+spans and the unused tail partition the region. Re-establishing it in
+<code>alloc</code> and <code>free</code> is set reasoning that I have marked <code>..</code> and not
+written. It is written once, by the allocator's author.</li>
+</ul>
+<h2>A container over any allocator</h2>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>#[derive(!Discard)]
+struct VecIn&lt;a: AllocId, T: ?Discard&gt; {
+    buf: Ptr&lt;T&gt;,
+    len: usize,
+    cap: usize,
+    block: Block(a, buf.addr, cap * size_of&lt;T&gt;()),
+    init:  Range&lt;T&gt;(buf.addr, 0, len, 1),
+    spare: UninitRange&lt;T&gt;(buf.addr, len, cap),
+}
+
+impl&lt;a: AllocId, T: ?Discard&gt; VecIn&lt;a, T&gt; {
+    fn new() -&gt; VecIn&lt;a, T&gt; { .. }                             // allocates nothing
+
+    fn push&lt;A: Allocator&lt;a&gt;&gt;(&amp;mut self, alloc: &amp;mut A, x: T) -&gt; Result&lt;(), T&gt; { .. }
+
+    fn at(&amp;self, i: usize) -&gt; &amp;T                               // no allocator needed
+        needs(@(i &lt; self.len()))
+    { .. }
+
+    // The only way to end a VecIn.
+    fn deinit&lt;A: Allocator&lt;a&gt;&gt;(self, alloc: &amp;mut A) needs(@(self.len == 0)) { .. }
+}
+impl&lt;a: AllocId, T&gt; VecIn&lt;a, T&gt; {
+    fn clear(&amp;mut self) gives(@(final(self).len == 0)) { .. }      // only where elements may be let go
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p><code>VecIn</code> holds a linear deed and has no <code>Drop</code>, so it is declared
+<code>!Discard</code>: every one must be passed to <code>deinit</code>. It is three words, the
+same as a vector that knows nothing of allocators.</p>
+<p>The vector for everyday use wraps it and needs no new rule:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>struct Vec&lt;T&gt; { inner: VecIn&lt;SYS, T&gt; }
+
+impl&lt;T&gt; Vec&lt;T&gt; {
+    fn push(&amp;mut self, x: T) { self.inner.push(&amp;mut System, x).or_abort() }
+}
+
+impl&lt;T&gt; Drop for Vec&lt;T&gt; {
+    fn drop(&amp;mut self) { self.inner.clear(); self.inner.deinit(&amp;mut System); }     // drop may move fields out
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<h2>What is rejected</h2>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>fn demo() {
+    let mut sys = System;
+    let (a, mut arena) = Bump::new(&amp;mut sys, 1 &lt;&lt; 20).or_abort();
+    let (b, mut other) = Bump::new(&amp;mut sys, 4096).or_abort();
+
+    let mut v: VecIn&lt;a, u32&gt; = VecIn::new();
+    v.push(&amp;mut arena, 1).or_abort();
+
+    v.push(&amp;mut other, 2);          // reject: Bump&lt;b, SYS&gt; is not an Allocator&lt;a&gt;
+    arena.destroy(&amp;mut sys);        // reject: outstanding() is 1; v still holds its block
+
+    v.clear();
+    v.deinit(&amp;mut arena);           // accept; for u32 this compiles to nothing
+    v.push(&amp;mut arena, 3);          // reject: v was moved into deinit
+
+    arena.destroy(&amp;mut sys);        // accept: outstanding() is 0, by linear arithmetic over the calls
+    other.destroy(&amp;mut sys);
+}                                   // omitting either destroy is an error: an arena is linear</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<table>
+<thead>
+<tr>
+  <th>Mistake</th>
+  <th>Rust</th>
+  <th>Zig</th>
+  <th>Proverb</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Free with the wrong allocator</td>
+  <td>Undefined behaviour, in <code>unsafe</code> code</td>
+  <td>A run-time bug</td>
+  <td>Type error</td>
+</tr>
+<tr>
+  <td>Forget to release a container</td>
+  <td>Not possible; <code>Drop</code> runs</td>
+  <td>A leak, found by a testing allocator</td>
+  <td>Compile error</td>
+</tr>
+<tr>
+  <td>Use after release</td>
+  <td>Not possible</td>
+  <td>A run-time bug</td>
+  <td>Use of a moved value</td>
+</tr>
+<tr>
+  <td>Destroy an arena with live objects</td>
+  <td>Rejected by lifetimes</td>
+  <td>A run-time bug</td>
+  <td>Compile error</td>
+</tr>
+<tr>
+  <td>Bug inside an allocator</td>
+  <td>Unchecked: allocators are <code>unsafe</code></td>
+  <td>Unchecked</td>
+  <td>Checked against the deed rules</td>
+</tr>
+</tbody>
+</table>
+<p>Rust avoids the middle three by storing the allocator in the container and
+tying arena references to lifetimes. That is the design that needs a
+reference inside every container.</p>
+<h2>Freeing a whole arena at once</h2>
+<p>The arena above must have every allocation returned before it is destroyed.
+The returns cost nothing at run time, but a structure of a million nodes
+would have to be walked to make them. The usual reason to use an arena is
+to avoid that walk.</p>
+<p>There are two ways to avoid it. The second needs less.</p>
+<h3>Through the lifetime library</h3>
+<p>The region is lent for a lifetime. Objects in it are usable only while the
+lifetime is alive, and when it ends the Reclaim rule returns the whole
+region. This is how Rust's arena crates work.</p>
+<p>The cost is that an object in such an arena does not hold plain memory
+deeds; it holds deeds wrapped in a borrow, which must be opened with
+<code>Alive(k)</code> at every use. <code>VecIn</code> as written holds plain deeds, so every
+container would need a second, borrow-wrapped definition. That doubles the
+library.</p>
+<h3>By an erased walk</h3>
+<p>The walk is the problem only because it runs. If it is erased, it is free.</p>
+<p><code>Bump::free</code> is already erased: it moves deeds and updates logical fields.
+What is missing is a way to reach the deeds of values that are sitting in
+memory without reading that memory. Two additions give it.</p>
+<p><strong><code>Held&lt;T&gt;</code>: what a value of <code>T</code> holds.</strong> A logical type derived from <code>T</code> by
+the compiler, as <code>Snap&lt;T&gt;</code> is. Where <code>Snap&lt;T&gt;</code> keeps the data and describes
+the permissions, <code>Held&lt;T&gt;</code> keeps the permissions and drops the data: a
+scalar or pointer field becomes nothing, a permission field stays, and a
+struct or enum is taken field by field. <code>held(x)</code> turns an owned runtime
+value into its <code>Held</code>, consuming <code>x</code>. It compiles to nothing.</p>
+<p><strong>One trusted step, <code>abandon</code>.</strong> It takes the permission for an initialized
+cell and gives back the cell as uninitialized, plus what the stored value
+held.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>logic fn abandon&lt;T&gt;(p: Ptr&lt;T&gt;) -&gt; (h: Held&lt;T&gt;)
+    needs(cell: PointsTo&lt;T&gt;(p.addr, 1))
+    gives(Uninit&lt;T&gt;(p.addr), @(describes(cell.value, h)))</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>It is <code>take</code> followed by taking the value apart and discarding its data,
+with the read left out. A read whose result is discarded has no effect, so
+leaving it out is sound.</p>
+<p>Three cases, from simplest to hardest, show what is erased.</p>
+<p><strong>One box of a <code>u32</code>.</strong> The ordinary release reads the value out of the
+cell, drops it, and returns the cell to the arena. In a bump arena the last
+step is bookkeeping, and dropping a <code>u32</code> is nothing, so the only
+instruction is a read whose result is unused. The erased release has no
+read:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>// h = held(b): { block: Block(a, p, 4), cell: PointsTo&lt;u32&gt;(p, 1) }
+let nothing = abandon(b.ptr) # (h.cell);       // Held&lt;u32&gt; is empty; the cell is now Uninit
+book.free(h.block, as_bytes(..));              // the entry leaves the arena&#39;s ledger</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p><strong>A vector of a million <code>u32</code>.</strong> The ordinary release pops each element in
+a loop. The erased release is three steps and no loop, because a <code>u32</code>
+holds nothing: the initialized range becomes uninitialized as a whole, is
+joined with the spare capacity, and goes back with the block.</p>
+<p><strong>A linked structure.</strong> Each node holds the deeds for the next. The
+ordinary release follows the pointers, which is a loop that reads memory.
+The erased release follows the same structure in the logic. The checker
+already knows what each cell contains, because a cell's deed carries the
+stored value as its state; it does not need the machine to read it.</p>
+<p>The linked case is a recursive permission step, written once per type:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>struct Cell&lt;a: AllocId&gt; { val: u32, next: Option&lt;BoxIn&lt;a, Cell&lt;a&gt;&gt;&gt; }
+
+#[decreases(count(h))]
+logic fn dissolve&lt;a: AllocId&gt;(h: Held&lt;Option&lt;BoxIn&lt;a, Cell&lt;a&gt;&gt;&gt;&gt;, book: &amp;mut Book&lt;a&gt;)
+    gives(@(final(book).outstanding() + count(h) === book.outstanding()))
+{
+    match h {
+        None =&gt; {}
+        Some(b) =&gt; {
+            let inner = abandon(b.ptr) # (b.cell);         // Held&lt;Cell&lt;a&gt;&gt;; the cell is now Uninit
+            book.free(b.block, as_bytes(..));              // the erased free, on the arena&#39;s logical part
+            dissolve(inner.next, book);
+        }
+    }
+}
+
+fn build_and_free(sys: &amp;mut System) {
+    let (a, mut arena) = Bump::new(sys, 1 &lt;&lt; 20).or_abort();
+    let mut list: Option&lt;BoxIn&lt;a, Cell&lt;a&gt;&gt;&gt; = None;
+    let mut all: @(arena.outstanding() === count(list)) = _;
+    for i in 0..1000 {
+        list = Some(BoxIn::new(&amp;mut arena, Cell { val: i, next: list }).or_abort());
+        all = _;                                           // both sides grew by one
+    }
+    arena.release(list);        // erased: dissolve(held(list), ..). No code runs.
+    arena.destroy(sys);         // outstanding() === 0, from `all` and dissolve&#39;s contract
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>At run time <code>build_and_free</code> allocates a thousand cells by bumping a
+counter and then makes one call to the parent's <code>free</code>. The proof that
+nothing is left is checked at compile time.</p>
+<p>What this needs:</p>
+<ul>
+<li><code>Held&lt;T&gt;</code> and <code>held(x)</code> in the language.</li>
+<li><code>abandon</code> among the trusted memory primitives.</li>
+<li>The arena's bookkeeping gathered into one logical part (<code>Book&lt;a&gt;</code>) so
+that <code>free</code> is a permission step on it and can be called from erased code.</li>
+<li>A convention: every method that takes an allocator states how the
+allocator's outstanding count and the container's own block count moved.
+That is what lets <code>all</code> be re-established by the hole.</li>
+<li>A <code>dissolve</code> for each type. It is structural, so the mechanism that
+derives <code>Eq</code> and <code>Ord</code> could derive it.</li>
+</ul>
+<p>What it does not do:</p>
+<ul>
+<li><strong>It skips destructors.</strong> A value with a <code>Drop</code> that does more than free
+memory (closing a file) is abandoned without running it. That is the same
+as in Zig's and Rust's arenas. A value of a type declared <code>!Discard</code> cannot
+be abandoned: its <code>Held</code> is linear and nothing discharges it, so the
+compiler rejects the release.</li>
+<li><strong>It is not proved sound here.</strong> The argument for <code>abandon</code> is the one
+sentence above.</li>
+</ul>
+<p>The erased walk is the better fit. It keeps one definition of each
+container, keeps the lifetime library out of allocation, and its cost is
+proof text in the library, not machinery in every user's code.</p>
+<h2>One vector type or two</h2>
+<p>The everyday vector, bound to the system allocator and freed by <code>Drop</code>, is a
+wrapper:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>struct Vec&lt;T&gt; { inner: VecIn&lt;SYS, T&gt; }
+
+impl&lt;T&gt; Vec&lt;T&gt; {
+    fn push(&amp;mut self, x: T) { self.inner.push(&amp;mut System, x).or_abort() }
+    fn as_in(&amp;self) -&gt; &amp;VecIn&lt;SYS, T&gt; { self.inner }
+    fn into_in(self) -&gt; VecIn&lt;SYS, T&gt; { .. }
+}
+
+impl&lt;T&gt; Drop for Vec&lt;T&gt; {
+    fn drop(&amp;mut self) { self.inner.clear(); self.inner.deinit(&amp;mut System); }     // drop may move fields out
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>The alternative was one type generic over the allocator with a default,
+<code>Vec&lt;T, a: AllocId = SYS&gt;</code>, as Rust has. Two things decide against it.</p>
+<ul>
+<li><strong>The two vectors have different traits, not only different
+allocators.</strong> <code>VecIn::push</code> takes an allocator and returns a <code>Result</code>,
+because its caller chose the allocator and can act on its exhaustion.
+<code>Vec::push</code> takes neither and aborts. One type would carry both sets of
+methods under different names.</li>
+<li><strong>The wrapper needs no language rule.</strong> One generic type needs a default
+for a logical parameter, an <code>impl</code> given at a named constant, and
+linearity decided per instantiation.</li>
+</ul>
+<p>The cost of the wrapper is that a function written over <code>&amp;VecIn&lt;a, T&gt;</code> does
+not accept a <code>Vec&lt;T&gt;</code> directly. <code>as_in</code> converts at no cost, and most
+functions over a vector's contents take a slice, which both provide.</p>
+<p><code>Deref</code> from the wrapper to the inner vector would not help: Proverb has no
+automatic dereference, so every read would be written <code>(*v).len()</code>.</p>
+<h2>Decisions</h2>
+<p>Adopted, and now in the specification (chapter 9 and <code>gen.trait.logical</code>):
+the block deed names its allocator; the byte-level view and the retyping
+steps; traits with a logical parameter; containers that take their
+allocator per call and are linear; <code>Result</code> on allocation failure for
+functions that take an allocator; <code>UninitCells</code>; the everyday containers
+as wrappers over the system allocator; release by an erased walk.</p>
+<p>Open:</p>
+<table>
+<thead>
+<tr>
+  <th>#</th>
+  <th>Decision</th>
+  <th>Recommendation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>B3</td>
+  <td>Derive <code>dissolve</code> with the same mechanism as <code>Eq</code> and <code>Ord</code></td>
+  <td>Yes, once that mechanism is decided</td>
+</tr>
+</tbody>
+</table>
+<h2>Not done</h2>
+<ul>
+<li>The proofs marked <code>..</code>, in particular <code>tiles</code>. They are set identities
+and I expect them to be long.</li>
+<li>Reallocation in place.</li>
+<li>How <code>cap * size_of&lt;T&gt;()</code> behaves under the hole, which treats a product
+of two unknowns as an atom.</li>
+<li>The contract convention for counting blocks, stated as a trait.</li>
+</ul>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

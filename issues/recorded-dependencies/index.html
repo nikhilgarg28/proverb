@@ -1,0 +1,117 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Recorded dependencies for item caches · Proverb</title>
+<meta name="description" content="Recorded dependencies for item caches · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/recorded-dependencies.md">View source ↗</a></div>
+<h1>Recorded dependencies for item caches</h1>
+<article><ul>
+<li><strong>Kind:</strong> decision</li>
+<li><strong>Status:</strong> closed</li>
+<li><strong>Closed by:</strong> the owner’s decisions on R1 to R4 and acceptance of RFC 0056, recorded below</li>
+<li><strong>Blocks:</strong> reuse of typed bodies, lowered bodies and core memos across test builds, feature changes and unrelated edits (RFC 0056)</li>
+</ul>
+<h2>Question</h2>
+<p>Should the per-item caches key each item by what it consulted, as RFC 0056
+proposes? Three choices inside it:</p>
+<ul>
+<li><strong>R1. Identities.</strong> Path-based identities only (recommended); or also
+RFC 0013's rename inheritance through content keys.</li>
+<li><strong>R2. Granularity of trait and method lookups.</strong> One revision per trait
+and per type head (recommended); or per (type, method name) and per impl
+candidate.</li>
+<li><strong>R3. Gates.</strong> <code>--verify-incremental</code> plus a randomized edit test in CI
+before any stage switches over (recommended); or the randomized test
+alone.</li>
+<li><strong>R4. Entries per identity.</strong> No per-identity cap: entries sharing
+one dependency list, filed by revision hash, under one global
+least-recently-used size budget; or up to four entries per identity;
+or one entry.</li>
+</ul>
+<h2>Log</h2>
+<h3>2026-12-10, RFC 0056</h3>
+<p>Raised from the configuration-keys work of RFC 0050 (issue
+<code>configuration-in-every-key.md</code>, carried on the RFC 0050 branch). Step 1
+(shared, configuration-free item stores) is built on the build branch of
+pull request #135. The owner chose a small RFC for recorded dependencies
+alone, split from the draft RFC 0013.</p>
+<h3>2026-12-10, adversarial review</h3>
+<p>A fresh-session review read the RFC against the build-branch code and
+the draft RFC 0013. It reported 14 findings. All are answered in the RFC:</p>
+<ol>
+<li>Content key without identity let identical bodies in different impls
+share a result: results are now filed by identity; content hash and
+dependencies only validate.</li>
+<li><code>test_build</code> and entry needs named the shared directory, and archives
+used module indices: both leave the directory key; archives addressed
+by module identity.</li>
+<li>Module signatures and std bodies were not per-module keyed: module
+signatures are now a stage; std keyed by its digest.</li>
+<li>Missing dependencies (<code>impl_equalities</code>, supertrait and <code>where</code>
+closures, per-type impl sets, field closures, derived whole-program
+sets, coherence, std and lang items, class evidence): rows added.</li>
+<li>Build-wide memos hid dependencies: memos replay their dependencies.</li>
+<li>Method record depended on scope: trait imports are the body's own
+content; the record covers inherent members only.</li>
+<li>Identity collisions and embedded indices: full heads, ordinal counted
+before <code>cfg</code> selection, every embedded reference stored by identity.</li>
+<li>Core memo identity and inputs: identity-based Core names; full input
+list stated.</li>
+<li>Proof cache omitted: added as a stage, with unfold access.</li>
+<li>Position-dependent payloads and trust provenance: relative positions,
+re-anchored and validated on load.</li>
+<li>One entry per key would thrash: R4.</li>
+<li>Enforcement: accessor-only tables, identity order, canonical
+comparison, generator requirements stated.</li>
+<li>Measures: callgrind on <code>xtask bench-one</code>, concrete reuse counts, hit
+cost bound, 5% cold bound; target-facts row dropped.</li>
+<li>Process: owner request and authorization stated; Rules is a <code>None:</code>
+line; dependency on #135 stated; error bodies not stored; warnings
+audit.</li>
+</ol>
+<p>Review limits: the reviewer ran no checks and did not read RFCs 0044 and
+0045, whose founded and finite checks read derived sets (covered by the
+&quot;derived set&quot; row).</p>
+<h3>2026-12-10 18:00Z, owner decisions</h3>
+<p>The owner walked through R1 to R4 and chose: R1 path identities only;
+R2 one revision per trait and per type head, finer records only if
+measurements warrant; R3 both <code>--verify-incremental</code> and the randomized
+edit test; R4 asked why four and not a global LRU, then chose a global
+least-recently-used size budget with shared dependency lists, no cap per
+identity. RFC 0056 accepted with these.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

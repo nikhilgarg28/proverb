@@ -1,0 +1,423 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Printing and formatting · Proverb</title>
+<meta name="description" content="Printing and formatting · Essays · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop active" href="../../essays/index.html">Essays</a><a class="desktop " href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../essays/index.html">Essays</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/printing.md">View source ↗</a></div>
+<h1>Printing and formatting</h1>
+<article><ul>
+<li><strong>Status:</strong> accepted</li>
+</ul>
+<p>How a program turns values into text with no macros, no variadic functions
+and no format strings interpreted at run time. The rules are in chapter 15 of the specification (<code>text.fmt</code>,
+<code>text.debug</code>); there the sink takes <code>&amp;str</code>.</p>
+<h2>What other languages use</h2>
+<table>
+<thead>
+<tr>
+  <th>Language</th>
+  <th>Mechanism</th>
+  <th>Available to Proverb</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>C</td>
+  <td>A variadic function and a format string read at run time</td>
+  <td>No. Unchecked, and there are no variadic functions</td>
+</tr>
+<tr>
+  <td>Rust</td>
+  <td>A macro that checks the format string and borrows the arguments</td>
+  <td>No macros</td>
+</tr>
+<tr>
+  <td>Zig</td>
+  <td>A format string examined by compile-time code</td>
+  <td>No compile-time code</td>
+</tr>
+<tr>
+  <td>Go</td>
+  <td>A variadic function over trait values, with run-time reflection</td>
+  <td>No trait values</td>
+</tr>
+<tr>
+  <td>C++ streams, Java builders</td>
+  <td>A chain of calls on a sink</td>
+  <td>Yes</td>
+</tr>
+</tbody>
+</table>
+<h2>The sink is a closure</h2>
+<p>In Go and Rust a sink is a value that implements a write trait, and
+adapters wrap one sink in another by holding a reference to it. Proverb
+has no values that hold references, so a formatter cannot keep &quot;the file&quot;
+or &quot;the runtime&quot; inside itself. What Proverb does have is closures that
+capture places and are passed down a call. So the sink is a closure that
+takes bytes.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>trait Display {                                // text meant for people
+    fn fmt(&amp;self, how: Spec, emit: |&amp;[u8]|);
+}
+trait Debug {                                  // text meant for programmers
+    fn fmt(&amp;self, how: Spec, emit: |&amp;[u8]|);
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>A function that prints builds the closure from whatever it has in scope.
+Printing is a method of the thing printed to, and takes the runtime as an
+argument, as a container's methods take an allocator:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>// in the standard library
+impl File {
+    fn print&lt;I: Fs&gt;(&amp;self, io: &amp;mut I, text: |emit: |&amp;[u8]||) -&gt; Result&lt;(), IoError&gt; {
+    let mut buf = [0u8; 512];
+    let mut len = 0;
+    let mut err = None;
+        text(|bytes| { /* append to buf; when full, io.write_all(self, ..) and keep the first error in err */ });
+        /* write what is left; return the first error */
+    }
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p><code>io</code>, the file, the buffer and the error slot are local places the closure
+captures. Nothing is stored anywhere. The same shape serves a network
+connection, a fixed buffer on the stack, or a growing string with its
+allocator.</p>
+<ul>
+<li><strong><code>Spec</code></strong> is plain data: width, fill, alignment, precision, sign. It is
+a constant where it is written.</li>
+<li><strong>The kind of text is chosen by trait</strong>, not by <code>Spec</code>: <code>Display</code>,
+<code>Debug</code>, <code>Hex</code>, <code>Binary</code>, <code>Exp</code>. Asking for hexadecimal of a type that
+has no <code>Hex</code> is a compile error.</li>
+<li><strong><code>Debug</code> is derived</strong> from a type's shape, which carries field and
+variant names (<a href="../../essays/derivation/index.html">derivation</a>). <code>Display</code> is written by hand.</li>
+<li><strong>For text built up over several statements</strong> there is <code>Text&lt;B&gt;</code>, which
+owns a buffer <code>B</code> and offers <code>text.put(&amp;n)</code> and the like, chained. It
+owns its buffer, so it holds no reference.</li>
+</ul>
+<p>Written without sugar, a line of output is:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>out.print(io, |emit| {
+    emit(&#34;count: &#34;); n.fmt(Spec::NONE, emit); emit(&#34; of &#34;); total.fmt(Spec::NONE, emit); emit(&#34;\n&#34;);
+})?;</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<h2>Interpolation</h2>
+<p>A string literal with holes, bound to the library layer the way <code>?</code> is
+bound to <code>Try</code> and <code>v[i]</code> to <code>Index</code>:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>out.print(io, f&#34;count: {n} of {total}\n&#34;)?;
+out.println(io, f&#34;{id:08x} {point:?} {name:&gt;12}&#34;)?;</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p><strong>Meaning.</strong> <code>f&quot;..&quot;</code> is exactly the closure above: it captures the places
+in its holes by <code>&amp;</code> and calls <code>emit</code> for each piece. Closures already
+capture places and are already second-class, so the literal adds syntax and
+no new kind of value. It is passed to a function and not stored.</p>
+<p><strong>The grammar inside a hole follows Rust's</strong>, which the intended users
+know:</p>
+<table>
+<thead>
+<tr>
+  <th>Written</th>
+  <th>Means</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>{x}</code></td>
+  <td><code>Display</code></td>
+</tr>
+<tr>
+  <td><code>{x:?}</code>, <code>{x:#?}</code></td>
+  <td><code>Debug</code>, and <code>Debug</code> laid out over several lines</td>
+</tr>
+<tr>
+  <td><code>{x:x}</code>, <code>{x:X}</code>, <code>{x:b}</code>, <code>{x:e}</code></td>
+  <td><code>Hex</code>, upper-case hex, <code>Binary</code>, <code>Exp</code></td>
+</tr>
+<tr>
+  <td><code>{x:&gt;8}</code>, <code>{x:&lt;8}</code>, <code>{x:^8}</code>, <code>{x:08}</code></td>
+  <td>Width, alignment, fill</td>
+</tr>
+<tr>
+  <td><code>{x:.3}</code></td>
+  <td>Precision</td>
+</tr>
+<tr>
+  <td><code>{{</code>, <code>}}</code></td>
+  <td>A brace</td>
+</tr>
+</tbody>
+</table>
+<p>The compiler reads it and produces the trait call and a <code>Spec</code>
+constant. A malformed hole is a compile error. Libraries do not extend the
+grammar.</p>
+<p><strong>What goes in a hole</strong> is a place expression: a name, a field path, an
+index. Anything else is bound to a local first.</p>
+<h2>The three ways to print</h2>
+<table>
+<thead>
+<tr>
+  <th>Written</th>
+  <th>Goes to</th>
+  <th>Needs</th>
+  <th>For</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>debug(f&quot;..&quot;)</code></td>
+  <td>Standard error, with a newline; a build setting removes every call</td>
+  <td>Nothing</td>
+  <td>Hunting bugs</td>
+</tr>
+<tr>
+  <td><code>io.print(f&quot;..&quot;)</code>, <code>io.println(f&quot;..&quot;)</code></td>
+  <td>Standard output</td>
+  <td>The runtime</td>
+  <td>Program output</td>
+</tr>
+<tr>
+  <td><code>file.print(io, f&quot;..&quot;)</code>, <code>conn.println(io, f&quot;..&quot;)</code>, <code>text.print(f&quot;..&quot;)</code></td>
+  <td>A file, a connection, a buffer the caller owns</td>
+  <td>The thing, and the runtime if it does I/O</td>
+  <td>Everything else</td>
+</tr>
+</tbody>
+</table>
+<p>Every effect in Proverb goes through a value the function was given, so
+printing needs a runtime in scope. That is right for a program's output: a
+simulated runtime can capture and check it, a task's write does not stall
+its scheduler, and a library that prints says so in its signatures. It is a
+burden for a print added while hunting a bug, which would have to be
+passed down through every caller.</p>
+<p><code>debug</code> is the one exception. It writes to standard error and takes
+nothing. It returns nothing, a program cannot observe that it happened,
+and it is a trusted function of the standard library: the one place a
+function touches the outside world without saying so. It is not named
+<code>print</code>, so that it is not used for a program's output.</p>
+<h2>Compared with other languages</h2>
+<table>
+<thead>
+<tr>
+  <th></th>
+  <th>C <code>printf</code></th>
+  <th>Go <code>fmt</code></th>
+  <th>Python f-strings</th>
+  <th>Rust <code>format_args!</code></th>
+  <th>Zig <code>print</code></th>
+  <th>Proverb</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Arguments checked against the text</td>
+  <td>By compiler warning only</td>
+  <td>At run time</td>
+  <td>At run time</td>
+  <td>At compile time</td>
+  <td>At compile time</td>
+  <td>At compile time</td>
+</tr>
+<tr>
+  <td>A format kind the type lacks</td>
+  <td>Undefined behaviour</td>
+  <td>A marker in the output</td>
+  <td>An exception</td>
+  <td>Compile error</td>
+  <td>Compile error</td>
+  <td>Compile error</td>
+</tr>
+<tr>
+  <td>Derived debugging output</td>
+  <td>No</td>
+  <td>By reflection</td>
+  <td>By <code>repr</code></td>
+  <td>Derived</td>
+  <td>By reflection</td>
+  <td>Derived</td>
+</tr>
+<tr>
+  <td>Allocation to print</td>
+  <td>No</td>
+  <td>Yes</td>
+  <td>Yes</td>
+  <td>No</td>
+  <td>No</td>
+  <td>No</td>
+</tr>
+<tr>
+  <td>Text chosen at run time (translation)</td>
+  <td>Yes</td>
+  <td>Yes</td>
+  <td>No</td>
+  <td>No</td>
+  <td>No</td>
+  <td>No</td>
+</tr>
+<tr>
+  <td>Expressions in holes</td>
+  <td>n/a</td>
+  <td>n/a</td>
+  <td>Any</td>
+  <td>Names only</td>
+  <td>n/a</td>
+  <td>Places</td>
+</tr>
+<tr>
+  <td>Width taken from a variable</td>
+  <td>Yes</td>
+  <td>Yes</td>
+  <td>Yes</td>
+  <td>Yes</td>
+  <td>Yes</td>
+  <td>Not designed</td>
+</tr>
+<tr>
+  <td>A value that formats another by borrowing it</td>
+  <td>n/a</td>
+  <td>Yes</td>
+  <td>Yes</td>
+  <td>Yes</td>
+  <td>Yes</td>
+  <td>No</td>
+</tr>
+<tr>
+  <td>Printing with nothing in scope</td>
+  <td>Yes</td>
+  <td>Yes</td>
+  <td>Yes</td>
+  <td>Yes</td>
+  <td>Not since <code>Io</code></td>
+  <td><code>debug</code> only</td>
+</tr>
+</tbody>
+</table>
+<p>Where it is as strong as Rust: checking, derived <code>Debug</code>, no allocation,
+static dispatch.</p>
+<p>Where it is weaker:</p>
+<ul>
+<li><strong>No adapter values.</strong> Rust code often returns a small struct that
+borrows some data and implements <code>Display</code> (a path, a byte string as hex,
+a joined list). Proverb cannot return a value that borrows. The
+equivalent is a function that takes <code>emit</code>, which cannot go in a hole.</li>
+<li><strong>A sink and usually an <code>io</code> are needed</strong> for anything but <code>debug</code>.</li>
+<li><strong>No positional reuse</strong> of one argument in two holes by index, and no
+run-time width yet.</li>
+<li><strong>Nothing can be proved about the output</strong> unless a type opts in to the
+law below.</li>
+</ul>
+<h2>Text that can be reasoned about</h2>
+<p>A serializer may need a proof that what it wrote is a particular sequence
+of bytes, as a hash has its trace. That would be a second trait with a
+logic function for the text of a model, and a <code>show</code> that is proved to
+append exactly it. For a hand-written <code>show</code> the logic function repeats the
+code, which is the duplication of <a href="../../essays/compile-time/index.html">compile-time</a>. It is
+not proposed for <code>Display</code> or <code>Debug</code>.</p>
+<h2>What this depends on</h2>
+<ul>
+<li><strong>Strings.</strong> A literal needs a type. The working assumption is a <code>Copy</code>
+handle on immutable static bytes, with borrowed and owned strings
+designed separately.</li>
+<li><strong>Derivation by shape</strong>, for <code>Debug</code>.</li>
+<li><strong>Closures that are passed on</strong> to a further call, as <code>emit</code> is.</li>
+</ul>
+<h2>Decisions</h2>
+<table>
+<thead>
+<tr>
+  <th>Decision</th>
+  <th>Reason</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>Display</code>, <code>Debug</code> and the radix traits take a closure sink and a <code>Spec</code></td>
+  <td>A sink that is a value would have to hold a reference to a file or a runtime</td>
+</tr>
+<tr>
+  <td>Printing is a method of what is printed to, with the runtime as an argument; it buffers and returns the first error</td>
+  <td>The same convention as a container and its allocator</td>
+</tr>
+<tr>
+  <td><code>f&quot;..&quot;</code> literals are closure sugar, with Rust's grammar in holes</td>
+  <td>Printing is common enough to earn one piece of syntax, and the grammar is the one the intended users know</td>
+</tr>
+<tr>
+  <td><code>debug</code> is an ambient channel to standard error that a build can remove</td>
+  <td>A debugging print should not change signatures</td>
+</tr>
+<tr>
+  <td>No law ties output to a logical text</td>
+  <td>It would repeat each <code>fmt</code> as a logic function</td>
+</tr>
+</tbody>
+</table>
+<h2>Not done</h2>
+<ul>
+<li>Strings.</li>
+<li>How a derived <code>Debug</code> lays out nested values.</li>
+<li>Building a string from an <code>f&quot;..&quot;</code> literal, and what that call looks like
+with an allocator.</li>
+<li>Number formatting of floats.</li>
+<li>Whether a closure parameter may be passed on to another call is assumed
+and not stated in the specification.</li>
+</ul>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

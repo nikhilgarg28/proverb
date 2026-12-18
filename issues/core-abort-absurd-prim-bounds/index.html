@@ -1,0 +1,87 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Core forms for abort, a proof of False and proved-primitive obligations · Proverb</title>
+<meta name="description" content="Core forms for abort, a proof of False and proved-primitive obligations · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/core-abort-absurd-prim-bounds.md">View source ↗</a></div>
+<h1>Core forms for abort, a proof of False and proved-primitive obligations</h1>
+<article><ul>
+<li><strong>Kind:</strong> decision</li>
+<li><strong>Status:</strong> closed</li>
+<li><strong>Closed by:</strong> owner accepted RFC 0038, 2026-12-09</li>
+<li><strong>Blocks:</strong> RFC 0038; <code>abort()</code> and <code>unreachable(p)</code> in elaboration</li>
+<li><strong>Rules:</strong> <code>core.check.abort</code>, <code>core.check.absurd</code>, <code>core.check.prim</code></li>
+</ul>
+<h2>Scope</h2>
+<p>RFC 0003 makes <code>abort</code> need <code>&amp;Abort</code> (<code>ops.abort.authority</code>) and makes
+primitive arithmetic proved (<code>ops.no-test</code>). RFC 0036 states the exact
+proposition each proved primitive owes (<code>ops.by.prop</code>). The core needs a
+statement form for each, and the core checker must check the proof a
+proved primitive takes against that proposition rather than trust the
+type elaboration declares. <a href="../../rfcs/0038-core-abort-absurd-prim-bounds/index.html">RFC 0038</a>
+proposes them.</p>
+<h2>Decision</h2>
+<p>C1: <code>abort &amp;k</code> borrows a root permission <code>Abort</code>; <code>absurd t</code> ends a path
+with <code>t : @False</code>, the core form of <code>unreachable(p)</code> (owner, 2026-12-09
+08:28Z: <code>unreachable(p)</code> takes a proof of <code>False</code> and acts like <code>!</code>).
+Recommendation: accept.</p>
+<p>C2: the core computes a proved primitive's obligation from its operation
+and operand types and checks the declared proof parameter against it up
+to conversion; operations whose obligation needs <code>Int</code> order or <code>pow2</code> are
+rejected until the kernel's prelude has them. Recommendation: accept.</p>
+<h2>Log</h2>
+<h3>2026-12-09, q5jiel</h3>
+<p>Built in the Lean model and the Rust core checker ahead of the record:
+<code>abort &amp;k</code> and <code>absurd t</code> in ec00e65b, the obligation check in 79fff245. Gap: signed <code>+</code>, <code>-</code>, <code>*</code>, <code>&lt;&lt;</code> and
+conversions from signed types are rejected by the core checker until the
+kernel's prelude has <code>Int</code> order and arithmetic and <code>pow2</code>.</p>
+<h3>2026-12-09, owner accepts</h3>
+<p>Nikhil accepted RFC 0038 as proposed (C1 and C2). The kernel prelude gap
+for signed <code>+ - *</code>, <code>&lt;&lt;</code> and conversions from signed types stays open as
+implementation work.</p>
+<h3>2026-12-09, ql41c5</h3>
+<p>Gap closed. The kernel prelude has <code>Int.le</code>, <code>Int.lt</code>, <code>Int.neg</code>,
+<code>Int.add</code>, <code>Int.sub</code>, <code>Int.mul</code> and <code>pow2</code> as computing definitions
+(<code>lean/Proverb/CoreSpec/Integers.lean</code>, exported in <code>prelude.json</code>).
+<code>Kernel.primBound</code> and <code>check::prim_bound</code> state the obligations of signed
+<code>+ - *</code>, <code>&lt;&lt;</code> on both signednesses and conversions from signed types, as
+spec <code>core.check.prim</code> now lists them. Each has an accepting and a
+wrong-proposition rejecting case in <code>KernelLitmus.primCases</code>. A proved
+operation that owes nothing is rejected with &quot;the operation owes nothing
+to prove, so it is not written proved&quot;.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

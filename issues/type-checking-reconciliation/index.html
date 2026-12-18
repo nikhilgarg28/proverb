@@ -1,0 +1,347 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reconcile the accepted type and numeric decisions · Proverb</title>
+<meta name="description" content="Reconcile the accepted type and numeric decisions · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/type-checking-reconciliation.md">View source ↗</a></div>
+<h1>Reconcile the accepted type and numeric decisions</h1>
+<article><ul>
+<li><strong>Kind:</strong> task</li>
+<li><strong>Status:</strong> open</li>
+<li><strong>Blocks:</strong> checked source-to-execution support for the accepted type/expression and numeric batch</li>
+</ul>
+<h2>Goal</h2>
+<p>Implement the owner's <a href="../../issues/type-checking-choices/index.html">type-checking decisions</a>,
+T1-T21 including T12a/T12b, and preserve the N4 visibility cross-record and
+the language design priorities in AGENTS.md. Closing that decision record
+does not complete this task. T13a/T13b are delegated to RFC 0003, not new
+accepted choices in this batch.</p>
+<h2>Order and boundaries</h2>
+<ol>
+<li>In an isolated checkout, reconcile the specification, a numbered design
+RFC, decided surface examples, changelog and generated indexes. Preserve
+the accepted limits, one amended design commit, existing issue logs and
+upstream work. Open the design PR against main. No compiler/model code
+in that PR.</li>
+<li>On a separate branch, follow the model-first workflow and reconcile
+Rust, independent Lean references, elaboration, core checking, standard
+library, erasure and both backends wherever affected. Open a separate
+build PR with its dependencies stated. Neither PR is merged by the agent.</li>
+</ol>
+<p>The owner authorized background reconciliation while foreground discussion
+continues to <code>using</code>, borrowing and cleanup. Do not modify the foreground's
+checkout or branch. Resume existing work idempotently rather than open
+duplicate PRs. Read the full accepted record, not only this checklist.</p>
+<p><a href="https://github.com/nikhilgarg28/proverb/pull/46">PR #46</a> owns overlapping
+needs/gives, fungibility, capabilities, assurance and cast policy;
+<a href="https://github.com/nikhilgarg28/proverb/pull/50">PR #50</a> tracks its build.
+Inspect their current accepted decisions before integration. Their existence
+does not accept every proposal. Do not build a competing assurance mechanism
+or silently choose the conversion declaration/generic-call mechanism.
+Integrate T12 and T15-T21's numeric requirements with that stream.</p>
+<p>Inspect the current generic-core work in PR #44 and using work in PR #35.
+Dependency availability does not authorize accepting their open semantics
+or replacing T1's development/release compilation policy. RFC 0002 from
+PR #45 is on main as a proposal; its remaining owner decisions belong to
+the next foreground group.</p>
+<h2>Required behavior and evidence</h2>
+<ul>
+<li>Implement aggregate, Boolean and address comparisons with their stated
+bounds and contracts. Tuple implementations are std's, for <code>()</code> and
+1 to 12 components (<a href="../../rfcs/0064-tuple-comparison-arity/index.html">RFC 0064</a>). Address equality is not logical cell identity; unrelated C
+pointer ordering must not rely on undefined C relational operations.</li>
+<li>Require all struct fields, check proof holes, and transfer permissions
+lawfully. Preserve explicit discarding and linear-value requirements.</li>
+<li>Check multi-place accessor bodies and the full parent restoration rule,
+including nested holds, dependent invariants and stale proofs. Do not
+claim support while the checker rejects accessor bodies. Preserve lexical
+match aliases, opaque logical indices and operand modes.</li>
+<li>Make target width consistent through literal checks, constants, proof
+models, caches, elaboration and fixed-width output. Preserve source
+declaration/instance identity until its checks are complete. Validate
+each supported target instead of claiming one target's proof covers all.</li>
+<li>Use truncating logical division/remainder through explicit Lean
+<code>Int.tdiv</code>/<code>Int.tmod</code> definitions, with unbounded logical <code>Int</code>. Use a
+separate Euclidean remainder in wrapping/truncation contracts. Preserve
+T16's runtime signed remainder precondition even for constant operands.
+The existing <a href="../../issues/core-naturals-are-64-bits/index.html">64-bit core-natural gap</a>
+blocks terms such as <code>pow2(64)</code>; coordinate its repair without narrowing
+the accepted unbounded logical domain to match an implementation limit.</li>
+<li>Remove saturating shifts; implement the accepted shift, zero-count,
+truncation and rotation contracts. Complete the existing finite-bit
+population-count, byte permutation and target-endian conversion contracts
+across integer widths. Avoid C/LLVM undefined operations on edge inputs.</li>
+<li>Keep Rust and Lean reference logic independent; explicitly list omitted
+comparisons. Verify applicable frontend diagnostics, proof obligations,
+accepted/rejected litmus, runtime results and edge cases. Testing agreement
+is not a proof of source-to-core preservation. Do not weaken decided
+examples to obtain passing tests.</li>
+<li>Follow repository checks and measure affected compiler stages against the
+base on the same machine. Report necessary slowdown honestly and apply
+<code>compile-time-change</code> when required. Do not promise universally zero-cost
+lowering for bit methods whose target may need normalization or zero
+handling.</li>
+</ul>
+<p>If an unresolved language question blocks a portion, record an owner
+decision and finish independent work. Do not guess. Report actual PR links,
+checks, omitted coverage and precise dependencies/blockers.</p>
+<h2>Current implementation boundary</h2>
+<p>The first build is a bounded, independently testable increment. The task
+stays open; frontend acceptance and mathematical contract tests do not
+establish source-to-core preservation or complete runtime support.</p>
+<table>
+<thead>
+<tr>
+  <th>Decisions</th>
+  <th>Implemented in this increment</th>
+  <th>Remaining work</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>T1/T2</td>
+  <td>Component eligibility in Rust and independent Lean; canonical comparison-trait identity through aliases; conditional Option/Result source bodies</td>
+  <td>Checked generic bodies/contracts, generated tuple implementations, array/slice implementations and runtime dispatch depend on generic core (#44)</td>
+</tr>
+<tr>
+  <td>T3</td>
+  <td>Boolean ordering through logical evaluation, core checking, erasure, C and Cranelift; source truth-table test in both profiles</td>
+  <td>Full comparison-trait laws follow generic core</td>
+</tr>
+<tr>
+  <td>T4/T5</td>
+  <td>Same-type pointer comparison eligibility without pointee bounds</td>
+  <td>Observable address model including reuse/zero-sized cells and defined unrelated-pointer C order; no ghost identity storage is added</td>
+</tr>
+<tr>
+  <td>T6</td>
+  <td>All struct fields required; duplicates, unknown fields and pattern completeness compared independently</td>
+  <td>Proof holes, logical field values and lawful permission transfer need logical/proof and needs/gives integration</td>
+</tr>
+<tr>
+  <td>T7</td>
+  <td>Unit-valued non-tail statements checked in both frontends; existing core rejects abandoning a linear value</td>
+  <td>General source ownership/drop elaboration remains incomplete</td>
+</tr>
+<tr>
+  <td>T8</td>
+  <td>Decided positive/negative examples preserved; unsupported results remain visible</td>
+  <td>Accessor definitions, tuple places, parent restoration, nested holds and proof-dependent invariants remain unsupported. Existing type diagnostics P0217/P0220 and elaboration P0300 are not claimed as correct semantic verdicts</td>
+</tr>
+<tr>
+  <td>T9</td>
+  <td>Existing lexical aliases and decided match examples retained</td>
+  <td>Borrowed matches are explicitly rejected as unsupported by elaboration; implement non-binding whole-place replacement and stale-fact invalidation with the ownership/hold model</td>
+</tr>
+<tr>
+  <td>T10</td>
+  <td>User logical declarations remain nominal and erased where represented</td>
+  <td>Logical index identity/opacity and generic core representation remain incomplete; the reference reports the omitted signatures</td>
+</tr>
+<tr>
+  <td>T11</td>
+  <td>Existing primitive arithmetic value modes and comparison borrowing retained</td>
+  <td>No new operator trait, implicit clone or generic arithmetic support</td>
+</tr>
+<tr>
+  <td>T12/T12a/T12b</td>
+  <td>Shared selected-target metadata, 32/64-bit literal bounds, target-specialized standard constants/byte lengths, concrete core widths, artifact compatibility checks</td>
+  <td>Full source constant/static initializer checking and logical Snap/proof integration remain incomplete. No persistent compilation cache exists; target is part of the artifact and hashable configuration, not a claim of cache validation</td>
+</tr>
+<tr>
+  <td>T13/T14</td>
+  <td>Integer/char-to-u32 cast eligibility and unsigned negation including inferred negative zero</td>
+  <td>Existing checked-cast baseline remains; RFC 0003 owns its replacement and generic conversion-call machinery</td>
+</tr>
+<tr>
+  <td>T15/T16</td>
+  <td>Explicit unbounded Int.tdiv/Int.tmod mathematical wrappers and runtime divisor precondition model</td>
+  <td>Typed logical Int integration and general signed runtime division/remainder with proof obligations depend on core/arithmetic integration; existing u32 arithmetic is not replaced</td>
+</tr>
+<tr>
+  <td>T17-T21</td>
+  <td>Removed saturating-shift declarations; precise shift/count/rotation/wrapping/byte contracts; executable 8/16/32/64-bit mathematical matrix including all truncation width pairs and both byte orders</td>
+  <td>General integer method runtime lowering and all conversion declarations/calls remain incomplete. The matrix does not execute these source method bodies</td>
+</tr>
+</tbody>
+</table>
+<p>The Rust core-natural representation gap is repaired separately here; the
+linear procedure's coefficient limit is unchanged. Concrete integer instance and declared associated
+methods now use actual declarations, argument modes/counts/types, visibility
+and result types, including user trait implementations. Generic-bound,
+inferred-receiver and conversion-call support is
+not complete. Universal place/static methods lacking declarations are
+reported as outside comparison coverage.</p>
+<h3>Dependency order</h3>
+<ul>
+<li>Merge the specification <a href="https://github.com/nikhilgarg28/proverb/pull/53">PR #53</a>
+before this build. The build is stacked against main as AGENTS requires.</li>
+<li>#44/RFC 0001 still owns open G1-G10, including core generic representation,
+generic contracts and intrinsic dispatch (G9). The accepted generic-core-first
+order prevents a temporary monomorphized using/accessor bridge. T1's
+development dictionary/release specialization policy is retained; the
+proposed always-specialize policy is not adopted.</li>
+<li>#46/RFC 0003 and #50 own needs/gives, fungibility, root capabilities,
+assurance arithmetic, casts and generic conversion declarations/calls.
+This build does not duplicate them or add a general conversion trait.</li>
+<li>#35's accepted E8 explicit trust marking and E9 <code>using mut</code> remain intact.
+No unchecked accessor restoration, new trusted primitive or proof bypass
+is introduced to make the missing cases pass.</li>
+<li>#48/#51 own the accepted spelling migration. This increment uses main's
+current parser spellings and requires a mechanical restack when #51 lands.
+RFC 0002's proposed try policy remains outside scope.</li>
+</ul>
+<p>These are existing owner-decision/dependency queues, not new choices made
+by the implementation. Remaining work must follow their accepted outcome.</p>
+<h2>Log</h2>
+<h3>2026-12-02, completion of the foreground type/numeric decisions</h3>
+<p>Created after T21 was accepted. The design/specification and implementation
+work is authorized for the background; none is claimed complete by this
+task's creation. The earlier T1-T11-only handoff must not be used.</p>
+<h3>2026-12-02, specification reconciliation</h3>
+<p>Reconciled T1-T21 in RFC 0005 and the affected spec/trust descriptions, with
+80 new surface cases and two package cases. A fresh independent review and
+follow-up found and corrected tuple result modes, parent-invariant timing,
+explicit accessor place-return syntax and misleading test descriptions.
+No new trusted entry or undecided generic/assurance/try policy was accepted.
+Repository, syntax and committed-range checks pass; the full build and
+semantic validation remain open. The new cases have expected paper outcomes
+and do not yet establish pipeline support.</p>
+<h3>2026-12-02, integration after RFC 0004 landed</h3>
+<p>Rebased the specification branch onto main's trait/use/derive syntax. New
+RFC 0005 examples and current record text use those spellings; historical
+issue logs are unchanged. Design-only CI now runs unchanged implementation
+regressions against the base fixture corpus in an isolated checkout while
+repository, syntax and expectation checks inspect every proposed fixture.
+The summary lists new semantic cases as pending. Any compiler, Lean, std or
+core-fixture change requires the full proposed regression corpus. This
+separation does not claim that the specification examples are implemented.</p>
+<h3>2026-12-02, first implementation increment</h3>
+<p>Added the target configuration and artifact checks, unbounded core naturals,
+Boolean ordering, explicit struct fields, component comparison eligibility,
+concrete integer method checking, independent Lean frontend checks and
+integer mathematical contracts. The current boundary table records every
+part that is not implemented instead of closing this task on green tests.
+No decided surface outcome was weakened. Compiler snapshots record actual
+stage diagnostics and unsupported bodies, not replacement expectations.</p>
+<h3>2026-12-02, validation and measured cost of the first build</h3>
+<ul>
+<li>Repository check: 520 rules, 331 examples, 91 issues; zero errors and
+three existing coverage/pending-syntax warnings. The 31 pending RFC source
+fixtures, 324 rules without decided coverage and nine unmarked rejected
+lines remain reported.</li>
+<li>Rust workspace tests passed, as did formatting/clippy, target-width and
+incompatible-artifact tests, CLI target propagation, and source Boolean
+ordering through C and Cranelift in both profiles.</li>
+<li>Lean/core: 225 litmus cases; 20,000 random core programs (14,279 accepted,
+zero accepted stuck); 20,000 search questions; zero Rust/Lean disagreements.
+The integer edge/width matrix passes. Runtime comparison ran 200 core
+programs, 140 executed, with sanitized C and Cranelift and zero differences.</li>
+<li>Frontend comparison: at each of 32 and 64 bits, 495 programs, 6,435 types,
+151 errors, zero disagreements. Each width reports 64 skipped spans:
+36 constant/static initializers, three generic comparison-bound bodies,
+four deferred conversions, two logical-index signatures/bodies, four
+universal place-method bodies, and 15 using/witness constructs. Logical
+bodies/proofs, unfinished library bodies and existing type-level array
+lengths remain outside this runtime reference. The two RFC 0005 package
+fixtures remain paper semantic tests; no package semantic runner is claimed.</li>
+<li>Name comparison: 495 programs, 494 compared, 9,230 names and 141 errors,
+zero disagreements. One C-header import remains unsupported.</li>
+<li>Thirteen independently compiled Lean rule mutations and seven Rust/backend
+rule mutations were caught by their regressions. Comparison data preserves
+replacement standard sources and separately reports unsupported signatures.
+The initial repeated-library input failed at 984 MB; shared libraries and
+sequential target runs reduced the successful input to 65 MB per target.</li>
+<li>Before/after measurements are in perf/log.jsonl on the same machine. The
+final instruction gate against the design branch reports core small/long
++0.11%/+0.09%, parse -0.52%, resolution +6.22%, types +0.98%, elaboration
++2.25%. Resolution exceeds the 5% gate because it processes the added
+standard declarations/contracts; the build requires compile-time-change.
+No new resolution algorithm is introduced. The larger 200-copy record has
+resolution +4.59% instructions and elaboration +3.31%. Its initial 1,215 ms
+single-thread elaboration timing was an outlier: paired repeats reproduced
+a 1,058 ms base outlier, then 347 ms base and 337/355 ms head. All recorded
+samples are retained, not replaced by a selected favorable timing.</li>
+</ul>
+<p>The full task remains open for the dependency-bound pipeline work above.
+No positive differential verdict is represented as a proof of preservation.</p>
+<h3>2026-12-02, final build-range and comparison-input checks</h3>
+<p>A further isolated mutation that dropped replacement standard-library sources
+from comparison input was caught, bringing Rust/backend/harness negative
+controls to eight. The final input retains those replacements and compares
+all declared primitive associated byte constructors. The missing-field UI
+case now uses a resolved proposition, so its rejection is only P0205.</p>
+<p><code>pr-check</code> against the design branch: 115 files, zero errors and zero
+expectation changes. Against main it reports 216 files and exactly the
+mixed design/build error because this branch includes unmerged PR #53;
+that design PR must land and this build must restack before the main-range
+check can pass. No expectation guard or CI check was weakened.</p>
+<h3>2026-12-02, integration with landed RFC 0004 and refreshed validation</h3>
+<p>Rebased the implementation onto PR #53's <code>186f441</code> design revision, above
+main <code>c068495</code>, retaining one build commit. Standard sources, Rust tests and
+the independent Lean reference use <code>trait</code>, <code>use</code> and derive-class metadata.
+The migrated independent comparison-identity test failed before the stale
+<code>InterfaceItem</code> check was corrected to <code>TraitItem</code>, then passed. Existing
+issue logs and accepted surface outcomes were preserved.</p>
+<p>Full Rust workspace tests, formatting, clippy and repository checks pass
+(522 rules, 331 examples, 94 issues; zero errors, three warning categories).
+Lean's 225 litmus programs, 20,000 random programs and integer edge/width
+matrix pass; none of the 14,279 accepted random programs is stuck. Core
+comparison covers 225 litmus, 20,000 programs and 20,000 search questions
+without disagreement. Runtime comparison checks 200 and executes 140 with
+sanitized C and Cranelift, without disagreement. Each selected width, 32
+and 64, compares 499 programs, 6,438 types and 151 errors without
+disagreement; the same 64 omitted spans remain reported. Resolution compares
+498 of 499 programs, 9,244 names and 141 errors without disagreement; the
+C-header case remains omitted. These results do not close the boundary
+matrix above or establish a preservation proof.</p>
+<p>The fresh instruction gate against <code>186f441</code> measures core small/long
++0.12%/+0.10%, parsing +0.72%, resolution +6.32%, type checking +1.04%, and
+elaboration +3.32%. Resolution's additional standard declarations/contracts
+still exceed the 5% gate; the build retains <code>compile-time-change</code>. PR #53's
+hosted repository, model and compile-time jobs all pass. This stacked build
+still requires #53 to land and automatic restacking before its main-range
+mixed design/build guard can pass.</p>
+<p>Paired 200-copy measurements are appended to <code>perf/log.jsonl</code> (66,200 files,
+548,800 lines each). Instruction changes are resolution 4.82%, types
+0.60% and elaboration 2.73%. Wall times vary substantially: the
+baseline single-thread resolution/elaboration samples were 835/1,025 ms,
+versus 325/350 ms for the build. These samples are retained; they are not
+claimed as a runtime or compiler speedup. The instruction comparison is the
+basis for the cost report.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

@@ -1,0 +1,86 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Decisions recorded during the subset build (RFC 0074) · Proverb</title>
+<meta name="description" content="Decisions recorded during the subset build (RFC 0074) · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/subset-build-decisions.md">View source ↗</a></div>
+<h1>Decisions recorded during the subset build (RFC 0074)</h1>
+<article><ul>
+<li><strong>Kind:</strong> decision</li>
+<li><strong>Status:</strong> closed</li>
+<li><strong>Closed by:</strong> the owner's acceptance of RFC 0074, with L2, on 2026-12-13</li>
+<li><strong>Blocks:</strong> nothing</li>
+<li><strong>Rules:</strong> <code>types.class.copy</code>, <code>types.slice</code>, <code>core.check.len</code>, <code>values.match.move</code>, <code>values.open.join</code>, <code>core.check.join</code>, <code>core.check.drop-def</code>, <code>core.check.accessor-def</code>, <code>core.check.select</code>, <code>core.check.trait</code>, <code>core.ctx</code>, <code>core.syntax.decls</code>, <code>core.syntax.terms</code></li>
+</ul>
+<h2>Decisions</h2>
+<table>
+<thead>
+<tr>
+  <th>#</th>
+  <th>Question</th>
+  <th>Decision</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>L1</td>
+  <td>Does the specification text of the rules RFC 0074 lists say what was decided?</td>
+  <td>Yes: the owner accepted RFC 0074 on 2026-12-13 (07:42Z).</td>
+</tr>
+<tr>
+  <td>L2</td>
+  <td>May Core <code>select</code> a union's variant by value, moving the payload's fields into the binders (<code>core.check.select</code>)?</td>
+  <td>Yes, accepted by the owner with RFC 0074 on 2026-12-13. Rationale: it is how a union is read without a tag, and the erasure stores no tag. Built in b3a6a2aab, peer-reviewed by agent 3, logged in review-log/agent1-syntax.md.</td>
+</tr>
+</tbody>
+</table>
+<h2>To cite</h2>
+<ul>
+<li><code>core.check.trait</code>: the decisions behind the selection, coherence and witness text.</li>
+</ul>
+<h2>Known gap</h2>
+<p><code>impl&lt;T: Copy&gt; Drop for Wrap&lt;T&gt;</code> for <code>struct Wrap&lt;T&gt; { x: T }</code> builds:
+the front end does not report a <code>Drop</code> implementation whose bounds differ
+from the type's. A user error belongs in the type checker (agent 2 will add it,
+Lean first); its rejection example waits for it.</p>
+<h2>Log</h2>
+<ul>
+<li>2026-12-13: opened with RFC 0074 (draft).</li>
+<li>2026-12-13 07:42Z: the owner accepted RFC 0074, including L2.</li>
+</ul>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

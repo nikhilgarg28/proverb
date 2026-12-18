@@ -1,0 +1,522 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RFC 0022: Trait values in the core calculus · Proverb</title>
+<meta name="description" content="RFC 0022: Trait values in the core calculus · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/rfcs/0022-trait-values-in-core.md">View source ↗</a></div>
+<h1>RFC 0022: Trait values in the core calculus</h1>
+<article><ul>
+<li><strong>Status:</strong> accepted</li>
+<li><strong>Issue:</strong> issues/trait-values-core-shape.md</li>
+<li><strong>Supersedes:</strong> none</li>
+</ul>
+<h2>Summary</h2>
+<p>RFC 0012 accepted trait values, <code>Any&lt;|S: B| Body&gt;</code>, and revised
+<code>core.syntax.none</code> to say that the core has &quot;an existential type with an
+introduction and a statement that eliminates it by binding type variables for
+a block&quot;. It did not say what those forms are or how chapter 13 checks them.
+This RFC does, in chapter 13's own terms: places, contents, holds, join
+points and steps. It adds one type, one value form and one statement to the
+core, reuses <code>pack</code>, and adds one kind of permission step. Destructuring
+through <code>&amp;</code> and <code>&amp;mut</code>, logical trait values (<code>gen.any.held</code>) and logical
+binders need no further forms.</p>
+<p>It revises <code>core.syntax.types</code>, <code>core.syntax.places</code>,
+<code>core.syntax.statements</code>, <code>core.syntax.steps</code>, <code>core.syntax.none</code>,
+<code>core.check.put</code> and <code>core.check.take</code> (a logical trait value type counts
+as a permission type), <code>core.dyn.state</code>, <code>core.dyn.erasure</code> and
+<code>core.dyn.steps</code>, and adds the rules of
+<a href="../../spec/25-core-trait-values/index.html">spec/25-core-trait-values.md</a>.
+Writing the core rules exposed one gap in an accepted source rule:
+<code>gen.any.keys</code> did not count a generic function's lifetime parameters as
+keys (<a href="../../issues/trait-values-key-parameters/index.html">issues/trait-values-key-parameters.md</a>).
+<a href="../../rfcs/0053-trait-values-amendment/index.html">RFC 0053</a>, accepted on 2026-12-10, closed
+it with a general rule on open names, and replaced per-witness
+specialization with member tables read from the value. This RFC states the
+core for trait values as RFC 0053 amended them, and it depends on that RFC.
+The owner chose the core's shape (C1 to C3 of the issue) on 2026-12-10.</p>
+<p>Nothing in this RFC has run. Build PR #107 implemented earlier forms in the
+old Lean core and Rust core (<code>existIntro</code>, <code>existOpen</code>, <code>existOpenAt</code>) and
+was closed on 2026-12-10; the differences are listed under
+<a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/rfcs/0022-trait-values-in-core.md#alternatives">Alternatives</a>.</p>
+<h2>Motivation</h2>
+<p>The owner's order of work puts the core conformance task
+(<a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/core-conformance.md">issues/core-conformance.md</a>) first: the
+compiler's core and the Lean model are being brought back to chapter 13 as
+written, and the audit that started it found 70 statement forms where the
+chapter has about 30. Trait values must land in that core without repeating
+the drift. Today chapter 13 names trait values in one sentence, so a build
+of them can only invent forms, which is what #107 had to do:</p>
+<ul>
+<li><code>existOpen</code> destructures an <em>operand</em> by value;</li>
+<li><code>existOpenAt</code> destructures a <em>place</em> by <code>&amp;</code> or <code>&amp;mut</code>, with a &quot;payload
+hold&quot; that its body releases.</li>
+</ul>
+<p>Two forms do one job, and the second brings a mode and a special hold into a
+core that, by <code>core.syntax.none</code>, knows no references. The source program
+below needs all three of the core's views of a trait value: by value,
+shared, and exclusive.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>trait Show { fn show(&amp;self) -&gt; u32; fn bump(&amp;mut self); }
+type AnyShow = Any&lt;|S: Show| Box&lt;S&gt;&gt;;
+
+fn look(d: &amp;AnyShow) -&gt; u32 { let AnyShow(b) = d; b.show() }
+fn poke(d: &amp;mut AnyShow) { let AnyShow(b) = d; b.bump(); }
+fn eat(d: AnyShow) -&gt; u32 { let AnyShow(b) = d; let n = b.show(); drop(b); n }</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<h2>Design</h2>
+<h3>The idea</h3>
+<p>A trait value is a place with one component, its payload, whose type
+mentions the hidden types. Chapter 13 already opens places: <code>unpack</code> opens a
+struct place into its fields, <code>case M p</code> exposes an enum's payload as the
+place <code>p@V</code>, and <code>pack</code> closes. Opening a trait value is the same thing with
+one difference: the payload's type mentions names that exist only while the
+place is open. So the open is a block, like a <code>case</code> arm, and the names are
+in scope in that block and nowhere else.</p>
+<p>Everything else follows from rules chapter 13 already has:</p>
+<ul>
+<li><strong>By value</strong> is moving the payload out of the open place.</li>
+<li><strong>By <code>&amp;</code> and <code>&amp;mut</code></strong> is opening a place that is itself only readable, or
+writable: a parameter held by <code>&amp;</code> or <code>&amp;mut</code>, a name bound by <code>hold</code>, or a
+path through one. The payload place has the access chapter 13 gives that
+path. No mode is written on the open.</li>
+<li><strong>The scope rule</strong> is lexical scoping plus join points: a join point or
+loop declared outside the block cannot mention a name introduced inside
+it, so nothing that mentions one can be passed out.</li>
+<li><strong>Model facts</strong> are contents: closing a place opened with read access
+keeps the trait value's content; closing one opened with <code>&amp;mut</code> or owned
+access makes it a new variable, as <code>gen.any.model</code> says.</li>
+</ul>
+<h3>Core syntax</h3>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>T ::= ..
+    | Any&lt;|S: I + .., a: A, ..| T&gt;             a trait value type (core.any.type)
+
+r ::= ..
+    | Any&lt;|..| T&gt;[C..; t..](o)                 construct, with every witness written (core.any.construct)
+
+s ::= ..
+    | open p as &lt;S.., a..&gt; { s }               open a trait value place for a block (core.any.open)
+    | pack p using (); s                       close it again (core.any.close)
+
+g ::= ..                                       a permission step
+    | Any&lt;|..| T&gt;[C..; t..](k)                 construct a trait value of a logical trait value</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p><code>pack p using ()</code> is the existing statement; for an open trait value place
+it is the close of <code>core.any.close</code>.</p>
+<h3>The three source destructures</h3>
+<p>For the three functions of the motivation, elaboration writes:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>fn look(d: &amp; AnyShow) -&gt; (val u32) {
+    var n: u32;
+    open d as &lt;S&gt; {                            // d is lent(&amp;): d@any is only read
+        hold r = Box::get&lt;S&gt;(&amp;d@any) -&gt; ();    // the Box&#39;s accessor, as for any Box&lt;S&gt;
+        n := Show::show&lt;S&gt;(&amp;r);
+        release r;
+        pack d using ();                       // read access: d keeps its content
+        return (copy n)
+    }
+}
+
+fn poke(d: &amp;mut AnyShow) -&gt; (val ()) {
+    open d as &lt;S&gt; {                            // d is lent(&amp;mut): d@any may be written
+        hold r = Box::get_mut&lt;S&gt;(&amp;mut d@any) -&gt; ();
+        () := Show::bump&lt;S&gt;(&amp;mut r);
+        release r;
+        pack d using ();                       // &amp;mut access: d&#39;s content is a new variable
+        return ()
+    }
+}
+
+fn eat(d: AnyShow) -&gt; (val u32) {
+    var n: u32;
+    open d as &lt;S&gt; {
+        var b: Box&lt;S&gt;;
+        b := move d@any;                       // d is now moved-out
+        hold r = Box::get&lt;S&gt;(&amp;b) -&gt; ();
+        n := Show::show&lt;S&gt;(&amp;r);
+        release r;
+        () := drop&lt;Box&lt;S&gt;&gt;(move b);
+        end b;
+        return (copy n)                        // d@any moved out: d is moved-out
+    }
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>A <code>let</code> destructure in the middle of a source block puts the rest of that
+block inside the <code>open</code>; the end of the source block is a jump to a join
+point declared before the <code>open</code>, so <code>gen.any.scope</code> is the ordinary
+scoping of that join point's parameters.</p>
+<p>A destructure nested in an enum payload opens the payload place: <code>case &amp;p of { V =&gt; open p@V as &lt;S&gt; { .. } }</code>. A destructure of a trait value held in
+a field opens the field place.</p>
+<h3>Construction</h3>
+<p><code>Any&lt;|S: Show| Box&lt;S&gt;&gt;[Point; ](move b)</code> constructs from <code>b: Box&lt;Point&gt;</code>.
+Every witness is written, so the core never infers one. The core checks the
+witness rules of chapter 23 that make compilation and lifetimes sound
+(<code>core.any.witness</code>), because chapter 13's checks apply to serialized core
+input as well as to elaborated input.</p>
+<p>A trait value whose body is a logical type, such as
+<code>Held&lt;Any&lt;|S: Show| BoxIn&lt;a, S&gt;&gt;&gt;</code> = <code>Any&lt;|S: Show| Held&lt;BoxIn&lt;a, S&gt;&gt;&gt;</code>
+(<code>gen.any.held</code>), is a logical trait value. (A run-time body with
+permission fields, such as <code>BoxIn&lt;a, S&gt;</code>, does not make one.) Chapter 13
+already makes the construction of a logical struct holding a permission a
+permission step, so constructing one of these is a step too. <code>gen.any.held</code>
+exempts it from <code>gen.any.layout</code> and <code>gen.any.compile</code>, and its <code>open</code>
+erases; what it may hide is checked as for a run-time trait value. Taking it apart needs the scope, so
+it goes through a place: <code>put</code> it in a place, <code>open</code> that place, and <code>take</code>
+the payload out.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>var h: Held&lt;Node&lt;a&gt;&gt;;
+put h := k;
+open h as &lt;S&gt; {
+    take inner := h@any;                       // inner: Held&lt;BoxIn&lt;a, S&gt;&gt;
+    ..                                         // inner is consumed before any exit
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>This is three statements where a dedicated form would be one, and the
+erased code that contains them is rare; one form for both runtime and
+logical trait values is worth more.</p>
+<h3>Logical binders</h3>
+<p><code>Any&lt;|S: Show, a: AllocId| BoxIn&lt;a, S&gt;&gt;</code> opens as <code>open d as &lt;S, a&gt; { .. }</code>.
+<code>a</code> enters <code>L</code> as a fresh logical variable of type <code>AllocId</code> about which
+nothing is known, as <code>gen.any.destructure.fresh</code> says. At construction the
+witness of <code>a</code> is a term, checked by the kernel.</p>
+<h3>Open names and <code>Closed</code> in the core</h3>
+<p>RFC 0053 defines what a trait value may hide by open names. The core checks
+it too (<code>core.any.witness</code>), since chapter 13's checks apply to serialized
+core input. So core signatures carry <code>Closed</code> in the bound of a type, const
+or logical parameter and on a logical result. The core's open names are the
+function's parameters not bounded <code>Closed</code>, the names bound by an enclosing
+<code>open</code>, and the logical variables of <code>L</code> other than those bound as <code>Closed</code>
+results of calls. A <code>using</code> key and a closure's parameter need no mention:
+in the core they are logical variables of <code>L</code> or parameters like any other.</p>
+<h3>Equality of trait value types</h3>
+<p><code>gen.any.type</code> makes two source trait value types equal up to renaming
+binders and with bounds compared as sets. The core gets the same equality
+with no special comparison (<code>core.any.type</code>): binders have no names in the
+type, the body refers to them by position, and each bound set is written in
+one order that the checker enforces. Two trait value types are then equal
+exactly when they are the same type, which for interned types is one
+pointer comparison. A serialized core program that writes a bound set in
+another order is rejected as ill-formed, not silently treated as a
+different type. #107 instead compared types syntactically with names and
+relied on elaboration choosing the names, an unchecked convention.</p>
+<h3>Run time</h3>
+<p>In the core's semantics a trait value carries its witnesses, and <code>open</code>
+binds the opened names to them in the frame, as a call binds type
+arguments; a member used at an opened name runs that witness's impl. The
+core already runs generic code this way, so trait values add no new kind of
+run-time state there. Erasure then does what it does for shared generic
+code: each witness becomes the addresses of its member tables, one for each
+trait of each type binder's bound in bound order (<code>gen.any.compile</code>), with
+the type record reachable from them. Construction stores the payload and
+those addresses: statics for a closed witness, and the addresses the opened
+value holds for a witness bound by an <code>open</code>. In the body of <code>open</code> a bound
+type name is a type parameter of shared code, with its tables and record
+read from the value. <code>pack p</code> has no run-time effect. <code>p@any</code> is the
+payload's storage, whose layout does not depend on the witnesses
+(<code>gen.any.layout</code>), so its address is the same for every witness. That the
+tables agree with the witnesses is proved in erasure, not in the core.</p>
+<h2>Rules</h2>
+<table>
+<thead>
+<tr>
+  <th>Rule</th>
+  <th>Examples</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>core.any.type</code></td>
+  <td><code>litmus-packages/core-any/equal-up-to-renaming.accept.json</code>, <code>litmus-packages/core-any/bound-mismatch.reject.json</code>, <code>litmus-packages/core-any/repeated-trait-bound.reject.json</code>, <code>litmus-packages/core-any/bundled-trait-bound.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>gen.any.type</code></td>
+  <td><code>litmus-packages/core-any/repeated-trait-bound.reject.json</code>, <code>litmus-packages/core-any/bundled-trait-bound.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>core.any.construct</code></td>
+  <td><code>litmus-packages/core-any/construct-and-open.accept.json</code>, <code>litmus-packages/core-any/rehide-supertrait.accept.json</code>, <code>litmus-packages/core-any/witness-without-impl.reject.json</code>, <code>litmus-packages/core-any/rehide-outside-bound.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>core.any.witness</code></td>
+  <td><code>litmus-packages/core-any/rehide-destructured.accept.json</code>, <code>litmus-packages/core-any/compound-witness.reject.json</code>, <code>litmus-packages/core-any/key-via-lifetime-parameter.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>core.any.open</code></td>
+  <td><code>litmus-packages/core-any/construct-and-open.accept.json</code>, <code>litmus-packages/core-any/logical-binder-open.accept.json</code>, <code>litmus-packages/core-any/open-enum-payload.accept.json</code>, <code>litmus-packages/core-any/write-through-shared-open.reject.json</code>, <code>litmus-packages/core-any/move-from-borrowed-field.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>core.any.close</code></td>
+  <td><code>litmus-packages/core-any/shared-open-keeps-content.accept.json</code>, <code>litmus-packages/core-any/exclusive-open-forgets-content.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>core.any.exit</code></td>
+  <td><code>litmus-packages/core-any/borrow-into-payload.accept.json</code>, <code>litmus-packages/core-any/consume-before-exit.accept.json</code>, <code>litmus-packages/core-any/linear-payload-leaks.reject.json</code>, <code>litmus-packages/core-any/hidden-type-leaves-open.reject.json</code>, <code>litmus-packages/core-any/held-linear-hidden.reject.json</code>, <code>litmus-packages/core-any/fn-address-at-opened.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>core.any.held</code></td>
+  <td><code>litmus-packages/core-any/held-open.accept.json</code>, <code>litmus-packages/core-any/held-discard-dropped.accept.json</code>, <code>litmus-packages/core-any/held-without-permission-dropped.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>core.any.kernel</code></td>
+  <td><code>litmus-packages/core-any/equal-snapshots-equal-models.accept.json</code>, <code>litmus-packages/core-any/models-unknown.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>core.any.dyn</code></td>
+  <td><code>litmus-packages/core-any/construct-and-open.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>core.syntax.types</code></td>
+  <td><code>litmus-packages/core-any/construct-and-open.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>core.syntax.places</code></td>
+  <td><code>litmus-packages/core-any/construct-and-open.accept.json</code>, <code>litmus-packages/core-any/open-enum-payload.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>core.syntax.statements</code></td>
+  <td><code>litmus-packages/core-any/construct-and-open.accept.json</code>, <code>litmus-packages/core-any/logical-binder-open.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>core.syntax.steps</code></td>
+  <td><code>litmus-packages/core-any/held-open.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>core.syntax.none</code></td>
+  <td><code>litmus-packages/core-any/construct-and-open.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>core.check.put</code></td>
+  <td><code>litmus-packages/core-any/held-open.accept.json</code>, <code>litmus-packages/core-any/held-without-permission-dropped.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>core.dyn.state</code></td>
+  <td><code>litmus-packages/core-any/construct-and-open.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>core.dyn.erasure</code></td>
+  <td><code>litmus-packages/core-any/construct-and-open.accept.json</code>, <code>litmus-packages/core-any/held-open.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>core.dyn.steps</code></td>
+  <td><code>litmus-packages/core-any/construct-and-open.accept.json</code></td>
+</tr>
+</tbody>
+</table>
+<p>Some rows have no rejected example, deliberately. <code>core.any.dyn</code> and the
+revisions of <code>core.dyn.erasure</code> and <code>core.dyn.steps</code> state run-time meaning
+and reject nothing. The revisions of <code>core.syntax.*</code> add forms; a program
+using them wrongly is rejected by the <code>core.any.*</code> check rules, whose rows
+have the rejected examples. <code>core.any.held</code> says how a logical trait value
+is taken apart; what it rejects is rejected by <code>core.any.exit</code>.</p>
+<p>The examples are package cases with paper source, as RFC 0012's are. They
+are source programs, as the examples of chapter 13's other rules are, and
+they also cite the chapter 23 rule a source checker would report. A program
+that only a core checker can reject (a hand-written core program, such as an
+<code>open</code> whose body falls through) is a Lean core litmus program, written with
+the build.</p>
+<h2>Interactions</h2>
+<table>
+<thead>
+<tr>
+  <th>Area</th>
+  <th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Types and interfaces</td>
+  <td>One core type, with binders by position and bound sets in one checked order; <code>Closed</code> in core signatures</td>
+</tr>
+<tr>
+  <td>Contracts, logic and proofs</td>
+  <td>Opened logical binders are fresh variables in <code>L</code>. Proof terms at exits may use facts about opened names; only their propositions leave</td>
+</tr>
+<tr>
+  <td>Ownership and permissions</td>
+  <td>The open place is a home like any open place (<a href="../../spec/13-core/index.html#core.ctx.own">core.ctx.own</a>); logical trait values are constructed by a step and taken apart through a place, so <code>take</code> and <code>put</code> stay the only ways a permission moves between a place and <code>L</code></td>
+</tr>
+<tr>
+  <td>Erasure and runtime behavior</td>
+  <td><code>open</code> reads table addresses from the value and its body is shared code; <code>pack</code> erases</td>
+</tr>
+<tr>
+  <td>Modules, compilation and caching</td>
+  <td>None beyond <code>gen.any.compile</code></td>
+</tr>
+<tr>
+  <td>C interoperability</td>
+  <td>None: a trait value type is not FFI-safe (unchanged)</td>
+</tr>
+<tr>
+  <td>Diagnostics</td>
+  <td>Core errors only; source errors are chapter 23's</td>
+</tr>
+<tr>
+  <td>Trust model and Lean model</td>
+  <td>No new trust. <code>core.sound.statement</code> covers the new forms; the Lean core states <code>open</code> and <code>pack</code> as relations with the other chapter 13 judgements (core conformance step 1)</td>
+</tr>
+</tbody>
+</table>
+<h2>Alternatives</h2>
+<p><strong>Keep #107's forms.</strong> <code>existOpen</code> on an operand and <code>existOpenAt</code> on a place
+with a mode and a payload hold. They are sound as far as the tests reach,
+but they are two forms for one job, and <code>existOpenAt</code> brings a mode and a
+special hold into a core that has no references. Under this RFC #107's
+<code>existOpenAt d &amp;</code> is <code>open d</code> on a <code>&amp;</code>-held place, and <code>existOpen</code> is
+<code>open</code> followed by <code>move p@any</code>.</p>
+<p><strong>Open an operand, not a place.</strong> <code>open o as &lt;S&gt;(x: T) { s }</code> consumes a
+value. It cannot express <code>&amp;</code> and <code>&amp;mut</code> destructures without references in
+the core. A function <code>Ref&lt;k, AnyShow&gt; -&gt; Any&lt;|S: Show| Ref&lt;k, Box&lt;S&gt;&gt;&gt;</code>,
+emitted per trait value type, does not help: its body needs a borrowed open
+itself (or must be trusted), it needs a key from <code>enter</code>, and the <code>&amp;mut</code>
+form loses the write-back of the payload into the trait value.</p>
+<p><strong>A separate form for logical trait values.</strong> <code>open k as &lt;S&gt;(k2) { s }</code> on a
+permission variable saves two statements in erased code but is a second
+elimination form with its own rules.</p>
+<p><strong>Let the body fall through.</strong> <code>open p as &lt;S&gt; { s1 }; s2</code> with an implicit
+end of scope needs the checker to forget what mentions <code>S</code> at the end of
+<code>s1</code>. Ending every path with a jump puts that work on the join point's
+signature, where chapter 13 already does it for <code>case</code>.</p>
+<h2>Prior art</h2>
+<p>Existential types with a scoped <code>unpack</code>, as in Mitchell and Plotkin's
+&quot;Abstract types have existential type&quot; (1988), are the standard
+formulation. Rust has no existentials in its core (MIR); <code>dyn Trait</code> there
+is an unsized type with a vtable pointer, which RFC 0012 rejected. Cyclone's
+existential structs opened by pattern matching are closest to opening a
+place: Grossman, &quot;Existential types for imperative languages&quot; (ESOP 2002),
+shows why a mutable existential place must not let the witness change while
+it is open. Here the witness never changes: writes go to the payload, whose
+type is fixed by the open names, and <code>pack</code> re-forms the value with the same
+witnesses.</p>
+<h2>Unresolved questions</h2>
+<p>The owner decided the choices of
+<a href="../../issues/trait-values-core-shape/index.html">issues/trait-values-core-shape.md</a>
+on 2026-12-10: C1, one block-scoped open of a place; C2, binders by position
+with bound sets in a checked order, which gives equality up to renaming as
+plain equality; C3, logical trait values through a place. C4 (the key gap)
+was settled more generally by RFC 0053.</p>
+<p>Left for the build: the order on bounds is &quot;their printed form&quot;, which is
+precise only once the core's printed form of a bound is fixed for trait
+value types; and how <code>Closed</code> on a logical parameter or result is carried
+in the Lean and Rust core declarations.</p>
+<p><strong>Review.</strong> An independent review of the first draft found four blocking
+problems (payload access taken from the root place alone; a hold on the
+payload outliving the open; the key reading; the test for a logical trait
+value) and eight smaller ones. All were addressed; the key reading became
+RFC 0053. The revision to RFC 0053 and to the owner's C1 to C3 had
+a fresh review on 2026-12-10, which read the current chapter 13 and its Lean
+model and built or ran nothing. Fixed from it: <code>open</code> takes a place with its
+own entry in <code>G</code>, as <code>unpack</code> does, so no enclosing place stays whole; the
+access is recorded at the <code>open</code> and holds overlapping the place are not
+released in the body; the exit rule names what must not mention an opened
+name and says the opened logical variables leave <code>L</code>; <code>Closed</code> is checked
+wherever a bound is (calls, steps, <code>enter</code>, function addresses, type
+applications, impl selection); <code>absurd</code> and both forms of <code>return</code> are
+covered. The owner then decided (2026-12-10) the order of a binder's bounds, which
+the review found unstable under substitution in the first wording (sorting
+by printed form flips or collides for <code>S: Into&lt;X&gt; + Into&lt;Y&gt;</code> at <code>X = Y</code>): a
+binder names each trait at most once, and bounds sort by trait declaration.
+This narrows <code>gen.any.type</code>; a bundling trait with both bounds as
+supertraits is the workaround. The owner also decided (2026-12-10) that the core's run time
+carries the witnesses in the value and <code>open</code> binds them as type arguments
+are bound; tables belong to erasure, which proves them faithful as it does
+for shared generic code. And (2026-12-10) that an accessor may return a borrow into the
+payload whose type mentions no opened name, as <code>gen.any.scope</code> allows: the
+<code>open</code> is then closed when the caller releases the borrow, as part of the
+hold's restoration (<code>core.any.exit</code>). And (2026-12-10) that a logical trait
+value is always a linear variable of <code>L</code>, opaque to the kernel, even when
+its body holds no permission: one path through <code>put</code>, <code>open</code> and <code>take</code>,
+no existential in the kernel and no larger universe (<code>core.any.held</code>,
+<code>core.any.kernel</code>). With that, every question from the review is settled.</p>
+<p>A second fresh review (2026-12-10) of these four changes found eight
+problems, all fixed: the class of a logical trait value is the one
+<code>gen.any.class</code> gives, not &quot;every bound <code>Discard</code>&quot;; a returned borrow
+restores the content from the access recorded at the <code>open</code>, requires the
+payload whole except for the returned places, passes the holds it depends
+on, and closes the open innermost first on release; the core's machine
+gains a witness cell and type bindings in frames, with logical witnesses
+erased; <code>take</code>, <code>put</code> and the step list are revised for logical trait
+values; the kernel's opaque type is indexed so that substitution gives the
+same type as writing the closed type.</p>
+<p>Examples added after the first review: re-hiding under a trait outside the
+original bound (rejected) and under a supertrait (accepted), a function
+address at an opened name, a borrow into the payload, the bound order, and
+logical trait values with and without a linear class. The remaining cases
+it asked for (<code>pack</code> with the payload moved out, an exit with a hold on the
+payload, nested and repeated <code>open</code>, <code>Closed</code> at core calls) have no source
+form distinct from existing cases and become core-level tests of the Lean
+model in the build. Two existing cases (<code>linear-payload-leaks.reject</code>,
+<code>move-from-borrowed-field.reject</code>) are also rejected by ordinary move rules;
+the Lean tests will check that <code>core.any.exit</code> alone rejects their core form.
+The review did not check how a <code>logic fn</code> body that
+mentions a permission is checked in the core, nor the spike's <code>Exist</code>,
+<code>Held</code> and <code>Layout</code> models.</p>
+<p><strong>Implementation sequence.</strong> On the chapter 13 pipeline, fresh: state the
+type, construction, <code>open</code>, <code>pack</code> for trait values, the step and
+<code>core.any.witness</code> as relations and in the executable checker of the Lean
+core model (<code>lean/Proverb/CoreSpec</code>); port the 28 core programs of the
+closed PR #107 as the starting corpus, keeping each outcome that the
+accepted rules keep; then the Rust core (<code>core/src/chapter13</code>) under the
+differential test against the model; then elaboration and erasure. Verified
+by the Lean litmus run, the differential test, and for each rule a weakened
+checker that the suite notices.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

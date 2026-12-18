@@ -1,0 +1,166 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How trait values appear in the core · Proverb</title>
+<meta name="description" content="How trait values appear in the core · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/trait-values-core-shape.md">View source ↗</a></div>
+<h1>How trait values appear in the core</h1>
+<article><ul>
+<li><strong>Kind:</strong> decision</li>
+<li><strong>Status:</strong> closed</li>
+<li><strong>Closed by:</strong> the owner, 2026-12-10, accepting RFC 0022 (PR #169)</li>
+<li><strong>Blocks:</strong> rebasing build PR #107's core onto the conformed core (<a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/core-conformance.md">core-conformance</a>); does not block core conformance itself</li>
+<li><strong>Rules:</strong> <code>gen.any.keys</code>, <code>core.any.type</code>, <code>core.any.construct</code>, <code>core.any.witness</code>, <code>core.any.open</code>, <code>core.any.close</code>, <code>core.any.exit</code>, <code>core.any.held</code>, <code>core.any.dyn</code>, <code>core.syntax.none</code></li>
+</ul>
+<h2>Question</h2>
+<p>RFC 0012 says the core has &quot;an existential type with an introduction and a
+statement that eliminates it by binding type variables for a block&quot;, and no
+more. RFC 0022 proposes the forms. Four choices are the owner's.</p>
+<h3>C1. The form of the elimination</h3>
+<ul>
+<li><strong>(a) One block-scoped open of a place</strong> (recommended):
+<code>open p as &lt;S..&gt; { s }</code>, closed by <code>pack p</code>. By value is moving <code>p@any</code> out;
+<code>&amp;</code> and <code>&amp;mut</code> are opening a place that is only readable or writable. The
+body never falls through, so the scope rule is the scoping of join points.</li>
+<li><strong>(b) #107's two forms:</strong> <code>existOpen</code> on an operand, by value, and
+<code>existOpenAt</code> on a place with a mode and a payload hold. Works today but
+is two forms for one job and brings a mode and a special hold into a core
+without references.</li>
+<li><strong>(c) Open an operand only,</strong> with borrowed destructures as library
+functions. Not expressible: such a function is generic over the trait value
+type's shape.</li>
+</ul>
+<h3>C2. Equality of trait value types in the core</h3>
+<ul>
+<li><strong>(a) Up to renaming of binders, bounds as sets</strong> (recommended), as
+<code>gen.any.type</code> says of source types.</li>
+<li><strong>(b) Syntactic,</strong> with elaboration choosing binder names (what #107
+does). Correctness then rests on an unchecked convention of elaboration,
+and serialized core input written another way is wrongly rejected.</li>
+</ul>
+<p>On 2026-12-07 the owner left this to the agent's judgement, keeping (b) if
+unsure (see the log). RFC 0022 departs from that deliberately and
+recommends (a), so the choice is put back to the owner.</p>
+<h3>C3. Logical trait values (<code>gen.any.held</code>)</h3>
+<ul>
+<li><strong>(a) Through a place</strong> (recommended): construct by a resource step; take
+apart by <code>put</code> into a place, <code>open</code>, <code>take</code> from <code>p@any</code>. No second
+elimination form.</li>
+<li><strong>(b) A second open on a permission variable,</strong> <code>open k as &lt;S&gt;(k2) { s }</code>.
+Shorter erased code, a second form with its own rules.</li>
+</ul>
+<h3>C4. Lifetime parameters as keys (<code>gen.any.keys</code>)</h3>
+<p><code>gen.any.keys</code> counts <code>using</code> keys, not a generic function's lifetime
+parameters, so <code>fn wrap&lt;k: Lifetime&gt;(r: Ref&lt;k, Set&lt;u32&gt;&gt;) -&gt; AnyShow</code>
+can hide <code>Keep&lt;k&gt;</code>, and a caller can instantiate <code>k</code> with a <code>using</code> key:
+the decided case <code>key-through-signature.reject</code> with the construction moved
+behind a generic function. See
+<a href="../../issues/trait-values-key-parameters/index.html">trait-values-key-parameters</a>.</p>
+<ul>
+<li><strong>(a) Count lifetime parameters as keys</strong> (recommended): the revision in
+<code>spec/25-proposed-core-trait-values.md</code>. A generic function can still hide
+a type mentioning <code>k</code> if the trait value type mentions <code>k</code>, for example by
+<code>Needs = Alive(k)</code>.</li>
+<li><strong>(b) Make lifetime parameters non-<code>Prebuilt</code> instead.</strong> Rejects the same
+programs through <code>gen.any.prebuilt</code>, but conflates two rules the spike keeps
+apart.</li>
+</ul>
+<h2>Log</h2>
+<h3>2026-12-07, owner, project thread (C2)</h3>
+<p>Asked whether the core should compare trait value types up to renaming of
+binders, the owner answered: &quot;I don't know about this - defer to your
+judgement? If unsure, better to keep it the way it is - can be changed
+later.&quot;</p>
+<h3>2026-12-08, RFC 0022 (draft)</h3>
+<p>Opened with RFC 0022 after the core conformance task made chapter 13 the
+target for the core. The owner ranked trait values fourth (after the audit
+fixes, the rest of the handoff and std), so #107 is not rebased until the
+core rework lands; this issue settles the shape it is rebased into. An
+independent review of the draft found the gap behind C4.</p>
+<h3>2026-12-10, owner, project thread</h3>
+<p>On a decision card listing the three recommendations (&quot;One open on a place
+closed by pack; binders stored by position with bounds in checked canonical
+order, so type equality is plain equality; logical trait values go through a
+place&quot;), the owner chose &quot;Take all three recommendations&quot;. So C1 is (a); C2
+is equality up to renaming, obtained by positions and one checked order of
+bounds, with no separate comparison; C3 is (a). C4 was settled by RFC 0053
+(accepted the same day) with a general rule on open names instead of either
+option here. Build PR #107 was closed at the owner's decision; the build
+starts fresh on the chapter 13 pipeline.</p>
+<h3>2026-12-10, owner, project thread (bound order)</h3>
+<p>A fresh review found that ordering bounds by printed form is not stable
+under substitution (<code>S: Into&lt;X&gt; + Into&lt;Y&gt;</code> at <code>X = Y</code>). On a decision card
+the owner chose &quot;One bound per trait, order by trait&quot;: a binder names each
+trait at most once and bounds sort by trait declaration, with a bundling
+trait as the workaround for repeats (&quot;Sounds good let's lock it in&quot;).</p>
+<h3>2026-12-10, owner, project thread (run time)</h3>
+<p>On a decision card the owner chose &quot;Core carries types, erasure makes
+tables&quot;: a core trait value holds its witnesses, <code>open</code> binds them in the
+frame like type arguments, and tables appear only in erasure (&quot;Let's do A&quot;).</p>
+<h3>2026-12-10, owner, project thread (borrow into the payload)</h3>
+<p>On a decision card the owner chose &quot;Allow it, closed when the borrow ends&quot;:
+an accessor may return a borrow into a trait value's payload whose type
+mentions no opened name, and the open is closed when the caller releases it
+(&quot;yep&quot;, after asking for the downside: one more kind of pending restoration
+in the accessor rules and the Lean model).</p>
+<h3>2026-12-10, owner, project thread (logical trait values in the kernel)</h3>
+<p>On a decision card the owner chose &quot;Always held, opaque to the kernel&quot;: a
+logical trait value is always a linear variable of <code>L</code> going through
+put/open/take, even when it holds no permission, and the kernel sees only an
+opaque type (&quot;sure&quot;).</p>
+<h3>2026-12-10, owner, project thread (acceptance)</h3>
+<p>The owner accepted RFC 0022 (&quot;yep to both macro and dyn question&quot;, answering
+whether to accept it). Its rules are chapter 25; its revisions to chapters
+13 and 23 are applied. This issue is closed.</p>
+<h3>2026-12-10, owner, project thread (the open statement writes its type)</h3>
+<p>Found in the Lean build (PR 172): the model's <code>open</code> carries the type of the
+place it opens, so the opened names and their bounds are in scope before the
+body is checked, with no second pass. Asked whether this is core only and
+what it costs (one interned type per <code>open</code>, one equality check, one more
+field for the Lean and Rust checkers to agree on), the owner agreed to keep
+it and to amend chapter 25's syntax (&quot;sounds good&quot;). <code>core.any.open</code> and the
+core's syntax now write <code>open p: U as &lt;S.., a..&gt; { s }</code>. RFC 0022's text is
+left as accepted; this entry and the changelog record the change.</p>
+<h3>2026-12-10, owner, project thread (kernel constant and logical snapshots)</h3>
+<p>Two decision cards from the Lean build (PR 172). The kernel's opaque type of
+a run-time trait value type is an opaque definition whose body is never
+unfolded, not a trusted constant (&quot;Opaque definition, no new trust&quot;). The
+snapshot of a logical trait value has the unit type, as every permission's
+does, and not the opaque type (&quot;Unit, like every permission&quot;);
+<code>core.any.held</code> and <code>core.any.kernel</code> are amended to say so.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

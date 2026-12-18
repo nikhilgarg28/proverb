@@ -1,0 +1,1034 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RFC 0012: Trait values · Proverb</title>
+<meta name="description" content="RFC 0012: Trait values · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/rfcs/0012-trait-values.md">View source ↗</a></div>
+<h1>RFC 0012: Trait values</h1>
+<article><ul>
+<li><strong>Status:</strong> accepted</li>
+<li><strong>Issue:</strong> issues/trait-values.md</li>
+<li><strong>Supersedes:</strong> none</li>
+</ul>
+<h2>Summary</h2>
+<p>A trait value holds a value of some type that implements a bound, together
+with that implementation. The type itself is hidden: it is not known
+statically. This RFC adds:</p>
+<ul>
+<li>trait value types <code>Any&lt;|S: B| Body&gt;</code>;</li>
+<li>their constructor, <code>Any(e)</code>, which works like a tuple struct's constructor;</li>
+<li>the irrefutable pattern <code>Any::&lt;T&gt;(p)</code>, which takes a trait value apart
+in <code>let</code> or <code>match</code> and names its hidden type for a scope;</li>
+<li>a derived marker, <code>LayoutIndependent(T)</code>, for types whose runtime layout
+does not depend on a parameter;</li>
+<li>a class, <code>Prebuilt</code>, for type parameters whose dictionaries may be stored.</li>
+</ul>
+<p>It revises <code>gen.no-dyn</code>, which today excludes trait values, and
+<code>core.syntax.none</code>, so that the core has an existential type.</p>
+<p>Accepting it authorizes the rules of <a href="../../spec/23-trait-values/index.html">chapter 23</a>
+and the two marked revisions. Questions left open are recorded in
+<a href="../../issues/trait-values/index.html">issues/trait-values.md</a>. Nothing here has
+been parsed, checked or run: the examples are paper fixtures. They depend on
+two things not yet in Proverb:</p>
+<ul>
+<li>the <code>Box</code> declaration given under &quot;Assumed library&quot;;</li>
+<li>tuple structs (<a href="../../issues/tuple-structs/index.html">issues/tuple-structs.md</a>),
+in one example.</li>
+</ul>
+<h2>Motivation</h2>
+<p>A program that keeps handlers of different types in one collection cannot
+be written today. Each <code>move</code> closure and each handler struct is its own
+type, and <code>Vec&lt;T&gt;</code> holds one type.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>trait Handler {
+    type Needs;
+    fn handle(&amp;mut self, ev: u32) needs(&amp;Needs);
+}
+
+struct Logger { lines: u32 }
+struct Latest { last: u32 }
+impl Handler for Logger { type Needs = (); fn handle(&amp;mut self, ev: u32) { self.lines = self.lines + 1; } }
+impl Handler for Latest { type Needs = (); fn handle(&amp;mut self, ev: u32) { self.last = ev; } }
+
+type AnyHandler = Any&lt;|S: Handler&lt;Needs = ()&gt;| Box&lt;S&gt;&gt;;
+
+fn setup() -&gt; Vec&lt;AnyHandler&gt; {
+    let mut hs: Vec&lt;AnyHandler&gt; = Vec::new();
+    hs.push(AnyHandler(Box::new(Logger { lines: 0 })));
+    hs.push(AnyHandler(Box::new(Latest { last: 0 })));
+    hs
+}
+
+fn dispatch(hs: &amp;mut Vec&lt;AnyHandler&gt;, ev: u32) {
+    for h in &amp;mut hs {
+        let AnyHandler(b) = h;          // b: an exclusive alias of a Box of the hidden type
+        b.handle(ev);
+    }
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>The repository already pays for this absence in three places:</p>
+<ul>
+<li>The design of owning closures records that a <code>Vec</code> of callbacks with
+different bodies needs trait values.</li>
+<li>The asynchronous runtime design moves a scheduler's queue of tasks with
+different result types into the trusted fiber layer for the same reason.
+The absence therefore enlarges the trusted base.</li>
+<li>Release builds specialize everything, so a library that wants one copy of
+its code instead of one per type has no way to ask for it.</li>
+</ul>
+<p>The same construct also covers a case no boxed design reaches: a whole
+column of one hidden element type, dispatched once per column.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>trait Column { fn sum(xs: &amp;[Self]) -&gt; u64; }
+type AnyColumn = Any&lt;|S: Column| Vec&lt;S&gt;&gt;;      // one contiguous Vec; one hidden type for all its elements</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<h2>Design</h2>
+<h3>The type</h3>
+<p><code>Any&lt;|S: B| Body&gt;</code> takes a function from types to types. The binder list
+names the hidden types, and the body uses them.</p>
+<ul>
+<li><p><strong>Binders.</strong> Each binder is either:</p>
+<ul>
+<li>a runtime type with a bound, written as on a type parameter and naming
+at least one trait, with associated-type equalities and <code>?Discard</code>
+allowed; or</li>
+<li>an opaque logical parameter (<code>a: AllocId</code>, <code>k: Lifetime</code>).</li>
+</ul>
+<p>A logical binder costs nothing at run time.</p>
+</li>
+<li><p><strong>Body.</strong> A runtime type in which every bound type name occurs at least
+once outside a projection.</p>
+</li>
+<li><p><strong>A value</strong> is a value of the body with each name replaced, together with
+the implementations of the bounds.</p>
+</li>
+</ul>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>type AnyShow = Any&lt;|S: Show| Box&lt;S&gt;&gt;;                          // owned, on the heap
+Any&lt;|S: Show| Ref&lt;k, S&gt;&gt;                                       // borrowed
+Any&lt;|S: Read + Write| Box&lt;S&gt;&gt;                                  // two traits
+Any&lt;|S: Handler&lt;Needs = Alive(k)&gt;| Box&lt;S&gt;&gt;                     // associated types fixed
+Any&lt;|S: Job + ?Discard| Box&lt;S&gt;&gt;                                // a hidden type that may be linear
+Any&lt;|S: Column| Vec&lt;S&gt;&gt;                                        // a column of one hidden element type
+Any&lt;|S: Show, a: AllocId| BoxIn&lt;a, S&gt;&gt;                         // an allocator identity hidden too</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p><strong>Name.</strong> <code>Any</code> is a name in the prelude, not a keyword. In the type
+namespace it is the one type former whose argument is a binder list with a
+body. In the value namespace it is the constructor. A program may shadow it
+as it may any prelude name.</p>
+<p><strong>Equality.</strong> Two trait value types are equal when two things hold:</p>
+<ul>
+<li>their binders have the same bounds, with the same traits, associated-type
+equalities and <code>?Discard</code>, in any order and with no supertraits added;</li>
+<li>their bodies are equal up to renaming the binders.</li>
+</ul>
+<p>So <code>Any&lt;|S: Ord| Box&lt;S&gt;&gt;</code> and <code>Any&lt;|S: Ord + Eq| Box&lt;S&gt;&gt;</code> are different
+types.</p>
+<p><strong>A trait is not a type.</strong> <code>Box&lt;dyn Show&gt;</code> and <code>Box&lt;Show&gt;</code> are rejected.</p>
+<h3>Layout</h3>
+<p>A trait value must behave like any value without being opened: it is
+stored, moved, passed and dropped. That needs one layout for every hidden
+type. The rule therefore states the property directly: <strong>the body's runtime
+layout does not depend on any bound type name.</strong> Erased parts never matter.
+Moving, dropping and comparing snapshots then need nothing beyond what
+follows.</p>
+<p>The rest is declared rather than inferred. A struct or enum states, for
+each parameter it keeps out of its layout, that its layout is independent
+of that parameter:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>#[derive(LayoutIndependent(T))]
+struct Handle&lt;a: AllocId, T&gt; { at: Addr, tok: PointsTo&lt;T&gt;(at) }     // one address at run time</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>The compiler checks the claim against the type's own runtime fields. Each
+field's type may mention the parameter only where that type is itself
+<code>LayoutIndependent</code>:</p>
+<ul>
+<li>the built-in <code>Ptr</code> is;</li>
+<li>the standard <code>Box</code>, <code>BoxIn</code>, <code>Ref</code>, <code>RefMut</code>, <code>Vec</code> and <code>VecIn</code> declare it
+for their element parameter;</li>
+<li>a parameter that occurs only in erased fields may be declared.</li>
+</ul>
+<p>A body meets the layout rule when every occurrence of a bound type name in
+its runtime part is in such a position:</p>
+<table>
+<thead>
+<tr>
+  <th>Body</th>
+  <th></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>Box&lt;S&gt;</code>, <code>Ref&lt;k, S&gt;</code>, <code>Vec&lt;S&gt;</code></td>
+  <td>Accepted</td>
+</tr>
+<tr>
+  <td><code>Option&lt;Box&lt;S&gt;&gt;</code>, <code>(Box&lt;S&gt;, u32)</code></td>
+  <td>Accepted: <code>Option</code> and tuples are laid out from their parts</td>
+</tr>
+<tr>
+  <td><code>Holder&lt;S&gt;</code>, where <code>Holder</code> declares <code>LayoutIndependent(T)</code></td>
+  <td>Accepted</td>
+</tr>
+<tr>
+  <td><code>S</code>, <code>(S, u32)</code>, <code>[S; 4]</code></td>
+  <td>Rejected</td>
+</tr>
+<tr>
+  <td><code>Holder&lt;S&gt;</code>, where <code>Holder</code> declares nothing</td>
+  <td>Rejected</td>
+</tr>
+</tbody>
+</table>
+<p>The marker is a public commitment. A type that later stores its parameter
+inline cannot keep it, and users' trait value types depend on it. That is
+why it is declared and not inferred, and why a library's private fields
+never decide which programs are accepted. Hidden types are always sized,
+so a borrowed body is one address.</p>
+<h3>Classes, snapshots and models</h3>
+<p><strong>Classes.</strong> A trait value type has the classes its body has when each bound
+type name is a type parameter so bounded. A bound type name is <code>Discard</code>
+unless the bound says <code>?Discard</code>. So <code>Any&lt;|S: Show| Box&lt;S&gt;&gt;</code> may be dropped.
+<code>Any&lt;|S: Job + ?Discard| Box&lt;S&gt;&gt;</code> is linear, and must be taken apart and
+consumed.</p>
+<p><strong>Snapshot, model and <code>Held</code>.</strong> Each type has a snapshot
+(<code>types.logical.snapshot</code>), one model (<code>types.logical.model</code>) and a <code>Held</code>.
+For a trait value, the snapshot and the model are values of opaque logical
+types that depend only on the trait value type. The <code>Held</code> is not opaque; it
+is described below.</p>
+<ul>
+<li>Equal snapshots have equal models, and nothing else is known.</li>
+<li>After a construction, and after an exclusive or by-value destructure
+ends, the content is a new term with no facts about it. As after any
+write, facts about the earlier content, and snapshots captured before the
+destructure, stay true of that earlier content.</li>
+<li>A shared destructure leaves the content as it was, because a <code>&amp;</code> access
+returns what went in.</li>
+</ul>
+<p>From outside, a <code>Vec</code> of trait values has a sequence of opaque values as its
+model: its length is known, its elements are not. The object logic sees
+only opaque types. The Lean model's semantics interprets the snapshot type
+as a dependent pair of a type and a snapshot of the body. That pair sits one
+universe up in the metatheory, not in the logic programs use.</p>
+<p><strong><code>Held</code> is itself a trait value.</strong> <code>Held&lt;Any&lt;|S: B| Body&gt;&gt;</code> is the logical
+trait value type <code>Any&lt;|S: B| Held&lt;Body&gt;&gt;</code>. The <code>Held</code> of <code>Any(e)</code> is
+<code>Any(held(e))</code>. Erased code builds and takes it apart with the constructor and
+pattern above, under the same key, freshness and scope rules. It has no
+runtime representation, so it needs no dictionary, no layout rule and no
+<code>Prebuilt</code> witness. This is what lets an arena release trait values by its
+erased walk (<code>mem.containers.release</code>):</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>type Node&lt;a: AllocId&gt; = Any&lt;|S: Show| BoxIn&lt;a, S&gt;&gt;;
+
+logic fn dissolve_node&lt;a: AllocId&gt;(h: Held&lt;Node&lt;a&gt;&gt;, book: &amp;mut Book&lt;a&gt;)
+    gives(@(final(book).outstanding() + 1 === book.outstanding()))
+{
+    let Any::&lt;S&gt;(b) = h;                       // Held&lt;BoxIn&lt;a, S&gt;&gt;
+    let inner = abandon(b.ptr) # (b.cell);     // Held&lt;S&gt;: S is Discard, so it may be dropped
+    book.free(b.block, as_bytes(..));
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>At the hidden type the walk has exactly what the bound gives. Without
+<code>?Discard</code>, <code>Held&lt;S&gt;</code> holds nothing linear and is dropped. With <code>?Discard</code>, the
+bound must also give a way to end it, such as <code>Dissolve&lt;a&gt;</code>. A bound
+<code>Job + ?Discard</code> alone cannot be released, and should not be: some of its
+values hold obligations that nothing discharges.</p>
+<p>An opaque <code>Held</code> was considered and rejected (decision 13 in the issue). It
+cannot be released even for <code>Any&lt;|S: Show| BoxIn&lt;a, S&gt;&gt;</code>: the box's block
+makes the <code>Held</code> linear whatever <code>S</code> is. Releasing through the dictionary
+only when the bound includes <code>Dissolve</code> covers the second case and still
+rejects the first. The Lean spike (<a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/spikes/any-lean/README.md">spikes/any-lean</a>)
+proves all three rules sound and compares what each accepts.</p>
+<p>The construction fact equates a destructured <code>S</code> with the witness in the
+model. So a destructured type is only <em>not known</em> to equal another type
+(<code>gen.any.destructure.fresh</code>). A fact that it differs from one would
+contradict it.</p>
+<h3>Construction</h3>
+<p>A trait value has exactly one constructor: the type itself, called as a
+tuple struct's constructor is, with one argument. An alias of a trait value
+type is its constructor too.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>let d = AnyShow(Box::new(Point { x: 1 }));                    // the alias names the target
+let e: AnyShow = Any(Box::new(Point { x: 1 }));                // bare Any takes the expected type
+hs.push(AnyHandler(Box::new(Logger { lines: 0 })));</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>Bare <code>Any(e)</code> needs an expected trait value type. It can come from:</p>
+<ul>
+<li>a type annotation;</li>
+<li>a declaration;</li>
+<li>the type of a parameter at a call;</li>
+<li>the result type of the enclosing function.</li>
+</ul>
+<p>The rest of the check:</p>
+<ul>
+<li><strong>Finding the witnesses.</strong> The type of <code>e</code> is matched against the body
+to find a witness for each binder: a type <code>C</code> for a type binder, or a
+logical value for a logical binder (an <code>AllocId</code>, a <code>Lifetime</code>). Only
+occurrences outside projections are used, so a projection is never
+reversed, for the reason <code>ops.try.target</code> gives.</li>
+<li><strong>What a type witness <code>C</code> must satisfy</strong>, where the constructor is written:<ul>
+<li>its implementations of the bound;</li>
+<li>the bound's associated-type equalities;</li>
+<li><code>Discard</code>, unless the bound says <code>?Discard</code>. Otherwise a linear value
+could be wrapped in a value that may be dropped.</li>
+</ul>
+</li>
+<li><strong>Ownership.</strong> The constructor takes <code>e</code> by value.</li>
+<li><strong>What may be a witness.</strong> Prebuilt dictionaries and the visibility of
+keys restrict this further, as set out below.</li>
+</ul>
+<p><strong>Upcasting is construction again.</strong> A destructured hidden type satisfies
+any supertrait of its bound:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>fn widen(d: Any&lt;|S: Ord| Box&lt;S&gt;&gt;) -&gt; Any&lt;|S: Eq| Box&lt;S&gt;&gt; {
+    let Any(b) = d;
+    Any(b)
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p><strong>Callbacks.</strong> A <code>move</code> closure implements a one-method trait where a type
+parameter with that bound is expected (<code>fn.closure.move.trait</code>). A small
+helper with a bounded parameter therefore turns closures into trait values
+under the existing rules:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>fn handler&lt;F: Handler&lt;Needs = ()&gt; + Prebuilt&gt;(f: F) -&gt; AnyHandler { AnyHandler(Box::new(f)) }
+
+hs.push(handler(move |ev| { .. }));</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<h3>Prebuilt dictionaries</h3>
+<p>A trait value keeps the address of a dictionary for as long as it lives, so
+every such dictionary must exist for the whole run. It is either a constant
+in the program, or a dictionary that another trait value already refers
+to. That holds when each type witness <code>C</code> given to a constructor is one of
+these:</p>
+<ul>
+<li><strong>exactly a type introduced by a destructure</strong>: its dictionaries are the
+ones its trait value refers to. This is how upcasting and re-wrapping
+work;</li>
+<li><strong>a type whose dictionaries are constants</strong>: one that mentions no
+destructured type, and no type parameter except parameters bounded by
+<code>Prebuilt</code>.</li>
+</ul>
+<p>Nothing else is a witness. <code>Pair&lt;T&gt;</code> for a destructured <code>T</code> is not, and
+neither is a <code>move</code> closure that captures a value of type <code>T</code>: their
+dictionaries would have to be built at run time.</p>
+<p><strong><code>Prebuilt</code> is a class for closed types.</strong> A type has it when it mentions
+no destructured type, no <code>using</code> key, and no type parameter that lacks it.
+It is Rust's <code>T: 'static</code> extended to hidden types: nothing local to a
+block. A bound requests it, and it is checked where a generic declaration
+is instantiated:</p>
+<ul>
+<li><strong>Concrete types without keys</strong> satisfy it: <code>Point</code>, <code>Vec&lt;u32&gt;</code>, and
+<code>Logged&lt;Point&gt;</code>.</li>
+<li><strong>A destructured <code>T</code> does not</strong>, and neither does anything built around
+it.</li>
+<li><strong>A type that mentions a <code>using</code> key does not</strong>, such as <code>Keep&lt;k&gt;</code>.</li>
+</ul>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>fn wrap&lt;C: Show + Prebuilt&gt;(c: C) -&gt; AnyShow { AnyShow(Box::new(c)) }          // accepted
+fn wrap2&lt;C: Show&gt;(c: C) -&gt; AnyShow { AnyShow(Box::new(c)) }                   // rejected: C is not Prebuilt
+
+fn logged&lt;H: Handler&lt;Needs = ()&gt; + Prebuilt&gt;(h: H) -&gt; AnyHandler {
+    AnyHandler(Box::new(Logged { inner: h, calls: 0 }))                       // accepted: Logged&lt;H&gt; is closed
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>The class closes two routes through which generic code could otherwise hide
+what its callers pass in:</p>
+<ul>
+<li><strong><code>Pair&lt;C&gt;</code> for a <code>C</code> that is secretly a destructured <code>T</code>.</strong> A generic
+helper <code>pair_up&lt;C: Prebuilt&gt;</code> cannot be called with <code>T</code>, so no dictionary
+for <code>Pair&lt;T&gt;</code> is ever needed.</li>
+<li><strong>A caller's <code>using</code> key.</strong> <code>wrap(Keep { r, .. })</code> is rejected, because
+<code>Keep&lt;k&gt;</code> is not <code>Prebuilt</code>. Without this, <code>wrap</code> would hide <code>k</code> in an
+<code>AnyShow</code>.</li>
+</ul>
+<p>A destructured value can still be re-wrapped directly where it was opened:
+<code>AnyShow(b)</code>.</p>
+<p><strong>Compilation follows from closedness.</strong> A generic function that builds a
+trait value whose witness mentions a type parameter, such as <code>logged</code> above,
+is specialized in every profile. Its witness is then a closed concrete type,
+so every program constructs finitely many witness lists, and each
+destructure can be compiled once for each of them (<code>gen.any.compile</code>).</p>
+<p><strong>Decorators.</strong> In generic code, a decorator wraps a <code>Prebuilt</code> parameter
+(<code>Logged&lt;H&gt;</code>). Around an opened value, it wraps the trait value instead
+(<code>Logged&lt;AnyHandler&gt;</code>), at the cost of one more dispatch per call.</p>
+<p><strong>Why reject rather than build.</strong> Building dictionaries at run time would
+need one of two things: a runtime cache, with global state and memory that
+is never freed, or a dictionary stored with each value. A loop that wraps a
+value in <code>Pair</code> again on every pass would also grow types without bound,
+which <code>gen.recursion</code> already rejects at compile time. The language can
+relax this later without changing any accepted program. One such
+relaxation is recorded as planned
+(<a href="../../issues/frame-local-dictionaries/index.html">issues/frame-local-dictionaries.md</a>).
+A trait value confined to a key's block in the current function cannot
+outlive that frame, so it could use dictionaries built on the stack.</p>
+<h3>Keys hidden in a type</h3>
+<p>A hidden type may mention a <code>using</code> key, for example a struct holding a
+<code>Ref&lt;k, ..&gt;</code> lent in a <code>using</code> block. The escape rules (<code>ops.using.key</code>,
+<code>gen.any.scope</code>) are checked on types. So a key that only the hidden type
+mentions would leave its block as soon as the value passed through a
+signature that does not show it:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>fn store(v: &amp;mut Vec&lt;AnyShow&gt;, d: AnyShow) { v.push(d); }
+
+fn leak(v: &amp;mut Vec&lt;AnyShow&gt;, set: &amp;Set&lt;u32&gt;) {
+    using r = set.lend();
+    store(&amp;mut v, AnyShow(Box::new(Keep { r, n: 0 })));   // rejected: Keep&lt;k&gt; mentions k, AnyShow does not
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>So every <strong>dependency</strong> of a witness must be mentioned by the trait value
+type being constructed. The dependencies of a type are the <code>using</code> keys and
+destructured types it mentions. A witness that is exactly a destructured
+type is the one exception: its dependencies are those of the trait value
+type it came from. Three things follow:</p>
+<ul>
+<li><strong>Re-wrapping and upcasting work.</strong> The destructured type itself is being
+hidden again, so it need not appear.</li>
+<li><strong>A borrow it may carry stays visible.</strong> Upcasting
+<code>Any&lt;|S: Handler&lt;Needs = Alive(k)&gt; + Show| Box&lt;S&gt;&gt;</code> to
+<code>Any&lt;|S: Show| Box&lt;S&gt;&gt;</code> inside <code>k</code>'s block is rejected, because the
+hidden value may hold <code>k</code>.</li>
+<li><strong>A <code>using</code> key cannot itself be hidden</strong> as the witness of a logical
+binder.</li>
+</ul>
+<p>A key gets into the type through the bound, as in
+<code>Handler&lt;Needs = Alive(k)&gt;</code>, and the ordinary rule then confines the trait
+value to that key's block.</p>
+<p><strong>Permissions and lifetimes.</strong> A hidden type that must be <em>given</em> <code>Alive(k)</code>
+says so in <code>Needs</code>. A hidden type may instead <em>own</em> the permissions it uses,
+as any struct may.</p>
+<h3>Destructuring</h3>
+<p>The pattern <code>Any(p)</code>, or <code>Alias(p)</code>, matches every trait value, so it is
+irrefutable. It may appear in <code>let</code>, in <code>match</code> and nested inside other
+patterns. <code>Any::&lt;T&gt;(p)</code> also names the hidden types and logical values,
+with one name per binder, in order. <code>_</code> leaves a binder unnamed. A named
+logical value is a new logical variable, of which nothing is known beyond
+its type.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>let AnyShow(b) = &amp;d;                     // shared: b aliases d&#39;s body; hidden type unnamed
+let Any::&lt;T&gt;(b) = &amp;mut d;                // exclusive; named T
+let AnyShow(x) = d;                      // by value: d is consumed, x owns the body
+let Any::&lt;S, a&gt;(x) = arena_value;        // two binders
+match &amp;s {
+    Shape::Custom(Any::&lt;T&gt;(b)) =&gt; b.draw(),
+    Shape::Circle(r) =&gt; ..,
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p><strong>Modes.</strong> The mode is the scrutinee's, as for any pattern. By value, the
+trait value is consumed and nothing is restored. Under <code>&amp;</code> or <code>&amp;mut</code>, the
+pattern binds aliases of the body, and the alias rules (<code>values.alias</code>)
+govern them:</p>
+<ul>
+<li>their extent runs to the end of the block;</li>
+<li>exclusivity is as for any alias;</li>
+<li>an exclusive alias must be whole at exit.</li>
+</ul>
+<p>When an exclusive or by-value destructure ends, the trait value's content
+is a new opaque term.</p>
+<p><strong>A hidden logical value inside the scope</strong> works like a logical
+parameter. For example, a destructured allocator identity <code>b</code> ties the
+destructured allocator to the vector it allocates for:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>type Pool = Any&lt;|a: AllocId, A: Allocator&lt;a&gt;| (Box&lt;A&gt;, VecIn&lt;a, u32&gt;)&gt;;
+
+fn add(p: &amp;mut Pool, x: u32) {
+    let Any::&lt;b, B&gt;((alloc, v)) = p;     // b: a new AllocId; alloc: &amp;mut Box&lt;B&gt;, B: Allocator&lt;b&gt;; v: &amp;mut VecIn&lt;b, u32&gt;
+    v.push(&amp;mut *alloc, x);
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p><strong>The hidden type inside the scope</strong> satisfies its bound exactly as a type
+parameter so bounded does inside a generic body. Its methods, contracts,
+laws, associated types and logic functions are all available, and generic
+code may be called with it. That includes generic methods of the bound.</p>
+<p><strong>New names only.</strong> A type a destructure introduces is not known to equal any
+other type, including the one introduced by another destructure of the same
+trait value. Nor is it known to differ from one. A name in <code>Any::&lt;..&gt;</code> always introduces a new name, and a name
+already in scope as a type is rejected there. So the meaning of a pattern
+never depends on whether a name happens to resolve.</p>
+<p><strong>One constructor.</strong> A trait value has exactly one constructor, so the
+pattern is irrefutable and <code>let</code> works. A type with several cases, some of
+them existential, is an enum with trait value payloads.</p>
+<h3>Scope</h3>
+<p>A destructured type or logical value is in scope until the end of the block
+that contains the <code>let</code>, or the end of the <code>match</code> arm.</p>
+<ul>
+<li><strong>Nothing mentions it afterwards:</strong> no type, term, fact, capture or
+inferred type.<ul>
+<li>A term mentions it if its type does, or if it uses one of its members.
+So <code>T::K()</code>, of type <code>Nat</code>, does.</li>
+<li>A <code>move</code> closure mentions it if a capture's type or its body does.</li>
+</ul>
+</li>
+<li><strong>Linear values</strong> and permissions whose type mentions it are consumed
+inside the scope.</li>
+</ul>
+<p><strong>Facts.</strong> The facts known after the scope are exactly these:</p>
+<ul>
+<li>the facts known before it;</li>
+<li>the facts established in it that mention neither the type nor a name
+local to the scope;</li>
+<li>the propositions of proofs that leave it.</li>
+</ul>
+<p>No consequence of a fact that mentions the type is derived. A <code>return</code>, or
+the tail of a function body, inside the scope discharges the function's
+<code>gives</code> before the scope ends.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>trait Gauge {
+    logic fn level(m: ModelOf&lt;Self&gt;) -&gt; Nat;
+    fn read(&amp;self) -&gt; (n: u32) gives(@(n === Self::level(self)));
+}
+
+fn twice(g: &amp;Any&lt;|S: Gauge| Box&lt;S&gt;&gt;) -&gt; (a: u32, c: u32) gives(@(a === c)) {
+    let Any(b) = g;
+    let a = b.read();
+    let c = b.read();
+    (a, c)                              // a === level(b) === c, proved inside the scope
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>Ending the scope before the tail loses both facts, and that version of the
+function is rejected. <code>return</code>, <code>break</code>, <code>continue</code> and <code>?</code> work as in any
+block, because a destructure is a pattern, not a closure.</p>
+<p><strong>Function addresses.</strong> A function address whose type or generic arguments
+mention a destructured type is rejected. A function pointer is one code
+address (<code>fn.pointer</code>, <code>elab.dictionary</code>). Code for <code>show_all::&lt;T&gt;</code> exists
+only in dictionary form, and needs <code>T</code>'s dictionary beside it.</p>
+<h3>Implementations of the bound</h3>
+<p>A trait value type implements only two kinds of trait:</p>
+<ul>
+<li><code>Model</code>, with its opaque model;</li>
+<li>a derived trait, through that trait's one blanket implementation.</li>
+</ul>
+<p>No implementation may name a trait value type, and a trait value does not
+implement its bound. So <code>d.show()</code> on a trait value is rejected. Its
+methods are reached by destructuring, and generic code receives the
+destructured type, which has its full contracts. An automatic
+implementation would need the bound's laws for the opaque model, which
+cannot be proved.</p>
+<p>A program that wants direct calls writes a newtype with a forwarding
+implementation. That is ordinary Proverb once tuple structs exist:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>struct Shows(AnyShow);
+impl Show for Shows {
+    fn show(&amp;self) -&gt; u32 { let Shows(Any(b)) = self; b.show() }
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<h3>Compilation</h3>
+<p><strong>Decided strategy: specialization per witness.</strong> A trait value is the
+erased value of its body plus the identity of its witnesses, and each
+destructure is compiled once for each witness list its type can hold. The
+owner chose this over dictionaries for now (decision 14 in the issue). It
+needs no runtime-sized storage, which the existing development compiler
+never uses, and it reuses the release specializer in both profiles. The
+witness lists are finite: each witness is an exact destructured type or a
+<code>Prebuilt</code> type, which is closed after specialization (<code>mono_witness</code> in
+the Lean spike). The cost is code size, one copy of each destructure per
+witness, and the need to see the whole program.</p>
+<p><strong>Dictionaries later.</strong> The dictionary representation first proposed here
+is recorded as planned work
+(<a href="../../issues/trait-value-dictionaries/index.html">issues/trait-value-dictionaries.md</a>):</p>
+<ul>
+<li>one dictionary address for each trait of each binder's bound, so a boxed
+trait value with one trait is two words;</li>
+<li>a dictionary holding the trait's members, its supertraits' dictionaries,
+the dictionaries its associated-type bounds require, and the layout and
+drop of the hidden type and of each associated type the bound leaves
+unfixed;</li>
+<li>upcasting that reads an existing dictionary and never builds one;</li>
+<li>code checked with a destructured type compiled once, with dictionaries.</li>
+</ul>
+<p>It needs runtime-sized stack slots and a mode of the generic compiler with
+no per-instance adapter. The rules on witnesses (<code>gen.any.prebuilt</code>) already
+make every such dictionary a constant or one another trait value refers to,
+so the change would accept and reject the same programs.</p>
+<p><strong>Profiles.</strong></p>
+<ul>
+<li>Every destructure is specialized for each witness list, in every profile.</li>
+<li>A generic function that builds a trait value, or that is reached with a
+destructured type among its arguments, is specialized in every profile.</li>
+<li>Other code is compiled as <code>elab.dictionary</code> and <code>elab.specialize</code> say.</li>
+</ul>
+<p><strong>The core</strong> gains three things:</p>
+<ul>
+<li>an existential type;</li>
+<li>its introduction;</li>
+<li>a statement that eliminates it by binding type variables for a block.</li>
+</ul>
+<p>The pattern elaborates to that statement. The core's names <code>pack</code> and
+<code>unpack</code>, which open and close a struct place, are unrelated. The core
+forms for trait values get their own names with the Lean model.</p>
+<h3>Assumed library</h3>
+<p>The examples use a <code>Box</code> that <code>std</code> declares but has not yet defined
+(<code>std/boxed</code>). They assume:</p>
+<ul>
+<li><code>Box&lt;T: ?Discard&gt;</code> is <code>Discard</code> exactly when <code>T</code> is, as <code>Option</code> is;</li>
+<li><code>Box::new(x)</code> and <code>Box::into_inner(b)</code> exist;</li>
+<li><code>Box</code> implements <code>Deref</code> and <code>DerefMut</code> to <code>T</code>;</li>
+<li><code>Box</code> declares <code>LayoutIndependent(T)</code>.</li>
+</ul>
+<p>If <code>Box</code> is declared otherwise, these examples change with it. One example
+also uses a tuple struct (<code>struct Shows(AnyShow)</code>).</p>
+<h3>Rule identifiers</h3>
+<p>Earlier drafts of this RFC, never accepted, used <code>gen.dyn.*</code> identifiers.
+They are replaced here:</p>
+<table>
+<thead>
+<tr>
+  <th>Old</th>
+  <th>New</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>gen.dyn.type</code></td>
+  <td><code>gen.any.type</code></td>
+</tr>
+<tr>
+  <td><code>gen.dyn.layout</code></td>
+  <td><code>gen.any.layout</code>, <code>gen.any.layout.marker</code></td>
+</tr>
+<tr>
+  <td><code>gen.dyn.class</code></td>
+  <td><code>gen.any.class</code></td>
+</tr>
+<tr>
+  <td><code>gen.dyn.model</code></td>
+  <td><code>gen.any.model</code></td>
+</tr>
+<tr>
+  <td><code>gen.dyn.pack</code></td>
+  <td><code>gen.any.construct</code>, <code>gen.any.prebuilt</code></td>
+</tr>
+<tr>
+  <td><code>gen.dyn.pack.keys</code></td>
+  <td><code>gen.any.keys</code></td>
+</tr>
+<tr>
+  <td><code>gen.dyn.unpack</code></td>
+  <td><code>gen.any.destructure</code></td>
+</tr>
+<tr>
+  <td><code>gen.dyn.unpack.fresh</code></td>
+  <td><code>gen.any.destructure.fresh</code></td>
+</tr>
+<tr>
+  <td><code>gen.dyn.unpack.escape</code></td>
+  <td><code>gen.any.scope</code></td>
+</tr>
+<tr>
+  <td><code>gen.dyn.fn-address</code></td>
+  <td><code>gen.any.fn-address</code></td>
+</tr>
+<tr>
+  <td><code>gen.dyn.no-impl</code></td>
+  <td><code>gen.any.no-impl</code></td>
+</tr>
+<tr>
+  <td><code>gen.dyn.compile</code></td>
+  <td><code>gen.any.compile</code></td>
+</tr>
+<tr>
+  <td><code>gen.dyn.method</code></td>
+  <td>removed: no method calls on trait values</td>
+</tr>
+</tbody>
+</table>
+<p>The drafts' revisions of <code>ops.using</code> and <code>builtin.syntax</code> are withdrawn.</p>
+<h2>Rules</h2>
+<table>
+<thead>
+<tr>
+  <th>Rule</th>
+  <th>Examples</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>gen.no-dyn</code></td>
+  <td><code>litmus-packages/trait-values/mixed-handlers.accept.json</code>, <code>litmus-packages/trait-values/bare-dyn.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>core.syntax.none</code></td>
+  <td><code>litmus-packages/trait-values/destructure-in-core.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>gen.any.type</code></td>
+  <td><code>litmus-packages/trait-values/mixed-handlers.accept.json</code>, <code>litmus-packages/trait-values/logical-binder.accept.json</code>, <code>litmus-packages/trait-values/bare-dyn.reject.json</code>, <code>litmus-packages/trait-values/body-only-projection.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>gen.any.layout</code></td>
+  <td><code>litmus-packages/trait-values/borrowed-value.accept.json</code>, <code>litmus-packages/trait-values/column-vec.accept.json</code>, <code>litmus-packages/trait-values/user-holder.accept.json</code>, <code>litmus-packages/trait-values/inline-hidden-type.reject.json</code>, <code>litmus-packages/trait-values/holder-without-marker.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>gen.any.layout.marker</code></td>
+  <td><code>litmus-packages/trait-values/user-holder.accept.json</code>, <code>litmus-packages/trait-values/erased-only-holder.accept.json</code>, <code>litmus-packages/trait-values/marker-false-claim.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>gen.any.class</code></td>
+  <td><code>litmus-packages/trait-values/drop-discard.accept.json</code>, <code>litmus-packages/trait-values/drop-linear.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>gen.any.model</code></td>
+  <td><code>litmus-packages/trait-values/shared-destructure-keeps-model.accept.json</code>, <code>litmus-packages/trait-values/two-values-equal-models.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>gen.any.held</code></td>
+  <td><code>litmus-packages/trait-values/held-release-show.accept.json</code>, <code>litmus-packages/trait-values/held-release-dissolve.accept.json</code>, <code>litmus-packages/trait-values/held-linear-hidden.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>gen.any.construct</code></td>
+  <td><code>litmus-packages/trait-values/mixed-handlers.accept.json</code>, <code>litmus-packages/trait-values/needs-names-lifetime.accept.json</code>, <code>litmus-packages/trait-values/upcast.accept.json</code>, <code>litmus-packages/trait-values/logical-witness-arena.accept.json</code>, <code>litmus-packages/trait-values/needs-hides-lifetime.reject.json</code>, <code>litmus-packages/trait-values/construct-missing-impl.reject.json</code>, <code>litmus-packages/trait-values/construct-linear-into-discard.reject.json</code>, <code>litmus-packages/trait-values/bare-any-without-expected-type.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>gen.any.prebuilt</code></td>
+  <td><code>litmus-packages/trait-values/upcast.accept.json</code>, <code>litmus-packages/trait-values/construct-generic-prebuilt.accept.json</code>, <code>litmus-packages/trait-values/generic-decorator.accept.json</code>, <code>litmus-packages/trait-values/construct-generic-unmarked.reject.json</code>, <code>litmus-packages/trait-values/compound-around-hidden.reject.json</code>, <code>litmus-packages/trait-values/generic-pair-around-hidden.reject.json</code>, <code>litmus-packages/trait-values/generic-wrapper-hides-key.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>gen.any.keys</code></td>
+  <td><code>litmus-packages/trait-values/key-in-hidden-type.accept.json</code>, <code>litmus-packages/trait-values/upcast.accept.json</code>, <code>litmus-packages/trait-values/key-in-hidden-type.reject.json</code>, <code>litmus-packages/trait-values/key-through-signature.reject.json</code>, <code>litmus-packages/trait-values/upcast-drops-key.reject.json</code>, <code>litmus-packages/trait-values/key-as-witness.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>gen.any.destructure</code></td>
+  <td><code>litmus-packages/trait-values/mixed-handlers.accept.json</code>, <code>litmus-packages/trait-values/one-shot-job.accept.json</code>, <code>litmus-packages/trait-values/nested-in-enum.accept.json</code>, <code>litmus-packages/trait-values/generic-method-under-destructure.accept.json</code>, <code>litmus-packages/trait-values/logical-witness-arena.accept.json</code>, <code>litmus-packages/trait-values/binder-count-mismatch.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>gen.any.destructure.fresh</code></td>
+  <td><code>litmus-packages/trait-values/self-twice-one-destructure.accept.json</code>, <code>litmus-packages/trait-values/two-destructures-differ.reject.json</code>, <code>litmus-packages/trait-values/name-already-in-scope.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>gen.any.scope</code></td>
+  <td><code>litmus-packages/trait-values/facts-inside-scope.accept.json</code>, <code>litmus-packages/trait-values/logical-witness-arena.accept.json</code>, <code>litmus-packages/trait-values/facts-after-scope.reject.json</code>, <code>litmus-packages/trait-values/hidden-value-escapes.reject.json</code>, <code>litmus-packages/trait-values/closure-captures-hidden.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>gen.any.fn-address</code></td>
+  <td><code>litmus-packages/trait-values/fn-address-concrete.accept.json</code>, <code>litmus-packages/trait-values/fn-address-under-destructure.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>gen.any.no-impl</code></td>
+  <td><code>litmus-packages/trait-values/generic-after-destructure.accept.json</code>, <code>litmus-packages/trait-values/newtype-forwarding.accept.json</code>, <code>litmus-packages/trait-values/generic-takes-trait-value.reject.json</code>, <code>litmus-packages/trait-values/method-call-on-trait-value.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>gen.any.compile</code></td>
+  <td><code>litmus-packages/trait-values/column-vec.accept.json</code>, <code>litmus-packages/trait-values/generic-method-under-destructure.accept.json</code>, <code>litmus-packages/trait-values/generic-decorator.accept.json</code></td>
+</tr>
+</tbody>
+</table>
+<p>Two rules have no rejected example, for different reasons:</p>
+<ul>
+<li><code>gen.any.compile</code> says how accepted programs are compiled, not which are
+accepted. Its examples will mean something once a runner executes
+package cases in both profiles.</li>
+<li>The revision of <code>core.syntax.none</code> says what the core contains. It will be
+tested by core programs exported from the Lean model.</li>
+</ul>
+<p><code>bare-dyn.reject</code> is a semantic rejection. The parser reads <code>dyn</code> followed
+by a path, so that the type checker can say what to write instead.</p>
+<h2>Interactions</h2>
+<table>
+<thead>
+<tr>
+  <th>Area</th>
+  <th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Types and interfaces</td>
+  <td>A new type former with a binder, in the prelude. A new derived marker, <code>LayoutIndependent(P)</code>, checked against fields. A new class, <code>Prebuilt</code>, for closed types: nothing destructured, no <code>using</code> key. Traits gain no new kind of member. What a caller can use follows from the scope rules.</td>
+</tr>
+<tr>
+  <td>Patterns</td>
+  <td>One new pattern, <code>Any::&lt;T..&gt;(p)</code>: irrefutable, and the only pattern that binds types and hidden logical values. It works in <code>let</code>, <code>match</code> and nested patterns, with the scrutinee's mode.</td>
+</tr>
+<tr>
+  <td>Contracts, logic and proofs</td>
+  <td>Inside a destructure, contracts and laws apply to the hidden type as to a type parameter. Facts mentioning it end with its scope, with no projection. Snapshots and models of trait values are opaque. A trait value's <code>Held</code> is a logical trait value (<code>gen.any.held</code>).</td>
+</tr>
+<tr>
+  <td>Ownership and permissions</td>
+  <td>A hidden type may hold permissions and borrows. What it must be given is in <code>Needs</code>. Every dependency of a witness must be mentioned by the trait value type; a witness that is exactly a destructured type carries the dependencies of the trait value it came from. A <code>using</code> key cannot itself be hidden. The class follows the body, and construction requires <code>Discard</code> unless the bound says <code>?Discard</code>.</td>
+</tr>
+<tr>
+  <td>Erasure and runtime behavior</td>
+  <td>A trait value is its body and the identity of its witnesses. Each destructure is compiled once per witness list, so dispatch is a branch on that identity and there is no runtime cache or allocation (<code>gen.any.compile</code>, decision 14). Dictionaries are planned work.</td>
+</tr>
+<tr>
+  <td>Modules, compilation and caching</td>
+  <td>Release builds keep dictionary-compiled code for what is reached from a destructure, and specialize the rest. Generic functions that build a trait value from a witness mentioning a type parameter are specialized in every profile. Constant dictionaries are emitted once per implementation instance across the build.</td>
+</tr>
+<tr>
+  <td>C interoperability</td>
+  <td>No rule here admits a trait value into an <code>extern</code> signature, and <code>trust.abi</code> admits only the types it lists. An interoperability bridge would need a rule of its own, and a fixed dictionary layout. Because <code>gen.any.no-impl</code> forbids implementations naming a trait value type, a bridge's conversion traits for trait values must be derived traits with one blanket implementation, unless implementations on <code>Any</code> types are allowed later.</td>
+</tr>
+<tr>
+  <td>Diagnostics</td>
+  <td>Errors name the hidden type the programmer wrote, or &quot;the hidden type of <code>d</code>&quot; when unnamed, and the scope that introduced it. A layout error names the field or the type without the marker. A <code>Prebuilt</code> error names the destructured type or the key that makes a type not closed, and suggests decorating the trait value instead. A method call on a trait value suggests destructuring.</td>
+</tr>
+<tr>
+  <td>Trust model and Lean model</td>
+  <td>The Lean core gains an existential type, its introduction, and a statement-level elimination binding type variables and logical variables. The soundness statement extends to them, with opaque snapshots interpreted semantically. The first Lean slice should cover logical binders. The spike in <code>spikes/any-lean</code> already checks the release of <code>Held</code> (<code>gen.any.held</code>). No trusted runtime component is added.</td>
+</tr>
+</tbody>
+</table>
+<h2>Alternatives</h2>
+<p><strong>Spellings of the type.</strong></p>
+<ul>
+<li><code>dyn&lt;S: B&gt; F</code>, with a binder in front of the type;</li>
+<li><code>Box&lt;dyn Show&gt;</code> and <code>Box&lt;any Show&gt;</code>;</li>
+<li><code>Dyn&lt;Bound, Body&gt;</code> with a hole marked by <code>_</code>, <code>it</code>, <code>?</code> or <code>Self</code>;</li>
+<li><code>Dyn&lt;S: Show, Box&lt;S&gt;&gt;</code>;</li>
+<li>a declared <code>dyn struct</code>;</li>
+<li><code>Dyn</code> paired with <code>Impl</code>.</li>
+</ul>
+<p>The closure-binder form says that one binder governs the whole body. It
+reads like Proverb's closure types, which already bind names, and extends
+to logical binders. <code>Any</code> and <code>Some</code> (Swift's pair) say what the types
+mean rather than how they are compiled.</p>
+<p><strong>Ways to unpack.</strong></p>
+<ul>
+<li><code>using</code> scopes with three named modes;</li>
+<li>a built-in <code>unpack!(mode d, |T, b| ..)</code> closure form, with literal closures
+treated as inline;</li>
+<li><code>pack!</code> and <code>unpack!</code> as built-in forms or keywords;</li>
+<li><code>pack</code> as an associated function.</li>
+</ul>
+<p>The pattern needs no new statement, no closure rule and no named modes. It
+is symmetric with the constructor, and <code>return</code>, <code>break</code> and <code>?</code> work
+across it with no special rule.</p>
+<p><strong>Method calls on trait values</strong>, by a built-in rule or by implementations
+of the bound on <code>Any</code> types. Either can be added later without breaking
+programs. <code>Deref</code> cannot express it, because its <code>Target</code> would be the
+hidden type.</p>
+<p><strong>Rust's form: <code>dyn T</code> as an unsized type.</strong> It needs four things a sized
+existential does not:</p>
+<ul>
+<li>a <code>Sized</code> class, with implicit bounds and <code>?Sized</code>;</li>
+<li>a rule keeping generic and by-value methods out of the vtable;</li>
+<li>special handling of boxed by-value callbacks;</li>
+<li>an unsizing coercion.</li>
+</ul>
+<p><strong>Dictionaries built at run time.</strong></p>
+<ul>
+<li>A global cache (Swift's approach) needs trusted global state, never frees
+memory, and contradicts the absence of ambient runtime state.</li>
+<li>A dictionary stored with each value needs an owning body and an allocator
+at construction.</li>
+</ul>
+<p>Rejecting compound types around a hidden type avoids both. A later RFC can
+add the second for owning bodies.</p>
+<p><strong>Bodies restricted to a fixed list of pointer types.</strong> That is simpler, but
+it rules out columns (<code>Vec&lt;S&gt;</code>) and user-defined holders.</p>
+<p><strong>Other names for the marker:</strong> <code>Indirect</code>, <code>NonDirect</code>, <code>Uniform</code>,
+<code>FixedLayout</code>. Each names a mechanism, reads as a negation, or needs
+explaining. The marker is rarely written but often read in diagnostics, so
+a self-explaining name was chosen.</p>
+<p><strong>Enums</strong> when the set of types is closed. They remain the better choice
+then: matches are exhaustive, and facts survive.</p>
+<p><strong>A library vtable</strong> of function pointers over an untyped address, as in
+Zig. Proverb has no casts, so every use would be trusted code.</p>
+<h2>Prior art</h2>
+<ul>
+<li><p><strong>Rust.</strong> Trait objects are unsized types behind pointers, with dyn
+compatibility rules
+(<a href="https://doc.rust-lang.org/reference/types/trait-object.html">reference</a>,
+<a href="https://doc.rust-lang.org/reference/items/traits.html#dyn-compatibility">dyn compatibility</a>).
+The hidden type cannot be named, and <code>Any</code> downcasting uses a hash-based
+<code>TypeId</code>.</p>
+</li>
+<li><p><strong>Swift.</strong> <code>any P</code> and <code>some P</code> are the dynamic and static existentials.
+An existential holds a small value inline and carries type metadata and
+witness tables.</p>
+<ul>
+<li><a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0309-unlock-existential-types-for-all-protocols.md">SE-0309</a>
+opened existentials for all protocols.</li>
+<li><a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0353-constrained-existential-types.md">SE-0353</a>
+fixes associated types.</li>
+<li><a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0352-implicit-open-existentials.md">SE-0352</a>
+opens an existential implicitly when it is passed to a generic
+parameter. Proverb opens only explicitly.</li>
+</ul>
+<p>Swift's runtime builds the witness tables of generic instances on demand
+and caches them. Proverb rejects the programs that would need that.</p>
+</li>
+<li><p><strong>Haskell.</strong> An existential data constructor packs a dictionary, and a
+pattern match opens it. A type variable that would escape the match is an
+error
+(<a href="https://downloads.haskell.org/ghc/latest/docs/users_guide/exts/existential_quantification.html">GHC guide</a>).
+The pattern here is that elimination, irrefutable, and allowed in <code>let</code>.</p>
+</li>
+<li><p><strong>Scala.</strong> Scala 2's <code>forSome</code> existentials were dropped in Scala 3. They
+combined subtyping, inference and implicit opening. Scala 3 kept type
+lambdas, polymorphic function types and <code>opaque</code> types. Proverb uses no
+subtyping, and opens and constructs only explicitly.</p>
+</li>
+<li><p><strong>Go.</strong> An interface value is a type or method table with a data pointer.
+Satisfaction is structural, and type assertions are built in
+(<a href="https://go.dev/ref/spec#Interface_types">spec</a>).</p>
+</li>
+<li><p><strong>Dafny.</strong> Trait methods are dispatched on objects, and each
+implementation is checked against the trait's specifications. Facts come
+only through those specifications, as here outside a destructure.</p>
+</li>
+</ul>
+<h2>Unresolved questions</h2>
+<p>All are in <a href="../../issues/trait-values/index.html">issues/trait-values.md</a>.</p>
+<ol>
+<li><strong>The <code>Prebuilt</code> class</strong> (decided). It is a class for closed types,
+requested by a bound and checked where a declaration is instantiated.
+The name was chosen over <code>Durable</code>, <code>Static</code>, <code>Closed</code> and <code>Storable</code>;
+<code>Static</code> is left unclaimed for later uses.</li>
+<li><strong>Several binders</strong> (decided). A trait value type may have more than one
+binder, including logical ones, and the pattern names them in order.</li>
+<li><strong><code>Held</code> and <code>abandon</code></strong> (decided). A trait value's <code>Held</code> is a logical
+trait value over the body's <code>Held</code> (<code>gen.any.held</code>). It was chosen over an
+opaque <code>Held</code> and over dissolving through the dictionary, after the Lean
+spike compared the three.</li>
+<li><strong>Dictionaries local to a frame.</strong> A trait value whose type mentions a
+key from a block in the current function cannot outlive that frame, so
+it could use dictionaries built on the stack. That would let short-lived
+trait values hide compound types and types that are not closed. It is
+planned as a later extension
+(<a href="../../issues/frame-local-dictionaries/index.html">issues/frame-local-dictionaries.md</a>).</li>
+<li><strong>Inline storage.</strong> A body that stores a small hidden type inline, with a
+proof at construction that it fits. A separate RFC.</li>
+<li><strong>Later work that builds on this RFC</strong>, each in its own RFC:<ul>
+<li><code>Some&lt;|S: B| Body&gt;</code>, the static form, and how its hidden type is named
+at module level;</li>
+<li>type-equality propositions with a cast along them;</li>
+<li><code>Typed</code> and <code>T::same::&lt;U&gt;()</code>, a <code>bool</code> whose contract gives type
+equality;</li>
+<li>match guards;</li>
+<li>tuple structs.</li>
+</ul>
+</li>
+</ol>
+<p><strong>Implementation sequence.</strong></p>
+<ol>
+<li>The Lean core: the existential type, its introduction and elimination,
+the scope rules, opaque snapshots and soundness, with core litmus
+programs.</li>
+<li>The compiler's core checker, checked against it.</li>
+<li>Elaboration: the constructor, the pattern, the scope rules, layout and
+<code>Prebuilt</code>.</li>
+<li>Erasure and the dictionary layout in both profiles.</li>
+</ol>
+<p>Each package case here becomes a compiler test once the stage it needs is
+built.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

@@ -1,0 +1,195 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Conservative foreign entries · Proverb</title>
+<meta name="description" content="Conservative foreign entries · Essays · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop active" href="../../essays/index.html">Essays</a><a class="desktop " href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../essays/index.html">Essays</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/conservative-extern.md">View source ↗</a></div>
+<h1>Conservative foreign entries</h1>
+<article><ul>
+<li><strong>Status:</strong> accepted</li>
+</ul>
+<h2>Problem</h2>
+<p>An erased function requiring a proof of <code>b != 0</code> has the same machine
+arguments as division without that proof. An unchecked caller cannot be
+assumed to satisfy the lost requirement. Borrow modes and linear runtime
+values carry obligations even when their types have no logical fields.</p>
+<h2>Decision</h2>
+<p>Every defined <code>extern fn</code> has a conservative, structurally checked
+signature. No proof search or runtime assertion makes an ineligible
+signature eligible. Logical computation inside its body is unaffected.
+The programmer writes a boundary function with admissible inputs, performs
+any explicit validation there, and calls a richer internal function.</p>
+<p>The first value subset admits C-compatible runtime arithmetic scalars and
+explicitly <code>extern</code>, nonempty <code>Copy</code> and <code>Discard</code> structs recursively
+made from them. Unit is
+permitted only as the result, corresponding to C <code>void</code>. Empty layouts,
+pointers, borrows, enums and resource-bearing values wait for explicitly
+designed boundary representations. Pure postconditions remain checked
+facts; they are erased rather than demanded of foreign callers.</p>
+<table>
+<thead>
+<tr>
+  <th>Decision</th>
+  <th>Selected rule</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Entry qualification</td>
+  <td>Every defined extern, even private or unused</td>
+</tr>
+<tr>
+  <td>Named publication</td>
+  <td>Only unrestricted <code>pub extern fn</code></td>
+</tr>
+<tr>
+  <td>Restricted visibility</td>
+  <td>Ordinary file/module/package lookup; no public C symbol</td>
+</tr>
+<tr>
+  <td>Private callbacks</td>
+  <td>Same entry qualification; callable through a passed address</td>
+</tr>
+<tr>
+  <td>Input obligations</td>
+  <td>No logical inputs, nested logical fields, generics, or nonempty needs</td>
+</tr>
+<tr>
+  <td>Implicit obligations</td>
+  <td>No borrowed, linear or otherwise non-admitted ABI values</td>
+</tr>
+<tr>
+  <td>Results</td>
+  <td>Admitted runtime values or unit; pure gives facts only</td>
+</tr>
+<tr>
+  <td>Runtime checks</td>
+  <td>Only those explicitly written by the programmer</td>
+</tr>
+<tr>
+  <td>Imported C</td>
+  <td>Existing explicit trust and framing obligations remain</td>
+</tr>
+<tr>
+  <td>Type qualification</td>
+  <td><code>extern</code> may annotate any type declaration; unsupported representations are errors</td>
+</tr>
+<tr>
+  <td>Type publication</td>
+  <td><code>pub extern</code> publishes a standalone declaration; headers also include required private dependencies</td>
+</tr>
+<tr>
+  <td>Aliases</td>
+  <td>Transparent qualification; an extern alias validates its target and a public one publishes a typedef</td>
+</tr>
+<tr>
+  <td>Ordinary layout and calling convention</td>
+  <td>Implementation-defined except explicitly specified primitive representations, including nullable pointers; extern types/functions promise the C ABI</td>
+</tr>
+</tbody>
+</table>
+<h2>Alternatives</h2>
+<p>Convention-based exports have no validation cost but admit calls that do
+not satisfy checked code's assumptions. Synthesized validators require
+executable decision procedures and can add substantial work. Runtime
+handles can support ownership protocols, but require state and a separate
+invariant. These remain possible future extensions; none is implicit in
+this rule.</p>
+<h2>Compilation</h2>
+<p>Eligibility is established while logical fields and contracts still exist.
+The core checker validates function entry obligations against complete types.
+Erasure preserves entry classification and the type properties the backend
+needs to validate representation requests before publication. Export names,
+standalone type publication, alias targets and unused extern types are
+backend concerns; they do not enlarge the core checker. Each backend
+enforces the final symbol boundary.
+A C backend compiles generated implementation files separately from foreign
+source and exposes only the approved interface. Editing or including the
+implementation into unchecked code is outside this build contract.</p>
+<p>Source visibility, C calling convention and foreign symbol publication are
+separate. No analysis of whether a function's address currently escapes is
+needed. A <code>pub</code> ordinary function can still be used by checked Proverb
+packages without becoming an unchecked foreign entry.</p>
+<h2>Rules</h2>
+<table>
+<thead>
+<tr>
+  <th>Rule</th>
+  <th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>trust.abi</code></td>
+  <td>Defined extern functions satisfy the entry rules</td>
+</tr>
+<tr>
+  <td><code>trust.abi.definition</code></td>
+  <td>Logical and resource requirements do not enter from C</td>
+</tr>
+<tr>
+  <td><code>trust.abi.values</code></td>
+  <td>A conservative structural value subset</td>
+</tr>
+<tr>
+  <td><code>trust.abi.type</code></td>
+  <td>Explicit opt-in and recursive type qualification</td>
+</tr>
+<tr>
+  <td><code>trust.abi.type.export</code></td>
+  <td>Standalone type publication and required dependencies</td>
+</tr>
+<tr>
+  <td><code>trust.abi.checks</code></td>
+  <td>No automatically inserted runtime validation</td>
+</tr>
+<tr>
+  <td><code>trust.abi.callback</code></td>
+  <td>Private callbacks meet the same requirements</td>
+</tr>
+<tr>
+  <td><code>trust.abi.export</code></td>
+  <td>Only pub extern publishes a name; headers expose required layouts</td>
+</tr>
+<tr>
+  <td><code>core.check.foreign</code></td>
+  <td>Core checks and preserves the boundary before erasure</td>
+</tr>
+</tbody>
+</table>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

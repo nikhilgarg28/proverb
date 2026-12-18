@@ -1,0 +1,92 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>P0250: this declaration may not open that body · Proverb</title>
+<meta name="description" content="P0250: this declaration may not open that body · Reference · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop active" href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop " href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../reference/index.html">Reference</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/diagnostics/P0250.md">View source ↗</a></div>
+<h1>P0250: this declaration may not open that body</h1>
+<article><p>A function's body is visible to <code>unfold!</code> only where its author can see it
+change (<code>logic.unfold.lookup</code>). A free logic function may be opened in the
+module that declares it and in the modules inside it. An implementation's
+member may be opened only by a member of an implementation for the same
+type, in the implementation's module or a module inside it
+(<code>logic.unfold.helpers</code>). A call made through a bound names no
+implementation, so it has no body to open, and a trait's default has no
+implementation's context (<code>logic.unfold.defaults</code>).</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>proverb reject P0250</summary>
+<div class="slip"><pre>// file: example/child/definition.prvb
+pub logic fn identity(n: Nat) -&gt; Nat { n }
+// file: example/main.prvb
+use example::child::identity;
+logic fn opened(n: Nat) -&gt; Nat { unfold!(identity(n)) }</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>State the fact callers need as a lemma beside the function, where the body
+may be opened, and export the lemma. Callers use it without opening the
+body themselves.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>proverb check</summary>
+<div class="slip"><pre>// file: example/child/definition.prvb
+pub logic fn identity(n: Nat) -&gt; Nat { n }
+pub logic fn identity_law(n: Nat) -&gt; @(identity(n) === n) {
+    prove!(identity(n) === unfold!(identity(n)))
+}
+// file: example/main.prvb
+use example::child::{identity, identity_law};
+logic fn law(n: Nat) -&gt; @(identity(n) === n) { identity_law(n) }</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>Writing <code>unfold!</code> in a signature also exposes one layer of the definition
+to everyone who can use the signature. If that layer mentions a private
+field or helper, express the public fact using visible names. Open the
+definition inside the proof where the private names are accessible.</p>
+<p>Enforces: <a href="../../spec/22-logical-unfolding/index.html#logic.unfold.privacy">logic.unfold.privacy</a>,
+<a href="../../spec/22-logical-unfolding/index.html#logic.unfold.signature">logic.unfold.signature</a>,
+<a href="../../spec/22-logical-unfolding/index.html#logic.unfold.lookup">logic.unfold.lookup</a>,
+<a href="../../spec/22-logical-unfolding/index.html#logic.unfold.helpers">logic.unfold.helpers</a>,
+<a href="../../spec/22-logical-unfolding/index.html#logic.unfold.defaults">logic.unfold.defaults</a>.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

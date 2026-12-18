@@ -1,0 +1,350 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Iteration · Proverb</title>
+<meta name="description" content="Iteration · Essays · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop active" href="../../essays/index.html">Essays</a><a class="desktop " href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../essays/index.html">Essays</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/iteration.md">View source ↗</a></div>
+<h1>Iteration</h1>
+<article><ul>
+<li><strong>Status:</strong> accepted</li>
+</ul>
+<p>A study of <code>for</code> over collections, iterators and their adapters. The
+rules are in the specification (<code>ops.for.iter</code>, <code>ops.deref.dot</code>,
+<code>gen.std.iter</code>, <code>fn.closure.move.needs</code>, <code>perm.tuple</code>); none of the code
+has been checked.</p>
+<h2>The shape</h2>
+<p>There is one iterator trait. An iterator over a collection holds
+references from the lifetime library, and the lifetime comes from a
+<code>using</code> scope (<a href="../../essays/scopes/index.html">scopes</a>).</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>trait Iterator {
+    type Item;
+    type Needs;                                    // permissions next borrows
+    fn next(&amp;mut self) -&gt; Option&lt;Item&gt; needs(&amp;Needs);
+}
+
+trait Iterate {                                // by shared reference
+    type Iter&lt;k: Lifetime&gt;: Iterator;
+    fn iter&lt;k: Lifetime&gt;(self: Ref&lt;k, Self&gt;) -&gt; Iter&lt;k&gt; needs(&amp;Alive(k));
+}
+
+trait IterateMut {                             // by exclusive reference
+    type IterMut&lt;k: Lifetime&gt;: Iterator;
+    fn iter_mut&lt;k: Lifetime&gt;(self: RefMut&lt;k, Self&gt;) -&gt; IterMut&lt;k&gt; needs(&amp;Alive(k));
+}
+
+trait Consume {                                // by value
+    type IntoIter: Iterator;
+    fn into_iter(self) -&gt; IntoIter;
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>For <code>Vec&lt;T&gt;</code>: <code>Iter&lt;k&gt;</code> yields <code>Ref&lt;k, T&gt;</code>, <code>IterMut&lt;k&gt;</code> yields
+<code>RefMut&lt;k, T&gt;</code>, <code>IntoIter</code> yields <code>T</code>.</p>
+<h2><code>for</code></h2>
+<p><code>for x in e { body }</code> takes an <code>Iterator</code> and means</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>{
+    let mut it = e;
+    loop {
+        match it.next() { Some(x) =&gt; { body }, None =&gt; break }
+    }
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>There is one desugaring. Two short forms are defined by it:</p>
+<table>
+<thead>
+<tr>
+  <th>Written</th>
+  <th>Means</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>for x in &amp;p { body }</code></td>
+  <td><code>{ using r = p.lend(); for x in r.iter() { body } }</code></td>
+</tr>
+<tr>
+  <td><code>for x in &amp;mut p { body }</code></td>
+  <td><code>{ using r = p.lend_mut(); for x in r.iter_mut() { body } }</code></td>
+</tr>
+</tbody>
+</table>
+<p>If the head is not an <code>Iterator</code> it must implement <code>Consume</code>, and the loop
+is over its <code>into_iter()</code>: <code>for x in xs</code> consumes <code>xs</code>. The integer range
+form stays built in, because it puts the bounds of <code>i</code> in scope
+(<a href="../../spec/06-operations/index.html#ops.for">ops.for</a>).</p>
+<p><code>for</code> knows the traits <code>Iterator</code>, <code>Iterate</code>, <code>IterateMut</code> and <code>Lend</code>.
+It knows nothing about lifetimes.</p>
+<h2>Permissions for a stored closure</h2>
+<p>A <code>move</code> closure owns its captures. It cannot capture a borrowed
+permission, and it cannot own <code>Alive(k)</code>, which the scope needs back. The
+permissions its body reads are passed at each call instead, through an
+associated type of the trait it implements.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>trait Pred&lt;T&gt; {
+    type Needs;
+    fn test(&amp;self, x: &amp;T) -&gt; bool needs(&amp;Needs);
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>Three rules:</p>
+<ol>
+<li><strong>A <code>move</code> closure's <code>Needs</code>.</strong> When the trait's method has
+<code>needs(&amp;N)</code> for an associated type <code>N</code>, the closure's <code>N</code> is the tuple
+of permissions its body borrows from the context where it is written.
+Only shared borrows are allowed.</li>
+<li><strong>Permission tuples.</strong> <code>&amp;(A, B)</code> is satisfied by <code>&amp;A</code> and <code>&amp;B</code>. <code>()</code>
+needs nothing. One shared permission may fill several positions.</li>
+<li><strong>Lookup normalizes.</strong> When a call needs <code>&amp;I::Needs</code> and <code>I</code> is known,
+the associated type is reduced before the context is searched.</li>
+</ol>
+<p>An adapter combines the needs of its parts:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>struct Filter&lt;I, F&gt; { it: I, f: F }
+
+impl&lt;I: Iterator, F: Pred&lt;I::Item&gt;&gt; Iterator for Filter&lt;I, F&gt; {
+    type Item  = I::Item;
+    type Needs = (I::Needs, F::Needs);
+
+    fn next(&amp;mut self) -&gt; Option&lt;Item&gt; needs(&amp;Needs) {
+        loop {
+            let x = self.it.next()?;                    // &amp;I::Needs
+            if self.f.test(&amp;x) { return Some(x); }      // &amp;F::Needs
+        }
+    }
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>Generic code over an iterator or a closure states the need:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>fn total&lt;I: Iterator&lt;Item = u32&gt;&gt;(it: I) -&gt; u32 needs(&amp;I::Needs) { .. }</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>A function that keeps a closure beyond any scope requires <code>F::Needs = ()</code>.</p>
+<h2>Looking through <code>Deref</code></h2>
+<p><code>r.f</code> means <code>(*r).f</code>, and <code>r.m(..)</code> means <code>(*r).m(..)</code>, when the type of
+<code>r</code> has no field <code>f</code> or method <code>m</code> and implements <code>Deref</code> (<code>DerefMut</code> for a
+method taking <code>&amp;mut self</code>). The type's own members win. The rule repeats
+through nested <code>Deref</code>s. It applies only to the left of a dot. This
+replaces <a href="../../spec/06-operations/index.html#ops.deref">ops.deref</a>'s &quot;no automatic
+dereference&quot;.</p>
+<h2>The example, step by step</h2>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>fn pick(xs: &amp;Vec&lt;User&gt;, allowed: &amp;Set&lt;Id&gt;) -&gt; u32 {
+    using (xs, allowed) = (xs.lend(), allowed.lend());
+    let mut total = 0;
+    for u in xs.iter().filter(move |u| allowed.contains(&amp;u.id)) {
+        total += u.score;
+    }
+    total
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<table>
+<thead>
+<tr>
+  <th>Step</th>
+  <th>What is checked</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>using</code></td>
+  <td>Fresh <code>k1</code>, <code>k2</code>. <code>xs: Ref&lt;k1, Vec&lt;User&gt;&gt;</code>, <code>allowed: Ref&lt;k2, Set&lt;Id&gt;&gt;</code>. <code>Alive(k1)</code> and <code>Alive(k2)</code> are in the context. Both parameters are held shared</td>
+</tr>
+<tr>
+  <td><code>xs.iter()</code></td>
+  <td><code>Vec</code> has <code>iter</code> with receiver <code>Ref&lt;k, Self&gt;</code>. Needs <code>&amp;Alive(k1)</code>: present. Result <code>Iter&lt;k1, User&gt;</code>, with <code>Item = Ref&lt;k1, User&gt;</code> and <code>Needs = ()</code></td>
+</tr>
+<tr>
+  <td>the closure</td>
+  <td>Captures <code>allowed</code>, a <code>Copy</code> value. Its parameter is <code>u: &amp;Ref&lt;k1, User&gt;</code>. <code>u.id</code> reads through <code>Deref</code> and borrows <code>Alive(k1)</code>; <code>allowed.contains</code> borrows <code>Alive(k2)</code>. So <code>Needs = (Alive(k1), Alive(k2))</code></td>
+</tr>
+<tr>
+  <td><code>.filter(..)</code></td>
+  <td><code>Filter&lt;Iter&lt;k1, User&gt;, C&gt;</code>, <code>Needs = ((), (Alive(k1), Alive(k2)))</code></td>
+</tr>
+<tr>
+  <td><code>it.next()</code></td>
+  <td>Needs <code>&amp;((), (Alive(k1), Alive(k2)))</code>: both are in the context</td>
+</tr>
+<tr>
+  <td><code>u.score</code></td>
+  <td><code>u: Ref&lt;k1, User&gt;</code>; reads through <code>Deref</code> with <code>&amp;Alive(k1)</code></td>
+</tr>
+<tr>
+  <td>end of block</td>
+  <td>The iterator is dropped. <code>exit</code> consumes <code>Alive(k2)</code>, then <code>Alive(k1)</code></td>
+</tr>
+</tbody>
+</table>
+<p>Nothing in the function mentions a lifetime or a permission.</p>
+<h2>What this replaces</h2>
+<ul>
+<li>The cursor traits (<code>Cursor</code>, <code>CursorMut</code>, <code>CursorTake</code>) and the rule
+that <code>for</code> finds a cursor's source.</li>
+<li><code>Walk</code> and <code>Scan</code> (<a href="../../essays/handles/index.html">handles</a>). Handles remain a library
+pattern for code that proves things about positions.</li>
+<li>Views for iteration. <code>map.keys()</code> is an iterator of <code>Ref&lt;k, K&gt;</code>.</li>
+</ul>
+<h2>What it costs</h2>
+<ul>
+<li>Every by-reference loop rests on the trusted rules of the lifetime
+library.</li>
+<li>The collection is held for the whole loop. Removing while walking is
+<code>retain</code> or a loop over indices.</li>
+<li>A loop over <code>&amp;mut</code> proves nothing about the collection afterwards
+(<a href="../../spec/10-lifetimes/index.html#life.final.loops">life.final.loops</a>). That is to be lifted after
+the lifetime rules are formalized: Split and Project state the final
+values of the parts, a <code>RefMut</code> given up in a loop body fixes its final
+value, and a <code>for</code> keeps facts about what was yielded.</li>
+<li>An adapter chain or a capturing closure needs a <code>using</code> written out. The
+short forms cover only a bare <code>&amp;p</code>.</li>
+</ul>
+<h2>Decisions</h2>
+<table>
+<thead>
+<tr>
+  <th>#</th>
+  <th>Decision</th>
+  <th>State</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>1</td>
+  <td>One <code>Iterator</code> over references replaces the cursor family</td>
+  <td>Accepted</td>
+</tr>
+<tr>
+  <td>2</td>
+  <td><code>.</code> looks through <code>Deref</code></td>
+  <td>Accepted</td>
+</tr>
+<tr>
+  <td>3</td>
+  <td>An associated <code>Needs</code> permission; a <code>move</code> closure's is read off its body</td>
+  <td>Accepted</td>
+</tr>
+<tr>
+  <td>4</td>
+  <td>Permission tuples</td>
+  <td>Accepted</td>
+</tr>
+<tr>
+  <td>5</td>
+  <td>Stronger final values for <code>&amp;mut</code> loops</td>
+  <td>After formalization</td>
+</tr>
+</tbody>
+</table>
+<h2>Open</h2>
+<table>
+<thead>
+<tr>
+  <th>#</th>
+  <th>Question</th>
+  <th>Leaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>A</td>
+  <td>A receiver whose type implements <code>Deref</code> to <code>Self</code></td>
+  <td>Accepted</td>
+</tr>
+<tr>
+  <td>B</td>
+  <td><code>for</code> takes an <code>Iterator</code>, or else a <code>Consume</code>; <code>&amp;p</code> and <code>&amp;mut p</code> are the two short forms. No blanket <code>IntoIterator</code></td>
+  <td>Accepted</td>
+</tr>
+<tr>
+  <td>C</td>
+  <td><code>&amp;p</code> as a lend in any value position</td>
+  <td>Rejected: it gives <code>&amp;</code> a second meaning chosen by the expected type, and holds <code>p</code> to the end of the block silently</td>
+</tr>
+<tr>
+  <td>D</td>
+  <td>Default method bodies in traits</td>
+  <td>Accepted (<code>gen.trait.default</code>)</td>
+</tr>
+<tr>
+  <td>E</td>
+  <td>What <code>next</code>'s contract says about the item, so that a shared loop can prove things about elements</td>
+  <td>Not designed</td>
+</tr>
+<tr>
+  <td>F</td>
+  <td>An iterator that owns a linear buffer (<code>into_iter</code> of a <code>VecIn</code>) is itself linear and needs an explicit finish</td>
+  <td>Not designed</td>
+</tr>
+</tbody>
+</table>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

@@ -1,0 +1,66 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The core checker copies its state where control divides · Proverb</title>
+<meta name="description" content="The core checker copies its state where control divides · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/core-state-copied-where-control-divides.md">View source ↗</a></div>
+<h1>The core checker copies its state where control divides</h1>
+<article><ul>
+<li><strong>Kind:</strong> decision</li>
+<li><strong>Status:</strong> open</li>
+<li><strong>Rules:</strong> none; this is about <a href="../../essays/performance/index.html">the compile-time record</a></li>
+</ul>
+<h2>Question</h2>
+<p>The compile-time record says of every stage: &quot;State is not copied. The checker's symbolic state is changed in place, with a log to undo to a branch point.&quot; The rewritten core checker changes its state in place, and copies it at an <code>if</code>, at each arm of a <code>case</code>, and twice at a loop. It keeps no undo log for the state. (Its proof search does keep one, and moves between branches by undoing.)</p>
+<p>Either the checker is changed to match the record, or the record's sentence is changed to say what is required.</p>
+<h2>What is known</h2>
+<ul>
+<li>Where two branches meet, the rule compares both end states, so one of them has to exist beside the other. An undo log alone saves one copy of two. To save both, the join would have to look only at what either branch touched, which is a different way of computing the join than the model's, which walks both states position by position.</li>
+<li>On the generated programs with short functions, copying and dropping the state is 3.4% of the instructions the checker executes (<code>Sym::clone</code> and its drop, counted by valgrind on <code>small</code>).</li>
+<li>The cost of a copy grows with the number of live locals and permissions, not with the length of the function. It would matter for a function with thousands of live locals; there the cost of finding a local by name is larger and comes first (<a href="../../issues/core-lookups-scan-the-live-locals/index.html">core-lookups-scan-the-live-locals</a>).</li>
+</ul>
+<h2>Options</h2>
+<ul>
+<li><strong>A.</strong> Keep the copies; reword the record to &quot;state is changed in place and copied only where control divides&quot;. Costs nothing now.</li>
+<li><strong>B.</strong> Joins over what the branches touched, with an undo log. Removes the copies and makes a join cost what the branches did. The checker's join then no longer reads like the model's, and its agreement with the model rests on the comparison alone.</li>
+<li><strong>C.</strong> Decide when a later stage has the same shape of problem, with a measurement from real programs.</li>
+</ul>
+<h2>Log</h2>
+<h3>2026-11-30, the core checker rewrite</h3>
+<p>Raised by the rewrite, which took A's implementation without the owner having chosen it.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

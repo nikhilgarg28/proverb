@@ -1,0 +1,112 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The core gives every integer literal the type `int(32)` · Proverb</title>
+<meta name="description" content="The core gives every integer literal the type `int(32)` · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/core-literal-width.md">View source ↗</a></div>
+<h1>The core gives every integer literal the type `int(32)`</h1>
+<article><ul>
+<li><strong>Kind:</strong> decision</li>
+<li><strong>Status:</strong> closed</li>
+<li><strong>Closed by:</strong> the owner's C15 decision in the core-semantics review on 2026-12-01</li>
+<li><strong>Blocks:</strong> elaborating any integer type but <code>u32</code></li>
+<li><strong>Rules:</strong> <code>core.check.prim</code></li>
+</ul>
+<h2>Question</h2>
+<p>A constant operand <code>c</code> of the core (<code>o ::= copy p | move p | c</code>) that is a
+number is given the type <code>int(32)</code>, in the Lean model
+(<code>lean/Proverb/Check.lean</code>, <code>| .nat n =&gt; pure (.nat n, .int 32, s)</code>) and in
+both of the compiler's checkers. The core has <code>int(w)</code> for any width, but
+a program over <code>u8</code> or <code>u64</code> cannot write a number: <code>n * 2</code> with <code>n: u64</code>
+is rejected, <code>mul: operands differ in type</code>. So elaboration covers <code>u32</code>
+and no other integer type.</p>
+<p>How should the core type a number?</p>
+<h2>Options</h2>
+<ol>
+<li><strong>The constant carries its width</strong>, <code>nat(n, w)</code>, written by elaboration,
+which knows the type from type checking. The checker stays
+syntax-directed. Serialized programs change shape.</li>
+<li><strong>The constant takes the type its place expects</strong>: the parameter it is
+passed to, the place it is assigned to, the other operand of a
+primitive. The core checker then infers, which it does nowhere else.</li>
+<li><strong>A conversion primitive</strong>, <code>int32_to(w)</code>, that elaboration puts around
+each constant. No change to constants, one more checked primitive, and
+a literal that does not fit 32 bits still cannot be written.</li>
+</ol>
+<p>Recommended: 1.</p>
+<p>Signed integers are a further question: the core's <code>int(w)</code> is unsigned,
+with checked arithmetic that aborts below zero.</p>
+<h2>Decision</h2>
+<p>Each runtime integer literal in the core carries its resolved integer
+type, including width and signedness, together with its value. Elaboration
+writes that type after surface type checking; the core does not infer it
+from context or require conversions from a fixed <code>u32</code> literal type.
+Source suffixes remain optional where the surface rules can determine the
+type. This extends option 1 to the full integer type already described by
+the specification, rather than preserving the model's unsigned-only
+representation as the language's limit.</p>
+<p>Once the source type checker has resolved the literal's type, it checks
+representability and reports an out-of-range source error there. The core
+independently validates both the declared type and the value's range. A
+source error should not first emerge as a core-checker failure; rejection
+of incorrectly elaborated core is a compiler defect, while malformed
+direct core input is rejected at the core boundary. Neither stage silently
+truncates or wraps an out-of-range literal.</p>
+<p>For example, the <code>2</code> in <code>n * 2</code> with <code>n: u64</code> becomes a <code>u64</code> core
+literal, and <code>5_000_000_000u64</code> can be represented directly. The value
+<code>255</code> as <code>u8</code> is valid and <code>256</code> as <code>u8</code> is rejected. The annotation adds
+no runtime conversion, boxing or bookkeeping; lowering emits the typed
+constant. This decision does not by itself implement other integer
+operations in the currently limited model and backend.</p>
+<p>Reconcile the representations, range checks, diagnostics, serialization
+and supported lowering through
+<a href="../../issues/core-semantics-reconciliation/index.html">core-semantics-reconciliation</a>.</p>
+<h2>Log</h2>
+<h3>2026-11-30, elaborating contracts</h3>
+<p>Found while widening elaboration to the other unsigned integers: every
+program with a literal of another width was rejected by the core checker.
+The widening was taken back out; elaboration covers <code>u32</code> until this is
+decided. The change is in the core and the Lean model, below elaboration.</p>
+<h3>2026-12-01, owner, core-semantics review (C15)</h3>
+<p>The owner accepted explicitly typed core literals (option A) and asked
+that out-of-range values be diagnosed when their source types are
+resolved. Record source checking first with independent core validation
+as a backstop. Imported this issue from <code>origin/elab-contracts</code> preserving
+its original question, options and log. Only decision recording and the
+section commit amendment happen now; implementation remains deferred.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

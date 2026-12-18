@@ -1,0 +1,248 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RFC 0064: Tuple comparisons for 1 to 12 components, in the library · Proverb</title>
+<meta name="description" content="RFC 0064: Tuple comparisons for 1 to 12 components, in the library · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/rfcs/0064-tuple-comparison-arity.md">View source ↗</a></div>
+<h1>RFC 0064: Tuple comparisons for 1 to 12 components, in the library</h1>
+<article><ul>
+<li><strong>Status:</strong> accepted</li>
+<li><strong>Issue:</strong> issues/tuple-comparison-arity.md</li>
+<li><strong>Supersedes:</strong> none</li>
+</ul>
+<h2>Summary</h2>
+<p><a href="../../rfcs/0005-type-and-numeric-decisions/index.html">RFC 0005</a> decision T1-T2 says the
+compiler generates &quot;checked tuple implementations at each used arity&quot;, and
+<code>gen.std.tuple-impl</code> says there is &quot;no fixed arity cap&quot;. This RFC replaces
+that one part. The standard library declares <code>PartialEq</code>, <code>Eq</code>,
+<code>PartialOrd</code> and <code>Ord</code> for <code>()</code> and for tuples of 1 to 12 components, with
+the model relations those traits require, and nothing is generated when a
+program is built. A tuple of 13 or more components has no comparison
+implementations. <code>gen.std.equality</code> and <code>gen.std.ordering</code>, which gave
+tuples comparisons at any arity, now refer to that limit. The rest of T1-T2 is unchanged: comparisons
+are component-wise and lexicographic, under the same bound on every
+component, and <code>Option</code> and <code>Result</code> keep their variant order.</p>
+<p>The owner decided this on 2026-12-12 in the thread &quot;Close elab gaps in
+litmus programs&quot;. It was a choice among three placements: one build-wide
+generated module, generation per package after typing, or a fixed set in
+std. This RFC records that choice and its rule. Nothing here has been run;
+the examples are paper examples until the build PR.</p>
+<h2>Motivation</h2>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>fn ordered() -&gt; bool { (1u32, 100u32) &lt; (2u32, 0u32) }</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>Generated tuple implementations cannot live in the package that compares
+the tuples. The orphan rule refuses them there (P0109: neither the trait
+nor the type is the package's). So they have to belong to a place the
+standard library owns. To generate them per build, the compiler would
+first scan every package in the build, dependencies included, for the
+arities used, then generate and check the implementations, and only then
+type-check. That adds a serial step before any parallel work, which the
+owner rejected for compile time. Rust takes the same approach: <code>core</code>
+implements the comparison traits for tuples of up to 12 components through
+a macro, and longer tuples have none.</p>
+<h2>Design</h2>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>let a = (1u32, 100u32);
+let b = (2u32, 0u32);
+a &lt; b                        // true: the first components decide
+(0u32, 1u32, .., 11u32) == (0u32, 1u32, .., 11u32)   // 12 components: compares
+(0u32, 1u32, .., 12u32) == (0u32, 1u32, .., 12u32)   // 13: P0206, no `==`</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>For <code>()</code>, and for each arity n from 1 to 12, std declares the following for
+<code>(A1, .., An)</code>. <code>()</code> is included, as Rust implements it apart from its tuple
+macro, so <code>Option&lt;()&gt;</code> and <code>Result&lt;(), E&gt;</code> keep their comparisons
+(<code>gen.std.equality</code>: the bounds apply even to empty aggregates).</p>
+<ul>
+<li><code>impl&lt;A1: ?Discard + PartialEq, ..&gt; PartialEq</code>. Here <code>eq</code> gives
+<code>r &lt;==&gt; self == other</code>, and its body is <code>self.0 == other.0 &amp;&amp; ..</code>.</li>
+<li><code>impl&lt;A1: ?Discard + Eq, ..&gt; Eq</code>.</li>
+<li><code>impl&lt;A1: ?Discard + PartialOrd, ..&gt; PartialOrd</code>. Here <code>partial_cmp</code>
+compares components in order and stops at the first result that is not
+<code>Some(Equal)</code>. <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code> and <code>&gt;=</code> use it as <code>ops.trait.compare</code> says.</li>
+<li><code>impl&lt;A1: ?Discard + Ord, ..&gt; Ord</code>. Here <code>cmp</code> is lexicographic, with
+std's <code>Ord</code> contract.</li>
+<li><code>PartialEquiv</code>, <code>Equiv</code> and <code>TotalOrder</code> on the tuple's model (the tuple
+of its components' models, <code>types.logical.model.structural</code>),
+component-wise and lexicographic. <code>PartialEq</code>, <code>Eq</code> and <code>Ord</code> require
+them of the model (the table above <code>gen.std.equality</code>), and a structural
+model has no <code>==</code> without them (<code>gen.derive.model.relations</code>).</li>
+</ul>
+<p>These are written once from a template, as std's integer files are
+(<code>cargo xtask std</code>), and are checked by <code>proverb std build</code> with the rest of
+the library. A program that compares tuples uses them like any other
+library implementation. A tuple of 13 or more components implements none
+of the four traits, so <code>==</code> on it is the ordinary &quot;<code>==</code> is not defined&quot;
+error (P0206). The same follows elsewhere: a <code>T: PartialEq</code> bound is not met
+at such a tuple, <code>#[derive(PartialEq)]</code> fails on a struct with a
+13-component tuple field, and logical <code>==</code> is not defined on its model,
+while <code>===</code> (logical equality) still is. Copy is structural
+(<code>core.type.copy</code>) and Clone and patterns, <code>matches!</code> included, do not use
+these traits, so none of them is capped. Proverb declares no <code>Hash</code>,
+<code>Debug</code> or <code>Default</code> for tuples; whenever it does, the same limit applies. A user cannot add the implementations either, because of
+the orphan rule. Twelve can later be raised to a larger number without
+changing any other rule.</p>
+<h2>Rules</h2>
+<table>
+<thead>
+<tr>
+  <th>Rule</th>
+  <th>Examples</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>gen.std.tuple-impl</code></td>
+  <td><code>litmus/type-numeric/tuple-arity.accept.prvb</code>, <code>litmus-packages/type-numeric/tuple-one.accept.json</code>, <code>litmus-packages/type-numeric/tuple-unit.accept.json</code>, <code>litmus-packages/type-numeric/tuple-past-twelve.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>gen.std.equality</code></td>
+  <td><code>litmus-packages/type-numeric/tuple-one.accept.json</code>, <code>litmus-packages/type-numeric/tuple-unit.accept.json</code>, <code>litmus-packages/type-numeric/tuple-past-twelve.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>gen.std.ordering</code></td>
+  <td><code>litmus-packages/type-numeric/tuple-one.accept.json</code></td>
+</tr>
+</tbody>
+</table>
+<p><code>litmus/type-numeric/tuple-arity.accept.prvb</code> changes. It compared
+17-component tuples, which this RFC rejects, so it now compares
+12-component tuples. The 17-component comparison it held becomes a
+13-component rejection in the package case. The rejection is a package case
+for now because the checker still compares tuples of any length, so a
+single-file reject would fail today's litmus run; the build PR adds it as
+<code>litmus/type-numeric/tuple-past-twelve.reject.prvb</code>.
+<code>litmus/type-numeric/tuple-arity.reject.prvb</code> stays RFC 0005's example of a
+component without <code>PartialEq</code>; this RFC does not change it.</p>
+<p>Records updated: <code>design/TRUST.md</code> (the type and numeric obligations) and
+the open task <code>issues/type-checking-reconciliation.md</code>, which both named
+generated tuple implementations. On acceptance, <code>CHANGELOG.md</code> gains an
+entry and RFC 0005's T1-T2 row notes this amendment.</p>
+<h2>Interactions</h2>
+<table>
+<thead>
+<tr>
+  <th>Area</th>
+  <th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Types and interfaces</td>
+  <td><code>()</code> and tuples of up to 12 components meet <code>PartialEq</code>, <code>Eq</code>, <code>PartialOrd</code>, <code>Ord</code> bounds when their components do; longer tuples meet none</td>
+</tr>
+<tr>
+  <td>Contracts, logic and proofs</td>
+  <td>The contracts are std's trait contracts; std declares <code>PartialEquiv</code>, <code>Equiv</code>, <code>TotalOrder</code> on the models of tuples up to 12 components; logical <code>==</code> is undefined past 12, <code>===</code> is not affected</td>
+</tr>
+<tr>
+  <td>Ownership and permissions</td>
+  <td>None</td>
+</tr>
+<tr>
+  <td>Erasure and runtime behavior</td>
+  <td>Ordinary library implementations, compiled as any generic std impl</td>
+</tr>
+<tr>
+  <td>Modules, compilation and caching</td>
+  <td>No build-time generation or scan; the implementations are part of the checked std sysroot</td>
+</tr>
+<tr>
+  <td>C interoperability</td>
+  <td>None</td>
+</tr>
+<tr>
+  <td>Diagnostics</td>
+  <td>Comparing tuples of more than 12 components reports P0206</td>
+</tr>
+<tr>
+  <td>Trust model and Lean model</td>
+  <td>No new trusted code; the bodies are checked like other std bodies</td>
+</tr>
+</tbody>
+</table>
+<h2>Alternatives</h2>
+<ul>
+<li><strong>One build-wide generated module, cached per arity.</strong> No cap. It needs
+a scan of every package in the build before type checking, a serial
+step the owner rejected.</li>
+<li><strong>Generation per package after a first type pass.</strong> This gives the exact
+arities used, but needs two passes. Two packages could also generate the
+same implementation, which coherence would then have to reconcile.</li>
+<li><strong>A fixed set in std, plus generation above it.</strong> This keeps both
+mechanisms. The owner preferred one, as in Rust.</li>
+<li><strong>A larger fixed set (20).</strong> The owner allowed this if a real need shows
+up. Each arity adds four implementations whose bodies and proofs grow
+with n, so the sysroot's build time and size grow quadratically with the cap.</li>
+</ul>
+<h2>Prior art</h2>
+<p>Rust's <code>core::tuple</code> uses the <code>tuple_impls!</code> macro, which implements
+<code>PartialEq</code>, <code>Eq</code>, <code>PartialOrd</code>, <code>Ord</code>, <code>Debug</code>, <code>Hash</code> and <code>Default</code> for
+tuples of up to 12 elements. Longer tuples have no implementations, and
+Rust has no variadic generics to make more. Rust capped arrays the same
+way (at 32) until const generics removed that cap in Rust 1.47.</p>
+<h2>Unresolved questions</h2>
+<p>None for the owner beyond accepting the RFC. The cap is 12, and raising it
+to 20 is pre-approved if needed.</p>
+<p>Implementation sequence (build PRs, after acceptance):</p>
+<ol>
+<li>Core models tuples as the tuple of their components' models (built,
+not yet on main).</li>
+<li>Proof search proves a tuple's equality from its components'
+equalities.</li>
+<li>The std template and <code>cargo xtask std</code> write the impls and model
+relations for <code>()</code> and arities 1 to 12.
+The type checker then stops treating tuples as comparable component by
+component without an implementation; selection finds these
+implementations instead.</li>
+<li>The examples above run, the litmus marks are recorded, and the
+std coverage list is re-blessed.</li>
+</ol>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

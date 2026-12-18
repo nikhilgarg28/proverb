@@ -1,0 +1,117 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What `linear` assumes and where it stops · Proverb</title>
+<meta name="description" content="What `linear` assumes and where it stops · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/linear-procedure-scope.md">View source ↗</a></div>
+<h1>What `linear` assumes and where it stops</h1>
+<article><ul>
+<li><strong>Kind:</strong> decision</li>
+<li><strong>Status:</strong> open</li>
+<li><strong>Blocks:</strong> proved arithmetic in the core checker</li>
+<li><strong>Rules:</strong> <code>logic.hole.linear</code>, <code>logic.hole</code></li>
+</ul>
+<h2>Question</h2>
+<p><code>logic.hole.linear</code> says <code>linear</code> decides linear arithmetic over <code>Int</code> and <code>Nat</code>. The core model and the compiler's core checker now have a procedure for it, and four choices in it are the owner's. Each is made the cautious way; none accepts anything false.</p>
+<h2>1. No atom is taken to be at least zero</h2>
+<p>A term of the core carries no type where the search sees it, so the procedure cannot tell a <code>Nat</code> from an <code>Int</code>. It assumes nothing about sign.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>prove(a &lt;= a + b);        // not proved: b may be below zero for all it knows</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<ul>
+<li><strong>A.</strong> Leave it. Proved arithmetic states the range of every runtime value as a fact (<code>0 &lt;= x</code>, <code>x &lt; pow2(32)</code>), and those facts are what <code>linear</code> uses.</li>
+<li><strong>B.</strong> Give the search the type of each variable, and have <code>linear</code> assume <code>0 &lt;= x</code> for a <code>Nat</code>.</li>
+</ul>
+<p>Recommended: A now. B is the right end state for logical variables a contract declares as <code>Nat</code>, and needs types in the core's terms, which is a change to the core's syntax.</p>
+<h2>2. A difference is an atom with a case distinction</h2>
+<p><code>sub a b</code> is <code>a - b</code> on the integers, and on the naturals only where <code>b &lt;= a</code>. The procedure assumes: <code>b &lt;= a</code> and the difference is <code>a - b</code>, or <code>a &lt; b</code> and the difference is at most zero. Both readings satisfy that.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>needs(@(b &lt;= a))  prove((a - b) + b == a);     // proved
+                  prove((a - b) + b == a);     // not proved
+needs(@(0 &lt; a - b)) prove(b &lt; a);              // proved</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<ul>
+<li><strong>A.</strong> Keep it.</li>
+<li><strong>B.</strong> Read <code>sub</code> as exact wherever it is the result of a runtime subtraction, which cannot have gone below zero. That needs the checker to state <code>b &lt;= a</code> as a fact after the operation; then A already gives exactness, with no second reading.</li>
+</ul>
+<p>Recommended: A, and the fact after a runtime subtraction when arithmetic is proved in the core.</p>
+<h2>3. A case distinction is used only when one side is ruled out</h2>
+<p>An inequality <code>x != y</code>, and each difference, is two cases. The procedure does not try combinations. It asks of each distinction whether one side is impossible given everything else; if so it assumes the other and asks again of the rest.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>needs(@(0 &lt;= a), @(a &lt; 3), @(a != 0), @(a != 2))  prove(a == 1);    // proved: one value at a time</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>Not proved: a goal true in each of four combinations of two distinctions, where neither distinction has an impossible side taken alone.</p>
+<ul>
+<li><strong>A.</strong> Keep it. Work grows with the square of the number of distinctions.</li>
+<li><strong>B.</strong> Search the combinations up to a limit. Complete below the limit; work doubles with each distinction.</li>
+</ul>
+<p>Recommended: A until an example needs B.</p>
+<h2>4. Fixed limits, and what the rule says</h2>
+<p>The rule says &quot;decides&quot;. The procedure gives up, answering &quot;not proved&quot;, past either of: 256 inequalities before or after an atom is eliminated; 16 case distinctions. Numbers have no limit on their size. Elimination with rounding also misses some contradictions that exist only over the integers. A limit means a fact added to a function can make a goal in it stop being proved.</p>
+<ul>
+<li><strong>A.</strong> Keep limits, and change the rule's text to say the procedure is sound and not complete, with the limits stated in the specification so that every implementation has the same ones.</li>
+<li><strong>B.</strong> Make it a decision procedure: arbitrary precision, and the Omega test in place of elimination with rounding. No limit on numbers; the cost is unbounded in the worst case and the procedure is several times the code, written twice.</li>
+</ul>
+<p>Recommended: A. What the model and the compiler must agree on is then a short list of numbers.</p>
+<h2>Log</h2>
+<h3>2026-12-02, the pull request that adds <code>linear</code> to the core search</h3>
+<p>Raised with the implementation. All four are implemented as option A.</p>
+<h3>2026-12-05, owner's decision on the size of numbers</h3>
+<p>The owner decided that <code>linear</code> has no limit on the size of numbers, which
+was one of the limits in choice 4; the limits on inequalities and case
+distinctions are unchanged. Done in
+<a href="../../issues/linear-numbers-of-any-size/index.html">linear-numbers-of-any-size</a>.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

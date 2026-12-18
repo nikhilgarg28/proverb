@@ -1,0 +1,383 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Implement the core-semantics decisions together · Proverb</title>
+<meta name="description" content="Implement the core-semantics decisions together · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/core-semantics-reconciliation.md">View source ↗</a></div>
+<h1>Implement the core-semantics decisions together</h1>
+<article><ul>
+<li><strong>Kind:</strong> task</li>
+<li><strong>Status:</strong> open</li>
+<li><strong>Blocks:</strong> completion of core-semantics reconciliation</li>
+<li><strong>Rules:</strong> <code>perm.charter.empty</code>, <code>perm.invariant</code>, <code>core.sound.statement</code></li>
+</ul>
+<h2>Goal</h2>
+<p>Bring the specification, Lean model and references, Rust compiler stages,
+standard library, examples and tests into agreement with the owner's
+accepted core-semantics decisions before opening the section's pull
+request. Record decisions as they are made; batch dependent implementation
+work at the end of the section. During the interactive review, only record
+decisions and amend the local commit. Further specification edits,
+generated indexes, implementation changes and validation wait until the
+section is complete.</p>
+<p>The owner's final instruction separates publication into a specification
+PR first, followed by compiler/model implementation PRs. Keep one amended
+commit for this section's decisions; implementation changes belong in
+separate build commits, as required by the repository's PR boundary.</p>
+<p>The interactive decisions C1-C16 and the C16a follow-up are now accepted.
+The existing compiler fragments now implement the changes recorded in the
+implementation log below. Full language coverage and the M5 proof kernel
+remain pending. Keep those limits separate from the completed checks of
+the represented fragment.</p>
+<p>The later publication instruction supersedes that ordering: publish the
+specification first and follow it with the implementation PRs.</p>
+<h2>Required behavior</h2>
+<ul>
+<li>C1: follow the independent Rust proof-kernel design and comparison with
+Lean in <code>design/compiler.md</code>. Keep the remaining M5 implementation work
+explicit; recording the choice does not implement a kernel.</li>
+<li>C2: add the empty-validity obligation to the Lean resource interface and
+resource instances; state and prove the ledger invariant including empty
+locations. Update Rust stages and library declarations wherever they
+represent or check the resource laws. Audit examples and add accepted
+and rejected cases for the new requirement, including an empty ledger
+and a resource with no valid values. Do not claim checks by a pipeline
+stage that does not yet cover them.</li>
+<li>C3: strengthen soundness to include permission-free linear values. No
+ownership is duplicated; every linear obligation is consumed or
+transferred on normal exit, including transfers in returned aggregates.
+Do not require termination or cleanup after abort. Reconcile the formal
+ownership accounting and affected checkers; add cases for lost and
+duplicated tickets and for valid consumption and transfer. Keep any
+additional bookkeeping in the formal/checking layers, not at runtime.</li>
+<li>C4: retain ordinary runtime move semantics without source invalidation
+or native runtime instrumentation. Add ownership-aware model checks
+and tests, coordinated with C3, that detect invalid moves even when raw
+execution does not get stuck. Cover permission-free values as well as
+cases whose later memory operations expose the misuse.</li>
+<li>C5: formalize field-by-field construction of structs holding permissions
+in an initially open, moved-out place, followed by <code>pack</code>; align the
+model, checkers and elaboration of surface literals. Preserve direct
+destination construction through erasure and lowering without runtime
+permission operations or extra allocations/copies forced by this core
+form. Check generated IR/C and representative native output. Cover
+successful construction, missing fields and reuse of transferred
+permissions; coordinate dependent-field checks with the C6 decision.</li>
+<li>C6: check sibling-dependent permission-field compatibility at <code>pack</code>,
+and standalone permission-local types at <code>put</code>. Preserve empty-target
+and single-transfer requirements and track actual field types while
+open, without assuming the whole-struct invariant. Cover construction
+with a permission installed before its sibling, valid repaired updates,
+rejection of an inconsistent <code>pack</code>, and attempts to exploit a declared
+field type before its invariant has been established.</li>
+<li>C7: allow an independent mutable field borrow to leave its enclosing
+struct whole, updating the whole's symbolic content along the path.
+Open every enclosing level where a sibling's type mentions the field
+the path traverses; allow shared field borrows from whole structs. Track
+new contents after mutation, retain old proofs at their old versions,
+and restore dependent relationships before whole-struct use. Allow
+repair while open. Cover independent writes, nested dependent writes,
+stale proof use before packing, stale proof fields at packing,
+successful repairs, valid old snapshots and shared borrows. PR #28's
+one-level field model does not validate nested dependent cases; retain
+that coverage gap until the model and pipeline support them. Symbolic
+updates and opening/packing add no runtime copies or ownership state.</li>
+<li>C8: preserve an enclosing struct's explicit <code>!Discard</code> obligation
+independently of its fields. Opening does not consume it; explicit
+by-value destructuring where fields are visible does, and moves/returns
+transfer it. Reject ending an unconsumed linear struct even when its
+remaining fields are plain or absent. After explicit consumption, plain
+field cleanup may be erased; other field, destructor and borrowed-value
+obligations remain. Tighten the model's current plain-field exception
+and align the pipeline with C3. Include plain-only and empty <code>!Discard</code>
+structs, automatic opening for mutation followed by an invalid exit,
+valid explicit destructuring, and retained linear-field obligations.</li>
+<li>C9: allow a whole/moved-out join mismatch only for owned plain locals
+with no outstanding borrow; merge as unavailable without runtime flags.
+Require availability on every reaching path before any later read,
+borrow or by-value use. Preserve assignment rules for reinitialization,
+nonplain/borrowed state agreement and C8's enclosing linear obligation.
+Test unused conditional moves of plain move-only structs, rejected
+post-join reads, valid reinitialization, borrowed locals, destructors and
+explicit <code>!Discard</code> structs with otherwise plain or absent fields.</li>
+<li>C10: define and preserve the invariant that whole values have every
+initialized component required by their type and active variant. Use
+it to discharge <code>init</code>'s operand obligation and align whole-value uses
+across the specification, Lean model and compiler. Cover rejection of
+incomplete aggregates, valid completed construction, payload-free
+variants and containers owning uninitialized spare capacity. Exclude
+padding, inactive variant storage and pointed-to memory from blanket
+initialization requirements; introduce no runtime checks or zero-fill.</li>
+<li>C11: retain changeable permission contents as logical state with stable
+type indices, and reconcile Lean and Rust with <code>perm.state</code> and the
+memory contracts. Support state changes through exclusive permission
+borrows and contracts relating entry and final state. Preserve the
+relationship between the state field, its dependent token and memory,
+coordinating with C6/C7. Cover reads after writes, generic borrowed
+updates, permissions stored in aggregates, rejection of stale-state
+proofs and attempts to claim new contents without the matching token.
+Permission state and proofs must remain erased without runtime
+bookkeeping.</li>
+<li>C12: reconcile with PR #27 at <code>e44edf8</code> and its model work in PR #28,
+adopting general <code>hold</code>/<code>release</code> and <code>enter</code> with ordinary explicit
+<code>exit</code> calls. Preserve token pinning, compatible shared access,
+exclusive access through the held name, agreement at joins and loops,
+restoration at release and the accessor-result transfer exception.
+Reject releasing a hold while another still depends on it. Preserve
+reverse surface cleanup order on every normal exit and no cleanup on
+abort. Cover hidden token escape, by-value helpers versus borrowed
+helpers, steps, missing cleanup on one branch, nested holds, mutation
+writeback and accessor final facts. Distinguish static bookkeeping from
+actual scope effects; no runtime ownership flags or token tracking.</li>
+<li>C13: make the key an explicit logical result of core <code>enter</code>; support
+both source-generated names and <code>using (k, name)</code> bindings, with types
+naming the key inside its scope. Do not confuse name binding with
+semantic freshness or introduce runtime key storage.</li>
+<li>C14: state semantic lifetime freshness on every dynamic entry, including
+repeated loop entries, as the promise of the trusted lifetime rule
+<em>New</em> and the lending declarations. Reconcile the trust table and
+soundness obligations and verify that later entries cannot revive old
+references. Distinct logical result names alone do not discharge this
+obligation. Keep the soundness issue open until reconciliation and
+validation are complete.</li>
+<li>C15: give each core runtime integer literal its resolved type, including
+width and signedness, and independently validate its representable
+range. The source type checker must report out-of-range source literals
+as soon as their type is resolved; a core rejection of elaborated code
+is a compiler defect. Align Lean, Rust, serialization, elaboration and
+lowering without conversions from a fixed <code>u32</code> representation. Cover
+inferred and suffixed types, values beyond <code>u32</code>, signed and unsigned
+boundaries, and malformed direct core input. Include negative minimum
+values under the surface's negation rules so validation does not reject
+a valid signed minimum merely because its positive magnitude is out of
+range. Preserve clear limits on unsupported arithmetic and target types;
+no silent truncation or runtime bookkeeping.</li>
+<li>C16: use size zero and alignment one for unit and empty runtime structs,
+including those whose fields all erase. Omit their payload storage from
+aggregates and arrays; do not expose M1's one-byte placeholder as the
+language layout or require C empty-struct extensions. Preserve C3/C8's
+linear obligations, distinct erased holdings and required runtime
+effects of operations on empty values. Align layout queries, erasure,
+C/native lowering and library behavior, retaining existing foreign
+eligibility restrictions. Test zero size, alignment, embedding, arrays,
+empty linear and permission-bearing values, and effectful operations.
+Apply the accepted C16a identity decision to the memory contracts.</li>
+<li>C16a: separate erased logical cell identity (origin and slot/path) from
+physical byte address. Preserve identity under pointer copies and
+distinguish adjacent zero-sized cells without extra payload bytes,
+pointer words or runtime counters. Keep identity separate from the
+authority to use a cell. Reconcile creation, offsets, casts, range
+splitting/rejoining, retyping and lending; cover equal byte addresses
+with distinct linear holdings and attempts to duplicate cell authority.
+Derive origin creation as an erased library resource step over the
+existing <code>Create</code> rule and its opaque locations. Create one origin plus
+ownership for a new logical storage region and index its cells beneath
+it, rather than adding an unconstrained <code>mint() -&gt; Nat</code>. Verify
+freshness, provenance and erasure in the model; the existing ledger
+proof alone does not establish historical freshness. A ghost counter is
+permitted in the model; runtime ID machinery is not. No new trusted
+primitive is required by this mechanism.</li>
+<li>Extend this task with subsequent decisions and their implementation
+dependencies. Preserve the single local section commit by amending it.</li>
+<li>Complete the affected model proofs, differential and mutation checks,
+repository checks and required performance measurements before the PR.</li>
+</ul>
+<h2>Out of scope</h2>
+<p>Deciding questions the owner has not answered. Name-binding and type-checker
+decisions are reviewed in their own sections after core semantics.</p>
+<h2>Verification</h2>
+<p>Report what each changed stage actually checks. Verify that the new
+examples detect the intended rule, that Rust and Lean agree over the
+covered fragment, and that any remaining coverage limits are explicit.</p>
+<h2>Log</h2>
+<h3>2026-11-30, owner, core-semantics review</h3>
+<p>The owner requested one local commit amended after each decision, a PR
+after the section, and coordinated updates beyond the specification,
+including the Rust/Lean pipeline and litmus examples. Implementation work
+may be batched at the end to keep the interactive review moving.</p>
+<h3>2026-12-01, owner, review workflow and C3</h3>
+<p>The owner clarified that only decision recording and commit amendments
+should happen during the interactive review; all other changes and checks
+come later. C3's stronger linear-ownership guarantee was then accepted.</p>
+<h3>2026-12-01, owner, core-semantics review (C4)</h3>
+<p>Accepted ordinary runtime moves with separate ownership accounting, not
+interpreter source invalidation. Native runtime ownership checks are not
+part of the decision.</p>
+<h3>2026-12-01, owner, core-semantics review (C5)</h3>
+<p>Accepted field-by-field construction followed by <code>pack</code>, with no inherent
+runtime overhead from the chosen core form. Record now; implement and
+validate its lowering at the end of the section.</p>
+<h3>2026-12-01, owner, core-semantics review (C6)</h3>
+<p>Accepted dependent permission-field checks at <code>pack</code>, with standalone
+permission-local checks remaining at <code>put</code> and actual types retained
+while a struct is open.</p>
+<h3>2026-12-01, owner, core-semantics review (C7)</h3>
+<p>Accepted opening before mutable field borrows and explicitly required
+that stale proofs cannot establish facts about new field contents or
+justify whole-struct use before its invariants are restored.</p>
+<h3>2026-12-01, owner, core-semantics review (C8)</h3>
+<p>Accepted explicit accounting for the enclosing linear obligation rather
+than automatically discarding an open struct whose remaining fields are
+plain. Explicit destructuring consumes the enclosing obligation; opening
+alone does not.</p>
+<h3>2026-12-01, owner, core-semantics review (C9)</h3>
+<p>Accepted merging a whole/moved-out mismatch as unavailable for owned plain
+locals without outstanding borrows, with no runtime flags and no
+relaxation for nonplain or borrowed places.</p>
+<h3>2026-12-01, owner, core-semantics review (C10)</h3>
+<p>Accepted a general whole-value initialization invariant rather than an
+isolated precondition on <code>init</code>, with explicit boundaries for storage
+that need not be initialized and no runtime initialization overhead.</p>
+<h3>2026-12-01, owner, core-semantics review (C11)</h3>
+<p>Accepted the specification's state-based memory permissions rather than
+the model's extra stored-value index. Reconcile both implementations at
+the end of the section, preserving state/token agreement and erasure.</p>
+<h3>2026-12-01, owner, C7 refinement after reviewing PR #27</h3>
+<p>Accepted leaving independent fields' enclosing structs whole and opening
+only the enclosing levels with affected dependent siblings. Nested paths
+must be checked at every level; old facts retain their old versions. The
+review inventory's C7 corresponds to C8 in PR #27's separate record.
+Keep nested dependent-field model coverage explicit during reconciliation.</p>
+<h3>2026-12-01, owner, core-semantics review (C12-C14)</h3>
+<p>The owner requested recording the revised PR #27 scope design after its
+final release-order and equivalence clarifications were verified. Record
+C12 and its already-settled consequences for explicit logical key binding
+(C13) and semantic lifetime freshness (C14). Reuse the reviewed work during
+section-end reconciliation; neither design review nor recording replaces
+pipeline validation.</p>
+<h3>2026-12-01, owner, core-semantics review (C15)</h3>
+<p>Accepted explicitly typed integer literals in the core, including width
+and signedness. The owner highlighted that source type checking should
+diagnose out-of-range literals; retain independent core validation to
+detect malformed IR and elaboration defects. Record only now.</p>
+<h3>2026-12-01, owner, core-semantics review (C16)</h3>
+<p>Chose genuine zero-sized runtime values, favoring zero-cost abstractions
+over the one-byte public layout alternative. Record the accepted layout
+and the C16a follow-up about cell identity in the address-based memory
+model. The section's design remains open on that follow-up; implementation
+has not started as part of this recording.</p>
+<h3>2026-12-01, owner, core-semantics review (C16a)</h3>
+<p>Accepted erased logical cell identity independent of byte address. The
+owner asked about reusing <code>mint() -&gt; Nat</code>; record that an unspecified
+result is not a freshness guarantee and that the existing <code>Create</code>
+resource step is a candidate foundation. No new trusted API is accepted,
+and no implementation or validation is claimed by this record.</p>
+<h3>2026-12-01, owner, completion of the core-semantics decisions</h3>
+<p>Accepted the C16a identity-creation mechanism based on <code>Create</code>, opaque
+origins and indexed cells. The interactive core section is complete.
+Proceed to the deferred reconciliation and validation before its PR;
+name-binding decisions are the next foreground section. Keep this section
+as one amended commit and record later implementation status honestly.</p>
+<h3>2026-12-01, owner, section implementation</h3>
+<p>The owner accepted the Rust-style namespace direction and paused further
+questions. Requested publication of the core specification PR first,
+followed by changes throughout the compiler pipeline to bring it into
+agreement. Specification and implementation now use separate PRs;
+unanswered name-binding and type-checker choices remain deferred.</p>
+<h3>2026-12-01, implementation across the current fragments</h3>
+<p>Published the specification as PR #30, separate from the build work.
+Reconciled #28 with current main and ported its explicit holds/scopes,
+parts, function pointers and static reads into the Rust checker and native
+pipeline. Added the fifth resource law, enclosing linear consumption,
+plain-local availability joins, stable-index permission state, explicit
+integer widths, and zero-sized runtime payloads. The source elaborator
+preserves explicit linear declarations, emits destruct for patterns,
+allows reinitializing unavailable plain locals and retains resolved integer
+constants. Resolution/type-checker snapshots include the new spec litmus;
+source integer overflow remains P0207 before core checking.</p>
+<p>The former accepted <code>open</code> UI example consumed <code>Pair</code> by moving its fields
+separately. C8 now requires explicit parent consumption, so that example
+uses <code>let Pair { a, b } = p</code>; dedicated rejection fixtures retain the old
+boundary. The empty-ticket core example similarly uses destruct. These
+are intentional expectation/program updates under the owner's C8 decision.</p>
+<p>The complete language is still not implemented. <code>lean/LOG.md</code> records the
+remaining fragment limits and proof obligations. The optimized Rust checker
+has not yet been ported to the revised forms; dispatch uses the readable
+Rust checker compared directly with Lean. No second independent Rust
+implementation of those forms, full ownership theorem, complete kernel,
+or general source permission/accessor support is claimed. This task stays
+open for those obligations; the build PR is reviewable progress through the
+existing compiler stages, with validation recorded in its description.</p>
+<h3>2026-12-01, reconciliation validation</h3>
+<p>The model passes 190 litmus programs and 20,000 generated programs
+(14,164 accepted, 5,836 rejected; no accepted undefined behavior). Rust
+agrees with Lean on all 190 fixtures and all 20,000 generated verdicts.
+All 81 accepted core fixtures run identically at -O0 and -O2 with
+ASan/UBSan; another 200 generated programs yield 138 native executions
+and no disagreement. Resolution compares 324 of 325 programs and typing
+compares 325, with no disagreement and the documented reference exclusions.</p>
+<p>Weakening parent-consumption, literal-range and permission-version checks
+causes thirteen Lean tests to fail. Separately, removing exclusive
+permission argument alias checks fails the Rust fixture test, and adding
+storage for zero-sized fields fails the native layout test. All mutations
+were restored. The benchmark exposed an unsupported-expression recursion
+in elaboration; a diagnostic and regression example now cover it.</p>
+<p>The instruction comparison against the specification branch measures core
+checking at +3.91% (short functions) and +3.69% (long functions), below the
+5% gate. Elaboration is +6.15% while translating the added integer and
+ownership cases and preserving logical-field rejection. The build PR uses
+the repository's <code>compile-time-change</code> label and reports this failed gate;
+it does not claim a passing performance check. The before/after wall-time
+log also includes a larger source corpus after integration, so source
+timings alone are not a like-for-like comparison. The new reference path
+runs across function workers; its interned optimization remains separate.</p>
+<h3>2026-12-01, owner acceptance and PR #34 integration</h3>
+<p>The owner accepted the compiler-time increase and requested that PR #34 be
+rebased and made ready to ship. PR #30 has merged with the accepted core
+design; #34 now builds directly on current main, including its runtime-IR
+verifier, Cranelift backend and executable build/run commands. The model
+work from #28 is included in this build change and no longer requires a
+separate prerequisite merge. No additional language decisions were made.</p>
+<p>The runtime verifier and Cranelift lowering now cover the represented
+fixed-width integers, zero-sized values, arrays, slices, indirect calls and
+immutable statics. Function-address references require trusted bindings
+just as direct calls do. Public foreign-entry eligibility is unchanged;
+test observers use an explicitly bound private adapter for wide integers.
+Both backends erase zero-sized payloads while preserving calls and effects.
+The compile-time-change label records the accepted cost; the independent
+kernel and other fragment limits above remain separate implementation work.</p>
+<p>After integration, all 190 Lean fixtures and 20,000 generated checker
+comparisons agree. The runtime comparison executes 138 of 200 generated
+programs through sanitized C and both Cranelift profiles, with no
+disagreement; the workspace suite also runs all 81 accepted core fixtures
+in both profiles. Source build/run regression checks cover fixed-width
+helper calls and zero-sized arguments/results on both backends.
+The added verifier/layout tests detect three deliberate mutations: removed
+integer bounds, missing trusted function-address bindings, and nonzero
+unit storage. Each mutation was restored and the affected tests passed.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

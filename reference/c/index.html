@@ -1,0 +1,145 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>C11 backend · Proverb</title>
+<meta name="description" content="C11 backend · Reference · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop active" href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop " href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../reference/index.html">Reference</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/compiler/crates/backend_c/README.md">View source ↗</a></div>
+<h1>C11 backend</h1>
+<article><p><code>emit</code> accepts the typed IR produced by <code>proverb-erase</code> and verifies it through
+<code>proverb-codegen</code>. <code>emit_prepared</code> reuses a <code>Prepared</code> value so drivers can time
+shared preparation independently of C generation. It emits one C11
+translation unit, with dense generated names, declarations before bodies,
+and bodies generated independently in parallel. Only validated foreign names and extern field names are inserted into
+C syntax. The output is deterministic across thread counts.</p>
+<p>The internal representation is C structs in runtime field order, enums
+with a <code>uint32_t</code> tag and payload union, and pointers for references and
+borrowed arguments. Zero-sized components have no C member, local, argument or result payload.
+Their type aliases use C void; no one-byte placeholder is emitted. Calls
+with such results remain statements, and effects of arguments are already
+explicit in the IR. Pointers to zero-sized cells carry an address only;
+logical origin/slot identity is erased. Arrays use a struct containing an
+array, slices a pointer and length, and function pointers typed C function
+pointer aliases. C11's fixed-width types must exist on the target.</p>
+<p><code>Options::model_memory</code> supplies explicit bindings for the five one-cell
+memory primitives. Each binding checks its complete erased signature.
+<code>External</code> bindings name functions the caller must supply; they are trusted
+implementations of the core declaration's contract. The production backend
+has no implementation of the fixtures' <code>mint</code> and <code>redeem</code> functions and no
+fallback for unknown trusted calls. The integration tests supply those two
+bindings in their C harness. Unused trusted declarations need no binding.</p>
+<p>Arithmetic checks are present in every build mode at every supported width.
+C11 helpers check bounds before signed arithmetic, operate on unsigned bits
+for left shifts, and decode signed results without out-of-range signed casts.
+Signed right shift is explicit sign extension; small unsigned operands avoid
+C integer-promotion overflow. Division checks signed MIN / -1; core already
+proves nonzero divisors and excludes that pair for remainder. Shift counts
+are proved below the operand width. Helpers are emitted only for integer
+types used by the program.</p>
+<p>Library emission contains no host <code>main</code> or process-return policy.
+<code>emit_executable_prepared</code> additionally requires a sealed entry selected from
+checked original core and appends the host launcher. The ordinary Proverb
+entry stays static. <code>header_prepared</code> reuses an <code>Trait</code> without repeating
+verification. The test harness can still observe core return values directly,
+independently of the executable process-status conversion.</p>
+<p>Foreign entry classification is checked on the original core, before
+logical arguments or fields disappear. Optional declaration <code>linkage</code> is
+<code>Internal</code> (the default), <code>C</code> (private extern), or <code>{&quot;Export&quot;:&quot;name&quot;}</code>
+(named publication). Only defined externs with no logical requirements,
+by-value u32/bool or admitted extern struct inputs/results, and optional
+unit results pass. Structs must explicitly qualify, recursively, and be
+nonempty, Copy and Discard. The core checks types used by function entries;
+the backend checks standalone publication, alias targets, names and unused
+extern representation requests. Marked enums are rejected even if unused.
+The IR retains type-class flags and whether logical fields were removed,
+so a surviving runtime layout alone cannot qualify a type. Both <code>emit</code> and
+<code>header</code> validate these properties. Core aliases use
+<code>type_exports: [[&quot;Name&quot;, resolved_type]]</code>; an erased logical alias target
+has no runtime type and is rejected by the backend.</p>
+<p><code>header</code> (CLI <code>emit-header</code>) emits named prototypes and public extern types,
+including standalone type declarations and the complete private layouts
+they require. Namespaced private type names keep generated headers from
+unrelated libraries independent. Type publication creates declarations,
+not binary symbols. Extern fields retain their source names.</p>
+<p>Generated implementation functions have internal linkage. Exported
+wrappers perform only ABI adaptation (notably internal unit to C void),
+without validating inputs or synthesizing proofs. Private extern wrappers
+also have internal linkage; future function-address lowering can select
+those wrappers for callbacks. Function-address values select the checked internal implementation;
+extern eligibility remains the conservative scalar/struct subset.
+Compile generated implementation files separately from foreign source;
+do not include or edit them to create extra unchecked entries. Ordinary
+function and type representations are internal details, even though this
+backend implements them using C.</p>
+<p><code>emit-c</code> and <code>emit-header</code> consume checked core JSON. The source elaborator
+preserves extern qualification, publication and resolved extern aliases;
+its successful <code>elab --core</code> output can feed these commands. Always check
+that elaboration succeeded before using its output. Unsupported source
+features and imported-header validation remain separate work.</p>
+<p>For a supported source package and a separate C caller:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>sh</summary>
+<div class="slip"><pre>proverb elab --core path/to/package &gt; core.json &amp;&amp;
+proverb emit-c core.json &gt; library.c &amp;&amp;
+proverb emit-header core.json &gt; library.h &amp;&amp;
+cc -std=c11 -c library.c -o library.o &amp;&amp;
+cc -std=c11 caller.c library.o -o app</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>Generated <code>i128</code> and <code>u128</code> use <code>__int128</code> when the C compiler advertises it
+and supports the checked arithmetic builtins. Other targets use two <code>uint64_t</code>
+words and C11 arithmetic.
+Both paths preserve the checked overflow, signed division and finite shift
+rules. To exercise the two-word path on a compiler with <code>__int128</code>, compile the
+generated implementation with <code>-DPROVERB_FORCE_PORTABLE_INT128</code>:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>sh</summary>
+<div class="slip"><pre>cc -std=c11 -DPROVERB_FORCE_PORTABLE_INT128 -c library.c -o library.o</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>The preprocessor selection and helper definitions belong to the generated
+implementation file. The public header is independent of the selection. The
+layouts are private, including in the types of trusted external C bindings.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

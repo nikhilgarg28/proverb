@@ -1,0 +1,506 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RFC 0005: Type, expression and numeric decisions · Proverb</title>
+<meta name="description" content="RFC 0005: Type, expression and numeric decisions · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/rfcs/0005-type-and-numeric-decisions.md">View source ↗</a></div>
+<h1>RFC 0005: Type, expression and numeric decisions</h1>
+<article><ul>
+<li><strong>Status:</strong> accepted</li>
+<li><strong>Issue:</strong> issues/type-checking-choices.md</li>
+<li><strong>Supersedes:</strong> none</li>
+</ul>
+<h2>Summary</h2>
+<p>Reconcile the owner's completed T1-T21 review, including T12a/T12b, with
+the specification and boundary examples. The accepted
+<a href="../../issues/type-checking-choices/index.html">decision record</a> contains the full
+choices and rationale. The owner accepted and requested recording each
+choice; a fresh reconciliation review has been completed. It retains N4 method
+visibility and the existing accessor/logical-result rules.</p>
+<p>The language is for AI agents: source boilerplate is acceptable in exchange
+for fast runtime, fast compilation and strong signature guarantees. The
+record in AGENTS.md states these priorities without ranking them or granting
+permission to infer new semantics from them.</p>
+<p>This is specification work. New examples are paper semantic outcomes;
+parsing and repository checks do not establish their type/proof verdicts.
+The build remains <a href="../../issues/type-checking-reconciliation/index.html">type-checking-reconciliation</a>.
+No compiler, Lean or standard-library implementation is in this PR.</p>
+<h2>Motivation</h2>
+<p>Concrete boundaries now have one answer:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>proverb</summary>
+<div class="slip"><pre>struct Small { n: u32, small: @(n &lt; 100) }
+fn small() -&gt; Small { Small { n: 7u32, small: _ } }
+// Small { n: 7u32 } is missing a field; erasure does not supply it.
+
+fn lexicographic() -&gt; bool { (1u32, 100u32) &lt; (2u32, 0u32) }
+
+fn widen() -&gt; (r: i16) gives(@(r === -1)) { i16::truncate(-1i8) }
+fn rotate() -&gt; (r: u8) gives(@(r === 129)) { 129u8.rotate_left(8u32) }</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>A split accessor supplies several second-class places under one parent
+hold. A caller may update the disjoint views; the checker restores the
+parent only after all views, nested holds and dependent invariants are
+accounted for. Returning independent mutable fields of an invariant-bearing
+struct is not justified by disjointness alone.</p>
+<p>For numeric code, <code>usize</code> follows the selected target, while its logical
+model remains unbounded. Signed logical and runtime <code>/</code> truncate alike;
+right shift on a negative value still sign-extends. Signed wrapping and
+truncation need a separate Euclidean remainder in their logical definitions.</p>
+<h2>Design</h2>
+<table>
+<thead>
+<tr>
+  <th>Decisions</th>
+  <th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>T1-T2</td>
+  <td>Conditional aggregate comparisons, component equality and lexicographic order; fixed Option/Result variant precedence, checked tuple implementations at each used arity</td>
+</tr>
+<tr>
+  <td>T3</td>
+  <td>Boolean total order, false before true</td>
+</tr>
+<tr>
+  <td>T4-T5</td>
+  <td>Same-type pointer address equality and order without pointee bounds or permissions; neither implies logical identity</td>
+</tr>
+<tr>
+  <td>T6</td>
+  <td>Every struct literal field explicit, including checked proof holes and owned permissions</td>
+</tr>
+<tr>
+  <td>T7</td>
+  <td>Non-tail block statements need unit without a semicolon; explicit discard obeys linear/drop rules</td>
+</tr>
+<tr>
+  <td>T8</td>
+  <td>Multiple accessor places, one parent hold, checked complete restoration and lexical tuple aliases</td>
+</tr>
+<tr>
+  <td>T9</td>
+  <td>Whole-place replacement in a mutable-match arm only when its pattern binds no names; ordinary ownership still applies</td>
+</tr>
+<tr>
+  <td>T10</td>
+  <td>Privacy-opaque user logical types qualify as indices; arguments stay variables or named constants</td>
+</tr>
+<tr>
+  <td>T11</td>
+  <td>Arithmetic by value under Copy/move, comparisons by shared borrow</td>
+</tr>
+<tr>
+  <td>T12/T12a/T12b</td>
+  <td>Selected-target widths and proof assumptions, then concrete-width elaboration/emission while retaining source identities</td>
+</tr>
+<tr>
+  <td>T13-T14</td>
+  <td>Integer cast domain plus existing char-to-u32 exception; no bare unsigned negation</td>
+</tr>
+<tr>
+  <td>T15-T16</td>
+  <td>Truncating signed division/remainder in both layers; runtime remainder also proves exclusion of MIN/-1</td>
+</tr>
+<tr>
+  <td>T17-T18</td>
+  <td>No saturating shifts; retained methods check counts, not discarded bits; signed shifts use finite bits</td>
+</tr>
+<tr>
+  <td>T19</td>
+  <td>Leading/trailing zero counts are total and return width on zero</td>
+</tr>
+<tr>
+  <td>T20</td>
+  <td>Truncate takes the source mathematical value modulo destination width and decodes signedness</td>
+</tr>
+<tr>
+  <td>T21</td>
+  <td>Rotations accept all u32 counts modulo width, including signed finite bit patterns</td>
+</tr>
+</tbody>
+</table>
+<p>The existing population-count and byte-conversion rules are made precise
+using the same finite representation: counts range from zero to width,
+bytes encode/decode two's complement, and native byte order belongs to the
+target. No new public helper spelling or general conversion trait is
+selected. Mathematical U_W/D_W notation in chapter 6 is descriptive.</p>
+<p>The runtime address order is the target address order for that execution,
+not a logical allocation-number order. Distinct zero-sized cells and
+reused addresses retain different logical identities. A defined backend
+lowering must implement that order even for unrelated allocations.</p>
+<p>The core's existing hold binder may name a tuple place; component modes
+come from the accessor signature. Tuple alias names project that one hold.
+Release checks the entire restoration, and returning yielded places passes
+the necessary dependent holds and retained obligations to the caller.
+This description is not a claim that current one-result implementations
+already verify accessor bodies.</p>
+<p>Target proof checking happens for each selected target. Proof/cache reuse
+requires valid assumptions, and downstream compilation cannot silently
+retarget an artifact. A future Rust exporter emits concrete integers rather
+than delegating usize/isize width back to Rust; no Rust backend is added.</p>
+<h2>Rules</h2>
+<p>The table includes new/revised rules and existing accepted boundaries whose
+coverage is added. Examples have the accepted outcome of this review.</p>
+<table>
+<thead>
+<tr>
+  <th>Rule</th>
+  <th>Examples</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>core.check.accessor</code></td>
+  <td><code>litmus/type-numeric/tuple-accessor.accept.prvb</code>, <code>litmus/type-numeric/tuple-accessor.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>core.check.accessor-def</code></td>
+  <td><code>litmus/type-numeric/tuple-accessor.accept.prvb</code>, <code>litmus/type-numeric/tuple-accessor.reject.prvb</code>, <code>litmus/type-numeric/accessor-dependent-parent.reject.prvb</code>, <code>litmus/type-numeric/accessor-forward.accept.prvb</code>, <code>litmus/type-numeric/accessor-forward.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>core.check.accessor.pass</code></td>
+  <td><code>litmus/type-numeric/accessor-forward.accept.prvb</code>, <code>litmus/type-numeric/accessor-forward.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>core.check.release</code></td>
+  <td><code>litmus/type-numeric/tuple-accessor.accept.prvb</code>, <code>litmus/type-numeric/tuple-accessor.reject.prvb</code>, <code>litmus/type-numeric/accessor-dependent-parent.reject.prvb</code>, <code>litmus/type-numeric/nested-accessor.accept.prvb</code>, <code>litmus/type-numeric/nested-accessor.reject.prvb</code>, <code>litmus/type-numeric/accessor-replacement.accept.prvb</code>, <code>litmus/type-numeric/accessor-replacement.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>core.syntax.statements</code></td>
+  <td><code>litmus/type-numeric/accessor-forward.accept.prvb</code>, <code>litmus/type-numeric/accessor-forward.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>core.check.return</code></td>
+  <td><code>litmus/type-numeric/accessor-forward.accept.prvb</code>, <code>litmus/type-numeric/accessor-forward.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>core.syntax.functions</code></td>
+  <td><code>litmus/type-numeric/tuple-accessor.accept.prvb</code>, <code>litmus/type-numeric/tuple-accessor.reject.prvb</code>, <code>litmus/type-numeric/accessor-forward.accept.prvb</code>, <code>litmus/type-numeric/accessor-forward.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>core.syntax.places</code></td>
+  <td><code>litmus/type-numeric/tuple-accessor.accept.prvb</code>, <code>litmus/type-numeric/tuple-accessor.reject.prvb</code>, <code>litmus/type-numeric/accessor-forward.accept.prvb</code>, <code>litmus/type-numeric/accessor-forward.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>core.syntax.types</code></td>
+  <td><code>litmus/type-numeric/target-type-identity.accept.prvb</code>, <code>litmus/type-numeric/target-type-identity.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>elab.accessor-extent</code></td>
+  <td><code>litmus/type-numeric/tuple-accessor.accept.prvb</code>, <code>litmus/type-numeric/tuple-accessor.reject.prvb</code>, <code>litmus/type-numeric/nested-accessor.accept.prvb</code>, <code>litmus/type-numeric/nested-accessor.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>elab.target-width</code></td>
+  <td><code>litmus/type-numeric/target-type-identity.accept.prvb</code>, <code>litmus/type-numeric/target-type-identity.reject.prvb</code>, <code>litmus/type-numeric/target-proof.accept.prvb</code>, <code>litmus/type-numeric/target-proof.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>fn.accessor.one</code></td>
+  <td><code>litmus/type-numeric/tuple-accessor.accept.prvb</code>, <code>litmus/type-numeric/tuple-accessor.reject.prvb</code>, <code>litmus/type-numeric/accessor-forward.accept.prvb</code>, <code>litmus/type-numeric/accessor-forward.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>fn.accessor.restore</code></td>
+  <td><code>litmus/type-numeric/tuple-accessor.accept.prvb</code>, <code>litmus/type-numeric/tuple-accessor.reject.prvb</code>, <code>litmus/type-numeric/accessor-dependent-parent.reject.prvb</code>, <code>litmus/type-numeric/nested-accessor.accept.prvb</code>, <code>litmus/type-numeric/nested-accessor.reject.prvb</code>, <code>litmus/type-numeric/accessor-replacement.accept.prvb</code>, <code>litmus/type-numeric/accessor-replacement.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>fn.result.logical</code></td>
+  <td><code>litmus/type-numeric/logical-result.accept.prvb</code>, <code>litmus/type-numeric/logical-result.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>gen.std.bool</code></td>
+  <td><code>litmus/type-numeric/bool-order.accept.prvb</code>, <code>litmus/type-numeric/bool-order.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>gen.std.equality</code></td>
+  <td><code>litmus/type-numeric/aggregate-equality.accept.prvb</code>, <code>litmus/type-numeric/aggregate-equality.reject.prvb</code>, <code>litmus/type-numeric/optional-bound.accept.prvb</code>, <code>litmus/type-numeric/optional-bound.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>gen.std.ordering</code></td>
+  <td><code>litmus/type-numeric/lexicographic.accept.prvb</code>, <code>litmus/type-numeric/lexicographic.reject.prvb</code>, <code>litmus/type-numeric/variant-order.accept.prvb</code>, <code>litmus/type-numeric/unreached-unordered.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>gen.std.pointer</code></td>
+  <td><code>litmus/type-numeric/pointer-order.accept.prvb</code>, <code>litmus/type-numeric/pointer-order.reject.prvb</code>, <code>litmus/type-numeric/pointer-identity.accept.prvb</code>, <code>litmus/type-numeric/pointer-identity.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>gen.std.tuple-impl</code></td>
+  <td><code>litmus/type-numeric/tuple-arity.accept.prvb</code>, <code>litmus/type-numeric/tuple-arity.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>logic.ops.total</code></td>
+  <td><code>litmus/type-numeric/signed-division.accept.prvb</code>, <code>litmus/type-numeric/signed-division.reject.prvb</code>, <code>litmus/type-numeric/logical-division.accept.prvb</code>, <code>litmus/type-numeric/logical-division.reject.prvb</code>, <code>litmus/type-numeric/signed-wrapping.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>mem.model</code></td>
+  <td><code>litmus/type-numeric/pointer-order.accept.prvb</code>, <code>litmus/type-numeric/pointer-order.reject.prvb</code>, <code>litmus/type-numeric/pointer-identity.accept.prvb</code>, <code>litmus/type-numeric/pointer-identity.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>ops.int.bit-methods</code></td>
+  <td><code>litmus/type-numeric/zero-counts.accept.prvb</code>, <code>litmus/type-numeric/zero-counts.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>ops.int.bits</code></td>
+  <td><code>litmus/type-numeric/signed-shift.accept.prvb</code>, <code>litmus/type-numeric/signed-shift.reject.prvb</code>, <code>litmus/type-numeric/right-shift-families.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>ops.int.bytes</code></td>
+  <td><code>litmus/type-numeric/integer-bytes.accept.prvb</code>, <code>litmus/type-numeric/integer-bytes.reject.prvb</code>, <code>litmus/type-numeric/native-byte-roundtrip.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>ops.int.convert</code></td>
+  <td><code>litmus/type-numeric/truncate.accept.prvb</code>, <code>litmus/type-numeric/truncate.reject.prvb</code>, <code>litmus/type-numeric/cast-domain.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>ops.int.div</code></td>
+  <td><code>litmus/type-numeric/signed-division.accept.prvb</code>, <code>litmus/type-numeric/signed-division.reject.prvb</code>, <code>litmus/type-numeric/remainder-min.accept.prvb</code>, <code>litmus/type-numeric/remainder-min.reject.prvb</code>, <code>litmus/type-numeric/signed-divisor.accept.prvb</code>, <code>litmus/type-numeric/remainder-assignment.accept.prvb</code>, <code>litmus/type-numeric/remainder-assignment.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>ops.int.neg</code></td>
+  <td><code>litmus/type-numeric/unsigned-negation.accept.prvb</code>, <code>litmus/type-numeric/unsigned-negation.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>ops.int.rotate</code></td>
+  <td><code>litmus/type-numeric/rotate.accept.prvb</code>, <code>litmus/type-numeric/rotate.reject.prvb</code>, <code>litmus/type-numeric/rotation-max-count.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>ops.int.shift-methods</code></td>
+  <td><code>litmus/type-numeric/shift-families.accept.prvb</code>, <code>litmus/type-numeric/shift-families.reject.prvb</code>, <code>litmus/type-numeric/checked-shifts.accept.prvb</code>, <code>litmus/type-numeric/right-shift-families.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>ops.int.variants</code></td>
+  <td><code>litmus/type-numeric/no-saturating-shift.accept.prvb</code>, <code>litmus/type-numeric/no-saturating-shift.reject.prvb</code>, <code>litmus/type-numeric/signed-wrapping.accept.prvb</code>, <code>litmus/type-numeric/signed-wrapping.reject.prvb</code>, <code>litmus/type-numeric/no-saturating-right.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>ops.split</code></td>
+  <td><code>litmus/type-numeric/remainder-min.accept.prvb</code>, <code>litmus/type-numeric/remainder-min.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>ops.statement.result</code></td>
+  <td><code>litmus/type-numeric/statement-result.accept.prvb</code>, <code>litmus/type-numeric/statement-result.reject.prvb</code>, <code>litmus/type-numeric/statement-linear.accept.prvb</code>, <code>litmus/type-numeric/statement-linear.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>types.param.logical</code></td>
+  <td><code>litmus-packages/type-numeric/opaque-user-index.accept.json</code>, <code>litmus-packages/type-numeric/opaque-user-index.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>types.primitive</code></td>
+  <td><code>litmus/type-numeric/target-type-identity.accept.prvb</code>, <code>litmus/type-numeric/target-type-identity.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>types.struct.literal</code></td>
+  <td><code>litmus/type-numeric/explicit-proof-field.accept.prvb</code>, <code>litmus/type-numeric/explicit-proof-field.reject.prvb</code>, <code>litmus/type-numeric/false-proof-hole.reject.prvb</code>, <code>litmus/type-numeric/logical-witness-field.accept.prvb</code>, <code>litmus/type-numeric/logical-witness-field.reject.prvb</code>, <code>litmus/type-numeric/permission-field.accept.prvb</code>, <code>litmus/type-numeric/permission-field.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>types.target.proofs</code></td>
+  <td><code>litmus/type-numeric/target-type-identity.accept.prvb</code>, <code>litmus/type-numeric/target-type-identity.reject.prvb</code>, <code>litmus/type-numeric/target-proof.accept.prvb</code>, <code>litmus/type-numeric/target-proof.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>values.alias.tuple</code></td>
+  <td><code>litmus/type-numeric/tuple-accessor.accept.prvb</code>, <code>litmus/type-numeric/tuple-accessor.reject.prvb</code>, <code>litmus/type-numeric/nested-accessor.accept.prvb</code>, <code>litmus/type-numeric/nested-accessor.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>values.match.assign</code></td>
+  <td><code>litmus/type-numeric/match-replace.accept.prvb</code>, <code>litmus/type-numeric/match-replace.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>values.modes.operators</code></td>
+  <td><code>litmus/type-numeric/arithmetic-copies.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>values.place</code></td>
+  <td><code>litmus/type-numeric/accessor-place.accept.prvb</code>, <code>litmus/type-numeric/accessor-place.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>values.place.tuple</code></td>
+  <td><code>litmus/type-numeric/tuple-accessor.accept.prvb</code>, <code>litmus/type-numeric/tuple-accessor.reject.prvb</code></td>
+</tr>
+</tbody>
+</table>
+<p>Rules have cited acceptance/rejection pairs except operand modes, explained
+below; coverage of the full
+behavior remains an implementation obligation, not a claim that one pair
+exercises every clause. For total functions, the rejection is a
+false result contract or a wrong argument type, not an invented invalid
+integer input. Target selection additionally has the two-target validation
+matrix in <code>litmus/type-numeric/README.md</code>; it is not mislabelled as a
+single unconditional surface verdict.</p>
+<h2>Interactions</h2>
+<table>
+<thead>
+<tr>
+  <th>Area</th>
+  <th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Types and traits</td>
+  <td>Comparison bounds apply even to empty aggregates; explicit user impls remain necessary. No blanket impls, cross-type comparison, new arithmetic overloading or general conversion trait</td>
+</tr>
+<tr>
+  <td>Contracts, logic and proofs</td>
+  <td>Generated comparisons and restoration evidence are checked. Int is unbounded; signed division maps to explicit Lean Int.tdiv/Int.tmod definitions. Euclidean normalization is separate</td>
+</tr>
+<tr>
+  <td>Ownership and permissions</td>
+  <td>Every field explicit; no permission conjured by erasure. Tuple places preserve one parent obligation, dependent facts and lexical extents</td>
+</tr>
+<tr>
+  <td>Erasure and runtime behavior</td>
+  <td>Indices/holds/proofs erase. No runtime identity words, borrow flags or copy-to-join buffers. Arithmetic and bit-operation results remain as specified</td>
+</tr>
+<tr>
+  <td>Modules, compilation and caching</td>
+  <td>N4 visibility unchanged. Target facts belong to relevant cache/proof identities. Source primitive and resolved instance identity survive representation sharing</td>
+</tr>
+<tr>
+  <td>C interoperability</td>
+  <td>Fixed-width integers, justified ABI adaptations, defined unrelated-pointer order, no invalid signed shifts or MIN/-1 remainder</td>
+</tr>
+<tr>
+  <td>Diagnostics</td>
+  <td>Missing fields, bounds and ownership failures must describe the source obligation; a later core rejection is a compiler defect</td>
+</tr>
+<tr>
+  <td>Trust model and Lean model</td>
+  <td>No new trust. Existing target/backend duties are made explicit; exact logical definitions are checked, not axioms. Differential tests do not prove preservation</td>
+</tr>
+</tbody>
+</table>
+<p>Normalization and zero handling may require instructions on some targets.
+This RFC does not promise universally zero-cost bit methods. Nonzero/range
+facts may justify optimizing them; such optimization must be verified and
+measured. It also promises no measured compiler speedup.</p>
+<h2>Alternatives</h2>
+<p>The accepted record preserves each rejected alternative. They include
+implicit proof-field insertion; rejecting multiple-place accessors;
+nonlexical pattern aliases; fixed 64-bit usize; requiring all-target proofs
+for every build; Euclidean source <code>/</code> and <code>%</code>; automatically correcting
+runtime MIN%-1; saturating shifts; information-loss flags for checked
+shifts; nonzero-only zero counts; zero-extending every signed truncate
+source; and bounded-only rotation counts. None is silently reintroduced.</p>
+<h2>Prior art</h2>
+<p>Rust supplies the aggregate ordering, Boolean order, count-based shift
+families, total zero counts, sign-extending integer casts and rotations
+used for comparison in the accepted record. Proverb retains its distinct
+proof obligations, second-class places, linearity and cast policy.</p>
+<ul>
+<li>https://doc.rust-lang.org/std/primitive.u8.html</li>
+<li>https://doc.rust-lang.org/reference/expressions/operator-expr.html</li>
+<li>https://eel.is/c++draft/expr.mul</li>
+<li>https://llvm.org/docs/LangRef.html</li>
+</ul>
+<p>The specification states Proverb rules without importing another language's
+undefined behavior, panic policy or entire conversion surface.</p>
+<h2>Unresolved questions</h2>
+<p>None of the reviewed T1-T21 choices remains open. This is not acceptance of
+unrelated proposals or completion of their dependencies:</p>
+<ul>
+<li>PR #46/RFC 0003 owns assurance arithmetic, needs/gives and cast revision;
+PR #50 owns its build. Its latest owner log says the design is locked and
+the build authorized before formal acceptance. This RFC preserves the
+current checked arithmetic/cast baseline until the corresponding change
+lands, while carrying T16's independently accepted remainder requirement.
+Conversion pair declaration and generic-call mechanisms are coordinated
+there; T13a/T13b are not a second accepted implementation plan.</li>
+<li>PR #44's generic-core choices remain undecided. Do not substitute its
+proposed always-specialize behavior for T1's existing gen.compile policy.
+Aggregate checked implementations and general accessors depend on the
+necessary core and proof support; record concrete blockers during build.</li>
+<li>PR #35's accepted trust-marking and using-mut decisions are preserved.
+PR #45/RFC 0002 is merged as a proposal; try and broader cleanup choices
+belong to the next foreground group, not this RFC.</li>
+<li>PR #48's accepted spelling change and PR #51's landing are independent.
+This patch uses current main spellings; reconcile mechanical respellings
+against whichever lands first, without reopening the type decisions.</li>
+<li>The existing core-natural 64-bit limit must not narrow the accepted
+logical domain. Repair or coordinate it before claiming u64-bound proof
+support. The linear procedure's coefficient limit is a separate issue.</li>
+</ul>
+<p>Implementation starts from the model, then independent Rust/Lean frontend
+checks, elaboration/core/backend integration, std declarations and coverage.
+Use meaningful negative controls and compare target widths, signed edges,
+logical zero division, tuple/parent restoration and address identity. Run
+required repository/model/Rust checks and before/after compiler benchmarks.
+Report unsupported features, omitted comparisons and dependency blockers;
+never turn a missing feature into a passed semantic test.</p>
+<h2>Reconciliation review</h2>
+<p>A fresh review found that the old core function grammar could not express
+component modes in a tuple accessor result. The grammar now distinguishes
+an owned result from one or more borrowed result components, and release
+and pass account for each mode under one parent hold. It also found wording
+that could require an opened parent's invariant throughout access; the rule
+now requires exclusivity throughout and invariant restoration before parent
+access resumes. Coverage was extended from a nested alias to nested accessor
+calls, to moved-out component replacement and retained remainder, and to
+signed wrapping and all retained shift families.</p>
+<p>The new surface pointer cases pin down comparison availability and forbid
+identity substitution. They do not execute allocation reuse or compare
+physical placement against logical allocation order; those need the memory
+model/backend work. The target matrix and general permission-bearing
+accessor restoration likewise remain build validation obligations.</p>
+<p>The primitive arithmetic operands currently admitted are Copy, so a surface
+example cannot distinguish moving a non-Copy numeric value from borrowing
+it without inventing additional arithmetic overloading. The retained
+arithmetic-copies acceptance checks ordinary Copy behavior only. The former
+rejected Number operator example was removed from this draft because it
+tested availability, not operand modes. The mode implementation must be
+checked in elaboration and ordinary call/ownership tests; broader numeric
+overloads remain outside T11.</p>
+<p>The follow-up review confirmed the component-mode grammar and restoration
+wording. It identified the old absence of a core place-return form; explicit
+<code>return places</code> now yields accessor components without copying or moving
+them, and return checking states the transferred-restoration exception.
+The signed wrapping rejection now describes its deliberately false result
+without attributing it to the wrong arithmetic formula. Neither review ran
+semantic verdicts or proves source-to-core preservation.</p>
+<h2>Validation</h2>
+<p>Repository checks cover rule identifiers, links, RFC traceability, package
+fixture metadata and syntax. All 80 new source examples parse. The two
+package fixtures add the opaque user-index boundary. Existing decided
+expectations are unchanged. Semantic, model and backend validation remains
+the separate build task; the surface examples are normative expected
+outcomes, not a claim that the current compiler implements them.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

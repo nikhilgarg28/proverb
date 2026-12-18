@@ -1,0 +1,233 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>`for` loops and kept facts · Proverb</title>
+<meta name="description" content="`for` loops and kept facts · Essays · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop active" href="../../essays/index.html">Essays</a><a class="desktop " href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../essays/index.html">Essays</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/for-loops-and-kept-facts.md">View source ↗</a></div>
+<h1>`for` loops and kept facts</h1>
+<article><ul>
+<li><strong>Status:</strong> proposed</li>
+</ul>
+<h2>The problem</h2>
+<p>A fact kept across a loop is a <code>let mut</code> binding with a declared type, a
+template over the places it reads. It is declared before the loop and
+reassigned in the body (<code>logic.kept</code>). This works for <code>while</code> and <code>loop</code>.</p>
+<p>A <code>for i in a..b</code> breaks it in two ways.</p>
+<ol>
+<li><strong>Scope.</strong> The binding is declared before the loop, where <code>i</code> does not
+exist, so its template cannot mention <code>i</code>.</li>
+<li><strong>Timing.</strong> <code>i</code> advances between iterations, at a point where no user
+code runs. A fact about <code>i</code> becomes a fact about the old <code>i</code> there, and
+there is nowhere to write the reassignment.</li>
+</ol>
+<p>The second is the real obstacle. An initialization block alone solves only
+the first.</p>
+<p>The requirement is to solve this with the general <code>let mut</code> mechanism and
+not with a loop-specific invariant clause.</p>
+<h2>What already works</h2>
+<p>A kept binding that does not mention <code>i</code> needs nothing new:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>let mut size: @(seen.len() === g.n) = _;
+for j in 0..gr.adj[u].len() {
+    ..
+    seen[w.v as usize] = true;
+    size = _;
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>In the program study most <code>for</code>-shaped loops were of this kind, or kept
+nothing at all (matrix multiply, graph search). The ones that keep a fact
+about the counter are accumulations (<code>sum</code>, <code>partition</code>).</p>
+<h2>Options</h2>
+<h3>A. Do nothing: a loop that keeps a fact about its counter is a <code>while</code></h3>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>let mut total = 0u64;
+let mut i = 0usize;
+let mut part: @(total === sum(xs.take(i))) = _;
+while i &lt; xs.len() {
+    total += xs[i];
+    i += 1;
+    part = sum_step(part, _);
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<ul>
+<li>No new rule. The counter is an ordinary variable, the increment is a
+visible statement, and the reassignment follows it.</li>
+<li>Costs two lines over a <code>for</code> (the declaration and the increment), and the
+bound fact comes from the loop condition instead of the range.</li>
+</ul>
+<h3>B. The loop variable advances at a visible point</h3>
+<p>The body ends with a block that runs after the increment:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>let mut total = 0u64;
+for i in 0..xs.len() with (part: @(total === sum(xs.take(i))) = _) {
+    total += xs[i];
+} then {
+    part = sum_step(part, _);      // i has already advanced here
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<ul>
+<li><code>with (..)</code> declares ordinary <code>let mut</code> bindings where <code>i</code> is in scope.
+They are checked at the start value and live until the loop ends.</li>
+<li>In the <code>then</code> block <code>i</code> is the next value, so the existing rule (an
+assignment is checked against the template at the current versions)
+applies unchanged.</li>
+<li>Costs a second block. A proof that needs a value from the body has to
+get it through an outer variable.</li>
+</ul>
+<h3>C. An assignment in the body is checked at the next value</h3>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>for i in 0..xs.len() with (part: @(total === sum(xs.take(i))) = _) {
+    total += xs[i];
+    part = sum_step(part, _);      // checked at i + 1
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<ul>
+<li>One block, and the proof sits beside the code it is about.</li>
+<li>Needs one new typing rule: in a <code>for</code> body, an assignment to a binding
+whose template mentions the loop variable is checked with the loop
+variable's next value. That is a special case for <code>for</code>, which is what
+the requirement asks to avoid. It is the same idea as a <code>keep</code> clause
+with different spelling.</li>
+</ul>
+<h3>D. The loop is an expression that carries state</h3>
+<p>The loop names the values it carries; the body evaluates to their next
+values; the loop evaluates to their final values.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>let (total, part) =
+    for i in 0..xs.len()
+        from (total: u64 = 0, part: @(total === sum(xs.take(i))) = _)
+    {
+        let t = total + xs[i];
+        (t, sum_step(part, _))     // the next state: checked at i + 1
+    };</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<ul>
+<li>The carried values are a tuple whose types may mention <code>i</code> and each
+other. The body is a function from the state at <code>i</code> to the state at
+<code>i + 1</code>, so &quot;checked at the next value&quot; is not a special rule; it is the
+type of the body.</li>
+<li>It handles runtime accumulators and proofs in the same way, so it is not
+specific to invariants.</li>
+<li>It is a second way to carry state, beside <code>let mut</code>. <code>while</code> loops would
+keep using <code>let mut</code>.</li>
+<li><code>break</code> has no natural result type, since the state's type depends on
+<code>i</code>. Either <code>break</code> is not allowed in this form, or the loop's result is
+an enum of &quot;finished&quot; and &quot;stopped at <code>j</code>&quot;.</li>
+</ul>
+<h2>Assessment</h2>
+<table>
+<thead>
+<tr>
+  <th></th>
+  <th>New rules</th>
+  <th>Uses <code>let mut</code> kept bindings</th>
+  <th>Proof beside the code</th>
+  <th><code>break</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>A, <code>while</code></td>
+  <td>None</td>
+  <td>Yes</td>
+  <td>Yes</td>
+  <td>Yes</td>
+</tr>
+<tr>
+  <td>B, <code>then</code> block</td>
+  <td>A declaration clause and a block</td>
+  <td>Yes</td>
+  <td>No</td>
+  <td>Yes</td>
+</tr>
+<tr>
+  <td>C, checked at next</td>
+  <td>A declaration clause and a typing rule</td>
+  <td>Yes, with a special case</td>
+  <td>Yes</td>
+  <td>Yes</td>
+</tr>
+<tr>
+  <td>D, state-carrying</td>
+  <td>A new loop form</td>
+  <td>No</td>
+  <td>Yes</td>
+  <td>Awkward</td>
+</tr>
+</tbody>
+</table>
+<p>A is the only option that adds nothing and keeps one mechanism. B is the
+only extension that uses the <code>let mut</code> mechanism without changing its
+typing rule. D is the cleanest in principle and the furthest from the
+existing mechanism.</p>
+<p>The specification currently states A (<code>ops.for.kept</code>): a <code>for</code> keeps no
+fact about its loop variable, and such a loop is written as a <code>while</code>.</p>
+<h2>Recommendation</h2>
+<p>Stay with A until real code shows the two extra lines matter. If an
+extension is wanted, B is the one consistent with the requirement.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

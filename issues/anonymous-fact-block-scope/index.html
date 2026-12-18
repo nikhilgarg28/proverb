@@ -1,0 +1,132 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Anonymous proof facts at a source block exit · Proverb</title>
+<meta name="description" content="Anonymous proof facts at a source block exit · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/anonymous-fact-block-scope.md">View source ↗</a></div>
+<h1>Anonymous proof facts at a source block exit</h1>
+<article><ul>
+<li><strong>Kind:</strong> decision</li>
+<li><strong>Status:</strong> closed</li>
+<li><strong>Closed by:</strong> the owner’s choice to end facts at the block and export proofs explicitly, recorded below</li>
+<li><strong>Blocks:</strong> complete lexical proof-context handling in P2 of generic-proof-completion</li>
+<li><strong>Rules:</strong> <code>logic.prove</code>, <code>logic.capture</code>, <code>logic.version</code>, <code>logic.rewrite</code>, <code>fn.contract.explicit</code>, <code>elab.join</code></li>
+</ul>
+<h2>Question</h2>
+<p>Does an unnamed fact about still-valid outer captures remain available after an
+ordinary nested source block ends? This concerns a callee's unnamed <code>gives</code> and
+a standalone <code>prove</code> statement. It does not concern retaining a name declared
+inside that block, carrying an explicitly returned proof, or extending an
+active rewrite directive beyond its specified lexical extent.</p>
+<p>Assume <code>learn(x)</code> returns an unnamed guarantee <code>@P(x)</code>, where <code>P</code> is opaque to
+the caller, and <code>lemma(x)</code> supplies a proof of the same proposition:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>proverb</summary>
+<div class="slip"><pre>fn from_call(x: u32) {
+    { learn(x); }
+    prove(P(x));
+}
+fn from_proof(x: u32) {
+    { prove(P(x)) by lemma(x); }
+    prove(P(x));
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>Neither example writes <code>x</code>. A write still produces a new captured version;
+no option lets an old proof silently become a fact about a changed value.</p>
+<h2>Existing rules and limits</h2>
+<p><code>logic.prove</code> says a proof statement adds its proposition &quot;to the facts in
+scope&quot;. <code>fn.contract.explicit</code> says unnamed guarantees &quot;enter the scope
+unnamed&quot;. Neither explicitly states the block-exit lifetime of such facts.
+Active rewrites end at the enclosing block under <code>logic.rewrite</code>; named proof
+identifiers have ordinary lexical visibility. Decided proof/equation-leaves-
+block examples allow explicitly returned proof values to escape.</p>
+<p>The existing core checker retains anonymous facts across Block/End, but those
+nodes do not encode the source's lexical proof scopes. This implementation
+precedent alone does not decide the missing source boundary. Separately,
+existing core joins intersect common incoming facts; that established behavior
+is not reopened here. A source proof after a continuing join still cannot be
+checked separately with each predecessor's private facts.</p>
+<h2>Options</h2>
+<p>A. Retain anonymous facts after the block when they concern still-valid outer
+captures. Both examples accept. This avoids extra proof plumbing and follows the
+legacy core's fact retention, but nested implementation steps continue enlarging
+the later proof context. Name and rewrite scopes remain lexical.</p>
+<p>B. End anonymous fact availability at the enclosing block. Both examples reject
+unless the proof is explicitly returned/bound outside or re-established there.
+For example, a proof-producing block can return <code>prove(P(x)) by lemma(x)</code> into
+an outer binding and subsequent code can use that binding. This adds boilerplate
+and scope bookkeeping, but makes the exported proof context explicit and bounds
+ambient proof-search inputs. Recommended given Proverb's explicit signature and
+fast-compilation priorities. Neither choice adds generated-code overhead.</p>
+<h2>Decision</h2>
+<p>The owner chose B: <strong>end facts at the block; export proofs explicitly</strong>.
+An unnamed fact introduced by a callee guarantee or a standalone <code>prove</code> inside
+a source block is no longer available after that block ends. Facts that were
+already available in the outer scope remain available. Named identifiers and
+rewrite directives keep their ordinary lexical limits. An explicitly returned
+proof value, or a lawful assignment to an outer kept proof binding, carries the
+proof outward. Captures retain their original versions; nothing here permits a
+stale proof to describe a modified value.</p>
+<p>Both question examples reject. The explicit proof-export alternative accepts.
+This governs source fact availability; the kernel may still need earlier
+binders to check the final certificate. The implementation must keep that full
+mathematical telescope distinct from the facts available to source proof search.
+Common-fact intersection at joins operates on the facts available under these
+scope rules; it does not prolong an exited scope or an active rewrite.</p>
+<h2>Implementation boundary</h2>
+<p>P2 applies the accepted scope rule in both implementations, including negative
+implicit-leak cases and positive explicit-export cases. Closing this decision
+records the owner's choice; it does not claim P2 implementation complete. The
+build PR records this clarification here without mixing spec/RFC edits into the
+compiler changes.</p>
+<h2>Log</h2>
+<h3>2026-12-04, independent source-control review</h3>
+<p>Recorded after P1 was committed in PR #66. Independent review found the gap
+while separating source-visible proof facts from the kernel's full predecessor
+telescope. Presented both alternatives to the owner; no decision assumed.</p>
+<h3>2026-12-04, owner accepts lexical fact scope</h3>
+<p>The owner answered: &quot;End facts at the block; export proofs explicitly
+(recommended)&quot;. Recorded option B above and instructed the independent Lean
+model and Rust implementation to apply it. The earlier pending-boundary guard
+will be replaced by decided acceptance/rejection tests.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

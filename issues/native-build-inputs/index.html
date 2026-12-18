@@ -1,0 +1,110 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Portable inputs for native builds and host tasks · Proverb</title>
+<meta name="description" content="Portable inputs for native builds and host tasks · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/native-build-inputs.md">View source ↗</a></div>
+<h1>Portable inputs for native builds and host tasks</h1>
+<article><ul>
+<li><strong>Kind:</strong> decision</li>
+<li><strong>Status:</strong> closed</li>
+<li><strong>Closed by:</strong> owner approval on PR #72's implementation thread</li>
+</ul>
+<h2>Question</h2>
+<p>Which declarations should expose pinned build inputs and enforced tasks to
+packages? <a href="https://github.com/nikhilgarg28/proverb/pull/57">RFC 0006</a> settles the
+source and build context boundaries. It leaves the toolchain and task
+protocols open in the
+<a href="https://github.com/nikhilgarg28/proverb/blob/codex/code-organization-rfc/issues/package-formats.md">package formats decision</a>.</p>
+<p>The Linux C check on PR #72 pins a toolchain image by its Linux/amd64 manifest
+digest. It pins the Proverb executable by content and compares bytes from two
+offline builds at different paths using the same source lock.</p>
+<table>
+<thead>
+<tr>
+  <th>Input</th>
+  <th>Proposed first format</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Toolchain</td>
+  <td>The workspace owns a versioned <code>Proverb.toolchain.toml</code>. Each record identifies one target and backend, the SHA-256 of the Proverb executable, and the immutable image digest of the C toolchain and sysroot. Select one record explicitly for the initial Linux C implementation. Keep package source records in <code>Proverb.lock</code>.</td>
+</tr>
+<tr>
+  <td>Host task</td>
+  <td>Declare a named <code>[build.tasks.NAME]</code> entry. Name its executable as a host binary target with a declared package requirement. Register its host requirements in metadata resolution before execution. Supply ordered arguments, package-relative file inputs, environment variable names and relative output paths.</td>
+</tr>
+<tr>
+  <td>Generated source</td>
+  <td>A target can select <code>path = { task = &quot;schema&quot;, output = &quot;lib.prvb&quot; }</code>. The output is admitted only from that task's validated output directory. Proverb checks it through the ordinary source pipeline.</td>
+</tr>
+<tr>
+  <td>Task execution</td>
+  <td>Run the checked host tool in an isolated execution environment with read-only mounts for declared inputs and a staging directory for declared outputs. Disable networking. Enforce declared file, environment, subprocess, clock and randomness inputs. An explicit source epoch configures cooperating tools. Direct clock access requires a separate enforcement mechanism. Reject execution when enforcement is unavailable. Include the tool, environment, selected context and input content in the cache key. Publish only the validated output set.</td>
+</tr>
+<tr>
+  <td>Native providers</td>
+  <td>Declare provider identities and requirements on contributing crates. Resolve one provider for each identity in the selected artifact's link closure. The toolchain record pins the platform inputs. Exact native library metadata and additional target contexts can follow the Linux C slice.</td>
+</tr>
+</tbody>
+</table>
+<p>One alternative is to encode all build inputs in <code>Proverb.lock</code>. A separate
+record lets the same source graph be reused across toolchains and gives image
+pins their own update lifecycle. Another is an executable build script with
+advisory rerun hints. That leaves the dependency graph and the cache key
+dependent on arbitrary execution.</p>
+<p>An acceptance case for host tasks should generate one Proverb crate root.
+An unrelated source edit must reuse the generated output. Changing the tool,
+an input file or a declared environment value must rerun the task. A generator
+that tries to read an undeclared file, access the network, or publish an
+undeclared output must fail. The compiler must still reject an invalid
+generated crate.</p>
+<h2>Log</h2>
+<h3>2026-12-04, PR #72 follow-up</h3>
+<p>Proposed the next package-facing formats after selecting the Linux C
+reproducibility slice. The fixture does not need a new manifest schema.</p>
+<h3>2026-12-04, PR #72 follow-up</h3>
+<p>The owner approved the workspace toolchain file and task declarations,
+including explicit host tools, inputs and outputs and generated target
+references. The initial toolchain target is Linux x86-64 with the C backend.</p>
+<h3>2026-12-04, PR #72 scope update</h3>
+<p>The owner kept the pinned Linux C toolchain and deferred automatic host tasks
+and their generated-source declarations. The
+<a href="../../issues/host-task-execution/index.html">executor decision</a> records the parked prototype.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

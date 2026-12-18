@@ -1,0 +1,143 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Proof-valued explicit logical unfolding · Proverb</title>
+<meta name="description" content="Proof-valued explicit logical unfolding · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/unfold-proof-result.md">View source ↗</a></div>
+<h1>Proof-valued explicit logical unfolding</h1>
+<article><ul>
+<li><strong>Kind:</strong> decision</li>
+<li><strong>Status:</strong> closed</li>
+<li><strong>Closed by:</strong> owner decision in the 2026-12-03 conversation: proof-producing expression, update RFC and implementation</li>
+<li><strong>Blocks:</strong> final source form and scope semantics of RFC 0008 explicit unfolding</li>
+<li><strong>Rules:</strong> <code>logic.unfold.application</code>, <code>logic.unfold.scope</code>, <code>logic.unfold.privacy</code>, <code>logic.unfold.checked</code>, <code>logic.eq.use</code>, <code>logic.rewrite</code></li>
+</ul>
+<h2>Question</h2>
+<p>Should <code>unfold f(args)</code> produce an ordinary equality proof, with rewriting
+requested separately, instead of installing an equation for the rest of the
+enclosing block?</p>
+<p>The owner authorized PR #59 to proceed assuming PR #65 will be accepted, with
+#65 merged first. The current build implements #65's statement-based opening.
+The owner subsequently suggested returning a regular proof object usable by
+ordinary rewriting helpers. This record retains that refinement and the owner's later selection. It does
+not withdraw the earlier implementation authorization.</p>
+<h2>Accepted direction</h2>
+<p>The owner selected expression-only unfolding and authorized its implementation.
+The spelling is <code>unfold!(call)</code>, a built-in expression usable directly as a
+rewrite proof. Existing access rules remain. The options below retain the
+reasoning; the appended log records the choice.</p>
+<h2>Original proposal</h2>
+<p>Proposed syntax, not an implementation claim:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>proverb</summary>
+<div class="slip"><pre>logic fn next(n: Nat) -&gt; Nat { n + 1 }
+logic fn next_is_larger(n: Nat) -&gt; @(next(n) &gt; n) {
+    let h = unfold next(n); // @(next(n) === (n + 1))
+    rewrite next(n) =&gt; n + 1 using h;
+    _
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>The result is a proof of logical equality <code>===</code>, at the call's result type,
+between the exact checked application and one instantiated outer body layer.
+It is neither overloaded <code>==</code> nor an assertion that the returned proposition
+holds. For a function returning Prop it proves equality of propositions;
+ordinary equality transport can use it without adding propositional
+extensionality or a new trusted principle. Nested named calls remain opaque.</p>
+<p>All existing call obligations, resolved declaration/implementation identity,
+captured argument versions, totality, dependency checks and context access
+rules apply before producing the proof. A body access error remains located
+at <code>unfold</code>. Producing the equation does not install a comparison rule or make
+an unrelated proof hole rewrite automatically; <code>logic.eq.use</code> continues to
+govern ordinary use of known equalities.</p>
+<p>The proof may be named, passed to helpers, composed, reversed with <code>sym</code>, or
+returned under ordinary proof and signature rules. No separate primitive
+<code>fold</code> is needed. The existing <code>rewrite ... using h</code> supplies lexical rewrite
+scope. An equation that leaves the original block remains valid; it grants no
+right to obtain another equation or inspect another body. Deliberately
+exporting a body equation requires a valid public signature, including all
+names in that signature. Source privacy is not widened. An equation concerns
+its captured arguments; equalities relating other captures may be used through
+the ordinary explicit proof rules, not by treating different versions as the
+same capture. Proof-body dependencies remain tracked and proofs erase.</p>
+<h2>Options</h2>
+<p>A. Return only the ordinary equality proof, with no ambient comparison change.
+This is recommended: obtaining a fact and choosing how to use it are separate,
+and the existing equality/rewrite rules define the rest. It adds some explicit
+boilerplate and requires revising #65's source examples and #59's source
+elaboration. The current build already constructs checked equality evidence
+internally, so its kernel mechanism can be reused without new trust.</p>
+<p>B. Keep #65's block-scoped statement and optionally add a proof-valued form.
+This preserves shorter existing examples but retains two ways to request an
+opening's effect, and requires a precise distinction between them. The owner subsequently selected A. No new shorthand, automatic rewrite search
+or wildcard body revelation is inferred from that selection.</p>
+<h2>Log</h2>
+<h3>2026-12-03, owner follow-up while implementing PR #59</h3>
+<p>The owner suggested sharpening unfolding to return a regular proof of the
+call's equivalence to its expanded body, usable by ordinary helpers. Examined
+RFC 0008, <code>logic.eq.use</code>, <code>logic.rewrite</code>, and the implemented checked pointwise
+equations. Recommended proof-producing-only <code>unfold</code> with explicit rewriting
+and ordinary symmetry for folding. Recorded the question without changing
+the proposed rules, fixture expectations or implementation while awaiting the
+owner's selection. Independent generic pipeline work remains authorized.</p>
+<h3>2026-12-03, owner selects the expression and authorizes reconciliation</h3>
+<p>The owner requested an expression such as <code>unfold!(next(n))</code>, explicitly usable
+in <code>rewrite next(n) =&gt; n + 1 using unfold!(next(n));</code>, asked that <code>===</code> be checked
+for validity and ergonomic rewrite/substitution use, and authorized updating
+both RFC #65 and build #59 while continuing generic implementation. Adopted the
+expression-only direction and the suggested built-in spelling. No general macro
+system is introduced. Logical equality already supports substitution and
+rewriting at ordinary logical types and Prop; generated equations are checked
+against their definitions, not justified by a new extensionality axiom.</p>
+<h3>2026-12-03, independent expression-form review</h3>
+<p>An independent reviewer examined all 56 paper cases and the revised rules.
+Fixed the abstract-dispatch case so it asks for an otherwise trivial result,
+and clarified that existing linear equal-atom reasoning remains available.
+No remaining material design blocker was reported. The reviewer independently
+checked Prop equality, reversal, transport and composition against Lean 4.36;
+the resulting examples have no axioms and an equation cannot be used as a proof
+of the returned proposition. These checks establish the mechanism, not semantic
+execution of all source fixtures or source-to-core preservation. Repository
+validation reports 547 rules, 362 examples, 101 issues, zero errors and two
+existing warning categories. New expression syntax remains marked pending in
+this design branch; implementation lives separately in #59.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

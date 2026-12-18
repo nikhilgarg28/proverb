@@ -1,0 +1,486 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What the core knows · Proverb</title>
+<meta name="description" content="What the core knows · Essays · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop active" href="../../essays/index.html">Essays</a><a class="desktop " href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../essays/index.html">Essays</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/core-contents.md">View source ↗</a></div>
+<h1>What the core knows</h1>
+<article><ul>
+<li><strong>Status:</strong> accepted</li>
+</ul>
+<p>The core calculus of chapter 13 is what soundness is stated for. The Lean
+model checks it and the compiler's core checker implements it. This record
+settles which forms the core has and which parts of the language it leaves
+to the library and to elaboration. Its rules are in chapters 3, 6, 10, 13,
+14 and 16; the decisions below were accepted as recommended.</p>
+<h2>The problems</h2>
+<ol>
+<li><strong>The model's core knows lifetimes.</strong> To check <code>using</code> it has a <code>lend</code>
+statement that makes a lifetime, a reference type, reads and writes
+through references, and a content state for &quot;lent for a lifetime&quot;.
+Chapter 10 says the language knows nothing about the lifetime library,
+and chapter 13 has no rule for <code>using</code> at all.</li>
+<li><strong>The model's core has <code>assert</code>,</strong> which chapter 6 defines as a library
+function.</li>
+<li><strong>The core has no function pointer.</strong> Chapter 4 has <code>fn(..) -&gt; R</code> and
+<code>extern fn(..) -&gt; R</code>; the core has no such type, no address of a
+function and no call through one. Chapter 14 turns a trait into a
+struct of function values with contracts, which no core type can hold.</li>
+<li><strong>The core has no slice, no <code>str</code>, no element place with its bound, and
+no static.</strong> Chapter 3 lets two <code>&amp;mut</code> elements of one slice be passed
+together when their indices are proved different; the core's rule is
+that arguments do not overlap unless both are <code>&amp;</code>.</li>
+</ol>
+<h2>Lending a place needs a hold</h2>
+<p><code>lend</code> is an accessor: <code>fn lend(&amp;self) -&gt; &amp;Lending&lt;Self&gt;</code>. The core checks
+a call of it from its signature, as it checks any call, and needs to know
+nothing about it. The same holds for <code>enter</code> and <code>exit</code> of the lending
+scope and for every rule of the lifetime library.</p>
+<p>What a signature cannot say is that a place stays held until a permission
+is consumed. A <code>&amp;</code> argument stops being borrowed when the call returns,
+and the <code>Ref</code> that <code>enter</code> returns must stay valid after it has. If the
+core checked only signatures and held the place for a block, this would be
+accepted:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>struct Esc { k: Lifetime, r: Ref&lt;k, u32&gt;, a: Alive(k) }    // dependent fields
+fn hide(e: Esc) -&gt; Esc { e }
+
+hold x = lend&lt;u32&gt;(&amp;n);
+enter r := enter&lt;u32&gt;(&amp;x) -&gt; (k, a);
+out := hide&lt;&gt;(Esc { r = move r; k = k, a = a });           // Esc mentions no k
+release x;
+// n can now be written or ended while out.r reads it, with out.a in hand</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>Scoping the key does not help: the result of <code>hide</code> is a fresh value, and
+no term mentions <code>k</code> any more. What makes lending sound is that the
+particular deed <code>enter</code> gave reaches <code>exit</code> before the hold ends.</p>
+<p>For memory reached through a permission, lending needs nothing of the
+core: the lifetime rules are stated over any permission, and the
+permission is the ownership. A hold is needed only to lend a local or a
+part of one, because the core's ownership of a place is not a permission.</p>
+<p>Languages with first-class references track the extent of each borrow in
+the type checker. Here the extent is written: a hold begins and ends at
+statements, and the core checks the rest.</p>
+<h3>Options</h3>
+<ul>
+<li><strong>A.</strong> The core has a hold (<code>hold x = M p</code> and <code>release x</code>) and an
+<code>enter</code> statement for a scope's <code>enter</code>. The deed <code>enter</code> gives is
+pinned to the hold: it may be borrowed, it is passed by value only to
+the scope's <code>exit</code> on the same place, and it must be gone before
+<code>release</code>. Elaboration writes the call of <code>exit</code> before each exit from
+the block. Run-time behaviour is unchanged: <code>exit</code> is an ordinary call.</li>
+<li><strong>B.</strong> As A, but the core runs <code>exit</code> itself at each exit from the
+block, as a finalizer. Elaboration is simpler, and the core's run-time
+semantics gains an action on control-flow edges.</li>
+<li><strong>C.</strong> Keep a lending statement in the core, with a content state for a
+place lent for a lifetime. The core then knows lifetimes, and the
+lifetime rules become checker rules.</li>
+</ul>
+<p>A is chosen. The core knows the trait <code>Scope</code> by name and nothing about
+what implements it, as chapter 6 says of the language.</p>
+<p>A hold is two statements, <code>hold</code> and <code>release</code>, not a block. They fit the
+core's explicit control flow: no core statement falls through, every path
+ends in a return, a jump or an abort, and a hold is part of the state the
+checker follows along each path, as an open struct is. What a block would
+give by its shape, the checker enforces:</p>
+<ul>
+<li>at a return no hold is in force, except the one an accessor passes to
+its caller, and every scope's deed has reached its <code>exit</code>
+(<code>core.check.hold.exit</code>, <code>core.check.release</code>);</li>
+<li>the holds in force agree where paths meet and round a loop
+(<code>core.check.hold.exit</code>);</li>
+<li>a hold is not released while another hold made from it is in force
+(<code>core.check.release</code>).</li>
+</ul>
+<p>A block would still need rules for early exits and for passing an
+accessor's hold to its caller. Neither form costs anything at run time.</p>
+<p>Holds in the core may end in orders that nested blocks would not allow.
+The two forms are equivalent for what elaboration produces, not for every
+core program: elaboration releases holds in the reverse of the order they
+began, interleaved with drops as <code>ops.using.order</code> says (<code>elab.hold</code>).</p>
+<p>The hold is the same construct an alias (<code>let x = &amp;mut p;</code>) and an
+accessor call need: the place stays held from the binding until the
+release, and a <code>&amp;mut</code> accessor's <code>final</code> facts are bound at the release.
+So one form serves aliases, accessor calls and scopes, and the core checks
+what elaboration used to be trusted to check: that nothing overlapping a
+held place is used while it is held.</p>
+<p>The deed rule is deliberately conservative. A helper may borrow the deed;
+nothing but <code>exit</code> may take it by value, not even a helper that gives it
+back. &quot;The deed is back before the scope ends&quot; would admit more programs,
+but the checker would then have to follow the deed through calls, fields
+and other values. That can be relaxed later without changing what any
+accepted program means.</p>
+<h3>What moves to the library</h3>
+<p><code>Lifetime</code>, <code>Alive</code>, <code>Dead</code>, <code>Ref</code>, <code>RefMut</code>, <code>Lent</code>, <code>Lending</code> and
+<code>LendingMut</code> are types of <code>std::lifetime</code>. The eleven rules are trusted
+declarations of that module: functions with contracts and no checked body.
+The core has no rule that mentions them. The trust does not shrink; it
+moves from checker rules to declared contracts, which is where the memory
+primitives' trust already is, and the soundness argument shows each
+contract holds given the core's rule for holds.</p>
+<p>A lifetime is new on every entry because the rule <em>New</em> says so, for each
+run of the call, including each pass round a loop. The core's fresh names
+for a call's logical results are only names: two of them may stand for
+equal values. Distinctness is part of what <code>trusted.lifetimes</code> assumes.</p>
+<p>How <code>std</code> writes a trusted declaration is not settled
+(<a href="../../issues/std-trusted-declarations/index.html">std-trusted-declarations</a>). Until
+it is, a trusted declaration is a function of <code>std</code> the trust model
+lists, with no body.</p>
+<h2><code>assert</code></h2>
+<p><code>assert</code> is an ordinary function of <code>std</code> whose body branches on its
+argument and calls <code>abort</code> in the false arm. The true arm knows <code>c === true</code>
+from the branch, which is the fact its <code>gives</code> block promises. It needs no
+trust and no form of its own in the core.</p>
+<h2>Function pointers</h2>
+<p>The core gets the types <code>fn(M T, ..) -&gt; T</code> and <code>extern fn(T, ..) -&gt; T</code>, an
+operand that is the address of a function, and a call through a pointer.
+The operand exists for a function with no <code>needs</code> and no <code>gives</code>, with
+every parameter given (<a href="../../spec/04-functions/index.html#fn.pointer.from">fn.pointer.from</a>). A call
+through a pointer is checked by the types and modes of its parameters and
+nothing more (<a href="../../spec/04-functions/index.html#fn.pointer.call">fn.pointer.call</a>). A value of an
+<code>extern fn</code> type is not called in the core
+(<a href="../../spec/11-trust-and-c/index.html#trust.abi.call">trust.abi.call</a>).</p>
+<h2>Traits</h2>
+<p>A function pointer carries no contract, so it cannot hold a trait's
+members.</p>
+<ul>
+<li><strong>I1.</strong> Traits stay abstract in the core. <code>D</code> holds each trait
+and each implementation. A type parameter carries its bounds, a call
+through a bound is checked against the trait's declaration of the
+member, and a law is a term of the logic whose type comes from that
+declaration. Passing dictionaries and specializing are two compilations
+of the checked core program (<a href="../../spec/07-generics/index.html#gen.compile">gen.compile</a>),
+chosen after checking.</li>
+<li><strong>I2.</strong> The core gets function types with contracts, for its own use, so
+that a dictionary is a core value. The checker then reasons about
+contracts of values, which is higher-order.</li>
+</ul>
+<p>I1 is chosen. The core stays first-order and every call is checked from a
+declaration.</p>
+<h2>Slices and elements</h2>
+<p><code>[T]</code> and <code>str</code> are types of the core. A place of such a type is never a
+local and is never moved, copied or assigned: it is a parameter held by <code>&amp;</code>
+or <code>&amp;mut</code>, a place an accessor yields, or a part of an array or a slice.
+Its length is the same in every version of it (<a href="../../spec/02-types/index.html#types.slice">types.slice</a>).</p>
+<p>An element place <code>p[o; t]</code> and a range place <code>p[o1..o2; t]</code> carry the proof
+that they are in bounds. An element is never moved out: tracking a
+moved-out element at an index only known symbolically would need open
+states for arrays. An element is copied, borrowed, or exchanged by a call
+that takes it by <code>&amp;mut</code>, such as <code>replace</code>, which needs no trust:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>fn replace&lt;T: ?Discard&gt;(p: &amp;mut T, x: T) -&gt; (old: T)
+    gives(@(snap(old) === p), @(final(p) === snap(x)))
+{ let old = p; p = x; old }        // p is whole again before it returns</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>Assigning to an element is <code>replace</code> and a drop of the old value.</p>
+<p>One rule gives the content of the whole after a part is passed by <code>&amp;mut</code>:
+the part's new content is put into the whole's (<code>t{f := v}</code>,
+<code>t.update(i, v)</code>, <code>t.splice(lo, hi, v)</code>). It is the rule for a field of a
+whole struct as much as for an element. Changing <code>p.x</code> of a <code>Point</code> does
+not open the <code>Point</code>. A struct whose sibling field's type mentions the
+field a path goes through, at any level of the path, is still opened
+first: changing <code>r.buf.len</code> opens <code>r</code> when <code>r.inv</code> speaks of <code>r.buf</code>, so
+the stale proof is caught where the struct closes. Facts stated before the
+change keep speaking of the old content, which is the version they were
+proved of.</p>
+<p>Before this rule, the model opened the struct for every <code>&amp;mut</code> of a field.
+The rule keeps that only where a sibling depends on the field.</p>
+<p>Two arguments of one call that are parts of one place overlap unless they
+are different fields, or the call carries a proof that their indices or
+ranges are apart. This is <a href="../../spec/03-values-and-places/index.html#values.exclusive.elements">values.exclusive.elements</a>
+written out.</p>
+<h2>Statics</h2>
+<p>A <code>static</code> is a place root: read with no permission, never written, moved,
+borrowed by <code>&amp;mut</code> or ended. Its content is the term of its initializer. A
+<code>static mut</code> is storage at an address, <code>X.addr</code>; it is reached only through
+the permission its trusted <code>acquire</code> gives (<a href="../../spec/03-values-and-places/index.html#static.mut">static.mut</a>).
+At the start of a run every static's block holds its initial value, and the
+permission of each <code>static mut</code> is with the static.</p>
+<h2>Decisions</h2>
+<table>
+<thead>
+<tr>
+  <th>#</th>
+  <th>Decision</th>
+  <th>Chosen</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>C1</td>
+  <td>The core knows no lifetime, reference or lending. The lifetime rules are trusted declarations of <code>std::lifetime</code></td>
+  <td>Yes</td>
+</tr>
+<tr>
+  <td>C2</td>
+  <td>A hold (<code>hold</code>, <code>release</code>) and <code>enter</code> with a pinned deed, checked statically; <code>exit</code> is an ordinary call written by elaboration (option A)</td>
+  <td>A</td>
+</tr>
+<tr>
+  <td>C3</td>
+  <td>Aliases and accessor calls are holds, and the core checks that a held place is not used through anything else</td>
+  <td>Yes</td>
+</tr>
+<tr>
+  <td>C4</td>
+  <td><code>assert</code> is a checked <code>std</code> function; the core has no form for it</td>
+  <td>Yes</td>
+</tr>
+<tr>
+  <td>C5</td>
+  <td>Function pointer types, the address of a function and a call through a pointer are in the core</td>
+  <td>Yes</td>
+</tr>
+<tr>
+  <td>C6</td>
+  <td>Traits are abstract in the core; dictionaries and specialization come after checking (I1)</td>
+  <td>I1</td>
+</tr>
+<tr>
+  <td>C7</td>
+  <td><code>[T]</code> and <code>str</code> in the core; element and range places carry their bound; elements are never moved out</td>
+  <td>Yes</td>
+</tr>
+<tr>
+  <td>C8</td>
+  <td><code>&amp;mut</code> of a part of a whole place updates the whole's content, except where a sibling's type depends on the field at some level of the path; overlapping parts need a proof that they are apart</td>
+  <td>Yes</td>
+</tr>
+<tr>
+  <td>C9</td>
+  <td>Statics and <code>static mut</code> in the core</td>
+  <td>Yes</td>
+</tr>
+</tbody>
+</table>
+<h2>Rules</h2>
+<p>New rules:</p>
+<table>
+<thead>
+<tr>
+  <th>Rule</th>
+  <th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>core.syntax.decls</code></td>
+  <td><code>D</code> holds types, functions, logic declarations, traits, implementations and statics</td>
+</tr>
+<tr>
+  <td><code>core.ctx.unsized</code></td>
+  <td>Where a place of type <code>[T]</code> or <code>str</code> may be</td>
+</tr>
+<tr>
+  <td><code>core.check.call.part</code></td>
+  <td><code>&amp;mut</code> of a part updates the whole</td>
+</tr>
+<tr>
+  <td><code>core.check.apart</code></td>
+  <td>When parts of one place overlap, and the proof that they do not</td>
+</tr>
+<tr>
+  <td><code>core.check.element</code></td>
+  <td>Element and range places: bounds, no move, no assignment</td>
+</tr>
+<tr>
+  <td><code>core.check.len</code></td>
+  <td>The length of a slice place</td>
+</tr>
+<tr>
+  <td><code>core.check.hold</code></td>
+  <td>What a hold of a path does</td>
+</tr>
+<tr>
+  <td><code>core.check.release</code></td>
+  <td>Ending a hold, and the <code>final</code> facts of a <code>&amp;mut</code> accessor</td>
+</tr>
+<tr>
+  <td><code>core.check.hold.exit</code></td>
+  <td>No hold at a return; holds agree at join points</td>
+</tr>
+<tr>
+  <td><code>core.check.enter</code></td>
+  <td><code>enter</code> only on a place held by <code>&amp;</code>, once per hold</td>
+</tr>
+<tr>
+  <td><code>core.check.enter.pinned</code></td>
+  <td>The pinned permission: borrowed, passed by value only to <code>exit</code>, gone before <code>release</code></td>
+</tr>
+<tr>
+  <td><code>core.check.fn-address</code></td>
+  <td>The address of a function, and its type</td>
+</tr>
+<tr>
+  <td><code>core.check.call-pointer</code></td>
+  <td>A call through a pointer</td>
+</tr>
+<tr>
+  <td><code>core.check.trait</code></td>
+  <td>A call through a bound, and an implementation's members</td>
+</tr>
+<tr>
+  <td><code>core.check.static</code></td>
+  <td>Reading a static</td>
+</tr>
+<tr>
+  <td><code>core.check.static-mut</code></td>
+  <td>A <code>static mut</code>'s address and its permission</td>
+</tr>
+<tr>
+  <td><code>core.dyn.static</code></td>
+  <td>Statics at the start of a run</td>
+</tr>
+<tr>
+  <td><code>elab.hold</code></td>
+  <td>How aliases and <code>using</code> become holds</td>
+</tr>
+<tr>
+  <td><code>elab.element</code></td>
+  <td>Indexing a built-in array or slice, and assigning to an element</td>
+</tr>
+<tr>
+  <td><code>values.element.move</code></td>
+  <td>An element of a built-in array or slice is not moved out</td>
+</tr>
+<tr>
+  <td><code>mod.std.trusted</code></td>
+  <td>A function of <code>std</code> may be trusted, as the trust model lists</td>
+</tr>
+</tbody>
+</table>
+<p>Restated:</p>
+<table>
+<thead>
+<tr>
+  <th>Rule</th>
+  <th>What changed</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>core.shape</code></td>
+  <td>Borrows are holds</td>
+</tr>
+<tr>
+  <td><code>core.syntax.types</code></td>
+  <td><code>char</code>, <code>int(size, s)</code>, <code>[T]</code>, <code>str</code>, function pointer types, associated types, declared logical types</td>
+</tr>
+<tr>
+  <td><code>core.syntax.places</code></td>
+  <td>Places are paths: no accessor call; elements and ranges carry their bound; statics; function addresses</td>
+</tr>
+<tr>
+  <td><code>core.syntax.statements</code></td>
+  <td><code>hold</code>, <code>release</code>, <code>enter</code>; <code>apart</code> on calls; calls of trait members and through pointers; tuple and array values</td>
+</tr>
+<tr>
+  <td><code>core.syntax.functions</code></td>
+  <td>Bounds on type parameters; a function with no body is a trusted declaration</td>
+</tr>
+<tr>
+  <td><code>core.syntax.none</code></td>
+  <td>No trait values; no lifetime, reference, lending or <code>assert</code></td>
+</tr>
+<tr>
+  <td><code>core.ctx</code>, <code>core.ctx.content</code>, <code>core.ctx.own</code>, <code>core.ctx.drop</code></td>
+  <td>Holds recorded in <code>G</code>; a <code>static mut</code> as a home; a parameter's drop resolved at compilation</td>
+</tr>
+<tr>
+  <td><code>core.check.call</code></td>
+  <td>Trait members, holds, <code>apart</code>, the parts of a whole place, <code>Scope</code>'s functions</td>
+</tr>
+<tr>
+  <td><code>core.check.accessor</code></td>
+  <td>An accessor call is the head of a hold</td>
+</tr>
+<tr>
+  <td><code>core.check.alias</code></td>
+  <td>An alias is a hold</td>
+</tr>
+<tr>
+  <td><code>core.check.accessor.pass</code></td>
+  <td>Returning a held place passes the hold on</td>
+</tr>
+<tr>
+  <td><code>core.check.accessor-def</code>, <code>core.check.return</code>, <code>core.check.end</code></td>
+  <td>Statics as roots; no hold at a return or on an ended local</td>
+</tr>
+<tr>
+  <td><code>core.dyn.state</code>, <code>core.dyn.erasure</code>, <code>core.dyn.steps</code></td>
+  <td>Statics, holds, elements, ranges, pointers</td>
+</tr>
+<tr>
+  <td><code>core.ghost.homes</code>, <code>core.sound.statement</code>, <code>core.sound.trusted</code>, <code>core.sound.kernel</code></td>
+  <td>Trusted declarations in general; the lifetime library's obligation stated against holds</td>
+</tr>
+<tr>
+  <td><code>elab.table</code>, <code>elab.dict</code>, <code>elab.accessor-extent</code></td>
+  <td>Holds, elements, pointers, statics, literals; traits as declarations</td>
+</tr>
+<tr>
+  <td><code>life.rules</code>, <code>life.lend</code></td>
+  <td>The rules are trusted declarations; the core checks the condition of <em>Lend held</em></td>
+</tr>
+<tr>
+  <td><code>ops.assert</code></td>
+  <td>Its body is checked</td>
+</tr>
+<tr>
+  <td><code>trust.no-assume</code></td>
+  <td>Outside <code>std</code></td>
+</tr>
+</tbody>
+</table>
+<h2>Trust</h2>
+<p><code>trusted.lifetimes</code> now names the declarations of <code>std::lifetime</code> and is
+discharged against <code>core.check.enter.pinned</code>. <code>assert</code> was never trusted and
+is not now. No other trust changes.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

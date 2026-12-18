@@ -1,0 +1,100 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The contents of the prelude · Proverb</title>
+<meta name="description" content="The contents of the prelude · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/prelude-contents.md">View source ↗</a></div>
+<h1>The contents of the prelude</h1>
+<article><ul>
+<li><strong>Kind:</strong> decision</li>
+<li><strong>Status:</strong> closed</li>
+<li><strong>Closed by:</strong> <code>mod.prelude</code> and design/standard-library.md, accepted</li>
+<li><strong>Rules:</strong> <code>mod.prelude</code></li>
+</ul>
+<h2>Question</h2>
+<p><code>mod.prelude</code> says a fixed set of standard names is usable in every file
+without an import, and nothing says which. Which names are they?</p>
+<h2>What is known</h2>
+<p>Name resolution needs an answer to resolve any program that uses
+<code>Option</code> or <code>Copy</code>. Until there is one it uses a provisional list in
+<code>compiler/crates/resolve/src/names.rs</code>: the names the litmus programs use
+with no declaration and that the specification declares or uses as
+standard. Roughly:</p>
+<ul>
+<li>types: <code>Option</code>, <code>Result</code>, <code>Vec</code>, <code>VecIn</code>, <code>Ptr</code>, <code>Nat</code>, <code>Int</code>, <code>Prop</code>,
+<code>Seq</code>, <code>Set</code>, <code>Ref</code>, <code>RefMut</code>, <code>Lent</code>, <code>Lifetime</code>, <code>AllocId</code>, <code>String</code>,
+<code>Box</code>, <code>Token</code>, <code>Raw</code>;</li>
+<li>interfaces: <code>Discard</code>, <code>Copy</code>, <code>Drop</code>, <code>Logical</code>, <code>Allocator</code>, <code>Scope</code>,
+<code>Iterator</code>, <code>Iterate</code>, <code>IterateMut</code>, <code>Consume</code>, <code>Model</code>, <code>Lend</code>,
+<code>LendMut</code>, <code>Lending</code>, <code>Deref</code>, <code>Resource</code>;</li>
+<li>permission and proposition families: <code>PointsTo</code>, <code>Uninit</code>,
+<code>UninitRange</code>, <code>Range</code>, <code>Block</code>, <code>Alive</code>, <code>Dead</code>, <code>False</code>;</li>
+<li>functions: <code>assert</code>, <code>unreachable</code>, <code>final</code>, <code>snap</code>, <code>model</code>,
+<code>size_of</code>, <code>align_of</code>, <code>swap</code>, <code>replace</code>, <code>free</code>, <code>init</code>, <code>take</code>,
+<code>cell_ref</code>, <code>cell_mut</code>, <code>as_bytes</code>, <code>as_cells</code>, <code>aligned_alloc</code>, <code>leak</code>,
+<code>sym</code>, <code>trans</code>, <code>congr</code>, <code>subst</code>;</li>
+<li><code>SYS</code>, and the variants <code>Some</code>, <code>None</code>, <code>Ok</code>, <code>Err</code>.</li>
+</ul>
+<p>Some of these are surely not prelude names (the memory primitives, the
+equality lemmas); they are there because litmus programs use them bare.
+Each litmus program that uses one would then need an import.</p>
+<h2>Options</h2>
+<ul>
+<li><strong>A.</strong> A small prelude (the option and result types and their variants,
+the class interfaces, <code>assert</code>), and imports everywhere else; the litmus
+programs gain imports.</li>
+<li><strong>B.</strong> Decide with the standard library's layout, and keep the
+provisional list until then.</li>
+</ul>
+<h2>Log</h2>
+<h3>2026-11-30, name resolution</h3>
+<p>Raised with the resolver, which needs some answer.</p>
+<h3>2026-11-30, owner, in conversation on #11</h3>
+<p>The standard library is to be written in Proverb: declarations, with
+their contracts as the specification gives them, and bodies elided until
+the logic stage and a backend can check and compile them. The compiler is
+to read it as a package. Which of its names need no import is still the
+question here.</p>
+<h3>2026-11-30, owner, in conversation on #14</h3>
+<p>Accepted the record and its table: the everyday types, classes and
+interfaces, <code>assert</code>, <code>unreachable</code>, <code>size_of</code>, <code>align_of</code>, and the logic's
+vocabulary including <code>Snap</code>, <code>Held</code> and <code>Model</code>. The memory primitives,
+the equality lemmas and the lifetime library are imported. The
+provisional list in the resolver stays until the compiler reads the
+prelude from <code>std</code>.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

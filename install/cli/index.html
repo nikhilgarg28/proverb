@@ -1,0 +1,416 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Proverb command · Proverb</title>
+<meta name="description" content="Proverb command · Reference · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop active" href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop " href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../reference/index.html">Reference</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/compiler/crates/driver/README.md">View source ↗</a></div>
+<h1>Proverb command</h1>
+<article><p><code>build</code>, <code>check</code> and <code>run</code> search for the nearest <code>Proverb.toml</code> from the
+current directory or the supplied directory. <code>--manifest-path</code> selects a
+manifest exactly. Their aliases are <code>b</code>, <code>c</code> and <code>r</code>. The developer stages
+<code>resolve</code>, <code>typecheck</code> and <code>elab</code> accept the same package and crate selectors.</p>
+<p>Passing a source file selects loose-source mode. Use <code>--loose</code> to inspect a
+legacy directory tree. In that mode each directory argument is a package,
+each file argument is a single-file package and the first input supplies
+the executable entry. <code>--core</code> takes an explicit core JSON file or fixture.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>sh</summary>
+<div class="slip"><pre>proverb check
+proverb build
+proverb run
+proverb check app/ --executable
+proverb build app/ --profile dev --backend cranelift -o target/app
+proverb run app/ --profile release
+proverb build app/ --emit obj -o library.o
+proverb build app/ --emit header -o library.h
+proverb build app/ --emit c -o library.c
+proverb build app/ --emit clif -o library.clif
+proverb build --core program.json --timings --timings-json target/timings.json</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p><code>check</code> verifies a library without requiring an entry or runtime binding
+implementations; <code>--executable</code> additionally validates the original <code>main</code>
+signature. <code>--types</code> prints local types. <code>typecheck</code> retains the earlier
+name/type-only command. The developer commands <code>parse</code>, <code>resolve</code>, <code>elab</code>,
+<code>erase</code>, <code>emit-c</code>, <code>emit-header</code> and <code>explain</code> remain available.</p>
+<h3>Portable Chapter 13 Core</h3>
+<p><code>elab --core main.prvb &gt; program.json</code> checks the source, fills its proofs
+and exports the client declarations. The envelope records the target,
+entry, foreign names and layout publications. When it names an installed
+library revision, the reader loads that exact prefix for the recorded
+target. Re-export from source after a compiler or library change.
+An explicit source library is included in the program itself.</p>
+<p><code>check --core program.json</code>, <code>erase</code>, <code>emit-c</code> and <code>emit-header</code> verify
+the supplied evidence without running proof search. They also accept a
+Chapter 13 program relative to the prelude or a Lean fixture. Fixture fills
+are applied to the supplied declarations. The expected verdict and error
+play no role in admission. For example, changing a rejection fixture's
+<code>accept</code> field cannot make it pass.</p>
+<h2>Artifacts and profiles</h2>
+<p><code>build</code> defaults to <code>--emit exe</code>. Other artifacts (<code>obj</code>, <code>c</code>, <code>header</code>,
+<code>clif</code>, <code>llvm-ir</code>) are libraries and do not include a host launcher. Library artifacts
+need no <code>main</code>. Object files are PIC; use the system linker to make shared
+libraries. Headers use the same extern admission/publication policy for all
+backends. Only approved pub extern definitions have public foreign names.
+Ordinary function layouts and calling conventions remain internal details.</p>
+<p><code>--profile dev</code> defaults to Cranelift on Linux x86-64 and C elsewhere.
+<code>--profile release</code> defaults to LLVM on Linux x86-64 and C elsewhere. Explicit <code>--backend c|cranelift|llvm</code> overrides
+that choice. C uses <code>-O0</code>/<code>-O2</code>; Cranelift uses no optimization/speed
+optimization. LLVM uses O0/O3. All preserve overflow checks, assertions and explicit aborts.
+<code>--emit c</code> implies C, <code>--emit clif</code> implies Cranelift, and <code>--emit llvm-ir</code>
+implies LLVM; conflicting explicit
+backends are errors. Native objects use the host ISA, without source debug or
+unwind information. The native backends use the host ISA.</p>
+<p>The default path is <code>target/&lt;profile&gt;/&lt;first-input-name&gt;</code> with <code>.o</code>, <code>.c</code>,
+<code>.h</code>, <code>.clif</code> or <code>.ll</code> for non-executable artifacts. <code>-o</code> overrides it. <code>run</code> always
+builds an executable at the default path and forwards its status. Program
+arguments are currently unsupported. On Unix, a signal is
+reported as <code>128 + signal</code>; ordinary nonzero program statuses are not compiler
+errors. Build failures return 1, usage errors 2. A <code>u32</code> entry supplies its low
+eight bits as POSIX status; a unit entry returns success.</p>
+<h2>Tools, errors and timing</h2>
+<p><code>CC</code> names a compiler/linker-driver executable, default <code>cc</code>; it is not a
+shell command. C builds invoke compilation and linking separately. Cranelift and LLVM
+emit objects in process and uses CC only for final linking. C text, headers,
+Cranelift/LLVM IR and native object emission need no external compiler.
+LLVM emission requires <code>libLLVM-19.so</code> (<code>libllvm19</code> on Debian/Ubuntu), or an
+absolute path supplied with <code>PROVERB_LLVM_LIBRARY</code>. It is loaded only when
+that backend is selected; no silent fallback changes the requested backend. <code>check</code>
+uses neither compiler nor linker. This prototype supplies only the five
+model memory primitives, not arbitrary trusted FFI imports or test bindings.</p>
+<p>Inputs cannot be artifact/report destinations. A successful build atomically
+replaces the output on its filesystem; a failed compile/link leaves the old
+artifact intact and retains intermediates at a printed directory. Concurrent
+builds use distinct temporary directories. <code>--json</code> writes one diagnostic
+object per line to stdout; progress and timings use stderr. Source bounds proof
+failures are reported as P0312. Unexpected Core rejections of elaborated source
+are reported as compiler bugs.
+P0902 explains entry admission; P0903 explains file/tool failures.</p>
+<p><code>--timings</code> prints stage wall times. <code>--timings-json &lt;path&gt;</code> saves schema 1
+with command, backend, profile, artifact kind/path, requested worker count,
+host, compiler version, success, total milliseconds and named stage samples.
+It reports failed stages as well as successful ones. Times include reading,
+parsing, resolution, typing, elaboration, core check/declaration preparation,
+erasure, backend preparation, C text/native code generation, native object
+assembly, artifact writes, C compilation and linking as applicable. Native
+C compilation is explicitly zero. LLVM reports <code>codegen-llvm</code>, <code>llvm-verify</code>,
+<code>llvm-optimize</code> and <code>llvm-object</code>; release uses O3 without LTO or fast math. Samples do not overlap; total also includes
+setup, diagnostics and small gaps. The <code>chapter13-check</code> stage checks
+proofs before erasure or specialization. Backend admission checks the
+resulting runtime IR. Timing-report serialization and program
+execution are excluded. <code>--threads N</code> selects workers, with 0 meaning all
+available cores. C compiler and linker processes use their default workers.
+For reproducible synthetic measurements with tool versions and repeated
+samples, use <code>cargo xtask bench-backends --record</code>.</p>
+<h2>Selected target assumptions</h2>
+<p><code>--pointer-width 32|64</code> and <code>--endian little|big</code> select source-checking
+assumptions (defaults: host). These options also apply to <code>typecheck</code> and
+<code>elab</code>. Size literals and generated library declarations use that target;
+size types become concrete integers during elaboration. <code>--core</code> rejects
+retargeting options because the serialized artifact already records its
+assumptions. C and public headers assert the selected width/byte order at
+C compilation; both native backends currently require the host assumptions.</p>
+<p>This is not a cross-toolchain installer or a new Rust backend. <code>--emit c</code>
+can produce source for a different supported target, but compiling it needs
+a matching C toolchain. Artifact and cache identities include these target assumptions.</p>
+<h2>Module migration</h2>
+<p>Add a manifest and explicit crate root, declare each child with <code>mod</code>, and
+replace directory-derived paths with <code>crate</code>, <code>self</code>, <code>super</code> or a dependency
+alias. An item without a visibility modifier is private to its module and
+visible to its descendants. Use <code>pub(crate)</code> to share it across unrelated
+modules in the crate. Use <code>pub use</code> to publish an identity without publishing
+its containing module.</p>
+<p>The embedded standard crate and the runnable code-organization example use
+explicit module roots. The historical compiler and language litmus fixtures
+still use their original loose inputs so their decisions and diagnostic
+locations remain executable until the design migration lands. Manifest tests
+exercise the corresponding explicit module cases independently.</p>
+<h3>Differential tests</h3>
+<p>From <code>compiler/</code>, <code>cargo test -p proverb-driver --test organization</code>
+compares the manifest-backed compiler with <code>rustc</code> on visibility,
+module files, re-exports, and small cyclic glob graphs. Where lookup
+succeeds, distinct return types identify the function selected. The same
+test target checks Proverb's dependency exposure through signatures,
+associated items, contracts, and C layouts.</p>
+<p>Build the Lean reference with <code>cd lean &amp;&amp; lake build reference</code> from the
+repository root. Then run
+<code>cargo test -p proverb-driver --test organization -- --ignored</code> from
+<code>compiler/</code> to check the generated visibility, glob, and exposure cases
+against Lean as well. CI runs both commands. On disagreement, the suite
+prints the case and retains the generated inputs under the temporary
+directory for reproduction.</p>
+<h2>RFC 0006 implementation progress</h2>
+<p>Manifest builds support conventional or declared library and binary roots,
+explicit inline and file module declarations, path attributes, descendant
+module visibility with ancestor restrictions, exact cfg inputs, and cfg selection
+before name and proof checking. Imports support nested use trees, aliases,
+dependency anchors, globs and re-exports at module and block scope. Trait
+method lookup uses the traits available in the calling scope. Short qualified
+calls such as <code>Trait::method(&amp;value)</code> use explicit argument modes and infer
+the implementing type from the receiver. Type arguments for generic traits
+are written on the qualifier. Use <code>--lib</code> or <code>--bin NAME</code> when a package has
+several targets.
+Selected workspace members can inherit package metadata and same-key
+dependency definitions. Inherited dependency paths are workspace-relative.
+Active local path dependencies use direct aliases. Private development
+dependencies are selected for test crates only. Matching platform entries
+compose for one selected local instance. Disagreeing exact cfg selections fail.
+Manifest feature groups can be selected with repeated <code>--features</code> flags and
+<code>--no-default-features</code>, including through <code>proverb test</code>. Active local dependency
+requests combine before cfg selection, including requests from different aliases
+or transitive dependents. Default opt-out applies to the requesting edge. An
+implicit own-library edge uses the same feature set as the root.
+Local path dependencies may be optional. Feature groups can activate those edges
+with <code>dep:alias</code> and forward requests with <code>alias/feature</code> or <code>alias?/feature</code>.
+Weak forwarding only adds a request through an active edge of that consumer.
+The feature catalogue includes keys from unselected crates. Crate, platform and
+development selection still determine which edges the build can activate.
+Local resolution validates the declared requirements of all workspace members,
+including members enrolled through unselected path dependencies. It retains
+off-platform edges and all root feature groups for metadata validation. Outside
+the workspace it follows normal library requirements and their requested
+features. Only active crates proceed to source and proof checking.
+From a workspace root, commands use <code>default-members</code>, the root package, or
+all members of a virtual workspace. From a member, commands select that
+member. Override the package selection with repeatable <code>-p NAME</code> or
+<code>--workspace</code>. A named crate target can limit this selection.</p>
+<p>Bare feature flags apply to selected packages declaring the feature.
+<code>--features a/trace</code> applies to the selected package named <code>a</code>. Active
+dependency requests combine across all selected packages in one build
+context. Production and test contexts compute their unions separately.
+Manifest builds produce an object for a selected library unless an explicit
+artifact kind is given. <code>run</code>, <code>--output</code> and <code>--timings-json</code> require one
+selected package.
+Library exposure follows public aliases and declaration references through
+associated types, method signatures, models and contracts. The closure includes
+client-selectable implementations in private modules. Published C signatures and
+layouts have an independent check in libraries and executables, including
+private fields that the C header must lay out.</p>
+<p><code>proverb features</code> prints the feature requests for the selected manifest
+graph. It shows root requests, local group inclusion and dependency and
+forwarding edges with the requesting target and manifest table. Use
+<code>--test</code> to compare the production and test graphs, or <code>--json</code> for structured
+output.</p>
+<p><code>proverb test</code> checks production targets independently, then checks unit and
+integration targets with cfg(test), including when listing or filtering tests.
+The runner builds one executable per target and invokes selected tests in
+fresh children. A passing test needs a successful outcome and exit. The
+runner finishes the selected tests in a failing target. Use <code>--no-fail-fast</code> to
+continue to later targets. Failed tests display up to 8 KiB each from their
+separately spooled stdout and stderr. Output from passing tests stays hidden.</p>
+<p>For example:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>sh</summary>
+<div class="slip"><pre>proverb test --test public_api
+proverb test --lib parsing::empty -- --exact --require-match
+proverb test --no-fail-fast -- --test-threads 2 --timeout 10s</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>The runner invokes a checked <code>std::test::Termination</code> conversion on each test
+result. Unit, custom reports, and <code>Result&lt;T, E&gt;</code> with the designated conversions
+are supported. The current <code>TestFailure</code> carries a numeric error code.
+Tests may require entry roots by value. Owned text diagnostics,
+test assertion helpers, remaining bang forms, remote candidate selection,
+Git and lock protocols, and host tasks remain implementation work. Unsupported
+manifest behavior is diagnosed. Build progress is reviewed in PR #72.</p>
+<p>Manifest commands keep local artifacts in <code>target/proverb-cache</code> at the
+workspace or standalone package root. Test invocations reuse successful
+parses, typed bodies and test registration when their inputs agree.
+Production and test contexts select separate declaration sets. A fresh
+test process checks both sets before consulting the runner cache. A live
+session can also reuse elaboration and proof results across requests.</p>
+<p>On Linux x86-64, development tests compile the target with Cranelift and link
+a small C launcher. A changed body can reuse other functions' native code.
+A filter change can reuse the same native object. The linker and fresh test
+children still run. Use <code>proverb test --timings</code> to see phase times and reuse
+counts.</p>
+<p><code>abort!()</code> is available in source builds. It has type <code>!</code> and lowers to process
+termination in each backend. The compiler also supports <code>cfg!(...)</code> in selected
+manifest source and the existing logical <code>unfold!(...)</code> form.</p>
+<h2>Chapter 13 test execution</h2>
+<p><code>proverb test</code> elaborates the generated report wrappers in their
+own modules. The compiler checks production and test feature unions before
+applying filters. It checks each report's two fields and retains the verified
+runtime interface for root selection. A selected static brings its stored
+function addresses into the executable closure.</p>
+<p>A Chapter 13 test can list the root permissions it needs, once each by
+value, just like <code>main</code>. For example, <code>#[test] fn check() needs(Abort) { assert(true); }</code> uses <code>std::perm::Abort</code>. The generated wrapper forwards
+those permissions and is checked as an ordinary caller. Calling the test
+from source still requires the declared permissions. Invalid roots fail
+even for an ignored or filtered test.</p>
+<p>From <code>compiler/</code>, build the driver with one of these optional features.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>sh</summary>
+<div class="slip"><pre>cargo build --release -p proverb-driver --features kv
+cargo build --release -p proverb-driver --features jitter</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>The first enables the <a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/jitter/store/src/lib.rs">shared KV store</a>
+without LLVM. The second also includes the <a href="../../reference/jitter/index.html">Jitter runtime</a>
+on Linux x86-64 with LLVM 19. Set <code>PROVERB_KV_DIR</code> to a trusted, private
+directory on a local filesystem to persist intermediate and native artifacts.
+Keep LMDB locking enabled. Never replace, truncate or edit its files while
+the environment is open. A missing setting keeps compiler file caches and
+uses in-memory storage for Jitter. A failed cache open emits a warning.</p>
+<p>From a Proverb package, run these commands with the resulting driver on PATH.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>sh</summary>
+<div class="slip"><pre>export PROVERB_KV_DIR=&#34;$HOME/.cache/proverb/local&#34;
+proverb test --verify-incremental --timings
+proverb test --jitter --timings
+proverb test --jitter --release --timings</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p><code>--jitter</code> selects Chapter 13 and Cranelift. Release keeps its specialization
+policy and requests optimized code. An existing matching executable takes
+precedence. Otherwise the driver checks the selected closure before it
+creates an image. Direct calls, unit, boolean, character, signed and unsigned
+integers through 128 bits, and struct and enum values are supported
+for a subset of operations. Internal callbacks can also take or return
+these values. Jitter can read and borrow immutable statics, including
+method tables with size, alignment and function entries. Each nonempty
+static has one address across readers in a process. The driver validates
+the selected initializers up front. A plain initializer retains the verified
+program and shared layouts. Its first reader triggers the AOT byte writer.
+Tables with function pointers install lazy call gates before prelinking. The image provides the
+three <a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/jitter/README.md#embedding">memory helpers</a> used for bulk
+operations. The isolated image also supplies the slot stack and abort
+handler. A target with an external runtime binding or an unsupported
+instruction uses AOT. So does
+<code>--no-run</code>. A failure after launch never causes an AOT retry.</p>
+<p>Look for <code>jitter-object</code> and <code>jitter-ir</code> in the timing report.
+<code>jitter-fallback</code> indicates selection of AOT before execution. A native
+hit skips the IR lookup. Checking and batch erasure still precede launch.
+The compiler supplies a pinned revision. Import checks use its declaration
+index. Only first demand constructs the local signature, type and import
+tables and fingerprints them with the instructions, without packing them. Jitter owns publication of the
+<a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/compiler/crates/codegen/README.md#packed-ir">packed IR</a> in the shared store. Codegen
+decodes one record on an IR hit or after a cold compile. A native hit
+skips both packing and decoding. The <code>jitter-unit</code> counters distinguish
+eligible functions from the subset requested, and show the bytes packed
+and decoded. The <code>jitter-plan</code> row separates reused and newly localized
+functions on this request. Reusing the exact verified revision preserves
+the local signatures, relocations and fingerprints for previously requested
+functions. An edit that changes the linked program starts a new plan table,
+even if some native objects still hit. These counters exclude the earlier
+whole-target checks.
+The driver makes no persistent acceptance decisions from this store.</p>
+<p>Use <code>proverb test --json</code> for line-delimited compiler diagnostics and
+harness events in one stream. The harness option <code>-- --format json</code>
+applies only to events. With <code>--no-run</code>, a successful test target emits
+a build event and no guest is launched.</p>
+<h3>Repeated test requests</h3>
+<p>Run <code>proverb test --session --timings</code> to keep a Chapter 13 compiler in
+memory. Add <code>--jitter</code> for lazy execution. The package, filters, target and
+profile come from the command line. Send one line containing <code>run</code> on
+standard input after saving an edit. Wait for a JSON line with
+<code>&quot;event&quot;:&quot;revision-complete&quot;</code> before editing again. Its one-based revision
+number counts requests in this process. The <code>success</code> field covers all
+targets and tests. A failed check or test leaves the process ready for the
+next request. Closing standard input exits with the last request's status.</p>
+<p>A name filter such as <code>proverb test --session --timings parse</code> gives
+matching test declarations priority during typing, elaboration, Core
+checking and erasure. The driver uses the current declaration identities
+on each request. The <code>priority-dispatch</code> timing entry counts jobs dispatched
+with this priority across the four passes. Its <code>erasure</code> field counts
+the subset in erasure, including instances discovered while lowering.
+A reused proof or an unchanged linked image needs no dispatch. The filter
+cannot remove a checking obligation or change which diagnostic appears first.</p>
+<p>With priority requests enabled, elaboration and Core checking index
+pending work by declaration identity. Looking up a retained declaration
+then misses without visiting the pending queue. Building this temporary
+index costs linear time and space on a cold pass. Core records positions
+while removing checked bodies. If a declaration owns multiple pending
+jobs, the scheduler uses the same multi-job queue as dynamic erasure.
+Ordinary passes without requests allocate neither index.</p>
+<p>Each request reads the manifests and sources again. Separate sessions
+check production and test feature unions before filtering. The driver
+keeps the term store, raw elaborated declarations, checked solutions,
+lowered instances and verified interface per target. Dropping a target
+releases its session. At 64 store layers the driver starts a fresh target
+session to bound the cost of searching past revisions. The driver checks
+the entire revision again on that request.
+The test image is new per request. Jitter shares a bounded in-memory
+artifact cache across requests by default. Set <code>PROVERB_KV_DIR</code> to
+retain artifacts across processes as well.</p>
+<p>For a differential check use <code>test --session --verify-incremental</code>.
+For each target that reaches live elaboration, a serial check starts
+from the same resolved package and library. It rebuilds typed trees
+without worker exports or cached bodies and compares the unfilled
+Chapter 13 program and source origins or the exact elaboration error.
+It then checks proof solutions or the exact rejection without the live
+judgment cache. After successful admission it independently erases and
+links the program, republishes test bridges and verifies the interface.
+A discrepancy reports P0906, drops the session's target state and stops
+that request before launch. The extra timings are <code>verify-elaboration</code>,
+<code>verify-admission</code>, <code>verify-erasure</code> and <code>verify-publication</code>. The two
+paths share the term interner. The guest runs only once.</p>
+<p>With <code>--timings</code>, the completion event includes the ordered stage records.
+Look for <code>elaborated-decl</code> (client declarations), <code>checked-body</code> (client
+bodies), <code>erased-instance</code> (including library instances), <code>linked-instance</code>
+(functions relocated into the current image) and <code>verified-interface</code>
+(one per target). Reusing a declaration requires
+the same typed input, including source node numbers, the same elaboration
+environment and a compatible term store. The <code>elaboration-ready</code> job
+count is the subset of those hits prepared on type workers and accepted
+after validating the environment. Only targets with launch requests use
+this path. The preparation time is included in
+<code>typecheck</code>. When comparing runs, add its time to <code>chapter13-frontend</code>.
+Linking and signature filling still run. A rejected proof can leave raw declarations available for
+the next request without changing the last admitted bodies. A body hit
+still involves comparison and applying retained solutions. A changed
+body still incurs global validation, relinking and interface checks.
+An interface hit requires the identical immutable linked program and
+the same mapping from generated report functions to exported names.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

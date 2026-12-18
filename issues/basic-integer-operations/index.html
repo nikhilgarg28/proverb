@@ -1,0 +1,102 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Basic integer operations through execution · Proverb</title>
+<meta name="description" content="Basic integer operations through execution · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/basic-integer-operations.md">View source ↗</a></div>
+<h1>Basic integer operations through execution</h1>
+<article><ul>
+<li><strong>Kind:</strong> task</li>
+<li><strong>Status:</strong> closed</li>
+<li><strong>Closed by:</strong> the basic integer operations implementation and its model/backend tests</li>
+<li><strong>Blocks:</strong> source benchmarks using shifts, bitwise operations and remainder</li>
+<li><strong>Rules:</strong> <code>ops.int.bits</code>, <code>ops.int.div</code>, <code>ops.split</code>, <code>ops.result-facts</code>, <code>core.check.prim</code>, <code>core.dyn.erasure</code></li>
+</ul>
+<h2>Scope</h2>
+<p>Implement the accepted RFC 0005 semantics for all represented integer types: <code>%</code>, <code>&lt;&lt;</code>, <code>&gt;&gt;</code>, <code>&amp;</code>, <code>|</code>, <code>^</code>, unary <code>!</code>, and compound assignments.
+Boolean bitwise operations evaluate both operands and return bool.
+Arithmetic/comparisons and signed runtime negation also cover every width.
+Integer library methods remain separate work.</p>
+<p>Remainder requires a nonzero divisor; shifts require a u32 count below the operand width.
+Signed remainder also excludes MIN % -1.
+Discarding high bits in a left shift is defined. A written assertion can
+establish either precondition. No implicit assertions, new trusted bindings
+or foreign entry exceptions are introduced. Remainder supplies its strict
+result bound, so <code>1u32 &lt;&lt; (n % 32)</code> is admitted.</p>
+<p>RFC 0003 (#46) and its build (#50) own the migration of checked arithmetic to
+proved operators and assurance methods. This task leaves the current checked
+addition, subtraction and multiplication unchanged. The generic/proof work
+in #66 is independent, with overlapping elaboration files to reconcile on merge.</p>
+<h2>Implementation</h2>
+<p>The Lean checker, interpreter and closed-term computation precede the Rust
+checker and normalization, both erasure paths, shared IR verification, C,
+Cranelift and LLVM. Runtime tests exercise dictionaries and specialization at
+both optimization levels, with sanitized C as well as native execution.</p>
+<p>Source inequality uses the already modeled <code>ne</code> primitive, preserving its
+fact for later division/remainder. New binary and compound operations capture
+the left operand before right-hand effects. P0312 reports missing bounds,
+including multiple candidate sites without inventing statement provenance.</p>
+<p>Existing implementation snapshots advance one boolean-bitwise acceptance,
+replace a loop's branch-shaped inequality with <code>ne</code>, and advance the now
+implemented signed arithmetic examples. No decided source program or outcome
+changes; new core fixtures are exported from Lean.</p>
+<h2>Validation</h2>
+<p>Final validation and paired performance results are recorded in the PR.
+The focused <code>small</code> compile-time workload and backend pipeline measurements
+retain before/after records in <code>perf/log.jsonl</code> and <code>perf/backends.jsonl</code>.
+The general baseline benchmark encountered the existing parser rejection of
+the combined litmus corpus; it was stopped, and the focused workload was used.</p>
+<p>Mutation checks remove the shift precondition independently in Lean and Rust,
+and emit a right shift in place of a left shift in C. The tests detect each;
+all mutations are restored before validation.</p>
+<h2>Log</h2>
+<h3>2026-12-03</h3>
+<p>Owner requested a separate implementation PR after the runtime benchmark
+comparison. Read the accepted numeric RFC and the open contracts/generic PRs.
+The existing proof machinery supports this slice without temporary checked
+semantics or a specification change.</p>
+<h3>2026-12-04</h3>
+<p>Owner requested the extension to all supported fixed and target integer widths.
+The model, both checkers, elaboration, both erasure strategies and all backends
+now retain width/sign semantics. Tests include negative odd right shifts,
+signed remainder exclusions, runtime negation, overflow in both profiles,
+32/64-bit target selection, malformed operands and eager evaluation order.</p>
+<p>The extension's mutation checks independently remove the signed remainder
+exclusion in Lean and Rust, and break negative signed right shift in C.
+Each makes its regression suite fail; all are restored before validation.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

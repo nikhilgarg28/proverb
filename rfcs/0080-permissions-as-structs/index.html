@@ -1,0 +1,623 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RFC 0080: Permissions as ordinary structs · Proverb</title>
+<meta name="description" content="RFC 0080: Permissions as ordinary structs · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/rfcs/0080-permissions-as-structs.md">View source ↗</a></div>
+<h1>RFC 0080: Permissions as ordinary structs</h1>
+<article><ul>
+<li><strong>Status:</strong> accepted</li>
+<li><strong>Issue:</strong> issues/perms-as-structs.md</li>
+<li><strong>Supersedes:</strong> none</li>
+</ul>
+<h2>Summary</h2>
+<p>It withdraws RFC 0071 (entry kind after substitution) and revises RFC 0003
+(<code>perm.fungible.builtin</code>, <code>fn.contract.fungible</code>), RFC 0017 (the <code>perm</code>
+declaration form) and RFC 0023 (reading E6), as listed under Interactions.</p>
+<p>Permissions stop being a language category. A permission is an ordinary
+struct with no runtime representation: its identity is logical generic
+parameters, its changeable state is logical fields, it is linear when
+declared <code>!Discard</code>, and only its own module can build it. Core has places,
+moves, calls and terms, and nothing called a permission. Charters, assets,
+deeds, lifetimes, memory permissions and roots are <code>std</code> modules.</p>
+<p>The owner accepted this on 2026-12-16 after a walkthrough in the project
+thread and an outside review (Codex). Accepting it authorizes the build in
+D14's order. Nothing has been built or run. The new rules are in a proposed
+chapter with litmus examples; the current chapters stay in force until
+each layer lands, and TRUST.md changes with the build.</p>
+<h2>Motivation</h2>
+<p>Today the permission category needs its own rules in every layer: a
+permission context in Core beside the places, <code>take</code>/<code>put</code>, steps,
+permission arguments and join parameters, held entries classified after
+substitution (RFC 0071), deed rules bound by language item, root types, an
+<code>abort</code> operand, index equalities and <code>Deed::cast</code>, record flattening in
+elaboration, type-changing <code>&amp;mut</code> borrows, and kind checks in the typer,
+elaboration and erasure. Several audit findings (CORE-2, CORE-5, CORE-9,
+CORE-14) come from the seams between the two ownership systems.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>// today
+perm Alive(k: Lifetime);
+perm Budget(pool: PoolId) { left: Nat, deed: Deed&lt;Credits&gt;(pool.asset, share(left)) }
+fn get(self) -&gt; (x: T) needs(&amp;Alive(k)) gives(@(x === self))</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<h2>Design</h2>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>#[derive(Phantom, !Discard)]
+pub struct Alive&lt;k: Lifetime&gt; { _seal: () }           // private field: only std::lifetime builds one
+
+#[derive(Phantom)]
+pub struct Deed&lt;C: Charter, asset: Asset&lt;C&gt;, stake: C&gt; { _seal: () }
+
+#[derive(Phantom, !Discard)]
+pub struct PointsTo&lt;T, p: Ptr&lt;T&gt;, frac: Frac&gt; {
+    value: Snap&lt;T&gt;,
+    a: Asset&lt;Heap&gt;, at: @(a === cell_asset(p)),
+    s: Heap,        st: @(s === cell(p, frac, value)),
+    deed: Deed&lt;Heap, a, s&gt;,
+}
+
+#[derive(Phantom)]
+pub struct Budget&lt;pool: PoolId&gt; {
+    left: Nat,
+    a: Asset&lt;Credits&gt;, at: @(a === pool.asset),
+    s: Credits,        st: @(s === share(left)),
+    deed: Deed&lt;Credits, a, s&gt;,
+}
+
+fn get(self) -&gt; (x: T) needs(&amp;Alive&lt;k&gt;) gives(@(x === self))                 // unchanged
+fn spend(pool: &amp;Pool, k: u32, b: &amp;mut Budget&lt;pool.id&gt;) needs(@(b.left &gt;= k))  // Budget is not Fungible</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>The design, the inventory of every rule it removes or replaces, and the
+reasons are in <a href="../../issues/perms-as-structs/index.html">perms-as-structs</a>. Its
+parts:</p>
+<ul>
+<li><strong>G1 Sealing.</strong> A struct with any private field is built, destructed and
+has fields moved out only in its own module. Core checks it.</li>
+<li><strong>G2 Transport.</strong> A value of <code>S&lt;.., a, ..&gt;</code> is usable as <code>S&lt;.., b, ..&gt;</code>
+given kernel proofs that the differing logical arguments are equal
+(<code>o by (h..)</code>). It erases to nothing. Equal byte addresses never transport
+across cell identities.</li>
+<li><strong>G3 Erasure of <code>Phantom</code> values.</strong> <code>Phantom</code> is a marker trait, opt-in by
+derive and checked structurally (every field logical or <code>Phantom</code>).
+Logical types and proofs are <code>Phantom</code>. Values of <code>Phantom</code> types are
+removed by erasure; a <code>Phantom</code> type may still have an effectful <code>Drop</code>.</li>
+<li><strong>G4 Erased functions.</strong> Only functions marked <code>#[attr(Erase)]</code> are erased,
+and the mark is verified: <code>Phantom</code> or logical parameters and result,
+termination (no loops, no cycle among erased calls), calls only to erased
+functions or trusted ones listed as erasable, trait members only where
+the trait marks them erased, no destructor run, no abort, scope entry or
+static, and every ownership rule of a body.</li>
+<li><strong>G5 <code>Remains&lt;T&gt;</code></strong> (formerly <code>Held&lt;T&gt;</code>): the linear parts of <code>T</code>, computed
+structurally. If <code>T</code> is declared <code>!Discard</code> it is a linear token for <code>T</code>;
+otherwise the <code>Remains</code> of each field that contains something linear; <code>()</code>
+if nothing is linear. <code>Discard</code> means losing it is fine.</li>
+<li><strong>Contracts.</strong> <code>needs</code>/<code>gives</code> entries are proofs and values of <code>Fungible</code>
+types: any two values of the type existing together are equal, so it
+cannot matter which one a call finds. <code>Fungible</code> does not imply <code>Phantom</code>:
+a runtime handle fixed by its type's logical arguments, such as
+<code>struct ArenaRef&lt;a: ArenaId&gt; { p: Ptr, ok: @(p == a.base) }</code>, is
+<code>Fungible</code> and may be passed implicitly. Entries are appended to the
+parameter and result lists as ordinary parameters and results, and
+erasure then removes those whose types erase (<code>Phantom</code> or logical),
+exactly as for any other parameter. Lookup by type is unchanged and
+searches locals and entries in scope, never fields.</li>
+<li><strong><code>std</code>.</strong> The six deed rules (Create, Split, Join, Validate,
+Validate-two, Update) are trusted erased functions; <code>Deed::cast</code> goes. The
+roots are <code>Phantom</code> structs built once by <code>std</code>'s entry; <code>abort</code> is a
+trusted <code>std</code> function needing <code>&amp;Abort</code>. The defining modules of <code>Deed</code>,
+<code>Alive</code>, the memory permissions and the roots are part of the trusted base
+(see <a href="../../issues/deed-forging-in-defining-module/index.html">deed-forging-in-defining-module</a>).</li>
+<li><strong>Core</strong> keeps one rule for <code>using</code>: the value <code>enter</code> returns is passed
+by value only to the matching <code>exit</code>, before the hold ends.</li>
+</ul>
+<h2>Decisions</h2>
+<p>All made by the owner on 2026-12-16. Rows marked &quot;as recommended&quot; were
+accepted with the RFC as a whole.</p>
+<table>
+<thead>
+<tr>
+  <th>#</th>
+  <th>Decision</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>D1</td>
+  <td>Identity in logical generic parameters, state in fields (as recommended)</td>
+</tr>
+<tr>
+  <td>D2</td>
+  <td>A permission is a zero-sized runtime value in a place (as recommended)</td>
+</tr>
+<tr>
+  <td>D3</td>
+  <td>Entries are <code>Fungible</code>: any two coexisting values are equal; logical types may be <code>Fungible</code>; runtime <code>()</code> has model <code>Unit</code>. Revised 2026-12-16 16:21Z: <code>Fungible</code> no longer requires erasure; entries are ordinary parameters and results, erased by type</td>
+</tr>
+<tr>
+  <td>D4</td>
+  <td>Sealing by private fields, checked in Core; <code>_seal: ()</code> where nothing else is private</td>
+</tr>
+<tr>
+  <td>D5</td>
+  <td>General transport by proved equality; <code>Deed::cast</code> stays in M1 until the build</td>
+</tr>
+<tr>
+  <td>D6</td>
+  <td>Six trusted deed functions (as recommended)</td>
+</tr>
+<tr>
+  <td>D7</td>
+  <td>Roots and <code>abort</code> in <code>std</code> (as recommended)</td>
+</tr>
+<tr>
+  <td>D8</td>
+  <td>Core keeps the pin rule for <code>using</code>, stated over a local (as recommended)</td>
+</tr>
+<tr>
+  <td>D9</td>
+  <td>No type change through <code>&amp;mut</code></td>
+</tr>
+<tr>
+  <td>D10</td>
+  <td>Permissions are manipulated by erased functions; logic functions never take them (as recommended)</td>
+</tr>
+<tr>
+  <td>D11</td>
+  <td>Logical types cannot hold permissions</td>
+</tr>
+<tr>
+  <td>D12</td>
+  <td>The <code>perm</code> keyword goes (as recommended)</td>
+</tr>
+<tr>
+  <td>D13</td>
+  <td>Stored references to <code>Phantom</code> values cost a pointer, as in Rust</td>
+</tr>
+<tr>
+  <td>D14</td>
+  <td>RFC, then a five-case Lean prototype, then Lean, then Rust, after M1 lands (as recommended)</td>
+</tr>
+<tr>
+  <td>D15</td>
+  <td><code>needs(&amp;Alive&lt;k&gt;)</code> stays; no <code>@alive(k)</code> proposition, which would be unsound (as recommended)</td>
+</tr>
+<tr>
+  <td>D16</td>
+  <td>Memory permissions are indexed by the logical pointer (as recommended)</td>
+</tr>
+<tr>
+  <td>D17</td>
+  <td>Erased functions keep the attribute <code>#[attr(Erase)]</code>, opt-in and verified</td>
+</tr>
+<tr>
+  <td>D18</td>
+  <td>The marker trait is <code>Phantom</code>; since the D3 revision it is independent of <code>Fungible</code></td>
+</tr>
+<tr>
+  <td>D19</td>
+  <td>The defining modules are trusted for now; forging filed for later</td>
+</tr>
+<tr>
+  <td>D20</td>
+  <td>Type indices stay variables (<code>types.param.logical</code>): an index that would be an expression is bound as a logical parameter or field with an equality proof; only that rule's &quot;opaque type only&quot; clause is lifted, so <code>Deed&lt;C, asset, stake: C&gt;</code> is allowed. Literals may be written directly (<code>Right&lt;7&gt;</code>); nullary calls such as <code>R::empty()</code> are expressions and are bound the same way (Nikhil 2026-12-17 17:01Z, 18:00Z)</td>
+</tr>
+<tr>
+  <td>D22</td>
+  <td>Logic fn signatures take logical types only; receivers are typed (<code>self</code> = <code>ModelOf&lt;Self&gt;</code>, <code>self: Snap&lt;Self&gt;</code>; <code>&amp;self</code> rejected); <code>Fungible</code> drops <code>Logical</code> and its law is <code>same(a: Snap&lt;Self&gt;, b: Snap&lt;Self&gt;) -&gt; @(a === b)</code>, over every value; D10 needs no rule of its own. Reverses M1-304's <code>&amp;R</code> logic parameters (Nikhil 2026-12-17 17:08Z-17:15Z)</td>
+</tr>
+<tr>
+  <td>D23</td>
+  <td>P0230 is reworded &quot;a runtime function called from logical code&quot; (erased functions included) and enforces <code>logic.fn</code>; P0322's programs become P0310 (a place used after its value is moved out); P0322 retires with the build (Nikhil 2026-12-17 17:58Z)</td>
+</tr>
+<tr>
+  <td>D24</td>
+  <td><code>std</code>'s deed functions: no expression index even in trusted functions (<code>split</code> takes a proof <code>ab === C::join(a, b)</code>; <code>join</code> returns the joined stake with that proof and the deed); <code>Deed</code> and <code>Alive&lt;k&gt;</code> are <code>Phantom</code> and <code>!Discard</code>, the roots <code>Abort</code>, <code>Heap</code>, <code>Globals</code> are <code>Phantom</code> and not <code>!Discard</code>; <code>abort</code> is a trusted <code>abort(&amp;Abort) -&gt; !</code> that Core treats as a primitive (Nikhil 2026-12-17 23:58Z)</td>
+</tr>
+<tr>
+  <td>D25</td>
+  <td><code>Deed</code> is <code>Phantom</code> but not <code>!Discard</code> (affine): dropping a deed loses that stake for good, which is safe; a protocol that needs its deed back wraps it in its own <code>!Discard</code> type. Supersedes the <code>Deed</code> half of D24's linearity; <code>Alive&lt;k&gt;</code> stays <code>!Discard</code> (Nikhil 2026-12-18 04:56Z)</td>
+</tr>
+<tr>
+  <td>D21</td>
+  <td>No partial type-argument lists: the deed functions are called as <code>Deed::create(..)</code>, <code>Deed::split(d, ..)</code>, all arguments inferred as for <code>Vec::new()</code>; where inference cannot fix them, all are written (Nikhil 2026-12-17 17:02Z)</td>
+</tr>
+</tbody>
+</table>
+<h2>Rules</h2>
+<p>The new rules are in the proposed chapter
+<a href="../../spec/80-proposed-permissions-as-structs/index.html">spec/80-proposed-permissions-as-structs.md</a>,
+with planned diagnostics P0264-P0267 and P0269. <code>erase.phantom</code> has only an accepting
+example: erasure changes no result a program can compute, so no program is
+rejected by it alone.</p>
+<table>
+<thead>
+<tr>
+  <th>Rule</th>
+  <th>Examples</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>perm.struct</code></td>
+  <td><code>litmus-packages/perm-struct/sealed-built-in-own-module.accept.json</code>, <code>litmus-packages/perm-struct/sealed-built-elsewhere.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>logic.transport</code></td>
+  <td><code>litmus/perm-struct/transport-by-equality.accept.prvb</code>, <code>litmus/perm-struct/transport-not-equality.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>types.class.phantom</code></td>
+  <td><code>litmus/perm-struct/phantom-fields-phantom.accept.prvb</code>, <code>litmus/perm-struct/phantom-runtime-field.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>erase.phantom</code></td>
+  <td><code>litmus/perm-struct/phantom-values-run.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>fn.contract.entries</code></td>
+  <td><code>litmus/perm-struct/entry-fungible.accept.prvb</code>, <code>litmus/perm-struct/entry-runtime-fungible.accept.prvb</code>, <code>litmus/perm-struct/entry-runtime-type.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>fn.erase</code></td>
+  <td><code>litmus/perm-struct/erase-ghost-split.accept.prvb</code>, <code>litmus/perm-struct/erase-runtime-parameter.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>types.remains</code></td>
+  <td><code>litmus/perm-struct/remains-discardable.accept.prvb</code>, <code>litmus/perm-struct/remains-linear-dropped.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>types.param.index</code></td>
+  <td><code>litmus/perm-struct/index-bound-with-proof.accept.prvb</code>, <code>litmus/perm-struct/index-expression.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>logic.fn.signature</code></td>
+  <td><code>litmus/perm-struct/logic-typed-receiver.accept.prvb</code>, <code>litmus/perm-struct/logic-reference-receiver.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>elab.join</code></td>
+  <td><code>litmus/perm-record/match-arms-outer-permissions-variant-2.reject.prvb</code>, <code>litmus/perm-record/match-arms-outer-permissions.accept.prvb</code>, <code>litmus/perm-record/owned-permissions-loop-backedges-variant-2.reject.prvb</code>, <code>litmus/perm-record/owned-permissions-loop-backedges-variant-3.reject.prvb</code>, <code>litmus/perm-record/owned-permissions-loop-backedges.accept.prvb</code>, <code>litmus/perm-record/owned-permissions-reaching-arms-variant-2.reject.prvb</code>, <code>litmus/perm-record/owned-permissions-reaching-arms.accept.prvb</code>, <code>litmus/perm-record/short-circuit-permission-change.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>fn.accessor</code></td>
+  <td><code>litmus/fn-accessor/shared-accessors-generic-records-variant-2.reject.prvb</code>, <code>litmus/fn-accessor/shared-accessors-generic-records.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>fn.accessor.yield</code></td>
+  <td><code>litmus/fn-accessor/generic-accessor-projections-variant-2.accept.prvb</code>, <code>litmus/fn-accessor/generic-accessor-projections-variant-3.accept.prvb</code>, <code>litmus/fn-accessor/generic-accessor-projections-variant-4.accept.prvb</code>, <code>litmus/fn-accessor/generic-accessor-projections.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>fn.contract</code></td>
+  <td><code>litmus/perm-record/requirements-shared-permission-values-variant-2.accept.prvb</code>, <code>litmus/perm-record/requirements-shared-permission-values-variant-3.reject.prvb</code>, <code>litmus/perm-record/requirements-shared-permission-values-variant-4.reject.prvb</code>, <code>litmus/perm-record/requirements-shared-permission-values-variant-5.reject.prvb</code>, <code>litmus/perm-record/requirements-shared-permission-values.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>fn.contract.discharge</code></td>
+  <td><code>litmus/fn-contract/borrowed-permission-and-proof-variant-2.reject.prvb</code>, <code>litmus/fn-contract/borrowed-permission-and-proof-variant-3.reject.prvb</code>, <code>litmus/fn-contract/borrowed-permission-and-proof.accept.prvb</code>, <code>litmus/fn-contract/proof-requirement-shared-record-variant-2.reject.prvb</code>, <code>litmus/fn-contract/proof-requirement-shared-record-variant-3.reject.prvb</code>, <code>litmus/fn-contract/proof-requirement-shared-record.accept.prvb</code>, <code>litmus/fn-contract/unit-arguments-requirements-variant-2.reject.prvb</code>, <code>litmus/fn-contract/unit-arguments-requirements.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>fn.contract.explicit.named</code></td>
+  <td><code>litmus/fn-contract/sparse-named-inputs-outputs-variant-2.reject.prvb</code>, <code>litmus/fn-contract/sparse-named-inputs-outputs-variant-3.reject.prvb</code>, <code>litmus/fn-contract/sparse-named-inputs-outputs-variant-4.reject.prvb</code>, <code>litmus/fn-contract/sparse-named-inputs-outputs-variant-5.reject.prvb</code>, <code>litmus/fn-contract/sparse-named-inputs-outputs.accept.prvb</code>, <code>litmus/fn-contract/sparse-unit-arguments-variant-2.reject.prvb</code>, <code>litmus/fn-contract/sparse-unit-arguments-variant-3.reject.prvb</code>, <code>litmus/fn-contract/sparse-unit-arguments-variant-4.reject.prvb</code>, <code>litmus/fn-contract/sparse-unit-arguments.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>fn.contract.find</code></td>
+  <td><code>litmus/perm-deed/deed-contract-implicit-inputs-variant-2.reject.prvb</code>, <code>litmus/perm-deed/deed-contract-implicit-inputs-variant-3.reject.prvb</code>, <code>litmus/perm-deed/deed-contract-implicit-inputs.accept.prvb</code>, <code>litmus/perm-record/omitted-record-requirements-variant-2.reject.prvb</code>, <code>litmus/perm-record/omitted-record-requirements-variant-3.reject.prvb</code>, <code>litmus/perm-record/omitted-record-requirements.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>fn.contract.find.choice</code></td>
+  <td><code>litmus/fn-contract/contract-lookup-order-variant-2.accept.prvb</code>, <code>litmus/fn-contract/contract-lookup-order-variant-3.reject.prvb</code>, <code>litmus/fn-contract/contract-lookup-order.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>fn.contract.modes</code></td>
+  <td><code>litmus/fn-contract/mutable-primitive-requirements-variant-2.reject.prvb</code>, <code>litmus/fn-contract/mutable-primitive-requirements-variant-3.reject.prvb</code>, <code>litmus/fn-contract/mutable-primitive-requirements-variant-4.reject.prvb</code>, <code>litmus/fn-contract/mutable-primitive-requirements-variant-5.reject.prvb</code>, <code>litmus/fn-contract/mutable-primitive-requirements-variant-6.accept.prvb</code>, <code>litmus/fn-contract/mutable-primitive-requirements-variant-7.accept.prvb</code>, <code>litmus/fn-contract/mutable-primitive-requirements.accept.prvb</code>, <code>litmus/perm-record/calls-shared-permission-requirements-variant-2.reject.prvb</code>, <code>litmus/perm-record/calls-shared-permission-requirements-variant-3.reject.prvb</code>, <code>litmus/perm-record/calls-shared-permission-requirements.accept.prvb</code>, <code>litmus/perm-record/shared-permissions-in-bodies-variant-2.reject.prvb</code>, <code>litmus/perm-record/shared-permissions-in-bodies.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>fn.contract.ordinary</code></td>
+  <td><code>litmus/fn-contract/data-and-permissions-order-variant-2.reject.prvb</code>, <code>litmus/fn-contract/data-and-permissions-order.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>fn.contract.unit</code></td>
+  <td><code>litmus/fn-contract/unit-inputs-before-erasure-variant-2.reject.prvb</code>, <code>litmus/fn-contract/unit-inputs-before-erasure.accept.prvb</code>, <code>litmus/perm-fungible/unit-fungible-witness-variant-2.reject.prvb</code>, <code>litmus/perm-fungible/unit-fungible-witness.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>gen.assoc</code></td>
+  <td><code>litmus/gen-assoc/permission-head-associated-type.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>gen.trait.members</code></td>
+  <td><code>litmus/gen-trait/typed-members-erased-permissions-variant-2.accept.prvb</code>, <code>litmus/gen-trait/typed-members-erased-permissions-variant-3.accept.prvb</code>, <code>litmus/gen-trait/typed-members-erased-permissions-variant-4.accept.prvb</code>, <code>litmus/gen-trait/typed-members-erased-permissions-variant-5.accept.prvb</code>, <code>litmus/gen-trait/typed-members-erased-permissions-variant-6.accept.prvb</code>, <code>litmus/gen-trait/typed-members-erased-permissions-variant-7.accept.prvb</code>, <code>litmus/gen-trait/typed-members-erased-permissions.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>life.alive-explicit</code></td>
+  <td><code>litmus/life-alive/alive-through-fields-variant-2.reject.prvb</code>, <code>litmus/life-alive/alive-through-fields-variant-3.reject.prvb</code>, <code>litmus/life-alive/alive-through-fields.accept.prvb</code>, <code>litmus/life-alive/alive-through-parameters-variant-2.reject.prvb</code>, <code>litmus/life-alive/alive-through-parameters.accept.prvb</code>, <code>litmus/life-alive/steps-borrow-alive-variant-2.reject.prvb</code>, <code>litmus/life-alive/steps-borrow-alive-variant-3.reject.prvb</code>, <code>litmus/life-alive/steps-borrow-alive.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>life.lend</code></td>
+  <td><code>litmus/life-lend/mut-lend-excludes-owner-variant-2.reject.prvb</code>, <code>litmus/life-lend/mut-lend-excludes-owner-variant-3.reject.prvb</code>, <code>litmus/life-lend/mut-lend-excludes-owner.accept.prvb</code>, <code>litmus/life-lend/mutable-scopes-restore-referent.accept.prvb</code>, <code>litmus/life-lend/shared-lending-runs.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>life.shared-model</code></td>
+  <td><code>litmus/life-lend/shared-reads-export-model.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>life.types</code></td>
+  <td><code>litmus/life-alive/lifetime-arguments-binders-variant-2.reject.prvb</code>, <code>litmus/life-alive/lifetime-arguments-binders-variant-3.reject.prvb</code>, <code>litmus/life-alive/lifetime-arguments-binders-variant-4.reject.prvb</code>, <code>litmus/life-alive/lifetime-arguments-binders.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>logic.rewrite</code></td>
+  <td><code>litmus/logic-rewrite/snapshot-rewrite-dependent-fields-variant-2.reject.prvb</code>, <code>litmus/logic-rewrite/snapshot-rewrite-dependent-fields.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>ops.pat.modes</code></td>
+  <td><code>litmus/values-match/nested-enum-reference-capability.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>ops.split</code></td>
+  <td><code>litmus/values-element/generic-enum-shared-array.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>perm.asset</code></td>
+  <td><code>litmus/perm-charter/opaque-keys-asset-variant-2.reject.prvb</code>, <code>litmus/perm-charter/opaque-keys-asset-variant-3.reject.prvb</code>, <code>litmus/perm-charter/opaque-keys-asset-variant-4.reject.prvb</code>, <code>litmus/perm-charter/opaque-keys-asset.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>perm.charter</code></td>
+  <td><code>litmus/perm-charter/charter-calls-before-erasure-variant-2.reject.prvb</code>, <code>litmus/perm-charter/charter-calls-before-erasure-variant-3.reject.prvb</code>, <code>litmus/perm-charter/charter-calls-before-erasure-variant-4.reject.prvb</code>, <code>litmus/perm-charter/charter-calls-before-erasure.accept.prvb</code>, <code>litmus/perm-charter/charter-member-trait-index.reject.prvb</code>, <code>litmus/perm-charter/charter-member.accept.prvb</code>, <code>litmus/perm-charter/charter-proofs-branch-bindings-variant-2.reject.prvb</code>, <code>litmus/perm-charter/charter-proofs-branch-bindings-variant-3.accept.prvb</code>, <code>litmus/perm-charter/charter-proofs-branch-bindings-variant-4.reject.prvb</code>, <code>litmus/perm-charter/charter-proofs-branch-bindings.accept.prvb</code>, <code>litmus/perm-charter/charter-relay.accept.prvb</code>, <code>litmus/perm-charter/charter-result-tuples-variant-2.reject.prvb</code>, <code>litmus/perm-charter/charter-result-tuples-variant-3.reject.prvb</code>, <code>litmus/perm-charter/charter-result-tuples-variant-4.reject.prvb</code>, <code>litmus/perm-charter/charter-result-tuples.accept.prvb</code>, <code>litmus/perm-charter/charter-results-scope-variant-2.reject.prvb</code>, <code>litmus/perm-charter/charter-results-scope-variant-3.reject.prvb</code>, <code>litmus/perm-charter/charter-results-scope-variant-4.reject.prvb</code>, <code>litmus/perm-charter/charter-results-scope-variant-5.reject.prvb</code>, <code>litmus/perm-charter/charter-results-scope-variant-6.reject.prvb</code>, <code>litmus/perm-charter/charter-results-scope-variant-7.accept.prvb</code>, <code>litmus/perm-charter/charter-results-scope.accept.prvb</code>, <code>litmus/perm-charter/charter-steps-borrow-records-variant-2.accept.prvb</code>, <code>litmus/perm-charter/charter-steps-borrow-records-variant-3.reject.prvb</code>, <code>litmus/perm-charter/charter-steps-borrow-records-variant-4.reject.prvb</code>, <code>litmus/perm-charter/charter-steps-borrow-records-variant-5.reject.prvb</code>, <code>litmus/perm-charter/charter-steps-borrow-records.accept.prvb</code>, <code>litmus/perm-charter/charter-steps-construct-records-variant-2.reject.prvb</code>, <code>litmus/perm-charter/charter-steps-construct-records.accept.prvb</code>, <code>litmus/perm-charter/charter-steps-proof-requirements-variant-2.reject.prvb</code>, <code>litmus/perm-charter/charter-steps-proof-requirements-variant-3.reject.prvb</code>, <code>litmus/perm-charter/charter-steps-proof-requirements-variant-4.accept.prvb</code>, <code>litmus/perm-charter/charter-steps-proof-requirements.accept.prvb</code>, <code>litmus/perm-charter/charter-steps-proof-results-variant-2.reject.prvb</code>, <code>litmus/perm-charter/charter-steps-proof-results-variant-3.accept.prvb</code>, <code>litmus/perm-charter/charter-steps-proof-results-variant-4.reject.prvb</code>, <code>litmus/perm-charter/charter-steps-proof-results-variant-5.accept.prvb</code>, <code>litmus/perm-charter/charter-steps-proof-results-variant-6.accept.prvb</code>, <code>litmus/perm-charter/charter-steps-proof-results-variant-7.accept.prvb</code>, <code>litmus/perm-charter/charter-steps-proof-results.accept.prvb</code>, <code>litmus/perm-charter/charter-steps-shared-state-variant-2.reject.prvb</code>, <code>litmus/perm-charter/charter-steps-shared-state-variant-3.accept.prvb</code>, <code>litmus/perm-charter/charter-steps-shared-state-variant-4.reject.prvb</code>, <code>litmus/perm-charter/charter-steps-shared-state-variant-5.accept.prvb</code>, <code>litmus/perm-charter/charter-steps-shared-state.accept.prvb</code>, <code>litmus/perm-charter/charter-steps-transfer-records-variant-2.reject.prvb</code>, <code>litmus/perm-charter/charter-steps-transfer-records-variant-3.reject.prvb</code>, <code>litmus/perm-charter/charter-steps-transfer-records-variant-4.accept.prvb</code>, <code>litmus/perm-charter/charter-steps-transfer-records.accept.prvb</code>, <code>litmus/perm-charter/erased-charter-snapshots-variant-2.reject.prvb</code>, <code>litmus/perm-charter/erased-charter-snapshots.accept.prvb</code>, <code>litmus/perm-charter/generic-charter-records-variant-2.reject.prvb</code>, <code>litmus/perm-charter/generic-charter-records.accept.prvb</code>, <code>litmus/perm-charter/inherent-charter-contract-variant-2.reject.prvb</code>, <code>litmus/perm-charter/inherent-charter-contract-variant-3.reject.prvb</code>, <code>litmus/perm-charter/inherent-charter-contract-variant-4.reject.prvb</code>, <code>litmus/perm-charter/inherent-charter-contract.accept.prvb</code>, <code>litmus/perm-charter/inherent-charter-owner-index-variant-2.accept.prvb</code>, <code>litmus/perm-charter/inherent-charter-owner-index-variant-3.reject.prvb</code>, <code>litmus/perm-charter/inherent-charter-owner-index.accept.prvb</code>, <code>litmus/perm-charter/methods-charter-impl-bound-variant-2.reject.prvb</code>, <code>litmus/perm-charter/methods-charter-impl-bound-variant-3.reject.prvb</code>, <code>litmus/perm-charter/methods-charter-impl-bound-variant-4.accept.prvb</code>, <code>litmus/perm-charter/methods-charter-impl-bound.accept.prvb</code>, <code>litmus/perm-charter/snapshots-with-charter-actions-variant-2.reject.prvb</code>, <code>litmus/perm-charter/snapshots-with-charter-actions-variant-3.reject.prvb</code>, <code>litmus/perm-charter/snapshots-with-charter-actions.accept.prvb</code>, <code>litmus/perm-charter/terminal-conditional-charter-arms-variant-2.reject.prvb</code>, <code>litmus/perm-charter/terminal-conditional-charter-arms.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>perm.deed</code></td>
+  <td><code>litmus/perm-deed/certified-loop-deed-operations-variant-2.reject.prvb</code>, <code>litmus/perm-deed/certified-loop-deed-operations-variant-3.reject.prvb</code>, <code>litmus/perm-deed/certified-loop-deed-operations-variant-4.accept.prvb</code>, <code>litmus/perm-deed/certified-loop-deed-operations.accept.prvb</code>, <code>litmus/perm-deed/contract-indices-written-deeds-variant-2.reject.prvb</code>, <code>litmus/perm-deed/contract-indices-written-deeds-variant-3.reject.prvb</code>, <code>litmus/perm-deed/contract-indices-written-deeds.accept.prvb</code>, <code>litmus/perm-deed/deed-alongside-data-variant-2.reject.prvb</code>, <code>litmus/perm-deed/deed-alongside-data-variant-3.reject.prvb</code>, <code>litmus/perm-deed/deed-alongside-data-variant-4.accept.prvb</code>, <code>litmus/perm-deed/deed-alongside-data.accept.prvb</code>, <code>litmus/perm-deed/deed-call-named-proof-argument-variant-2.reject.prvb</code>, <code>litmus/perm-deed/deed-call-named-proof-argument.accept.prvb</code>, <code>litmus/perm-deed/deed-call-returns-named-evidence-variant-2.reject.prvb</code>, <code>litmus/perm-deed/deed-call-returns-named-evidence.accept.prvb</code>, <code>litmus/perm-deed/deed-call-shares-logical-value-variant-2.reject.prvb</code>, <code>litmus/perm-deed/deed-call-shares-logical-value.accept.prvb</code>, <code>litmus/perm-deed/deed-call-with-data-variant-2.reject.prvb</code>, <code>litmus/perm-deed/deed-call-with-data.accept.prvb</code>, <code>litmus/perm-deed/deed-calls-data-effects-variant-2.reject.prvb</code>, <code>litmus/perm-deed/deed-calls-data-effects-variant-3.accept.prvb</code>, <code>litmus/perm-deed/deed-calls-data-effects.accept.prvb</code>, <code>litmus/perm-deed/deed-calls-dependent-results-variant-2.reject.prvb</code>, <code>litmus/perm-deed/deed-calls-dependent-results.accept.prvb</code>, <code>litmus/perm-deed/deed-calls-logical-results-variant-2.reject.prvb</code>, <code>litmus/perm-deed/deed-calls-logical-results-variant-3.reject.prvb</code>, <code>litmus/perm-deed/deed-calls-logical-results-variant-4.reject.prvb</code>, <code>litmus/perm-deed/deed-calls-logical-results.accept.prvb</code>, <code>litmus/perm-deed/deed-contract-returns-owned-variant-2.reject.prvb</code>, <code>litmus/perm-deed/deed-contract-returns-owned-variant-3.reject.prvb</code>, <code>litmus/perm-deed/deed-contract-returns-owned-variant-4.reject.prvb</code>, <code>litmus/perm-deed/deed-contract-returns-owned-variant-5.accept.prvb</code>, <code>litmus/perm-deed/deed-contract-returns-owned.accept.prvb</code>, <code>litmus/perm-deed/deed-contracts-loops-variant-2.reject.prvb</code>, <code>litmus/perm-deed/deed-contracts-loops-variant-3.reject.prvb</code>, <code>litmus/perm-deed/deed-contracts-loops.accept.prvb</code>, <code>litmus/perm-deed/deed-function-own-proof-variant-2.reject.prvb</code>, <code>litmus/perm-deed/deed-function-own-proof.accept.prvb</code>, <code>litmus/perm-deed/deed-helper-input-bound-variant-2.reject.prvb</code>, <code>litmus/perm-deed/deed-helper-input-bound.accept.prvb</code>, <code>litmus/perm-deed/deed-helper-logical-index-variant-2.reject.prvb</code>, <code>litmus/perm-deed/deed-helper-logical-index.accept.prvb</code>, <code>litmus/perm-deed/deed-helpers-borrow-forward-variant-2.reject.prvb</code>, <code>litmus/perm-deed/deed-helpers-borrow-forward-variant-3.reject.prvb</code>, <code>litmus/perm-deed/deed-helpers-borrow-forward-variant-4.reject.prvb</code>, <code>litmus/perm-deed/deed-helpers-borrow-forward-variant-5.accept.prvb</code>, <code>litmus/perm-deed/deed-helpers-borrow-forward-variant-6.accept.prvb</code>, <code>litmus/perm-deed/deed-helpers-borrow-forward.accept.prvb</code>, <code>litmus/perm-deed/deed-helpers-data-variant-2.reject.prvb</code>, <code>litmus/perm-deed/deed-helpers-data-variant-3.reject.prvb</code>, <code>litmus/perm-deed/deed-helpers-data.accept.prvb</code>, <code>litmus/perm-deed/deed-methods-receiver-modes-variant-2.reject.prvb</code>, <code>litmus/perm-deed/deed-methods-receiver-modes-variant-3.reject.prvb</code>, <code>litmus/perm-deed/deed-methods-receiver-modes-variant-4.accept.prvb</code>, <code>litmus/perm-deed/deed-methods-receiver-modes.accept.prvb</code>, <code>litmus/perm-deed/deed-operands-scalar-snapshots-variant-2.reject.prvb</code>, <code>litmus/perm-deed/deed-operands-scalar-snapshots.accept.prvb</code>, <code>litmus/perm-deed/erased-deed-helpers-variant-2.reject.prvb</code>, <code>litmus/perm-deed/erased-deed-helpers-variant-3.accept.prvb</code>, <code>litmus/perm-deed/erased-deed-helpers.accept.prvb</code>, <code>litmus/perm-deed/erased-helper-deed-snapshots-variant-2.reject.prvb</code>, <code>litmus/perm-deed/erased-helper-deed-snapshots-variant-3.reject.prvb</code>, <code>litmus/perm-deed/erased-helper-deed-snapshots.accept.prvb</code>, <code>litmus/perm-deed/erased-steps-generic-arguments.accept.prvb</code>, <code>litmus/perm-deed/exclusive-deed-reborrow-variant-2.reject.prvb</code>, <code>litmus/perm-deed/exclusive-deed-reborrow-variant-3.reject.prvb</code>, <code>litmus/perm-deed/exclusive-deed-reborrow.accept.prvb</code>, <code>litmus/perm-deed/step-calls-local-snapshot-variant-2.reject.prvb</code>, <code>litmus/perm-deed/step-calls-local-snapshot.accept.prvb</code>, <code>litmus/perm-deed/trait-members-deed-proofs-variant-2.reject.prvb</code>, <code>litmus/perm-deed/trait-members-deed-proofs-variant-3.reject.prvb</code>, <code>litmus/perm-deed/trait-members-deed-proofs.accept.prvb</code>, <code>litmus/perm-deed/unnamed-deed-output-gives-variant-2.reject.prvb</code>, <code>litmus/perm-deed/unnamed-deed-output-gives-variant-3.accept.prvb</code>, <code>litmus/perm-deed/unnamed-deed-output-gives.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>perm.define</code></td>
+  <td><code>litmus/perm-record/constructed-nominal-permission.reject.prvb</code>, <code>litmus/perm-record/nominal-permission-carrier-bound.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>perm.fields</code></td>
+  <td><code>litmus/perm-record/packed-permissions-opaque-index-variant-2.reject.prvb</code>, <code>litmus/perm-record/packed-permissions-opaque-index-variant-3.reject.prvb</code>, <code>litmus/perm-record/packed-permissions-opaque-index.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>perm.fungible</code></td>
+  <td><code>litmus/perm-fungible/charter-fungible.accept.prvb</code>, <code>litmus/perm-fungible/concrete-fungible-law-records-variant-2.reject.prvb</code>, <code>litmus/perm-fungible/concrete-fungible-law-records.reject.prvb</code>, <code>litmus/perm-fungible/opaque-permission-contract-variant-2.reject.prvb</code>, <code>litmus/perm-fungible/opaque-permission-contract-variant-3.accept.prvb</code>, <code>litmus/perm-fungible/opaque-permission-contract-variant-4.reject.prvb</code>, <code>litmus/perm-fungible/opaque-permission-contract-variant-5.reject.prvb</code>, <code>litmus/perm-fungible/opaque-permission-contract.accept.prvb</code>, <code>litmus/perm-fungible/pure-fungible-snapshot-equality-variant-2.reject.prvb</code>, <code>litmus/perm-fungible/pure-fungible-snapshot-equality-variant-3.reject.prvb</code>, <code>litmus/perm-fungible/pure-fungible-snapshot-equality-variant-4.reject.prvb</code>, <code>litmus/perm-fungible/pure-fungible-snapshot-equality-variant-5.accept.prvb</code>, <code>litmus/perm-fungible/pure-fungible-snapshot-equality.accept.prvb</code>, <code>litmus/perm-fungible/record-requirement-fungible-variant-2.accept.prvb</code>, <code>litmus/perm-fungible/record-requirement-fungible-variant-3.reject.prvb</code>, <code>litmus/perm-fungible/record-requirement-fungible-variant-4.reject.prvb</code>, <code>litmus/perm-fungible/record-requirement-fungible-variant-5.reject.prvb</code>, <code>litmus/perm-fungible/record-requirement-fungible.accept.prvb</code>, <code>litmus/perm-fungible/record-requirement-law-bounds-variant-2.reject.prvb</code>, <code>litmus/perm-fungible/record-requirement-law-bounds.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>perm.index-eq</code></td>
+  <td><code>litmus/perm-deed/deed-bindings-equal-indices-variant-2.reject.prvb</code>, <code>litmus/perm-deed/deed-bindings-equal-indices-variant-3.reject.prvb</code>, <code>litmus/perm-deed/deed-bindings-equal-indices.accept.prvb</code>, <code>litmus/perm-deed/wrapper-index-apart-from-asset-variant-2.reject.prvb</code>, <code>litmus/perm-deed/wrapper-index-apart-from-asset-variant-3.reject.prvb</code>, <code>litmus/perm-deed/wrapper-index-apart-from-asset-variant-4.reject.prvb</code>, <code>litmus/perm-deed/wrapper-index-apart-from-asset-variant-5.reject.prvb</code>, <code>litmus/perm-deed/wrapper-index-apart-from-asset-variant-6.accept.prvb</code>, <code>litmus/perm-deed/wrapper-index-apart-from-asset.accept.prvb</code>, <code>litmus/perm-deed/wrapper-keeps-declared-index-variant-10.accept.prvb</code>, <code>litmus/perm-deed/wrapper-keeps-declared-index-variant-2.accept.prvb</code>, <code>litmus/perm-deed/wrapper-keeps-declared-index-variant-3.reject.prvb</code>, <code>litmus/perm-deed/wrapper-keeps-declared-index-variant-4.reject.prvb</code>, <code>litmus/perm-deed/wrapper-keeps-declared-index-variant-5.accept.prvb</code>, <code>litmus/perm-deed/wrapper-keeps-declared-index-variant-6.reject.prvb</code>, <code>litmus/perm-deed/wrapper-keeps-declared-index-variant-7.reject.prvb</code>, <code>litmus/perm-deed/wrapper-keeps-declared-index-variant-8.reject.prvb</code>, <code>litmus/perm-deed/wrapper-keeps-declared-index-variant-9.reject.prvb</code>, <code>litmus/perm-deed/wrapper-keeps-declared-index.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>perm.record</code></td>
+  <td><code>litmus/perm-record/calls-pass-owned-records-variant-2.reject.prvb</code>, <code>litmus/perm-record/calls-pass-owned-records-variant-3.reject.prvb</code>, <code>litmus/perm-record/calls-pass-owned-records.accept.prvb</code>, <code>litmus/perm-record/charter-bounded-permission.accept.prvb</code>, <code>litmus/perm-record/charter-generic-permission.accept.prvb</code>, <code>litmus/perm-record/charter-indexed-owner.accept.prvb</code>, <code>litmus/perm-record/charter-indexed-trait.accept.prvb</code>, <code>litmus/perm-record/charter-nominal-permission.accept.prvb</code>, <code>litmus/perm-record/charter-packed-permission.accept.prvb</code>, <code>litmus/perm-record/charter-record-needs.accept.prvb</code>, <code>litmus/perm-record/charter-record-proof-needs.accept.prvb</code>, <code>litmus/perm-record/charter-runtime-record-needs.accept.prvb</code>, <code>litmus/perm-record/charter-shared-permission.accept.prvb</code>, <code>litmus/perm-record/contract-output-rebinds-record-variant-2.reject.prvb</code>, <code>litmus/perm-record/contract-output-rebinds-record-variant-3.accept.prvb</code>, <code>litmus/perm-record/contract-output-rebinds-record-variant-4.accept.prvb</code>, <code>litmus/perm-record/contract-output-rebinds-record.accept.prvb</code>, <code>litmus/perm-record/contract-record-output-key-variant-2.accept.prvb</code>, <code>litmus/perm-record/contract-record-output-key-variant-3.reject.prvb</code>, <code>litmus/perm-record/contract-record-output-key.accept.prvb</code>, <code>litmus/perm-record/exclusive-record-field-access-variant-2.reject.prvb</code>, <code>litmus/perm-record/exclusive-record-field-access-variant-3.reject.prvb</code>, <code>litmus/perm-record/exclusive-record-field-access.accept.prvb</code>, <code>litmus/perm-record/exclusive-record-reborrow-variant-2.reject.prvb</code>, <code>litmus/perm-record/exclusive-record-reborrow.accept.prvb</code>, <code>litmus/perm-record/generic-payload-records-variant-2.reject.prvb</code>, <code>litmus/perm-record/generic-payload-records-variant-3.reject.prvb</code>, <code>litmus/perm-record/generic-payload-records.accept.prvb</code>, <code>litmus/perm-record/indexed-permission-live-key.reject.prvb</code>, <code>litmus/perm-record/local-records-pack-indices-variant-2.reject.prvb</code>, <code>litmus/perm-record/local-records-pack-indices-variant-3.reject.prvb</code>, <code>litmus/perm-record/local-records-pack-indices.accept.prvb</code>, <code>litmus/perm-record/mixed-results-transfer-variant-2.reject.prvb</code>, <code>litmus/perm-record/mixed-results-transfer.accept.prvb</code>, <code>litmus/perm-record/owned-record-storage-variant-2.reject.prvb</code>, <code>litmus/perm-record/owned-record-storage.accept.prvb</code>, <code>litmus/perm-record/owned-record-transfer-variant-2.accept.prvb</code>, <code>litmus/perm-record/owned-record-transfer-variant-3.accept.prvb</code>, <code>litmus/perm-record/owned-record-transfer-variant-4.accept.prvb</code>, <code>litmus/perm-record/owned-record-transfer-variant-5.reject.prvb</code>, <code>litmus/perm-record/owned-record-transfer.accept.prvb</code>, <code>litmus/perm-record/owned-records-move-fields-variant-2.reject.prvb</code>, <code>litmus/perm-record/owned-records-move-fields.accept.prvb</code>, <code>litmus/perm-record/shared-permission-relays-record-variant-2.reject.prvb</code>, <code>litmus/perm-record/shared-permission-relays-record-variant-3.reject.prvb</code>, <code>litmus/perm-record/shared-permission-relays-record.accept.prvb</code>, <code>litmus/perm-record/shared-record-owned-fields-variant-2.reject.prvb</code>, <code>litmus/perm-record/shared-record-owned-fields-variant-3.reject.prvb</code>, <code>litmus/perm-record/shared-record-owned-fields-variant-4.reject.prvb</code>, <code>litmus/perm-record/shared-record-owned-fields.accept.prvb</code>, <code>litmus/perm-record/whole-record-transfers-variant-2.reject.prvb</code>, <code>litmus/perm-record/whole-record-transfers-variant-3.reject.prvb</code>, <code>litmus/perm-record/whole-record-transfers.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>perm.rules</code></td>
+  <td><code>litmus/perm-charter/charter-creation-proof-variant-2.reject.prvb</code>, <code>litmus/perm-charter/charter-creation-proof-variant-3.reject.prvb</code>, <code>litmus/perm-charter/charter-creation-proof.accept.prvb</code>, <code>litmus/perm-charter/charter-update-validation-variant-2.reject.prvb</code>, <code>litmus/perm-charter/charter-update-validation-variant-3.reject.prvb</code>, <code>litmus/perm-charter/charter-update-validation.accept.prvb</code>, <code>litmus/perm-charter/charter-validation-snapshot-variant-2.reject.prvb</code>, <code>litmus/perm-charter/charter-validation-snapshot.accept.prvb</code>, <code>litmus/perm-deed/deed-create-fresh-asset-variant-2.reject.prvb</code>, <code>litmus/perm-deed/deed-create-fresh-asset-variant-3.accept.prvb</code>, <code>litmus/perm-deed/deed-create-fresh-asset-variant-4.reject.prvb</code>, <code>litmus/perm-deed/deed-create-fresh-asset-variant-5.reject.prvb</code>, <code>litmus/perm-deed/deed-create-fresh-asset.accept.prvb</code>, <code>litmus/perm-deed/deed-primitives-stake-variant-2.reject.prvb</code>, <code>litmus/perm-deed/deed-primitives-stake-variant-3.reject.prvb</code>, <code>litmus/perm-deed/deed-primitives-stake-variant-4.reject.prvb</code>, <code>litmus/perm-deed/deed-primitives-stake-variant-5.reject.prvb</code>, <code>litmus/perm-deed/deed-primitives-stake-variant-6.reject.prvb</code>, <code>litmus/perm-deed/deed-primitives-stake-variant-7.reject.prvb</code>, <code>litmus/perm-deed/deed-primitives-stake-variant-8.reject.prvb</code>, <code>litmus/perm-deed/deed-primitives-stake-variant-9.reject.prvb</code>, <code>litmus/perm-deed/deed-primitives-stake.accept.prvb</code>, <code>litmus/perm-deed/deed-validation-proof-variant-2.reject.prvb</code>, <code>litmus/perm-deed/deed-validation-proof.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>perm.rules.validate-two</code></td>
+  <td><code>litmus/perm-charter/combined-validation-proof-variant-2.reject.prvb</code>, <code>litmus/perm-charter/combined-validation-proof.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>perm.tuple</code></td>
+  <td><code>litmus/perm-record/shared-permission-tuples-erase.accept.prvb</code>, <code>litmus/perm-record/shared-permission-tuples-variant-2.reject.prvb</code>, <code>litmus/perm-record/shared-permission-tuples-variant-3.reject.prvb</code>, <code>litmus/perm-record/shared-permission-tuples-variant-4.reject.prvb</code>, <code>litmus/perm-record/shared-permission-tuples.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>perm.value</code></td>
+  <td><code>litmus/perm-record/owned-wrapper-identity-variant-2.reject.prvb</code>, <code>litmus/perm-record/owned-wrapper-identity-variant-3.reject.prvb</code>, <code>litmus/perm-record/owned-wrapper-identity-variant-4.reject.prvb</code>, <code>litmus/perm-record/owned-wrapper-identity.accept.prvb</code>, <code>litmus/perm-record/permission-transfer-erases.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>types.logical.snapshot.perm</code></td>
+  <td><code>litmus/perm-deed/deed-snapshot-indices-variant-2.reject.prvb</code>, <code>litmus/perm-deed/deed-snapshot-indices-variant-3.reject.prvb</code>, <code>litmus/perm-deed/deed-snapshot-indices.accept.prvb</code>, <code>litmus/perm-record/erased-record-snapshot-fields-variant-2.reject.prvb</code>, <code>litmus/perm-record/erased-record-snapshot-fields-variant-3.reject.prvb</code>, <code>litmus/perm-record/erased-record-snapshot-fields.accept.prvb</code></td>
+</tr>
+</tbody>
+</table>
+<h2>Interactions</h2>
+<p>When the build lands, these current rules are removed or rewritten, each in
+the build PR that replaces it, and their examples migrated:</p>
+<table>
+<thead>
+<tr>
+  <th>Current rule</th>
+  <th>Becomes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>perm.value</code></td>
+  <td><code>perm.struct</code></td>
+</tr>
+<tr>
+  <td><code>perm.record</code></td>
+  <td>removed with the <code>perm</code> keyword</td>
+</tr>
+<tr>
+  <td><code>perm.fields</code></td>
+  <td>removed; a <code>Phantom</code> field is a field</td>
+</tr>
+<tr>
+  <td><code>perm.index-eq</code></td>
+  <td><code>logic.transport</code></td>
+</tr>
+<tr>
+  <td><code>perm.linear</code></td>
+  <td>removed; <code>!Discard</code> on any type</td>
+</tr>
+<tr>
+  <td><code>perm.fungible</code>, <code>perm.fungible.builtin</code>, <code>fn.contract.fungible</code></td>
+  <td><code>fn.contract.entries</code>; <code>std</code> writes the <code>Fungible</code> implementations</td>
+</tr>
+<tr>
+  <td><code>perm.root</code>, <code>fn.entry.roots</code></td>
+  <td>roots are <code>Phantom</code> structs that <code>std</code>'s entry builds</td>
+</tr>
+<tr>
+  <td><code>types.logical.held</code>, <code>core.entry.held</code></td>
+  <td><code>types.remains</code></td>
+</tr>
+<tr>
+  <td><code>core.syntax.steps</code>, <code>core.check.take</code>, <code>core.check.put</code>, <code>core.check.step</code></td>
+  <td>removed; <code>fn.erase</code></td>
+</tr>
+<tr>
+  <td><code>core.check.abort</code></td>
+  <td>removed; <code>abort</code> is a trusted <code>std</code> function</td>
+</tr>
+<tr>
+  <td><code>core.check.bound</code></td>
+  <td>loses <code>Asset</code>, <code>Charter</code> and the deed rules</td>
+</tr>
+<tr>
+  <td><code>core.check.reserved</code></td>
+  <td><code>perm.struct</code></td>
+</tr>
+<tr>
+  <td><code>core.check.enter.pinned</code></td>
+  <td>restated over a local</td>
+</tr>
+<tr>
+  <td><code>core.ghost</code></td>
+  <td>the ledger moves to TRUST.md</td>
+</tr>
+<tr>
+  <td><code>mem.deeds</code>, <code>life.types</code></td>
+  <td>declarations rewritten as <code>Phantom</code> structs (<code>Alive&lt;k&gt;</code>)</td>
+</tr>
+</tbody>
+</table>
+<table>
+<thead>
+<tr>
+  <th>Area</th>
+  <th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Types and interfaces</td>
+  <td>New marker trait <code>Phantom</code>; <code>Fungible</code> drops <code>Logical</code>; logical generic parameters carry permission identity</td>
+</tr>
+<tr>
+  <td>Contracts, logic and proofs</td>
+  <td>Lookup by type unchanged; G2 adds transport obligations where index equalities were; logic functions never take permissions</td>
+</tr>
+<tr>
+  <td>Ownership and permissions</td>
+  <td>One ownership system (places); linearity by <code>!Discard</code>; <code>Remains&lt;T&gt;</code> replaces <code>Held&lt;T&gt;</code></td>
+</tr>
+<tr>
+  <td>Erasure and runtime behavior</td>
+  <td><code>Phantom</code> values and erased calls are removed; <code>needs</code>/<code>gives</code> entries are ordinary parameters and results, erased by type, so a runtime <code>Fungible</code> entry costs what the parameter costs</td>
+</tr>
+<tr>
+  <td>Modules, compilation and caching</td>
+  <td>Core records each declaration's module for sealing; <code>#[attr(Erase)]</code> appears in module specs (RFC 0051)</td>
+</tr>
+<tr>
+  <td>C interoperability</td>
+  <td>None</td>
+</tr>
+<tr>
+  <td>Earlier RFCs</td>
+  <td>RFC 0071 withdrawn; RFC 0003, 0017 and 0023 (E6) revised as above; M1-302 (<code>Deed::cast</code>) and M1-303 (record flattening) become temporary</td>
+</tr>
+</tbody>
+</table>
+<p>A user function whose later result names an earlier one in its type, such
+as <code>-&gt; (at: Asset&lt;R&gt;, deed: Deed&lt;R, at, value&gt;)</code>, returns a dependent pair,
+which is RFC 0081's (dependent tuples), not this RFC's. <code>std</code>'s trusted
+<code>Deed::create</code> keeps today's binding of a trusted function's logical
+results. These examples of the converted corpus use such user functions and
+are gaps until RFC 0081 is built, each with its variants: in <code>perm-charter</code>,
+<code>charter-calls-before-erasure</code>, <code>charter-result-tuples</code>,
+<code>charter-results-scope</code>, <code>charter-steps-construct-records</code>,
+<code>charter-steps-shared-state</code>, <code>methods-charter-impl-bound</code>,
+<code>opaque-keys-asset</code> and <code>snapshots-with-charter-actions</code>; in <code>perm-deed</code>,
+<code>deed-calls-dependent-results</code>, <code>deed-create-fresh-asset</code>,
+<code>deed-operands-scalar-snapshots</code> and <code>deed-primitives-stake</code>; in
+<code>perm-fungible</code>, <code>opaque-permission-contract</code>; in <code>perm-record</code>,
+<code>mixed-results-transfer</code>, <code>owned-record-transfer</code> and
+<code>packed-permissions-opaque-index</code>.</p>
+<h2>Alternatives</h2>
+<ul>
+<li><strong>Keep the permission category</strong> and fix its seams one by one (CORE-2,
+CORE-5, CORE-9, CORE-14). This keeps two ownership systems in Core and
+every layer's kind checks.</li>
+<li><strong>Indices as fields plus contracts</strong> (<code>Alive { life }</code> with
+<code>own.life === k</code>). Two values could then exist with different lives, so
+<code>Alive</code> would not be <code>Fungible</code>, lookup by type would be unsound for it,
+and every match would become search work (D1).</li>
+<li><strong>Permissions as linear logical values in <code>L</code></strong> without the kinds (D2 (b)).
+Smaller change, but Core keeps two homes for ownership.</li>
+<li><strong>Trusted types</strong> with no constructor for <code>Deed</code>, <code>Alive</code> and the roots
+(D19 (a)). Deferred; see the forging issue.</li>
+</ul>
+<h2>Prior art</h2>
+<ul>
+<li>Rust: zero-sized types, <code>PhantomData</code>, privacy as the only way to stop
+construction, and references to zero-sized types that are still
+pointers (D13).</li>
+<li>Verus: <code>tracked</code> ghost resources that erase, and ghost code that must
+terminate. Our erased functions follow the same idea with an explicit,
+verified attribute.</li>
+<li>Iris: resource algebras (charters), fractional points-to, and the
+frame-preserving update that <code>Update</code> states.</li>
+<li>Lean: <code>Eq.rec</code> as the model for transport (G2).</li>
+</ul>
+<h2>Unresolved questions</h2>
+<ul>
+<li><a href="../../issues/deed-forging-in-defining-module/index.html">deed-forging-in-defining-module</a>:
+a defining module can still forge its own permissions. Accepted for now
+(D19); trusted types are the candidate fix.</li>
+<li>Recursion in erased functions (<code>#[decreases]</code>) for inductive ghost code.
+Not needed for this RFC; no worse than today.</li>
+<li>Sequence (D14): after M1 lands, a Lean prototype of five cases (an
+<code>Alive&lt;k&gt;</code> borrowed, consumed, then refused; two <code>Budget</code>s with different
+balances; a fractional <code>PointsTo</code> over a cell that owns a resource; an
+attempt to make a <code>Deed</code> outside its module; an erased function over a
+type with an effectful <code>Drop</code>), then the full Lean model, then Rust, with
+the std check's compile time measured before and after.</li>
+</ul>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

@@ -1,0 +1,198 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Closures that own their captures · Proverb</title>
+<meta name="description" content="Closures that own their captures · Essays · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop active" href="../../essays/index.html">Essays</a><a class="desktop " href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../essays/index.html">Essays</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/owning-closures.md">View source ↗</a></div>
+<h1>Closures that own their captures</h1>
+<article><ul>
+<li><strong>Status:</strong> accepted</li>
+</ul>
+<p>A study of closures as storable values. The rules are in chapter 4 of the
+specification (<code>fn.closure.move</code>).</p>
+<h2>The need</h2>
+<p>A closure today captures places and does not escape: it may be passed to a
+function and called, and nothing else. Three designs need one that can be
+kept:</p>
+<ul>
+<li>a task's entry, kept by a scheduler (<a href="../../essays/async/index.html">async</a>);</li>
+<li>the function inside an iterator adapter (<a href="../../essays/iteration/index.html">iteration</a>);</li>
+<li>a callback stored in a data structure.</li>
+</ul>
+<h2>Proposal</h2>
+<p><code>move |params| body</code> is a closure that captures by value. It is an ordinary
+value of a type with no name.</p>
+<p><strong>Captures.</strong> Each variable the body mentions is moved into the closure
+where it is written, or copied if its type is <code>Copy</code>. A place held by <code>&amp;</code>
+or <code>&amp;mut</code>, and an alias, cannot be captured: that would put a borrow in a
+value. A <code>Ref&lt;k, T&gt;</code>, a handle, a <code>StaticStr</code> and a permission are values
+and can be.</p>
+<p><strong>Type.</strong> The closure is an anonymous struct whose fields are its captures.</p>
+<table>
+<thead>
+<tr>
+  <th>Its captures</th>
+  <th>The closure is</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>All <code>Copy</code></td>
+  <td><code>Copy</code></td>
+</tr>
+<tr>
+  <td>Any that is not <code>Discard</code></td>
+  <td><code>!Discard</code></td>
+</tr>
+<tr>
+  <td>Otherwise</td>
+  <td>Move-only, dropped field by field</td>
+</tr>
+</tbody>
+</table>
+<p>This is the one place a type's class follows from its contents without
+being declared, because there is no declaration to write it on.</p>
+<p><strong>What it implements.</strong> Where a type parameter bounded by a trait with
+exactly one method is expected, the closure implements that trait, and
+its body is the method's.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>trait Entry&lt;W&gt; { type Out; fn run(self, w: &amp;mut W) -&gt; Out; }
+
+io.spawn(move |io| { let _ = handle(io, conn); })
+// an anonymous struct { conn: Conn } with: impl Entry&lt;I&gt; for it { fn run(self, io) { .. } }</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p><strong>How often it may be called</strong> is the method's receiver, as written in the
+trait:</p>
+<table>
+<thead>
+<tr>
+  <th>Receiver</th>
+  <th>The body sees its captures</th>
+  <th>Calls</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>self</code></td>
+  <td>By value; may move them out</td>
+  <td>Once</td>
+</tr>
+<tr>
+  <td><code>&amp;mut self</code></td>
+  <td>By <code>&amp;mut</code>; may change them</td>
+  <td>Many</td>
+</tr>
+<tr>
+  <td><code>&amp;self</code></td>
+  <td>By <code>&amp;</code>; may read them</td>
+  <td>Many</td>
+</tr>
+</tbody>
+</table>
+<p>The standard library has one trait of each kind for plain calls. Any
+one-method trait works, so the language knows none by name.</p>
+<p><strong>Contracts.</strong> The method's <code>needs</code> and <code>gives</code> in the trait apply to
+the closure's body. So a stored closure can carry a contract, which a
+closure type <code>|A| -&gt; R</code> cannot.</p>
+<p><strong>Associated types</strong> of the trait, such as <code>Out</code> above, are taken from
+the body.</p>
+<h2>What stays the same</h2>
+<p>A closure written without <code>move</code> is unchanged: it captures places, cannot
+be stored, and is what an <code>f&quot;..&quot;</code> literal is. A <code>move</code> closure may be
+passed where a closure type is expected, and is then called through <code>&amp;</code> or
+<code>&amp;mut</code>.</p>
+<h2>In the core</h2>
+<p>Nothing is added. A <code>move</code> closure elaborates to a struct declaration, a
+struct value, and an implementation.</p>
+<h2>What it does not give</h2>
+<ul>
+<li><strong>A collection of different closures.</strong> Each closure has its own type, so
+a <code>Vec</code> of callbacks with different bodies needs trait values, which
+the language does not have. A scheduler's queue of tasks is handled
+inside the trusted fiber layer for that reason.</li>
+<li><strong>A name for the type.</strong> A function that returns a <code>move</code> closure cannot
+write its result type. It can take the closure as a generic parameter
+instead, or return a named struct that implements the trait.</li>
+<li><strong>Recursion.</strong> A closure cannot call itself.</li>
+</ul>
+<h2>Decisions</h2>
+<table>
+<thead>
+<tr>
+  <th>Decision</th>
+  <th>Reason</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>move</code> closures as anonymous structs that own their captures</td>
+  <td>Three designs need a closure that can be kept</td>
+</tr>
+<tr>
+  <td>The closure implements the one-method trait its bound names, and the receiver decides how it may be called</td>
+  <td>No trait is known to the language by name</td>
+</tr>
+<tr>
+  <td>Its class follows from its captures</td>
+  <td>There is no declaration to write it on</td>
+</tr>
+<tr>
+  <td>A mention of a field captures that field</td>
+  <td>It matches partial moves</td>
+</tr>
+<tr>
+  <td>No name for the type and no result type given only by a trait</td>
+  <td>A separate feature</td>
+</tr>
+</tbody>
+</table>
+<h2>Not done</h2>
+<ul>
+<li>Whether a function may return a <code>move</code> closure at all without a way to
+write its type. A form such as <code>-&gt; impl Entry&lt;W&gt;</code> is the usual answer
+and is a feature of its own.</li>
+<li>The exact rule for when a body that needs <code>self</code> by value is rejected
+under a trait whose receiver is <code>&amp;mut self</code>.</li>
+</ul>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

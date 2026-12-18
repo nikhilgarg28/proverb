@@ -1,0 +1,467 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RFC 0029: Patterns and matching · Proverb</title>
+<meta name="description" content="RFC 0029: Patterns and matching · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/rfcs/0029-patterns-and-matching.md">View source ↗</a></div>
+<h1>RFC 0029: Patterns and matching</h1>
+<article><ul>
+<li><strong>Status:</strong> accepted</li>
+<li><strong>Issue:</strong> issues/match-forms.md</li>
+<li><strong>Supersedes:</strong> none</li>
+</ul>
+<h2>Summary</h2>
+<p>The specification already covers part of matching:</p>
+<ul>
+<li>how a <code>match</code> moves and borrows (<code>values.match.*</code>);</li>
+<li>how an arm refines a logical scrutinee (<code>logic.match.refine</code>);</li>
+<li>how a proof is taken apart (<code>logic.prop.match</code>).</li>
+</ul>
+<p>It does not say which patterns exist, in which order arms are tried, that
+a <code>match</code> must be exhaustive, or what an arm knows about the arms before
+it. This RFC states those rules, as chapter 31's <code>ops.pat.*</code> and
+<code>ops.match.*</code>. It also adds the match forms the owner put in the
+end-to-end subset:</p>
+<ul>
+<li>or-patterns;</li>
+<li>range patterns;</li>
+<li>slice patterns, and <code>..</code> in tuples;</li>
+<li>constant patterns;</li>
+<li><code>if let</code>, <code>let .. else</code> and <code>while let</code>, with let chains
+(<code>if let Some(x) = m &amp;&amp; x &gt; 0</code>);</li>
+<li>Rust's binding of a tested value, <code>n @ 13..=19</code> and <code>rest @ ..</code>, told
+from the proof pattern <code>Arm(w) @ h</code> by what stands before <code>@</code>.</li>
+</ul>
+<p>It revises <code>logic.match.refine</code> so that the forms it cannot replace into
+get facts instead. The owner decided M1 to M10 on 2026-12-09, with let
+chains in the subset (M4 b), and <code>n @ pattern</code> as Rust spells it, which
+closes <a href="../../issues/match-binding-spelling/index.html">match-binding-spelling</a>.</p>
+<p>Accepting this RFC authorizes chapter 31's rules and the 36 package
+examples under <code>litmus-packages/match-forms/</code>. Nothing here has run:</p>
+<ul>
+<li>22 of the examples use syntax the parser does not read yet and are
+marked <code>unparsed</code>;</li>
+<li>the other 14 parse today, but no stage checks their verdicts.</li>
+</ul>
+<p>The core needs no new form. Elaboration compiles every <code>match</code>,
+<code>if let</code>, <code>let .. else</code> and <code>while let</code> with one match compiler. The
+compiler produces the core's <code>case</code> on variants and its tests on integers
+and lengths. It also carries each test's fact into its arm.</p>
+<h2>Motivation</h2>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>fn classify(v: &amp;[u32], age: u32) -&gt; u32 {
+    let [first, .., last] = v else { return 0; };      // v.len() &gt;= 2 below
+    match age {
+        0..=12 =&gt; *first,
+        13..20 =&gt; *last,                               // 13 &lt;= age &amp;&amp; age &lt; 20
+        20 | 21 =&gt; *first + *last,
+        _ =&gt; 10 / age,                                 // age != 0: arm 0..=12 did not match
+    }
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>Each of these forms is ordinary in Rust. In Proverb each arm also states
+a fact that a proof can use. The last arm divides by <code>age</code> with no test,
+because the first arm took zero. So the order of arms, and what the
+earlier arms tell a later one, belong to the language, not to the
+compiler.</p>
+<h2>Design</h2>
+<h3>Patterns</h3>
+<ul>
+<li><p><strong><code>ops.pat.forms</code></strong> lists the patterns. These are new against today's
+parser:</p>
+<ul>
+<li><code>..</code> inside a tuple or a tuple-struct pattern;</li>
+<li>slice patterns;</li>
+<li>ranges;</li>
+<li><code>|</code>.</li>
+</ul>
+<p>A second <code>..</code> in one tuple or slice is the parser's error once it reads
+these forms. Until then, its example is held as <code>unparsed</code>.</p>
+</li>
+<li><p><strong><code>ops.pat.const</code>.</strong> A single name is a constant pattern when it
+resolves to a constant (integer, <code>char</code>, <code>bool</code>, <code>&amp;str</code>) or to a unit
+variant. Any other single name binds (M8). A const generic parameter is
+excluded: with it, exhaustiveness and reachability would depend on a
+value that is not known.</p>
+</li>
+<li><p><strong><code>ops.pat.modes</code>.</strong> A scrutinee of reference type is matched in that
+reference's mode (M6). This extends <code>values.match.modes</code>, which already
+keys a match's mode to <code>&amp;e</code> and <code>&amp;mut e</code>, to a value whose type is
+already a reference. Without it, a slice can only be matched through
+<code>&amp;*v</code>.</p>
+</li>
+<li><p><strong><code>ops.pat.linear</code></strong> spells out what <code>types.class.discard</code> already
+implies. A by-value pattern cannot drop a linear part under <code>_</code> or <code>..</code>.</p>
+</li>
+<li><p><strong><code>ops.pat.refutable</code></strong> separates two kinds of position:</p>
+<ul>
+<li>positions that need a pattern every value matches: <code>let</code> without
+<code>else</code>, parameters, <code>for</code>, and closure parameters;</li>
+<li>positions that test: <code>match</code>, <code>if let</code>, <code>while let</code> and
+<code>let .. else</code>.</li>
+</ul>
+<p>An irrefutable pattern in a testing form is an error (M10), because its
+other path cannot run.</p>
+</li>
+<li><p><strong><code>ops.pat.or</code>.</strong> Alternatives must bind the same names with the same
+types. The bindings come from the leftmost alternative that matches. The
+arm knows the disjunction of the alternatives.</p>
+</li>
+<li><p><strong><code>ops.pat.range</code></strong> gives five forms on integers and <code>char</code> (M2). Their
+ends are literals or constants. The arm's facts are the comparisons with
+the ends. An empty range is an error, because it is always a mistake.
+For <code>char</code>, a range wholly inside the surrogates is also empty.</p>
+</li>
+<li><p><strong><code>ops.pat.slice</code></strong>, on arrays and slices:</p>
+<ul>
+<li>the arm knows the length the pattern requires;</li>
+<li>it knows that each written part is the element at its index;</li>
+<li>it knows nothing about the parts under <code>..</code>;</li>
+<li><code>..</code> binds nothing, unless written <code>rest @ ..</code> (M1).</li>
+</ul>
+</li>
+<li><p><strong><code>ops.pat.bind</code>.</strong> <code>x @ p</code> binds the whole value <code>p</code> matched, as in
+Rust, with <code>p</code>'s facts. A new name before <code>@</code> makes this form; a
+constructor of a proposition makes the proof pattern. Only <code>x @ y</code> with
+two new names could be either, and it is an error.</p>
+</li>
+</ul>
+<h3>Matching</h3>
+<ul>
+<li><p><strong><code>ops.match.order</code>.</strong> The scrutinee is evaluated once. The first arm
+that matches wins. Its guard is evaluated after its pattern matches.
+The guard may read the bindings and the scrutinee, but it may not change
+or move them. This keeps the facts of later arms true: a guard that set
+<code>n</code> to zero would otherwise make &quot;an earlier arm took zero&quot; false.</p>
+</li>
+<li><p><strong><code>ops.match.exhaustive</code></strong> is checked from the patterns alone (M9).</p>
+<ul>
+<li>An arm with a guard covers nothing, and facts are not used. This keeps
+the check decidable and fast, and its error can name an uncovered
+value.</li>
+<li><code>usize</code> and <code>isize</code> are covered only by an open end or a catch-all
+(M7), because their size depends on the target.</li>
+<li><code>char</code> is covered without the surrogates.</li>
+<li>An empty <code>match</code> covers a type with no values.</li>
+</ul>
+</li>
+<li><p><strong><code>ops.match.unreachable</code></strong> (M3). An arm or alternative that no value
+reaches is an error. It is always a mistake, and usually a mistake in
+the order of the arms, which also makes the facts wrong.</p>
+</li>
+<li><p><strong><code>ops.match.facts</code></strong> (M5). An arm knows three things about the
+scrutinee's value at evaluation:</p>
+<ul>
+<li>its own pattern's test;</li>
+<li>what an <code>if</code> on its guard would know in that <code>if</code>'s first branch;</li>
+<li>that each earlier arm failed, either because its pattern did not
+match or because its guard was false. A failed guard is turned into
+facts about the scrutinee, with each of that arm's bindings standing
+for the part of the scrutinee it names.</li>
+</ul>
+<p>A guard gives what an <code>if</code> on it would: a logical expression gives
+itself, and a call gives what its contract states. A scrutinee that is
+not a place is an unnamed value, so its facts are not about a second
+call of its expression.</p>
+<p>The number of facts grows with the number of arms before an arm. The
+match compiler adds an arm's facts as hypotheses only on the path to
+that arm, so a match of <code>n</code> arms adds O(n²) hypotheses in the worst
+case. Its cost is measured when it is built (<code>cargo xtask bench</code>).</p>
+</li>
+<li><p><strong><code>ops.match.named</code></strong> (M11). A branch may be named, to make a proof of
+its test a local, as Lean's <code>if h : c</code> and <code>match h : e</code> do.</p>
+<ul>
+<li><code>if h: c</code> gives <code>h: @c</code> in its branch and <code>h: @(!c)</code> in every later
+branch of the chain; <code>else if g: d</code> likewise; a plain <code>else</code> takes
+no name.</li>
+<li><code>h: p =&gt;</code> gives <code>h: @(s == p)</code> in that arm, for a scrutinee that is a
+place <code>s</code>. It names only the pattern's test, not the guard, and gives
+later arms nothing: they already know, unnamed, that earlier arms
+failed (<code>ops.match.facts</code>).</li>
+<li>A name is an ordinary local: it may be reused and shadowed, and a
+later branch's name is never in scope earlier.</li>
+<li>A name on an arm that cannot fail, on alternatives or a range, or on
+a scrutinee that is not a place, is an error: it would name nothing
+that can be stated as <code>s == p</code>.</li>
+</ul>
+<p>In Lean, <code>if h : c then t else e</code> is <code>dite c (fun h : c =&gt; t) (fun h : ¬c =&gt; e)</code>: two binders that share a name, so <code>h</code> has one type
+in each branch. <code>std/lifetime</code> already writes <code>arm: State::Empty =&gt;</code>
+with <code>rewrite a =&gt; State::Empty using arm</code>; this gives that form a rule.</p>
+</li>
+</ul>
+<h3>Conditional and looping matches</h3>
+<ul>
+<li><p><strong><code>if let p = e { a } else { b }</code></strong> is <code>match e { p =&gt; a, _ =&gt; b }</code>.
+<code>else if</code> and <code>else if let</code> chain.</p>
+</li>
+<li><p><strong><code>let p = e else { b };</code></strong>:</p>
+<ul>
+<li><code>b</code> must diverge;</li>
+<li><code>p</code>'s bindings stay in scope after the statement;</li>
+<li>an initializer that ends in <code>}</code> is written in parentheses.</li>
+</ul>
+</li>
+<li><p><strong><code>while let</code></strong> tests again on each iteration. When its scrutinee is a
+place and no <code>break</code> leaves this loop, the code after the loop knows
+that the place does not match.</p>
+</li>
+<li><p><strong>Let chains</strong> (M4). An <code>if</code> or <code>while</code> condition may join Boolean
+links and <code>let</code> links with <code>&amp;&amp;</code>. Each <code>let</code>'s bindings reach the links
+after it and the first branch. The <code>else</code> knows that some link failed,
+link by link. A <code>let</code> link is never under <code>||</code>, <code>!</code> or brackets, and its
+scrutinee holds no bare <code>&amp;&amp;</code> or <code>||</code>, as in Rust 2024.</p>
+</li>
+</ul>
+<h3>Revision of <code>logic.match.refine</code></h3>
+<p>That rule checks an arm by replacing the scrutinee variable with the
+arm's pattern. Replacement has no meaning for <code>0 | 1</code>, <code>13..20</code>,
+<code>[a, .., b]</code>, a guard, or a catch-all that knows earlier arms failed.
+Chapter 31 gives the revised text: replacement applies only to a variant
+or struct pattern without alternatives, ranges or a guard, and every
+other arm gets the facts of <code>ops.match.facts</code>. Every program the rule
+accepts today keeps its meaning, because today's patterns are exactly
+the ones that keep replacement.</p>
+<h3>What is not proposed</h3>
+<ul>
+<li>Struct-like enum variants (<code>V { x, y }</code>): enums have tuple variants
+only.</li>
+<li>Patterns on <code>str</code> other than literals and constants.</li>
+<li>Box and deref patterns.</li>
+<li>Patterns on floats.</li>
+</ul>
+<h2>Rules</h2>
+<table>
+<thead>
+<tr>
+  <th>Rule</th>
+  <th>Examples</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>ops.pat.forms</code></td>
+  <td><code>litmus-packages/match-forms/nested-forms.accept.json</code>, <code>litmus-packages/match-forms/two-rests.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>ops.pat.bind</code></td>
+  <td><code>litmus-packages/match-forms/bind-range.accept.json</code>, <code>litmus-packages/match-forms/bind-slice-rest.accept.json</code>, <code>litmus-packages/match-forms/bind-twice.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>ops.pat.const</code></td>
+  <td><code>litmus-packages/match-forms/const-generic-pattern.reject.json</code>, <code>litmus-packages/match-forms/const-pattern.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>ops.pat.modes</code></td>
+  <td><code>litmus-packages/match-forms/reference-mode-move.reject.json</code>, <code>litmus-packages/match-forms/reference-mode.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>ops.pat.linear</code></td>
+  <td><code>litmus-packages/match-forms/linear-borrowed.accept.json</code>, <code>litmus-packages/match-forms/linear-dropped.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>ops.pat.refutable</code></td>
+  <td><code>litmus-packages/match-forms/irrefutable-let.accept.json</code>, <code>litmus-packages/match-forms/refutable-let.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>ops.pat.or</code></td>
+  <td><code>litmus-packages/match-forms/or-different-names.reject.json</code>, <code>litmus-packages/match-forms/or-same-names.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>ops.pat.range</code></td>
+  <td><code>litmus-packages/match-forms/range-empty.reject.json</code>, <code>litmus-packages/match-forms/range-facts.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>ops.pat.slice</code></td>
+  <td><code>litmus-packages/match-forms/slice-ends.accept.json</code>, <code>litmus-packages/match-forms/slice-length.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>ops.match.order</code></td>
+  <td><code>litmus-packages/match-forms/first-arm-wins.accept.json</code>, <code>litmus-packages/match-forms/guard-changes-scrutinee.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>ops.match.exhaustive</code></td>
+  <td><code>litmus-packages/match-forms/guard-not-covering.reject.json</code>, <code>litmus-packages/match-forms/u8-covered.accept.json</code>, <code>litmus-packages/match-forms/u8-gap.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>ops.match.unreachable</code></td>
+  <td><code>litmus-packages/match-forms/arm-after-catch-all.reject.json</code>, <code>litmus-packages/match-forms/arm-reached.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>ops.match.facts</code></td>
+  <td><code>litmus-packages/match-forms/earlier-arm-false.accept.json</code>, <code>litmus-packages/match-forms/guard-not-known.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>ops.match.named</code></td>
+  <td><code>litmus-packages/match-forms/named-arm.accept.json</code>, <code>litmus-packages/match-forms/named-catch-all.reject.json</code>, <code>litmus-packages/match-forms/named-if.accept.json</code>, <code>litmus-packages/match-forms/named-later-branch.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>ops.match.if-let</code></td>
+  <td><code>litmus-packages/match-forms/if-let-else-binding.reject.json</code>, <code>litmus-packages/match-forms/if-let-else.accept.json</code>, <code>litmus-packages/match-forms/let-chain.accept.json</code>, <code>litmus-packages/match-forms/let-chain-or.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>ops.match.let-else</code></td>
+  <td><code>litmus-packages/match-forms/let-else-falls-through.reject.json</code>, <code>litmus-packages/match-forms/let-else-returns.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>ops.match.while-let</code></td>
+  <td><code>litmus-packages/match-forms/while-let-break.reject.json</code>, <code>litmus-packages/match-forms/while-let-drains.accept.json</code></td>
+</tr>
+</tbody>
+</table>
+<h2>Revised rules</h2>
+<table>
+<thead>
+<tr>
+  <th>Rule</th>
+  <th>Revision</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>logic.match.refine</code></td>
+  <td>Replacement only for variant or struct patterns without alternatives, ranges or a guard; other arms get <code>ops.match.facts</code>. Text in chapter 31.</td>
+</tr>
+</tbody>
+</table>
+<h2>Interactions</h2>
+<table>
+<thead>
+<tr>
+  <th>Area</th>
+  <th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Types and interfaces</td>
+  <td>An or-pattern's alternatives agree on each binding's type. A range's ends have the scrutinee's type. A scrutinee of reference type is matched in its mode.</td>
+</tr>
+<tr>
+  <td>Contracts, logic and proofs</td>
+  <td>Arms gain facts: their pattern's test, their guard, and the failure of earlier arms. Logical matches on <code>Int</code> use the same forms; a range on <code>Int</code> has no type bound, so only an open end or a catch-all covers it.</td>
+</tr>
+<tr>
+  <td>Ownership and permissions</td>
+  <td><code>values.match.*</code> is unchanged. A guard holds the bindings shared and may not change the scrutinee. A by-value pattern may not drop a linear part.</td>
+</tr>
+<tr>
+  <td>Erasure and runtime behavior</td>
+  <td>One decision tree per match. A range is two comparisons, and a slice pattern is one length test. There is no new core form.</td>
+</tr>
+<tr>
+  <td>Modules, compilation and caching</td>
+  <td>A constant from another package is read when its patterns are checked, so a change to it can change their exhaustiveness. This is the same dependency as any use of a constant's value.</td>
+</tr>
+<tr>
+  <td>C interoperability</td>
+  <td>None.</td>
+</tr>
+<tr>
+  <td>Diagnostics</td>
+  <td>The new errors each need a page and must use only source terms:&lt;br&gt;- a refutable pattern where an irrefutable one is needed (naming a value);&lt;br&gt;- an irrefutable pattern in a testing form;&lt;br&gt;- alternatives that bind different names;&lt;br&gt;- an empty range;&lt;br&gt;- an uncovered value (naming one);&lt;br&gt;- an unreachable arm;&lt;br&gt;- a guard that changes the scrutinee;&lt;br&gt;- a linear part dropped by a pattern;&lt;br&gt;- a const generic parameter used as a pattern;&lt;br&gt;- a <code>let .. else</code> that does not diverge.</td>
+</tr>
+<tr>
+  <td>Trust model and Lean model</td>
+  <td>No trust change. The elaboration model in Lean gains the match compiler and its facts. The core model is unchanged.</td>
+</tr>
+</tbody>
+</table>
+<h2>Alternatives</h2>
+<ul>
+<li><strong>No facts from earlier arms (M5 b).</strong> This is simpler to state. But
+every program like the motivating one would then need a redundant test,
+and the decision tree knows the fact anyway.</li>
+<li><strong>Coverage using facts (M9 b).</strong> This would accept <code>x if x &gt; 0</code>,
+<code>x if x == 0</code> as total. But it makes the check depend on the prover,
+makes it slower, and makes its errors harder to explain.</li>
+<li><strong>Allow unreachable arms (M3 b).</strong> Rust warns about them. Proverb has
+no warnings.</li>
+<li><strong>Only inclusive ranges (M2 b).</strong> Rust stabilized exclusive range
+patterns because <code>0..N</code> matches how bounds are written. Nothing makes
+them harder to check.</li>
+<li><strong>A rest binding spelled <code>..rest</code> (M1 b)</strong> and <strong><code>pattern as n</code></strong> for
+bindings. Both avoid <code>@</code>, but <code>@</code>'s two uses never meet except in
+<code>x @ y</code>, and Rust's spelling is what readers know.</li>
+<li><strong>Branch names only on their own branch, with <code>~h</code> for the negation
+(M11).</strong> <code>h</code> would exist only where its test held, and a later branch
+would write <code>~h</code> for <code>@(!c)</code>. That gives the same proofs with a visible
+marker, at the cost of a new proof operator and a meaning for <code>~</code> on
+match arms. It can be added later if the shared name reads badly.</li>
+<li><strong>No let chains (M4 a).</strong> Simpler, but <code>if let Some(x) = m &amp;&amp; x &gt; 0</code>
+would need a nested <code>if</code> and a duplicated <code>else</code>.</li>
+</ul>
+<h2>Prior art</h2>
+<p>Rust's patterns are the model:</p>
+<ul>
+<li>or-patterns (RFC 2535);</li>
+<li>exclusive range patterns (stable in 1.80);</li>
+<li>slice patterns (RFC 2359);</li>
+<li><code>let else</code> (RFC 3137);</li>
+<li>default binding modes (RFC 2005);</li>
+<li><code>@</code> bindings, with bindings after <code>@</code> (stable in 1.56);</li>
+<li>let chains (RFC 2497, stable in the 2024 edition);</li>
+<li>Lean's <code>if h : c</code> and <code>match h : e</code>, for named branches (Rust has none);</li>
+<li>its exhaustiveness and usefulness checking, including its treatment of
+<code>usize</code> and <code>isize</code>.</li>
+</ul>
+<p>Proverb differs from Rust in three ways:</p>
+<ul>
+<li>the facts of each arm, including the failure of earlier arms, are part
+of the language;</li>
+<li>an unreachable arm is an error, not a warning;</li>
+<li>a guard may not change the scrutinee.</li>
+</ul>
+<h2>Unresolved questions</h2>
+<p>None. M1 to M11 are decided in
+<a href="../../issues/match-forms/index.html">issues/match-forms.md</a>.</p>
+<p>Implementation order, once the RFC is accepted:</p>
+<ol>
+<li>The parser reads the new forms.</li>
+<li>Resolution checks the bindings of alternatives and constant patterns.</li>
+<li>Type checking checks range ends and reference modes.</li>
+<li>Elaboration's one match compiler provides the facts per arm,
+exhaustiveness and unreachable arms.</li>
+</ol>
+<p>The package examples become compiler tests as each stage lands.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

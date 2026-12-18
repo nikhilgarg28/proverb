@@ -1,0 +1,323 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RFC 0036: A proof slot on every primitive operation · Proverb</title>
+<meta name="description" content="RFC 0036: A proof slot on every primitive operation · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/rfcs/0036-proof-slots.md">View source ↗</a></div>
+<h1>RFC 0036: A proof slot on every primitive operation</h1>
+<article><ul>
+<li><strong>Status:</strong> accepted</li>
+<li><strong>Issue:</strong> issues/proof-slots.md</li>
+<li><strong>Supersedes:</strong> none</li>
+</ul>
+<h2>Summary</h2>
+<p>Every primitive operation that has an obligation can be given its proof
+explicitly: <code>a + b by h</code>, <code>n / d by nz</code>, <code>x as u8 by h</code>, <code>i += 1 by h</code>,
+<code>(xs[i] by h) = v</code>. Without <code>by</code>, the obligation is a hole, found from the
+facts in scope, as today. A proof the writer has in mind is named at the
+use, so it is never silently missed, and one set of tables states the
+exact proposition each primitive owes.</p>
+<p>On 2026-12-09 the owner set the principle this RFC follows: anything that
+needs a proof has an explicit place to put it. The owner decided the
+shape: a primitive operation takes a proof with <code>by</code> and otherwise
+searches the scope; everything above the primitives (methods, generic code
+over an assurance, std's operator traits of RFC 0037) states its
+obligations in <code>needs</code>, whose explicit slot is <code>#</code> on the method call.</p>
+<p>This RFC adds chapter 37: <code>ops.by</code>, <code>ops.by.where</code>, <code>ops.by.target</code>,
+<code>ops.by.place</code>, <code>ops.by.inner</code>, <code>ops.by.ops</code>, <code>ops.by.prop</code>,
+<code>ops.by.operands</code>, <code>ops.by.result</code> and <code>ops.by.search</code>. It builds on RFC
+0003 (accepted), which makes <code>+</code>, <code>-</code>, <code>*</code>, negation, a narrowing <code>as</code> and
+signed <code>MIN / -1</code> proved (<code>ops.no-test</code>), and on RFC 0033 for <code>&lt;&lt;</code>. It
+amends three accepted rules: <code>logic.prove</code> (<code>prove!(P)</code> becomes an
+operation whose obligation is <code>P</code>, so its <code>by</code> is this one), <code>ops.split</code>
+(its phrases for indexing, division and shifts are stated exactly), and
+RFC 0028's <code>syntax.lex.contextual</code> (where <code>by</code> is a keyword).</p>
+<p>Accepting this RFC authorizes chapter 37 and its 46 package examples.
+Nothing has run. Examples that write <code>by</code> after an operation are marked
+<code>unparsed</code> until the parser reads it; the three without it parse today.</p>
+<h2>Motivation</h2>
+<p>RFC 0003 makes <code>a + b</code> owe a proof that the sum fits. The only ways to
+meet it today are implicit:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>fn sum(a: u32, b: u32, fits: @(a + b &lt; pow2(32))) -&gt; u32 {
+    a + b              // found: `fits` is a fact in scope
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>Three problems follow.</p>
+<ul>
+<li><strong>A proof the writer gave may not be the one that is used.</strong> If <code>fits</code>
+is stated a little differently from what the operation owes (for
+example <code>a + b &lt;= u32::MAX</code>), the search may still succeed through
+<code>linear</code>, or it may fail with no mention of <code>fits</code>. Nothing connects the
+proof to the operation it was written for.</li>
+<li><strong>There is nowhere to put a proof that is not a fact in scope.</strong> The
+only workaround is <code>prove!(P) by e;</code> as a separate statement before the
+operation. That makes <code>P</code> known for the rest of the block, which is
+more than was meant.</li>
+<li><strong>Nothing says exactly what an operation owes.</strong> <code>ops.split</code> describes
+each obligation in a phrase (&quot;the divisor is not zero&quot;). An explicit
+proof must match a precise proposition, so the language has to state
+it.</li>
+</ul>
+<p>Calls already have a slot for this: <code>f(x) # (h, deed)</code> passes <code>needs</code>
+entries explicitly (<code>fn.contract.explicit</code>). Built-in operations have no
+<code>needs</code> list, so they have no slot.</p>
+<h2>Design</h2>
+<p>The rules are in
+<a href="../../spec/37-proposed-proof-slots/index.html">spec/37-proposed-proof-slots.md</a>.</p>
+<p><strong>The form.</strong> <code>e by p</code> puts the proof <code>p</code> in the slot of the operation
+<code>e</code>. <code>p</code> is a postfix expression (a name, a path, a projection such as
+<code>h.0</code>, a call or method call, or something in parentheses or braces),
+<code>_</code> for a hole, or <code>compute</code> or <code>linear</code> to name one procedure. A call's
+<code>#</code> entries inside <code>p</code> belong to that call. The kernel checks <code>p</code>; no
+search runs for that obligation.</p>
+<p><strong>Where it is written.</strong> <code>e by p</code> ends an expression: a statement, the
+right side of <code>let</code>, <code>=</code> or a compound assignment, a <code>return</code> or <code>break</code>
+value, a list element or argument, a tail, or the inside of parentheses.
+Nothing follows <code>p</code> but <code>;</code>, <code>,</code>, <code>)</code>, <code>]</code> or <code>}</code> (<code>ops.by.where</code>). This
+is a production rather than a precedence row, so that <code>c &lt; a + b by h</code>
+and <code>a + b by h &gt; c</code> are both errors that suggest the parentheses, rather
+than one meaning something else. <code>e by p by q</code> is the same error.</p>
+<p><strong>What it proves.</strong> <code>p</code> proves the outermost operation of <code>e</code>; inner
+operations are holes unless parenthesized with their own <code>by</code>
+(<code>ops.by.target</code>). In a compound assignment, the <code>by</code> that ends it belongs
+to the assignment, so <code>i += 1 by h</code> works. The holes inside <code>e</code> may use
+the proposition <code>p</code> proves (<code>ops.by.inner</code>): <code>a + b + c by lem(..)</code>
+proves the inner unsigned sum from the lemma. The proof itself enters no
+scope after <code>e</code>.</p>
+<p><strong>Places.</strong> Indexing is usually a place. <code>(xs[i] by h)</code> is the same place
+with the index proved, so <code>(xs[i] by h) = v</code>, <code>&amp;mut (xs[i] by h)</code> and
+<code>(xs[i] by hi) += 1 by ha</code> all have an explicit form (<code>ops.by.place</code>).</p>
+<p><strong>Which operations.</strong> Only the primitives of the core take <code>by</code>
+(<code>ops.by.ops</code>): integer <code>+ - * &lt;&lt; / %</code> and negation, a narrowing <code>as</code>,
+their compound assignments, indexing and the slice ranges <code>a..b</code>, <code>a..=b</code>,
+<code>..b</code>, <code>a..</code> of arrays and slices, and <code>prove!(P)</code>. Everything else that
+owes a proof (<code>Vec</code> and other <code>Index</code> types, <code>str</code> slicing, operators on
+types that are not built in) is a library member whose <code>needs</code> states its
+obligation; its explicit form is the method call with <code>#</code>, for example
+<code>v.index(i) # (h)</code> (RFC 0037). <code>by</code> on such an operation, or on one that
+owes nothing, is an error, P0323, whose help gives the method form.</p>
+<p><strong>The exact propositions.</strong> <code>ops.by.prop</code> gives one proposition for each
+operation, over the operands' models (<code>Nat</code> for unsigned, <code>Int</code> for
+signed). <code>p</code> must have that type up to evaluation, as an explicit <code>needs</code>
+entry must. Evaluation unfolds <code>pow2</code> of a numeral and <code>T::MIN</code> and
+<code>T::MAX</code> of fixed-width types, not <code>usize::BITS</code>, so acceptance never
+depends on the target. A narrowing <code>as</code> owes only the clauses that can
+fail for its sign combination. A proof of something that merely implies
+the obligation is rejected, and the message gives the exact proposition;
+a writer who wants <code>linear</code> to bridge the gap writes <code>by linear</code>.</p>
+<p><strong>How the proposition names operands.</strong> A place, literal or constant is
+named by its model; <code>v.len()</code> of an array or slice is its length; an
+inner built-in operation is named by its exact result, which its result
+fact connects (<code>ops.by.operands</code>). A call, a <code>Deref</code> dereference or a
+block has no name in logic, and an explicit proof term on it is P0324,
+with help to bind it to a local first.</p>
+<p><strong>Meaning and erasure.</strong> The proof is logical and compiles to nothing; in
+Core it is the primitive's proof operand, which a hole fills otherwise.
+The operation gives its usual result facts (<code>ops.by.result</code>).</p>
+<p><strong>When the search fails.</strong> P0312 gives the proposition, and its help
+names <code>by</code>, a fact from <code>needs</code> or <code>assert</code>, and, for the operations of
+<code>ops.no-test</code>, <code>a.add&lt;Asserted&gt;(b)</code> (<code>ops.by.search</code>). No message uses
+the words of the compiler's internals.</p>
+<h2>Rules</h2>
+<table>
+<thead>
+<tr>
+  <th>Rule</th>
+  <th>Examples</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>ops.by</code></td>
+  <td><code>litmus-packages/proof-slots/by-procedure.accept.json</code>, <code>litmus-packages/proof-slots/by-underscore.accept.json</code>, <code>litmus-packages/proof-slots/explicit-proof.accept.json</code>, <code>litmus-packages/proof-slots/hole-without-by.accept.json</code>, <code>litmus-packages/proof-slots/operand-projection.accept.json</code>, <code>litmus-packages/proof-slots/wrong-proposition.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>ops.by.where</code></td>
+  <td><code>litmus-packages/proof-slots/block-proof-in-if-head.reject.json</code>, <code>litmus-packages/proof-slots/by-twice.reject.json</code>, <code>litmus-packages/proof-slots/in-a-chain-unparenthesized.reject.json</code>, <code>litmus-packages/proof-slots/proof-in-parentheses-compared.accept.json</code>, <code>litmus-packages/proof-slots/proof-then-compare.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>ops.by.target</code></td>
+  <td><code>litmus-packages/proof-slots/compound-assignment.accept.json</code>, <code>litmus-packages/proof-slots/compound-inner-proof.reject.json</code>, <code>litmus-packages/proof-slots/in-a-chain.accept.json</code>, <code>litmus-packages/proof-slots/inner-in-parentheses.accept.json</code>, <code>litmus-packages/proof-slots/inner-proof-misplaced.reject.json</code>, <code>litmus-packages/proof-slots/let-initializer.accept.json</code>, <code>litmus-packages/proof-slots/outermost-only.accept.json</code>, <code>litmus-packages/proof-slots/place-compound.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>ops.by.place</code></td>
+  <td><code>litmus-packages/proof-slots/place-assign.accept.json</code>, <code>litmus-packages/proof-slots/place-compound.accept.json</code>, <code>litmus-packages/proof-slots/place-field-not-index.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>ops.by.inner</code></td>
+  <td><code>litmus-packages/proof-slots/inner-from-lemma.accept.json</code>, <code>litmus-packages/proof-slots/signed-inner-not-implied.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>ops.by.ops</code></td>
+  <td><code>litmus-packages/proof-slots/array-index.accept.json</code>, <code>litmus-packages/proof-slots/comparison-no-obligation.reject.json</code>, <code>litmus-packages/proof-slots/compound-assignment.accept.json</code>, <code>litmus-packages/proof-slots/division.accept.json</code>, <code>litmus-packages/proof-slots/full-range-no-obligation.reject.json</code>, <code>litmus-packages/proof-slots/inclusive-range.accept.json</code>, <code>litmus-packages/proof-slots/logical-arithmetic.reject.json</code>, <code>litmus-packages/proof-slots/narrowing-as.accept.json</code>, <code>litmus-packages/proof-slots/no-obligation.reject.json</code>, <code>litmus-packages/proof-slots/open-ranges.accept.json</code>, <code>litmus-packages/proof-slots/place-field-not-index.reject.json</code>, <code>litmus-packages/proof-slots/prove-by-unchanged.accept.json</code>, <code>litmus-packages/proof-slots/slice-range.accept.json</code>, <code>litmus-packages/proof-slots/str-slice.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>ops.by.prop</code></td>
+  <td><code>litmus-packages/proof-slots/array-index.accept.json</code>, <code>litmus-packages/proof-slots/division.accept.json</code>, <code>litmus-packages/proof-slots/explicit-proof.accept.json</code>, <code>litmus-packages/proof-slots/generic-length.accept.json</code>, <code>litmus-packages/proof-slots/inclusive-range.accept.json</code>, <code>litmus-packages/proof-slots/narrowing-as.accept.json</code>, <code>litmus-packages/proof-slots/open-ranges.accept.json</code>, <code>litmus-packages/proof-slots/signed-division.reject.json</code>, <code>litmus-packages/proof-slots/signed-to-unsigned-as.accept.json</code>, <code>litmus-packages/proof-slots/slice-range.accept.json</code>, <code>litmus-packages/proof-slots/unsigned-to-signed-as.accept.json</code>, <code>litmus-packages/proof-slots/usize-numeral-width.reject.json</code>, <code>litmus-packages/proof-slots/usize-width.accept.json</code>, <code>litmus-packages/proof-slots/wrong-proposition.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>ops.by.operands</code></td>
+  <td><code>litmus-packages/proof-slots/call-operand-local.accept.json</code>, <code>litmus-packages/proof-slots/call-operand.reject.json</code>, <code>litmus-packages/proof-slots/len-minus-one.accept.json</code>, <code>litmus-packages/proof-slots/outermost-only.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>ops.by.result</code></td>
+  <td><code>litmus-packages/proof-slots/result-facts.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>ops.by.search</code></td>
+  <td><code>litmus-packages/proof-slots/hole-without-by.accept.json</code>, <code>litmus-packages/proof-slots/search-failure-help.reject.json</code></td>
+</tr>
+</tbody>
+</table>
+<p><code>ops.by.result</code> has no rejected example: a rejection would show a fact
+staying out of scope, but the proof given was already in scope or built
+from facts that were. Operators on types that are not built in, and
+<code>Vec</code> indexing, get their P0323 examples with RFC 0037, which declares
+those traits.</p>
+<h2>Interactions</h2>
+<table>
+<thead>
+<tr>
+  <th>Area</th>
+  <th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Types and interfaces</td>
+  <td>None. Operator traits and <code>Index</code> state their obligations in <code>needs</code> (RFC 0037); their explicit slot is <code>#</code> on the method call</td>
+</tr>
+<tr>
+  <td>Contracts, logic and proofs</td>
+  <td>A new place to give a proof. <code>prove!(P)</code> becomes an operation whose obligation is <code>P</code>. Holes and <code>linear</code> are unchanged, except that the holes inside <code>e</code> may use what <code>p</code> proves. <code>ops.by.prop</code> states each primitive's exact obligation</td>
+</tr>
+<tr>
+  <td>Ownership and permissions</td>
+  <td>None: the operations that take <code>by</code> need no permission. <code>(e by p)</code> is a place exactly when <code>e</code> is</td>
+</tr>
+<tr>
+  <td>Erasure and runtime behavior</td>
+  <td>None. The proof fills the proof operand of the core's primitive and erases</td>
+</tr>
+<tr>
+  <td>Modules, compilation and caching</td>
+  <td>None</td>
+</tr>
+<tr>
+  <td>C interoperability</td>
+  <td>None</td>
+</tr>
+<tr>
+  <td>Diagnostics</td>
+  <td>New P0021 (<code>by</code> where an expression does not end, or a second <code>by</code>), P0323 (<code>by</code> where nothing is owed, or on a library member, with the method form) and P0324 (an explicit proof on an operand with no name in logic). P0312 gains &quot;does not prove&quot; with the exact proposition, and per-operation help</td>
+</tr>
+<tr>
+  <td>Trust model and Lean model</td>
+  <td>No new trust. The kernel checks the given term. The Lean elaboration model maps <code>by p</code> to the proof operand a hole fills</td>
+</tr>
+<tr>
+  <td>Grammar</td>
+  <td><code>by</code> becomes a keyword after an expression in the positions of <code>ops.by.where</code> (amends <code>syntax.lex.contextual</code>). It is not a row of <code>ops.precedence</code></td>
+</tr>
+<tr>
+  <td>Comparison chains (RFC 0035)</td>
+  <td>A proved operation in a chain is parenthesized: <code>lo &lt;= (i + 1 by h) &lt; n</code></td>
+</tr>
+</tbody>
+</table>
+<h2>Alternatives</h2>
+<ul>
+<li><strong><code>#</code> instead of <code>by</code>.</strong> <code>a + b # h</code> reuses the call's entry syntax, but
+<code>#</code> after an expression in tail or <code>return</code> position already attaches a
+returned proof (<code>fn.contract.return</code>), so <code>{ a + b # h }</code> would be
+ambiguous. <code>by</code> already means &quot;with this proof&quot; after <code>prove!</code>.</li>
+<li><strong><code>by</code> as a precedence row.</strong> A binding power for <code>by</code> makes
+<code>c &lt; a + b by h</code> give <code>h</code> to the comparison and lets
+<code>a + b by h1 + c by h2</code> chain without parentheses. The production of
+<code>ops.by.where</code> makes every such case an error with one fix.</li>
+<li><strong>A proof that implies the obligation.</strong> <code>by h</code> could add <code>h</code> and run
+<code>linear</code>. Then <code>by</code> would no longer say which proof the kernel checks.
+<code>by linear</code> with <code>h</code> in scope says it when wanted.</li>
+<li><strong>A tuple of proofs for nested operations</strong>, <code>a + b + c by (h1, h2)</code>.
+Positional over a tree the reader cannot see; parentheses say the same
+at each operation.</li>
+<li><strong><code>by</code> on every operation that owes a proof, library ones included.</strong>
+The owner chose to keep <code>by</code> to the primitives (B2); above them <code>needs</code>
+and <code>#</code> are the one mechanism.</li>
+<li><strong>Keep search only.</strong> Today's design; it fails the owner's principle.</li>
+</ul>
+<h2>Prior art</h2>
+<ul>
+<li>Lean: <code>xs[i]'h</code> gives an index's bound proof explicitly. <code>xs[i]</code> uses
+the tactic <code>get_elem_tactic</code>, and <code>xs[i]!</code> panics. This is the same
+three-way split as <code>by h</code>, a hole, and <code>Asserted</code>.</li>
+<li>F*: refinement obligations are discharged by SMT, with <code>assert ... by</code>
+for tactics.</li>
+<li>Dafny: obligations are discharged by SMT, with no explicit slot.</li>
+</ul>
+<h2>Unresolved questions</h2>
+<p>None. The owner decided on 2026-12-09: the principle, <code>by</code> as the slot of
+the primitives with search when absent, and B1 to B5 on
+<a href="../../issues/proof-slots/index.html">proof-slots</a>. The independent review of the
+same day (<code>/mnt/project-files/rfc-0036/review-2026-12-09.md</code>, summarized in
+the issue's log) is addressed here; its points refine B3 and B4 without
+reopening them: the production of <code>ops.by.where</code> in place of a precedence
+row, places, the holes inside <code>e</code>, the exact propositions and ranges, and
+the amended rules.</p>
+<p>Implementation order, each stage with its Lean model and differential
+test:</p>
+<ol>
+<li>Parser and grammar chapter (agent 1): <code>by</code> in the positions of
+<code>ops.by.where</code>, P0021.</li>
+<li>Typed tree (agent 2): a <code>proof: Option&lt;Expr&gt;</code> on the <code>Prim</code> node, on
+array and slice indexing and on <code>prove!</code>; P0323 and P0324.</li>
+<li>Elaboration (agent 3): the proof operand of the core's primitive, or a
+hole that may use <code>p</code>'s proposition for the operations inside <code>e</code>.</li>
+<li>Core (agent 3): the obligation of a proved primitive computed by the
+core from the operation and its operand types, so the kernel checks
+exactly the proposition of <code>ops.by.prop</code>.</li>
+</ol>
+<p>The kernel needs nothing new.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

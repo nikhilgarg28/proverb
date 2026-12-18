@@ -1,0 +1,480 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RFC 0046: `unfold!` names a body, not an equation · Proverb</title>
+<meta name="description" content="RFC 0046: `unfold!` names a body, not an equation · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/rfcs/0046-unfold-term.md">View source ↗</a></div>
+<h1>RFC 0046: `unfold!` names a body, not an equation</h1>
+<article><ul>
+<li><strong>Status:</strong> accepted</li>
+<li><strong>Issue:</strong> issues/unfold-term.md</li>
+<li><strong>Supersedes:</strong> none</li>
+<li><strong>Depends on:</strong> RFC 0008 (explicit logical unfolding, proposed, built),
+RFC 0041 (range loops and restated contracts, accepted)</li>
+</ul>
+<h2>Summary</h2>
+<p>Accepted by the owner on 2026-12-10, with U1 and U2 as recommended.</p>
+<p>The owner decided on 2026-12-10 that <code>unfold!(f(args))</code> is a logical
+term: one instantiated layer of <code>f</code>'s body at <code>args</code>, of <code>f</code>'s result
+type. Today it is a proof of <code>f(args) === body</code>. RFC 0008's access rules
+do not change: <code>unfold!</code> may be written only where RFC 0008 allows the
+opening.</p>
+<p>Three uses follow from that one meaning:</p>
+<ul>
+<li><strong>The equation.</strong> <code>f(args) === unfold!(f(args))</code> holds by reflexivity.
+A goal of that form is proved with nothing more than <code>_</code>, so
+<code>prove!(f(a) === unfold!(f(a)))</code> gives the equation where it is needed.</li>
+<li><strong>Opening and folding a fact.</strong> A proof of <code>@(f(a))</code> is accepted where
+<code>@(unfold!(f(a)))</code> is expected, and the reverse, by conversion, so
+<code>prove!(unfold!(p(n)))</code> proves <code>@(p(n))</code>.</li>
+<li><strong>Signatures.</strong> An <code>unfold!</code> in a signature (<code>needs</code>, <code>gives</code>, a
+logic fn's result) is expanded once, where the signature is declared.
+Callers see the body text, not the call. std's <code>Range</code> impls then write
+<code>gives(@(unfold!(Self::step(self, item, final!(self)))))</code>, not the
+body copied out (RFC 0041's restated contracts, now without
+duplication).</li>
+</ul>
+<p>No new trust follows. Elaboration replaces every <code>unfold!</code> by the body
+before the kernel sees the program, and proves the equation it relies on
+the way it does today: in the chapter 13 core that proof is reflexivity,
+which the kernel checks by unfolding the definition once (elab's
+<code>unfold</code> lowering on the new pipeline). The old pipeline's proof kernel
+seals bodies and proves the equation with an opaque <code>$unfold equation</code>
+constant; there the same rewrite runs along that constant, which is the
+path RFC 0008 already uses. Opacity is a source rule: a body is seen only
+where <code>unfold!</code> is written.</p>
+<p>Accepting this authorizes the revised rules <code>logic.unfold.application</code>,
+<code>logic.unfold.scope</code>, <code>logic.unfold.privacy</code> and
+<code>logic.unfold.dependencies</code>, a note in <code>gen.trait.contract.restate</code>, the
+new rules
+<code>logic.unfold.open</code> and <code>logic.unfold.signature</code>, the examples in
+<code>litmus/unfold-term/</code>, and the migration of RFC 0008's examples in
+<code>litmus-packages/logical-unfolding/</code> listed under Rules. Nothing here has
+run; the examples are paper examples. The build is in the elaboration
+stage, with a small typer change (the type of <code>unfold!</code>).</p>
+<h2>Motivation</h2>
+<p>RFC 0041 lets an implementation restate its members' contracts with its
+own logic members written out. A call that selects that implementation
+then sees, for <code>Range&lt;u32&gt;::next</code>, the full condition rather than
+<code>Self::step(self, item, final!(self))</code>, which no caller outside std may
+open. The price is duplication: std's twelve <code>Range</code> impls each write
+out <code>step</code> and <code>within</code> twice, once as the logic fn's body and again in
+<code>next</code>, <code>within_start</code> and <code>within_step</code>, and the restate check compares
+the copies.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>impl Iterator for Range&lt;u32&gt; {
+    logic fn within(o: ModelOf&lt;Self&gt;, n: ModelOf&lt;Self&gt;) -&gt; Prop {
+        o.start &lt;= n.start &amp;&amp; n.end === o.end
+    }
+    logic fn within_start(o: ModelOf&lt;Self&gt;) -&gt; @(o.start &lt;= o.start &amp;&amp; o.end === o.end) { _ }
+    // ... within_step, next: the same bodies again
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>Today <code>unfold!(f(a))</code> is a proof of <code>f(a) === body</code>, so it can't stand in
+for the body inside a proposition. It can only be passed to <code>rewrite</code>,
+<code>trans</code> or <code>sym</code>. The same tension shows up in std's integer impls, which
+carry 258 lemmas of the form (counted on std Build branch nr89n9 at
+85193059, over <code>std/**/*.prvb</code> without the generated loose-layout copy
+<code>std/prim.prvb</code>)</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>pub logic fn add_ok_eq(a: Int, b: Int)
+    -&gt; @(Self::add_ok(a, b) === (0 - pow2(127) &lt;= a + b &amp;&amp; a + b &lt; pow2(127)))
+{ unfold!(Self::add_ok(a, b)) }</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>each repeating its body, and 253 <code>let ok = unfold!(..);</code> lines
+that put an equation in scope for the search. RFC 0008's own examples
+prove <code>@(p(n))</code> with <code>rewrite p(n) =&gt; (n === n) using unfold!(p(n)); _</code>,
+spelling the body out again, where <code>prove!(unfold!(p(n)))</code> would do.</p>
+<p>Reading <code>unfold!(f(a))</code> as the body itself removes every copy:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>logic fn within_start(o: ModelOf&lt;Self&gt;) -&gt; @(unfold!(Self::within(o, o))) { _ }
+pub logic fn add_ok_eq(a: Int, b: Int) -&gt; @(Self::add_ok(a, b) === unfold!(Self::add_ok(a, b))) { _ }
+logic fn law(n: Nat) -&gt; @(p(n)) { prove!(unfold!(p(n))) }</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<h2>Design</h2>
+<h3>The term</h3>
+<p><code>unfold!(f(args))</code> is a logical expression. Its type is <code>f</code>'s result
+type at <code>args</code>, and its value is <code>f</code>'s body with <code>args</code> substituted: one
+layer, so calls inside the body stay calls. Everything RFC 0008 says
+about the callee still holds:</p>
+<ul>
+<li>which callee may be opened, and from where (<code>logic.unfold.context</code> to
+<code>logic.unfold.generic</code>);</li>
+<li>that <code>args</code> are checked like any call's, including the callee's
+<code>needs</code>;</li>
+<li>that only a checked pure logical definition may be opened
+(<code>logic.unfold.checked</code>).</li>
+</ul>
+<p>An <code>unfold!(h(..))</code> inside a logic fn <code>g</code>'s body is part of that body:
+a later <code>unfold!(g(..))</code> shows <code>h</code>'s body there, and opening <code>g</code> depends
+on <code>h</code>'s body too. A body may not open its own fn, directly or through
+the bodies it opens.</p>
+<p>It can be written wherever a logical expression of that type can: in
+<code>@(..)</code>, in a logic fn's body, in a contract, under <code>prove!</code>. It is not
+a run-time expression.</p>
+<p>When the result type is <code>Prop</code>, <code>unfold!(p(a))</code> is a proposition, not a
+proof of it. <code>@(unfold!(p(a)))</code> is the type of its proofs:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>logic fn p() -&gt; Prop { False }
+logic fn lie() -&gt; @(p()) { unfold!(p()) }     // error: type does not match</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<h3>The equation</h3>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>logic fn next(n: Nat) -&gt; Nat { n + 1 }
+logic fn law(n: Nat) -&gt; @(next(n) === unfold!(next(n))) { _ }   // @(next(n) === n + 1)</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>Two terms are <em>equal up to written unfolding</em> when they are equal after
+each <code>unfold!(e)</code> written in them is replaced by <code>e</code>. The proof search
+proves a goal <code>a === b</code> whose sides are equal up to written unfolding:
+the written <code>unfold!</code> is what lets it see through <code>e</code> (U1). The kernel checks that reflexivity by unfolding the
+definition, which it already does. No other goal gets a body opened. A
+goal <code>next(n) === n + 1</code> with no <code>unfold!</code> written stays unproved, as
+today (<code>logic.unfold.scope</code>).</p>
+<p>This replaces today's proof result. Old uses migrate as follows:</p>
+<table>
+<thead>
+<tr>
+  <th>Today</th>
+  <th>With this RFC</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>let e = unfold!(f(a));</code></td>
+  <td><code>let e = prove!(f(a) === unfold!(f(a)));</code></td>
+</tr>
+<tr>
+  <td><code>rewrite f(a) =&gt; b using unfold!(f(a));</code></td>
+  <td><code>rewrite f(a) =&gt; unfold!(f(a));</code> (the hole is the equation; <code>logic.rewrite.limits</code>' &quot;<code>t</code> may not occur in <code>u</code>&quot; applies to <code>u</code> after expansion)</td>
+</tr>
+<tr>
+  <td><code>sym(unfold!(f(a)))</code>, <code>trans(unfold!(f(a)), h)</code></td>
+  <td><code>sym(prove!(f(a) === unfold!(f(a))))</code>, or state the goal and use <code>_</code></td>
+</tr>
+<tr>
+  <td><code>-&gt; @(f(a) === body) { unfold!(f(a)) }</code></td>
+  <td><code>-&gt; @(f(a) === unfold!(f(a))) { _ }</code></td>
+</tr>
+</tbody>
+</table>
+<h3>Opening and folding a fact</h3>
+<p>A proof whose type is <code>P</code> is accepted where <code>Q</code> is expected when <code>P</code> and
+<code>Q</code> are equal up to written unfolding (opening one way, folding the
+other, U2). Only an <code>unfold!</code> written in the current declaration's own
+source counts: in its body, or in its own signature while its body is
+checked. An expanded signature of another declaration carries no
+<code>unfold!</code>, so routing a proof through a callee opens nothing for the
+caller (<code>open-through-callee.reject</code>). In the chapter 13 core the
+two types are definitionally equal, so the kernel accepts the proof by
+conversion. On the old pipeline, which seals bodies, elaboration inserts a
+rewrite along the sealed equation. Either way the access rule is
+enforced before the kernel, by type checking and elaboration.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>logic fn p(n: Nat) -&gt; Prop { n === n }
+logic fn law(n: Nat) -&gt; @(p(n)) { prove!(unfold!(p(n))) }        // folds
+fn use_it(n: u32, h: @(p(n))) -&gt; u32 {
+    let k: @(unfold!(p(n))) = h;                                    // opens: k proves n === n
+    n
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>Where an <code>unfold!</code> is written, the source shows that a body is opened.
+A fact that comes from a call is opened only when the expected type says
+<code>unfold!</code>. The search never opens or folds on its own: a goal <code>@(p(n))</code>
+with a fact <code>@(n === n)</code> in scope stays unproved without <code>unfold!</code>.</p>
+<h3>Signatures</h3>
+<p>An <code>unfold!</code> may be written in a declaration's signature: parameter
+types (proof parameters included), <code>needs</code>, <code>gives</code>, a logic fn's
+result, and a restated member signature. It is expanded once, in the
+declaration's own context, where RFC 0008 checks the access; the opened
+call's own obligations are discharged there, with the declaration's
+earlier parameters and <code>needs</code> in scope. A trait's member signatures
+have no implementation context (<code>logic.unfold.defaults</code>), so they can't
+open an implementation's member. The
+expanded signature is the one everyone else sees: callers, the restate
+check of RFC 0041, and other packages. A caller who could not write
+<code>unfold!(f(a))</code> still sees <code>f</code>'s body here, because the declaration
+chose to export it. This is the same choice <code>add_ok_eq</code> makes today by
+copying the body out.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>impl Iterator for Range&lt;u32&gt; {
+    logic fn step(b: ModelOf&lt;Self&gt;, item: ModelOf&lt;Option&lt;u32&gt;&gt;, a: ModelOf&lt;Self&gt;) -&gt; Prop {
+        if b.start &lt; b.end { item === Some(b.start) &amp;&amp; a.start === b.start + 1 &amp;&amp; a.end === b.end }
+        else { item === None &amp;&amp; a === b }
+    }
+    fn next(&amp;mut self) -&gt; (item: Option&lt;u32&gt;)
+        needs(&amp;())
+        gives(@(unfold!(Self::step(self, item, final!(self)))))
+    { .. }
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>Here <code>next</code>'s declared <code>gives</code> is <code>step</code>'s body at <code>(self, item, final!(self))</code>. Under <code>gen.trait.contract.restate</code> that is what a call
+selecting <code>Range&lt;u32&gt;</code> sees, and it equals the trait's
+<code>@(Self::step(self, item, final!(self)))</code> once opened, as the restate
+check requires.</p>
+<p>Three limits apply.</p>
+<ol>
+<li><strong>Visibility.</strong> The expanded signature must satisfy ordinary
+visibility, like any exported lemma (<code>logic.unfold.privacy</code>). A body
+that names a private field or a private helper can't be exported
+this way. The error is at the <code>unfold!</code>.</li>
+<li><strong>No cycles.</strong> Declarations are checked in an order where each
+signature follows the bodies it opens, and each body follows the
+signatures of what it uses. A cycle is an error: a signature opening
+<code>p</code> whose body calls that signature's declaration is rejected
+(<code>signature-self-cycle.reject</code>).</li>
+<li><strong>One layer.</strong> Calls inside the expanded body stay calls, opaque to
+the caller unless the declaration opens them too with a nested
+<code>unfold!</code> of its own.</li>
+</ol>
+<h3>What does not change</h3>
+<ul>
+<li>RFC 0008's access rules and diagnostics.</li>
+<li>Body dependencies, with one addition: a signature that writes
+<code>unfold!</code> is its expansion, so the declaration depends on each opened
+body, its interface fingerprint is that of the expansion, and editing
+an opened body changes that signature for every user, in other packages
+too. That is the declaration's choice to export the body, like writing
+the body out today.</li>
+<li>The search, apart from the reflexive equation above. It still never
+opens a body that no <code>unfold!</code> names.</li>
+<li>The kernel: no new judgement.</li>
+<li>Run time: <code>unfold!</code> erases with all logic.</li>
+</ul>
+<h2>Rules</h2>
+<p><code>logic.unfold.open</code> and <code>logic.unfold.signature</code> are new;
+<code>logic.unfold.application</code>, <code>logic.unfold.scope</code>, <code>logic.unfold.privacy</code>
+and <code>logic.unfold.dependencies</code> are revisions of RFC 0008's proposed
+rules; <code>gen.trait.contract.restate</code> (accepted, RFC 0041) gains a note
+that a restated signature may write <code>unfold!</code>. <code>logic.unfold.dependencies</code>
+has no example of a changed body behind a signature: a package example
+has one version of each file, so the change itself is not expressible
+here. The examples that depend on U1 or U2 (<code>equation-by-hole</code>,
+<code>fold-fact</code>, <code>open-fact</code>) use the recommended options.</p>
+<table>
+<thead>
+<tr>
+  <th>Rule</th>
+  <th>Examples</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>logic.unfold.application</code></td>
+  <td><code>litmus/unfold-term/body-term.accept.prvb</code>, <code>litmus/unfold-term/body-unfold.accept.prvb</code>, <code>litmus-packages/unfold-term/body-self-open.reject.json</code>, <code>litmus-packages/logical-unfolding/equation-value.accept.json</code>, <code>litmus-packages/logical-unfolding/equation-not-truth.reject.json</code>, <code>litmus-packages/logical-unfolding/equation-inline-rewrite.accept.json</code>, <code>litmus-packages/logical-unfolding/equation-prop-rewrite.accept.json</code>, <code>litmus-packages/logical-unfolding/call-obligation.reject.json</code>, <code>litmus-packages/logical-unfolding/different-application.reject.json</code>, <code>litmus-packages/logical-unfolding/explicit-free-helper.accept.json</code>, <code>litmus-packages/logical-unfolding/inherent-to-trait.accept.json</code>, <code>litmus-packages/logical-unfolding/nested-explicit.accept.json</code>, <code>litmus-packages/logical-unfolding/nested-one-layer.reject.json</code>, <code>litmus-packages/logical-unfolding/new-capture.reject.json</code>, <code>litmus-packages/logical-unfolding/no-implicit-opening.reject.json</code>, <code>litmus-packages/logical-unfolding/same-constructor-distinct-applications.reject.json</code>, <code>litmus-packages/logical-unfolding/wrapper-keeps-default-opaque.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>logic.unfold.scope</code></td>
+  <td><code>litmus/unfold-term/equation-by-hole.accept.prvb</code>, <code>litmus/unfold-term/no-equation-without-unfold.reject.prvb</code>, <code>litmus-packages/logical-unfolding/equation-value.accept.json</code>, <code>litmus-packages/logical-unfolding/equation-no-effect.reject.json</code>, <code>litmus-packages/logical-unfolding/equation-leaves-block.accept.json</code>, <code>litmus-packages/logical-unfolding/equation-fold.accept.json</code>, <code>litmus-packages/logical-unfolding/equation-substitution.accept.json</code>, <code>litmus-packages/logical-unfolding/equation-compose.accept.json</code>, <code>litmus-packages/logical-unfolding/equation-inline-rewrite.accept.json</code>, <code>litmus-packages/logical-unfolding/opening-does-not-escape.reject.json</code>, <code>litmus-packages/logical-unfolding/proof-leaves-block.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>logic.unfold.open</code></td>
+  <td><code>litmus/unfold-term/fold-fact.accept.prvb</code>, <code>litmus/unfold-term/open-fact.accept.prvb</code>, <code>litmus/unfold-term/no-silent-open.reject.prvb</code>, <code>litmus/unfold-term/open-wrong-application.reject.prvb</code>, <code>litmus/unfold-term/open-through-callee.reject.prvb</code>, <code>litmus-packages/unfold-term/open-no-access.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>logic.unfold.signature</code></td>
+  <td><code>litmus/unfold-term/signature-lemma.accept.prvb</code>, <code>litmus/unfold-term/signature-restated.accept.prvb</code>, <code>litmus/unfold-term/signature-one-layer.reject.prvb</code>, <code>litmus/unfold-term/restate-wrong-application.reject.prvb</code>, <code>litmus/unfold-term/open-through-callee.reject.prvb</code>, <code>litmus-packages/unfold-term/signature-caller-sees-body.accept.json</code>, <code>litmus-packages/unfold-term/signature-no-access.reject.json</code>, <code>litmus-packages/unfold-term/signature-self-cycle.reject.json</code>, <code>litmus-packages/unfold-term/trait-signature-unfold.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>logic.unfold.privacy</code></td>
+  <td><code>litmus-packages/unfold-term/signature-private-field.reject.json</code>, <code>litmus-packages/unfold-term/signature-caller-sees-body.accept.json</code>, <code>litmus-packages/logical-unfolding/hidden-helper-equation.accept.json</code>, <code>litmus-packages/logical-unfolding/private-field-other-file.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>logic.unfold.dependencies</code></td>
+  <td><code>litmus-packages/unfold-term/signature-caller-sees-body.accept.json</code>, <code>litmus-packages/logical-unfolding/changed-opened-body.reject.json</code>, <code>litmus-packages/logical-unfolding/checked-definition.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>gen.trait.contract.restate</code></td>
+  <td><code>litmus/unfold-term/signature-restated.accept.prvb</code>, <code>litmus/unfold-term/restate-wrong-application.reject.prvb</code>, <code>litmus/range-loops/restated-concrete.accept.prvb</code>, <code>litmus/range-loops/not-restated.reject.prvb</code></td>
+</tr>
+</tbody>
+</table>
+<p>The other examples in <code>litmus-packages/logical-unfolding/</code> are migrated
+in this PR by one mechanical rule: every <code>unfold!(X)</code> used as a proof
+becomes <code>prove!(X === unfold!(X))</code>. Their structure, verdicts, expected
+errors and cited rules are unchanged, with four exceptions:</p>
+<ul>
+<li><code>equation-not-truth.reject</code> keeps its bare <code>unfold!(p())</code>. That is its
+point, and its question is reworded.</li>
+<li><code>equation-inline-rewrite.accept</code> becomes <code>rewrite next(n) =&gt; unfold!(next(n)); _</code>, so it still tests the direct rewrite.</li>
+<li><code>call-obligation.reject</code> and <code>runtime-body.reject</code> become
+<code>let t = unfold!(..);</code>. Otherwise the equation's left side, an ordinary
+call, would fail first and they would stop testing the opening.</li>
+</ul>
+<h2>Interactions</h2>
+<table>
+<thead>
+<tr>
+  <th>Area</th>
+  <th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Types and interfaces</td>
+  <td>The typer gives <code>unfold!(f(a))</code> <code>f</code>'s result type, where today it gives <code>@(f(a) === ?)</code>. It checks the access rules as before. In a signature it records the expansion's dependency</td>
+</tr>
+<tr>
+  <td>Contracts, logic and proofs</td>
+  <td>One new conversion: a proof of <code>P</code> meets an expected <code>Q</code> that differs only by written <code>unfold!</code>s (<code>logic.unfold.open</code>). The search gains reflexivity for <code>e === unfold!(e)</code>. Restated contracts (RFC 0041) may use <code>unfold!</code>, and the comparison happens after expansion</td>
+</tr>
+<tr>
+  <td>Ownership and permissions</td>
+  <td>None. <code>unfold!</code> takes no permission, and an <code>unfold!</code> of a call with <code>needs</code> checks them as a call does</td>
+</tr>
+<tr>
+  <td>Erasure and runtime behavior</td>
+  <td>None: logic erases. <code>unfold!</code> is rejected in run-time positions as today</td>
+</tr>
+<tr>
+  <td>Modules, compilation and caching</td>
+  <td>A signature with <code>unfold!</code> depends on the opened body (<code>logic.unfold.dependencies</code>). Changing that body re-checks the signature's dependents, like any signature change</td>
+</tr>
+<tr>
+  <td>C interoperability</td>
+  <td>None</td>
+</tr>
+<tr>
+  <td>Diagnostics</td>
+  <td>A Prop-valued <code>unfold!</code> used as a proof is an ordinary type mismatch. The access diagnostics of <code>logic.unfold.diagnostic</code> now also fire at signature sites, a privacy error names the private item the expansion would export, and a cycle is reported at the <code>unfold!</code> that closes it. <code>logic.unfold.open</code> is a conversion at an expected type, an exception to P0200's &quot;types are never converted on their own&quot; that its page should name</td>
+</tr>
+<tr>
+  <td>Trust model and Lean model</td>
+  <td>No new trust: elaboration expands before the kernel. The Lean type-checking model gives <code>unfold!</code> its new type and adds the expected-type conversion. The kernel is unchanged</td>
+</tr>
+</tbody>
+</table>
+<h2>Alternatives</h2>
+<ul>
+<li><strong>Keep the proof result and add a second form for the body</strong> (say
+<code>body!(f(a))</code>). That gives two spellings of one opening and two access
+checks to keep in step. The owner preferred one construct.</li>
+<li><strong>Keep restating bodies by hand (RFC 0041 as accepted).</strong> That works,
+but every body is written two or three times and the restate check
+exists only to compare the copies.</li>
+<li><strong>Let the search open bodies where the access rule allows.</strong> RFC 0008
+rejected implicit opening, so that a proof's dependence on a body is
+visible. This RFC keeps that: an <code>unfold!</code> is written wherever a body is
+used.</li>
+<li><strong>Opening only, no folding.</strong> Then <code>law -&gt; @(p(n))</code> would need
+<code>rewrite</code> again. Folding is the same rewrite run backwards, with the
+same visibility (U2).</li>
+</ul>
+<h2>Prior art</h2>
+<ul>
+<li>Lean's <code>unfold f</code> and <code>delta f</code> tactics rewrite a goal by a
+definition's equation. Its <code>show</code>/<code>change</code> accepts a goal that is
+definitionally equal. Lean makes the definition irreducible only by
+attribute, so opacity there is a tactic-level convention, as here.</li>
+<li>Dafny's <code>reveal f()</code> makes an <code>opaque</code> function's body available to
+the verifier for the rest of a scope. Ours names one application, has
+no scope effect, and can be used as a term.</li>
+<li>F*'s <code>norm_spec [delta_only [f]] (f a)</code> states the one-step unfolding
+equation of one function. The equation here is the same, obtained by
+reflexivity.</li>
+</ul>
+<h2>Unresolved questions</h2>
+<p>Recorded in <code>issues/unfold-term.md</code>:</p>
+<ul>
+<li><strong>U1: spelling of the equation.</strong> Recommended (a): no dedicated form;
+<code>prove!(f(a) === unfold!(f(a)))</code>, with <code>_</code> where the goal is already
+written. Alternative (b): a short form such as <code>unfold_eq!(f(a))</code>.
+Blocks the migration of std's 253 <code>let ok = unfold!(..)</code> lines.</li>
+<li><strong>U2: folding.</strong> Recommended (a): both opening and folding, as above.
+Alternative (b): opening only. Blocks <code>prove!(unfold!(p(n)))</code> as a
+proof of <code>@(p(n))</code>, and <code>litmus/unfold-term/fold-fact.accept.prvb</code>.</li>
+</ul>
+<p>Implementation sequence after acceptance:</p>
+<ol>
+<li>Typer (agent 2): <code>unfold!</code> typed at the callee's result type, in
+Rust and the Lean model. Signature sites are allowed and checked in
+the declaration's context.</li>
+<li>Elaboration (agent 3): replace <code>unfold!</code> by the instantiated body.
+Search reflexivity for <code>e === unfold!(e)</code>. The expected-type
+conversion of <code>logic.unfold.open</code>. Signatures expanded at
+declaration.</li>
+<li>std (agent 5): migrate the <code>unfold!</code> uses (the integer templates and
+<code>std/lifetime/lifetime.prvb</code>'s proof uses), replace the <code>*_ok_eq</code>
+bodies, and rewrite the <code>Range</code> impls with <code>unfold!</code> in place of the
+copied bodies. The elab tests that expect today's equation type move
+with step 2.</li>
+<li>Run <code>litmus/unfold-term/</code> and the migrated RFC 0008 package examples
+once their runners exist; until then they are design fixtures.</li>
+</ol>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

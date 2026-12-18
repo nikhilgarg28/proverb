@@ -1,0 +1,371 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scopes: `using` · Proverb</title>
+<meta name="description" content="Scopes: `using` · Essays · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop active" href="../../essays/index.html">Essays</a><a class="desktop " href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../essays/index.html">Essays</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/scopes.md">View source ↗</a></div>
+<h1>Scopes: `using`</h1>
+<article><ul>
+<li><strong>Status:</strong> accepted</li>
+</ul>
+<p>A study of a statement that enters something for a block and is guaranteed
+to leave it. Its first use is to let a stored closure read a local through
+the lifetime library. The rules are in chapter 6 (<code>ops.using</code>) and chapter
+10 (<code>life.lend</code>) of the specification; U1 to U5 were accepted as
+recommended.</p>
+<h2>The need</h2>
+<p>An adapter such as <code>filter</code> stores its closure, so the closure owns what it
+captures and cannot capture a borrowed place
+(<a href="../../essays/iteration/index.html">iteration</a>, <a href="../../essays/owning-closures/index.html">owning closures</a>). A
+<code>Ref&lt;k, T&gt;</code> from the lifetime library is a value and can be captured. What
+is missing is a cheap way to get one.</p>
+<ul>
+<li>A library function <code>lend(&amp;x)</code> cannot do it: when it returns, the borrow
+of <code>x</code> ends, and the <code>Ref</code> it returned is still usable.</li>
+<li>The library's closure scope, <code>x.shared(|k, r, alive| ..)</code>, can, but the
+code inside is a closure body, where <code>return</code> and <code>?</code> do not leave the
+enclosing function.</li>
+</ul>
+<p>Something has to tie the reference's lifetime to a stretch of the caller's
+code. Only the language can do that.</p>
+<h2>The statement</h2>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>using allowed = allowed.lend();            // to the end of the enclosing block
+
+using allowed = allowed.lend() {           // to the end of this block
+    ..
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>The second form means <code>{ using allowed = allowed.lend(); .. }</code>. A struct
+literal directly before the <code>{</code> is parenthesized, as in the head of an <code>if</code>.</p>
+<p><code>using name = e;</code> does four things:</p>
+<ol>
+<li>Evaluates <code>e</code>, a place whose type implements <code>Scope</code>.</li>
+<li>Calls <code>enter</code> on it and binds <code>name</code> to the result. The permission that
+<code>enter</code> gives is in scope from here.</li>
+<li>Holds the place for the rest of the block, as an alias does
+(<a href="../../spec/03-values-and-places/index.html#values.alias">values.alias</a>).</li>
+<li>Calls <code>exit</code> at the end of the block and before every <code>return</code>, <code>break</code>,
+<code>continue</code> and <code>?</code> that leaves it.</li>
+</ol>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>trait Scope {
+    type Key: Logical;                 // what names one entry
+    type Inside&lt;k: Key&gt;;               // what the name is bound to
+    type Deed&lt;k: Key&gt;;                // the permission held while inside
+
+    fn enter(&amp;self) -&gt; (k: Key, x: Inside&lt;k&gt;) gives(Deed&lt;k&gt;);
+    fn exit&lt;k: Key&gt;(&amp;self) needs(Deed&lt;k&gt;);
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p><code>enter</code> and <code>exit</code> are called only by <code>using</code>. A program cannot call them
+itself, as it cannot call <code>drop</code>.</p>
+<p>The language knows this trait and nothing about what implements it.</p>
+<h2>Lending, in the library</h2>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>struct Lending&lt;T&gt; { what: T }                              // a view of the thing lent
+
+trait Lend { fn lend(&amp;self) -&gt; &amp;Lending&lt;Self&gt;; }       // with its one implementation, for every T
+
+impl&lt;T&gt; Scope for Lending&lt;T&gt; {
+    type Key = Lifetime;
+    type Inside&lt;k&gt; = Ref&lt;k, T&gt;;
+    type Deed&lt;k&gt; = Alive(k);
+
+    fn enter(&amp;self) -&gt; (k: Lifetime, r: Ref&lt;k, T&gt;) gives(Alive(k)) { .. }
+    fn exit&lt;k: Lifetime&gt;(&amp;self) needs(alive: Alive(k)) { end(alive); }
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p><code>lend_mut</code> and <code>LendingMut</code> give a <code>RefMut&lt;k, T&gt;</code> the same way. When that
+scope exits, the value then in the place is the reference's final value.</p>
+<p><code>enter</code> rests on one new trusted rule of the lifetime library: a place
+held by <code>&amp;</code> may be lent for a lifetime that ends while it is still held.
+<code>using</code> is what makes the condition true.</p>
+<h2>The function this was for</h2>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>fn pick(xs: &amp;Vec&lt;User&gt;, allowed: &amp;Set&lt;Id&gt;) -&gt; u32 {
+    using allowed = allowed.lend();
+    let mut total = 0;
+    for u in xs.iter().filter(move |u| allowed.contains(&amp;u.id)) {
+        total += u.score;
+    }
+    total
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>The closure owns a copy of the <code>Ref</code>. <code>return</code> and <code>?</code> behave as usual.</p>
+<h2>Why it is sound</h2>
+<p><strong>The reference cannot be used after the block.</strong> Reading through a
+<code>Ref&lt;k, T&gt;</code> needs <code>Alive(k)</code>. The <code>exit</code> that <code>using</code> inserts consumes it.
+Wherever a copy of the reference went, it is useless afterwards.</p>
+<p><strong>The reference cannot leave the block anyway.</strong> <code>k</code> is a name bound by the
+<code>using</code> and local to its block. A value whose type mentions <code>k</code> cannot be
+given a type outside it, so it cannot be returned or put in a collection
+declared outside.</p>
+<p><strong>The deed cannot be taken elsewhere.</strong> If the program moves <code>Alive(k)</code>
+away, or ends it by hand, the inserted <code>exit</code> has no deed and the block
+fails to check. So enter and exit cannot be separated.</p>
+<p><strong>The place cannot change underneath.</strong> It is held for the block: readable
+and not writable for <code>lend</code>, untouchable for <code>lend_mut</code>.</p>
+<p><strong>Nothing is inferred.</strong> The extent is a block, known from the syntax.</p>
+<h2>Programs that must be rejected</h2>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>using r = set.lend();
+set.insert(id);                     // set is held for the block</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>let keep;
+{
+    using r = set.lend();
+    keep = r;                       // r&#39;s type mentions a lifetime local to this block
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>using r = set.lend();
+end(alive);                         // the deed is gone; the exit at the end of the block cannot run</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>let r = Scope::enter(&amp;set.lend());  // enter is not callable</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>fn leak(set: &amp;Set&lt;Id&gt;) -&gt; Ref&lt;k, Set&lt;Id&gt;&gt; {        // no k in scope to name
+    using r = set.lend();
+    r
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<h2>Programs that must be accepted</h2>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>using r = set.lend();
+if set.is_empty() { return 0; }     // set is still readable; exit runs before the return</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>for batch in batches.iter() {
+    using seen = seen.lend();       // one scope per iteration
+    ..
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>using (a, b) = (x.lend(), y.lend());        // two scopes, exited in reverse order</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>let n = using s = text.lend() { count(s) };  // the block form yields its block&#39;s value</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<h2>Other uses</h2>
+<p>The trait is not about lifetimes.</p>
+<ul>
+<li>A lock: <code>using data = mutex.lock();</code></li>
+<li>A transaction: begun on entry, rolled back on exit unless committed.</li>
+<li>A span of a trace or a timer.</li>
+</ul>
+<h2>What it does not do</h2>
+<p><code>exit</code> is called by the compiler with a fixed signature, and a scope value
+cannot hold a borrow. So <code>exit</code> cannot be given an argument such as an
+allocator or a runtime. Releasing a container that takes its allocator per
+call, or closing a file through a runtime, on every way out of a block is
+therefore still unanswered; that needs code at block exit that can name
+locals, which is <code>defer</code>. It is left with the open question on cleanup at
+early exit.</p>
+<h2>What it needs</h2>
+<table>
+<thead>
+<tr>
+  <th>Piece</th>
+  <th>Kind</th>
+  <th>State</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>using</code>, in both forms</td>
+  <td>Language</td>
+  <td>Proposed here</td>
+</tr>
+<tr>
+  <td>An associated type with a logical parameter: <code>type Inside&lt;k: Key&gt;</code></td>
+  <td>Generics</td>
+  <td>Not in the specification</td>
+</tr>
+<tr>
+  <td><code>Scope</code>'s methods callable only by <code>using</code></td>
+  <td>Language</td>
+  <td>Proposed here</td>
+</tr>
+<tr>
+  <td><code>Lend</code>, <code>Lending</code>, and one trusted rule</td>
+  <td>Lifetime library</td>
+  <td>Proposed here</td>
+</tr>
+<tr>
+  <td>A permission parameter on predicate and cursor traits, so <code>Alive(k)</code> reaches a stored closure's body</td>
+  <td>Library</td>
+  <td>The <code>Iterator</code> trait already has one</td>
+</tr>
+<tr>
+  <td>A method call that looks through <code>Deref</code>: <code>allowed.contains(..)</code> on a <code>Ref</code></td>
+  <td>Language</td>
+  <td>Not in the specification</td>
+</tr>
+</tbody>
+</table>
+<h2>Decisions needed</h2>
+<table>
+<thead>
+<tr>
+  <th>#</th>
+  <th>Decision</th>
+  <th>Recommendation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>U1</td>
+  <td><code>using name = e;</code> to the end of the enclosing block, and <code>using name = e { .. }</code> for its own block</td>
+  <td>Yes</td>
+</tr>
+<tr>
+  <td>U2</td>
+  <td>The <code>Scope</code> trait, with <code>enter</code> and <code>exit</code> callable only by <code>using</code></td>
+  <td>Yes</td>
+</tr>
+<tr>
+  <td>U3</td>
+  <td>Associated types may take a logical parameter</td>
+  <td>Yes</td>
+</tr>
+<tr>
+  <td>U4</td>
+  <td><code>Lend</code> and <code>LendMut</code> in the lifetime library, with one new trusted rule</td>
+  <td>Yes</td>
+</tr>
+<tr>
+  <td>U5</td>
+  <td>No <code>defer</code> or <code>errdefer</code> now</td>
+  <td>Yes; they belong to the cleanup question</td>
+</tr>
+</tbody>
+</table>
+<h2>Not done</h2>
+<ul>
+<li>How the permission a stored closure's body uses becomes the permission
+parameter of the trait it implements.</li>
+<li>The order of exits against the drops of locals declared in between. The
+intent is reverse order of declaration throughout.</li>
+<li>Whether <code>exit</code> may fail, and what a <code>using</code> over something whose release
+can fail should do.</li>
+<li>The trusted rule is stated in words, not as a signature.</li>
+<li>In the core this should be a binding and explicit calls at each exit,
+with no new construct; that is not written.</li>
+</ul>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

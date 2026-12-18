@@ -1,0 +1,263 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The standard library · Proverb</title>
+<meta name="description" content="The standard library · Reference · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop active" href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop " href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../reference/index.html">Reference</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/std/README.md">View source ↗</a></div>
+<h1>The standard library</h1>
+<article><p>The crate <code>std</code> (<code>mod.std</code>), in Proverb. Its design is
+<a href="../../essays/standard-library/index.html">design/standard-library.md</a>; which of its
+names need no import is the table of <code>mod.prelude</code>.</p>
+<h2>What is here</h2>
+<table>
+<thead>
+<tr>
+  <th>Module</th>
+  <th>Holds</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>option</code>, <code>result</code></td>
+  <td><code>Option</code> and <code>Result</code>, with the methods the specification uses</td>
+</tr>
+<tr>
+  <td><code>class</code></td>
+  <td><code>Drop</code>. <code>Copy</code>, <code>Discard</code> and <code>Logical</code> are declared by <code>mod.std.builtin</code></td>
+</tr>
+<tr>
+  <td><code>cmp</code>, <code>clone</code></td>
+  <td>The comparison traits and <code>Ordering</code>, and <code>Clone</code> (<code>gen.std</code>)</td>
+</tr>
+<tr>
+  <td><code>logical</code></td>
+  <td><code>Model</code>, <code>PartialEquiv</code>, and the logic functions on <code>Nat</code> that the integer methods are stated with. <code>Nat</code>, <code>Int</code>, <code>Seq</code>, <code>Set</code>, <code>Prop</code>, <code>Snap</code>, <code>Held</code>, <code>model</code>, <code>snap</code> and <code>final</code> are declared by <code>mod.std.builtin</code></td>
+</tr>
+<tr>
+  <td><code>lifetime</code></td>
+  <td>Opaque <code>Lifetime</code>, shared <code>Ref</code>, borrowed <code>Alive</code>, copy reads and shared accessors</td>
+</tr>
+<tr>
+  <td><code>ops</code></td>
+  <td><code>assert</code></td>
+</tr>
+<tr>
+  <td><code>test</code></td>
+  <td>Consuming test reports, unit and Result conversions, and the Boolean <code>expect</code> helper</td>
+</tr>
+<tr>
+  <td><code>prim</code></td>
+  <td>The methods of the integer types, one file per type</td>
+</tr>
+<tr>
+  <td><code>perm</code></td>
+  <td>Checked <code>Charter</code> laws, opaque assets, and primitive deeds</td>
+</tr>
+<tr>
+  <td><code>iter</code></td>
+  <td><code>Iterator::next</code> and the owning conversion <code>Consume::into_iter</code>, publicly re-exported as <code>std::IntoIterator</code></td>
+</tr>
+<tr>
+  <td><code>mem</code>, <code>alloc</code>, <code>vec</code>, <code>boxed</code>, <code>text</code>, <code>hash</code>, <code>fmt</code></td>
+  <td>Nothing yet: a file that says what the module will declare</td>
+</tr>
+</tbody>
+</table>
+<p><code>Ptr</code>, <code>size_of</code> and <code>align_of</code> in <code>mem</code> are declared by
+<code>mod.std.builtin</code>. What the other modules will declare waits on the
+questions in <a href="../../issues/std-library-gaps/index.html">issues/std-library-gaps.md</a>;
+until it is written, the compiler finds those names in their modules with
+no declaration (<code>PLANNED</code> in <code>compiler/crates/resolve/src/names.rs</code>,
+<a href="../../issues/compiler-reads-std/index.html">issues/compiler-reads-std.md</a>), so that
+programs import them from where they will be.</p>
+<h2>Logical equality</h2>
+<p>In logical code, <code>a == b</code> calls <code>std::logical::PartialEquiv::equiv</code> on
+the logical values. <code>a != b</code> negates that proposition. Use <code>===</code> for
+exact equality, including inside the definition of a relation.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>proverb</summary>
+<div class="slip"><pre>use std::logical::{ModelOf, PartialEquiv};
+
+struct Record { key: u32, ignored: u32 }
+
+impl PartialEquiv for ModelOf&lt;Record&gt; {
+    logic fn equiv(a: Self, b: Self) -&gt; Prop { a.key === b.key }
+}
+
+logic fn same_key(a: ModelOf&lt;Record&gt;, b: ModelOf&lt;Record&gt;) -&gt; Prop { a == b }</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>Runtime <code>PartialEq</code> requires <code>ModelOf&lt;Self&gt;: PartialEquiv</code>. A function
+with <code>T: PartialEq</code> can therefore compare two <code>ModelOf&lt;T&gt;</code> values.
+A generic logical value needs its own <code>PartialEquiv</code> bound.
+<code>Equiv</code> adds reflexivity. The runtime trait <code>Eq</code> requires that guarantee
+on the model.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>proverb</summary>
+<div class="slip"><pre>use std::logical::{PartialEquiv, Equiv};
+
+#[derive(Logical, Copy, PartialEquiv, Equiv)]
+struct Point { x: Nat, y: Nat }
+
+#[derive(Model, PartialEq, Eq)]
+#[model(derive(PartialEquiv, Equiv))]
+struct Pixel { x: u32, y: u32 }</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>The model exists even without <code>derive(Model)</code>. Its comparisons are
+opt-in. List the laws you need along with their prerequisites. Each
+structural derive compares matching fields or matching variant payloads
+and requires its own guarantee on each component.</p>
+<h2>How it is written</h2>
+<ul>
+<li><strong>Declarations first.</strong> Each function is declared with the contract the
+specification gives it. Its body is <code>{ .. }</code> until the logic and a
+backend can check and build it (<code>mod.std.pending</code>). Where the
+specification states no contract yet, the declaration has none, and the
+gap is listed in the issue above: a missing contract promises less, and
+is never trusted.</li>
+<li><strong>Generated files.</strong> <code>cargo xtask std</code> generates the <code>prim.prvb</code> module and
+the per-integer files used by loose-source tools from <code>prim/int.template</code>.
+Edit the template; <code>cargo xtask check</code> checks the generated files.</li>
+<li><strong>Built in.</strong> Manifest builds load the embedded crate from <code>lib.prvb</code> and
+follow its module declarations. The primitive inherent implementations
+share the <code>std::prim</code> module. <code>proverb typecheck --std std</code> checks
+the on-disk library through the loose-source compatibility path.</li>
+<li><strong>Checked.</strong> <code>cargo test -p proverb-types</code> parses, resolves and type
+checks the package, and fails on any error; <code>cargo test -p proverb-resolve</code> fails if a name of the prelude is missing.</li>
+</ul>
+<p>Referenced std free functions and shared reference methods with implemented
+source bodies enter the same elaboration and Core checks as user functions.
+A declaration with a pending body cannot supply code.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>proverb</summary>
+<div class="slip"><pre>fn read_held(n: &amp;u32) -&gt; u32 {
+    using r = n.lend();
+    let value = r.get();
+    prove(value === n);
+    value
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>Shared lending captures the held value's model. The checked read and
+accessor contracts relate the result to that model. The captured model
+is erased together with the key and capability.</p>
+<p>A helper that reads a reference writes <code>needs(&amp;Alive(k))</code>. A lending scope
+can supply that borrowed capability and consumes it during cleanup. The
+reference can move through generic helpers and aggregates within the
+scope. <code>r.deref()</code> yields a read-only place, including for a non-Copy
+referent or a slice. An alias such as <code>let view = &amp;r.deref();</code> borrows the
+capability for as long as the alias is in scope. Both build profiles erase
+the capability and key. Use
+<code>proverb build --trust-report assumptions.json</code> to inspect the trusted
+declarations used by the build. The <a href="../../issues/std-lifetime-build/index.html">lifetime task</a>
+tracks the rest of the library.</p>
+<p><code>using mut r = place.lend_mut()</code> holds a mutable place exclusively.
+<code>r.deref_mut()</code> yields a mutable place, and <code>r.freeze()</code> consumes the
+exclusive reference and returns a shared one of the same lifetime.
+The updated referent stays in the owner's storage. The checker forgets
+stale facts about its original value. Scoped cleanup consumes <code>Alive(k)</code>
+and establishes <code>Dead(k)</code> for the same key while the place is still held.
+Pure logical functions can carry a proof of <code>Dead(k)</code> they receive. Owned
+lending, reclaiming and returning a first-class death proof remain tracked
+in the lifetime task.</p>
+<p>The private lifetime carrier implements the checked <code>Charter</code> laws. A
+live stake is exclusive, and ended stakes can coexist. The
+library creates a live deed with <code>Deed::create</code> and uses <code>Deed::update</code>
+with a proof that changing live to ended preserves validity in every frame.
+The transition keeps the exact asset. The public <code>Lifetime</code>, <code>Alive</code>
+and <code>Dead</code> interfaces still need to connect to this carrier.</p>
+<p><code>std::perm::Charter</code> lets a source implementation prove the laws of its
+logical type, including <code>valid_empty</code>. Generic pure logical functions can
+call those laws through a <code>Charter</code> bound. <code>Asset&lt;R&gt;</code> retains its carrier
+type in logical signatures. An erased <code>logic fn</code> can take
+<code>Deed&lt;R&gt;(asset, value)</code> by value or shared borrow, take it through <code>needs</code>,
+and return owned deeds and checked logical results. A named result tuple
+can give the asset for a returned deed and a proof about an earlier
+logical result. Calls between these helpers carry the selected <code>Charter</code>
+witness. Pass deed requirements explicitly using <code># (..)</code>.</p>
+<p>A deed helper can call <code>Deed::create(value, valid)</code> to obtain a fresh
+asset and its owned deed. The validity proof uses the checked
+<code>Charter</code> implementation for the value's type. <code>Deed::split(a, b, deed)</code> consumes a combined deed and returns its two
+stakes. <code>Deed::join(first, second)</code> combines owned deeds from one
+asset. <code>Deed::update(deed, value, frame)</code> consumes a deed and
+returns the new stake when the frame proof checks.
+<code>Deed::validate(&amp;deed)</code> gives a validity proof for the stake.
+<code>Deed::validate_two(&amp;first, &amp;second, distinct)</code> gives a validity proof
+for the join of distinct borrowed stakes at one asset. A free
+runtime function can call these operations and deed helpers in
+statements and bindings, including in branches and loops. The lifetime
+task tracks runtime snapshots and general permission wrappers. A
+source permission step with only borrowed <code>Alive</code> requirements
+erases at its call site. Its caller fixes each lifetime key
+before looking for a permission of the exact type.</p>
+<h2>Type/numeric reconciliation status</h2>
+<p>The integer template now states the finite-width contracts for signed and
+unsigned shifts, counts, rotations, byte permutations and LE/BE/NE byte
+conversion. Signed wrapping explicitly normalizes a Euclidean remainder;
+it does not reuse truncating <code>%</code> on negative intermediates. Saturating
+shifts are absent. <code>logical::count_finite</code> has an ordinary terminating
+recursive definition used by the public population-count contracts; it is
+not a trusted declaration. The Lean integer model independently executes
+the accepted edge/width matrix. Source logical definitions and runtime
+<code>{ .. }</code> bodies still await full core/proof checking.</p>
+<p>On-disk generated size files use 64 bits and byte contracts use little
+endian. Package loading specializes the exact shipped generated sources
+from the same template for the selected width and endianness, preserving
+file and declaration identity. A supplied library whose generated sources
+have been edited retains its own declarations; no textual rewriting is
+applied to arbitrary replacement code.</p>
+<p>Option and Result now contain ordinary conditional comparison bodies, with
+None before Some and Ok before Err independently of enum declaration order.
+Frontend checks are not verification of these generic implementations.
+Checked unbounded-arity tuple implementation generation and all generic
+conversion pairs still require the generic-core/RFC 0003 streams. These
+gaps remain open in the reconciliation task and std-library issue.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

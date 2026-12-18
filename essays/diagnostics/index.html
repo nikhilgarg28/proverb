@@ -1,0 +1,194 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Diagnostics · Proverb</title>
+<meta name="description" content="Diagnostics · Essays · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop active" href="../../essays/index.html">Essays</a><a class="desktop " href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../essays/index.html">Essays</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/diagnostics.md">View source ↗</a></div>
+<h1>Diagnostics</h1>
+<article><ul>
+<li><strong>Status:</strong> accepted</li>
+</ul>
+<p>What an error from the Proverb compiler must look like. The standard to
+meet is the Rust compiler's; the aim is to beat it where Proverb knows more
+than Rust does, which is at every point where a proof or a permission is
+involved.</p>
+<p>A poor diagnostic is a bug of the same rank as a wrong verdict.</p>
+<h2>What every diagnostic says</h2>
+<ol>
+<li><strong>What is wrong</strong>, in one line, in the words of the program.</li>
+<li><strong>Where</strong>: one primary location in the source.</li>
+<li><strong>Why the compiler believes it</strong>: the other locations that made it so,
+each with a label. Where the value was moved. Where the place was lent,
+and until when. Where the permission went. Which path reaches here
+without the fact.</li>
+<li><strong>What to do</strong>, when the compiler knows. A change that is mechanical is
+offered as an edit a tool can apply.</li>
+</ol>
+<h2>Rules</h2>
+<p><strong>In source terms only.</strong> A diagnostic never shows core syntax, a name the
+compiler invented, or a logical term the programmer did not write. Every
+symbolic value the checker tracks has a provenance, and the diagnostic
+prints the provenance: &quot;<code>n</code> as it was on entry&quot;, &quot;the result of <code>f(x)</code> on
+line 9&quot;, &quot;<code>v</code> after the call on line 12&quot;.</p>
+<p><strong>One cause, one error.</strong> After an error, what depended on it is marked
+and produces no further errors. Independent errors are all reported in one
+run.</p>
+<p><strong>A stable code for each error.</strong> Codes are permanent and separate from
+rule identifiers, since one rule can be broken in several ways that deserve
+different messages. Each code has a page in
+<a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/diagnostics/README.md">diagnostics/</a> with a program that shows the
+error, the same program repaired, and the rules the error enforces.
+<code>proverb explain &lt;code&gt;</code> prints it.</p>
+<p><strong>Plain vocabulary.</strong> The words are the specification's: moved, lent,
+whole, open, cannot be discarded, permission, known, cannot prove. No term
+from type theory appears in a message.</p>
+<p><strong>Show what was inserted.</strong> Much of what the checker reasons about is
+written by the compiler: where a struct is opened and closed, which
+permission is passed, where a scope exits. A diagnostic that depends on
+something inserted says where it was inserted. <code>proverb show &lt;location&gt;</code>
+prints the statement with everything the compiler added.</p>
+<p><strong>Two renderings from the start</strong>: text for people, and a structured form
+with the same content for editors and other tools.</p>
+<h2>What is particular to Proverb</h2>
+<h3>A proof that cannot be found</h3>
+<p>The message states the goal, the facts that bear on it, and what is
+missing between them. It does not say only that the proof failed.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>error[P0204]: cannot prove this index is in bounds
+  --&gt; src/sum.prvb:14:18
+   |
+ 9 |     while i &lt;= v.len() {
+   |           ------------- on this path `i &lt;= v.len()` is all that is known
+...
+14 |         total += v[i];
+   |                  ^^^^ needs `i &lt; v.len()`
+   |
+   = known: `i &lt;= v.len()`   (loop condition, line 9)
+   = missing: `i != v.len()`
+help: test for it
+   |
+14 |         if i &lt; v.len() { total += v[i]; }</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>When a procedure was asked and gave up, the message says which and why:
+&quot;<code>linear</code> does not reason about <code>i * 4</code>&quot;.</p>
+<h3>A value that cannot be discarded</h3>
+<p>The message names the value, where it came from and each way out of the
+function that leaves it behind.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>error[P0311]: `buf` still holds memory when this returns early
+  --&gt; src/parse.prvb:22:29
+   |
+20 |     let buf = VecIn::new();
+   |         --- `buf` is created here and must be given back with `deinit`
+22 |     let header = read_header(r)?;
+   |                                ^ returns here on error, with `buf` still held
+help: release it on that path
+   |
+22 |     let header = match read_header(r) { Ok(h) =&gt; h, Err(e) =&gt; { buf.deinit(alloc); return Err(e) } };</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<h3>Permissions</h3>
+<p>A permission is described by what it lets the program do, followed by its
+name: &quot;the right to write the memory behind <code>p</code> (<code>PointsTo</code>)&quot;. The message
+says where the permission is now: given to a call, stored in a field,
+consumed by a scope's exit.</p>
+<h3>Models and logical values</h3>
+<p>A fact about a value's model is printed in model terms, with the model
+named once: &quot;<code>v</code>, seen as a sequence of numbers&quot;. A logical value has no
+existence when the program runs. Using one where a runtime value is needed
+is its own error, which says so and names the runtime value that could be
+kept instead.</p>
+<h3>Proof terms</h3>
+<p>A proof term is never printed unless asked for.</p>
+<h3>Errors when the program runs</h3>
+<p><code>abort</code> reports the source location and what was tested. Logical values,
+models and proofs are erased before the program runs, so a runtime message
+can mention only runtime values. A formatted message that mentions a
+logical value is rejected when compiled, with that explanation.</p>
+<h3>Trusted code</h3>
+<p>When a fact comes from a trusted contract, <code>proverb explain</code> and the labels
+say that it was assumed and where.</p>
+<h2>Warnings</h2>
+<p>A warning is a diagnostic about source that is accepted: an import nothing
+uses, for one. It says everything an error says, with a code of its own
+(<code>Wnnnn</code>) and a page. It decides nothing about what the language accepts,
+so it is no rule of the specification and has no litmus program. It does
+not change the exit status unless the build is run with <code>--deny-warnings</code>;
+it is stored with the result of the item it is about and reported again
+whenever that result is reused; and the only way to silence it is to fix
+the source (RFC 0050, W1).</p>
+<h2>Errors that are the compiler's fault</h2>
+<p>The checker of the core should never reject what the elaborator emits. If
+it does, or if two checkers disagree, the message says that this is a bug
+in the compiler, gives the rule, writes the core program to a file, and
+asks for a report. It never suggests the program is at fault.</p>
+<h2>How this is kept true</h2>
+<ul>
+<li><p>Every diagnostic has a test that records its rendered text. A diagnostic
+without one is not merged.</p>
+</li>
+<li><p>A new rule of the specification comes with the diagnostic for breaking
+it and a litmus program that is rejected for that reason alone.</p>
+</li>
+<li><p>A change that makes any recorded message longer, vaguer or less specific
+is reviewed as a regression.</p>
+</li>
+<li><p>Review of a diagnostic uses this list:</p>
+<ol>
+<li>Could someone who has not read the specification act on it?</li>
+<li>Does it show the other location that caused the problem?</li>
+<li>Is every name in it one the programmer wrote?</li>
+<li>For a proof: are the goal, the relevant facts and the gap all there?</li>
+<li>Is there a suggested change, and if it is mechanical, can a tool apply
+it?</li>
+<li>Does one mistake produce one error?</li>
+</ol>
+</li>
+</ul>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

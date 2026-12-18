@@ -1,0 +1,158 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RFC 0010: Shared reference models · Proverb</title>
+<meta name="description" content="RFC 0010: Shared reference models · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/rfcs/0010-shared-reference-model.md">View source ↗</a></div>
+<h1>RFC 0010: Shared reference models</h1>
+<article><ul>
+<li><strong>Status:</strong> accepted</li>
+<li><strong>Issue:</strong> issues/shared-ref-model.md</li>
+<li><strong>Supersedes:</strong> none</li>
+</ul>
+<h2>Summary</h2>
+<p>Give a shared reference the logical model of its referent when the reference
+is made. This makes the specified contract of <code>Ref::get</code> meaningful.</p>
+<h2>Motivation</h2>
+<p>A caller that lends <code>n</code> and reads it with <code>r.get()</code> can prove the result
+equals <code>n</code> in logic. A generic helper can describe its result using the
+model of its <code>Ref&lt;k, T&gt;</code> argument.</p>
+<h2>Design</h2>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>proverb</summary>
+<div class="slip"><pre>let n = 42u32;
+using r = n.lend();
+let value = r.get();
+prove(value === n);</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>A <code>Ref&lt;k, T&gt;</code> holds a model of type <code>ModelOf&lt;T&gt;</code> fixed at its creation.
+The model comes from the exact held place. Copying the reference preserves
+it, even when copies pass through generic functions or aggregates. Read
+guarantees that the model of the returned place or Copy value agrees with
+that model. A first-class projection takes the model of its subplace.</p>
+<p>The reference's snapshot retains its own representation and source
+visibility. Its model is available in logic without opening the referent.
+The matching capability is still required to read storage. An equality
+between models provides no equality of addresses or keys and cannot
+produce a capability.</p>
+<h2>Rules</h2>
+<table>
+<thead>
+<tr>
+  <th>Rule</th>
+  <th>Examples</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>life.shared-model</code></td>
+  <td><code>litmus/life-lend/captured-model.accept.prvb</code>, <code>litmus/life-lend/captured-model.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>life.alive-explicit</code></td>
+  <td><code>litmus/life-lend/captured-model.accept.prvb</code>, <code>litmus/life-lend/captured-model.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>life.rules</code></td>
+  <td><code>litmus/life-lend/captured-model.accept.prvb</code>, <code>litmus/life-lend/captured-model.reject.prvb</code></td>
+</tr>
+</tbody>
+</table>
+<h2>Interactions</h2>
+<table>
+<thead>
+<tr>
+  <th>Area</th>
+  <th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Types and interfaces</td>
+  <td><code>ModelOf&lt;Ref&lt;k, T&gt;&gt;</code> is <code>ModelOf&lt;T&gt;</code>.</td>
+</tr>
+<tr>
+  <td>Contracts, logic and proofs</td>
+  <td>The existing <code>gives(@(x === self))</code> states equality of models.</td>
+</tr>
+<tr>
+  <td>Ownership and permissions</td>
+  <td>Logical capture does not access the storage or create a capability. Every physical read requires <code>&amp;Alive(k)</code>.</td>
+</tr>
+<tr>
+  <td>Erasure and runtime behavior</td>
+  <td>Capturing a model adds no runtime storage, copying of the referent, or search.</td>
+</tr>
+<tr>
+  <td>Modules, compilation and caching</td>
+  <td>Checked signatures retain the model and the declaration identity.</td>
+</tr>
+<tr>
+  <td>C interoperability</td>
+  <td>No new C representation or interface.</td>
+</tr>
+<tr>
+  <td>Diagnostics</td>
+  <td>Incompatible claims about results use the normal proof obligation.</td>
+</tr>
+<tr>
+  <td>Trust model and Lean model</td>
+  <td>The existing Lend held, Project and Read rules must agree on the exact held place and its model. Checked library wrappers may use those contracts.</td>
+</tr>
+</tbody>
+</table>
+<h2>Alternatives</h2>
+<p>Keep the structural pointer model and require a separate logical observation
+of the referent. That gives callers a separate vocabulary for identity and
+contents, but changes the intended <code>get</code> contract and needs a new contract
+operation. The captured model implements the existing equality directly.</p>
+<h2>Prior art</h2>
+<p>The existing Proverb model mechanism allows a type to present the logical
+value that its interface describes. This RFC uses that distinction between
+snapshot and model for shared references.</p>
+<h2>Unresolved questions</h2>
+<p>The <a href="https://github.com/nikhilgarg28/proverb/blob/d95b373/issues/shared-ref-projection-api.md">first-class projection interface</a>
+is independent. The examples in this design PR are specification cases.
+Implementation needs a model and compiler that check the captured value and
+the mismatched loan, and a runtime check that the capture erases.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

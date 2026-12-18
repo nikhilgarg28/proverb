@@ -1,0 +1,700 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Async as a library · Proverb</title>
+<meta name="description" content="Async as a library · Essays · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop active" href="../../essays/index.html">Essays</a><a class="desktop " href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../essays/index.html">Essays</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/async.md">View source ↗</a></div>
+<h1>Async as a library</h1>
+<article><ul>
+<li><strong>Status:</strong> proposed</li>
+</ul>
+<p>A study of whether concurrent I/O in the style of <code>async</code> can be a library
+in Proverb, with a small extension to the language, in the way first-class
+references are. Nothing here is in the specification, and nothing has been
+built or measured.</p>
+<h2>Findings</h2>
+<ol>
+<li><strong>Yes, with one language feature and four trusted primitives.</strong> The
+feature is a closure that owns its captures. The primitives create a
+task with its own stack, resume it, suspend it, and take its result.
+Everything else is library code: traits for I/O, scheduling, timers,
+stacks, channels.</li>
+<li><strong>These are green threads.</strong> A task has its own stack and yields to a
+scheduler only inside an I/O call. There are no <code>async</code> and <code>await</code>
+keywords. A function that may wait takes an <code>io</code> argument, as a function
+that may allocate takes an allocator.</li>
+<li><strong>Second-class references make it checkable.</strong> State shared between
+tasks is lent to whichever task is running and is reached through an
+accessor, so the ordinary exclusivity rule stops a task from holding it
+across a suspension. No lifetimes are involved.</li>
+<li><strong>A buffer on the task's stack may be borrowed across a wait.</strong> The
+stack does not move, so nothing like <code>Pin</code> is needed.</li>
+<li><strong>A task cannot be dropped half-run.</strong> <code>Fiber</code> is <code>!Discard</code>, and
+cancellation is an error returned from the task's next wait. This
+follows from having no unwinding.</li>
+<li><strong>No runtime can be hidden.</strong> There is no ambient state, so a library
+cannot depend on a runtime without saying so in its signatures. With
+the I/O traits in the standard library, a library written against
+them runs on any runtime.</li>
+<li><strong>Three limits come from features the language does not have yet.</strong>
+Tasks run on one OS thread until threads exist. State shared between
+tasks lives in one place, the runtime's world, until invariants exist.
+A task's result needs a small trusted device because there are no
+trait values.</li>
+<li><strong>The cost is a stack per task.</strong> With virtual memory reserved and
+committed on first touch, an idle task costs about one page.</li>
+</ol>
+<h2>Layers</h2>
+<table>
+<thead>
+<tr>
+  <th>Layer</th>
+  <th>Supplied by</th>
+  <th>Contents</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Language</td>
+  <td>Proverb</td>
+  <td><code>move</code> closures that own their captures</td>
+</tr>
+<tr>
+  <td>Trusted</td>
+  <td>Low-level standard library</td>
+  <td><code>Fiber::new</code>, <code>resume</code>, <code>suspend</code>, <code>finish</code>; one context switch per architecture; <code>mmap</code>, <code>mprotect</code>, <code>munmap</code></td>
+</tr>
+<tr>
+  <td>Traits</td>
+  <td>Standard library</td>
+  <td><code>Net</code>, <code>Fs</code>, <code>Sleep</code>, <code>Spawn</code>, <code>Park</code>, <code>Shared</code>; <code>Io</code> for all of them</td>
+</tr>
+<tr>
+  <td>Runtimes</td>
+  <td>Standard library and others</td>
+  <td>Implementations of the traits</td>
+</tr>
+<tr>
+  <td>Libraries</td>
+  <td>Anyone</td>
+  <td>Code generic over the traits it uses</td>
+</tr>
+<tr>
+  <td>Program</td>
+  <td>The user</td>
+  <td>Creates a runtime and passes <code>io</code> down</td>
+</tr>
+</tbody>
+</table>
+<h2>The language feature: closures that own their captures</h2>
+<p>A runtime keeps a task's entry closure after <code>spawn</code> returns, which a
+Proverb closure may not do today.</p>
+<p>A closure literal written <code>move |params| body</code> captures by value only.
+Where a type parameter bounded by a trait with exactly one method is
+expected, it becomes an anonymous struct whose fields are its captures and
+which implements that trait. It is an ordinary value: it may be stored,
+moved and returned. It is <code>!Discard</code> if it captured anything linear.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>io.spawn(move |io| { let _ = handle(io, conn); })
+// an anonymous struct { conn: Conn } implementing Entry&lt;I&gt;, with run(self, io) as the body</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>The language learns no trait by name. The feature is set out in full
+in <a href="../../essays/owning-closures/index.html">owning closures</a>.</p>
+<h2>The trusted primitives</h2>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>trait Entry&lt;W&gt; {                               // what a fiber runs
+    type Out;
+    fn run(self, y: &amp;mut Yielder&lt;W&gt;) -&gt; Out;
+}
+
+#[derive(!Discard)]
+struct Fiber&lt;W, R&gt; { .. }                // a computation on its own stack
+
+impl&lt;W, R&gt; Fiber&lt;W, R&gt; {
+    fn new&lt;F: Entry&lt;W, Out = R&gt;&gt;(stack: Stack, f: F) -&gt; Fiber&lt;W, R&gt;
+
+    // Run until the fiber suspends or finishes. The world is lent for exactly this call.
+    fn resume(&amp;mut self, world: &amp;mut W) -&gt; (s: Step)
+        needs(@(!self.finished()))
+        gives(@(s === Finished &lt;==&gt; final(self).finished()))
+
+    fn finish(self) -&gt; (R, Stack)
+        needs(@(self.finished()))
+}
+
+struct Yielder&lt;W&gt; { .. }                           // a fiber&#39;s handle on whoever is running it
+
+impl&lt;W&gt; Yielder&lt;W&gt; {
+    fn world(&amp;mut self) -&gt; &amp;mut W                  // the world lent by the current resume
+    fn suspend(&amp;mut self)                          // back to the resumer; returns at the next resume
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>Behind <code>resume</code> and <code>suspend</code> is one context switch, written in assembly or
+with the C library's context functions. That switch is the only new
+machine-level code.</p>
+<h2>Why this is sound</h2>
+<p><strong>A fiber's own data is untouched while it is suspended.</strong> Its locals are on
+its own stack, which nothing else has a permission for. To the checker,
+<code>y.suspend()</code> is an ordinary call, and every fact about the fiber's own
+data survives it for the ordinary reason: nobody else could have written
+that data.</p>
+<p><strong>The world cannot be held across a suspension.</strong> <code>y.world()</code> is an
+accessor: it yields a place rooted in <code>y</code>, and <code>y</code> stays borrowed while
+that place is in use, whether for one statement or for the block of an
+alias (<a href="../../spec/03-values-and-places/index.html#values.alias">values.alias</a>). <code>y.suspend()</code>
+needs <code>&amp;mut y</code>. So a use of the world and a suspension cannot overlap.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>y.world().ready.push(id);       // the borrow of y ends with this statement
+y.suspend();                    // accepted
+
+let w = &amp;mut y.world();
+y.suspend();                    // rejected: y overlaps the alias w</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>On the other side, the scheduler's <code>&amp;mut world</code> is held by the <code>resume</code>
+call for exactly as long as the fiber runs. At every moment the world has
+one user.</p>
+<p><strong>Facts about the world do not survive a suspension.</strong> <code>suspend</code> takes
+<code>&amp;mut y</code>, so after it the checker knows nothing about what <code>y.world()</code>
+holds except what the world's type guarantees. An invariant on the world is
+a proof field of it, re-established by whoever changes it.</p>
+<p><strong>A fiber cannot be dropped half-run.</strong> Its stack may hold values that need
+dropping, linear values, and open places, and there is no unwinding to deal
+with them. So <code>Fiber</code> is <code>!Discard</code> and the only way to end one is
+<code>finish</code>, which needs it to have run to completion.</p>
+<h2>The I/O traits</h2>
+<p>The standard library defines what a runtime offers as several small
+traits. A function names the ones it uses.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>trait Sleep {
+    fn now(&amp;mut self) -&gt; Instant;
+    fn sleep(&amp;mut self, d: Duration) -&gt; Result&lt;(), Cancelled&gt;;
+}
+
+trait Net {
+    fn listen(&amp;mut self, port: u16) -&gt; Result&lt;Listener, IoError&gt;;
+    fn accept(&amp;mut self, l: &amp;Listener) -&gt; Result&lt;Conn, IoError&gt;;
+    fn read(&amp;mut self, c: &amp;Conn, buf: &amp;mut [u8]) -&gt; (r: Result&lt;usize, IoError&gt;)
+        gives(@(match r { Ok(n) =&gt; n &lt;= buf.len(), Err(_) =&gt; true }));
+    fn write(&amp;mut self, c: &amp;Conn, buf: &amp;[u8]) -&gt; Result&lt;usize, IoError&gt;;
+    fn close(&amp;mut self, c: Conn);
+}
+
+trait Fs { .. }                                // open, read_at, write_at, close
+
+trait Spawn {
+    fn spawn&lt;F: Entry&lt;Self, Out = ()&gt;&gt;(&amp;mut self, f: F) -&gt; Result&lt;(), F&gt;;
+}
+
+fn fetch&lt;I: Net + Sleep&gt;(io: &amp;mut I, addr: Addr) -&gt; Result&lt;Page, IoError&gt; { .. }</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p><code>Io</code> stands for all of them together. <code>Listener</code>, <code>Conn</code> and <code>File</code> are
+plain handles defined by the standard library, not by a runtime; every
+operation on them goes through <code>io</code>.</p>
+<p>Contracts belong to the traits, so a proof about a library holds on
+every runtime that implements them.</p>
+<p>Dispatch is static. A release build specializes a library to the runtime
+the program uses; there is no table of function pointers on the I/O path.</p>
+<h3>Park and wake</h3>
+<p>Queues, channels and task-level locks need to suspend the current task
+until another task says to continue. If each runtime had its own way, those
+structures would be written once per runtime. So the primitive is standard.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>trait Park {
+    fn me(&amp;mut self) -&gt; TaskId;
+    fn park(&amp;mut self) -&gt; Result&lt;(), Cancelled&gt;;   // suspend until woken
+    fn wake(&amp;mut self, t: TaskId);                 // a wake that arrives first is remembered
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<h3>State shared between tasks</h3>
+<p>Two tasks cannot both hold a queue: there are no shared references and no
+interior mutability. What they can share is one place lent to whichever of
+them is running. A runtime carries a user-chosen state alongside its own.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>trait Shared {
+    type S;
+    fn shared(&amp;mut self) -&gt; &amp;mut Self::S;          // lent until the next wait, by the exclusivity rule
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>A channel is then a plain queue and a list of waiting tasks, kept in <code>S</code>:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>struct Chan&lt;T&gt; { items: Deque&lt;T&gt;, waiting: Vec&lt;TaskId&gt; }
+
+fn recv&lt;I: Park + Shared&lt;S = App&gt;&gt;(io: &amp;mut I) -&gt; Result&lt;Job, Cancelled&gt; {
+    loop {
+        match io.shared().jobs.items.pop_front() {
+            Some(j) =&gt; return Ok(j),
+            None =&gt; {
+                let me = io.me();
+                io.shared().jobs.waiting.push(me);
+                io.park()?;
+            }
+        }
+    }
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>This is sound on one thread with no new rule. It is less convenient than
+channel endpoints passed around as values, which need the invariant rule.</p>
+<h3>Task results</h3>
+<p>A scheduler's queue holds tasks with different result types, and Proverb
+has no trait values. <code>Spawn</code> above therefore takes tasks that return
+nothing, and a task delivers its result by writing to the shared state.</p>
+<p>A typed <code>Task&lt;R&gt;</code> that is joined for its result needs the trusted layer to
+hide the result type inside the fiber and hand back a linear token that
+remembers it:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>perm ResultOf&lt;R&gt;(t: TaskId)                        // linear: this task will yield an R
+
+fn finish&lt;R&gt;(f: AnyFiber&lt;W&gt;) -&gt; (R, Stack)
+    needs(ResultOf&lt;R&gt;(f.id), @(f.finished()))</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>This is sketched, not designed.</p>
+<h2>Stacks</h2>
+<p>A stack is a library value passed to <code>Fiber::new</code>, so the policy belongs
+to the runtime or its user.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>impl Stack {
+    // Reserve `size` bytes of address space with a guard page below.
+    fn reserve(size: usize) -&gt; Option&lt;Stack&gt;
+    // Give committed pages back to the system, keeping the reservation.
+    fn trim(&amp;mut self)
+    fn release(self)
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p><code>reserve</code> is <code>mmap</code> and <code>mprotect</code>. The kernel commits a page when it is
+first written, so the library does nothing to grow a stack. Overrunning the
+reservation touches the guard page and the process aborts.</p>
+<ul>
+<li><strong>The C compiler must probe large frames</strong>, or a frame larger than a page
+can step over the guard.</li>
+<li><strong>Committed pages stay committed</strong> until <code>trim</code>, which a pool calls when
+a stack is returned to it.</li>
+<li><strong>Reservations should be small and adjacent.</strong> A separate large region
+per task costs a page of page tables per task; stacks of 64 KiB laid side
+by side share one such page among 32.</li>
+<li><strong>The kernel limits mappings per process</strong>, about 65,000 by default on
+Linux. A stack with a guard is two. A runtime reserves stacks in slabs or
+documents the setting.</li>
+</ul>
+<p>Stacks do not grow by being copied. That needs a check in every function's
+prologue and a precise map of every pointer into the stack, and Proverb
+emits C, which provides neither. Addresses are already abstract in the
+logic, so the obstacle is the backend and not the proofs.</p>
+<p>A bound on a task's stack use is sometimes provable, since recursion
+carries a decreasing measure. Sizing stacks from such a bound is not
+designed.</p>
+<h2>Runtimes in the standard library</h2>
+<p>The traits need implementations beside them, or libraries are written
+against whichever runtime becomes popular and the traits are bypassed.</p>
+<table>
+<thead>
+<tr>
+  <th>Runtime</th>
+  <th>What it does</th>
+  <th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>Blocking</code></td>
+  <td>Every operation is a blocking system call. No fibers; <code>spawn</code> runs the task to completion at once</td>
+  <td>Command-line programs use the same libraries with no scheduler</td>
+</tr>
+<tr>
+  <td><code>Local</code></td>
+  <td>Fibers on one OS thread, over epoll or kqueue</td>
+  <td>The default for servers until threads exist; the reference for the traits</td>
+</tr>
+<tr>
+  <td><code>Sim</code></td>
+  <td>Fibers on one thread with a virtual clock and an in-memory network, driven by a seed</td>
+  <td>Deterministic tests of whole systems under injected faults</td>
+</tr>
+</tbody>
+</table>
+<p><code>Sim</code> follows from the design at no extra cost: every effect a library has
+goes through <code>io</code>, so a simulated world is one more implementation.</p>
+<p>Faster or more specialized runtimes (io_uring, one per core) are separate
+libraries implementing the same traits.</p>
+<h2>A server</h2>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>fn serve&lt;I: Io&gt;(io: &amp;mut I, port: u16) -&gt; Result&lt;(), IoError&gt; {
+    let listener = io.listen(port)?;
+    loop {
+        let conn = io.accept(&amp;listener)?;                  // waits; other tasks run
+        let _ = io.spawn(move |io| { let _ = handle(io, conn); });
+    }
+}
+
+fn handle&lt;I: Net&gt;(io: &amp;mut I, conn: Conn) -&gt; Result&lt;(), IoError&gt; {
+    let mut buf = [0u8; 4096];                             // on this task&#39;s stack
+    loop {
+        let n = io.read(&amp;conn, &amp;mut buf)?;                 // borrowed across the wait
+        if n == 0 { return Ok(()); }
+        io.write_all(&amp;conn, &amp;buf[..n])?;
+    }
+}
+
+fn main() {
+    let mut rt = Local::new(());
+    rt.run(move |io| { let _ = serve(io, 8080); });
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<h2>Threads</h2>
+<table>
+<thead>
+<tr>
+  <th>Arrangement</th>
+  <th>Needs</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Tasks on one thread</td>
+  <td>What is described here</td>
+</tr>
+<tr>
+  <td>One runtime per core, sharing nothing</td>
+  <td>OS threads, and a marker for data that may move to another thread</td>
+</tr>
+<tr>
+  <td>A thread per task, or a pool</td>
+  <td>The marker, and mutexes and condition variables</td>
+</tr>
+<tr>
+  <td>Tasks scheduled across threads</td>
+  <td>The marker, and shared queues</td>
+</tr>
+</tbody>
+</table>
+<p>Mutexes and shared queues need the invariant rule. Lending the world to the
+running task does not extend across threads.</p>
+<h2>Compared with other languages</h2>
+<table>
+<thead>
+<tr>
+  <th></th>
+  <th>Go</th>
+  <th>Rust</th>
+  <th>Zig (<code>std.Io</code>)</th>
+  <th>Proverb</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Task</td>
+  <td>Own stack, grown by copying</td>
+  <td>Compiled state machine</td>
+  <td>Chosen by the <code>Io</code> implementation: OS threads or fibers</td>
+  <td>Own stack, fixed reservation</td>
+</tr>
+<tr>
+  <td>Runtime</td>
+  <td>In the language</td>
+  <td>Library</td>
+  <td>Library, passed as a value</td>
+  <td>Library, passed as a value</td>
+</tr>
+<tr>
+  <td>Marking a function</td>
+  <td>None</td>
+  <td><code>async</code>, <code>.await</code></td>
+  <td>An <code>io</code> parameter</td>
+  <td>An <code>io</code> parameter</td>
+</tr>
+<tr>
+  <td>Dispatch on I/O</td>
+  <td>Direct</td>
+  <td>Static</td>
+  <td>Through a table of pointers</td>
+  <td>Static</td>
+</tr>
+<tr>
+  <td>Preemption</td>
+  <td>Yes</td>
+  <td>No</td>
+  <td>No</td>
+  <td>No</td>
+</tr>
+<tr>
+  <td>Parallelism</td>
+  <td>Built in</td>
+  <td>With <code>Send</code> bounds</td>
+  <td>By implementation</td>
+  <td>One thread for now</td>
+</tr>
+<tr>
+  <td>Cancellation</td>
+  <td>Cooperative</td>
+  <td>Drop the future</td>
+  <td>Cooperative</td>
+  <td>Cooperative; a task cannot be dropped</td>
+</tr>
+<tr>
+  <td>Borrow across a wait</td>
+  <td>Not applicable</td>
+  <td>Needs <code>Pin</code></td>
+  <td>Unchecked</td>
+  <td>Checked, no extra rule</td>
+</tr>
+<tr>
+  <td>Shared state</td>
+  <td>Unchecked</td>
+  <td>Checked by types</td>
+  <td>Unchecked</td>
+  <td>Checked on one thread by exclusivity</td>
+</tr>
+<tr>
+  <td>Hidden dependence on a runtime</td>
+  <td>Not applicable</td>
+  <td>Common, through thread-local state</td>
+  <td>Not possible</td>
+  <td>Not possible</td>
+</tr>
+<tr>
+  <td>Idle task</td>
+  <td>About 2 KB</td>
+  <td>Often under 1 KB</td>
+  <td>A reservation of tens of MiB; about 8 KB resident, half of it page tables</td>
+  <td>About one page with packed reservations</td>
+</tr>
+</tbody>
+</table>
+<p>The design is closest to Zig's. It differs in static dispatch, in checking
+shared state and task completion, and in not offering compiled state
+machines as an implementation.</p>
+<p>What users of Zig's design have reported bears on this one:</p>
+<ul>
+<li>An <code>io</code> parameter on every function in a chain is argued to be function
+colouring by another name. The same is true here. The claim to make is
+&quot;an argument, not a keyword&quot;, not &quot;no colouring&quot;.</li>
+<li>The table of pointers is reported as measurable overhead. Static dispatch
+avoids it.</li>
+<li>Offering compiled state machines under the same trait is the part of
+Zig's design that is not finished. This design does not promise it.</li>
+<li>One large trait is awkward for programs that want part of it. Hence
+several small ones.</li>
+</ul>
+<h2>What it does not give</h2>
+<ul>
+<li><strong>Small tasks.</strong> A stack costs a page or more; a compiled state machine
+can be tens of bytes.</li>
+<li><strong>Deep recursion in a task</strong> beyond its reservation. It aborts.</li>
+<li><strong>Cancel by dropping.</strong></li>
+<li><strong>A blocking C call that does not block the scheduler.</strong></li>
+<li><strong>WebAssembly</strong>, and any target without a context switch.</li>
+<li><strong>Channels as values</strong>, until invariants exist.</li>
+</ul>
+<h2>The stackless alternative</h2>
+<p>Rust's form, where a function that can wait is compiled into a state
+machine, would need six changes:</p>
+<ol>
+<li><strong>A coroutine transform in the compiler.</strong> Each waiting function becomes
+an enum with one variant per wait, holding the locals live there, and a
+resume function.</li>
+<li><strong>Syntax bound to a trait</strong>, <code>async</code> and <code>await</code> or a <code>yield</code>. This
+is function colouring by keyword.</li>
+<li><strong>A way to name the state type.</strong> Each such function has its own
+anonymous type, so callers need opaque result types, and recursion needs
+boxing.</li>
+<li><strong>Trait values.</strong> A scheduler's queue holds tasks of different
+types. The fiber design avoids this because <code>Fiber::new</code> hides the entry
+closure's type on the stack.</li>
+<li><strong>A rule for borrows held across a wait.</strong> A task that waits while
+holding <code>&amp;mut x</code> from its caller is a value that contains a borrow.
+Either such a task is awaited where it is created and never stored, or
+<code>&amp;mut</code> across a wait is defined as moving the value in and back. Aliases
+into the task's own state need the state not to move once started.</li>
+<li><strong>Proof state at each wait.</strong> The facts and permissions held at a wait
+become logical fields of that variant, and the core calculus needs a
+semantics for resumable frames.</li>
+</ol>
+<p>The first and last are large. The three between them each reopen something
+the language has kept out. Two things would be simpler than in Rust: <code>&amp;mut</code>
+already means &quot;goes in and comes back&quot;, and a task holding a linear value
+across a wait would itself be linear, so cancel-safety would be a property
+of types.</p>
+<h2>Decisions needed</h2>
+<table>
+<thead>
+<tr>
+  <th>#</th>
+  <th>Decision</th>
+  <th>Recommendation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>C1</td>
+  <td><code>move</code> closures that own their captures and implement a one-method trait</td>
+  <td>Yes. Needed here and for stored callbacks</td>
+</tr>
+<tr>
+  <td>C2</td>
+  <td>Fibers: <code>Fiber</code>, <code>Yielder</code>, and their four trusted operations</td>
+  <td>Yes</td>
+</tr>
+<tr>
+  <td>C3</td>
+  <td>Functions that wait take an <code>io</code> argument; there is no <code>async</code> keyword</td>
+  <td>Yes</td>
+</tr>
+<tr>
+  <td>C4</td>
+  <td>A task is <code>!Discard</code>; cancellation is an error from the next wait</td>
+  <td>Yes</td>
+</tr>
+<tr>
+  <td>C5</td>
+  <td>Several small I/O traits in the standard library, with park and wake among them</td>
+  <td>Yes</td>
+</tr>
+<tr>
+  <td>C6</td>
+  <td>State shared between tasks is one user-chosen value lent by the runtime</td>
+  <td>Yes, until invariants exist</td>
+</tr>
+<tr>
+  <td>C7</td>
+  <td>Stacks are library values: reserved virtual memory with a guard page</td>
+  <td>Yes</td>
+</tr>
+<tr>
+  <td>C8</td>
+  <td>The standard library ships <code>Blocking</code>, <code>Local</code> and <code>Sim</code></td>
+  <td>Yes</td>
+</tr>
+<tr>
+  <td>C9</td>
+  <td>One OS thread at first</td>
+  <td>Yes, until threads are designed</td>
+</tr>
+<tr>
+  <td>C10</td>
+  <td>Compiled state machines</td>
+  <td>Not now</td>
+</tr>
+</tbody>
+</table>
+<h2>Not done</h2>
+<ul>
+<li>The contracts of the four primitives are sketched. <code>finished()</code> and the
+relation between a fiber's <code>resume</code> and its <code>Yielder</code> are informal.</li>
+<li>Fibers are not in the core calculus. The run-time semantics needs more
+than one stack and a step for the switch.</li>
+<li>Typed task results (<code>ResultOf</code>) are sketched.</li>
+<li>Combined bounds such as <code>I: Net + Sleep</code> and a trait that stands for
+several others are used here and not yet in the generics chapter.</li>
+<li><code>select</code>, timeouts, and waiting on several tasks are not written.</li>
+<li>How <code>Blocking</code> treats <code>park</code> with nothing to wake it is not decided.</li>
+<li>Nothing is measured. The figures for other languages are from the
+sources below.</li>
+</ul>
+<h2>Sources</h2>
+<ul>
+<li>Zig's <code>Io</code> interface and its implementations:
+<a href="https://lwn.net/Articles/1046084/">Zig's new plan for asynchronous programs</a>,
+<a href="https://kristoff.it/blog/zig-new-async-io/">Zig's New Async I/O</a>.</li>
+<li>Memory of one million parked fibers in Zig and Go:
+<a href="https://ziggit.dev/t/memory-of-1m-parked-io-evented-fibers-vs-go-goroutines/17739">Ziggit</a>.</li>
+<li>Stacks that start small and grow their reservation:
+<a href="https://ziggit.dev/t/zio-async-i-o-framework/12213?page=3">Zio</a>.</li>
+<li>Reception:
+<a href="https://ziggit.dev/t/async-stacks-and-colors-revisited/17259">Async, stacks and colors revisited</a>,
+<a href="https://ziggit.dev/t/discussion-about-io-and-zig/14033">Discussion about Io and Zig</a>.</li>
+</ul>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

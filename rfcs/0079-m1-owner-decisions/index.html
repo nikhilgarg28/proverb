@@ -1,0 +1,237 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RFC 0079: Owner decisions for retiring the old compiler (M1) · Proverb</title>
+<meta name="description" content="RFC 0079: Owner decisions for retiring the old compiler (M1) · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/rfcs/0079-m1-owner-decisions.md">View source ↗</a></div>
+<h1>RFC 0079: Owner decisions for retiring the old compiler (M1)</h1>
+<article><ul>
+<li><strong>Status:</strong> accepted</li>
+<li><strong>Issue:</strong> issues/m1-owner-decisions.md</li>
+<li><strong>Supersedes:</strong> none</li>
+</ul>
+<h2>Summary</h2>
+<p>To make the Chapter 13 compiler the only one (milestone M1, PR #242), the
+owner settled twelve questions on 2026-12-15. Several change what the
+specification says a program means. PR #242 builds them; this RFC states
+them as rules:</p>
+<ul>
+<li><strong>Decision 1</strong>: the condition of a logical <code>if</code> is a <code>bool</code>; a proposition
+is decided explicitly with the built-in form <code>decide!</code> (<code>logic.if</code>,
+<code>logic.decide</code>).</li>
+<li><strong>Decision 4</strong>: a runtime type parameter appears in a logical signature as
+its model, <code>ModelOf&lt;T&gt;</code>; a bare <code>T</code> needs a <code>Logical</code> class
+(<code>logic.fn.model</code>).</li>
+<li><strong>Decision 7</strong>: a statement that control flow cannot reach is an error
+everywhere (<code>ops.reachable</code>).</li>
+<li><strong>Decision 5</strong>: the C type names are aliases in <code>std::ffi</code>, and the header
+check spells them as C does (<code>trust.import.types</code>). The owner chose the
+module on 2026-12-16.</li>
+<li><strong>Decision 9</strong>: a borrowed pattern binding is read with ordinary place
+syntax; Chapter 31's examples drop their <code>*</code>.</li>
+</ul>
+<p>The examples of Chapters 5, 10, 11 and 41 that wrote a proposition as a
+logical condition are rewritten with <code>decide!</code>.</p>
+<h2>Motivation</h2>
+<p>The old compiler and Chapter 13 disagreed on these programs, and the
+specification did not decide between them:</p>
+<ul>
+<li><code>if n === 0</code> in logic was lowered implicitly to a decider. That ties
+boolean elimination to deciding a proposition without anything in the
+source to say so (026921).</li>
+<li><code>logic fn f&lt;T: Copy&gt;(x: T) -&gt; T</code> read a runtime <code>T</code> as a logical type
+(5ec2aa). Every runtime value can be observed through its model, so the
+bound neither suffices nor is needed.</li>
+<li><code>{ return x; x }</code> typed and ran, and proofs after a terminator were
+accepted.</li>
+<li>A C header could not be matched exactly. The C names had no declaration,
+<code>i64</code> is <code>int64_t</code>, which is <code>long</code> on the target, and <code>u8</code> is not <code>char</code>.</li>
+</ul>
+<h2>Design</h2>
+<p>The rules are as written in the chapters, in the table below. Each states
+the owner's decision; the examples are the decided outcomes.</p>
+<p><code>decide!</code> covers the propositions that the prelude can already decide:</p>
+<ul>
+<li>order and equality comparisons of numbers;</li>
+<li><code>===</code> and <code>==</code> of <code>bool</code>s;</li>
+<li>the connectives over those.</li>
+</ul>
+<p>It lowers to the prelude's deciders and adds no trust. General user-defined
+decidability is deferred (decision 1).</p>
+<p>Reachability uses only the written control flow: the typer's <code>!</code>. Nothing is
+constant folded, so <code>while true { }</code> can finish (decision 7).</p>
+<p>The C type names follow the selected target, as Rust's <code>core::ffi</code> does. A
+target is named by its triple, <code>arch-vendor-os[-env]</code>, and the triple
+decides the sign of <code>char</code> and the width of <code>long</code>: <code>char</code> is unsigned on
+aarch64, arm, PowerPC, RISC-V and s390x except on Apple and Windows
+targets, and <code>long</code> is 32 bits on Windows and on 32-bit targets. An
+architecture the compiler does not know is an error, not a guess. The
+header probe asserts that the target's C compiler has the same <code>char</code> and
+<code>long</code>, so a target and a C toolchain that disagree are caught at check
+(owner decision, 12-16).</p>
+<p>Core records which associated types a trait declares Copy, so a projection
+of one is Copy in Core as <code>gen.assoc.copy</code> already says at the surface, and
+an implementation's type for it must be Copy (<code>core.check.trait</code>).</p>
+<p>A rewrite's two terms are evaluated the same way as the propositions it
+compares, before <code>t</code> is looked for in them (<code>logic.rewrite.compare</code>).
+Otherwise a rewrite whose <code>t</code> is not already evaluated, such as
+<code>identity(0 + 1)</code> or a <code>let</code>-bound name, would silently never match
+(owner decision, 12-16).</p>
+<p>In an import block, <code>const</code> marks a pointer to a <code>const</code> value, one
+pointer level at a time (<code>const Ptr&lt;c_char&gt;</code> is <code>const char *</code>). It only
+changes the C spelling the header check compares; it adds no type
+(provisional, 12-17, register D126).</p>
+<h2>Interactions</h2>
+<ul>
+<li><code>logic.match.refine</code> is unchanged: a <code>match</code> on a logical value still
+refines each arm. A then branch of <code>if decide!(p)</code> knows <code>p</code>'s decider is
+<code>true</code>.</li>
+<li><code>logic.unreachable</code> is unchanged: <code>unreachable(_)</code> marks a path that the
+facts rule out. <code>ops.reachable</code> is about control flow, not about facts.</li>
+<li><code>trust.import.check</code> is unchanged; <code>trust.import.types</code> now says how the
+check spells the C names.</li>
+<li><code>values.match.modes</code> is unchanged; Chapter 31 states its consequence for
+borrowed bindings.</li>
+</ul>
+<h2>Prior art</h2>
+<p>Lean's <code>decide</code> and Rust's <code>bool::then</code> keep a decision procedure separate
+from a boolean choice. Rust rejects nothing as unreachable but warns
+(<code>unreachable_code</code>), and <code>core::ffi</code> declares the C names as aliases.</p>
+<h2>Unresolved questions</h2>
+<ul>
+<li>Whether <code>T: Logical</code> alone should be enough for a by-value parameter of a
+pure logic fn without <code>Copy</code>.</li>
+<li>Whether the <code>const</code> mark on a C pointer (D126, provisional) is confirmed.
+Its grammar line (<code>type1</code>, chapter 30) and its litmus examples follow
+in a design PR once the compiler on main parses the mark.</li>
+<li>Which further architectures the target table should name; each needs its
+C ABI's <code>char</code> sign and <code>long</code> width.</li>
+</ul>
+<h2>Known gaps</h2>
+<ul>
+<li><p>PR #242 does not yet evaluate a rewrite's terms before matching;
+<code>litmus/logic-rewrite/evaluated-source.accept.prvb</code> is recorded as a
+Chapter 13 gap there until that build lands.</p>
+</li>
+<li><p><code>litmus/gen-assoc/copy-projection-used-twice.accept.prvb</code> stops at a
+compiler bug in PR #242 (a Copy projection is moved); it is being fixed.</p>
+</li>
+<li><p><code>T: Logical</code> passed by value in a pure logic fn still needs <code>Copy</code>
+evidence in the compiler (ledger M1-44 and M1-125). The accept example
+writes <code>Logical + Copy</code> until that is fixed.</p>
+</li>
+<li><p>PR #242 does not yet accept <code>litmus/life-final/smaller-mut.accept.prvb</code>
+(<code>final!</code> of a <code>RefMut</code> in a postcondition) or
+<code>litmus/ops-pat/slice-ends.accept.prvb</code> (a slice pattern on a slice); both
+are recorded as Chapter 13 gaps there.</p>
+</li>
+</ul>
+<h2>Rules</h2>
+<table>
+<thead>
+<tr>
+  <th>Rule</th>
+  <th>Examples</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>logic.if</code></td>
+  <td><code>litmus/logic-decide/proposition-condition.reject.prvb</code>, <code>litmus/logic-decide/decided-condition.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>logic.rewrite.compare</code></td>
+  <td><code>litmus/logic-rewrite/evaluated-source.accept.prvb</code>, <code>litmus/logic-rewrite/different-value.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>core.check.trait</code></td>
+  <td><code>litmus/gen-assoc/copy-projection-used-twice.accept.prvb</code>, <code>litmus/gen-assoc/copy-item-not-copy.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>logic.decide</code></td>
+  <td><code>litmus/logic-decide/decided-condition.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>logic.fn.model</code></td>
+  <td><code>litmus/logic-fn-model/bare-runtime-parameter.reject.prvb</code>, <code>litmus/logic-fn-model/model-of-parameter.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>ops.reachable</code></td>
+  <td><code>litmus/ops-reachable/after-return.reject.prvb</code>, <code>litmus/ops-reachable/conditional-exits.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>logic.unreachable.logic</code></td>
+  <td>Example rewritten with decide! (decision 1); <code>litmus/logic-unreachable/empty-arm.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>life.final</code></td>
+  <td><code>litmus/life-final/smaller-mut.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>trust.import.contract</code></td>
+  <td><code>litmus/trust-import/contract-assumed.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>trust.import.types</code></td>
+  <td><code>litmus/trust-import/c-type-name.accept.prvb</code>, <code>litmus/trust-import/fixed-width-for-c-name.reject.prvb</code>; the const mark's examples land with the build PR (P0131 on a non-pointer type and outside an import block)</td>
+</tr>
+<tr>
+  <td><code>ops.pat.modes</code></td>
+  <td><code>litmus/ops-pat/borrowed-binding.accept.prvb</code>, <code>litmus/ops-pat/move-out-of-borrow.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>ops.pat.slice</code></td>
+  <td><code>litmus/ops-pat/slice-ends.accept.prvb</code>, <code>litmus/ops-pat/slice-unknown-index.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>gen.trait.contract.restate</code></td>
+  <td>Example contract rewritten with decide! (decision 1); <code>litmus/range-loops/restated-concrete.accept.prvb</code></td>
+</tr>
+</tbody>
+</table>
+<h2>Alternatives</h2>
+<ul>
+<li>Keep implicit deciding of comparisons in logical conditions: rejected by
+the owner, because a boolean choice and a decision procedure are different
+steps and the source should show both.</li>
+<li>Let <code>T: Copy</code> admit a runtime <code>T</code> in logic: rejected, because the model is
+what logic sees, and Copy says nothing about it.</li>
+<li>Warn on unreachable code instead of rejecting: rejected by the owner, for
+one rule in runtime, logical and proof code.</li>
+</ul>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

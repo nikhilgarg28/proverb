@@ -1,0 +1,478 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Choices for contracts: fungible entries and capabilities · Proverb</title>
+<meta name="description" content="Choices for contracts: fungible entries and capabilities · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/fungible-contracts.md">View source ↗</a></div>
+<h1>Choices for contracts: fungible entries and capabilities</h1>
+<article><ul>
+<li><strong>Kind:</strong> decision</li>
+<li><strong>Status:</strong> closed</li>
+<li><strong>Closed by:</strong> the owner's acceptance of RFC 0003 on 2026-12-08, after the F23 audit and a fresh review, with every review question answered as the log says</li>
+<li><strong>Blocks:</strong> permission lookup in elaboration (<code>elab.perm-search</code>); the threading proposal of pull request 39, which rests on calls taking permissions from scope; the contracts of <code>abort</code>, <code>assert</code>, the integer operators and the containers in <code>std</code>; what an entry may need</li>
+<li><strong>Rules:</strong> <code>fn.contract.only</code>, <code>fn.contract.discharge</code>, <code>fn.contract.return</code>, <code>perm.find</code>, <code>perm.state.choose</code>, <code>elab.perm-search</code>, <code>mem.trusted</code>, <code>ops.using</code>, <code>perm.fungible</code>, <code>perm.fungible.builtin</code>, <code>fn.contract.fungible</code>, <code>fn.contract.determined</code>, <code>fn.contract.determined.gives</code>, <code>fn.contract.find</code>, <code>fn.contract.find.choice</code>, <code>overview.rule.signatures</code>, <code>ops.split</code>, <code>ops.abort</code>, <code>ops.assert</code>, <code>ops.int.convert</code>, <code>mem.containers.sys</code>, <code>static.mut.acquire</code>, <code>trust.import.all-trusted</code>, <code>perm.root</code>, <code>fn.entry.roots</code>, <code>ops.abort.authority</code>, <code>ops.no-test</code>, <code>ops.as.value</code>, <code>ops.assurance</code>, <code>mem.alloc.heap</code>, <code>static.mut.globals</code>, <code>trust.import.roots</code></li>
+</ul>
+<h2>Question</h2>
+<p><a href="../../rfcs/0003-fungible-contracts/index.html">RFC 0003</a> requires
+<code>Fungible</code> for every <code>needs</code> and <code>gives</code> entry and determines each
+entry's type before consulting scope. The same channel carries authority
+for abort, system allocation and acquiring global mutable state. The
+initial grant is limited to the selected executable <code>main</code>. The second
+part also proposes proved bare arithmetic, explicit runtime tests and
+allocator-taking containers. The table records the live choices. The
+log keeps the earlier proposals and decisions.</p>
+<table>
+<thead>
+<tr>
+  <th>#</th>
+  <th>Question</th>
+  <th>Options</th>
+  <th>Recommended</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>F1</td>
+  <td>Is there an interface <code>Fungible</code>, built on <code>Logical</code>, whose law <code>same</code> says two values that exist together have one snapshot?</td>
+  <td>As proposed. Or the stronger property that a type has one value, which puts all state back into indices and reverses <code>perm.state</code>. Or another name: <code>Unique</code>, <code>Agree</code></td>
+  <td>As proposed</td>
+</tr>
+<tr>
+  <td>F2</td>
+  <td>Must every entry of <code>needs</code> and <code>gives</code> be <code>Fungible</code>?</td>
+  <td>Yes: any other permission is an ordinary parameter or result. Or only for lookup: another permission may be an entry, and is then always passed with <code>#</code></td>
+  <td>Yes</td>
+</tr>
+<tr>
+  <td>F3</td>
+  <td>What may fix an entry type?</td>
+  <td>Ordinary argument types, written generic arguments, passed entries or declared defaults fix generic arguments before lookup. An actual named result may determine an output entry (F9).</td>
+  <td>Scope and expected-result inference are excluded</td>
+</tr>
+<tr>
+  <td>F4</td>
+  <td>Of several candidates of one type, which is taken?</td>
+  <td>The one with no name that came into scope last, else the named one that came into scope last. Or the last, named or not. Or the first</td>
+  <td>The first of these</td>
+</tr>
+<tr>
+  <td>F5</td>
+  <td>Does elaboration call <code>same</code> where a lookup had several candidates, so that the equalities are known facts?</td>
+  <td>No: the programmer calls <code>same</code>, or passes a permission with <code>#</code>. Or yes</td>
+  <td>No</td>
+</tr>
+<tr>
+  <td>F6</td>
+  <td>Accepting the RFC retires one decided example, rewrites calls in six and withdraws one rule. Are all approved?</td>
+  <td>The seven examples as the RFC lists them under Rules, and <code>perm.state.choose</code> withdrawn with <code>Budget</code> passed as a parameter. Or keep them, which means C for F3 and &quot;only for lookup&quot; for F2</td>
+  <td>Approve all</td>
+</tr>
+<tr>
+  <td>F7</td>
+  <td>Under D the indices that the memory primitives leave to the permission found are explicit, and a call must fix them. How does each primitive have them written?</td>
+  <td>The declarations stand, and a call writes a generic argument, <code>cell_ref&lt;1&gt;(p)</code>, or passes the permission, <code>range_at(p, i) # (&amp;r)</code>. Or <code>cell_ref(p, f)</code> and <code>free(p, n)</code> take the index as an ordinary parameter and the range primitives take the permission. Or every primitive takes the permission as a parameter</td>
+  <td>The first, decided by the owner: fewer changes are better</td>
+</tr>
+<tr>
+  <td>F8</td>
+  <td>A generic parameter, logical or type, that no ordinary parameter mentions is fixed by a written generic argument, as in <code>size_of&lt;T&gt;()</code>. May it occur in an entry's type?</td>
+  <td>Yes, as an explicit parameter: a call fixes it with a generic argument or with an entry it passes with <code>#</code>, or leaves it to a declared default; a permission found in scope and an expected type never fix it. Or yes, fixed by a generic argument or a default only. Or yes for a type parameter only. Or no: every parameter in an entry is determined by an ordinary parameter, and a declaration that fails is rejected</td>
+  <td>The first, at the owner's direction</td>
+</tr>
+<tr>
+  <td>F9</td>
+  <td>May an entry's type mention an earlier entry, as a range whose bound is a field of one, and may a <code>gives</code> entry mention the <code>needs</code> entries?</td>
+  <td>Yes, with entries taken in order; an earlier entry's state is the same whichever permission is taken (<code>fn.contract.determined.gives</code>). Or no</td>
+  <td>Yes, at the owner's direction</td>
+</tr>
+<tr>
+  <td>F10</td>
+  <td>Where can the build grant root authority?</td>
+  <td>The selected executable <code>main</code> lists the roots it receives. An ordinary call discharges its contract.</td>
+  <td>A separately designated foreign entry is deferred</td>
+</tr>
+<tr>
+  <td>F11</td>
+  <td>How are the initial roots defined?</td>
+  <td>The specification declares the built-in permission types <code>Abort</code>, <code>Heap</code> and <code>Globals</code>.</td>
+  <td>Use the closed set</td>
+</tr>
+<tr>
+  <td>F12</td>
+  <td>Does <code>abort</code> take <code>&amp;Abort</code>, in the core as in the library, and <code>assert</code> with it?</td>
+  <td>Yes. Or <code>abort</code> stays free</td>
+  <td>Yes</td>
+</tr>
+<tr>
+  <td>F13</td>
+  <td>Does any built-in operation test at run time?</td>
+  <td>No: arithmetic, the compound assignments, a narrowing <code>as</code> and signed <code>MIN / -1</code> are proved, and a test is written. Or they stay tested and need <code>&amp;Abort</code>. Or the enclosing signature chooses, tested where it lists <code>Abort</code>. Or the scope chooses, proved where the bound is a known fact</td>
+  <td>No</td>
+</tr>
+<tr>
+  <td>F14</td>
+  <td>How is a test written, and how does one function serve a caller with a proof and a caller without?</td>
+  <td><code>Assurance</code>, a library interface with <code>Proved</code> and <code>Asserted</code>, named as a type argument, the bound a proof of <code>A::exempt() \|\| p</code>, and an <code>Asserted</code> caller stating <code>Asserted::exempt()</code> once with a lemma. Or the bound as an associated proof type with <code>intro</code> and <code>weaken</code>, which asks nothing of an <code>Asserted</code> caller. Or the assurance as an ordinary argument. Or two functions</td>
+  <td>The first, at the owner's direction</td>
+</tr>
+<tr>
+  <td>F15</td>
+  <td>What does <code>as</code> convert?</td>
+  <td>Integer types and <code>char</code> to <code>u32</code>, never changing a value, with no obligation where every source value fits and a proof otherwise; not bound to an interface. Or an interface a program implements</td>
+  <td>The first</td>
+</tr>
+<tr>
+  <td>F16</td>
+  <td>How are containers given memory?</td>
+  <td>One family, each taking its allocator at every call; <code>Allocator</code> has an associated permission <code>Needs</code>, and that of <code>System</code> is <code>Heap</code>; no container has <code>Drop</code>. Or <code>System</code> holds <code>Heap</code> by value and <code>Allocator</code> has no <code>Needs</code>. Or the everyday containers stay bound to the system allocator and keep <code>Drop</code></td>
+  <td>The first, at the owner's direction; its cost is cleanup</td>
+</tr>
+<tr>
+  <td>F17</td>
+  <td>Is there a <code>Host</code> root?</td>
+  <td>The current proposal covers abort, allocation and global mutable state.</td>
+  <td>Defer <code>Host</code> until a concrete host API needs it</td>
+</tr>
+<tr>
+  <td>F18</td>
+  <td>May a root permission be stored in a field?</td>
+  <td>Yes, as <code>perm.fields</code> says, with guarantees stated over reach. Or a class of types is barred from holding one</td>
+  <td>Yes</td>
+</tr>
+<tr>
+  <td>F19</td>
+  <td>Does <code>acquire</code> of a <code>static mut</code> need <code>&amp;Globals</code>?</td>
+  <td>Yes, as a gate on acquisition. Or <code>acquire</code> stays free</td>
+  <td>Yes</td>
+</tr>
+<tr>
+  <td>F20</td>
+  <td>Does a trusted import list the root of each operation it performs?</td>
+  <td>Yes. Or its contract says nothing of authority</td>
+  <td>Yes</td>
+</tr>
+<tr>
+  <td>F21</td>
+  <td>Does <code>debug</code> stay ambient?</td>
+  <td>Yes, as a named diagnostic exception. Or it needs a root</td>
+  <td>Yes</td>
+</tr>
+<tr>
+  <td>F22</td>
+  <td>Do ordinary defined C entries and callbacks receive roots?</td>
+  <td>Existing C entry and callback eligibility remain in effect.</td>
+  <td>Follow <code>trust.abi.definition</code> and <code>fn.pointer.from</code></td>
+</tr>
+<tr>
+  <td>F23</td>
+  <td>Which decided examples change and are those changes approved?</td>
+  <td>The <a href="../../issues/assurance-arithmetic/index.html">refreshed static inventory</a> identifies candidates. Check them against the new proof and authority path and list the actual changes.</td>
+  <td>Review before the operator switch</td>
+</tr>
+<tr>
+  <td>F24</td>
+  <td>In a development build, does a function generic in its assurance keep its test when given <code>Proved</code>?</td>
+  <td>Yes: one copy with a dictionary, and a test that cannot fire. Or such functions are specialized in development builds too</td>
+  <td>Yes</td>
+</tr>
+<tr>
+  <td>F25</td>
+  <td>Is <code>()</code> both a logical and a runtime type?</td>
+  <td>Yes, said in <code>types.logical</code>; it has one value and no size. Or a named empty permission, with the existing uses of <code>()</code> changed to it</td>
+  <td>Yes</td>
+</tr>
+</tbody>
+</table>
+<h2>Least committal choice</h2>
+<p>None is made. No accepted rule's text is changed, no decided example is
+touched and nothing is implemented. The proposed examples are written for
+the recommended options; a different choice for F2, F3, F4 or F7 changes
+them before the RFC is marked proposed.</p>
+<h2>Log</h2>
+<h3>2026-12-01, RFC 0003 drafted</h3>
+<p>Raised with the RFC, at the owner's request for a proposal and a pull
+request.</p>
+<p>In the conversation that led to it the owner said that <code>needs</code> and <code>gives</code>
+should hold only types that are both logical, so that they erase, and
+fungible, so that any value of the type may be passed; agreed that the
+interface builds on <code>Logical</code>; and preferred the name <code>Fungible</code> to
+<code>Agree</code>, <code>Unique</code>, <code>Singleton</code> and <code>Identical</code>. These are the recommended
+options of F1 and F2. They are decided when the owner decides this issue.</p>
+<p>The threading review raised the same question as
+<code>permission-interchangeability</code>, an issue on pull request 39's branch.
+This RFC is its third option. Whichever of the two is merged second closes
+or links the other.</p>
+<p>The examples are package cases under <code>litmus-packages/</code> and not files
+under <code>litmus/</code>, because a new file under <code>litmus/</code> changes the recorded
+results in <code>compiler/crates/*/tests/litmus.txt</code>, which a design pull
+request may not change. Pull request 39's <code>design-litmus-registration</code>
+describes the gap. The cases move to <code>litmus/</code> with the build work.</p>
+<h3>2026-12-01, RFC 0003 revised</h3>
+<p>The first draft recommended B for F3. The owner asked whether that
+defeated the point of the proposal, and then asked for A: the type of an
+entry is fixed before the scope is read. The RFC, the proposed rules and the
+examples now state A, with a new rule <code>fn.contract.fixed</code>. A makes four
+more decided examples change a call, listed in the RFC, and raises F7.</p>
+<p>The owner also asked that <code>gives</code> be treated as <code>needs</code> is: every entry
+<code>Fungible</code>, and found at a return without being named. Both were already
+proposed (<code>fn.contract.fungible</code>, and <code>fn.contract.find</code> in place of
+&quot;exactly one&quot; in <code>fn.contract.return</code>); three examples for <code>gives</code> were
+added.</p>
+<h3>2026-12-01, the expression question moved out</h3>
+<p>How an index that is an expression is written as a generic argument was F7
+of the revision above. At the owner's request it is tracked on its own, as
+<a href="../../issues/generic-argument-expressions/index.html">generic-argument-expressions</a>, and does
+not block this RFC. F7 is now the owner's next question: whether 1 can be
+the fraction <code>cell_ref</code> uses when none is written.</p>
+<h3>2026-12-01, the full fraction is written</h3>
+<p>The owner decided what was F7: a read of a wholly owned cell writes its
+fraction, <code>*cell_ref&lt;1&gt;(p)</code>, and the library is not changed for it. An
+example with a written 1 was added. Defaults for generic parameters, which
+would spare the 1, are to come later and are tracked as
+<a href="../../issues/generic-parameter-defaults/index.html">generic-parameter-defaults</a>. The owner
+asked that both that and the expression question stay out of RFC 0003. F1
+to F6 remain.</p>
+<h3>2026-12-01, the type of an entry is read from the signature</h3>
+<p>The owner proposed a stronger form of F3: the type of an entry should be
+derivable from the function's signature without looking at a call, so a
+<code>needs</code> or <code>gives</code> entry whose type the ordinary parameters and results do
+not determine is disallowed, and what is not determined moves into the
+ordinary inputs and outputs. The owner asked for the pull request to be
+brought up to that discussion. The RFC, the proposed rules and the
+examples now state it as D: <code>fn.contract.determined</code> replaces
+<code>fn.contract.fixed</code>, and no example writes a generic argument, so the
+written 1 of the entry above is now an ordinary argument, <code>cell_ref(p, 1)</code>.</p>
+<p>D rejects the declarations of <code>cell_ref</code>, the range primitives, <code>free</code> and
+<code>Scope::exit</code> as they stand, and changes eight decided examples where A
+changed five. It raises F7, F8 and F9, which the owner has not answered;
+the examples follow the recommended option of each.</p>
+<h3>2026-12-02, the capability proposal folded in</h3>
+<p>The owner asked that this pull request take in the capability proposal of
+pull request 37 and become a single proposal about <code>needs</code> and <code>gives</code>.
+The RFC, the proposed rules and the examples now have a second part, with
+nine more rules and thirty more package cases, and F10 to F25.</p>
+<p>In the conversations that led to it the owner said: an entry declaring
+what it needs, and being given the language's permissions that way, is
+right (F10); storing a capability is acceptable (F18); the operating
+system has two levels, subsystems and bundles (F17); every built-in
+operation should be proved, with arithmetic and <code>as</code> written as the
+proved form and a test always written, so that the compiler has no special
+case for a tested form (F13); the names are <code>Assurance</code>, <code>Asserted</code> and
+<code>Proved</code> (F14); <code>as</code> rejects a pair of types outside its set, converts
+directly where every value fits and otherwise means the proved narrowing
+(F15); and every collection takes its allocator, with no separate
+allocator-taking family (F16). The owner was content with <code>()</code> either way
+(F25). These are the recommended options, and are decided when the owner
+decides this issue.</p>
+<p>Three things in the second part are the writer's and not the owner's. The
+bound is written <code>A::exempt() || p</code>, a proposition, where the discussion
+had an associated proof type; that form needs no associated type that
+takes a proposition, and lets <code>linear</code> carry a bound through a generic
+function. The assurance is an ordinary argument, where the discussion had
+a type argument, because <code>fn.contract.determined</code> with the recommended F8
+rejects the other. And <code>System</code> is made from <code>Heap</code> and holds it, since
+with one family the allocator argument already says where memory comes
+from.</p>
+<p>F11, F12, F19 to F22 and F24 carry over the recommendations of pull
+request 37 as it stood after its review. F23 is new: the decided examples
+the second part changes have been counted and not read.</p>
+<h3>2026-12-02, the owner on type arguments and on <code>Heap</code></h3>
+<p>The owner was not content with an assurance passed as an ordinary
+argument, and asked for a rule that still fixes each entry's type from the
+call. The rule proposed, and agreed to, is F8's other answer made strict:
+a type parameter in an entry's type that no ordinary parameter determines
+is explicit, written at every call and never inferred. A logical parameter
+is treated as before. <code>fn.contract.determined</code>, the RFC and the examples
+now say so. The example <code>under-associated-type</code>, which expected a
+declaration to be rejected, is replaced by <code>type-parameter-written</code> and
+<code>type-parameter-not-written</code>, which accept the declaration and reject the
+call that leaves the type out.</p>
+<p>The owner agreed to three things with it. The assurance is a type
+argument: <code>a.add&lt;Asserted&gt;(b)</code>, and <code>a + b</code> is <code>a.add&lt;Proved&gt;(b)</code>. A
+caller that asserts states <code>Asserted::exempt()</code> once with a lemma, in
+preference to the associated proof type. And <code>Allocator</code> keeps an
+associated permission <code>Needs</code>, with <code>System</code> of no size and its <code>Needs</code>
+being <code>Heap</code>. The owner asked what holding <code>Heap</code> in <code>System</code> bought and
+whether <code>Needs</code> should stay on the interface for other allocators; holding
+a root by value does not compose, since a second holder has nothing to
+hold. This reverses the writer's choice recorded in the entry above. That
+a runtime holds <code>Host</code> by value has the same fault and is left as it is,
+noted in the RFC.</p>
+<h3>2026-12-02, one rule for both kinds of parameter</h3>
+<p>The owner asked why a logical parameter was treated differently from a
+type parameter, and on hearing that the difference was one of convenience
+and not of meaning, asked for one rule. <code>fn.contract.determined</code> now says
+that a generic parameter of either kind in an entry's type is determined
+by an ordinary parameter or is explicit. The declarations that the
+earlier text rejected, <code>fn read_one&lt;f: Frac&gt;(p: Ptr&lt;u8&gt;)</code> and
+<code>fn touch&lt;k: Lifetime&gt;()</code>, are accepted, and a call writes <code>f</code> or <code>k</code>.
+The three examples that expected those declarations to be rejected
+(<code>undetermined-fraction</code>, <code>undetermined-lifetime</code>, <code>undetermined-in-gives</code>)
+are replaced by examples that accept the written call and reject the call
+that leaves the parameter out.</p>
+<p>The owner added two things. A parameter that is not written and has a
+default is taken to be the default, unless the call states otherwise; the
+rule says so, and which parameters may declare a default stays with
+<a href="../../issues/generic-parameter-defaults/index.html">generic-parameter-defaults</a>. And a <code>gives</code>
+entry may draw on the <code>needs</code> entries as well as on parameters and
+results; this is the new rule <code>fn.contract.determined.gives</code>, which also
+answers F9 as recommended.</p>
+<p>Two readings here are the writer's. A permission passed with <code>#</code> still
+fixes no parameter: the same permission taken as an ordinary parameter
+does that already. And F7 keeps its recommendation, ordinary parameters
+for the memory primitives, since the uniform rule permits the generic form
+and the ordinary one takes any expression today.</p>
+<h3>2026-12-02, a passed entry fixes a parameter</h3>
+<p>The entry above records, as the writer's reading, that a permission
+passed with <code>#</code> fixes no parameter. The owner disagreed: an entry the
+caller passes explicitly should discharge the obligation, and a generic
+parameter should be derivable from it. <code>fn.contract.determined</code> now says
+that a call fixes an explicit parameter with a generic argument or with a
+passed entry whose type shows it, that the two must agree where both are
+given, and that only what the call does not write, a permission found in
+scope or an expected type, is never used. Two examples were added,
+<code>entry-passed</code> and <code>entry-passed-disagrees</code>.</p>
+<p>This applies to an entry a call passes. At a return the function's
+parameters are already fixed, so a <code>gives</code> entry that the body gives
+explicitly has nothing to fix. With it the declarations of the memory
+primitives could stand as they are; F7 now lists that option and keeps
+its earlier recommendation for the owner to revisit.</p>
+<h3>2026-12-02, F7 decided; the design locked; the build to start</h3>
+<p>The owner decided F7: the declarations of the memory primitives stand,
+and a call writes a generic argument or passes the permission, because
+fewer changes are better. <code>Scope::exit</code> is treated the same way. Five
+decided examples change where eight did; three that pass their permission
+with <code>#</code> are untouched. Four package cases that called a primitive with an
+ordinary index now write a generic argument or pass the permission.</p>
+<p>The owner said the proposal is to be considered locked, asked for the
+build to start in a separate pull request, and said the RFC will be marked
+accepted once the implementation is trusted, the two then landing one
+after the other. The RFC's status is left <code>draft</code>: no fresh-session
+adversarial review has been done, and F23, the reading of the decided
+examples that the second part changes, is still owed. The build pull
+request is stacked on this one and says that it implements rules that are
+not yet accepted.</p>
+<h3>2026-12-06, owner reconciles contracts with generic scopes</h3>
+<p>The owner retained <code>Fungible</code> and type determination before lookup for
+both contract channels. A normal call can use a full positional <code>#</code> list
+or pass a named subset. Named output binding can likewise leave the other
+outputs unnamed. A checked <code>()</code> argument retains its contract slot. An
+exclusive tuple requirement uses an actual tuple place of that type and
+counts as one argument. Associated authority lists and variadic contracts
+are deferred. Implicit scope hooks use the same deterministic lookup as
+ordinary calls for eligible fungible permissions. The pinned token is
+passed separately.</p>
+<p>The owner accepted the initial grant at the selected <code>main</code> and the
+current C callback boundary. The first three roots are <code>Abort</code>, <code>Heap</code> and
+<code>Globals</code>. A separately designated foreign entry and <code>Host</code> are later work.
+Earlier draft fixtures that assumed ambient foreign-entry grants or <code>Host</code>
+were replaced by cases at the narrowed boundary. The source for unit
+arguments of generated calls is tracked in
+<a href="../../issues/contract-unit-at-generated-calls/index.html">contract-unit-at-generated-calls</a>.</p>
+<p>The six milestones were placed before the previous library ranking in
+<a href="../../issues/compiler-foundations/index.html">compiler foundations</a>. This reconciliation
+keeps the F23 audit and adversarial review outstanding until they run.</p>
+<h3>2026-12-06, owner confirms omitted unit</h3>
+<p>The call can supply an omitted unit entry without a local unit value in
+scope. Scope hooks and bare proved operators use this ordinary contract
+rule. The checked argument and positional arity are retained. The
+<a href="../../issues/contract-unit-at-generated-calls/index.html">generated-call issue</a> records the
+decision.</p>
+<h3>2026-12-06, F6 fixture migration review</h3>
+<p>Rechecked the current primitive calls. The existing selector inside
+<code>nested-ownership</code> belongs on <code>cell_ref</code>, and the snapshot rejection
+should supply the fraction so it still reaches the authority error.
+The migration now has one retirement and six rewrites. Their paths and
+changes are listed under Rules in RFC 0003. Submission of the draft
+leaves all decided fixtures intact.</p>
+<h3>2026-12-08, fresh-session adversarial review</h3>
+<p>A review in a separate session read the RFC, chapter 18, its examples,
+the linked issues and the accepted chapters it revises. It found three
+blockers, eight should-fix items and four nits.</p>
+<p>Fixed on the branch: the revision table names <code>mem.alloc.trait</code> (not
+<code>mem.alloc.interface</code>), adds <code>mem.containers</code> (<code>VecIn</code> spelled <code>Vec</code>),
+<code>ops.int.div</code> and the end of &quot;no checked variants&quot; in <code>ops.assert</code>, says
+that <code>abort!()</code> is a call of <code>abort</code> whose <code>&amp;Abort</code> is found as any
+<code>needs</code> entry is, and drops the row for &quot;entry obligations of the
+executable launcher&quot;, which no accepted rule defines. The entry examples
+moved to <code>src/main.prvb</code>, so <code>main</code> is the selected entry, and two
+rejected examples were added (a root listed twice, a borrowed root). Two
+fungible examples passed <code>&amp;a</code> where <code>a: &amp;T</code> and now pass <code>a</code>. The
+monotonicity claim is limited to the permission step. The F23 reading
+gained the missed <code>Vec&lt;T&gt;</code> users, the schematic <code>Set</code>/<code>String</code> users and
+the retirement of <code>perm-ambiguous</code>. Nits corrected: six rewrites, not
+four; roots are <code>Discard</code>; this review is recorded.</p>
+<p>Answered without change: <code>extern-cannot-request-root</code> cites
+<code>trust.abi.definition</code> as the rule <code>fn.entry.roots</code> defers to.
+<code>trust.import.roots</code> counts only the operation the import performs; what
+it does inside the host is part of that operation (<code>perm.root</code>).
+<code>perm.fungible.same.kind</code>'s purity branch stays untestable until purity
+is designed, as the RFC's open questions say.</p>
+<p>Put to the owner: whether a trusted import may give a root it was not
+given; whether <code>Abort</code> covers every ending other than returning from the
+entry, <code>exit</code> included; whether a generated test entry is a grant point;
+how <code>Termination::report</code> obtains <code>Abort</code>; that an operator lowers to a
+proved core primitive with the meaning of <code>add&lt;Proved&gt;</code>; and whether
+agreement of indices in <code>fn.contract.determined</code> is a proof obligation.</p>
+<h3>2026-12-08, owner, answers to the review</h3>
+<p>The owner agreed with the recommendations on five of the six questions:
+<code>Abort</code> covers every ending other than returning from the entry, C
+<code>exit</code> and <code>_exit</code> and an ending signal included; a generated test entry
+is a grant point as <code>main</code> is; <code>Termination::report</code> needs <code>&amp;Abort</code>, which
+the harness passes; an operator means what its <code>Proved</code> method means but
+lowers to a proved core primitive with no dictionary and no branch; and
+agreement of indices in <code>fn.contract.determined</code> is an obligation
+discharged as a hole. The revisions of <code>test.permissions</code>,
+<code>test.termination</code> and <code>builtin.assert</code> (its fatal diagnostic is part of
+<code>abort</code>) are added to the table. Still open: whether a trusted import may
+give a root it was not given.</p>
+<h3>2026-12-08, owner, trusted imports and roots</h3>
+<p>The owner agreed that a trusted import may not give a root, or a value of
+a type that holds one, unless its <code>needs</code> block takes that root by value.
+Added as <code>trust.import.roots.give</code>, checked on the declaration, with one
+accepted and two rejected package examples. All six questions from the
+review are settled.</p>
+<h3>2026-12-08, owner, acceptance</h3>
+<p>The owner accepted RFC 0003. Before accepting, the owner agreed that the
+guarantee &quot;does not end the process&quot; holds up to exhausting the stack, as
+it does up to <code>debug</code>, and that further roots for the host (<code>Stdio</code>, <code>Fs</code>,
+<code>Net</code>, <code>Env</code>, <code>Clock</code>, <code>Random</code>, <code>Process</code>, <code>Threads</code> later, and a
+catch-all <code>Host</code>), with <code>Heap</code> widened to all memory from the operating
+system, follow in a separate RFC that extends <code>perm.root</code>. The decided
+examples change as the F23 audit lists when the build lands.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

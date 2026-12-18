@@ -1,0 +1,191 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ownership, constants and zero-sized storage · Proverb</title>
+<meta name="description" content="Ownership, constants and zero-sized storage · Essays · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop active" href="../../essays/index.html">Essays</a><a class="desktop " href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../essays/index.html">Essays</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/core-semantics.md">View source ↗</a></div>
+<h1>Ownership, constants and zero-sized storage</h1>
+<article><ul>
+<li><strong>Status:</strong> accepted</li>
+</ul>
+<h2>Problem</h2>
+<p>A linear ticket with no permission fields still represents an obligation.
+Opening it to change a plain field cannot discharge that obligation. A
+runtime move may leave its old bytes intact, so absence of an interpreter
+error is not evidence that ownership was respected.</p>
+<p>Likewise, <code>256</code> is not a <code>u8</code> constant, even though a host integer can hold
+it. Two empty tickets in adjacent slots occupy zero bytes but remain two
+owned values. Physical storage alone is not enough to describe either
+constant typing or logical cell ownership.</p>
+<h2>Decisions</h2>
+<p>The accepted decisions are C1-C16 and C16a in
+<a href="../../issues/core-semantics-reconciliation/index.html">the reconciliation task</a>.
+The issue records retain the examples and alternatives considered.</p>
+<ul>
+<li>The independent Rust kernel is checked against Lean. Full proof-term
+support remains M5 work; choosing it does not implement it.</li>
+<li>Charters prove that their empty stake is valid. The ledger
+invariant holds even at assets with no deeds.</li>
+<li>Ownership is accounted for in checking and the extended semantics.
+Normal returns consume or transfer every linear obligation, including
+obligations without permissions. Runtime moves remain ordinary reads.</li>
+<li>Struct construction installs fields in an open destination, then packs.
+Open permission fields retain their actual types; sibling-dependent
+compatibility is checked at pack. Whole values have all required active
+components initialized.</li>
+<li>Opening preserves an explicit enclosing <code>!Discard</code> obligation.
+Explicit by-value destructuring consumes it while retaining field
+obligations. Independent mutable field borrows update the enclosing
+whole; dependent paths open as <a href="../../essays/core-contents/index.html">core-contents</a> requires.</li>
+<li>Unborrowed plain locals may merge whole and moved-out states as
+unavailable. Nonplain and borrowed states still agree.</li>
+<li>Permission contents remain state with stable type indices. A mutation
+does not turn an old proof into a proof about the new state.</li>
+<li>Holds, scopes, explicit keys and dynamic lifetime freshness follow
+<a href="../../essays/core-contents/index.html">core-contents</a>, including nested release ordering and
+conservative deed pinning.</li>
+<li>Runtime integer constants carry their resolved width and signedness.
+Source checking diagnoses range errors; core checking independently
+validates the serialized constant.</li>
+<li>Empty runtime values have size zero and alignment one. Required effects
+and ownership remain. Logical cells use an erased origin and slot/path,
+separate from byte addresses, with origin creation derived from Create.</li>
+</ul>
+<h2>Alternatives and costs</h2>
+<p>Runtime move flags could detect some checker defects but would add code
+and storage. Static accounting keeps lowered programs free of those
+costs. A blanket requirement to open every mutated struct is simpler but
+unnecessarily invalidates independent whole values. Tracking affected
+dependencies preserves unrelated facts while rejecting stale ones.</p>
+<p>One-byte empty values simplify C emission but impose payload storage on
+zero-cost abstractions. Genuine zero size instead requires explicit
+logical provenance and omission of empty fields, parameters and results
+where the backend representation needs it. It does not broaden which
+types may cross a foreign interface.</p>
+<h2>Rules</h2>
+<table>
+<thead>
+<tr>
+  <th>Rule</th>
+  <th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>perm.charter.empty</code></td>
+  <td>Empty ownership is valid</td>
+</tr>
+<tr>
+  <td><code>perm.invariant</code></td>
+  <td>Every asset satisfies the ledger invariant</td>
+</tr>
+<tr>
+  <td><code>core.sound.statement</code></td>
+  <td>Linear obligations are consumed or transferred on normal exit</td>
+</tr>
+<tr>
+  <td><code>core.ghost.linear</code></td>
+  <td>Ownership accounting is ghost state</td>
+</tr>
+<tr>
+  <td><code>core.ctx.initialized</code></td>
+  <td>Whole values have every required initialized component</td>
+</tr>
+<tr>
+  <td><code>core.check.construct</code></td>
+  <td>Permission-bearing construction installs fields then packs</td>
+</tr>
+<tr>
+  <td><code>core.check.put</code></td>
+  <td>An open permission field retains its actual type</td>
+</tr>
+<tr>
+  <td><code>core.check.pack</code></td>
+  <td>Packing validates dependent field types</td>
+</tr>
+<tr>
+  <td><code>core.check.destruct</code></td>
+  <td>Explicit destruction consumes the enclosing obligation</td>
+</tr>
+<tr>
+  <td><code>core.check.end</code></td>
+  <td>Plain fields cannot hide an unconsumed enclosing obligation</td>
+</tr>
+<tr>
+  <td><code>values.open.owned</code></td>
+  <td>Open owned values retain enclosing obligations</td>
+</tr>
+<tr>
+  <td><code>values.open.join</code></td>
+  <td>Plain locals may merge as unavailable</td>
+</tr>
+<tr>
+  <td><code>types.literal.range</code></td>
+  <td>Source literals fit their resolved types</td>
+</tr>
+<tr>
+  <td><code>core.check.literal</code></td>
+  <td>Core independently validates typed literals</td>
+</tr>
+<tr>
+  <td><code>types.zero-size</code></td>
+  <td>Empty runtime payload has zero size and alignment one</td>
+</tr>
+<tr>
+  <td><code>mem.cell.identity</code></td>
+  <td>Logical cells differ even at equal byte addresses</td>
+</tr>
+<tr>
+  <td><code>mem.cell.origin</code></td>
+  <td>Create supplies an origin together with ownership</td>
+</tr>
+<tr>
+  <td><code>mem.cell.operations</code></td>
+  <td>Pointer and range operations preserve cell provenance</td>
+</tr>
+<tr>
+  <td><code>mem.retype</code></td>
+  <td>Retyping transfers authority between logical views</td>
+</tr>
+</tbody>
+</table>
+<h2>Implementation status</h2>
+<p>This record specifies accepted behavior, not a completed soundness proof.
+The reconciliation task tracks the model, compiler, standard library,
+litmus and lowering work and must report unsupported fragments explicitly.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

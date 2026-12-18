@@ -1,0 +1,140 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Identity and ownership of zero-sized memory cells · Proverb</title>
+<meta name="description" content="Identity and ownership of zero-sized memory cells · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/zero-sized-cell-identity.md">View source ↗</a></div>
+<h1>Identity and ownership of zero-sized memory cells</h1>
+<article><ul>
+<li><strong>Kind:</strong> decision</li>
+<li><strong>Status:</strong> closed</li>
+<li><strong>Closed by:</strong> the owner's C16a decision in the core-semantics review on 2026-12-01</li>
+<li><strong>Blocks:</strong> completing C16's zero-sized layout semantics and the core-semantics section's pull request</li>
+<li><strong>Rules:</strong> <code>mem.model</code>, <code>mem.layout</code>, <code>mem.deeds</code>, <code>mem.frac</code>, <code>mem.empty</code>, <code>mem.retype</code>, <code>mem.lend</code></li>
+</ul>
+<h2>Question</h2>
+<p>C16 chooses size zero and alignment one for empty runtime values. How are
+distinct zero-sized cells identified by pointers and memory permissions?</p>
+<p><code>Addr</code> currently consists of a block and a byte offset. Cell <code>i</code> starts
+at <code>i * size_of&lt;T&gt;()</code>, and <code>PointsTo&lt;T&gt;(a, frac)</code> identifies a cell by
+address. With zero stride, adjacent elements share a byte address. Two
+empty <code>!Discard</code> tickets, or two values holding different erased
+permissions, must nevertheless remain distinct owned values. Equality of
+their byte addresses must not collapse their ownership or allow either
+one to be taken twice.</p>
+<p>Retyping also needs an explicit rule: a zero-cell byte range is available
+from nothing, while <code>as_cells&lt;T&gt;(p, n)</code> currently turns <code>n * size_of&lt;T&gt;()</code>
+bytes into <code>n</code> cells. For zero-sized <code>T</code>, byte ownership alone cannot
+identify a particular collection of logical slots or justify duplicate
+authority over already initialized slots.</p>
+<h2>Options</h2>
+<ol>
+<li>Separate logical cell identity from physical byte address. Track a
+logical origin and slot/path in the pointer and permission model,
+erased at runtime. Distinct slots may share a byte address. Define
+creation, offset, casts, ranges, retyping and lending consistently so
+equal physical addresses do not exchange ownership of distinct slots.
+This preserves generic memory APIs and zero payload storage, but
+requires a broader memory-model and contract revision.</li>
+<li>Restrict the current address-based raw-cell APIs to positive-sized
+types. Handle zero-sized values through places and separate storage
+APIs. This keeps more of the current raw memory model, but complicates
+generic containers and means APIs such as <code>with_cell</code> do not uniformly
+support all types.</li>
+</ol>
+<h2>Decision</h2>
+<p>Choose option 1: separate logical cell identity from physical byte
+address, with an erased logical origin and slot/path in the pointer and
+permission model. Distinct slots may share a byte address without sharing
+their ownership. Copies of a pointer preserve its logical identity, and
+distinct elements retain distinct identities. Introduce no runtime
+identity counter, extra pointer word or per-element byte solely to
+distinguish empty slots.</p>
+<p>Creation, offset, casts, ranges, retyping and lending must preserve the
+relationship between logical cells, physical storage and ownership.
+An identity by itself is not an ownership permission, and choosing a new
+label cannot authorize aliasing existing storage or duplicating a live
+cell's authority. This extends generic memory APIs to zero-sized types;
+it does not restrict them to positive-sized types.</p>
+<p>Reconcile the representation and contracts through
+<a href="../../issues/core-semantics-reconciliation/index.html">core-semantics-reconciliation</a>.</p>
+<h2>Accepted identity-creation mechanism</h2>
+<p>An unspecified <code>Nat</code> result alone does not establish freshness: returning
+zero on every call satisfies such a signature. A pure zero-argument
+<code>logic fn</code> would in fact have equal results by <code>logic.fn.kinds</code>.</p>
+<p>Build the identity-creation mechanism as an erased library resource step
+over the existing <code>Create</code> rule in <code>perm.rules</code>, which promises a fresh
+opaque <code>Loc&lt;R&gt;</code> and a token for it. Create one logical origin for a new
+storage region together with its ownership permission; identify its cells
+by that origin and their index/path rather than minting an unrelated
+identity for every element. Expose opaque logical identities rather than
+depending on a public numerical encoding.</p>
+<p>Freshness is guaranteed by the resource-step semantics and contracts,
+with corresponding Lean obligations, not by fresh variable names or a
+proof of the exact number returned. A counter may supply fresh origins
+in the ghost model, but no identity counter, allocation or additional
+pointer word is introduced in generated code. Identity creation must
+preserve the ownership conditions for storage; a fresh label alone never
+authorizes access to existing storage.</p>
+<p>This reuses the existing trusted rule rather than adding a new primitive
+for an unconstrained <code>Nat</code>. The wrapper's spelling and concrete encoding
+are implementation details within these requirements. Reusing <code>Create</code>
+does not by itself prove the revised memory model sound: the existing
+ledger proof checks creation at an empty location, so historical
+freshness and memory provenance must be verified explicitly during
+reconciliation rather than inferred from that proof.</p>
+<h2>Log</h2>
+<h3>2026-12-01, C16 follow-up during the core-semantics review</h3>
+<p>Raised after the owner chose genuine zero-sized values. Inspection of
+<code>mem.model</code>, <code>mem.layout</code>, <code>mem.frac</code> and <code>mem.retype</code> exposed the remaining
+identity and authority question. Record it as C16a and resolve it before
+treating the section's design as complete; implementation stays deferred.</p>
+<h3>2026-12-01, owner, core-semantics review (C16a)</h3>
+<p>The owner accepted option A/1, erased logical cell identity independent
+of physical address, and asked whether a previously discussed
+<code>mint() -&gt; Nat</code> with no result proof could provide it. Record the identity
+choice; distinguish the remaining API discussion from the accepted
+semantic requirements. Implementation and validation remain deferred.</p>
+<h3>2026-12-01, owner, C16a identity-creation mechanism</h3>
+<p>The owner accepted the recommended erased library resource step built on
+<code>Create</code>: an opaque fresh origin plus ownership, with indexed/path-based
+cell identities and no generated runtime ID machinery. No separate
+unconstrained <code>mint() -&gt; Nat</code> primitive is needed. This completes the
+core-semantics section's interactive decisions; implementation and
+validation remain in the reconciliation task.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

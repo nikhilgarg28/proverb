@@ -1,0 +1,196 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RFC 0071: An entry&#39;s kind follows its type once known · Proverb</title>
+<meta name="description" content="RFC 0071: An entry&#39;s kind follows its type once known · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/rfcs/0071-entry-kind-held.md">View source ↗</a></div>
+<h1>RFC 0071: An entry&#39;s kind follows its type once known</h1>
+<article><ul>
+<li><strong>Status:</strong> accepted</li>
+<li><strong>Issue:</strong> issues/entry-kind-held.md</li>
+<li><strong>Supersedes:</strong> none</li>
+</ul>
+<h2>Summary</h2>
+<p>A <code>needs</code> entry may be declared over a runtime type that is not yet
+known: a type parameter or an associated type of one, as in
+<code>fn fail(..) -&gt; ! needs(&amp;Self::Token)</code>. Whether such an entry is a
+permission or a logical value is decided where the type becomes known,
+when a call or an implementation replaces the signature's type parameters:
+a permission where the type is a permission type, a logical value of the
+type's model where it is any other known type, and otherwise still opaque.
+Generic code passes an opaque entry on as it passes a permission, and never
+inspects or duplicates it.</p>
+<p>Accepting this RFC adds <code>core.entry.held</code> and the logical type <code>held T</code> to
+chapter 13 (<code>core.syntax.types</code>). It records the owner's decision E1 of
+2026-12-13 (option 2 of the issue). The rule, its Lean model, the Rust
+checker and elaboration are built on <code>claude/std-rows-agent3</code> and merged into
+<code>claude/project-thread-ql41c5</code> (634d270d5, with the call settlement of the
+follow-up commit); what was run is listed under Unresolved questions.</p>
+<h2>Motivation</h2>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>pub trait Assurance {
+    type Token: ?Discard + Fungible;
+    fn fail&lt;p: Prop&gt;(b: @(Self::bound(p)), h: @(!p)) -&gt; ! needs(&amp;Self::Token);
+}
+impl Assurance for Proved   { type Token = ();    fn fail&lt;..&gt;(..) -&gt; ! needs(&amp;()) { .. } }
+impl Assurance for Asserted { type Token = Abort; fn fail&lt;..&gt;(..) -&gt; ! needs(&amp;Abort) { abort() } }</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>Before this RFC, elaboration fixed an entry's kind from its declared type
+alone. <code>&amp;Self::Token</code> is no permission type, so the trait's entry was a
+logical value, while <code>Asserted</code>'s <code>&amp;Abort</code> is a permission: the core
+rejected <code>Asserted::fail</code> as not having the trait's signature, and std's
+<code>Asserted</code> stayed uncovered. Giving every permission type a model would
+not help, because <code>()</code> and <code>Abort</code> would then have the same model and the
+entry still needs to be a permission at one and a value at the other.</p>
+<h2>Design</h2>
+<p><code>needs(&amp;T)</code> with <code>T</code> a type parameter or an associated type of one is
+elaborated to an entry of type <code>held m</code>, <code>m</code> the model type of <code>T</code>, and
+the signature records <code>T</code> for it. Replacing the signature's type
+parameters, by a call's type arguments or an implementation's types,
+settles each such entry with <code>T</code> normalized:</p>
+<ul>
+<li><code>T</code> a permission type (<code>Abort</code>, <code>K&lt;..&gt;(..)</code>): a permission of that
+type, taken by the entry's mode;</li>
+<li><code>T</code> with no type parameter or associated type left: a logical value of
+<code>T</code>'s model type, passed as a term (<code>()</code> passes <code>()</code>);</li>
+<li>otherwise opaque, still <code>held T</code>: passed only as a variable or place of
+the same type <code>held T</code>, by the entry's mode; a <code>val</code> one is consumed.
+Its snapshot is a value of the model type, which the logic may read.
+No rule makes or duplicates one.</li>
+</ul>
+<p>A trait member's entry is compared with an implementation's after <code>Self</code>
+and the associated types are replaced (<code>core.check.trait</code>), so
+<code>Asserted::fail</code>'s <code>&amp;Abort</code> matches. A generic function
+<code>fn through&lt;G: Guard&gt;(..) needs(&amp;G::Token)</code> passes its own opaque entry to
+<code>G::check</code>, and a caller of <code>through::&lt;Loud&gt;</code> passes its <code>Abort</code>, a caller
+of <code>through::&lt;Quiet&gt;</code> the value <code>()</code>.</p>
+<p>The kind is not the source type's: a <code>needs(&amp;u32)</code> entry is a logical
+value as before, and a permission type's entry a permission. A permission
+step's values over a type parameter stay logical values (they are not
+<code>needs</code> entries).</p>
+<h2>Rules</h2>
+<table>
+<thead>
+<tr>
+  <th>Rule</th>
+  <th>Examples</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>core.entry.held</code></td>
+  <td><code>litmus/core-semantics/entry-over-associated-type.accept.prvb</code>, <code>litmus/core-semantics/entry-kind-mismatch.reject.prvb</code></td>
+</tr>
+</tbody>
+</table>
+<p>The Lean kernel litmus (<code>KernelLitmus.lean</code>, <code>heldCases</code>) has eight cases:
+a permission entry, a value entry, an implementation whose entry kind does
+not match, an opaque entry passed on, an opaque entry passed as a term
+(rejected), and a generic function's opaque entry settled at a call as a
+permission, as a value, and passed a term where it is a permission
+(rejected). They are exported to <code>litmus-chapter13/</code>.</p>
+<h2>Interactions</h2>
+<table>
+<thead>
+<tr>
+  <th>Area</th>
+  <th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Types and interfaces</td>
+  <td>None: the source types are unchanged.</td>
+</tr>
+<tr>
+  <td>Contracts, logic and proofs</td>
+  <td>An opaque entry's snapshot is its type's model; no proof sees more of it.</td>
+</tr>
+<tr>
+  <td>Ownership and permissions</td>
+  <td>An opaque entry is linear until settled, since it may be a linear permission.</td>
+</tr>
+<tr>
+  <td>Erasure and runtime behavior</td>
+  <td>None: entries are erased as before.</td>
+</tr>
+<tr>
+  <td>Modules, compilation and caching</td>
+  <td><code>FnSig</code> gains <code>held</code>, written only when not empty, so existing serialized programs keep their form.</td>
+</tr>
+<tr>
+  <td>C interoperability</td>
+  <td>None.</td>
+</tr>
+<tr>
+  <td>Diagnostics</td>
+  <td>A mismatch is the existing signature error (<code>core.check.trait</code>, <code>core.check.call</code>).</td>
+</tr>
+<tr>
+  <td>Trust model and Lean model</td>
+  <td>Lean first: <code>KTy.held</code>, <code>FnSig.held</code>, <code>settleSig</code>/<code>substSig</code>, <code>Decls.settle</code>.</td>
+</tr>
+</tbody>
+</table>
+<h2>Alternatives</h2>
+<ul>
+<li>Keep the kind fixed by the declared type (status quo): <code>Asserted</code> stays
+uncovered, and any trait whose associated type may be a permission is
+unusable.</li>
+<li>Give every type in such a position the unit model and always pass a
+permission: wrong for value types such as <code>()</code> or <code>u32</code>, which callers
+hold as values; it special-cases more types instead of deciding by the
+type (the owner's question of 01:17Z).</li>
+</ul>
+<h2>Prior art</h2>
+<p>Rust has no such distinction: a capability is an ordinary value. Systems
+with erased capability parameters (e.g. Effekt's capabilities) decide by
+the capability's type at instantiation, as here.</p>
+<h2>Unresolved questions</h2>
+<p>None open for the owner. Run on the build: the Lean kernel litmus (424
+programs as specified), the Rust Core corpus (738), the elaboration tests,
+and std coverage (<code>Asserted::fail</code>, <code>weaken</code> and its implementation now
+covered). <code>gives</code> entries over unknown types are not part of this rule;
+none exists in std.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

@@ -1,0 +1,163 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RFC 0038: Core forms for abort, a proof of False and primitive obligations · Proverb</title>
+<meta name="description" content="RFC 0038: Core forms for abort, a proof of False and primitive obligations · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/rfcs/0038-core-abort-absurd-prim-bounds.md">View source ↗</a></div>
+<h1>RFC 0038: Core forms for abort, a proof of False and primitive obligations</h1>
+<article><ul>
+<li><strong>Status:</strong> accepted</li>
+<li><strong>Issue:</strong> issues/core-abort-absurd-prim-bounds.md</li>
+<li><strong>Supersedes:</strong> none</li>
+</ul>
+<h2>Summary</h2>
+<p>Three core rules that carry accepted source rules into the core
+(chapter 13). <code>abort &amp;k</code> aborts with a borrowed root permission <code>Abort</code>
+(RFC 0003, <code>ops.abort.authority</code>). <code>absurd t</code> ends a path with a proof of
+<code>False</code>; it is what <code>unreachable(p)</code> and a loop no <code>break</code> leaves lower
+to. A proved primitive's proof parameter must have exactly the obligation
+of <code>ops.by.prop</code> (RFC 0036), which the core computes itself. No source
+syntax changes. All three are built in the Lean model and the Rust core
+checker on PR #126 and run in the chapter 13 corpus (266 programs).</p>
+<h2>Motivation</h2>
+<p>Without <code>abort &amp;k</code>, the core had a bare <code>abort</code> that anything could reach,
+which RFC 0003 forbids. Without <code>absurd</code>, a dead end (the leaf of an
+exhaustive match, a loop that never exits) could only be written as an
+abort, which needs <code>&amp;Abort</code> a function may not have. And a proved
+primitive took a proof of whatever type elaboration wrote, so a wrong
+declaration would let <code>a + b</code> be proved by <code>True</code>.</p>
+<h2>Design</h2>
+<p><code>abort &amp;k</code> requires <code>k</code> in <code>L</code> with the root type <code>Abort</code>, not held by
+<code>&amp;mut</code>; <code>k</code> is borrowed, not consumed. A permission of another type, even
+<code>Heap</code>, is rejected.</p>
+<p><code>absurd t</code> requires <code>t : @False</code> by the kernel and ends the path like a
+result of type <code>!</code>. Nothing is compiled for it. A loop that no <code>break</code>
+leaves has an exit parameter <code>@False</code>, so the statement after it is
+<code>absurd</code> of that parameter.</p>
+<p>For a proved primitive, the core states the obligation over the operands'
+models: <code>PSigma.fst</code> of each snapshot, a <code>Nat</code> or an <code>Int</code>. <code>a &lt; b</code> on
+<code>Nat</code> is <code>Nat.le (Nat.succ a) b</code> and <code>!p</code> is <code>p -&gt; False</code>. The declared
+proof parameter's type must convert to it. Built so far: unsigned <code>+</code>
+(<code>a + b &lt; 2^W</code>), <code>-</code> (<code>b &lt;= a</code>), <code>*</code>, <code>/</code> and <code>%</code> (<code>b != 0</code>); signed <code>/</code>
+and <code>%</code> (<code>b != 0 &amp;&amp; !(a == MIN &amp;&amp; b == -1)</code>) and negation (<code>a != MIN</code>); a
+narrowing conversion from an unsigned type. The rest (signed <code>+ - *</code>,
+<code>&lt;&lt;</code>, conversions from signed types) need <code>Int</code> order or arithmetic or
+<code>pow2</code> in the kernel's prelude; until it has them the core checker rejects
+them, an implementation gap tracked in the issue. A
+conversion that cannot fail owes nothing and is never proved.</p>
+<h2>Rules</h2>
+<table>
+<thead>
+<tr>
+  <th>Rule</th>
+  <th>Examples</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>core.check.abort</code></td>
+  <td><code>litmus-packages/core-forms/abort-borrows-abort.accept.json</code>, <code>litmus-packages/core-forms/abort-borrows-heap.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>core.check.absurd</code></td>
+  <td><code>litmus-packages/core-forms/unreachable-false.accept.json</code>, <code>litmus-packages/core-forms/loop-without-break.accept.json</code>, <code>litmus-packages/core-forms/unreachable-true.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>core.check.prim</code></td>
+  <td><code>litmus-packages/core-forms/proved-add-obligation.accept.json</code>, <code>litmus-packages/core-forms/proved-add-other-proposition.reject.json</code></td>
+</tr>
+</tbody>
+</table>
+<p>The core checks of each rule also run in the chapter 13 corpus, built by
+<code>lean/Proverb/CoreSpec/KernelLitmus.lean</code>: 4 abort, 2 absurd and 13 proved
+primitive programs in <code>litmus-chapter13/</code>.</p>
+<h2>Interactions</h2>
+<table>
+<thead>
+<tr>
+  <th>Area</th>
+  <th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Types and interfaces</td>
+  <td>None in source.</td>
+</tr>
+<tr>
+  <td>Contracts, logic and proofs</td>
+  <td>A proof of a proved primitive is checked against <code>ops.by.prop</code> by the kernel, so the typer and the kernel check it independently.</td>
+</tr>
+<tr>
+  <td>Ownership and permissions</td>
+  <td><code>abort</code> borrows <code>Abort</code>; it is never consumed.</td>
+</tr>
+<tr>
+  <td>Erasure and runtime behavior</td>
+  <td><code>abort &amp;k</code> is the process abort; <code>absurd</code> compiles to nothing (unreachable).</td>
+</tr>
+<tr>
+  <td>Modules, compilation and caching</td>
+  <td>None.</td>
+</tr>
+<tr>
+  <td>C interoperability</td>
+  <td>None.</td>
+</tr>
+<tr>
+  <td>Diagnostics</td>
+  <td>Core errors only; elaboration never produces them for a well-typed program.</td>
+</tr>
+<tr>
+  <td>Trust model and Lean model</td>
+  <td>Both checkers implement all three; the corpus compares them.</td>
+</tr>
+</tbody>
+</table>
+<h2>Alternatives</h2>
+<p>Keep a bare <code>abort</code> as the dead end: contradicts <code>ops.abort.authority</code>.
+Trust the proof parameter's declared type: puts the soundness of every
+proved primitive on elaboration. State the obligation with <code>&lt;=</code> against
+<code>MAX</code> instead of <code>&lt;</code> against <code>2^W</code>: works, but differs from <code>ops.by.prop</code>'s
+wording, which the typer emits.</p>
+<h2>Prior art</h2>
+<p>Lean's <code>absurd</code> and <code>False.elim</code>; Rust MIR's <code>Unreachable</code> terminator.</p>
+<h2>Unresolved questions</h2>
+<p>None beyond the issue's C1 and C2. Next: <code>Int</code> order and arithmetic and
+<code>pow2</code> in the kernel prelude, to state the remaining obligations.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

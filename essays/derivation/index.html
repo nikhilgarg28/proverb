@@ -1,0 +1,232 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deriving implementations · Proverb</title>
+<meta name="description" content="Deriving implementations · Essays · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop active" href="../../essays/index.html">Essays</a><a class="desktop " href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../essays/index.html">Essays</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/derivation.md">View source ↗</a></div>
+<h1>Deriving implementations</h1>
+<article><ul>
+<li><strong>Status:</strong> accepted</li>
+</ul>
+<h2>The problem</h2>
+<p>A user struct needs <code>Eq</code>, <code>Ord</code>, <code>Hash</code> and <code>Clone</code>, and writing them by
+hand is tedious. In Proverb it is worse than tedious: each of these
+traits has laws, so a hand-written implementation includes proofs (for
+<code>Ord</code>, that the lexicographic order on the fields is a total order).</p>
+<p>Proverb has no macros. So where do structural implementations come from?</p>
+<h2>What other languages do</h2>
+<p>There are three families.</p>
+<table>
+<thead>
+<tr>
+  <th>Family</th>
+  <th>Languages</th>
+  <th>How a derivation is defined</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Closed list</td>
+  <td>Swift (<code>Equatable</code>, <code>Hashable</code>, <code>Codable</code>), Haskell's built-in <code>deriving</code>, Go (comparison is built in)</td>
+  <td>By the compiler, for a fixed set of traits</td>
+</tr>
+<tr>
+  <td>Macros</td>
+  <td>Rust (<code>#[derive]</code>), OCaml (ppx), Lean (deriving handlers)</td>
+  <td>By code that generates code</td>
+</tr>
+<tr>
+  <td>Structural representation</td>
+  <td>Haskell (<code>Generic</code>), Scala 3 (<code>derives</code> with <code>Mirror</code>), Zig and D (compile-time reflection)</td>
+  <td>By ordinary library code that works on the shape of a type</td>
+</tr>
+</tbody>
+</table>
+<p>The closed list tends not to last. Swift started there and added macros
+later. Haskell started there and added <code>Generic</code>. The end state is either
+macros or a structural representation.</p>
+<h2>The structural representation</h2>
+<p>Every struct is, structurally, a product of its fields, and every enum a
+sum of its variants. The compiler can expose that:</p>
+<ul>
+<li>For each type <code>T</code> that asks for it, a representation type <code>Rep&lt;T&gt;</code> built
+from a small fixed vocabulary: <code>Unit</code>, <code>Pair&lt;A, B&gt;</code>, <code>Either&lt;A, B&gt;</code>, and a
+wrapper carrying a field or variant name.</li>
+<li>Two conversions, <code>to_rep</code> and <code>from_rep</code>, with proofs that they are
+inverse.</li>
+</ul>
+<p>A derivable trait is then implemented once, by its author, for the
+vocabulary:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>impl Ord for Unit { .. }
+impl&lt;A: Ord, B: Ord&gt; Ord for Pair&lt;A, B&gt; { .. }        // lexicographic, with the law proofs
+impl&lt;A: Ord, B: Ord&gt; Ord for Either&lt;A, B&gt; { .. }      // left before right, with the law proofs</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>and transported to any type whose representation implements it:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>derive impl&lt;T: Structure&gt; Ord for T where Rep&lt;T&gt;: Ord {
+    logic fn le(a, b) -&gt; Prop { Rep&lt;T&gt;::le(to_rep(a), to_rep(b)) }
+    ..                                                 // laws follow from the representation&#39;s
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>A <code>derive impl</code> is a blanket implementation that applies only to a type
+that asks for it. Coherence is unaffected, because nothing is implemented
+for a type that did not ask.</p>
+<h2>Why this fits Proverb better than a closed list</h2>
+<ol>
+<li><strong>The proofs are written once, in the library.</strong> With a closed list the
+compiler must generate, for every struct, a proof that its lexicographic
+order is transitive. That is proof generation inside the compiler, and
+it has to be specified for each trait on the list. With a structural
+representation the proof is an ordinary lemma about <code>Pair</code>, checked once.</li>
+<li><strong>The language knows no trait by name.</strong> That is the design rule
+elsewhere (<code>overview.rule.traits</code>).</li>
+<li><strong>Users can make their own traits derivable</strong>: a serializer, a
+printer, a hasher with a different scheme.</li>
+</ol>
+<h2>What it costs</h2>
+<ul>
+<li><strong>A new kind of implementation.</strong> <code>derive impl</code> is a restricted blanket
+implementation, which the language otherwise does not have.</li>
+<li><strong>A fixed vocabulary of representation types</strong> that the compiler must
+know, and generated conversions for each type.</li>
+<li><strong>Development builds are slower for derived code.</strong> A derived comparison
+goes through generic code for pairs under dictionary passing. A release
+build specializes it away.</li>
+<li><strong>Error messages</strong> mention <code>Pair&lt;A, Pair&lt;B, C&gt;&gt;</code> unless care is taken.</li>
+</ul>
+<h2>The shape is a view, not a copy</h2>
+<p>Other languages with this mechanism convert a value into its
+representation. Proverb cannot do that for a method that takes <code>&amp;self</code>: the
+representation of a borrowed <code>Point</code> would be a pair of references, and no
+value contains a reference. So the shape of a value is reached through
+accessors over the same memory, by <code>&amp;</code> and by <code>&amp;mut</code>, and built or taken
+apart by value. The compiler defines the shape types and so can guarantee
+that the view costs nothing.</p>
+<h2>Models and their relations</h2>
+<p><code>#[derive(Model)]</code> is not a <code>derive impl</code>: it declares a new logical type,
+which a shape-based implementation cannot do. The compiler provides it.
+<code>#[model(derive(..))]</code> then asks for derived relations on that type.</p>
+<p>A derived runtime <code>PartialEq</code> has a contract to meet: it must return whether
+the models are equivalent. When the model and its equivalence are derived
+too, all three follow one shape and the contract holds. With a hand-written
+model the derived comparison may disagree with it, and is rejected.</p>
+<h2>How far it reaches</h2>
+<p>Serializing and deserializing both follow from a type's shape, with formats
+as ordinary libraries; this is how the generic JSON libraries of Haskell
+and Scala work. Two things it does not cover:</p>
+<ul>
+<li><strong>Per-field options</strong>, such as a different name on the wire or a field to
+skip. They need a way to attach constants to a field in its shape. This
+is not designed.</li>
+<li><strong>Deserializing without copying</strong>, which needs values that contain
+references.</li>
+</ul>
+<p>It does not make new named types, new functions with new names, or embedded
+languages, and it does not check a format string.</p>
+<h2>Compile time</h2>
+<p>No macro is compiled or run, but the compiler resolves and, in a release
+build, specializes nested generic code for each derived type. The
+equivalent mechanisms in Haskell and Scala are known for slow compilation.
+A development build passes dictionaries and does not specialize, which
+compiles quickly and runs derived code more slowly.</p>
+<h2>Surface</h2>
+<p>Classes and derived implementations are written in one attribute, as in
+Rust (<a href="../../rfcs/0004-rust-spellings/index.html">RFC 0004</a>). The compiler derives the
+classes, <code>Copy</code>, <code>Logical</code> and <code>!Discard</code>; the other names go through the
+shape:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>#[derive(Copy, Model, PartialEq, Eq, Hash)]
+#[model(derive(PartialEquiv, Equiv))]
+struct Point { x: i32, y: i32 }</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>The attribute is not a macro: the names in it are traits with a
+<code>derive impl</code>, or <code>Model</code>. The language already has attributes
+(<code>#[decreases(e)]</code>).</p>
+<h2>Decisions</h2>
+<table>
+<thead>
+<tr>
+  <th>Decision</th>
+  <th>Reason</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Derivation by structural representation, from the first version</td>
+  <td>The proofs of laws are written once, in the library, and the compiler knows no trait by name</td>
+</tr>
+<tr>
+  <td>The shape is a view over the same memory</td>
+  <td>No value contains a reference</td>
+</tr>
+<tr>
+  <td><code>#[derive(Model)]</code> is provided by the compiler</td>
+  <td>It declares a type</td>
+</tr>
+<tr>
+  <td>Classes and derived traits in one <code>#[derive]</code> list</td>
+  <td>Rust's spelling (<a href="../../rfcs/0004-rust-spellings/index.html">RFC 0004</a>), which first kept classes after a colon; the compiler derives the classes and the shape gives the rest</td>
+</tr>
+</tbody>
+</table>
+<h2>Not done</h2>
+<ul>
+<li>The shape types' accessors and their layout guarantee are not written out.</li>
+<li>Constants attached to fields, for per-field options.</li>
+<li>No derived implementation has been written in full with its law proofs.</li>
+</ul>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

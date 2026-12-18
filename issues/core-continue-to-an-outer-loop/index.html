@@ -1,0 +1,78 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A `continue` to an outer loop from inside an inner loop is not checked · Proverb</title>
+<meta name="description" content="A `continue` to an outer loop from inside an inner loop is not checked · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/core-continue-to-an-outer-loop.md">View source ↗</a></div>
+<h1>A `continue` to an outer loop from inside an inner loop is not checked</h1>
+<article><ul>
+<li><strong>Kind:</strong> soundness</li>
+<li><strong>Status:</strong> closed</li>
+<li><strong>Closed by:</strong> the pull request that changed the loop rule in <code>lean/Proverb/Check.lean</code> and both core checkers</li>
+<li><strong>Rules:</strong> <code>core.check.loop</code></li>
+</ul>
+<h2>What is wrong</h2>
+<p>The model accepts this program, and so do both of the compiler's core checkers, which follow it:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>t = mint()                 // a linear ticket
+loop A {
+    loop B {
+        redeem(move t)     // consumes the ticket
+        continue A
+    }
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>The second time round <code>A</code>, <code>t</code> is moved-out and is redeemed again. The same body without the inner loop is the litmus program &quot;loop consumes a linear value each time round&quot;, which is rejected.</p>
+<h2>Why</h2>
+<p>In <code>lean/Proverb/Check.lean</code>, the rule for <code>loop</code> checks the body with the list of states that reached a <code>continue</code> set to empty, and when the loop is done restores the list it was given: <code>conts := a.conts</code>. A <code>continue A</code> met while checking <code>B</code> is put on <code>B</code>'s list and discarded with it, so <code>A</code> never compares that state with its entry state. A <code>break</code> to an outer loop is kept, because that list is filtered by label and not replaced.</p>
+<h2>What a correction looks like</h2>
+<p>When a loop is done, keep the states on its list whose label is not its own, in front of the list it was given. The change is one line in the model and the same line in <code>reference::check</code> and <code>check</code>. It needs a litmus program for it (the one above, rejected), which fails today.</p>
+<h2>Where it was found</h2>
+<p>Reading the loop rule while rewriting the compiler's core checker. Confirmed by running both checkers on the program: <code>cargo xtask check-core</code> prints <code>accept</code> twice. No litmus program and no random program has a <code>continue</code> to an outer loop, so nothing noticed.</p>
+<h2>Log</h2>
+<h3>2026-11-30, the core checker rewrite</h3>
+<p>Found and recorded. Not corrected in that pull request: the rewrite's test is that it decides what the model decides, and a change to what the model decides is a change of its own.</p>
+<h3>2026-11-30, corrected</h3>
+<p>With the owner's go-ahead. When a loop is done, the states that reached a <code>continue</code> of another label are kept, in the model, in <code>reference::check</code> and in <code>check</code>. Two litmus programs were added to the model: the program above, rejected, and a counting loop that continues to the outer loop from the inner one, accepted, which returns 3 when run. 52 of 52 litmus programs behave as specified; 20,000 random programs, no disagreement between the three checkers. With the correction taken back out of the compiler's checker, the rejected program is the one disagreement.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

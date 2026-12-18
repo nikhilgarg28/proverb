@@ -1,0 +1,203 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RFC 0073: Arguments choose among the implementations of one trait · Proverb</title>
+<meta name="description" content="RFC 0073: Arguments choose among the implementations of one trait · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/rfcs/0073-argument-directed-trait-members.md">View source ↗</a></div>
+<h1>RFC 0073: Arguments choose among the implementations of one trait</h1>
+<article><ul>
+<li><strong>Status:</strong> accepted</li>
+<li><strong>Issue:</strong> issues/argument-directed-trait-members.md</li>
+<li><strong>Supersedes:</strong> none</li>
+</ul>
+<h2>Summary</h2>
+<p>When a type has several methods of one name and every one is a member of
+the same trait at different trait arguments (<code>impl Truncate&lt;u8&gt; for u16</code>,
+<code>impl Truncate&lt;i8&gt; for u16</code>), a call of that name is a call of the trait's
+member with the receiver type as <code>Self</code> and the trait's arguments found
+from the call's arguments. <code>u16::truncate(3u8)</code> then means
+<code>&lt;u16 as Truncate&lt;u8&gt;&gt;::truncate(3u8)</code>. Today <code>mod.method.clash</code> makes the
+call ambiguous (P0219). Candidates from different traits, or an inherent
+method among them, are unchanged.</p>
+<p>The owner chose this on 2026-12-13 (issue A1), for the standard library's
+<code>Truncate&lt;S&gt;</code>, whose <code>T::truncate(x)</code> spelling he chose the same day.</p>
+<h2>Motivation</h2>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>trait Truncate&lt;S&gt; { fn truncate(x: S) -&gt; Self; }
+impl Truncate&lt;u8&gt; for u16 { .. }
+impl Truncate&lt;i8&gt; for u16 { .. }
+
+fn f() -&gt; u16 { u16::truncate(3u8) }   // P0219 today: `u16` has 2 methods named `truncate`</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>The standard library provides one implementation of <code>Truncate&lt;S&gt;</code> per pair
+of integer types, as Rust's <code>From</code> and <code>TryFrom</code> are. Without this RFC
+every call has to be written <code>&lt;u16 as Truncate&lt;u8&gt;&gt;::truncate(x)</code>, which
+names a type the argument already shows.</p>
+<h2>Design</h2>
+<p><code>mod.method.clash</code> gains a case before its ambiguity rule:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>trait Make&lt;S&gt; { fn make(x: S) -&gt; Self; }
+impl Make&lt;u8&gt; for u16 { fn make(x: u8) -&gt; u16 { 1 } }
+impl Make&lt;bool&gt; for u16 { fn make(x: bool) -&gt; u16 { 2 } }
+
+fn a() -&gt; u16 { u16::make(3u8) }     // accepted: Make&lt;u8&gt;
+fn b() -&gt; u16 { u16::make(true) }    // accepted: Make&lt;bool&gt;
+fn c() -&gt; u16 { u16::make(3u32) }    // rejected: P0225, no Make&lt;u32&gt; for u16
+fn d() -&gt; u16 { u16::make(3) }       // rejected: P0225, the literal is an i32</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<ul>
+<li><strong>When.</strong> Every applicable candidate is a member of an implementation of
+one trait, at different trait arguments. An inherent method among them
+keeps precedence as today; a member of a second trait keeps the call
+ambiguous (P0219).</li>
+<li><strong>Meaning.</strong> The call is the trait member's call with <code>Self</code> the receiver
+type and the trait's arguments as new inference variables, exactly as
+<code>&lt;u16 as Truncate&lt;_&gt;&gt;::truncate(x)</code> would be. The arguments are checked
+against the member's signature, which fixes the trait's arguments; the
+call's bound <code>u16: Truncate&lt;S&gt;</code> is then met by one implementation, or
+rejected (P0225).</li>
+<li><strong>Literals.</strong> The arguments are checked as at any generic call: an
+unsuffixed literal that nothing else fixes is an <code>i32</code> (<code>types.primitive</code>),
+and the implementations do not choose its type (issue A2). This is
+Rust's behavior.</li>
+<li><strong>Both call forms.</strong> The path form <code>T::name(..)</code> and the method form
+<code>x.name(..)</code> are covered; in the method form the receiver value is the
+<code>self</code> argument, as for any method.</li>
+<li><strong>Unchanged.</strong> The desired result type is not used to choose
+(<code>gen.member.qualified</code>). Qualified calls are unchanged.</li>
+</ul>
+<h2>Rules</h2>
+<table>
+<thead>
+<tr>
+  <th>Rule</th>
+  <th>Examples</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>mod.method.clash</code></td>
+  <td><code>litmus/mod-method/one-trait-arguments-choose.accept.prvb</code>, <code>litmus/mod-method/one-trait-no-application.reject.prvb</code>, <code>litmus/mod-method/one-trait-ambiguous-arguments.reject.prvb</code>, <code>litmus/mod-method/two-traits-still-clash.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>gen.member.qualified</code></td>
+  <td><code>litmus/mod-method/one-trait-arguments-choose.accept.prvb</code>, <code>litmus/mod-method/two-traits-still-clash.reject.prvb</code></td>
+</tr>
+</tbody>
+</table>
+<h2>Interactions</h2>
+<table>
+<thead>
+<tr>
+  <th>Area</th>
+  <th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Types and interfaces</td>
+  <td>A short call may now name a trait member whose trait arguments the call's arguments fix</td>
+</tr>
+<tr>
+  <td>Contracts, logic and proofs</td>
+  <td>None: the call is the trait member's call, with that member's contract</td>
+</tr>
+<tr>
+  <td>Ownership and permissions</td>
+  <td>None: receiver modes and argument modes are the member's</td>
+</tr>
+<tr>
+  <td>Erasure and runtime behavior</td>
+  <td>None: the selected implementation is the one the qualified form selects</td>
+</tr>
+<tr>
+  <td>Modules, compilation and caching</td>
+  <td>Adding an implementation of the same trait at new arguments no longer makes existing short calls ambiguous; adding a same-named member of another trait still does</td>
+</tr>
+<tr>
+  <td>C interoperability</td>
+  <td>None</td>
+</tr>
+<tr>
+  <td>Diagnostics</td>
+  <td>A call no implementation meets reports P0225 for its bound, not P0219</td>
+</tr>
+<tr>
+  <td>Trust model and Lean model</td>
+  <td>The Lean type reference makes the same choice</td>
+</tr>
+</tbody>
+</table>
+<h2>Alternatives</h2>
+<ul>
+<li><strong>Keep the clash.</strong> Users write <code>&lt;u16 as Truncate&lt;u8&gt;&gt;::truncate(x)</code>.
+Rejected by the owner: the argument already names the source type.</li>
+<li><strong>Choose across traits too.</strong> Argument types would also pick between
+different traits' same-named members. Wider than Rust, and a new
+implementation of an unrelated trait could change which function an
+existing call runs.</li>
+<li><strong>Let the implementations type a literal (A2 b).</strong> <code>u16::truncate(3)</code>
+would pick the one implementation whose source type holds <code>3</code>. Not in
+Rust, and an added implementation would silently change the literal's
+type.</li>
+</ul>
+<h2>Prior art</h2>
+<p>Rust resolves <code>u16::from(3u8)</code> as <code>&lt;u16 as From&lt;_&gt;&gt;::from</code>, inferring the
+trait's argument from the call; an unsuffixed literal falls back to <code>i32</code>.</p>
+<h2>Unresolved questions</h2>
+<p>A2 is recommended (a) and is what the examples show. Otherwise only
+acceptance.</p>
+<p>Implementation sequence (build PR, after acceptance):</p>
+<ol>
+<li>Lean type reference: the one-trait case at each call form.</li>
+<li>Rust type checker: the same, with lean-compare at 0 disagreements.</li>
+<li>The examples run; litmus marks are recorded.</li>
+</ol>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

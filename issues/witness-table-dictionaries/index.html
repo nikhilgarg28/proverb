@@ -1,0 +1,396 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Witness-table dictionaries in chapter 13 erasure · Proverb</title>
+<meta name="description" content="Witness-table dictionaries in chapter 13 erasure · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/witness-table-dictionaries.md">View source ↗</a></div>
+<h1>Witness-table dictionaries in chapter 13 erasure</h1>
+<article><ul>
+<li><strong>Kind:</strong> design</li>
+<li><strong>Status:</strong> open</li>
+<li><strong>Blocks:</strong> development-build compilation of generic functions</li>
+<li><strong>Rules:</strong> <code>gen.compile</code>, <code>elab.dictionary</code>, <code>elab.specialize</code>, <code>core.ctx.drop</code>, <code>core.check.intrinsic</code></li>
+</ul>
+<h2>Scope</h2>
+<p>The owner chose witness tables (<a href="../../issues/chapter13-dictionary-shape/index.html">chapter13-dictionary-shape</a>).
+This is the plan for building them, with the questions it must answer
+before code.</p>
+<p>Whether an instance is compiled through the shared body or specialized is
+a policy that erasure asks once per instance (generic function and type
+arguments), not a property of the build: the build profile does not pick
+it. The policy is a value, <code>Specialization</code>, passed to erasure (P1,
+decided below); changing it never changes the shared bodies or the
+adapters.</p>
+<h2>Plan</h2>
+<ol>
+<li><strong>One shared body per generic function.</strong> A runtime function with type
+parameters compiles once. Its shared body takes every value whose type
+mentions a type parameter by pointer, and takes one witness per type
+parameter and one member table per bound, as extra leading parameters.</li>
+<li><strong>The instance keeps the specialized ABI.</strong> <code>f&lt;i32&gt;</code> is still a
+function with <code>f&lt;i32&gt;</code>'s concrete signature (<code>gen.compile</code>: same ABI).
+It is a small adapter: it stores its by-value arguments in typed slots,
+passes their addresses and the constant witnesses for <code>i32</code> to the
+shared body, and returns the result slot by value. A function address
+of <code>f&lt;i32&gt;</code> is the adapter's (<code>fn.pointer.from</code>).</li>
+<li><strong>A value witness is a size and an alignment.</strong> Moves and copies of a
+value of parameter type are copies of that many bytes (<code>core.dyn.steps</code>:
+a move reads storage). Drop is not in the value witness: by
+<code>core.ctx.drop</code> it is the member of the parameter's class, so it is in
+that bound's member table.</li>
+<li><strong>A member table holds one entry per runtime member of the trait</strong>,
+plus the value witnesses of the trait's associated types. An entry is
+the address of a shared-ABI thunk of the impl's member: values whose
+type mentions a parameter are passed by pointer, as in the shared body.</li>
+<li><strong>Layout at run time.</strong> A local of a type that mentions a parameter
+gets a stack slot sized from witnesses when the shared body starts (all
+slots are made on entry, so a loop does not grow the stack). The offset
+of a field of <code>Pair&lt;T&gt;</code> or of a payload of <code>Option&lt;T&gt;</code> is computed from
+the witnesses by the same layout rule the backends use for concrete
+types, so a pointer to a concrete <code>Pair&lt;i32&gt;</code> and the shared body agree.
+A witness for a compound argument (<code>g&lt;Pair&lt;T&gt;&gt;</code> called from <code>f&lt;T&gt;</code>) is
+built at run time from its parts.</li>
+<li><strong>New IR forms.</strong> A stack slot of a run-time size and alignment; a
+pointer plus a byte offset; a copy of a run-time number of bytes; a
+layout value (the offsets, size and alignment of a struct or enum
+shape given its fields' witnesses); and, as constants, the size and
+alignment of a concrete IR type. These stay symbolic in the IR, so the
+Lean and Rust erasures produce the same IR, and each backend (and the
+Lean IR interpreter, which counts cells, not bytes) gives them values.</li>
+<li><strong>Statics.</strong> Witnesses and member tables of concrete types are constant
+statics; an IR static's initializer may then hold function addresses
+and the symbolic size and alignment constants.</li>
+<li><strong>Models and tests.</strong> The Lean erasure model emits the same shared
+bodies and adapters; <code>lean-compare erase</code> compares them, and
+<code>diff-run --core</code> runs every generic program under both policies on
+Lean and all three backends.</li>
+<li><strong>The policy.</strong> Erasure takes a function from an instance to
+<code>Shared</code> or <code>Specialized</code>. The adapter of a <code>Shared</code> instance and the
+body of a <code>Specialized</code> one have the same name and the same concrete
+ABI, so callers, function addresses and the backends never see which
+was chosen. The Lean model takes the same policy as a parameter, and
+<code>lean-compare erase</code> runs both of the extreme policies (share every
+instance, specialize every instance).</li>
+</ol>
+<h2>Questions</h2>
+<ul>
+<li><p><strong>W1.</strong> Development builds pass witnesses even for parameters only used
+behind a pointer (<code>&amp;T</code>, <code>Ptr&lt;T&gt;</code>), where no size is needed.
+Recommended: pass them anyway, one uniform calling convention.</p>
+</li>
+<li><p><strong>W2.</strong> A generic function called only at one instance in the program
+could be specialized in development builds too. Recommended: no; one
+rule per profile, so development builds test the dictionary path.</p>
+</li>
+<li><p><strong>P1.</strong> Which instances go through the shared body. The policy sees
+one instance (function and type arguments) and the frozen program, and
+must be a pure function of them, so erasure stays parallel and
+deterministic. A rule on how many instances a function has does not fit:
+which instances exist depends on the policy itself (a shared body asks
+for no instances at its parameters' types), so it needs a fixed point.
+Options:
+(a) a size rule: specialize an instance when its function's Core body
+is small (at most N statements, N = 24 to start, measured on the
+corpus and benchmarks), share it otherwise. In a small body, witness
+arithmetic and byte copies cost more than the work, and the specialized
+copy is cheap and inlines; a large body is compiled once, which saves
+code size and compile time.
+(b) share every instance; specialize only where the source asks (an
+attribute, through an RFC).
+(c) specialize every instance; share only where the source asks.
+Recommended: (a) now, with a per-function source override as a later
+RFC if measurements call for it.
+Decided: a policy enum passed to erasure with three values: always
+specialize, always share, and (a) with its threshold in the value. The
+driver chooses and passes one later.</p>
+</li>
+<li><p><strong>W3.</strong> A shared body's locals of parameter type: one slot each (simple,
+more stack) or slots reused across disjoint lifetimes. Recommended: one
+each for now.</p>
+</li>
+<li><p><strong>W4. Where the layout rule lives in shared bodies.</strong> Plan step 6 left
+open how a shared body computes offsets and sizes from witnesses.
+(a) Symbolic IR forms (a layout value, a field offset of a shape, a
+slot of a witness's size), which every backend and the Lean IR
+interpreter evaluate: the layout rule is written four times (C,
+Cranelift, LLVM, Lean), and the Lean interpreter keeps counting cells,
+so it cannot catch a byte-offset mistake. (b) Byte-level shared bodies:
+erasure (Rust, with its Lean twin) writes the layout rule once, as
+ordinary IR arithmetic on <code>usize</code> over the witnesses, and the backends
+gain only four small forms: a stack slot of a run-time size and
+alignment, a pointer plus a byte count, a copy of a run-time number of
+bytes, and the size and alignment of a concrete IR type as a constant.
+The Lean IR interpreter moves to byte-addressed memory with a Lean twin
+of <code>native_layout</code>, so <code>diff-run --core</code> checks layouts byte for byte
+against the backends. Recommended: (b); it is one rule instead of four,
+and the model then checks the thing most likely to go wrong. Its cost
+is the interpreter's memory model, a one-time rewrite of <code>IRRun.lean</code>.</p>
+</li>
+<li><p><strong>W5. Where a slot of run-time size lives.</strong> A shared body needs stack
+memory whose size is known only from witnesses. C and LLVM have a native
+<code>alloca</code>; Cranelift has no stack slot of run-time size (its dynamic
+slots are only for scalable vector types). (a) Native <code>alloca</code> in C and
+LLVM and a separate slot stack in Cranelift: fastest in C and LLVM, but
+two mechanisms whose overflow behaviour and fiber handling differ.
+(b) One slot stack per thread for every backend, kept by the runtime: a
+slot is a bump of its top (rounded to the alignment, checked against its
+end, aborting on overflow like a stack overflow), and a shared body
+resets the top on exit. One mechanism and one test of it; with split
+stacks each fiber carries its own. It costs a little speed in
+development builds only, since release builds specialize. Recommended:
+(b).</p>
+</li>
+</ul>
+<h2>Build notes</h2>
+<p>The order of the build, each step with its Lean twin and tests:</p>
+<ol>
+<li>Done: the per-instance policy (<code>erase_with</code>), byte-addressed Lean IR
+memory with the layout twin, the byte forms (<code>SizeOf</code>, <code>AlignOf</code>,
+<code>Offset</code>, <code>CopyBytes</code>), the slot stack (<code>Slot</code>, <code>SlotMark</code>,
+<code>SlotRelease</code>), and a runnable generic corpus (<code>GenericRunLitmus</code>).</li>
+<li>Statics whose initializers hold function addresses, in every backend
+(member tables are such statics).</li>
+<li>Shared bodies. A type is <em>dynamic</em> when it mentions a type parameter.
+A shared body takes, before its own parameters, a size and an alignment
+(<code>u64</code>) per type parameter and a member-table pointer per bound; a
+parameter of dynamic type by value comes as a pointer to the caller's
+bytes, and a dynamic result goes through an out-pointer. Each dynamic
+local is a slot made on entry; the sizes, alignments and offsets of the
+dynamic types the body names are computed on entry by the layout rule
+as IR arithmetic. A move or copy of a dynamic value is <code>CopyBytes</code>; a
+place under a dynamic root is an <code>Offset</code> from the slot, read through a
+typed pointer where the projected type is concrete. A call at dynamic
+type arguments goes to the callee's shared body with the arguments'
+witnesses; a member call through a bound loads the entry from the
+table; <code>drop&lt;T&gt;</code> calls the table's drop entry (empty today).</li>
+<li>Adapters: the instance <code>f&lt;C&gt;</code> under the <code>Shared</code> policy passes the
+constant witnesses of <code>C</code>, the addresses of its member tables, and the
+addresses of its by-value arguments, and returns its result slot.</li>
+<li>Thunks: a member table entry is a thunk with the shared ABI around the
+implementation's function.</li>
+<li><code>lean-compare erase</code> and <code>diff-run --core</code> run both policies.</li>
+</ol>
+<h2>Log</h2>
+<h3>2026-12-09, PR #132</h3>
+<p>Written by the erasure thread after the owner chose witness tables.</p>
+<h3>2026-12-09, owner review</h3>
+<p>The owner took all three recommendations: W1 (pass witnesses for every
+type parameter), W2 (no specializing of single-instance functions in
+development builds), and W3 (one slot per local for now; reusing slots is
+<a href="../../issues/stack-slot-reuse/index.html">stack-slot-reuse</a>). The owner expects to want freer
+mixes of dictionaries and specialization than one rule per profile, so the
+choice is built as a per-instance policy (plan step 9), and changing it
+later is a change of policy only.</p>
+<h3>2026-12-09, owner decision on W4</h3>
+<p>The owner chose (b): shared bodies are byte-level, erasure writes the
+layout rule once as IR arithmetic over the witnesses, the backends gain
+the four small forms, and the Lean IR interpreter moves to byte-addressed
+memory with a twin of <code>native_layout</code>.</p>
+<h3>2026-12-09, owner decision on W5</h3>
+<p>The owner took (b): one slot stack per thread for every backend, managed
+by emitted code (save the top on entry, bump per slot with an alignment
+and overflow check, restore on return). The owner plans a live-data
+shadow stack for fibers; the slot stack is built behind those three
+operations so it can later be backed by that stack instead of being a
+third one.</p>
+<h3>2026-12-09, owner decision on P1</h3>
+<p>The owner chose a specialization policy value passed to erasure:
+<code>Specialization::{AlwaysSpecialize, AlwaysShare, Threshold(n)}</code>, where
+<code>Threshold(n)</code> specializes a generic function whose Core body has at most
+<code>n</code> statements (every statement form counts one) and shares it otherwise.
+The driver is wired to choose and pass it later. Built in erasure and in
+the Lean model (<code>Erase.Specialization</code>); <code>lean-compare erase</code> and
+<code>diff-run --core</code> run all three, the threshold one at 3 so the corpus has
+generic functions on both sides.
+For now the driver's default (owner, 06:54Z): dev builds use
+<code>AlwaysShare</code>, release builds <code>AlwaysSpecialize</code>
+(<code>Options::specialization</code>). The policy stays a value, so the profile is
+only its default.</p>
+<h3>2026-12-09, owner decision on drop glue in shared bodies</h3>
+<p>Point 3 put drop in a bound's member table, but a type parameter with no
+bounds that is not <code>?Discard</code> can still be dropped (<code>core.ctx.drop</code>).
+Asked whether a shared body finds a parameter's drop glue in its witness
+or in an implicit table of its own. Nikhil chose the witness: a value
+witness is size, alignment and a pointer to the type's drop glue, which
+does nothing for a type with no cleanup. <code>drop&lt;T&gt;</code> in a shared body calls
+that pointer.</p>
+<h3>2026-12-09, ql41c5: drop glue for concrete types (for owner review)</h3>
+<p>Built on the agent's own recommendation under the owner's overnight rule
+(reversible; logged for review):</p>
+<ul>
+<li>G1. Drop glue is one IR function per runtime type, <code>$drop&lt;T&gt;(x: &amp;mut T)</code>,
+made on demand like any instance. <code>drop&lt;T&gt;(move p)</code> at a concrete <code>T</code>
+calls it on <code>p</code>'s place, or does nothing when <code>T</code> has no run-time
+content or is plain. The glue takes a pointer so that the same function
+can be the drop-glue entry of a parameter's witness (the 09:11Z
+decision) without an adapter.</li>
+<li>G2. The glue of a type with a <code>Drop</code> implementation is a call of that
+implementation's <code>drop</code> and nothing more: by <code>core.check.drop-def</code>,
+elaboration ends the fields still whole at each return of <code>drop</code>
+itself. The glue of any other struct or tuple calls the glue of each
+field or element that has cleanup, in declaration order; that of an
+enum is a <code>casePlace</code> on its tag whose arm calls the glue of each
+payload field that has cleanup.</li>
+<li>G3. An array of a type with cleanup has no glue yet (unsupported), and a
+drop at a type parameter in a shared body still does nothing until the
+witness carries its glue.</li>
+<li>G4. Elaboration rejects a <code>Drop</code> implementation for an enum for now:
+Core ends a drop's <code>self</code> only whole or open, so a payload cannot be
+moved apart inside <code>drop</code>.</li>
+</ul>
+<p>The Lean model mirrors it in <code>Erase.lowerGlue</code>/<code>glueBody</code> and in the Core
+run (<code>Run.dropAt</code> runs the <code>drop</code> function or ends the parts). Two generic
+runs cover a struct whose field implements <code>Drop</code> and an enum whose payload
+does.</p>
+<h3>2026-12-09, ql41c5: drop glue in shared bodies, open question</h3>
+<p>The 09:11Z decision puts a drop-glue pointer beside a parameter's size and
+alignment. That serves a type parameter itself, but not a type argument
+built from one: in a shared <code>nest&lt;T&gt;</code>, the call <code>id::&lt;GPair&lt;T&gt;&gt;(..)</code> must
+pass a witness for <code>GPair&lt;T&gt;</code>, whose glue drops two <code>T</code>s and so needs
+<code>T</code>'s glue, which no fixed function has. Options put to the owner:</p>
+<ul>
+<li>R1 (recommended). A witness is a pointer to a type record
+<code>{ size: u64, align: u64, drop: fn(*Record, *u8), args: [*Record; n] }</code>.
+A concrete type's record is a static whose <code>drop</code> is its glue (ignoring
+the record argument) or a shared no-op. A compound type built from
+parameters gets a record made in the frame on entry, beside the layouts
+computed there: its size and alignment from that layout, <code>args</code> the
+records of its type arguments, and <code>drop</code> a shared glue per type
+constructor that reads its argument records and drops the fields at the
+offsets they give. A size or alignment read becomes a load, done once on
+entry. Member tables hold a record pointer per associated type.</li>
+<li>R2. Keep <code>(size, align, drop)</code> for parameters, and pass <code>(drop, env)</code> for
+a compound dynamic type, <code>env</code> holding its parameters' witnesses: two
+witness shapes.</li>
+<li>R3. Leave a generic call at a compound dynamic type argument with
+possible cleanup unsupported in shared bodies.</li>
+</ul>
+<h3>2026-12-09, ql41c5: R1 built (for owner review)</h3>
+<p>The R1 card had no answer yet, so under the overnight rule the
+recommended option is built (9b44cdc1 for the record ABI, then drops
+through it). Rust and Lean agree: lean-compare 211 programs under three
+policies, diff-run 176 programs on every backend, 0 disagreements. Calls
+made while building it, each easy to change:</p>
+<ul>
+<li>R1a. Record layout: <code>{ size: u64, align: u64, drop: fn(*u8, *u8), args: [*u8; n] }</code>, pointers passed as byte pointers. A shared body takes one
+record pointer per type parameter, before its bound tables, and loads
+size and alignment from it once on entry.</li>
+<li>R1b. A concrete type's record is a static <code>record for T</code> whose drop entry
+is <code>$drop.record&lt;T&gt;</code> (a thunk calling <code>T</code>'s concrete glue) or the shared
+<code>$drop.none</code> when <code>T</code> has no cleanup.</li>
+<li>R1c. A dynamic compound type gets a record built in the frame on entry.
+Its drop entry is <code>$drop.none</code> when the type is plain even with its
+parameters unknown, else the shared glue of its constructor,
+<code>$drop.shared&lt;GPair&gt;</code> (<code>&lt;tuple n&gt;</code> for a tuple). That glue reads its
+parameters' records from <code>args</code>, computes the layout, and calls the
+<code>Drop</code> implementation's function through its shared body, or else ends
+each field that may have cleanup (dynamic fields through their record,
+concrete fields through concrete glue), or for an enum the fields of the
+variant its tag names.</li>
+<li>R1d. Associated types: a member table holds <code>size, align, drop</code> per
+associated type (it held <code>size, align</code>); the record of an associated type
+in a shared body is made in the frame from those three.</li>
+<li>R1e. Not supported yet: a <code>Drop</code> implementation whose type parameters
+have bounds, reached through a shared glue (the record carries no member
+tables); arrays with cleanup (as G3).</li>
+<li>R1f. Erasure's plainness test in a shared body treats every type
+parameter as possibly not plain, so a <code>T: Copy</code> parameter's compound
+types still get shared glue that ends up calling <code>$drop.none</code>. That is
+correct but does work it need not; passing the signature's parameters as
+the class scope would skip it.</li>
+<li>Also added: building a tuple of a dynamic type in a shared body
+(<code>(x, 5)</code>), which the fixtures needed.</li>
+</ul>
+<p>Fixtures: four <code>generic runs, .. dropped in a generic body</code> programs
+(GenericRunLitmus.lean). The <code>Drop</code> functions in the corpus do nothing
+observable, so the runs check that drops are reached and well formed, not
+that they ran. An observable drop needs a fixture whose <code>drop</code> writes
+through a pointer or aborts.</p>
+<h3>2026-12-09, ql41c5: bounded Drop implementations in shared bodies (for owner review)</h3>
+<ul>
+<li>R1g. <code>core.check.drop-def</code> now also requires the <code>drop</code> function's type
+parameters to carry exactly the bounds the type declares, as Rust's
+<code>Drop</code> rule does (spec ch13 sentence added; Rust and Lean kernels; new
+message &quot;its drop does not take the type's own type parameters, with the
+bounds the type declares&quot;). Six <code>drop definitions, ..</code> kernel litmus
+cases. Reversible: if a <code>Drop</code> impl should be allowed fewer bounds, the
+check becomes &quot;a subset&quot; and the glue passes only those tables.</li>
+<li>R1h. A record made in a shared body for <code>Name&lt;A..&gt;</code> holds, after the
+records of its arguments, the member tables of the bounds <code>Name</code>
+declares on each parameter (closure order, as a shared body takes them).
+The shared glue loads them and passes them to the <code>drop</code> function's
+shared body, and they are also there for parts whose types are the
+bound's associated types. Concrete argument: its static table; type
+parameter: the caller's table. A bound at a compound dynamic argument is
+still unsupported (as for calls).</li>
+<li>Fixture: <code>generic runs, a generic struct whose Drop implementation is bounded, dropped in a generic body</code> (its <code>drop</code> calls <code>Val::val</code>).</li>
+<li>G3 done (concrete arrays): the glue of <code>[T; n]</code> with <code>T</code> having cleanup
+is a loop over a <code>u64</code> index calling <code>T</code>'s glue on each element, first
+to last (Rust <code>glue_body</code>, Lean <code>glueBody</code>; the Lean Core run's <code>dropAt</code>
+ends each element too). The index step is a proved add (<code>i &lt; n</code>).
+Fixture <code>generic runs, an array of a type that implements Drop, dropped here and in a generic body</code> (also through a concrete type's record).
+Still unsupported: an array of a dynamic type in a shared body, which
+needs dynamic array layouts first.</li>
+<li>2026-12-09 16:44Z: the owner chose R1 (type records, like Swift's
+value witness tables) on the drop-glue card. R1a-R1h stand.</li>
+<li>R1i (bug fix). A shared call at type arguments of which only some are
+dynamic (<code>second::&lt;T, u32&gt;(x, 5)</code> in a shared body) passed the concrete
+argument by value, while the callee's shared body takes every parameter
+whose declared type is generic by address. The caller now follows the
+declared types: a concrete argument is spilled to a temporary and passed
+by address, and a concrete result of a generic declared type is written
+through the address of a temporary. Fixture <code>generic runs, a shared call at type arguments only some of which are dynamic</code> (it failed IR
+validation on every backend before).</li>
+<li>R1j. Generic trait members through a bound in a shared body (<code>fn step&lt;U&gt;(&amp;self, x: U)</code> called as <code>s.step::&lt;V&gt;(..)</code> with <code>S: Step</code>). A
+member table entry for a generic member takes the member's own type
+parameters as a shared body does: their records, then their bounds'
+tables, then the parameters (declared-generic ones by address), then an
+out address for a declared-generic result. The entry (&quot;thunk&quot;) is itself
+a small shared body: it calls the implementation's function through its
+shared body at the implementation's arguments and those parameters. The
+caller passes records and tables for the member's type arguments (a
+concrete argument's static record and table) and follows the declared
+types for arguments and result (R1i). Fixture <code>generic runs, generic trait members called through a bound</code>; the pipeline's
+litmus/gen-recursion/member-argument-same.accept.prvb now erases and
+runs. Generic members are never specialized through tables; under
+AlwaysSpecialize no table is used at all.</li>
+<li>The pipeline corpus (<code>cargo xtask pipeline</code>) now writes each program with
+its holes filled, so <code>diff-run --core --corpus target/pipeline-corpus</code>
+runs them: 18 source programs, 0 disagreements.</li>
+</ul>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

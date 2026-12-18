@@ -1,0 +1,498 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RFC 0053: Trait values: tables, inferred layout, and what a value may hide · Proverb</title>
+<meta name="description" content="RFC 0053: Trait values: tables, inferred layout, and what a value may hide · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/rfcs/0053-trait-values-amendment.md">View source ↗</a></div>
+<h1>RFC 0053: Trait values: tables, inferred layout, and what a value may hide</h1>
+<article><ul>
+<li><strong>Status:</strong> accepted</li>
+<li><strong>Issue:</strong> issues/trait-values-amendment.md</li>
+<li><strong>Supersedes:</strong> none</li>
+</ul>
+<h2>Summary</h2>
+<p><a href="../../rfcs/0012-trait-values/index.html">RFC 0012</a> was accepted on 2026-12-07. Since then the
+language gained shared bodies with type records and member tables for
+generic functions, and RFC 0045 (finite types) gained a relation saying which
+parameters a declaration holds inline. A review against that language found
+one soundness gap and two rules that now duplicate or contradict other
+mechanisms. This RFC amends three things and leaves the rest of RFC 0012 as
+accepted:</p>
+<ol>
+<li><strong>Compilation.</strong> A trait value carries the addresses of its witnesses'
+member tables, and each destructure is compiled once. This replaces
+&quot;compiled once for each witness list&quot; (<code>gen.any.compile</code>, decision 14 of
+<a href="../../issues/trait-values/index.html">issues/trait-values.md</a>).</li>
+<li><strong>Layout.</strong> The body must hold no bound type name inline, by the relation
+of RFC 0045. The marker <code>LayoutIndependent</code> and its rule
+<code>gen.any.layout.marker</code> are removed.</li>
+<li><strong>What a value may hide.</strong> One notion, an <em>open name</em>, replaces &quot;<code>using</code>
+key&quot; in <code>gen.any.keys</code> and <code>gen.any.prebuilt</code>. It closes the gap recorded
+in <a href="../../issues/trait-values-amendment/index.html">issues/trait-values-amendment.md</a>.
+RFC 0012's class <code>Prebuilt</code> is renamed <code>Closed</code>, since it now also
+bounds const parameters, logical parameters and logical results, which
+have no dictionary to build; the rule <code>gen.any.prebuilt</code> becomes
+<code>gen.any.closed</code>. Two consequences of tables are stated with it: a
+destructured type is hidden again only under its own bound's traits
+(<code>gen.any.construct</code>), and a logical trait value hides what a trait
+value may hide (<code>gen.any.held</code>).</li>
+</ol>
+<p>The type, the pattern, the scope rule, the classes, the opaque model and
+the absence of implementations on trait value types are unchanged.</p>
+<p>Accepting this RFC authorized the revisions of
+<a href="../../spec/23-trait-values/index.html">chapter 23</a> and the changes to decided
+examples listed under &quot;Changes to decided examples&quot;. The owner accepted it
+on 2026-12-10; both were applied with the acceptance.
+The owner chose each direction on 2026-12-10 (the issue's log); this RFC
+makes them precise. A fresh adversarial review of the first draft found
+that its list of local names missed closure parameters and that three
+accepted programs needed tables that were not statics; this text answers
+those findings. Nothing here has been parsed, checked or
+run: every example is a paper fixture. RFC 0045 is accepted but is not on
+this branch; this RFC depends on it.</p>
+<h2>Motivation</h2>
+<h3>A key hidden through a generic function</h3>
+<p><code>gen.any.keys</code> requires the trait value type to mention every <code>using</code> key
+its witness mentions. Inside a generic function a lifetime parameter is not
+a <code>using</code> key, so this is accepted today:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>struct Keep&lt;k: Lifetime&gt; { r: Ref&lt;k, Set&lt;u32&gt;&gt;, n: u32 }
+impl&lt;k: Lifetime&gt; Show for Keep&lt;k&gt; { fn show(&amp;self) -&gt; u32 { self.n } }
+type AnyShow = Any&lt;|S: Show| Box&lt;S&gt;&gt;;
+
+fn wrap&lt;k: Lifetime&gt;(r: Ref&lt;k, Set&lt;u32&gt;&gt;) -&gt; AnyShow {
+    AnyShow(Box::new(Keep { r, n: 0 }))          // accepted by RFC 0012
+}
+
+fn leak(v: &amp;mut Vec&lt;AnyShow&gt;, set: &amp;Set&lt;u32&gt;) {
+    using r = set.lend();
+    v.push(wrap(r));                              // the key of r is now hidden in v
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>It is the decided rejection <code>key-through-signature.reject</code> with the
+construction moved behind a generic function. Counting lifetime parameters
+as keys would close this one program and not the problem: <code>Scope::Key</code> is
+any <code>Logical</code> type (<code>ops.using</code>), and a list of the forms that bind a key
+is open-ended.</p>
+<p>A lifetime is usually introduced by a closure parameter (<code>life.scope</code>),
+which is not a <code>using</code> key either:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>fn leak(v: &amp;mut Vec&lt;AnyShow&gt;, b: &amp;Box&lt;Set&lt;u32&gt;&gt;) {
+    b.shared(|k, r, alive| { v.push(AnyShow(Box::new(Keep { r, n: 0 }))); });   // accepted by RFC 0012
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<h3>A marker that restates an inferred fact</h3>
+<p>RFC 0012 has a holder declare <code>#[derive(LayoutIndependent(T))]</code>, so that a
+library's private fields never decide which client programs are accepted.
+RFC 0045 computes, for every declaration, which parameters it holds inline,
+and uses it to accept</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>struct Boxed&lt;T&gt; { at: Ptr&lt;T&gt; }
+struct Node { value: u32, children: Boxed&lt;Node&gt; }</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>So private fields already decide which client types are finite. The same
+fact is then declared for trait values and inferred for finiteness.</p>
+<h3>A compilation strategy chosen for a constraint that is gone</h3>
+<p>Decision 14 chose one copy of each destructure per witness list because the
+development compiler had no storage of run-time size. Shared bodies now
+have it. The per-witness strategy needs the whole program to compile one
+destructure, which conflicts with checking and compiling a package once,
+and it recompiles every destructure of a type when a program adds a
+witness.</p>
+<h2>Design</h2>
+<h3>Open names and closed types</h3>
+<p>An <strong>open name</strong> is a type variable, a const parameter or a logical
+variable, with two exceptions: a parameter whose bound includes <code>Closed</code>,
+and a logical result that its function declares <code>Closed</code>. The definition
+is by exclusion, so no binding form can be missed. These are all open:</p>
+<ul>
+<li>a <code>using</code> key, and a parameter of a closure such as <code>k</code> in
+<code>|k, r, alive| ..</code>;</li>
+<li>a type or a logical value introduced by a destructure;</li>
+<li>a named logical result of a call, and a name bound by a pattern or by
+matching a proof;</li>
+<li>a type, const or logical parameter of an enclosing function,
+implementation or trait, and the <code>Self</code> of a trait.</li>
+</ul>
+<p><code>Self</code> in an implementation stands for the implementing type. A named
+constant is not a variable, so it is not open.</p>
+<p>A type <strong>mentions</strong> a name that occurs in it after aliases are expanded and
+known associated types are replaced by their definitions. No rewrite is
+applied first. A logical variable bound to a term mentions what the term
+mentions. A closure type mentions what its captures' types and its body
+mention. A type or a logical value is <strong>closed</strong> when it mentions no open
+name.</p>
+<p>Some open names are local to a block. The others are open in effect: a
+function cannot know what its caller put in a parameter, and it cannot know
+that a variable a call returned is not equal to a key.</p>
+<h3><code>Closed</code></h3>
+<p><code>Closed</code> is RFC 0012's <code>Prebuilt</code> under a new name: the class of closed
+types and closed values. <code>Prebuilt</code> is no longer a name of the language.
+The rule <code>gen.any.prebuilt</code> is renamed <code>gen.any.closed</code>. A bound requests
+it on a type parameter, as in RFC 0012, or on a const or logical parameter.
+A function may also declare a named logical result <code>Closed</code>:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>fn wrap&lt;C: Show + Closed&gt;(c: C) -&gt; AnyShow { AnyShow(Box::new(c)) }
+
+fn new_arena() -&gt; (a: AllocId + Closed, arena: Arena&lt;a&gt;)      // a trusted primitive: the identity is fresh
+
+fn make&lt;a: AllocId + Closed, A: Allocator&lt;a&gt; + Closed&gt;(alloc: A) -&gt; Pool {
+    Any((Box::new(alloc), VecIn::new()))
+}
+
+fn pool() -&gt; Pool {
+    let (a, arena) = new_arena();
+    make(arena)                                                 // a is closed: its function declared it so
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>On a parameter it is checked where the declaration is instantiated: the
+argument is closed. On a result it is checked in the function's body: each
+value returned for it is closed. A trusted declaration that declares one is
+trusted for it, like the rest of its contract. A trait method's own
+parameters are not bounded <code>Closed</code>: a method reached through a member
+table has one compiled body, so it could not be compiled once per argument.
+A trait's parameters, an implementation's and a function's may be.</p>
+<p>A type witness is exactly a type introduced by a destructure, or mentions
+no open name that is a type variable or a const parameter. This is RFC
+0012's rule with <code>Self</code> and const parameters now covered.</p>
+<h3>What a trait value may hide</h3>
+<p>Every open logical name a type witness mentions is mentioned by the trait
+value type being constructed. When a type witness is exactly a type
+introduced by a destructure, the open names it stands for are those of the
+trait value type it came from, as before.</p>
+<p>The witness of a logical binder is exactly a logical value introduced by a
+destructure, or a closed logical value.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>fn wrap&lt;k: Lifetime&gt;(r: Ref&lt;k, Set&lt;u32&gt;&gt;) -&gt; AnyShow { .. }            // rejected: k is open, AnyShow does not mention it
+b.shared(|k, r, alive| { v.push(AnyShow(Box::new(Keep { r, n: 0 }))); })  // rejected: the closure&#39;s k
+trait Show { fn erase(self) -&gt; AnyShow { AnyShow(Box::new(self)) } }    // rejected: Self is an open type name
+type AnyShowK&lt;k: Lifetime&gt; = Any&lt;|S: Show| Box&lt;S&gt;&gt;;
+fn alias&lt;k: Lifetime&gt;(r: Ref&lt;k, Set&lt;u32&gt;&gt;) -&gt; AnyShowK&lt;k&gt; { .. }        // rejected: the expanded type does not mention k
+fn keep&lt;k: Lifetime&gt;(r: Ref&lt;k, Set&lt;u32&gt;&gt;)
+    -&gt; Any&lt;|S: Handler&lt;Needs = Alive(k)&gt;| Box&lt;S&gt;&gt; { .. }               // accepted: the type mentions k
+fn make&lt;a: AllocId + Closed, A: Allocator&lt;a&gt; + Closed&gt;(alloc: A) -&gt; Pool { .. }   // accepted: a is closed
+fn rewrap(p: Pool) -&gt; Pool { let Any::&lt;b, B&gt;(x) = p; Any(x) }          // accepted: b and B are exactly destructured</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>What this rejects beyond the gaps: a function that hides a logical name it
+could have hidden safely. It bounds the parameter or the result <code>Closed</code>,
+or shows the name in the trait value type.</p>
+<p>A logical trait value (<code>gen.any.held</code>) follows the same rules. RFC 0012
+exempted it from <code>gen.any.prebuilt</code> because it has no dictionaries; but a
+<code>Held</code> that hides a key escapes its block as a trait value does. So
+<code>logic fn mk&lt;C: Show&gt;(h: Held&lt;Box&lt;C&gt;&gt;) -&gt; Held&lt;AnyShow&gt;</code>, accepted by RFC
+0012, now needs <code>C: Show + Closed</code>.</p>
+<h3>Hiding a destructured type again</h3>
+<p>A witness that is exactly a destructured type satisfies a trait of the new
+bound only when that trait is one of the bound it was destructured with, or
+a supertrait of one. Its tables are then the ones the trait value already
+refers to.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>fn widen(d: Any&lt;|S: Ord| Box&lt;S&gt;&gt;) -&gt; Any&lt;|S: Eq| Box&lt;S&gt;&gt; { let Any(b) = d; Any(b) }          // accepted: Eq is a supertrait of Ord
+
+impl&lt;T: Show&gt; Describe for T { .. }
+fn relabel(d: Any&lt;|S: Show| Box&lt;S&gt;&gt;) -&gt; Any&lt;|S: Describe| Box&lt;S&gt;&gt; { let Any(b) = d; Any(b) }  // rejected: no table for Describe exists</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>Under RFC 0012's per-witness copies <code>relabel</code> was accepted. With tables it
+would need a <code>Describe</code> table built at run time, which RFC 0012 rejects for
+<code>Pair&lt;T&gt;</code> for the same reason. A program that wants it wraps the trait value
+in a newtype and implements <code>Describe</code> for that. This is the one program
+accepted by RFC 0012 that the compilation change rejects.</p>
+<h3>Layout</h3>
+<p>The body holds no bound type name inline. &quot;Holds inline&quot; is the relation of
+RFC 0045 (<code>types.decl.finite</code>): a type holds itself; a tuple and an array
+hold their parts; <code>S&lt;A..&gt;</code> holds the arguments for the parameters that the
+declaration <code>S</code> holds inline, computed to a fixed point over the
+declarations; <code>Ptr&lt;T&gt;</code>, function types and logical fields hold nothing; an
+associated type holds every part of its arguments; a trait value type holds
+what its body holds. An associated type that the bound fixes by an equality
+is replaced first.</p>
+<p>The rule relies on one invariant, which holds today and which this RFC
+states: the size, alignment and drop of a type depend only on the types it
+holds inline.</p>
+<p>| Body | |
+|---|---|
+| <code>Box&lt;S&gt;</code>, <code>Ref&lt;k, S&gt;</code>, <code>Vec&lt;S&gt;</code> | Accepted |
+| <code>Option&lt;Box&lt;S&gt;&gt;</code>, <code>(Box&lt;S&gt;, u32)</code> | Accepted |
+| <code>Holder&lt;S&gt;</code>, where <code>struct Holder&lt;T&gt; { b: Box&lt;T&gt;, tag: u32 }</code> | Accepted, with no declaration on <code>Holder</code> |
+| <code>S</code>, <code>(S, u32)</code>, <code>[S; 4]</code>, <code>Option&lt;S&gt;</code> | Rejected |
+| <code>Any&lt;|T: Show| (Box&lt;T&gt;, S)&gt;</code> | Rejected: the inner body holds <code>S</code> inline |
+| <code>Inline&lt;S&gt;</code>, where <code>struct Inline&lt;T&gt; { x: T }</code> | Rejected |</p>
+<p>A library that starts holding a parameter inline can break a client's trait
+value type, as it can already break a client's recursive type.</p>
+<h3>Compilation</h3>
+<p>A trait value is the erased value of its body and, for each type binder and
+each trait of its bound, the address of the witness's member table for that
+trait. From a table, the tables of the trait's supertraits and of the
+bounds on its associated types are reachable. The witness's type record
+(size, alignment, drop glue) is reachable from the trait value. The exact
+layout is implementation-defined. This is the dictionary plan RFC 0012
+deferred (<a href="../../issues/trait-value-dictionaries/index.html">issues/trait-value-dictionaries.md</a>),
+on the shared bodies the compiler now has.</p>
+<p>A destructure is compiled once. In its scope a hidden type is compiled as a
+type parameter of a shared body is (<code>elab.dictionary</code>), with its tables and
+record read from the trait value. Drop glue for a trait value passes them
+to the drop glue of its body.</p>
+<p>Every table and record a trait value refers to is a static:</p>
+<ul>
+<li>A witness that is exactly a destructured type uses tables the trait value
+it came from already refers to (the section above).</li>
+<li>Any other witness mentions no open type or const name. Where it mentions
+a <code>Closed</code> parameter, the declaration is compiled once for each list of
+its <code>Closed</code> arguments, in every build profile. Those arguments are
+closed, so the witness is a concrete type there. The declaration may
+still be shared in its other parameters.</li>
+<li>Code whose type arguments mention a destructured type is shared in those
+arguments, in every build profile, since that type is never known.</li>
+</ul>
+<p>So <code>fn tag&lt;C: Show + Closed, X: Show&gt;(c: C, x: &amp;X) -&gt; AnyShow</code>, called with
+<code>C = Point</code> and a destructured <code>X</code>, is compiled for <code>C = Point</code> as a body
+shared in <code>X</code>. Erasure today picks shared or specialized per instance; this
+needs the choice per parameter.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>fn dispatch(hs: &amp;mut Vec&lt;AnyHandler&gt;, ev: u32) {
+    for h in &amp;mut hs {
+        let AnyHandler(b) = h;
+        b.handle(ev);              // one indirect call through h&#39;s table for Handler
+    }
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p><code>dispatch</code> compiles in its own package and does not change when another
+package constructs an <code>AnyHandler</code> from a new type.</p>
+<h3>Changes to decided examples</h3>
+<p>Acceptance changed these decided cases of RFC 0012.</p>
+<p>| Case | Change |
+|---|---|
+| <code>litmus-packages/trait-values/holder-without-marker.reject.json</code> | Removed: the program is accepted (<code>holder-inferred.accept.json</code>) |
+| <code>litmus-packages/trait-values/marker-false-claim.reject.json</code> | Removed with <code>gen.any.layout.marker</code> |
+| <code>litmus-packages/trait-values/user-holder.accept.json</code> | The <code>derive</code> line is removed; it cites <code>gen.any.layout</code> only |
+| <code>litmus-packages/trait-values/erased-only-holder.accept.json</code> | The <code>derive</code> line is removed, a function taking <code>Any&lt;|S: Show| Handle&lt;S&gt;&gt;</code> is added, and it cites <code>gen.any.layout</code> (logical fields hold nothing inline) |
+| <code>litmus-packages/trait-values/needs-hides-lifetime.reject.json</code> | <code>keep</code>'s parameter becomes <code>k: Lifetime + Closed</code>, so that <code>gen.any.construct</code> alone rejects it |
+| <code>litmus-packages/trait-values/logical-witness-arena.accept.json</code> | <code>make</code>'s parameter becomes <code>a: AllocId + Closed</code> |
+| Every case of RFC 0012 that writes <code>Prebuilt</code> or cites <code>gen.any.prebuilt</code> | Writes <code>Closed</code> and cites <code>gen.any.closed</code>; outcomes unchanged |
+| <code>litmus-packages/trait-values/key-as-witness.reject.json</code>, <code>key-in-hidden-type.reject.json</code>, <code>key-through-signature.reject.json</code> | Unchanged outcomes; the expected message names the open name, as the new cases do |
+| <code>litmus-packages/trait-values/inline-hidden-type.reject.json</code> | Unchanged outcome; the expected message names what holds the hidden type inline |</p>
+<p>The rule <code>gen.any.layout.marker</code> is removed. The standard library's
+<code>LayoutIndependent</code> declarations are not written.</p>
+<h2>Rules</h2>
+<table>
+<thead>
+<tr>
+  <th>Rule</th>
+  <th>Examples</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>gen.any.layout</code></td>
+  <td><code>litmus-packages/trait-values/holder-inferred.accept.json</code>, <code>litmus-packages/trait-values/holder-inline.reject.json</code>, <code>litmus-packages/trait-values/nested-trait-value-inline.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>gen.any.closed</code></td>
+  <td><code>litmus-packages/trait-values/logical-parameter-prebuilt.accept.json</code>, <code>litmus-packages/trait-values/prebuilt-result.accept.json</code>, <code>litmus-packages/trait-values/logical-parameter-prebuilt-key.reject.json</code>, <code>litmus-packages/trait-values/self-in-trait.reject.json</code>, <code>litmus-packages/trait-values/prebuilt-on-trait-method.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>gen.any.keys</code></td>
+  <td><code>litmus-packages/trait-values/lifetime-parameter-in-type.accept.json</code>, <code>litmus-packages/trait-values/destructured-logical-rewrap.accept.json</code>, <code>litmus-packages/trait-values/key-through-lifetime-parameter.reject.json</code>, <code>litmus-packages/trait-values/logical-parameter-hidden.reject.json</code>, <code>litmus-packages/trait-values/closure-parameter-key.reject.json</code>, <code>litmus-packages/trait-values/closure-captures-key.reject.json</code>, <code>litmus-packages/trait-values/alias-ignores-parameter.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>gen.any.construct</code></td>
+  <td><code>litmus-packages/trait-values/upcast.accept.json</code>, <code>litmus-packages/trait-values/rewrap-blanket-impl.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>gen.any.held</code></td>
+  <td><code>litmus-packages/trait-values/held-release-show.accept.json</code>, <code>litmus-packages/trait-values/held-hides-parameter.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>gen.any.compile</code></td>
+  <td><code>litmus-packages/trait-values/column-vec.accept.json</code>, <code>litmus-packages/trait-values/generic-method-under-destructure.accept.json</code>, <code>litmus-packages/trait-values/generic-decorator.accept.json</code></td>
+</tr>
+</tbody>
+</table>
+<p><code>gen.any.compile</code> says how accepted programs are compiled, so it has no
+rejected example, as in RFC 0012. Its examples and the accepted examples of
+<code>gen.any.construct</code> and <code>gen.any.held</code> are RFC 0012's.
+<code>gen.any.layout.marker</code> is removed and has no row.</p>
+<h2>Interactions</h2>
+<table>
+<thead>
+<tr>
+  <th>Area</th>
+  <th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Types and interfaces</td>
+  <td><code>Closed</code> may bound a const parameter, a logical parameter and a logical result, and may not bound a trait method's own parameters. The derive <code>LayoutIndependent(P)</code> is not added to the language. Trait value bodies are checked with the finite-types relation.</td>
+</tr>
+<tr>
+  <td>Contracts, logic and proofs</td>
+  <td>None. Models stay opaque (<code>gen.any.model</code>); a transparent model is separate design work.</td>
+</tr>
+<tr>
+  <td>Ownership and permissions</td>
+  <td>A trait value, or a logical trait value, can no longer hide a key or any other open name through a generic function, a closure parameter, <code>Self</code> or an alias.</td>
+</tr>
+<tr>
+  <td>Erasure and runtime behavior</td>
+  <td>A trait value carries table addresses and no witness identity. A method call under a destructure is an indirect call. Destructures and the generic code they reach are shared bodies in every profile.</td>
+</tr>
+<tr>
+  <td>Modules, compilation and caching</td>
+  <td>A destructure compiles within its package. Declarations are compiled once per list of <code>Closed</code> arguments in every profile.</td>
+</tr>
+<tr>
+  <td>C interoperability</td>
+  <td>None. A fixed table layout for a bridge is still future work.</td>
+</tr>
+<tr>
+  <td>Diagnostics</td>
+  <td>A layout error names the field that holds the hidden type inline. An error for a hidden open name names it, says where it is bound, and suggests showing it in the type or bounding the parameter <code>Closed</code>.</td>
+</tr>
+<tr>
+  <td>Trust model and Lean model</td>
+  <td>No new trust. The Lean model of trait values is not yet written on the chapter 13 core; it models tables read from the value. The spike <code>spikes/any-lean/AnyLean/Gen.lean</code> substitutes only type parameters and should gain logical parameters to check the rule on open names. The claim that every stored table is a static has no model yet.</td>
+</tr>
+</tbody>
+</table>
+<h2>Alternatives</h2>
+<p><strong>Keep per-witness specialization.</strong> Direct calls that inline, at the cost
+of whole-program compilation of each destructure and one copy per witness.
+A release build could later specialize a destructure over a known set of
+witnesses as an optimization on top of tables.</p>
+<p><strong>Count lifetime parameters as keys</strong> (C4(a) of the draft RFC 0022). Closes
+the first program above. A key of another logical type, and a logical value
+from a destructure, still pass through a generic function.</p>
+<p><strong>A list of local names</strong> (keys, destructured names, parameters), as the
+first draft had. It missed closure parameters, <code>Self</code> and call results
+equal to a key; each new binding form would need an entry.</p>
+<p><strong>Open by exclusion with no <code>Closed</code> on logical parameters or results.</strong>
+Sound, but RFC 0012's <code>make</code> could not be written, and an allocator
+identity created at run time could never be hidden.</p>
+<p><strong>Build a table at run time when a destructured type is hidden under
+another trait.</strong> It needs storage that lives as long as the value, which
+RFC 0012 rejected for compound witnesses.</p>
+<p><strong>Allow <code>Closed</code> on a trait method's parameter, callable only on a
+concrete receiver.</strong> A per-method exception of the kind Rust's dyn
+compatibility rules are; a free function does the same job.</p>
+<p><strong>Keep the marker, or keep it as an optional assertion.</strong> Keeping it leaves
+one fact stated two ways. An optional assertion, an error at the holder's
+own definition when a later edit breaks the promise, can be added later
+without changing any accepted program.</p>
+<h2>Prior art</h2>
+<ul>
+<li><strong>Rust.</strong> <code>dyn Trait</code> values carry a data pointer and one vtable pointer;
+a vtable holds drop glue, size, alignment and the methods. Code that uses
+a <code>dyn Trait</code> compiles without knowing the implementing types
+(<a href="https://doc.rust-lang.org/reference/types/trait-object.html">reference</a>).
+Rust admits one non-auto trait per object; here each trait of a bound has
+its own table address. <code>T: 'static</code> is the counterpart of <code>Closed</code> for
+types; Rust has no logical parameters.</li>
+<li><strong>Swift.</strong> Existential containers carry type metadata and one witness
+table per protocol; generic code is compiled once over witness tables.
+This RFC's representation is that one, without inline storage and without
+tables built at run time.</li>
+</ul>
+<h2>Unresolved questions</h2>
+<p>Decisions are in <a href="../../issues/trait-values-amendment/index.html">issues/trait-values-amendment.md</a>.</p>
+<ol>
+<li><strong>Where the type record's address lives</strong> (in each member table, or once
+beside the tables). It decides whether <code>Any&lt;|S: Show| Box&lt;S&gt;&gt;</code> is two
+words or three. It is implementation-defined here; the erasure work
+chooses, and nothing in the language depends on it.</li>
+<li><strong>How a class on a logical parameter or result is represented</strong> in the
+type checker and the core has not been examined. Blocks the build, not
+acceptance.</li>
+<li><strong>Compiling a declaration per <code>Closed</code> argument list while sharing its
+other parameters</strong> is not something erasure does today; its choice is
+per instance. Blocks the build of that case, not acceptance.</li>
+</ol>
+<p><strong>Implementation sequence</strong>, after acceptance and after tuple structs:</p>
+<ol>
+<li>Extend the Lean spike with logical parameters and open names; check the
+rejected programs above and <code>make</code>.</li>
+<li>Revise the draft RFC 0022 (trait values in the core) to this RFC.</li>
+<li>Build as vertical slices on the chapter 13 pipeline: the Lean core model,
+the core checker, the grammar and parser, the type checker, elaboration,
+then erasure with tables.</li>
+</ol>
+<p>Each package case here becomes a compiler test once the stage it needs is
+built.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

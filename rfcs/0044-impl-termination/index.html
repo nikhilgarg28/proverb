@@ -1,0 +1,431 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RFC 0044: Termination of implementations by their form · Proverb</title>
+<meta name="description" content="RFC 0044: Termination of implementations by their form · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/rfcs/0044-impl-termination.md">View source ↗</a></div>
+<h1>RFC 0044: Termination of implementations by their form</h1>
+<article><ul>
+<li><strong>Status:</strong> accepted</li>
+<li><strong>Issue:</strong> issues/impl-termination.md</li>
+<li><strong>Supersedes:</strong> none</li>
+</ul>
+<h2>Summary</h2>
+<p>Finding an implementation for a bound, and working out an associated
+type, must end. Today <code>core.check.impl.founded</code> (RFC 0007) guarantees
+that with a size-change analysis over all impls of a package, run once per
+package and again for calls that touch a failing part. This RFC replaces
+that analysis with conditions on the form of each implementation, checked
+once per declaration, in the style of Haskell's Paterson conditions and
+its type-family rule:</p>
+<ol>
+<li><strong>Impl bounds</strong> must be smaller than the implementing type, first by
+the receiver, then by the whole bound, and may not name associated
+types (<code>core.check.impl.founded</code>, revised).</li>
+<li><strong>Associated type definitions</strong> may name an associated type only of a
+smaller type (<code>core.check.impl.founded.assoc</code>).</li>
+<li><strong>Trait requirements</strong> (supertraits and trait <code>where</code> clauses) must not
+form a cycle; each implementation meets them where it is declared
+(<code>core.check.trait.acyclic</code>).</li>
+<li><strong><code>derive impl</code></strong> gives an ordinary implementation per deriving type,
+with bounds on its type parameters, and checks its <code>where</code> clause once
+at the derive (<code>gen.derive.impl</code>, revised).</li>
+</ol>
+<p>No case is built in. <code>ModelOf&lt;T&gt;</code> is <code>&lt;T as Model&gt;::M</code>, and each type's
+structural model is an ordinary definition of <code>M</code> that rule 2 accepts.
+std's operator traits are <code>where</code> clauses that rule 3 accepts. The derive
+blanket becomes per-type implementations that rule 1 accepts.</p>
+<p>The owner adopted the syntactic approach on 2026-12-09 for compile time
+and asked that it have no built-in exceptions. Accepting this RFC
+authorizes removing the size-change analysis from the type checker and the
+Core checker, and checking these forms in both, with the Lean models. No
+implementation of this RFC has run; the counts below come from a scan of
+the sources named.</p>
+<h2>Motivation</h2>
+<p>The size-change analysis costs about 12% of type checking on the
+benchmark package (~70M of 582M instructions) and about 6% on std (~9M of
+156M), after it was made to run once per package. It also makes every
+verdict depend on the whole package's impls, so a result cannot be cached
+per declaration. A rule on each declaration's form costs one pass over
+its header, makes each verdict local, and lets the solver run with no
+termination bookkeeping at all.</p>
+<p>What it rejects, among the programs we have:</p>
+<ul>
+<li><strong>std</strong> (agent 5's branch): nothing. All 10 bounded impls are bounded on
+bare parameters, and none of the 327 associated type definitions names
+an associated type.</li>
+<li><strong>litmus and tests:</strong> the 5 associated types defined through
+projections are on smaller types and stay accepted. The 3 that break
+the rules are reject fixtures already, and stay rejected.</li>
+<li><strong>spec:</strong> the design example <code>derive impl&lt;T: Shaped&gt; Clone for T where ShapeOf&lt;T&gt;: Clone</code> would break rule 1 as an implementation; rule 4
+makes it per-type instead.</li>
+</ul>
+<h2>Design</h2>
+<h3>Sizes and the one measure</h3>
+<p>The size of a type counts the names and type parameters written in it:
+<code>Wrap&lt;Wrap&lt;T&gt;&gt;</code> is 3, <code>&amp;T</code> is 2, <code>[T; 4]</code> is 2. A list of types sums its
+sizes. A list is <em>smaller</em> than another when its size is less and no
+parameter occurs in it more often, and <em>not larger</em> when its size is not
+more and no parameter occurs more often. Because of the occurrence
+condition, the relation holds for every instantiation of the parameters.</p>
+<p>A <em>goal</em> is a receiver with the trait's type arguments: <code>X, B..</code> for
+<code>X: Tr&lt;B..&gt;</code> and for <code>&lt;X as Tr&lt;B..&gt;&gt;::N</code> alike. A goal is <em>below</em>
+<code>H, A..</code> when <code>X</code> is smaller than <code>H</code>, or <code>X</code> is not larger than <code>H</code> and
+<code>X, B..</code> as a whole is smaller. Rules 1 and 2 both use this one relation.
+That matters, because resolution and normalization call on each other: a
+bound <code>T: Tr&lt;N = U&gt;</code> normalizes a projection, and a definition
+<code>type N = &lt;X as Tr&gt;::M</code> resolves <code>X: Tr</code>. An earlier draft measured
+associated types by the whole size only. The fresh review found a program
+that loops by alternating the two measures (fixture
+<code>assoc-loop-through-binding.reject</code>), and one relation closes it.</p>
+<p>Why it ends: every step of the search, to a bound of the matched
+implementation or to a projection in a matched definition, goes to a goal
+below the one it came from. So the pair (size of the receiver, size of the
+goal) decreases lexicographically along every chain, and such a chain
+cannot be infinite. Each goal has finitely many next steps: one
+implementation matches by its head, and the bounds in scope are finite.
+Logical and constant arguments take no part. The search matches
+implementations by types only. A logical argument's equality is a proof
+obligation (<code>gen.trait.logical</code>), and a member a logical argument names
+is resolved when the declaration that writes it is checked, not during
+the search. A goal whose receiver is still an inference variable is
+ambiguous and waits; it is never guessed. An implementation's head names
+no associated type, since its size would be unknown.</p>
+<h3>Rule 1: bounds of an implementation</h3>
+<p>For <code>impl&lt;..&gt; Tr&lt;A..&gt; for H</code> and each bound <code>X: Tr2&lt;B..&gt;</code> (in <code>&lt;..&gt;</code> or
+<code>where</code>):</p>
+<ul>
+<li><code>X</code> and <code>B..</code> name no associated type;</li>
+<li>every type parameter of the bound occurs in <code>H</code> or <code>A..</code>;</li>
+<li><code>X, B..</code> is below <code>H, A..</code>.</li>
+</ul>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>impl&lt;T: Eq&gt; Eq for Option&lt;T&gt; {}                          // T smaller than Option&lt;T&gt;
+impl&lt;D, T: Descend&lt;Wrap&lt;D&gt;&gt;&gt; Descend&lt;D&gt; for Wrap&lt;T&gt; {}   // receiver T smaller; D may grow
+impl&lt;T, U&gt; Into2&lt;Wrap&lt;U&gt;&gt; for Cell&lt;T&gt; where Cell&lt;T&gt;: Into2&lt;U&gt; {}  // same receiver, smaller whole
+impl&lt;T&gt; P for Wrap&lt;T&gt; where Wrap&lt;Wrap&lt;T&gt;&gt;: P {}          // error: not smaller
+impl&lt;I: Source&gt; P for Wrap&lt;I&gt; where I::Item: P {}        // error: an associated type
+impl&lt;I: Source&lt;Item = X&gt;, X: P&gt; P for Wrap&lt;I&gt; {}         // error: X is not named by Wrap&lt;I&gt;
+impl&lt;X, I: Source&lt;Item = X&gt;&gt; P for Pair&lt;I, X&gt; {}         // ok: X is named</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>Ordering by the receiver first keeps the accepted fixture
+<code>litmus-packages/generic-core/wrapper-growing-destination.accept.json</code>,
+where the receiver shrinks while the destination grows. That case is the
+example the current rule's text gives. Plain Paterson, with the whole size
+only, would reject it.</p>
+<p>The third condition corrects the analysis given to the owner earlier,
+which said projections in bounds could be recovered as <code>I: Source&lt;Item = X&gt;, X: P</code>.
+That form does not terminate in general: <code>X</code> is whatever an impl defines
+<code>Item</code> to be, and that can be larger than the head. A fixed associated
+type must therefore be a type the head already names.</p>
+<h3>Rule 2: associated type definitions</h3>
+<p>In <code>type N = R</code>, every associated type <code>R</code> names, <code>&lt;X as Tr2&lt;B..&gt;&gt;::M</code>,
+has <code>X, B..</code> free of associated types and below <code>H, A..</code>. A definition
+that names no associated type may be anything, <code>type Next = Wrap&lt;Wrap&lt;T&gt;&gt;</code>
+included. Nesting is excluded, because <code>&lt;T::Inner as S&gt;::Inner</code> measures a
+type whose size the rule cannot see. A default written in a trait is
+checked at each implementation that takes it, with that implementation's
+head in place of <code>Self</code>.</p>
+<p><code>ModelOf&lt;T&gt;</code> is <code>&lt;T as Model&gt;::M</code> for the std trait <code>Model</code>. A type with
+no <code>impl Model</code> has its structural model (<code>types.logical.model.structural</code>),
+which is an ordinary definition of <code>M</code> for that type:</p>
+<table>
+<thead>
+<tr>
+  <th>Type</th>
+  <th><code>type M =</code></th>
+  <th>Rule 2</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>a signed or unsigned integer</td>
+  <td><code>Int</code> or <code>Nat</code></td>
+  <td>no projection</td>
+</tr>
+<tr>
+  <td>a logical type <code>L</code></td>
+  <td><code>L</code></td>
+  <td>no projection</td>
+</tr>
+<tr>
+  <td>a struct, tuple or enum <code>S&lt;P..&gt;</code></td>
+  <td>the logical type of its field models, indexed by <code>P..</code> as <code>S</code> is (T6)</td>
+  <td>no projection</td>
+</tr>
+<tr>
+  <td>an array or slice of <code>T</code></td>
+  <td>the sequence of <code>ModelOf&lt;T&gt;</code> (<code>List</code>, by the owner's choice; chapter 2 still says <code>Seq</code>)</td>
+  <td><code>T</code> smaller</td>
+</tr>
+<tr>
+  <td><code>&amp;T</code>, <code>&amp;mut T</code></td>
+  <td><code>ModelOf&lt;T&gt;</code></td>
+  <td><code>T</code> smaller</td>
+</tr>
+<tr>
+  <td>a raw pointer, permission, function pointer, float, union</td>
+  <td>as chapter 2 gives them</td>
+  <td>no projection</td>
+</tr>
+<tr>
+  <td>a type parameter <code>T</code></td>
+  <td>none: <code>&lt;T as Model&gt;::M</code> stays as it is</td>
+  <td>—</td>
+</tr>
+</tbody>
+</table>
+<p>A written <code>impl Model</code> is checked by rule 2 like any implementation.
+Nothing about <code>ModelOf</code> is special. Whether every type implements <code>Model</code>
+is not a question the search asks: <code>ModelOf&lt;T&gt;</code> is a type for any <code>T</code>, and
+it is never a goal.</p>
+<p>The struct row is the point the review raised. Chapter 2 gives a struct
+the logical type whose fields are its fields' models. If that type were
+named through its fields, <code>List&lt;T&gt; { rest: Option&lt;Box&lt;List&lt;T&gt;&gt;&gt; }</code> would
+define its model through a larger type, and <code>Peek&lt;I&gt; { next: Option&lt;I::Item&gt; }</code>
+through a nested projection. Naming it by <code>S</code>'s own parameters instead,
+as <code>S</code> itself is named, puts no projection in <code>M</code>. A field's model is
+worked out where a field is read, from a type the program wrote. The
+build today forms <code>S</code> over the arguments' models (<code>S&lt;ModelOf&lt;T&gt;&gt;</code>), which
+fails for <code>Peek</code>, whose field needs <code>I: Iterator</code> and not a model of it.
+T6 asks the owner to confirm the indexed form.</p>
+<h3>Rule 3: what a trait requires</h3>
+<p>A trait's supertraits and the bounds of its <code>where</code> clause are
+requirements. Each implementation must meet them: they are goals, solved
+where the implementation is declared, so rules 1 and 2 bound the work.
+Wherever <code>T: Tr</code> is assumed, they are given. Giving them is where a loop
+could appear: <code>trait Endless where ModelOf&lt;Self&gt;: Endless</code> would give
+<code>ModelOf&lt;T&gt;: Endless</code>, then <code>ModelOf&lt;ModelOf&lt;T&gt;&gt;: Endless</code>, and so on. So
+the graph from each trait to the traits it requires has no cycle, and the
+facts a bound gives are finite. std's operator traits require logical
+traits (<code>Sum</code>, <code>Widen</code>, <code>TotalOrder</code>, …) that require nothing back.
+Supertrait cycles are accepted today, and this makes them errors too.</p>
+<p>A trait is one point of the graph whatever its arguments. The bound on an
+associated type inside a trait (<code>type Item: Model</code>) is not followed. It is used only when the program names <code>&lt;X as Tr&gt;::Item</code>, a type
+the program wrote, so it adds no search.</p>
+<p>An implementation being checked never gives what its own trait requires.
+With <code>trait Tr where Self: Q</code> and <code>impl Tr for S</code>, <code>S: Q</code> must come from an
+<code>impl Q for S</code>, not from <code>S: Tr</code>. Otherwise the implementation would assume
+its own requirement. The same holds for a derived implementation (rule 4)
+and for laws (<code>core.check.generic-logic</code>).</p>
+<h3>Rule 4: derived implementations</h3>
+<p><code>derive impl&lt;T: Shaped&gt; Clone for T where ShapeOf&lt;T&gt;: Clone</code> reads as an
+implementation for every type, which rule 1 would reject: its bound names
+an associated type. It is instead what it is used as, one implementation
+for each deriving type:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>#[derive(Clone)]
+struct List&lt;T&gt; { head: T, rest: Option&lt;Box&lt;List&lt;T&gt;&gt;&gt; }
+// impl&lt;T: Clone&gt; Clone for List&lt;T&gt;
+// checked once here: ShapeOf&lt;List&lt;T&gt;&gt;: Clone, assuming T: Clone and this impl</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>The implementation's bounds are <code>P: Tr</code> for each type parameter its
+fields mention. A parameter used only in a logical index or in no field
+gets none. The <code>where</code> clause holds once, at the derive. Its own type's
+goal (<code>List&lt;T&gt;: Clone</code> from <code>rest</code>) is met by the implementation being
+derived, which is just an implementation in scope, so there's no
+recursion. The derived implementation is ordinary and meets rule 1. It does not give
+its trait's requirements while it is checked (rule 3).</p>
+<p><code>#[model(derive(PartialEquiv))]</code> derives an implementation for the
+structural model, which is indexed by <code>P..</code> (T6). Its bounds are the
+runtime trait that requires the relation, <code>P: PartialEq</code>, whose <code>where</code>
+clause gives <code>ModelOf&lt;P&gt;: PartialEquiv</code> (rule 3). A bound written
+<code>ModelOf&lt;P&gt;: PartialEquiv</code> would name an associated type (T7).</p>
+<h3>What is lost</h3>
+<ul>
+<li><strong>Bounds on an associated type of a parameter.</strong>
+<code>impl&lt;I: Iterator + Clone&gt; Clone for Peekable&lt;I&gt; where I::Item: Clone</code>
+is rejected. <code>I::Item</code> can be any type, larger than <code>Peekable&lt;I&gt;</code>, and
+a <code>Source</code> whose <code>Item</code> is <code>Peekable&lt;..&gt;</code> again loops. GHC rejects it
+too without <code>UndecidableInstances</code>. The workaround is a parameter for
+the item, <code>Peekable&lt;I, X&gt;</code> with <code>I: Iterator&lt;Item = X&gt;, X: Clone</code>. Not
+being able to write it is the real cost of this RFC. std has no such
+impl today.</li>
+<li><strong>Bounds on larger types and references</strong> (<code>where &amp;T: Add</code>,
+<code>where List&lt;T&gt;: Debug</code>) are rejected. Bound the parameters instead.</li>
+<li><strong>Supertrait cycles</strong>, accepted today, become errors.</li>
+<li><strong>Derived bounds over-constrain</strong> a parameter that a field holds
+behind a reference, as in Rust.</li>
+</ul>
+<h3>Checking and errors</h3>
+<p>Each rule is checked once per declaration from its written form, in the
+type checker and again in the Core checker on the elaborated program
+(<code>core.check.*</code> rules are Core's). The solver then runs with no
+termination analysis, no per-call checks and no depth limit. Errors:</p>
+<ul>
+<li>rule 1 or 2: P0236, &quot;<code>X</code> is not smaller than <code>H</code>, which it is a bound
+of&quot; (or &quot;a definition of&quot;), &quot;a bound names an associated type&quot;, &quot;an
+associated type of an associated type&quot;, &quot;<code>T</code> occurs more often than in
+<code>H</code>&quot;, &quot;<code>X</code> does not name <code>T</code>&quot;, pointing at the bound or definition and
+the head. The existing reject fixtures keep the code with this wording;</li>
+<li>rule 3: new P0247, &quot;<code>Endless</code> requires itself&quot;, with the path of
+requirements;</li>
+<li>rule 4: the ordinary error for an unmet requirement, at the derive.</li>
+</ul>
+<h2>Rules</h2>
+<table>
+<thead>
+<tr>
+  <th>Rule</th>
+  <th>Examples</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>core.check.impl.founded</code></td>
+  <td><code>litmus-packages/generic-core/wrapper-fixed-argument.accept.json</code>, <code>litmus-packages/generic-core/wrapper-growing-destination.accept.json</code>, <code>litmus/gen-assoc/definitions-name-each-other.reject.prvb</code>, <code>litmus/gen-assoc/definition-names-itself.reject.prvb</code>, <code>litmus/gen-assoc/known-at-the-instance.accept.prvb</code>, <code>litmus-packages/impl-termination/bound-binding-named-parameter.accept.json</code>, <code>litmus-packages/impl-termination/bound-fresh-parameter.reject.json</code>, <code>litmus-packages/impl-termination/bound-head-projection.reject.json</code>, <code>litmus-packages/impl-termination/bound-larger-type.reject.json</code>, <code>litmus-packages/impl-termination/bound-on-parameter.accept.json</code>, <code>litmus-packages/impl-termination/bound-projection.reject.json</code>, <code>litmus-packages/impl-termination/bound-reference.reject.json</code>, <code>litmus-packages/impl-termination/bound-repeated-parameter.reject.json</code>, <code>litmus-packages/impl-termination/bound-same-receiver-smaller-whole.accept.json</code>, <code>litmus-packages/impl-termination/bound-same-size.reject.json</code>, <code>litmus-packages/impl-termination/bound-smaller-receiver.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>core.check.impl.founded.assoc</code></td>
+  <td><code>litmus-packages/impl-termination/assoc-default-names-itself.reject.json</code>, <code>litmus-packages/impl-termination/assoc-growing-value.accept.json</code>, <code>litmus-packages/impl-termination/assoc-larger-projection.reject.json</code>, <code>litmus-packages/impl-termination/assoc-loop-through-binding.reject.json</code>, <code>litmus-packages/impl-termination/assoc-model-larger.reject.json</code>, <code>litmus-packages/impl-termination/assoc-model-structural.accept.json</code>, <code>litmus-packages/impl-termination/assoc-nested-projection.reject.json</code>, <code>litmus-packages/impl-termination/assoc-smaller-projection.accept.json</code>, <code>litmus-packages/impl-termination/model-indexed-by-parameters.accept.json</code>, <code>litmus-packages/impl-termination/model-recursive.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>core.check.trait.acyclic</code></td>
+  <td><code>litmus-packages/impl-termination/trait-requirement-not-from-self.reject.json</code>, <code>litmus-packages/impl-termination/trait-super-cycle.reject.json</code>, <code>litmus-packages/impl-termination/trait-where-cycle.reject.json</code>, <code>litmus-packages/impl-termination/trait-where-on-model.accept.json</code>, <code>litmus-packages/impl-termination/trait-where-unmet.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>gen.derive.impl</code></td>
+  <td><code>litmus-packages/impl-termination/derive-field-without.reject.json</code>, <code>litmus-packages/impl-termination/derive-per-type.accept.json</code></td>
+</tr>
+</tbody>
+</table>
+<h2>Interactions</h2>
+<table>
+<thead>
+<tr>
+  <th>Area</th>
+  <th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Types and interfaces</td>
+  <td>The bounds an impl may have are limited (rule 1), and supertrait cycles become errors. Function <code>where</code> clauses are unchanged: they are assumptions, not search steps.</td>
+</tr>
+<tr>
+  <td>Contracts, logic and proofs</td>
+  <td>Trait <code>where</code> clauses on models (std's operator traits) unchanged in meaning.</td>
+</tr>
+<tr>
+  <td>Ownership and permissions</td>
+  <td>None.</td>
+</tr>
+<tr>
+  <td>Erasure and runtime behavior</td>
+  <td>None.</td>
+</tr>
+<tr>
+  <td>Modules, compilation and caching</td>
+  <td>Termination is decided per declaration. The solver's results can be cached per goal with no package-wide verdict, and type checking loses ~6–12% of its work.</td>
+</tr>
+<tr>
+  <td>C interoperability</td>
+  <td>None.</td>
+</tr>
+<tr>
+  <td>Diagnostics</td>
+  <td>P0236 reworded for the two form rules; new P0247 for a cycle of requirements.</td>
+</tr>
+<tr>
+  <td>Trust model and Lean model</td>
+  <td>The Lean models of generic termination (<code>lean/Proverb/GenericTermination.lean</code>, <code>SizeChange.lean</code>) and the type checker reference are replaced by the form checks, and agree with Rust by the existing comparisons.</td>
+</tr>
+</tbody>
+</table>
+<h2>Alternatives</h2>
+<ul>
+<li><strong>Keep the size-change analysis.</strong> It accepts more (bounds on larger
+types when a cycle still descends), at 6–12% of type checking, and its
+verdicts are package-wide.</li>
+<li><strong>Plain Paterson (whole size only).</strong> It is simpler to state, but it
+rejects the accepted <code>wrapper-growing-destination</code> fixture. The
+receiver-first order costs one more comparison.</li>
+<li><strong>Allowing <code>I::Item: Clone</code>-style bounds</strong> while keeping the
+size-change analysis just for implementations that have them. That puts
+back the analysis and its package-wide verdicts for those
+implementations; one rule for all is simpler.</li>
+<li><strong>Haskell 98 (bounds only on bare parameters).</strong> It is simplest and
+accepts all of std, but rejects the two accepted fixtures where the
+receiver stays or a destination grows.</li>
+<li><strong>Built-in allowances</strong> for <code>ModelOf</code> and derive. The owner declined
+these.</li>
+<li><strong>Derive bounds:</strong> on every type parameter (Rust's choice), or inferred
+by solving the shape goal down to bounds on parameters (GHC's). The
+first adds needless bounds for parameters no field mentions. The second
+costs a search per derive and gives bounds a reader cannot see from the
+declaration.</li>
+</ul>
+<h2>Prior art</h2>
+<ul>
+<li><strong>GHC:</strong> the Paterson conditions for instance contexts, and the
+termination conditions for type family instances (no nested families,
+smaller arguments). Instances beyond these need <code>UndecidableInstances</code>,
+and superclass cycles need <code>UndecidableSuperClasses</code>. Rules 1–3 are
+those conditions, with the receiver ordered first in rule 1. Haskell's
+<code>deriving</code> infers contexts; rule 4 takes them from the fields instead.</li>
+<li><strong>Rust:</strong> allows any <code>where</code> clause and stops at a recursion limit
+(&quot;overflow evaluating&quot;), which our spec rules out. <code>#[derive]</code> bounds
+every type parameter.</li>
+<li><strong>Lean 4:</strong> type class search uses a depth limit and tabled resolution.</li>
+</ul>
+<h2>Unresolved questions</h2>
+<p>The owner's choices are in <a href="../../issues/impl-termination/index.html">issues/impl-termination.md</a>
+(T1–T7), each with a recommendation. They block the build. The build
+sequence, on the types branch:</p>
+<ol>
+<li>form checks in <code>types</code>, with the Lean reference, and <code>lean-compare</code> at
+0 disagree;</li>
+<li>drop the size-change analysis and per-call checks from the solver;</li>
+<li>the same checks in Core and the Lean Core model, with the old analysis
+deleted;</li>
+<li>measure the benchmark and std, and re-bless goldens.</li>
+</ol>
+<p>The fixtures here are design fixtures until those steps run them.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

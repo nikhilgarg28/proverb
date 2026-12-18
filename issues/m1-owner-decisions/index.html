@@ -1,0 +1,150 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Owner decisions for the Chapter 13 migration · Proverb</title>
+<meta name="description" content="Owner decisions for the Chapter 13 migration · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/m1-owner-decisions.md">View source ↗</a></div>
+<h1>Owner decisions for the Chapter 13 migration</h1>
+<article><ul>
+<li><strong>Kind:</strong> decision</li>
+<li><strong>Status:</strong> closed</li>
+<li><strong>Closed by:</strong> owner review of decisions 1–12 on 2026-12-15 for PR #242</li>
+<li><strong>Blocks:</strong> selecting the intended verdicts and diagnostics for the legacy retirement suite</li>
+<li><strong>Rules:</strong> <code>types.logical.model</code>, <code>trust.import.check</code>, <code>core.check.join</code>, <code>ops.loop.gives</code>, <code>gen.std.logical</code>, <code>mod.prelude</code></li>
+</ul>
+<h2>Question</h2>
+<p>Which rules should the replacement compiler enforce where earlier decisions,
+examples and implementations disagree? These are the owner's final choices
+from this review. The <a href="../../issues/chapter13-migration-expectations/index.html">migration ledger</a>
+records observed behavior, including earlier provisional judgments. These
+decisions supersede conflicting judgments. Implementation and verification
+remain tracked in the <a href="../../issues/retire-pre-chapter13/index.html">retirement log</a>.</p>
+<h2>Decisions</h2>
+<h3>1. Boolean conditions in logical functions</h3>
+<p>Require a boolean condition. A proposition such as <code>n === 0</code> needs an explicit
+source-visible operation that computes a boolean for that proposition.
+Keep boolean elimination separate from deciding a proposition. Defer general
+user-defined decidability. Migrate affected library definitions, including
+powers, bit operations, list indexing and range steps. Reject the implicit
+conversion in 026921 and retain a working explicit version.</p>
+<h3>2. Generic defaults on functions</h3>
+<p>Keep defaults for runtime and logical functions. Explicit arguments win.
+When the argument list is omitted, infer what the call determines and fill
+remaining defaulted parameters afterward. Preserve the existing rules for
+explicit partial lists and validate bounds. Resolve all defaults in the
+frontend. This supersedes the initial preference for defaults before inference.</p>
+<h3>3. Constructed receivers and termination</h3>
+<p>Keep Chapter 13 witness selection. Accept 471c47 when the wrapper supplies
+a terminating override. Reject cycles through the same receiver and through
+successively larger wrappers. Cover mutual recursion across traits and
+explain the relevant call chain. Avoid enumerating concrete instantiations.</p>
+<h3>4. Models in logical signatures</h3>
+<p>Write <code>ModelOf&lt;T&gt;</code> for a runtime type parameter in a logical signature.
+Reject bare runtime <code>T</code> there even with <code>T: Copy</code> (5ec2aa). Logical types
+such as <code>T: Logical</code> can appear directly. Every runtime value can be observed
+in logic through its model without any additional bound, including <code>Copy</code>.
+Preserve explicitly declared bounds and the usage rules of logical values.
+Observing a permission grants no authority. Keep ordinary contract references
+to runtime values as observations of their models.</p>
+<h3>5. Foreign declarations</h3>
+<p>Require target-specific C header validation during <code>proverb check</code>.
+Check prototypes, layouts and constants even for trusted imports.
+Keep verification of callers against the declared contract separate from
+this validation. Resolve executable bindings when building or linking.
+Split ded4b4 into missing header, incompatible header, valid header without
+a binding, and a fully bound executable control.</p>
+<h3>6. Common facts at ordinary joins</h3>
+<p>Preserve facts shared by every incoming edge after substituting result
+binders and accounting for current place versions. Start with structural
+equality over facts expressible in the continuation. Avoid proof search
+for equivalent or weaker propositions. Users can establish the same fact
+explicitly on each branch. Keep permissions subject to linear ownership.
+Retain per-edge checking of written postconditions. In 58167b and 787ff3
+an independent proof of the shared fact after the join should also succeed.
+The implementation plan is to discover the intersection during elaboration
+and supply explicit evidence to existing Core join parameters.</p>
+<h3>7. Structurally unreachable code</h3>
+<p>Reject unreachable statements uniformly in runtime, logical and proof code.
+Include unconditional terminators, diverging expressions and exhaustive
+branches that all terminate. Base reachability on control flow. Constant
+folding and proof automation must not change source legality. Diagnose the
+unreachable statement and point to the terminator where possible.</p>
+<h3>8. Explicit model equivalence</h3>
+<p>Require an explicit model relation for both handwritten and derived
+<code>PartialEq</code>. Use <code>#[model(derive(PartialEquiv))]</code> or a written relation.
+Keep the analogous <code>Eq</code> and <code>Equiv</code> obligations. Check each generated
+implementation normally. Align the constructor-facts example's declaration
+and implementation bounds as well as supplying the model relation.
+Report missing evidence at the source derive.</p>
+<h3>9. Borrowed patterns</h3>
+<p>Use ordinary place syntax for borrowed bindings, including pattern bindings.
+For a borrowed slice of integers write <code>[x, ..] =&gt; x</code>. Reserve <code>*</code> for
+actual dereference. Preserve the access mode and reject moves out of a shared
+borrow. Track separate slice and ownership gaps independently.</p>
+<h3>10. Explicit pow2 import</h3>
+<p>Keep the source prelude unchanged. Use <code>use std::logical::pow2;</code> in examples
+that require the name. Keep arithmetic reasoning independent of source imports.
+Check package roots separately and ensure negative examples reach their
+intended proof obligation.</p>
+<h3>11. Loop exits</h3>
+<p>Use decision 6 on outgoing loop edges if it shares the same machinery at
+reasonable development and compilation cost. Include the normal exit and
+each break targeting this loop. A lone normal exit can therefore export
+its negated condition. Keep loop-local names scoped. Require written
+<code>gives</code> on every exit when supplied. Keep iteration invariants explicit.</p>
+<p>If sharing is costly, retain the December 9 rule requiring explicit
+<code>gives</code> to export exit facts. Record the reason and measurements where
+available. Never introduce a special case for breakless loops. Align Chapter 5,
+Chapter 40 and both conflicting examples with the selected implementation.</p>
+<h3>12. Expansion and diagnostics</h3>
+<p>Separate derive expansion from resolution where practical. Keep isolated
+token templates selected by language item until library macros can replace
+them. Defer the full macro system. Keep source origins alongside semantic
+representations, including generated declarations. Before legacy deletion,
+require source diagnostics for expected rejections, including meaningful
+locations and codes. Hide generated names and internal rule labels. Preserve
+the distinction between invalid input, unsupported constructs and compiler
+bugs. Connect proof failures to obligations and failing operations when
+available. Full IDE integration and automated fixes can follow later.</p>
+<h2>Log</h2>
+<h3>2026-12-15, PR #242</h3>
+<p>The owner confirmed these decisions and requested implementation during M1.
+Keep frozen inputs intact and report migrated examples separately. Add a
+regression test for every uncovered bug. Jitter and incremental work remain
+paused through legacy retirement.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

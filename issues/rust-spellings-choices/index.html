@@ -1,0 +1,156 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Choices for Rust&#39;s spellings · Proverb</title>
+<meta name="description" content="Choices for Rust&#39;s spellings · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/rust-spellings-choices.md">View source ↗</a></div>
+<h1>Choices for Rust&#39;s spellings</h1>
+<article><ul>
+<li><strong>Kind:</strong> decision</li>
+<li><strong>Status:</strong> closed</li>
+<li><strong>Closed by:</strong> the owner's acceptance of RFC 0004 on 2026-12-02, with every choice as recommended and S7 as the log says</li>
+<li><strong>Blocks:</strong> the three changes of RFC 0004, tracked as <code>derive-for-classes</code>, <code>rename-import-to-use</code> and <code>rename-interface-to-trait</code></li>
+<li><strong>Rules:</strong> <code>gen.trait</code>, <code>mod.use</code>, <code>mod.use.c</code>, <code>mod.use.reserved</code>, <code>types.class.derive</code>, <code>types.class.derive.compiler</code></li>
+</ul>
+<h2>Question</h2>
+<p>RFC 0004 (<code>design/rfcs/0004-rust-spellings.md</code>) renames <code>interface</code> to
+<code>trait</code> and <code>import</code> to <code>use</code>, and writes classes in <code>#[derive(..)]</code>. The
+owner has decided all three, that they are one RFC, that the compiler
+derives the marker classes, that the C import is written with <code>use</code> for
+now, and that rule ids are renamed now. These are left.</p>
+<table>
+<thead>
+<tr>
+  <th>#</th>
+  <th>Question</th>
+  <th>Options</th>
+  <th>Recommended</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>S1</td>
+  <td>How is <code>!Discard</code> written?</td>
+  <td><code>#[derive(!Discard)]</code>, which the parser already accepts. Or an attribute of its own, as <code>#[linear]</code>. Or a negative implementation, <code>impl !Discard for T { }</code></td>
+  <td><code>#[derive(!Discard)]</code></td>
+</tr>
+<tr>
+  <td>S2</td>
+  <td>Which classes does the compiler derive itself?</td>
+  <td><code>Copy</code>, <code>Logical</code> and <code>!Discard</code>, all three; none has a member to implement. Or <code>Logical</code> and <code>!Discard</code> only, with <code>Copy</code> derived through the shape by a library <code>derive impl</code></td>
+  <td>All three</td>
+</tr>
+<tr>
+  <td>S3</td>
+  <td>Are <code>import</code> and <code>export</code> reserved now, for their later use with code that is not Proverb?</td>
+  <td>Yes. <code>import</code> is reserved today and <code>export</code> is not. Or no, and the later RFC reserves them</td>
+  <td>Yes</td>
+</tr>
+<tr>
+  <td>S4</td>
+  <td>What becomes of the word <code>interface</code>?</td>
+  <td>It stays reserved, and a declaration that uses it gets an error that names <code>trait</code>, as <code>trait</code> does today. Or it becomes an ordinary name</td>
+  <td>Stays reserved</td>
+</tr>
+<tr>
+  <td>S5</td>
+  <td>Do the eleven <code>trust.import</code> rule ids change?</td>
+  <td>No: they are about importing C declarations, and the word is meant to return. Or they become <code>trust.use</code></td>
+  <td>No</td>
+</tr>
+<tr>
+  <td>S6</td>
+  <td>Rule ids are described as permanent (<code>AGENTS.md</code>). What is the rule after this?</td>
+  <td>An RFC may rename ids until the first alpha, listing each old id beside its new one; from then they are permanent. Or this RFC is a single exception</td>
+  <td>The first</td>
+</tr>
+<tr>
+  <td>S7</td>
+  <td>When does it land? The change touches about 135 files of the specification, library and examples, and every open pull request.</td>
+  <td>After the open design pull requests, each of which is then untouched. Or first, with each open pull request rebased over it</td>
+  <td>After</td>
+</tr>
+<tr>
+  <td>S8</td>
+  <td>A rejection of an old spelling stops parsing once the parser rejects it, and every fixture must parse. How does a fixture say it expects a syntax error?</td>
+  <td>A field of the fixture, which the repository check then requires to hold: the source does not parse and the first diagnostic matches. Or the cases move to the parser's own tests under <code>compiler/crates/syntax/tests/ui</code>, which are given rule ids</td>
+  <td>A field of the fixture</td>
+</tr>
+</tbody>
+</table>
+<h2>Least committal choice</h2>
+<p>None was needed: the owner decided each.</p>
+<h2>Log</h2>
+<h3>2026-12-02, RFC 0004 drafted</h3>
+<p>Raised with the RFC at the owner's request. The owner's decisions and
+answers are in the logs of <a href="../../issues/derive-for-classes/index.html">derive-for-classes</a>,
+<a href="../../issues/rename-import-to-use/index.html">rename-import-to-use</a> and
+<a href="../../issues/rename-interface-to-trait/index.html">rename-interface-to-trait</a>.</p>
+<p>The parser was tried on each spelling. <code>#[derive(Copy)]</code>,
+<code>#[derive(Logical)]</code> and <code>#[derive(!Discard)]</code> parse today. <code>trait</code> and
+<code>use</code> are rejected with an error that names Proverb's word, so no example
+in the new spelling can be a checked fixture yet; the RFC's examples for
+those two are rejections written in the old spelling.</p>
+<h3>2026-12-02, review of pull request 48</h3>
+<p>A review on the owner's account asked for four corrections, and all four
+were made.</p>
+<ul>
+<li>The build plan named only the parser. A class is read from a
+declaration's bounds by name resolution and type checking, in Rust and
+in their Lean references, and the plan now says where it is read from
+instead and what must be shown unchanged. Six examples were added for
+the three behaviours that fail if a class is not read.</li>
+<li>The rejections of old spellings cannot stay fixtures once the parser
+rejects them. <a href="../../issues/syntax-reject-fixtures/index.html">syntax-reject-fixtures</a> is the
+task, the order of work puts it first, and S8 is the choice of form.</li>
+<li>The accepted example derived <code>PartialEq</code> without the relation on its
+model that the trait requires. It now derives <code>Model</code> and <code>Clone</code>,
+which need none.</li>
+<li>The rejection of <code>import</code> named a module that does not exist. It now
+has its own module in the fixture, so that only the keyword is wrong.</li>
+</ul>
+<h3>2026-12-02, accepted</h3>
+<p>The owner accepted RFC 0004. S1 to S6 and S8 are decided as recommended.
+On S7 the owner decided that the rewrite and the implementation land
+together, later, and allowed an exception to the separation of design and
+build changes at that landing. The owner also confirmed that <code>Clone</code> in
+the accepted example is in order: its law is stated with <code>===</code>, which
+every model has, and needs no relation on the model.</p>
+<p>Nothing is rewritten or implemented by the acceptance. The accepted rules
+are in a chapter of their own until the rewrite.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

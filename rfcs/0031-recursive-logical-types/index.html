@@ -1,0 +1,500 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RFC 0031: Recursive and nested logical types · Proverb</title>
+<meta name="description" content="RFC 0031: Recursive and nested logical types · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/rfcs/0031-recursive-logical-types.md">View source ↗</a></div>
+<h1>RFC 0031: Recursive and nested logical types</h1>
+<article><ul>
+<li><strong>Status:</strong> accepted</li>
+<li><strong>Issue:</strong> issues/recursive-logical-types.md</li>
+<li><strong>Supersedes:</strong> none</li>
+</ul>
+<h2>Summary</h2>
+<p>A struct or enum declared <code>Logical</code> may mention itself in its fields, so
+lists, trees and expressions can be modelled in the logic:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>#[derive(Logical)]
+enum List&lt;A: Logical&gt; { Nil, Cons(A, List&lt;A&gt;) }
+
+#[derive(Logical)]
+enum Tree&lt;A: Logical&gt; { Node(A, List&lt;Tree&lt;A&gt;&gt;) }      // nested: Tree inside List</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>The owner put recursive logical enums in the end-to-end subset, nested
+ones included (2026-12-09). The specification does not say whether a
+logical type may mention itself: <code>types.class.logical</code> makes such a type
+logical and says nothing more, and only <code>logic.prop.decl</code> states strict
+positivity, for declared propositions.</p>
+<p>This RFC proposes:</p>
+<ol>
+<li><strong>The source rules</strong> (<code>types.logical.recursive*</code>): a self-reference is
+a whole field, or the argument of another logical type at a parameter
+that type uses positively (nested); it applies the type to its own
+parameters; no cycle of declarations; and a recursive type holds no
+permission, no runtime field and no proof that mentions it.</li>
+<li><strong>The core rule</strong> (<code>core.decl.inductive</code>): every logical struct and
+enum is an inductive declaration of the logic. The kernel admits it by
+Lean 4's rules, nested occurrences included, and adds its recursor.
+The kernel request format, the names and the shape of recursors are
+fixed here so that two kernels can be compared.</li>
+<li><strong>Recursion</strong> (<code>logic.fn.total.nested</code>, <code>types.logical.size</code>): a call
+on a direct recursive field is structural; any other recursive call,
+every call through a nested container included, needs a measure. The
+compiler gives every logical type a size, with its equations, so that
+measures over nested types are provable with arithmetic alone.</li>
+</ol>
+<p>Accepting this RFC authorizes the rules of
+<a href="../../spec/33-proposed-recursive-logical-types/index.html">chapter 33</a> and the
+revisions it lists. It changes no accepted program: today the compiler
+neither types nor elaborates a recursive logical type.</p>
+<p>Nothing in this RFC has run. Its examples are paper examples. What was run
+is listed at the end.</p>
+<h2>Motivation</h2>
+<p>Specifications need inductive data. A sorted-insert proof states its
+result over a list; a parser's correctness over a syntax tree; RFC 0020's
+<code>Seq&lt;A&gt;</code> needs a representation.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>#[derive(Logical)]
+enum List&lt;A: Logical&gt; { Nil, Cons(A, List&lt;A&gt;) }
+
+logic fn len&lt;A: Logical&gt;(l: List&lt;A&gt;) -&gt; Nat {
+    match l { List::Nil =&gt; 0, List::Cons(_, t) =&gt; 1 + len(t) }
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>On <code>claude/project-thread-q5jiel</code> (PR 126) this program type-checks only
+because the type checker gives <code>List&lt;A&gt;</code> no type, and <code>proverb elab</code> on it
+overflows its stack. The core cannot represent it: the kernel admits
+definitions over a fixed prelude of inductive types (<code>Nat</code>, <code>Int</code>, <code>Bool</code>,
+<code>Eq</code>, ..), and logical structs and enums are encoded as sums and products
+of their fields (the kernel adapter's <code>lower</code>), which has no fixed point.</p>
+<p>A tree with any number of children is naturally nested:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>#[derive(Logical)]
+enum Tree&lt;A: Logical&gt; { Node(A, List&lt;Tree&lt;A&gt;&gt;) }</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>Without nesting, it needs a companion type (<code>Forest&lt;A&gt;</code>) declared mutually
+with it, and a copy of every <code>List</code> function for the companion.</p>
+<h2>Design</h2>
+<h3>Where a logical type may mention itself</h3>
+<p>A <em>self-reference</em> of a logical struct or enum <code>T</code> is an occurrence of <code>T</code>
+in the declared type of one of its fields or variant payload fields.</p>
+<p><strong>Positions</strong> (<code>types.logical.recursive</code>). A self-reference is either</p>
+<ul>
+<li>the whole declared type of a field: <code>Cons(A, List&lt;A&gt;)</code>, a <em>direct</em>
+self-reference; or</li>
+<li>an argument of another logical struct or enum <code>C</code>, or of a tuple type,
+at a parameter that <code>C</code> uses only in these same positions in its own
+fields and that <code>C</code> declares with no bound other than <code>Logical</code>
+(<code>types.logical.recursive.nested</code>): <code>Node(A, List&lt;Tree&lt;A&gt;&gt;)</code>,
+<code>Pair((Expr, Expr))</code>. This is a <em>nested</em> self-reference. A tuple is
+treated as a logical struct with one parameter per component.</li>
+</ul>
+<p>It is nowhere else. In particular a self-reference is never inside a
+logical function type (on either side), a proof type, a permission, a
+type parameter's argument, an associated type, <code>Snap</code>, <code>ModelOf</code>, an
+opaque logical type (<code>Lifetime</code>, <code>Asset&lt;C&gt;</code>, <code>Addr</code>, ..) or a trait, and
+never in a logical index. Positive positions in function results
+(<code>Lim(Nat -&gt; Ord)</code>) are admissible in the kernel but are left out: no
+recursion rule could use them yet.</p>
+<p>Positivity through <code>C</code> reads <code>C</code>'s declaration, private fields included
+(decision R2), so <code>Seq&lt;Tree&lt;A&gt;&gt;</code> is allowed when RFC 0020's <code>Seq</code> is
+represented positively.</p>
+<p><strong>Uniform</strong> (<code>types.logical.recursive.uniform</code>). Every self-reference
+applies <code>T</code> to <code>T</code>'s generic parameters, in order, unchanged.</p>
+<p><strong>No cycles</strong> (<code>types.logical.recursive.mutual</code>). The items a field's
+type mentions, and transitively the items theirs mention, do not include
+<code>T</code> except through the self-references above. &quot;Mentions&quot; covers types,
+logic fns, declared propositions, logical constants and implementations
+named in any field, proof field or index. So mutual types (<code>Even</code>/<code>Odd</code>)
+and a type whose proof field calls a logic fn over the type itself
+(induction-recursion) are both rejected.</p>
+<p><strong>Contents</strong> (<code>types.logical.recursive.contents</code>). A recursive logical
+type (one with a self-reference) has no permission field, no field of a
+runtime type, and no proof field whose proposition mentions the type
+itself or a field of it, directly or through nesting. A proof field about
+other fields is allowed:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>#[derive(Logical)]
+enum Pos { One, Succ(n: Nat, h: @(n &gt; 0), rest: Pos) }   // allowed</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>A proof in <code>Prop</code> about the type itself would put it inside <code>Eq</code> or a
+binder's domain, which is not strictly positive, and a recursive
+permission is an ownership predicate needing fold and unfold steps
+(decision R4).</p>
+<p><strong>Parameters</strong> (decision R5). The type parameters of a logical struct or
+enum are bounded by <code>Logical</code>, written or not, and range over logical
+types in <code>Type</code>: not proof types (<code>@P</code> lives in <code>Prop</code>) and not runtime
+types. <code>List&lt;u32&gt;</code> is written <code>List&lt;Snap&lt;u32&gt;&gt;</code>; <code>List&lt;@P&gt;</code> is rejected.</p>
+<p>Violations are P0239 (a new code: P0237 is taken). Its message names the
+field and the position in source terms, such as &quot;<code>Bad</code> cannot appear
+inside a function type in a field of <code>Bad::B</code>&quot;. The diagnostics page
+lands with the build.</p>
+<p>Runtime types are unchanged by this RFC.</p>
+<h3>What it means in the core</h3>
+<p><strong>Declarations</strong> (<code>core.decl.inductive</code>). Every logical struct and enum of
+a program, recursive or not (decision R1), is one inductive declaration
+of the logic, in <code>Type</code>. Snapshots of runtime structs and enums keep
+today's sum and product encoding: a logical type has no runtime field, so
+the two never overlap.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>inductive T (A1 : Type) .. (An : Type) : Type
+  | V1 : (f11 : U11) -&gt; .. -&gt; T A1 .. An
+  | ..</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>with one parameter per type parameter, one constructor per variant (one,
+named <code>mk</code>, for a struct), and one constructor argument per field, in
+order, of the field's logical type. A recursive type has no logical
+indices (<code>types.logical.recursive.contents</code>); a non-recursive indexed
+declaration keeps today's treatment of its indices.</p>
+<p><strong>Admission.</strong> The kernel admits a declaration by Lean 4's rules for
+inductive types without indices: uniform parameters, strict positivity of
+each occurrence, and constructor argument types in <code>Type</code> or <code>Prop</code>. A
+nested occurrence <code>C (.. T As ..)</code> is admitted as Lean 4's kernel admits
+it: an auxiliary type is made by specializing <code>C</code> at <code>T As</code>, one for each
+distinct nested application, in order of first occurrence (a left-to-right
+walk of constructors and their argument types, the auxiliary types'
+constructors included as they are made); <code>T</code> and the auxiliaries are
+checked as one mutual block; the block's recursors are derived; and every
+constant is restated in terms of the source types, so no later term names
+an auxiliary type. A tuple is the prelude's <code>Prod</code> for this purpose.</p>
+<p><strong>Recursors.</strong> For a block of <code>T</code> and auxiliaries <code>C1 .. Ck</code> the kernel
+adds <code>T.rec</code> and <code>T.rec_1</code> .. <code>T.rec_k</code>, each of Lean 4's shape:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>T.rec.{u} : {A1 .. An : Type} -&gt;
+  (motive : T A.. -&gt; Sort u) -&gt; (motive_1 : C1 (T A..) -&gt; Sort u) -&gt; .. -&gt;
+  (one minor premise per constructor of T, then of C1, .., in that order) -&gt;
+  (t : T A..) -&gt; motive t</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>Each minor premise takes the constructor's arguments, then one induction
+hypothesis for each argument whose type is in the block, in argument
+order. Iota reduction applies a recursor to a constructor application.
+The motive's universe is a parameter: <code>u = 0</code> proves by induction, <code>u = 1</code>
+defines a value. Recursors and the prelude constants below may have
+universe parameters, instantiated at concrete levels at each use; source
+definitions and the definitions elaboration generates have none, so
+elaboration generates <code>below</code> and <code>brecOn</code> once per level it uses.</p>
+<p><strong>Request format.</strong> <code>ProofKernel.Request</code> gains
+<code>inductives : List Inductive</code>, admitted in order before <code>definitions</code>:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>structure Ctor      where name : String; type : Term
+structure Inductive where name : String; params : Nat; type : Term; ctors : List Ctor</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p><code>type</code> is the Pi type over the parameters ending in <code>Type</code>; a constructor
+type is a closed Pi type over the parameters then the fields. A failed
+admission rejects the request, as a failed definition does. The Lean
+reference admits by <code>addDecl (.inductDecl ..)</code>; the Rust kernel implements
+admission, nested elimination, recursor generation and iota itself, and
+its prelude inductives (<code>Bool</code>, <code>Nat</code>, <code>Int</code>, <code>Eq</code>, <code>PUnit</code>, <code>PSigma</code>,
+today hand-written) go through the same admission, so there is one
+mechanism; only <code>Nat</code> and <code>Int</code> literal arithmetic stays primitive. Both
+kernels are compared on every request: the verdict, and the types of the
+constants admission adds, which are exactly the types, their constructors
+and the recursors (<code>casesOn</code>, <code>below</code> and <code>brecOn</code> are elaboration's).
+The core program format (<code>core.syntax.programs</code>, the Lean <code>Program</code>, and
+the <code>litmus-chapter13</code> export) gains the same list of inductive
+declarations, which the checker's logical environment is built from.</p>
+<p><strong>Prelude.</strong> Measures need <code>Acc</code>, <code>Acc.rec</code>, <code>WellFounded</code>,
+<code>WellFounded.fix</code>, <code>WellFounded.fix_eq</code> and the well-foundedness of <code>&lt;</code>
+on <code>Nat</code>, and course-of-values recursion needs <code>PProd</code>, <code>PProd.mk</code> and
+<code>PProd.rec</code>. They join the fixed prelude of both kernels. <code>Acc</code> is an
+indexed family in <code>Prop</code> with large elimination, which admission without
+indices does not cover, so <code>Acc</code>, <code>Acc.rec</code>, <code>WellFounded</code> and its
+constants are fixed prelude constants with written types, as <code>Eq.rec</code> is
+today, not admitted declarations.</p>
+<p><strong>Elaboration.</strong> A recursive logic fn is a recursor application
+(structural) or <code>WellFounded.fix</code> on its measure; never a recursive
+constant. A <code>WellFounded.fix</code> body does not unfold definitionally, so the
+compiler generates for each measured logic fn its unfolding equation,
+proved from <code>WellFounded.fix_eq</code>, and <code>unfold!</code> (chapter 22) gives that
+equation. Elaboration may use the recursors, <code>below</code> and <code>brecOn</code> built
+from them, <code>WellFounded.fix</code> and <code>fix_eq</code>, and no other generated constant.</p>
+<h3>Recursion</h3>
+<p><strong>Structural</strong> (<code>logic.fn.total.nested</code>). A recursive call is structural
+when its argument, at one parameter that is the same for every recursive
+call of the function, is a variable bound by a <code>match</code> (at any depth of
+nested patterns) on that parameter, at a direct self-reference: a field
+of a constructor of <code>T</code> itself whose declared type, before any
+instantiation, is <code>T&lt;ps&gt;</code>. A variable reached through a nested container
+or a tuple is not.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>logic fn len&lt;A: Logical&gt;(l: List&lt;A&gt;) -&gt; Nat {
+    match l { List::Nil =&gt; 0, List::Cons(_, t) =&gt; 1 + len(t) }   // structural
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p><strong>By measure.</strong> Every other recursive call. The function declares
+<code>#[decreases(e)]</code>; at each recursive call the measure is smaller, a proof
+obligation (<code>logic.fn.total</code>).</p>
+<p><strong>Size</strong> (<code>types.logical.size</code>). So that measures over recursive types
+are provable by arithmetic, the compiler gives every logical struct and
+enum <code>T&lt;A1..An&gt;</code> a pure logic fn</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>T::size_by(t: T&lt;A..&gt;, s1: A1 -&gt; Nat, .., sn: An -&gt; Nat) -&gt; Nat</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>and, when <code>T</code> has no type parameters, <code>T::size(t: T) -&gt; Nat</code>, which is
+<code>size_by</code> with no functions. A value's size is one more than the sum over
+its fields of the field's size: a field of type parameter <code>Ai</code> counts
+<code>si</code>; a field of a logical struct or enum type <code>D&lt;Bs&gt;</code> counts
+<code>D::size_by(field, size of each B)</code>, which for a self-reference is the
+function being defined; a tuple the sum of its components; any other
+field 0. The compiler gives one equation per constructor,
+<code>T::size_eq_&lt;Variant&gt;</code>, stating that sum, so a measure obligation reduces
+to arithmetic. <code>size_by</code> is built on the block's recursors, as Lean's
+generated <code>sizeOf</code> is. It is public; its equations are visible where the
+constructor's fields are (<code>types.logical.model.visibility</code>), so a type
+with private fields such as <code>Seq</code> states its own public lemmas about
+sizes.</p>
+<p>Recursion through a nested container is one function over the container,
+with no closure and no mutual recursion:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>logic fn tree_size(t: Tree&lt;Nat&gt;) -&gt; Nat { Tree::size_by(t, zero) }
+logic fn zero(n: Nat) -&gt; Nat { 0 }
+
+#[decreases(List::size_by(ts, tree_size))]
+logic fn count_all(ts: List&lt;Tree&lt;Nat&gt;&gt;) -&gt; Nat {
+    match ts {
+        List::Nil =&gt; 0,
+        List::Cons(Tree::Node(_, kids), rest) =&gt; 1 + count_all(kids) + count_all(rest),
+    }
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>Both obligations follow from <code>List::size_eq_Cons</code> and <code>Tree::size_eq_Node</code>
+by arithmetic. Passing a named logic fn (<code>tree_size</code>, <code>zero</code>) as a value
+of a logical function type is decision R3.</p>
+<h2>Rules</h2>
+<table>
+<thead>
+<tr>
+  <th>Rule</th>
+  <th>Examples</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>types.logical.recursive</code></td>
+  <td><code>litmus/types-logical/recursive-list.accept.prvb</code>, <code>litmus/types-logical/recursive-negative.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>types.logical.recursive.nested</code></td>
+  <td><code>litmus/types-logical/nested-tree.accept.prvb</code>, <code>litmus/types-logical/nested-through-negative.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>types.logical.recursive.uniform</code></td>
+  <td><code>litmus/types-logical/recursive-list.accept.prvb</code>, <code>litmus/types-logical/recursive-non-uniform.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>types.logical.recursive.mutual</code></td>
+  <td><code>litmus/types-logical/nested-tree.accept.prvb</code>, <code>litmus/types-logical/recursive-mutual.reject.prvb</code>, <code>litmus/types-logical/recursive-through-logic-fn.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>types.logical.recursive.contents</code></td>
+  <td><code>litmus/types-logical/recursive-proof-of-other-field.accept.prvb</code>, <code>litmus/types-logical/recursive-proof-about-self.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>types.logical.size</code></td>
+  <td><code>litmus/types-logical/size-equation.accept.prvb</code>, <code>litmus/types-logical/size-declared-by-source.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>logic.fn.total.nested</code></td>
+  <td><code>litmus/types-logical/structural-length.accept.prvb</code>, <code>litmus/types-logical/nested-without-measure.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>core.decl.inductive</code></td>
+  <td><code>litmus/types-logical/recursive-list.accept.prvb</code>; its rejections are kernel corpus cases (implementation step 1), since the source rules reject every such program first</td>
+</tr>
+</tbody>
+</table>
+<h2>Interactions</h2>
+<table>
+<thead>
+<tr>
+  <th>Area</th>
+  <th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Types and interfaces</td>
+  <td>A new check on logical structs and enums (P0239). <code>size_by</code>, <code>size</code> and <code>size_eq_&lt;V&gt;</code> are given by the compiler to every logical struct and enum; a source declaration of one of them on such a type clashes (P0219).</td>
+</tr>
+<tr>
+  <td>Contracts, logic and proofs</td>
+  <td>Recursive logic fns. <code>match</code> refinement (<code>logic.match.refine</code>) is unchanged. <code>===</code> is the kernel's <code>Eq</code>, structural, with no new rule. <code>unfold!</code> of a measured logic fn gives its generated equation.</td>
+</tr>
+<tr>
+  <td>Ownership and permissions</td>
+  <td>A recursive logical type has no permission field (<code>types.logical.recursive.contents</code>); recursive <code>perm</code> records are decision R4.</td>
+</tr>
+<tr>
+  <td>Erasure and runtime behavior</td>
+  <td>None: logical types erase. Snapshots of runtime types are unchanged; a runtime type cannot contain itself today, so no structural model is recursive (decision R6).</td>
+</tr>
+<tr>
+  <td>Modules, compilation and caching</td>
+  <td>Positivity through a container reads its declaration, possibly in another crate, from the signatures type checking already reads. Changing a private field so that a parameter stops being positive breaks the crate's clients (R2); RFC 0020's claim that <code>Seq</code>'s private representation &quot;may change without changing a client&quot; holds only among positive representations.</td>
+</tr>
+<tr>
+  <td>C interoperability</td>
+  <td>None.</td>
+</tr>
+<tr>
+  <td>Diagnostics</td>
+  <td>P0239 names the field and position in source terms. No message mentions auxiliary types, <code>rec_1</code>, <code>brecOn</code> or <code>WellFounded</code>; a failed measure obligation is shown as the source inequality between the sizes. A recursive call that is neither structural nor measured stays P0312.</td>
+</tr>
+<tr>
+  <td>Trust model and Lean model</td>
+  <td>The kernels' trusted base grows by inductive admission and the prelude additions above, in both kernels. Lean's own kernel is the reference; the Rust kernel is compared with it on every request. No assumption is added.</td>
+</tr>
+</tbody>
+</table>
+<p>RFC 0020 depends on this RFC if <code>Seq</code>'s representation is recursive; the
+owner decides the two in this order.</p>
+<h2>Alternatives</h2>
+<ul>
+<li><strong>Direct recursion only, nesting later.</strong> Simpler kernels, but each tree
+needs a mutual companion type. Superseded by the owner's decision.</li>
+<li><strong>Fixed-point encodings</strong> (W-types) in today's vocabulary. No new
+admission, but terms and diagnostics would expose the encoding.</li>
+<li><strong>Structural recursion through nesting</strong> (Lean 4.12+). Needs mutual
+logic fns or a check that reads the container's functions. Deferred: a
+later RFC can relax <code>logic.fn.total.nested</code>.</li>
+<li><strong>Sum/product encoding kept for non-recursive types</strong> (R1 (b)): two
+representations of one source form.</li>
+<li><strong>Typeclass-based size</strong> (Lean's <code>SizeOf</code>). Needs instance resolution in
+the logic; <code>size_by</code> with explicit element sizes needs none.</li>
+<li><strong>Positive function-type fields</strong> (<code>Lim(Nat -&gt; Ord)</code>). Admissible, but
+neither recursion rule can recurse through them; left for a later RFC.</li>
+</ul>
+<h2>Prior art</h2>
+<ul>
+<li>Lean 4's kernel (<code>src/kernel/inductive.cpp</code>): strict positivity, nested
+inductives by auxiliary mutual types, recursor generation; this RFC
+adopts its rules and recursor shape for types without indices.</li>
+<li>Lean 4's <code>SizeOf</code>, generated <code>sizeOf_spec</code> lemmas; <code>WellFounded.fix</code> and
+<code>fix_eq</code>; <code>below</code>/<code>brecOn</code>.</li>
+<li>Coq and Agda admit nested types with a positivity check that reaches the
+same condition through parameters.</li>
+<li>Dafny datatypes: recursion with a built-in well-founded order on values
+for <code>decreases</code>.</li>
+</ul>
+<h2>Unresolved questions</h2>
+<p>See <a href="../../issues/recursive-logical-types/index.html">recursive-logical-types</a>:
+R1 every logical type an inductive (rec: yes); R2 positivity reads private
+fields (rec: yes); R3 a named logic fn as a value of a logical function
+type (rec: yes, needed by <code>size_by</code>); R4 recursive perms (rec: later RFC);
+R5 parameters are logical types in <code>Type</code> (rec: yes); R6 structural models
+of recursive runtime types (rec: decide with the RFC that lets a runtime
+type contain itself).</p>
+<p>Implementation order, once accepted:</p>
+<ol>
+<li>Request format with inductive declarations; Lean side by <code>addDecl</code>;
+kernel corpus cases that must be rejected: non-positive, non-uniform,
+bad universe, nested through a negative or an indexed type.</li>
+<li>Rust kernel: admission, nested elimination, recursors, iota; compared
+with Lean on the corpus and on generated declarations.</li>
+<li>Prelude additions in both kernels.</li>
+<li>The source checks in type checking and <code>Reference/Types.lean</code>,
+compared by <code>lean-compare types</code>.</li>
+<li>Elaboration: structural recursion to recursors; measures to
+<code>WellFounded.fix</code> with generated equations; generated <code>size_by</code> and
+its equations.</li>
+</ol>
+<p>What was run: <code>proverb typecheck</code> and <code>proverb elab</code> on the <code>List</code>/<code>len</code>
+program on PR 126's branch (type checking accepts it without typing
+<code>List</code>; elaboration overflows its stack), and <code>proverb parse</code> on every new
+litmus file (all parse; none is type-checked meaningfully today).</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

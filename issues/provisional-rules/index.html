@@ -1,0 +1,224 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rules written without a decision · Proverb</title>
+<meta name="description" content="Rules written without a decision · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/provisional-rules.md">View source ↗</a></div>
+<h1>Rules written without a decision</h1>
+<article><ul>
+<li><strong>Kind:</strong> decision</li>
+<li><strong>Status:</strong> open</li>
+</ul>
+<h2>Question</h2>
+<p>Each rule below was written to make the specification complete and was not decided. Confirm or change each.</p>
+<p>These rules are in the specification as the drafter wrote them and have not
+been confirmed.</p>
+<table>
+<thead>
+<tr>
+  <th>Rule</th>
+  <th>What to confirm</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>logic.forms</code></td>
+  <td><code>snap(x)</code>, <code>model(x)</code>, <code>final(x)</code>, <code>prove(P)</code> spelled without <code>!</code></td>
+</tr>
+<tr>
+  <td><code>text.lit.trait</code></td>
+  <td>A string literal as a value of a type that implements <code>Literal</code></td>
+</tr>
+<tr>
+  <td><code>text.fmt.holes</code></td>
+  <td>The grammar of holes</td>
+</tr>
+<tr>
+  <td><code>fn.closure.forward</code></td>
+  <td>Passing a received closure on</td>
+</tr>
+<tr>
+  <td><code>static.mut</code></td>
+  <td>The notation <code>impl static mut NAME: T</code> and the conditional <code>gives</code> used to state <code>acquire</code> and <code>release</code></td>
+</tr>
+<tr>
+  <td><code>ops.for.facts</code></td>
+  <td>A <code>for</code> over an iterator keeps no facts of its own</td>
+</tr>
+<tr>
+  <td><code>perm.tuple</code></td>
+  <td>Tuples of permissions are needed shared only</td>
+</tr>
+<tr>
+  <td><code>ops.using.order</code></td>
+  <td>Exits and drops interleaved in reverse order of declaration</td>
+</tr>
+<tr>
+  <td><code>ops.using.key</code></td>
+  <td>The key named by a tuple pattern, <code>using (k, name) = e;</code></td>
+</tr>
+<tr>
+  <td><code>life.lend</code></td>
+  <td><code>lend</code> and <code>lend_mut</code> trusted rather than written with one-field views; the rule <em>Lend held</em> is stated in words</td>
+</tr>
+<tr>
+  <td><code>gen.trait.assoc-bound</code></td>
+  <td>A bound on an associated type of a trait built on</td>
+</tr>
+<tr>
+  <td><code>gen.derive.shape</code></td>
+  <td>The shape types and the view of a value as its shape</td>
+</tr>
+<tr>
+  <td><code>const.expr</code></td>
+  <td>What a constant's initializer may contain</td>
+</tr>
+<tr>
+  <td><code>core.ctx.own.cell</code></td>
+  <td>An initialized cell is the home of what its value holds</td>
+</tr>
+<tr>
+  <td><code>core.check.drop-def</code></td>
+  <td>A destructor is checked as taking <code>self</code> by value</td>
+</tr>
+<tr>
+  <td><code>core.check.accessor.pass</code></td>
+  <td>Returning a yielded place passes the access to the caller</td>
+</tr>
+<tr>
+  <td><code>values.alias.exclusive</code></td>
+  <td>The root of a <code>&amp;mut</code> alias is unreadable in logical code too</td>
+</tr>
+<tr>
+  <td><code>logic.eq.use</code></td>
+  <td>Equalities are used through <code>sym</code>, <code>trans</code>, <code>congr</code>, <code>subst</code>; a hole does not rewrite</td>
+</tr>
+<tr>
+  <td><code>logic.match.refine</code></td>
+  <td>A <code>match</code> on a logical variable replaces it in the goal and in the facts in scope</td>
+</tr>
+<tr>
+  <td><code>logic.rewrite.compare</code></td>
+  <td>The order of evaluation and replacement when comparing under active rewrites</td>
+</tr>
+<tr>
+  <td><code>logic.unreachable</code></td>
+  <td>Callable from runtime code</td>
+</tr>
+<tr>
+  <td><code>fn.contract.return</code></td>
+  <td>An explicit proof for a <code>gives</code> entry is attached to the returned expression with <code>#</code></td>
+</tr>
+<tr>
+  <td><code>ops.checked.elide</code></td>
+  <td>Dropping overflow checks that <code>linear</code> proves dead</td>
+</tr>
+<tr>
+  <td><code>ops.result-facts</code></td>
+  <td>Built-in operators give facts about their results</td>
+</tr>
+<tr>
+  <td><code>ops.index</code></td>
+  <td>The shape of <code>Index</code>: a permission parameter and a logic member for the bound</td>
+</tr>
+<tr>
+  <td><code>ops.for.kept</code></td>
+  <td>A <code>for</code> keeps no fact about its loop variable (pending O-1)</td>
+</tr>
+<tr>
+  <td><code>mem.lend.slice</code></td>
+  <td><code>with_raw</code> for slices</td>
+</tr>
+<tr>
+  <td><code>mem.inline.forget</code></td>
+  <td><code>forget_empty</code> as a primitive</td>
+</tr>
+<tr>
+  <td><code>core.*</code>, <code>elab.*</code></td>
+  <td>Chapters 13 and 14 are a first statement of the core and the elaboration. The checking rules are given for the main forms, not all; the soundness statement is unproved</td>
+</tr>
+<tr>
+  <td><code>mem.abandon</code></td>
+  <td>The argument that leaving out the read is sound has not been written against the memory model</td>
+</tr>
+<tr>
+  <td><code>mem.containers.release</code></td>
+  <td><code>Book&lt;a&gt;</code> and the block-counting convention are named, not defined</td>
+</tr>
+<tr>
+  <td><code>life.rules</code></td>
+  <td>The eleven rules are named and described; their exact signatures are not written</td>
+</tr>
+</tbody>
+</table>
+<h2>Log</h2>
+<h3>2026-11-30, restructure</h3>
+<p>Moved here from the list of open questions.</p>
+<h3>2026-12-01, owner, type-checking review (T8)</h3>
+<p>Confirmed <code>fn.accessor.one</code> and <code>values.alias.tuple</code> with the checked
+restoration requirements in <a href="../../issues/type-checking-choices/index.html">type-checking-choices</a>.
+Accessor results remain places; the parent hold ends only after all views
+and nested holds are restored and the parent's requirements are met.
+Removed these two rules from the undecided list. Implementation remains
+deferred with the rest of the type-checking section; the other entries
+remain open.</p>
+<h3>2026-12-01, owner, type-checking review (T9)</h3>
+<p>Confirmed <code>values.match.assign</code> as recorded in
+<a href="../../issues/type-checking-choices/index.html">type-checking-choices</a>: an arm with no pattern
+bindings may replace the matched place under ordinary assignment and
+ownership rules. Named pattern borrows remain lexical, even when unused;
+the rule does not adopt non-lexical lifetime analysis. Removed this rule
+from the undecided list. Implementation remains deferred.</p>
+<h3>2026-12-01, owner, type-checking review (T10)</h3>
+<p>Confirmed <code>types.param.logical</code> as recorded in
+<a href="../../issues/type-checking-choices/index.html">type-checking-choices</a>: user-defined logical
+structs made opaque by privacy qualify, and arguments remain variables or
+named constants. Logical indices are erased and do not themselves confer
+freshness. Removed this rule from the undecided list. Implementation
+remains deferred.</p>
+<h3>2026-12-01, owner, type-checking review (T11)</h3>
+<p>Confirmed <code>values.modes.operators</code> as recorded in
+<a href="../../issues/type-checking-choices/index.html">type-checking-choices</a>: comparisons borrow;
+arithmetic takes operands by value with the ordinary <code>Copy</code>/move behavior.
+Removed this rule from the undecided list. No additional operator
+overloading or implicit cloning is introduced; implementation is deferred.</p>
+<h3>2026-12-13, owner, RFC 0055</h3>
+<p>Confirmed <code>logic.unreachable.logic</code> by accepting RFC 0055: in logical code,
+<code>unreachable(p)</code> is the empty match on <code>p</code> at the expected type. Removed
+this rule from the undecided list.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

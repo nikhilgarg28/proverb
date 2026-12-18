@@ -1,0 +1,265 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RFC 0067: Core writes a place that holds a value · Proverb</title>
+<meta name="description" content="RFC 0067: Core writes a place that holds a value · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/rfcs/0067-replace-in-place.md">View source ↗</a></div>
+<h1>RFC 0067: Core writes a place that holds a value</h1>
+<article><ul>
+<li><strong>Status:</strong> accepted</li>
+<li><strong>Issue:</strong> issues/replace-in-place.md</li>
+<li><strong>Supersedes:</strong> none</li>
+</ul>
+<h2>Summary</h2>
+<p>Core gains one right-hand side, <code>replace(&amp;mut p, o)</code>. It evaluates <code>o</code>,
+writes it into the place <code>p</code>, which must hold a whole value, and has the
+value <code>p</code> held before as its own. <code>x := replace(&amp;mut p, o)</code> therefore moves
+the old value into <code>x</code>; Core itself still never drops. Elaboration lowers
+<code>v[i] = e</code>, <code>v[i].f = e</code>, and a write to a payload binding of a <code>match</code> on a
+<code>&amp;mut</code> enum through it, and then ends the old value as it ends any value.</p>
+<p>Accepting this RFC adds <code>core.check.replace</code> and revises, in chapter 13,
+<code>core.syntax.statements</code> (the form), <code>core.check.element</code> (an element's
+whole also changes by <code>replace</code>), <code>core.check.case</code> (a write ends a payload
+fact about any place it may meet, at any index), <code>core.ctx.own</code> and
+<code>core.ghost.homes</code> (<code>replace</code> moves holdings), and <code>core.dyn.steps</code> (the
+run-time table). The <code>core.check.case</code> revision closes a gap that existed
+before this RFC: a call passing <code>&amp;mut a[i]</code> left a <code>case</code> fact about
+<code>a[j]</code> standing although <code>i</code> and <code>j</code> may be one index. <code>values.element.move</code>
+gains one sentence on the order: the new value is written, then the old one
+is dropped.</p>
+<p>The owner chose a Core form over lowering through <code>std::mem::replace</code> on
+2026-12-12 in the thread &quot;Port erasure and codegen to new Core&quot; (decision
+R1 of the issue) and was told it would be built at once; this record
+follows that build. The rule, its Lean model, the Rust checker, erasure and
+elaboration are on <code>claude/project-thread-ql41c5</code>, pending acceptance of
+this record; what was run is listed under Unresolved questions.</p>
+<h2>Motivation</h2>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>fn main() -&gt; u32 {
+    let mut a: [u32; 3] = [1, 2, 3];
+    a[1] = 5;
+    a[1] + a[0]
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>Before this RFC the chapter 13 path refused <code>a[1] = 5</code> (&quot;an assignment
+through this place is not supported yet&quot;). Core's <code>:=</code> needs a moved-out
+target, and an element is never moved out, so an element could only change
+by a call that takes it by <code>&amp;mut</code> (<code>core.check.call.part</code>). The same held
+for a payload binding of <code>match o { Some(x) =&gt; x = 5, None =&gt; {} }</code> with
+<code>o: &amp;mut Option&lt;u32&gt;</code>. Lowering through a call of <code>std::mem::replace</code> works
+but costs a call and a copy through the type record in development builds,
+states the new content only through the callee's contract (one more search
+step per write), and makes assignment depend on a library function.</p>
+<h2>Design</h2>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>var a: [u32; 3];
+a := [1, 2, 3];
+var o: u32;
+o := replace(&amp;mut a[1; t], 5);      // o = 2; a&#39;s content is [1, 5, 3]</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p><code>replace(&amp;mut p, o)</code>:</p>
+<ol>
+<li>evaluates <code>o</code>, then the index operands on <code>p</code>'s path (as Rust evaluates
+the assigned value before the place);</li>
+<li>then needs <code>p</code> whole, of a sized type that is not logical, and writable:
+rooted in an owned local, a <code>&amp;mut</code> parameter or hold name, or an
+exclusive yielded component, not rooted in a static, and not used
+against a hold in force; <code>o</code>'s type converts to <code>p</code>'s type;</li>
+<li>has <code>p</code>'s content at that point as its value, and leaves the state the
+write a call makes through <code>&amp;mut p</code> leaves (<code>Writes</code>): for an element,
+the parent's list with that element changed (<code>List.modify</code>); for a
+payload fixed by <code>case &amp;mut</code> or made usable by <code>select</code>, the enclosing
+value; variant facts about every place <code>p</code> may meet are forgotten.</li>
+</ol>
+<p><code>o</code> is evaluated first so that the old value is the one after any move <code>o</code>
+makes; a value moved out of <code>p</code> itself would make <code>p</code> not whole and the
+form is rejected. At run time it reads <code>p</code>'s cells, then stores <code>o</code>'s.</p>
+<p>Elaboration: an assignment whose target is a local or a field path of one
+keeps today's lowering (drop the old value, then <code>:=</code> into the moved-out
+place). Any other target (an element, a place under one, a payload) lowers
+to <code>t := replace(&amp;mut p, o)</code> into a fresh temporary <code>t</code>, which is then ended
+as a local is: dropped if its type has drop glue, rejected by Core if it is
+linear (P0311, as for a field). The old value is dropped after the write,
+where a field's old value is dropped before (<code>values.open.assign</code>): a field
+can be moved out, an element cannot (<code>values.element.move</code>), so an element
+has no moment without a value. The order is not observable: the old value
+is a value of its own, not a borrow of <code>v</code>, so its drop cannot reach <code>v</code>'s
+storage, and a drop that aborts ends the program either way.</p>
+<p>In a shared (development) body, a place of a generic type is replaced by
+two byte copies through the type record, as any generic assignment is: the
+old bytes out, then the operand's in. Writing a whole payload <code>p@V</code> (not a
+field of it) is not supported by erasure yet, as for <code>:=</code>.</p>
+<h2>Rules</h2>
+<table>
+<thead>
+<tr>
+  <th>Rule</th>
+  <th>Examples</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>core.check.replace</code></td>
+  <td><code>litmus/core-semantics/element-replaced.accept.prvb</code>, <code>litmus/core-semantics/element-replaced-generic.accept.prvb</code>, <code>litmus/core-semantics/payload-replaced.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>core.check.case</code></td>
+  <td><code>litmus/core-semantics/payload-replaced.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>core.check.element</code></td>
+  <td><code>litmus/core-semantics/element-replaced.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>core.syntax.statements</code></td>
+  <td><code>litmus/core-semantics/element-replaced.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>core.dyn.steps</code></td>
+  <td><code>litmus/core-semantics/element-replaced-generic.accept.prvb</code></td>
+</tr>
+<tr>
+  <td><code>values.element.move</code></td>
+  <td><code>litmus/values-element/assign-element.accept.prvb</code>, <code>litmus/values-element/assign-linear-element.reject.prvb</code></td>
+</tr>
+<tr>
+  <td><code>core.ctx.own</code></td>
+  <td><code>litmus/core-semantics/element-replaced.accept.prvb</code></td>
+</tr>
+</tbody>
+</table>
+<p><code>core.ctx.own</code> and <code>core.ghost.homes</code> change only to list <code>replace</code> among
+the steps that move holdings, and <code>core.check.element</code>,
+<code>core.syntax.statements</code> and <code>core.dyn.steps</code> only to name the new form;
+no source program shows a home, and their rejections are those of
+<code>core.check.replace</code> below. The <code>core.check.case</code> revision's rejection is a
+Core case (a <code>case</code> fact about <code>a[j]</code> after a write to <code>a[i]</code>): no source
+program reaches it, since the type checker keeps a payload binding from
+outliving a write that may change its variant (<code>values.match.assign</code>).</p>
+<p>There is no source rejection example of <code>core.check.replace</code> itself: the
+type checker rejects a write through <code>&amp;</code> (P0206) or to a place in use
+(<code>values.alias</code>) before Core sees it, and a linear old value is rejected at
+the end of the temporary (<code>core.check.end</code>, P0311), as for a field. Core's
+own rejections are Lean model cases (<code>KernelLitmus.replaceCases</code>), exported
+to <code>litmus-chapter13/</code> on the build branch: the element beside the one
+written keeps its value; the value is the old element; an uninitialized
+place is not replaced; the operand must have the place's type; and a
+<code>case</code> fact about <code>a[j]</code> is gone after a write to <code>a[i]</code>.</p>
+<p>A source example that proves a fact about the new element
+(<code>prove!(a[1] === 5)</code> after <code>a[1] = 5</code>) does not build yet: proof search
+does not compute an element of a written list. That is a search gap, not
+part of this rule.</p>
+<h2>Interactions</h2>
+<table>
+<thead>
+<tr>
+  <th>Area</th>
+  <th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Types and interfaces</td>
+  <td>None</td>
+</tr>
+<tr>
+  <td>Contracts, logic and proofs</td>
+  <td>The new content is stated directly; facts about the old version of <code>v</code> stay about the old version, as after a call through <code>&amp;mut v[i]</code></td>
+</tr>
+<tr>
+  <td>Ownership and permissions</td>
+  <td>Core never drops; the old value, with its holdings, is owned by the target of <code>:=</code>, and elaboration ends it. A place of logical type (a permission, a logical trait value) is never replaced; a runtime value holding permissions is, its holdings moving with it (<code>core.ctx.own</code>)</td>
+</tr>
+<tr>
+  <td>Erasure and runtime behavior</td>
+  <td>A load of the old cells, then a store; in a shared body, two byte copies through the type record; no call</td>
+</tr>
+<tr>
+  <td>Modules, compilation and caching</td>
+  <td>None</td>
+</tr>
+<tr>
+  <td>C interoperability</td>
+  <td>None</td>
+</tr>
+<tr>
+  <td>Diagnostics</td>
+  <td>None new: a linear old value is P0311 as for a field</td>
+</tr>
+<tr>
+  <td>Trust model and Lean model</td>
+  <td>One rule in <code>RValOk</code> (Lean <code>Rules.lean</code>), its executable checker (<code>Exec.lean</code>), run step (<code>Run.lean</code>) and erasure (<code>Erase.lean</code>); Rust mirrors it</td>
+</tr>
+</tbody>
+</table>
+<h2>Alternatives</h2>
+<ul>
+<li><strong>Lower through <code>std::mem::replace</code> by language item.</strong> No Core change.
+Costs a call and a copy through the type record per write in development
+builds, one more proof-search step per write, and a dependency of
+assignment on the library. Rejected by the owner.</li>
+<li><strong>Let <code>:=</code> write an initialized element after a drop.</strong> Needs a moved-out
+state for an element, which <code>core.check.element</code> rules out and which the
+content model (a list) cannot express without a hole.</li>
+<li><strong>A helper function per element type, written by elaboration.</strong> Costs a
+function per type, with the same call costs.</li>
+</ul>
+<h2>Prior art</h2>
+<p>Rust's MIR has <code>DropAndReplace</code> (now <code>Drop</code> with a replace target): drop the
+old value in place, then write. Proverb writes first and drops after,
+because a drop in place would need the element moved out.</p>
+<h2>Unresolved questions</h2>
+<p>None. Built and run on <code>claude/project-thread-ql41c5</code>: the Lean kernel
+litmus (9 new cases), the Rust core tests against the exported corpus, the
+erasure and run differential checks against the Lean model, and source
+programs writing array, slice, struct-under-element, generic-element and
+payload places, run end to end. Not yet supported by erasure: a whole
+payload <code>p@V</code> as the replaced place.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>
