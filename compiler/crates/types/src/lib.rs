@@ -1074,10 +1074,9 @@ fn derive(reader: &Reader<'_>, sigs: &mut Sigs) {
 /// What the reporting passes over every declaration find of those they
 /// have not been through (`Sigs::done`). What they find of a done file's
 /// declarations reads only done files', and was found with them.
-/// Check represented permission types even for a trait method with no
-/// body. The result belongs to the projection declaration and is shared by
-/// every use of that declaration in this signature environment.
-fn associated_permissions(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
+/// Check both clauses, including unnamed entries and bodyless methods.
+/// Only the associated declaration check is independent of the caller's bounds.
+fn contract_permissions(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut checked = FastMap::default();
     let mut out = Vec::new();
     for f in &sigs.fns {
@@ -1085,6 +1084,43 @@ fn associated_permissions(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diag
             continue;
         }
         for entry in &f.contract_tys {
+            if !matches!(
+                sigs.interner.global_kind(entry.ty),
+                Kind::Associated(..)
+                    | Kind::Unknown
+                    | Kind::Error
+                    | Kind::Proof
+                    | Kind::Std(
+                        Std::Alive | Std::Deed | Std::Abort | Std::Heap | Std::Globals,
+                        _
+                    )
+            ) && let Some(interface) = reader.unrecorded().world.lang_item("fungible")
+            {
+                let goal = items::TraitApplication {
+                    interface,
+                    receiver: entry.ty,
+                    arguments: vec![],
+                };
+                // A failed import or derive can leave the implementation set
+                // incomplete. Keep the earlier error instead of inferring absence.
+                let file = &reader.unrecorded().files[f.file.0 as usize];
+                if !file.diags.iter().any(|d| !d.is_warning())
+                    && !founded::contract_requirement(reader, sigs, f, &goal)
+                {
+                    let ty = show_in(reader, &sigs.interner, &f.generics, entry.ty);
+                    out.push((
+                        f.file,
+                        Diagnostic::new(
+                            codes::NOT_FUNGIBLE,
+                            format!("`{ty}` is not `Fungible`"),
+                            reader.node(f.file, entry.node).span(),
+                            "values of this type cannot be selected by type alone",
+                        )
+                        .help("pass the value as an ordinary parameter or result"),
+                    ));
+                }
+                continue;
+            }
             let Kind::Associated(owner, token, _) = sigs.interner.global_kind(entry.ty) else {
                 continue;
             };
@@ -1128,7 +1164,7 @@ fn reports(
         .chain(defaults::check(reader, sigs))
         .chain(foreign::types(reader, foreign))
         .chain(foreign::trusted_roots(reader, sigs))
-        .chain(associated_permissions(reader, sigs))
+        .chain(contract_permissions(reader, sigs))
         .filter(|(file, _)| !sigs.done(*file))
         .collect()
 }

@@ -1384,3 +1384,9 @@ a program. Record the old behavior and current rule before porting one.
 M1-900 closes the borrowed logical receiver exception. The remaining
 rejection exception at this checkpoint is a runtime type in a contract
 entry. Recheck it after the standard library and contract migration.
+
+
+M1-902 removes the empty rejection gap list. Of 1,106 rejection files,
+1,105 must reject and the historical generic enum match must succeed under
+the later move rule. This counts acceptance outcomes. The separate
+litmus mark report still tracks incorrect error codes and locations.

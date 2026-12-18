@@ -24,6 +24,7 @@ fn marked(name: &str) -> bool {
             | "fn-accessor/alias-of-local-returned.reject.prvb"
             | "life-lend/captured-model.reject.prvb"
             | "logic-fn/create-is-not-a-term.reject.prvb"
+            | "perm-struct/entry-runtime-type.reject.prvb"
             | "perm-struct/logic-reference-receiver.reject.prvb"
             | "type-numeric/accessor-dependent-parent.reject.prvb"
             | "type-numeric/accessor-forward.reject.prvb"
@@ -67,7 +68,7 @@ fn check_marks(name: &str, text: &str, output: &[u8]) -> Option<String> {
     None
 }
 
-/// Every rejection is rejected. Checked in process, where the library is
+/// Check rejection files under the current rules. In process the library is
 /// loaded once; the marked sites and the case below also go through
 /// `proverb check`, its exit status and its JSON diagnostics.
 #[test]
@@ -105,24 +106,7 @@ fn chapter13_rejects_negative_inputs() {
             .is_none()
             .then(|| format!("{name} was accepted"))
     });
-    // A rejection whose rule is accepted but not built yet (an RFC's
-    // paper example) is accepted today; it is tracked until it rejects.
-    let gaps: Vec<&str> = include_str!("chapter13_rejection_gaps.txt")
-        .lines()
-        .filter(|l| !l.is_empty())
-        .collect();
-    let mut differences: Vec<_> = outcomes.into_iter().flatten().collect();
-    let mut accepted: Vec<String> = differences
-        .iter()
-        .filter_map(|d| d.strip_suffix(" was accepted").map(str::to_string))
-        .collect();
-    accepted.sort();
-    assert_eq!(
-        accepted.join("\n"),
-        gaps.join("\n"),
-        "rejections accepted today"
-    );
-    differences.retain(|d| !d.ends_with(" was accepted"));
+    let differences: Vec<_> = outcomes.into_iter().flatten().collect();
     assert!(
         differences.is_empty(),
         "unexpected source results: {differences:?}"

@@ -563,6 +563,33 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         }
         Ok(())
     }
+    fn check_where_bounds(&self, imp: &crate::items::ImplSig) -> Result<()> {
+        let node = self.reader.node(imp.file, imp.node);
+        // Signature collection puts ordinary trait predicates from
+        // both spellings in imp.bounds. A class in a where clause
+        // has no corresponding TraitApplication, so it must not be
+        // silently dropped from the selection query.
+        if let Some(clause) = node.child(K::WhereClause) {
+            for pred in clause.children().filter(|p| p.kind() == K::WherePred) {
+                let bounds = pred
+                    .child(K::Bounds)
+                    .ok_or("unrepresented where predicate")?;
+                for bound in bounds.children().filter(|b| b.kind() == K::Bound) {
+                    self.written_bound(imp.file, bound.index())?;
+                    let def = bound
+                        .child(K::PathType)
+                        .and_then(last_segment)
+                        .and_then(|n| self.reader.def(imp.file, n.index()));
+                    if !matches!(def, Some(Def::Item(id)) if self.reader.item(id).kind == ItemKind::Interface)
+                    {
+                        return Err("unrepresented implementation class requirement".into());
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn trait_decl(&mut self, id: ItemId) -> Result<()> {
         let t = self
             .sigs
@@ -664,28 +691,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             let i = selected.0 as usize;
             let imp = &self.sigs.impls[i];
             let node = self.reader.node(imp.file, imp.node);
-            // Signature collection puts ordinary trait predicates from
-            // both spellings in imp.bounds. A class in a where clause
-            // has no corresponding TraitApplication, so it must not be
-            // silently dropped from the selection query.
-            if let Some(clause) = node.child(K::WhereClause) {
-                for pred in clause.children().filter(|p| p.kind() == K::WherePred) {
-                    let bounds = pred
-                        .child(K::Bounds)
-                        .ok_or("unrepresented where predicate")?;
-                    for bound in bounds.children().filter(|b| b.kind() == K::Bound) {
-                        self.written_bound(imp.file, bound.index())?;
-                        let def = bound
-                            .child(K::PathType)
-                            .and_then(last_segment)
-                            .and_then(|n| self.reader.def(imp.file, n.index()));
-                        if !matches!(def, Some(Def::Item(id)) if self.reader.item(id).kind == ItemKind::Interface)
-                        {
-                            return Err("unrepresented implementation class requirement".into());
-                        }
-                    }
-                }
-            }
+            self.check_where_bounds(imp)?;
             if node
                 .children()
                 .any(|n| n.kind() == K::PathType && n.child(K::ValueArgs).is_some())
@@ -1512,6 +1518,46 @@ pub(crate) enum Picked {
     Bound,
     /// this implementation, at arguments the caller finds by matching
     Impl(ImplId),
+}
+
+/// Check class requirements throughout the selected evidence. Matching
+/// an implementation head establishes only its type arguments.
+pub(crate) fn contract_classes(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    store: &crate::ty::Types<'_>,
+    scope: &FnSig,
+    root: crate::check::CallImpl,
+) -> bool {
+    use crate::check::CallImpl;
+    let mut pending = vec![root];
+    while let Some(evidence) = pending.pop() {
+        let CallImpl::Impl { id, args, nested } = evidence else {
+            continue;
+        };
+        let imp = &sigs.impls[id.0 as usize];
+        if !imp.equalities.is_empty()
+            || Builder::new(reader, sigs, store)
+                .check_where_bounds(imp)
+                .is_err()
+            || !matches!(
+                parameter_requirements(
+                    reader,
+                    sigs,
+                    store,
+                    scope,
+                    (imp.file, &imp.generics),
+                    &args,
+                    &[]
+                ),
+                Ok(CallEvidence::Satisfied(..))
+            )
+        {
+            return false;
+        }
+        pending.extend(nested);
+    }
+    true
 }
 
 /// Only validated metadata can answer a requirement query. Unsupported metadata

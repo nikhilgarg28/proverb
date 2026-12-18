@@ -930,7 +930,7 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
                 receiver: store.subst(r.receiver, &head),
                 arguments: r.arguments.iter().map(|t| store.subst(*t, &head)).collect(),
             };
-            if solver.requirement(reader, &mut store, &goal) {
+            if solver.requirement(reader, &mut store, &goal, &|_, _| true) {
                 continue;
             }
             let trait_name = &reader.resolved().world.item(app.interface).name;
@@ -1158,10 +1158,11 @@ impl Solver<'_> {
         reader: &Reader<'_>,
         store: &mut crate::ty::Types<'_>,
         goal: &TraitApplication,
+        validate: &impl Fn(&crate::ty::Types<'_>, crate::check::CallImpl) -> bool,
     ) -> bool {
         use crate::ty::Std;
-        if self.holds(store, goal, 0) {
-            return true;
+        if let Some(evidence) = self.evidence(store, goal, 0) {
+            return validate(store, evidence);
         }
         // Compiler-provided permissions have no source impl to select.
         if !goal.arguments.is_empty()
@@ -1181,6 +1182,7 @@ impl Solver<'_> {
                         receiver,
                         ..goal.clone()
                     },
+                    validate,
                 )
             }),
             _ => false,
@@ -1316,6 +1318,26 @@ impl Solver<'_> {
         }
         None
     }
+}
+
+/// Look up a contract entry in the signature environment. Use the same
+/// intrinsic evidence for tuples, proofs and roots as at an impl header.
+pub(crate) fn contract_requirement(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    scope: &crate::items::FnSig,
+    goal: &TraitApplication,
+) -> bool {
+    let mut store = crate::ty::Types::new(&sigs.interner);
+    let mut solver = Solver {
+        sigs,
+        own: scope.owner,
+        assumed: Vec::new(),
+    };
+    solver.assume(&mut store, &scope.bounds);
+    solver.requirement(reader, &mut store, goal, &|store, root| {
+        crate::queries::contract_classes(reader, sigs, store, scope, root)
+    })
 }
 
 /// Logical relations can have structural models as receivers. Resolve

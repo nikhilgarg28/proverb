@@ -469,6 +469,7 @@ perm-record/short-circuit-permission-change.reject.prvb: P0201 P0201 P0201 P0201
 perm-record/whole-record-transfers-variant-2.reject.prvb: P0201 P0202 P0202 P0200 P0202 P0200 P0202 P0200 P0202 P0200
 perm-record/whole-record-transfers-variant-3.reject.prvb: P0201 P0202 P0202 P0200 P0202 P0200 P0202 P0200 P0202 P0200
 perm-record/whole-record-transfers.accept.prvb: P0201 P0202 P0202 P0200 P0202 P0200 P0202 P0200 P0202 P0200
+perm-struct/entry-runtime-type.reject.prvb: P0266
 perm-struct/erase-runtime-parameter.reject.prvb: P0265
 perm-struct/index-expression.reject.prvb: P0201
 perm-struct/logic-reference-receiver.reject.prvb: P0269

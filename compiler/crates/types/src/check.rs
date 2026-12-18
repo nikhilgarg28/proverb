@@ -2239,7 +2239,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .iter()
                 .find(|need| need.node == entry.index())
             {
-                self.require_fungible(need.ty, entry);
                 (need.mode, need.ty)
             } else {
                 let Some(path) = entry
@@ -7232,46 +7231,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return self.call_selected_on(n, member, Some(owner), name, args, None, Some(receiver));
         }
         self.call_trait_member(n, name, member, args, &actual)
-    }
-
-    /// A record in a contract is `Fungible` (`fn.contract.fungible`): a
-    /// bound in scope or an implementation for its type says so. Proofs,
-    /// deeds, roots and tuples of them are built in and never records.
-    fn require_fungible(&mut self, ty: Ty, at: Node<'r>) {
-        let Some(fungible) = self.cx.reader.resolved().world.lang_item("fungible") else {
-            return;
-        };
-        let bound = self
-            .f
-            .bounds
-            .iter()
-            .any(|b| b.interface == fungible && b.receiver == ty && b.arguments.is_empty());
-        let list = self.tys.mk_list(&[ty]);
-        let actual = self.mk(Kind::Tuple(list));
-        let implemented = self
-            .cx
-            .sigs
-            .impls_of_trait
-            .get(&fungible)
-            .into_iter()
-            .flatten()
-            .any(|id| {
-                let imp = &self.cx.sigs.impls[id.0 as usize];
-                let list = self.tys.mk_list(&[imp.self_ty]);
-                let head = self.mk(Kind::Tuple(list));
-                crate::coherence::receiver_may_match(self.cx.sigs, &self.tys, head, actual)
-            });
-        if !bound && !implemented {
-            self.report(
-                Diagnostic::new(
-                    codes::MISMATCH,
-                    "this permission needs a checked Fungible implementation",
-                    at.span(),
-                    "the contract entry must have a fungible type",
-                )
-                .help("implement `Fungible` for the record, or pass it as an ordinary parameter"),
-            );
-        }
     }
 
     fn concrete_fungible_method(&self, owner: ImplId, declaration: FnId) -> Option<FnId> {

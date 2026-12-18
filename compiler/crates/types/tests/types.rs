@@ -1142,7 +1142,15 @@ fn trusted_returns_require_the_same_root_by_value() {
             ),
             Some("Abort"),
         ),
-        (format!("struct Abort {{}} {grant}"), None),
+        // The local namesake is an ordinary result. A contract entry
+        // would independently require a Fungible implementation.
+        (
+            format!(
+                "struct Abort {{}} {}",
+                grant.replace("gives(Abort)", "-> Abort")
+            ),
+            None,
+        ),
         (
             format!(
                 "struct Wrap<T: ?Discard> {{ value: T }} {}",

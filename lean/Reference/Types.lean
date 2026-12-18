@@ -298,6 +298,7 @@ structure TFile where
   standard : Bool
   src : SFile
   names : Std.HashMap Nat RDef
+  unresolved : Bool := false
   deriving Inhabited
 
 inductive GKind | type | const | logical

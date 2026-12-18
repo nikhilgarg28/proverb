@@ -627,6 +627,25 @@ private def applicationRequirements (w : World) (scope : TyScope) (declared : Ar
     | _ => true
   checkRequirements w scope declared arguments pending
 
+/-- Class requirements of an implementation already selected by the
+header checker. Its trait prerequisites are checked recursively there. -/
+def instanceClasses (w : World) (scope : TyScope) (declared : Array TraitApplication)
+    (i : TraitInstance) (args : Array Ty) : Bool :=
+  let sc : TyScope := {
+    file := i.file, generics := i.generics,
+    selfTy := some i.application.receiver, traitContext := some i.application}
+  let tf := w.files[i.file]!
+  let f := tf.src
+  let represented := ((f.child i.node "WhereClause").map f.nodes).getD #[] |>.all fun p =>
+    ((f.child p "Bounds").map f.nodes).getD #[] |>.all fun b =>
+      let tok := (f.child b "PathType").bind fun t => (segments f t).1.back?
+      match tok.bind (fun n => tf.names[n]?) with
+      | some (.item key) => w.kinds[key]? == some "TraitItem"
+      | _ => false
+  represented && match applicationRequirements w scope declared sc false #[] args with
+  | .ok none => true
+  | _ => false
+
 def callRequirements (w : World) (scope : TyScope) (declared : Array TraitApplication)
     (callee : FnSig) (actual : Array Ty) : Except String (Option RequirementFailure) := do
   if actual.size != callee.generics.size then throw "unresolved generic argument count"

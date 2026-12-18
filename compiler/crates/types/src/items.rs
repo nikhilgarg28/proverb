@@ -4837,9 +4837,11 @@ fn function(
             if entry.child(K::ProofType).is_some() || entry.child(K::If).is_some() {
                 return None;
             }
-            let annotation = entry
-                .child(K::RefType)
-                .or_else(|| entry.child(K::PathType))?;
+            let annotation = entry.children().find(|n| is_type_node(n.kind()))?;
+            // A unit slot already has its own representation.
+            if annotation.kind() == K::TupleType && unit_need(entry).is_some() {
+                return None;
+            }
             let (mode, path) = mode_of(annotation);
             let path = path?;
             let ty = lower.ty(path);

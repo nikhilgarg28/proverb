@@ -4720,7 +4720,7 @@ partial def assume (w : World) (tb : Tables) (s : FnSig) :
 
 /-- Whether a requirement holds by single lookups: an assumed bound, or the
 implementation whose head matches with its own bounds holding in turn. -/
-partial def holds (w : World) (tb : Tables) (s : FnSig) (assumed : Array TraitApplication)
+partial def holdsWith (classes : TraitInstance → Array Ty → Bool) (w : World) (tb : Tables) (s : FnSig) (assumed : Array TraitApplication)
     (goal : TraitApplication) : Nat → Bool
   | 0 => false
   | fuel+1 =>
@@ -4738,7 +4738,23 @@ partial def holds (w : World) (tb : Tables) (s : FnSig) (assumed : Array TraitAp
       | some sub =>
         match (sub.zip j.generics).mapM (fun (t, g) => t.orElse fun _ => if g.kind != .type then some .unknown else none) with
         | none => false
-        | some args => tb.bounds[jx]!.all fun b => holds w tb s assumed (substApp args b) fuel
+        | some args => classes j args &&
+            tb.bounds[jx]!.all fun b => holdsWith classes w tb s assumed (substApp args b) fuel
+
+def holds := holdsWith (fun _ _ => true)
+
+/-- A tuple requires evidence for all components. Primitive permissions
+without source declarations have no implementation to look up. -/
+partial def contractEvidence (w : World) (tb : Tables) (sc : TyScope) (s : FnSig)
+    (key : String) (receiver : Ty) : Bool :=
+  let selected := fun _ : Unit =>
+    holdsWith (Queries.instanceClasses w sc s.bounds) w tb s (assume w tb s s.bounds.toList #[])
+      {key, receiver} 257
+  match receiver with
+  | .tuple parts => parts.all (contractEvidence w tb sc s key)
+  | .proof | .unknown | .error | .assoc .. => true
+  | .adt k _ => (w.adts[k]?).isNone || selected ()
+  | _ => selected ()
 
 end Founded
 
@@ -5105,7 +5121,7 @@ def checkStruct (w : World) (tb : Founded.Tables) (a : Adt) : Option (Except Str
 
 def codes : List String :=
   ["P0200", "P0201", "P0202", "P0203", "P0204", "P0205", "P0206", "P0207", "P0209", "P0210", "P0211", "P0212", "P0213", "P0214",
-   "P0219", "P0220", "P0221", "P0222", "P0226", "P0231", "P0235", "P0236", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0269", "W0002", "W0003", "W0005"]
+   "P0219", "P0220", "P0221", "P0222", "P0226", "P0231", "P0235", "P0236", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0266", "P0269", "W0002", "W0003", "W0005"]
 
 /-- Whether a type mentions a parameter. -/
 partial def mentions (i : Nat) : Ty → Bool
@@ -6200,6 +6216,17 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
     for at_ in runtimeParameters w s do
       out := out.modify s.file fun r => {r with errors := r.errors.push ("P0225", f.line at_)}
     let sc : TyScope := {file := s.file,generics := s.generics,selfTy := s.owner,traitContext := s.traitContext}
+    -- Contract values must be interchangeable even if the entry is
+    -- unnamed or the function has no body (fn.contract.entries).
+    if let some key := (w.lang.get? "fungible").filter (fun _ => !w.files[s.file]!.unresolved) then
+      for kind in ["Needs", "Gives"] do
+        let some clause := f.child s.node kind | continue
+        for item in f.nodes clause do
+          if f.kind item != "ContractItem" || f.has item "If" || f.has item "ProofType" then continue
+          let some ty := (f.nodes item).find? (fun c => isType (f.kind c)) | continue
+          let receiver := (modeTy w sc ty).2
+          if !Founded.contractEvidence w tb sc s key receiver then
+            out := out.modify s.file fun r => {r with errors := r.errors.push ("P0266", f.line item)}
     if unsupportedShortAssociated w sc s.node then
       let stop := f.elems[s.node]!.next
       let skipped := (s.node,stop,f.line s.node,f.line (stop-1),
