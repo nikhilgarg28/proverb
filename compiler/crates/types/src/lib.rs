@@ -592,7 +592,7 @@ fn run(
     let prior = cache.and_then(|c| c.resident());
     let namespace = prior
         .filter(|_| emit)
-        .and_then(|_| table.as_ref())
+        .and(table.as_ref())
         .map(|table| table.export_namespace(resolved, &sigs));
     let previous = prior.filter(|p| namespace.is_some() && p.namespace == namespace);
     let work = |index: usize| {
