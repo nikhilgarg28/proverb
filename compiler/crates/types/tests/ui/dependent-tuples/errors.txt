@@ -1,0 +1,35 @@
+error[P0268]: this tuple type names `m`, which may change
+  --> app/main.prvb:28:27
+   |
+27 |     let mut m: u32 = 5;
+   |             - `m` is declared `mut` here
+28 |     let a: (k: u32, @(k < m)) = (1, _);
+   |                           ^ `m` may change
+help: bind its value to a local that is not `mut` first, `let value = m;`, and name that local
+
+error[P0268]: this tuple type names `n`, which may change
+  --> app/main.prvb:29:27
+   |
+26 | fn changeable(n: &mut u32) -> u32 {
+   |               - `n` is held by `&mut` here
+...
+29 |     let b: (k: u32, @(k < n)) = (1, _);
+   |                           ^ `n` may change
+help: bind its value to a local that is not `mut` first, `let value = n;`, and name that local
+
+error[P0200]: expected `(Nat, Token<k>)`, found `(Nat, Token<other>)`
+  --> app/main.prvb:36:5
+   |
+35 | fn wrong(k: Nat, other: Nat) -> (j: Nat, t: Token<j>) {
+   |                                 --------------------- the function returns `(Nat, Token<k>)`
+36 |     (k, make(other))
+   |     ^^^^^^^^^^^^^^^^ this is `(Nat, Token<other>)`
+
+error[P0200]: expected `Token<k>`, found `Token<other>`
+  --> app/main.prvb:36:9
+   |
+35 | fn wrong(k: Nat, other: Nat) -> (j: Nat, t: Token<j>) {
+   |                                 --------------------- the function returns `Token<k>`
+36 |     (k, make(other))
+   |         ^^^^^^^^^^^ this is `Token<other>`
+
