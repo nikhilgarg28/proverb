@@ -102,9 +102,10 @@ impl RVal {
             RVal::Variant {
                 fields, logical, ..
             } => fields.iter().any(|o| o.mentions(p)) || terms(logical, p),
-            RVal::Tuple { elems } | RVal::Array { elems, .. } => {
-                elems.iter().any(|o| o.mentions(p))
+            RVal::Tuple { elems, logical, .. } => {
+                elems.iter().any(|o| o.mentions(p)) || terms(logical, p)
             }
+            RVal::Array { elems, .. } => elems.iter().any(|o| o.mentions(p)),
             RVal::Len { p: q } => q.mentions(p),
             RVal::Replace { p: q, o } => q.mentions(p) || o.mentions(p),
             RVal::AnyMk { logical, o, .. } => terms(logical, p) || o.mentions(p),

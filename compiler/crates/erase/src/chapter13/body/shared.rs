@@ -690,7 +690,7 @@ impl Fx<'_, '_> {
                     }
                 }
             }
-            c::RVal::Tuple { elems } => {
+            c::RVal::Tuple { elems, .. } => {
                 let Ty::Tuple { elems: ts } = t else {
                     return Err(unsupported("a tuple value of another type"));
                 };
