@@ -2,6 +2,7 @@
 
 - **Kind:** decision
 - **Status:** closed
+- **Closed by:** the owner, 2026-12-18, accepting RFC 0060
 - **Blocks:** RFC 0060; every float operation past type checking (elaboration refuses float literals today); proofs about floats; float support in the three backends and the evaluator
 - **Rules:** `types.primitive`, `logic.eq.equiv`, `gen.std.logical`, `ops.split`, `types.float.opaque`, `ops.float.bits`, `ops.int.convert`, `gen.std`, `core.syntax.types`, `core.check.prim`, `core.check.literal`
 
