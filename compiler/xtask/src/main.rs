@@ -5,6 +5,7 @@ mod bench;
 mod chapter13_corpus;
 mod configuration_reference;
 mod core_input;
+mod decisions;
 mod lean_erase;
 mod messages;
 mod package_matrix;
@@ -40,6 +41,7 @@ fn main() -> ExitCode {
             None => usage(),
         },
         Some("coverage") => coverage(&root, args.iter().any(|a| a == "--all")),
+        Some("decisions") => decisions::write(&root),
         Some("questions") => questions::write(&root),
         Some("messages") => messages::check(&root, args.iter().any(|a| a == "--record")),
         Some("rfcs") => rfc::list(&root),
@@ -180,6 +182,7 @@ fn usage() -> bool {
          \x20 check                     every repository check\n\
          \x20 context <rule-id>         a rule with its examples and issues; a prefix lists all under it\n\
          \x20 coverage [--all]          rules without examples; what happens to error marks\n\
+         \x20 decisions                 write design/decisions/README.md, the index of owner decisions
          \x20 messages [--record]       diagnostics use no word of diagnostics/banned-words.txt\n\
          \x20 questions                 write QUESTIONS.md: every open question for the owner\n\
          \x20 rfcs                      list numbered RFCs and their decision status\n\
@@ -657,10 +660,17 @@ fn check(root: &Path) -> bool {
         r.error("spec/16-modules.md", e);
     }
 
+    // The decision register.
+    decisions::check(root, &mut r);
+
     // Design records.
     for path in repo::files(&root.join("design"), "md") {
         let name = path.file_name().unwrap().to_string_lossy().to_string();
-        if name == "README.md" || name == "TRUST.md" || path.starts_with(root.join("design/rfcs")) {
+        if name == "README.md"
+            || name == "TRUST.md"
+            || path.starts_with(root.join("design/rfcs"))
+            || path.starts_with(root.join(decisions::DIR))
+        {
             continue;
         }
         let text = fs::read_to_string(&path).unwrap_or_default();
@@ -972,6 +982,7 @@ fn pr_check(
 
     let at_base = |path: &str| git(root, &["show", &format!("{merge_base}:{path}")]);
     rfc::pr_check(root, &changed, &at_base, &mut errors, &mut expectation);
+    decisions::pr_check(&changed, &mut errors);
 
     // Decided examples.
     for (status, path) in &changed {
