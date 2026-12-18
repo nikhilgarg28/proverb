@@ -108,6 +108,17 @@ jobs:
         run: cargo build --locked --package proverb-driver
       - name: Compare cold Linux C executables
         run: python3 .github/scripts/reproduce_linux_c.py compiler/target/debug/proverb
+      - name: Run website examples
+        run: |
+          export PATH="$PWD/compiler/target/debug:$PATH"
+          proverb check website/content/identity.prvb
+          status=0
+          proverb run --manifest-path website/content/maximum/Proverb.toml --backend c || status=$?
+          if [ "$status" -ne 42 ]; then
+            echo "Tour program returned $status, expected 42"
+            exit 1
+          fi
+          proverb test --manifest-path website/content/maximum/Proverb.toml
 
   model:
     needs: scope
