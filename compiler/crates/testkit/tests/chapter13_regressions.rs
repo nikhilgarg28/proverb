@@ -561,11 +561,11 @@ logic fn moved(r: ModelOf<R>) -> ModelOf<R> { f<R>(r) }
         litmus::report(&wrong).all().any(|e| e.code == "P0312"),
         "{wrong}"
     );
-    // Logical parameters, borrows and receivers stay as written.
+    // A bare logical receiver observes the model.
     for accepted in [
         "logic fn f<T: Logical + Copy>(x: T) -> T { x }",
         "logic fn f<T>(_x: &T) -> Nat { 0 }",
-        "trait Tr { logic fn f(&self) -> Nat; logic fn g(self) -> Nat; }",
+        "trait Tr { logic fn g(self) -> Nat; }",
         "trait Tr: Logical { logic fn f(x: Self) -> Nat; }",
     ] {
         if let Some(error) = litmus::report(accepted).all().next() {
@@ -2897,4 +2897,22 @@ fn mutual_recursion_across_traits_names_its_chain() {
         "{}",
         error.rendered
     );
+}
+
+#[test]
+fn logic_receivers_cannot_borrow_even_without_a_method_body() {
+    for receiver in ["&self", "&mut self", "self: &Self", "self: &mut Self"] {
+        let source = format!("trait Tr {{ logic fn f({receiver}) -> Nat; }}");
+        let report = litmus::report(&source);
+        let errors: Vec<_> = report.all().collect();
+        assert_eq!(errors.len(), 1, "{source}");
+        assert_eq!(errors[0].code, "P0269", "{}", errors[0].rendered);
+        assert!(errors[0].rendered.contains("Snap<Self>"));
+    }
+    for receiver in ["&self", "&mut self"] {
+        let source = format!("trait Tr {{ fn f({receiver}) -> u32; }}");
+        if let Some(error) = litmus::report(&source).all().next() {
+            panic!("{source}: {}", error.rendered);
+        }
+    }
 }

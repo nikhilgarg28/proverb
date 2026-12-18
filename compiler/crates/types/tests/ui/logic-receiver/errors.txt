@@ -1,0 +1,28 @@
+error[P0269]: this logic fn takes a reference as its receiver
+ --> app/main.prvb:2:22
+  |
+2 |     logic fn inspect(&self) -> Nat;
+  |                      ^^^^^ a logical receiver must be a value
+help: write `self` for the model or `self: Snap<Self>` for the snapshot
+
+error[P0269]: this logic fn takes a reference as its receiver
+ --> app/main.prvb:3:21
+  |
+3 |     logic fn change(&mut self) -> Nat;
+  |                     ^^^^^^^^^ a logical receiver must be a value
+help: write `self` for the model or `self: Snap<Self>` for the snapshot
+
+error[P0269]: this logic fn takes a reference as its receiver
+ --> app/main.prvb:4:22
+  |
+4 |     logic fn written(self: &Self) -> Nat;
+  |                      ^^^^^^^^^^^ a logical receiver must be a value
+help: write `self` for the model or `self: Snap<Self>` for the snapshot
+
+error[P0269]: this logic fn takes a reference as its receiver
+ --> app/main.prvb:5:24
+  |
+5 |     logic fn exclusive(self: &mut Self) -> Nat;
+  |                        ^^^^^^^^^^^^^^^ a logical receiver must be a value
+help: write `self` for the model or `self: Snap<Self>` for the snapshot
+

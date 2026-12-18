@@ -24,6 +24,7 @@ fn marked(name: &str) -> bool {
             | "fn-accessor/alias-of-local-returned.reject.prvb"
             | "life-lend/captured-model.reject.prvb"
             | "logic-fn/create-is-not-a-term.reject.prvb"
+            | "perm-struct/logic-reference-receiver.reject.prvb"
             | "type-numeric/accessor-dependent-parent.reject.prvb"
             | "type-numeric/accessor-forward.reject.prvb"
             | "type-numeric/accessor-replacement.reject.prvb"

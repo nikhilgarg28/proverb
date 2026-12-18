@@ -471,6 +471,7 @@ perm-record/whole-record-transfers-variant-3.reject.prvb: P0201 P0202 P0202 P020
 perm-record/whole-record-transfers.accept.prvb: P0201 P0202 P0202 P0200 P0202 P0200 P0202 P0200 P0202 P0200
 perm-struct/erase-runtime-parameter.reject.prvb: P0265
 perm-struct/index-expression.reject.prvb: P0201
+perm-struct/logic-reference-receiver.reject.prvb: P0269
 perm-struct/phantom-runtime-field.reject.prvb: P0264
 perm-struct/remains-linear-dropped.reject.prvb: P0216
 range-loops/range-ends-differ.reject.prvb: P0200

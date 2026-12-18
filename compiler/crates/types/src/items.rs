@@ -4630,13 +4630,31 @@ fn function(
                     } else {
                         Mode::Val
                     };
-                    if let Some(s) = p.child(K::SelfLower) {
-                        receiver = Some((mode, s.index()));
-                        written_receiver = p
-                            .children()
-                            .find(|n| is_type_node(n.kind()))
-                            .map(|n| lower.ty(n));
+                    let Some(s) = p.child(K::SelfLower) else {
+                        continue;
+                    };
+                    receiver = Some((mode, s.index()));
+                    // Diagnose the receiver once, before a written reference
+                    // could also be rejected as a mode inside a type.
+                    if logic && (mode != Mode::Val || p.child(K::RefType).is_some()) {
+                        lower.diags.push((
+                            file,
+                            Diagnostic::new(
+                                codes::LOGIC_REFERENCE,
+                                "this logic fn takes a reference as its receiver",
+                                p.span(),
+                                "a logical receiver must be a value",
+                            )
+                            .help(
+                                "write `self` for the model or `self: Snap<Self>` for the snapshot",
+                            ),
+                        ));
+                        continue;
                     }
+                    written_receiver = p
+                        .children()
+                        .find(|n| is_type_node(n.kind()))
+                        .map(|n| lower.ty(n));
                 }
                 K::Param => {
                     let (Some(pname), Some(tnode)) = (

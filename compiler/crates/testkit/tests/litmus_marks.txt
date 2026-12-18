@@ -768,7 +768,7 @@ perm-record/whole-record-transfers-variant-3.reject.prvb:106 P0200: wrong: repor
 perm-struct/entry-runtime-type.reject.prvb:7 P0266: wrong: accepted
 perm-struct/erase-runtime-parameter.reject.prvb:6 P0265: reported
 perm-struct/index-expression.reject.prvb:8 P0010: reported
-perm-struct/logic-reference-receiver.reject.prvb:8 P0269: wrong: accepted
+perm-struct/logic-reference-receiver.reject.prvb:8 P0269: reported
 perm-struct/phantom-runtime-field.reject.prvb:6 P0264: reported
 perm-struct/remains-linear-dropped.reject.prvb:10 P0311: wrong: reports P0100
 perm-struct/transport-not-equality.reject.prvb:9 P0267: reported

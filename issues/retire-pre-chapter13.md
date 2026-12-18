@@ -1370,3 +1370,17 @@ the last positive in its owner. The owner of 00c632 still has e5091d
 Keep the [owner decisions](m1-owner-decisions.md) distinct from completed
 implementation work. The seven historical Chapter 13 acceptances still
 include cases awaiting source migrations.
+
+### 2026-12-18, follow-up to #270
+
+At c6b86bd08 the legacy compiler has been removed. M1-218 in the
+[migration ledger](chapter13-migration-expectations.md) records how the
+source corpus moved. M1-307 separates the permission cases that require
+migration to RFC 0080. Use the driver acceptance and rejection lists
+together with the frozen execution tests to track the remaining work.
+A positive gap alone does not establish that the old compiler supported
+a program. Record the old behavior and current rule before porting one.
+
+M1-900 closes the borrowed logical receiver exception. The remaining
+rejection exception at this checkpoint is a runtime type in a contract
+entry. Recheck it after the standard library and contract migration.

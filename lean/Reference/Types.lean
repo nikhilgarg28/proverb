@@ -1592,7 +1592,8 @@ def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : 
         let tok := (f.child p "SelfLower").getD p
         let m := if f.has p "Amp" then (if f.has p "Mut" then Mode.mut else .shr) else .val
         receiver := some (m, tok)
-        writtenReceiver := ((f.nodes p).find? (fun c => isType (f.kind c))).map (readTy w sc ·)
+        unless f.has n "Logic" && (m != .val || f.has p "RefType") do
+          writtenReceiver := ((f.nodes p).find? (fun c => isType (f.kind c))).map (readTy w sc ·)
       else
         let some tok := f.child p "Ident" | continue
         let some t := (f.nodes p).find? (fun c => isType (f.kind c)) | continue

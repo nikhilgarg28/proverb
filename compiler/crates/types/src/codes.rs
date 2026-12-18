@@ -78,6 +78,8 @@ pub const PHANTOM_FIELD: Code = Code(264);
 /// RFC 0080 `fn.erase`: a function marked erased that the compiled program
 /// would need
 pub const NOT_ERASABLE: Code = Code(265);
+/// RFC 0080 `logic.fn.signature`: a logic fn with a borrowed receiver
+pub const LOGIC_REFERENCE: Code = Code(269);
 /// RFC 0050 U2: a parameter nothing uses
 pub const UNUSED_PARAMETER: Code = Code::warning(2);
 /// RFC 0050 U2: a local name nothing uses
@@ -146,4 +148,5 @@ pub const ALL: &[Code] = &[
     UNREACHABLE_STATEMENT,
     PHANTOM_FIELD,
     NOT_ERASABLE,
+    LOGIC_REFERENCE,
 ];
