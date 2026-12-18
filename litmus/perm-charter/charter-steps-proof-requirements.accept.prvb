@@ -59,7 +59,7 @@ logic fn answer() -> @(42 === 42) { _ }
 
 fn main() -> u32 {
     let (key, deed) = Deed::create(Piece::empty(), Piece::valid_empty());
-    let e1: Piece = Piece::empty(); let first = confirm<key, 42, e1>() # (answer(), &deed);
+    let e1: Piece = Piece::empty(); let first = confirm<key, 42, e1>() # (_, answer(), &deed);
     let e: Piece = Piece::empty(); let second = relay<key, 42, e>(first, &deed);
     42
 }
