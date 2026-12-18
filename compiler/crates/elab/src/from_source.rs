@@ -943,6 +943,12 @@ mod tests {
     }
 
     fn checked_example(text: &str) -> Result<(Store, c::Program), c::error::CoreError> {
+        let (mut store, mut program) = unfilled_example(text);
+        crate::from_typed::fill_holes(&mut store, &mut program)?;
+        Ok((store, program))
+    }
+
+    fn unfilled_example(text: &str) -> (Store, c::Program) {
         let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(text));
         let checked = proverb_types::check_with_locals(&resolved, 1);
         assert_eq!(resolved.errors(), 0, "{}", resolved.render());
@@ -952,9 +958,7 @@ mod tests {
         let st = &mut store;
         let env = Env::empty(64).source(&own).with(st, &own);
         let (p, _) = elaborate_program_with_origins(st, &env, &own).expect("source elaboration");
-        let mut program = p.after(c::prelude());
-        crate::from_typed::fill_holes(st, &mut program)?;
-        Ok((store, program))
+        (store, p.after(c::prelude()))
     }
 
     #[test]

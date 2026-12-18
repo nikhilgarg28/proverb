@@ -97,3 +97,69 @@ fn unused_shared_proof_is_checked_at_the_join() {
     }
     assert!(c::check::check_program(&mut st, &program).is_err());
 }
+
+#[test]
+fn shared_placeholder_cannot_turn_a_jump_proof_into_a_proposition() {
+    use super::c;
+    use c::terms::{Terms, View};
+    let source = format!(
+        "{PRELUDE}
+        fn example(b: bool, n: u32) -> u32 {{
+            let x = if b {{ keep(n) }} else {{ keep(n) }};
+            prove(x === model(n)); x
+        }}"
+    );
+    let (mut st, mut program) = super::unfilled_example(&source);
+    let original = program.clone();
+    let mut valid = program.clone();
+    crate::from_typed::fill_holes(&mut st, &mut valid).unwrap();
+    c::check::check_program(&mut st, &valid).unwrap();
+
+    // Simulate an elaborator reusing the join parameter's ID for a jump.
+    let mut param = None;
+    let mut changed = false;
+    let last = program.bodies.len() - 1;
+    program.bodies[last].1.each_mut(&mut |stmt| match stmt {
+        c::Stmt::Join { params, .. } => {
+            param = params.iter().find_map(|(_, a)| match a {
+                c::LogicalTy::Ty { r#type } if matches!(st.tm_view(*r#type), View::Hole { .. }) => {
+                    Some(*r#type)
+                }
+                _ => None,
+            });
+        }
+        c::Stmt::Jump { args, .. } if !changed => {
+            for arg in args {
+                if let c::LArg::Term { t } = arg
+                    && matches!(st.tm_view(*t), View::Hole { .. })
+                {
+                    *t = param.unwrap();
+                    changed = true;
+                    break;
+                }
+            }
+        }
+        _ => {}
+    });
+    assert!(changed);
+    let before = program.clone();
+    let err = crate::from_typed::fill_holes(&mut st, &mut program).unwrap_err();
+    assert_eq!(err.rule, c::error::Rule::CheckJoin);
+    assert_eq!(before, program);
+
+    // A failed parallel check must not publish a replayable solution.
+    let mut live = c::check::FillingSession::new(crate::from_typed::FactSearch, None);
+    for workers in [3, 1] {
+        let err = live
+            .check_and_fill(&mut st, &mut program, workers)
+            .unwrap_err();
+        assert_eq!(err.rule, c::error::Rule::CheckJoin);
+        assert_eq!(before, program);
+    }
+    let mut repaired = original.clone();
+    live.check_and_fill(&mut st, &mut repaired, 3).unwrap();
+    assert_eq!(repaired, valid);
+    let mut replay = original;
+    assert!(live.check_and_fill(&mut st, &mut replay, 1).unwrap() > 0);
+    assert_eq!(replay, valid);
+}

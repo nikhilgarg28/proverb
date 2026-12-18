@@ -376,6 +376,11 @@ pub struct BodyFills {
 }
 
 impl BodyFills {
+    fn apply(&self, st: &mut Store, body: &mut Stmt) {
+        body.fill(st, &self.terms);
+        body.splice(st, &self.splices, &self.defines);
+    }
+
     fn is_empty(&self) -> bool {
         self.terms.is_empty() && self.splices.is_empty() && self.defines.is_empty()
     }
@@ -5186,7 +5191,7 @@ pub fn check_fn(k: &Kernel<'_>, st: &mut Store, sig: &FnSig, body: &Stmt) -> Chk
 
 /// `check_fn`, filling the body's holes and current values where they
 /// stand when elaboration's `search` is given (`elab.hole`): what each id
-/// resolved to, in the one pass that checks the body.
+/// resolved to after checking the resulting body without search.
 pub fn check_fn_with<'k>(
     k: &'k Kernel<'_>,
     st: &mut Store,
@@ -5198,6 +5203,33 @@ pub fn check_fn_with<'k>(
 }
 
 fn check_recorded<'k>(
+    k: &'k Kernel<'_>,
+    st: &mut Store,
+    sig: &FnSig,
+    body: &Stmt,
+    search: Option<&'k dyn Search>,
+) -> Chk<BodyResult> {
+    let mut result = check_pass(k, st, sig, body, search)?;
+    if !result.fills.is_empty() {
+        // Search checks each proposed proof in its local context. Only
+        // checking the materialized body also validates the substitution
+        // across occurrences, including join parameters and jump arguments.
+        // Do this before a worker publishes solutions for session reuse.
+        let mut filled = body.clone();
+        result.fills.apply(st, &mut filled);
+        let checked = check_pass(k, st, sig, &filled, None)?;
+        // The job's signature log already spans both passes. A search can
+        // consult statics that the explicit proof no longer mentions.
+        for index in checked.reads.statics {
+            if !result.reads.statics.contains(&index) {
+                result.reads.statics.push(index);
+            }
+        }
+    }
+    Ok(result)
+}
+
+fn check_pass<'k>(
     k: &'k Kernel<'_>,
     st: &mut Store,
     sig: &FnSig,
@@ -7391,8 +7423,7 @@ fn apply_fills(st: &mut Store, p: &mut Program, fills: Answers) {
                 body.as_mut().expect("admitted erased function has a body")
             }
         };
-        body.fill(st, &terms.terms);
-        body.splice(st, &terms.splices, &terms.defines);
+        terms.apply(st, body);
     }
 }
 
