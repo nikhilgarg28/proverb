@@ -1099,6 +1099,17 @@ impl Env {
                 let path = d.path_of(*path);
                 self.perms.contains(path) || self.logical_adts.contains_key(path)
             }
+            // a parameter bound `Logical`, as `C: Charter` is, stands for a
+            // logical type (`types.logical`), as for a function's parameter
+            t::Ty::Param(a) => {
+                let params = match &d.kind {
+                    t::DeclKind::Struct(s) => &s.type_params,
+                    t::DeclKind::Enum(e) => &e.type_params,
+                    t::DeclKind::Fn(f) => &f.type_params,
+                    _ => return false,
+                };
+                params.iter().any(|q| q.name == *a && q.logical)
+            }
             _ => false,
         }
     }
@@ -1742,6 +1753,19 @@ fn elaborate_with_reads(
                 .fields
                 .iter()
                 .map(|f| {
+                    // a value of a parameter bound `Logical` is a logical
+                    // value: its own model (`types.logical`)
+                    if matches!(tys.d.ty(f.ty), t::Ty::Param(_)) && env.logical(d, f.ty) {
+                        let ty = tys.logical_type(d.node, f.ty)?;
+                        return Ok((
+                            f.name.clone(),
+                            c::Ty::Logical {
+                                ty: c::LogicalTy::Ty {
+                                    r#type: c::tree::id(st, &ty),
+                                },
+                            },
+                        ));
+                    }
                     if !matches!(tys.d.ty(f.ty), t::Ty::Proof(_)) {
                         return Ok((f.name.clone(), tys.ty(st, d.node, f.ty)?));
                     }
@@ -11663,7 +11687,16 @@ impl<'a> Body<'a> {
         if self.locals[x.0 as usize].mutable {
             return Ok(false);
         }
-        Ok(matches!(self.body_ty(node, id)?, c::Ty::Logical { .. }))
+        Ok(
+            self.logical_param_value(id)
+                || matches!(self.body_ty(node, id)?, c::Ty::Logical { .. }),
+        )
+    }
+
+    /// A value of a type parameter bound `Logical` (`C: Charter`): a
+    /// logical value, as a parameter or a field of the type is.
+    fn logical_param_value(&self, id: t::TyId) -> bool {
+        matches!(self.tys.d.ty(id), t::Ty::Param(_)) && self.tys.env.logical(self.tys.d, id)
     }
 
     /// Declare the run-time locals of a pattern bound on more than one
@@ -12201,7 +12234,10 @@ impl<'a> Body<'a> {
             // (`core.check.bind`)
             // (a declared one is written on each of several paths)
             if !self.owned.contains_key(&name) && self.logical_binder(node, *x)? {
-                if !t::is_evidence(&self.tys.d.tys, self.f_local_ty(*x))
+                let id = self.f_local_ty(*x);
+                if self.logical_param_value(id) {
+                    bound.push((name.clone(), self.tys.logical_type(node, id)?));
+                } else if !t::is_evidence(&self.tys.d.tys, self.f_local_ty(*x))
                     && let c::Ty::Logical {
                         ty: c::LogicalTy::Ty { r#type },
                     } = self.body_ty(node, self.f_local_ty(*x))?
@@ -12212,6 +12248,9 @@ impl<'a> Body<'a> {
                     x: name,
                     p: place.clone(),
                 });
+                // a logical local of the body from here on: a term reads
+                // the variable itself, not a current value
+                self.contract.push(*x);
                 continue;
             }
             let ty = self.body_ty(node, self.f_local_ty(*x))?;
