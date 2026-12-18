@@ -455,7 +455,10 @@ fn permissions_must_agree_only_on_paths_that_continue() {
     for (body, code) in [
         ("if b { <S as Sink>::take<k>(); }", "P0311"),
         ("while b { <S as Sink>::take<k>(); continue; }", "P0224"),
-        ("loop { if b { break; } <S as Sink>::take<k>(); break; }", "P0224"),
+        (
+            "loop { if b { break; } <S as Sink>::take<k>(); break; }",
+            "P0224",
+        ),
     ] {
         let variant = source.replace("if b { <S as Sink>::take<k>(); return; }", body);
         assert_ne!(variant, source);
@@ -586,7 +589,10 @@ fn explicit_permissions_are_reserved_before_implicit_lookup() {
     // Passing `last` twice moves it twice (P0310, RFC 0080 D23); `first`
     // is left out so that nothing else is wrong.
     let duplicate = source
-        .replace("needs(first: Alive<k>, last: Alive<k>)", "needs(last: Alive<k>)")
+        .replace(
+            "needs(first: Alive<k>, last: Alive<k>)",
+            "needs(last: Alive<k>)",
+        )
         .replace("{right: last}", "(last, last)");
     assert!(duplicate.contains("needs(last: Alive<k>)"));
     let report = proverb_testkit::litmus::report(&duplicate);
@@ -664,9 +670,15 @@ fn permission_cycles_through_a_trait_member_report_the_source_helper() {
     ) + include_str!("../../elab/tests/deed-charter-relay.prvb");
     let source = include_str!("../../elab/tests/charter-laws.prvb")
         .replace("fn main() -> u32 { 42 }", &composed);
-    assert_ne!(composed, include_str!("../../elab/tests/deed-charter-member.prvb"));
+    assert_ne!(
+        composed,
+        include_str!("../../elab/tests/deed-charter-member.prvb")
+    );
     accepted(&source);
-    let cycle = source.replace("Deed::validate(&deed)", "certify<bool, R, key, stake>(&deed)");
+    let cycle = source.replace(
+        "Deed::validate(&deed)",
+        "certify<bool, R, key, stake>(&deed)",
+    );
     assert_ne!(cycle, source);
     let report = proverb_testkit::litmus::report(&cycle);
     let error = report.core.expect("a permission cycle through an override");
