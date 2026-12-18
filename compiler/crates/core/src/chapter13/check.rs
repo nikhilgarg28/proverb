@@ -644,16 +644,18 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let mut e = CoreError::new(
                     Rule::ElabHole,
                     "no fact in scope proves what the hole needs",
-                );
+                )
+                .because(Cause::Hole(id));
                 e.why = why.map(Box::new);
                 return Err(e);
             }
         };
         if let Err(e) = self.k.check(self.st, &s.logic, &p, a) {
-            fail!(
+            return Err(CoreError::new(
                 Rule::ElabHole,
-                "the proof found for the hole does not prove it: {e}"
-            );
+                format!("the proof found for the hole does not prove it: {e}"),
+            )
+            .because(Cause::Hole(id)));
         }
         self.fills.push((id, p));
         Ok(p)

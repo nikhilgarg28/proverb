@@ -24,6 +24,17 @@ pub(super) fn request(id: u32, procedure: Option<proverb_typed::Procedure>) -> u
     }
 }
 
+/// A written proof met along the rewrites in force (`logic.rewrite.compare`):
+/// its hole is filled from that proof alone, which a marker fact names
+/// ([`super::search::WRITTEN_FACT`]).
+pub(super) fn written_proof(id: u32) -> u32 {
+    id | (3 * LIMIT)
+}
+
+pub(super) fn is_written(id: u32) -> bool {
+    id / LIMIT == 3
+}
+
 pub(super) fn procedure(id: u32) -> Option<proverb_typed::Procedure> {
     use proverb_typed::Procedure::*;
     match id / LIMIT {
