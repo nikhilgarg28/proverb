@@ -38,6 +38,8 @@ pub fn fuzz(root: &Path, seed: u64, count: u64) -> bool {
         return false;
     }
     let status = std::process::Command::new(binary)
+        // Run beside lean-toolchain so elan can resolve the pinned Lean without a default.
+        .current_dir(root.join("lean"))
         .args(["fuzz", &seed.to_string(), &count.to_string()])
         .arg(&dir)
         .status();
