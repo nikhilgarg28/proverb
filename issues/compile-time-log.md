@@ -1147,3 +1147,57 @@ Small cold Core used 655,407,140 instructions during the typing suite
 and 656,042,577 on an isolated repeat (+0.10% against 655,407,131).
 The concurrent check took 236.69 ms and the isolated one 99.76 ms,
 compared with 99.11 ms before. This workload never resets a session.
+
+### M3-15 and M3-16 · Build declaration indices once
+
+Measured one warm literal edit per release driver with 10,000 functions
+and a single AOT worker. Callgrind began collecting after the first
+report. Each run emitted a brk growth warning. Inclusive instructions
+overlap between columns.
+
+| Revision | Driver | Typing | Signature collection | Signature shard lookup |
+| --- | ---: | ---: | ---: | ---: |
+| 5c5321430 | 1,208,231,049 | 528,757,588 | 153,945,994 | 87,084,599 |
+| 576149fcf | 1,204,130,698 | 526,116,414 | 153,809,843 | 86,901,820 |
+| c3607ee02 | 1,185,603,015 | 506,259,297 | 134,039,243 | 71,880,254 |
+
+The shared lazy indices saved 0.34% in the driver. Across both changes
+collection fell 12.9%, typing 4.3% and driver work 1.9%. Each file
+still decodes its function signatures on a portable hit. The combined
+cold small Core run used 655,400,330 instructions compared with
+656,042,577 at 5c5321430. It ran concurrently with other tests.
+
+Short paired runs used 12 alternating warm edits per mode. With two
+workers M3-15 alone changed first-result latency by +18.72 ms AOT and
++3.36 ms Jitter. With one worker the changes were +1.49 and +15.06 ms.
+M3-16 alone measured −14.14 and −37.41 ms with two workers, +6.10
+and +12.15 ms with one. The M3-16 runs overlapped compilation of the
+elaboration tests. These differences are too noisy to add together.
+
+Compared c3607ee02 directly with 5c5321430 after builds and tests
+finished. Used `perf/session.py --baseline` and separate prepared
+sysroots. Each row covers 24 alternating warm pairs of one-literal edits.
+First-result times are medians in ms. Differences take the median after
+subtracting within a pair. Peak RSS is the driver high-water mark in KiB
+for a single pair of processes across all edits.
+
+| Workers | Mode | Before | After | Paired difference | Faster | Typing difference | Peak RSS difference |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2 | AOT | 277.62 | 269.89 | −4.03 | 17/24 | −5.65 | −1,848 |
+| 2 | Jitter | 256.92 | 266.39 | +8.96 | 7/24 | −0.74 | +492 |
+| 1 | AOT | 306.79 | 314.14 | +8.28 | 9/24 | −0.87 | −988 |
+| 1 | Jitter | 296.17 | 316.89 | +17.92 | 7/24 | +4.61 | −3,116 |
+
+Both builds reused 9,998 production and 10,000 test exports on each
+warm edit. One-worker Jitter regressed by 6% of the original median.
+Resolution (+1.98 ms), typing (+4.61 ms) and Core (+2.18 ms) all rose.
+These individual medians do not sum to the median across whole requests.
+
+Repeated the one-worker comparison in three fresh process pairs with
+the launch order reversed and 12 warm samples per mode. Expressed as
+new minus old, Jitter paired medians were −8.51, +3.01 and −15.72 ms.
+AOT measured −18.96, −1.46 and −9.66 ms. Across the 60 one-worker
+pairs in each mode, Jitter won 31 (median −1.77 ms) and AOT 33
+(median −5.41 ms). The initial slowdown did not reproduce consistently.
+The launch orders have unequal sample counts and each session shares
+allocator and cache state. Treat the latency result as inconclusive.
