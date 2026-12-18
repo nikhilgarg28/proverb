@@ -9,14 +9,20 @@ type Key = [u8; 32];
 type Locate<'a> = &'a dyn Fn(&Key, usize) -> Option<usize>;
 
 /// Pending positions for a fixed pass. Keep one machine word in the
-/// main index. Only declarations with more than one job need a side list.
+/// main index. Only a repeated bucket needs a side list.
 #[derive(Default)]
 pub struct Positions<S> {
-    first: HashMap<Key, usize, S>,
+    first: HashMap<u64, usize, S>,
     siblings: HashMap<usize, Vec<usize>>,
 }
 
 impl<S: std::hash::BuildHasher> Positions<S> {
+    // Only a hint. The dispatcher compares the full identity before
+    // running a job, including when two declarations share this prefix.
+    fn bucket(key: &Key) -> u64 {
+        u64::from_le_bytes(key[..8].try_into().unwrap())
+    }
+
     pub fn reserve(&mut self, count: usize) {
         self.first.reserve(count);
     }
@@ -24,7 +30,7 @@ impl<S: std::hash::BuildHasher> Positions<S> {
     #[inline]
     pub fn insert(&mut self, key: Key, i: usize) {
         use std::collections::hash_map::Entry;
-        match self.first.entry(key) {
+        match self.first.entry(Self::bucket(&key)) {
             Entry::Vacant(e) => {
                 e.insert(i);
             }
@@ -39,13 +45,13 @@ impl<S: std::hash::BuildHasher> Positions<S> {
 
     pub fn get(&self, key: &Key, offset: usize) -> Option<usize> {
         if offset == 0 {
-            return self.first.get(key).copied();
+            return self.first.get(&Self::bucket(key)).copied();
         }
         if self.siblings.is_empty() {
             return None;
         }
         self.siblings
-            .get(self.first.get(key)?)?
+            .get(self.first.get(&Self::bucket(key))?)?
             .get(offset - 1)
             .copied()
     }
@@ -643,6 +649,35 @@ mod tests {
         assert_eq!(&observed.into_inner().unwrap()[..4], [9999, 0, 7777, 1]);
         assert_eq!(probes.borrow().iter().filter(|&&i| i == 10_001).count(), 2);
         assert_eq!(*reads.borrow(), [9000, 9999, 8, 8, 7777]);
+    }
+
+    #[test]
+    fn a_matching_bucket_cannot_promote_another_declaration() {
+        let queue = Requests::default();
+        let wanted = key(2);
+        let mut other = wanted;
+        other[31] ^= 1;
+        let jobs = [key(0), other, wanted];
+        let mut positions = Positions::<std::hash::RandomState>::default();
+        for (i, k) in jobs.iter().enumerate() {
+            positions.insert(*k, i);
+        }
+        queue.add(wanted, Priority::Blocking);
+        let observed = Mutex::new(vec![]);
+        let result: Result<(), ()> = Schedule {
+            threads: 1,
+            requests: Some(&queue),
+        }
+        .ordered_indexed(
+            jobs.len(),
+            |i| jobs[i],
+            Some(&|k, n| positions.get(k, n)),
+            |i| observed.lock().unwrap().push(i),
+            |_, _| Ok(()),
+        );
+        result.unwrap();
+        assert_eq!(observed.into_inner().unwrap(), [2, 0, 1]);
+        assert_eq!(queue.dispatched(), 1);
     }
 
     #[test]
