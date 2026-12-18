@@ -112,6 +112,9 @@ impl LogicSignature {
 pub struct GiveCounts {
     immediate: usize,
     release: usize,
+    /// The logical results, bound first (`core.check.logical-results`).
+    #[serde(default)]
+    results: usize,
 }
 
 /// What elaborating one declaration may know of the others: built once
@@ -689,13 +692,14 @@ impl Env {
                             env.tuple_accessors.insert(path.to_string());
                         }
                     }
-                    if !f.gives.is_empty() {
+                    if !f.gives.is_empty() || !f.logical_results.is_empty() {
                         let release = f.gives.iter().filter(|g| g.at_release).count();
                         env.gives.insert(
                             path.to_string(),
                             GiveCounts {
                                 immediate: f.gives.len() - release,
                                 release,
+                                results: f.logical_results.len(),
                             },
                         );
                     }
@@ -1601,14 +1605,6 @@ fn elaborate_with_reads(
     };
     if !wheres.is_empty() {
         return unsupported(d.node, "a `where` bound on a type that is not a parameter");
-    }
-    if let t::DeclKind::Fn(f) = &d.kind
-        && !f.logical_results.is_empty()
-        && (!f.attrs.trusted || f.body.is_some())
-    {
-        // only a trusted function, which has no body, has logical results
-        // (`core.check.call`)
-        return unsupported(d.node, "logical results on a function with a body");
     }
     match &d.kind {
         // a trusted std rule bound to the prelude's by language item: its
@@ -5935,6 +5931,14 @@ struct Body<'a> {
     elements: Vec<(c::Place, c::Operand, Element)>,
     /// Contract outputs in declaration order, including owned permissions.
     split_result: Option<results::Split>,
+    /// The locals the next call binds its logical results to, from the
+    /// tuple pattern that receives it (`types.tuple.dependent`).
+    call_results: Vec<t::LocalId>,
+    /// How many logical results this function's result begins with: a
+    /// return gives their terms first (`core.check.logical-results`).
+    leading_results: usize,
+    /// The logical results' terms the return being built gives first.
+    result_terms: Vec<c::LArg>,
     gives: &'a [t::Give],
     /// The entries written for the function's `gives` at the return being
     /// elaborated, `v # (p)` (`fn.contract.return`): each written proof
@@ -6371,6 +6375,9 @@ impl<'a> Body<'a> {
         };
         Ok(Body {
             split_result: tys.split_result(f),
+            call_results: Vec::new(),
+            leading_results: f.logical_results.len(),
+            result_terms: Vec::new(),
             st,
             tys,
             at,
@@ -6554,6 +6561,12 @@ impl<'a> Body<'a> {
                 None => return unsupported(b.node, "an accessor whose body yields no place"),
             }
         }
+        if self.leading_results > 0 && self.seg.tail.is_none() {
+            match &tail {
+                Some(e) => self.return_results(e)?,
+                None => return unsupported(b.node, "a missing dependent result"),
+            }
+        }
         if self.seg.tail.is_none() {
             let o = match &tail {
                 Some(e) if self.result_gives.is_some() && arms(e) => self.result_operand(e)?,
@@ -6619,10 +6632,11 @@ impl<'a> Body<'a> {
         };
         self.release_aliases(0);
         self.drop_all()?;
-        let mut gives = match given {
+        let mut gives = mem::take(&mut self.result_terms);
+        gives.extend(match given {
             Some(gives) => gives,
             None => self.return_entries(vec![])?,
-        };
+        });
         gives.extend(output);
         self.end_with(c::Stmt::Ret { o, gives }, vec![]);
         Ok(())
@@ -8228,6 +8242,35 @@ impl<'a> Body<'a> {
                 init: Some(e),
                 els: None,
                 name: None,
+            } if self.tys.call_results(e) > 0 => {
+                self.bind_results(pat, e)?;
+            }
+            t::Stmt::Let {
+                pat:
+                    t::Pat {
+                        kind:
+                            t::PatKind::Bind {
+                                local,
+                                mode: t::BindMode::ByValue,
+                                sub: None,
+                            },
+                        ty,
+                        ..
+                    },
+                init: Some(e),
+                els: None,
+                name: None,
+            } if e.role != t::Role::Proof
+                && matches!(e.kind, t::ExprKind::Call { .. })
+                && t::is_evidence(&self.tys.d.tys, *ty) =>
+            {
+                self.bind_output(*local, e)?;
+            }
+            t::Stmt::Let {
+                pat,
+                init: Some(e),
+                els: None,
+                name: None,
             } if self.tys.is_permission(pat.ty) => {
                 self.bind_permission(pat, e)?;
             }
@@ -8722,6 +8765,7 @@ impl<'a> Body<'a> {
             K::Return(Some(v)) if self.split_result.is_some() => {
                 self.expr_into(v, Dest::SplitReturn)
             }
+            K::Return(Some(v)) if self.leading_results > 0 => self.return_results(v),
             K::Return(Some(v)) if self.accessor => self.expr_into(v, Dest::Yield),
             K::Return(v) => {
                 let o = match v {
@@ -10979,9 +11023,22 @@ impl<'a> Body<'a> {
                     Ok(())
                 })?;
                 largs.extend(self.entries(e.node, needs, &contract.needs)?);
-                let gives = self.tys.gives_count(&target).immediate;
-                let mut binds: Vec<_> = (0..gives).map(|_| self.fresh("given")).collect();
+                let counts = self.tys.gives_count(&target);
+                // the logical results come first: the locals a pattern
+                // binds them to, or fresh names (`types.tuple.dependent`)
+                let results = mem::take(&mut self.call_results);
+                if !results.is_empty() && results.len() != counts.results {
+                    return unsupported(e.node, "a call's logical results bound to other parts");
+                }
+                let mut binds: Vec<_> = results.iter().map(|&x| self.local(x)).collect();
+                self.contract.extend(results);
+                while binds.len() < counts.results {
+                    binds.push(self.fresh("result"));
+                }
+                let first = binds.len();
+                binds.extend((0..counts.immediate).map(|_| self.fresh("given")));
                 for (slot, g) in &callee.outputs {
+                    let slot = &(first + *slot);
                     let Some(name) = binds.get_mut(*slot) else {
                         return unsupported(e.node, "a permission outside the callee's outputs");
                     };
