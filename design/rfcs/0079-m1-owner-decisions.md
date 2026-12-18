@@ -1,6 +1,6 @@
 # RFC 0079: Owner decisions for retiring the old compiler (M1)
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/m1-owner-decisions.md
 - **Supersedes:** none
 
