@@ -1,7 +1,7 @@
 # Floating-point numbers, end to end
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
 - **Blocks:** RFC 0060; every float operation past type checking (elaboration refuses float literals today); proofs about floats; float support in the three backends and the evaluator
 - **Rules:** `types.primitive`, `logic.eq.equiv`, `gen.std.logical`, `ops.split`, `types.float.opaque`, `ops.float.bits`, `ops.int.convert`, `gen.std`, `core.syntax.types`, `core.check.prim`, `core.check.literal`
 
@@ -163,3 +163,5 @@ extra bits and a sticky bit, proved correct against integer statements
 observe a nondeterministic NaN's bits or anything computed from them,
 and test each NaN-giving operation by `is_nan_bits` alone. Merged main
 (spec/README.md conflict).
+
+The owner accepted RFC 0060 on 2026-12-18 (PR 187 merged 09:42Z; asked to mark it accepted 19:02Z, build not started).
