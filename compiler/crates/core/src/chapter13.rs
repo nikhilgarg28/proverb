@@ -1437,8 +1437,6 @@ pub struct Program {
     pub traits: LayeredVec<TraitDecl>,
     pub impls: LayeredVec<Impl>,
     pub fns: LayeredVec<(String, FnSig)>,
-    /// Trusted erased functions, with no body: the deed rules.
-    pub trusted: LayeredVec<(String, FnSig)>,
     /// Erased functions that must have a body; they call each other with
     /// no cycle (`fn.erase.body`).
     pub erased_fns: LayeredVec<(String, (FnSig, Option<Stmt>))>,
@@ -1464,7 +1462,6 @@ pub struct Program {
 #[serde(rename_all = "camelCase")]
 pub enum BoundDecl {
     Inductive { d: crate::proof_kernel::Inductive },
-    Trusted { sig: FnSig },
     Trait { d: TraitDecl },
 }
 
@@ -1563,7 +1560,6 @@ impl Program {
             traits: self.traits.into_suffix(base.traits.len()).collect(),
             impls: self.impls.into_suffix(base.impls.len()).collect(),
             fns: self.fns.into_suffix(base.fns.len()).collect(),
-            trusted: self.trusted.into_suffix(base.trusted.len()).collect(),
             erased_fns: self.erased_fns.into_suffix(base.erased_fns.len()).collect(),
             bodies: self.bodies.into_suffix(base.bodies.len()).collect(),
             statics: self.statics.into_suffix(base.statics.len()).collect(),
@@ -1582,7 +1578,6 @@ impl Program {
         self.traits.freeze();
         self.impls.freeze();
         self.fns.freeze();
-        self.trusted.freeze();
         self.erased_fns.freeze();
         self.bodies.freeze();
         self.statics.freeze();
@@ -1599,7 +1594,6 @@ impl Program {
             && self.traits.starts_with(&base.traits)
             && self.impls.starts_with(&base.impls)
             && self.fns.starts_with(&base.fns)
-            && self.trusted.starts_with(&base.trusted)
             && self.erased_fns.starts_with(&base.erased_fns)
             && self.bodies.starts_with(&base.bodies)
             && self.statics.starts_with(&base.statics)
@@ -1631,7 +1625,6 @@ impl Program {
             traits: self.traits.after(&prelude.traits),
             impls: self.impls.after(&prelude.impls),
             fns: self.fns.after(&prelude.fns),
-            trusted: self.trusted.after(&prelude.trusted),
             erased_fns: self.erased_fns.after(&prelude.erased_fns),
             bodies: self.bodies.after(&prelude.bodies),
             statics: self.statics.after(&prelude.statics),

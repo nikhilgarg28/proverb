@@ -4,8 +4,8 @@
 
 use super::fill::Map;
 use super::{
-    Bound, BoundDecl, EnumDecl, FnResult, FnSig, Impl, LogicalTy, NeedsParam, Program,
-    Shape, StaticDecl, Stmt, StructDecl, Tm, TraitDecl, Ty, TyParam,
+    Bound, BoundDecl, EnumDecl, FnResult, FnSig, Impl, LogicalTy, NeedsParam, Program, Shape,
+    StaticDecl, Stmt, StructDecl, Tm, TraitDecl, Ty, TyParam,
 };
 use proverb_store::terms::{Copying, Store};
 use std::sync::Arc;
@@ -217,7 +217,6 @@ impl Impl {
     }
 }
 
-
 impl StaticDecl {
     pub fn ids(&mut self, m: &mut dyn Ids) {
         self.ty.ids(m);
@@ -233,7 +232,6 @@ impl Program {
         self.traits.iter_mut().for_each(|d| d.ids(m));
         self.impls.iter_mut().for_each(|d| d.ids(m));
         named(&mut self.fns, m, FnSig::ids);
-        named(&mut self.trusted, m, FnSig::ids);
         named(&mut self.erased_fns, m, |(sig, body), m| {
             sig.ids(m);
             if let Some(b) = body {
@@ -251,7 +249,6 @@ impl BoundDecl {
     /// inductive's is trees.
     pub fn ids(&mut self, m: &mut dyn Ids) {
         match self {
-            BoundDecl::Trusted { sig } => sig.ids(m),
             BoundDecl::Trait { d } => d.ids(m),
             BoundDecl::Inductive { .. } => {}
         }

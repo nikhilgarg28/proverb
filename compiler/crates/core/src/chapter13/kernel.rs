@@ -14,8 +14,8 @@
 use super::context::RProj;
 use super::terms::{ShapeId, ShapeView, Terms, TmId, View, mk};
 use super::{
-    Bound, Callee, Const, EnumDecl, Integer, Len, LogicalTy, Program,
-    Shape, StructDecl, Tm, Ty, TyParam,
+    Bound, Callee, Const, EnumDecl, Integer, Len, LogicalTy, Program, Shape, StructDecl, Tm, Ty,
+    TyParam,
 };
 use crate::layered::LayeredVec;
 use crate::proof_kernel::{CheckedLogicEnv, Definition, Inductive, Term};
@@ -2258,7 +2258,7 @@ impl<'p> Kernel<'p> {
         env: Result<CheckedLogicEnv, Unadmitted>,
     ) -> Kernel<'p> {
         let mut declarations = Declarations::default();
-        for (index, (name, sig)) in program.fns.iter().chain(&program.trusted).enumerate() {
+        for (index, (name, sig)) in program.fns.iter().enumerate() {
             // Preserve first-match behavior during provisional search.
             declarations
                 .functions

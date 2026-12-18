@@ -14,8 +14,7 @@
 //! - the holds an accessor passes to its caller are released innermost first.
 
 use super::context::{
-    Access, Content, Hold, HoldKind, JoinSig, Joins, Local, RPlace, RProj, Root, Sep,
-    State,
+    Access, Content, Hold, HoldKind, JoinSig, Joins, Local, RPlace, RProj, Root, Sep, State,
 };
 use super::erase;
 use super::terms::{Terms, View, mk};
@@ -23,8 +22,8 @@ use proverb_store::terms::Store;
 type TT = super::TmTree;
 use super::kernel::{Inst, Kernel, final_name, lookup};
 use super::{
-    Arg, Const, FnResult, FnSig, LArg, Listed, LogicalTy, Mode, NeedsParam, Operand, Place,
-    Program, RVal, Stmt, Target, Tm, Ty, TyParam,
+    Arg, Const, FnResult, FnSig, LArg, Listed, LogicalTy, Mode, Operand, Place, Program, RVal,
+    Stmt, Target, Tm, Ty, TyParam,
 };
 
 use super::error::Cause;
@@ -755,13 +754,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
 
     /// `State.canRead`.
     fn can_read(&mut self, s: &State, p: &RPlace) -> bool {
-        s.held()
-            .all(|e| !self.overlaps(&e.0, p) || e.1 == Mode::Shr)
+        s.held().all(|e| !self.overlaps(e.0, p) || e.1 == Mode::Shr)
     }
 
     /// `State.canWrite`.
     fn can_write(&mut self, s: &State, p: &RPlace) -> bool {
-        s.held().all(|e| !self.overlaps(&e.0, p)) && Self::exclusive(s, p)
+        s.held().all(|e| !self.overlaps(e.0, p)) && Self::exclusive(s, p)
     }
 
     /// `ApartFrom`: the proofs left after one use is set against the later
@@ -1789,7 +1787,13 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     }
 
     /// `LArgsOk`.
-    fn largs(&mut self, fs: &FnSig, s: State, largs: &[LArg], mut inst: Inst) -> Chk<(State, Inst)> {
+    fn largs(
+        &mut self,
+        fs: &FnSig,
+        s: State,
+        largs: &[LArg],
+        mut inst: Inst,
+    ) -> Chk<(State, Inst)> {
         let k = self.k;
         let mut largs = largs.iter();
         let mut qs = fs.needs.iter();
@@ -1891,8 +1895,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             Cause::NoDrop,
             "no drop exists for the type"
         );
-        let (s1, inst1, ws, used, held) =
-            self.args(s.clone(), args, &fs.params, inst0)?;
+        let (s1, inst1, ws, used, held) = self.args(s.clone(), args, &fs.params, inst0)?;
         let (s2, inst2) = self.largs(&fs, s1, largs, inst1)?;
         self.apart_all(s, &used, us)?;
         Ok((fs, inst2, s2, ws, held))
@@ -3144,7 +3147,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         let on_payload = rp.push(RProj::Any);
         if !matches!(*payload, Content::Whole(_))
             || m == Mode::Val
-            || s.held().any(|e| on_payload.prefix_of(&e.0))
+            || s.held().any(|e| on_payload.prefix_of(e.0))
         {
             return Ok(None);
         }
@@ -3692,7 +3695,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     );
                     let on_payload = rp.push(RProj::Any);
                     need!(
-                        s.held().all(|e| !on_payload.prefix_of(&e.0)),
+                        s.held().all(|e| !on_payload.prefix_of(e.0)),
                         Rule::AnyClose,
                         "a hold on the payload is in force"
                     );
@@ -6429,71 +6432,18 @@ fn prim_bound_ok(k: &Kernel, st: &mut Store, i: super::Intrinsic, sig: &FnSig) -
     Ok(())
 }
 
-/// A signature's binders in order: its logical arguments, its `needs`, its
-/// `gives` (`sigBinders`).
-fn sig_binders(s: &FnSig) -> Vec<String> {
-    s.generic
-        .iter()
-        .map(|(x, _)| x.clone())
-        .chain(s.needs.iter().map(|n| n.name.clone()))
-        .chain(s.gives.iter().map(|(x, _)| x.clone()))
-        .collect()
-}
-
-/// `s` with its binders renamed, in order, to `names`, and every mention of
-/// one renamed with it (`sigRenamed`).
-fn sig_renamed(st: &mut Store, s: &FnSig, names: &[String]) -> FnSig {
-    let sigma: Vec<(String, Tm)> = sig_binders(s)
-        .into_iter()
-        .zip(names)
-        .map(|(x, y)| (x, var(st, y)))
-        .collect();
-    let (g, n) = (s.generic.len(), s.needs.len());
-    let mut out = s.clone();
-    out.generic = s
-        .generic
-        .iter()
-        .zip(names)
-        .map(|((_, t), y)| (y.clone(), t.subst(st, &sigma)))
-        .collect();
-    out.needs = s
-        .needs
-        .iter()
-        .zip(names.iter().skip(g))
-        .map(|(p, y)| NeedsParam {
-            name: y.clone(),
-            ty: p.ty.subst(st, &sigma),
-        })
-        .collect();
-    out.gives = s
-        .gives
-        .iter()
-        .zip(names.iter().skip(g + n))
-        .map(|((_, t), y)| (y.clone(), t.subst(st, &sigma)))
-        .collect();
-    out
-}
-
 /// Each library declaration bound to a prelude declaration is that
 /// declaration exactly (`Program.boundOk`, `core.check.bound`): an inductive
 /// type with the same parameters, type, and constructors with their names
-/// and types; a trusted rule with the same signature up to the names of its
-/// binders; a trait with the same interface, parameters, indices,
+/// and types; a trait with the same interface, parameters, indices,
 /// associated types, supertraits and members. The prelude's is the one the
 /// program uses; the library's is its readable source.
-fn bound_ok(p: &Program, st: &mut Store) -> Chk<()> {
+fn bound_ok(p: &Program) -> Chk<()> {
     for (name, b) in p.bound.iter() {
         let same = match b {
             super::BoundDecl::Inductive { d } => {
                 p.inductives.iter().find(|i| i.name == *name) == Some(d)
             }
-            super::BoundDecl::Trusted { sig } => match p.trusted.iter().find(|(n, _)| n == name) {
-                Some((_, t)) => {
-                    let names = sig_binders(t);
-                    sig_binders(sig).len() == names.len() && sig_renamed(st, sig, &names) == *t
-                }
-                None => false,
-            },
             super::BoundDecl::Trait { d } => p.traits.iter().find(|t| t.name == *name) == Some(d),
         };
         if !same {
@@ -6631,7 +6581,6 @@ fn copy_decls_ok(p: &Program) -> Chk<()> {
         .map(|d| (&d.name, &d.type_params))
         .chain(p.enums.iter().map(|d| (&d.name, &d.type_params)))
         .chain(p.fns.iter().map(|(n, s)| (n, &s.type_params)))
-        .chain(p.trusted.iter().map(|(n, s)| (n, &s.type_params)))
         .chain(p.erased_fns.iter().map(|(n, (s, _))| (n, &s.type_params)));
     for (name, ps) in params {
         if ps.iter().any(|q| q.copy && q.maybe_linear) {
@@ -6789,10 +6738,7 @@ struct BodyIndex<'a> {
     defined: Vec<bool>,
 }
 
-fn function_bodies<'a>(
-    p: &'a Program,
-    base: Option<&Program>,
-) -> Chk<BodyIndex<'a>> {
+fn function_bodies<'a>(p: &'a Program, base: Option<&Program>) -> Chk<BodyIndex<'a>> {
     need!(
         matches!(p.pointer_width, None | Some(32 | 64)),
         Rule::SyntaxDecls,
@@ -6807,7 +6753,6 @@ fn function_bodies<'a>(
         .iter()
         .enumerate()
         .map(|(i, (name, _))| (name, Some(i)))
-        .chain(p.trusted.iter().map(|e| (&e.0, None)))
         .chain(p.erased_fns.iter().map(|e| (&e.0, None)))
     {
         if names.insert(name, slot).is_some() {
@@ -7067,7 +7012,6 @@ impl Snapshot {
             enums,
             traits,
             impls,
-            trusted,
             erased_fns,
             bound,
         ) || p.statics.len() != self.environment.statics.len()
@@ -7239,7 +7183,7 @@ fn declaration_checks(k: &Kernel<'_>, st: &mut Store, defined: &[bool]) -> Chk<(
     // termination by form (RFC 0044) and finite types (RFC 0045)
     super::founded::founded_ok(p)?;
     super::founded::finite_ok(p)?;
-    bound_ok(p, st)?;
+    bound_ok(p)?;
     copy_decls_ok(p)?;
     phantom_decls_ok(k, st)?;
     for (slot, (name, sig)) in p.fns.iter().enumerate() {

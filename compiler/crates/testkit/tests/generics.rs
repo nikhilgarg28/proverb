@@ -341,14 +341,15 @@ fn borrowed_alive_lookup_fixes_the_key_and_prefers_an_unnamed_match() {
         let variant = source.replace("first: &Alive(k), &Alive(k), last: &Alive(k)", requirements);
         inspect(&variant, |p, root| {
             let name = format!("{root}::multiple");
-            let selected = &signature(p, &name).needs[index].name;
+            // a value entry is an ordinary parameter (`fn.contract.entries`)
+            let selected = &signature(p, &name).params[index].0;
             let body = &p.bodies.iter().find(|(n, _)| n == &name).unwrap().1;
             let mut stmt = body;
             while let c::Stmt::Var { rest, .. } | c::Stmt::LetE { rest, .. } = stmt {
                 stmt = rest;
             }
             let c::Stmt::Assign {
-                r: c::RVal::Call { largs, .. },
+                r: c::RVal::Call { args, .. },
                 ..
             } = stmt
             else {
@@ -356,10 +357,10 @@ fn borrowed_alive_lookup_fixes_the_key_and_prefers_an_unnamed_match() {
             };
             assert!(
                 matches!(
-                    largs.as_slice(),
-                    [c::LArg::Perm { k, mode: c::Mode::Shr }] if k == selected
+                    args.as_slice(),
+                    [c::Arg::Shr { p: c::Place::Loc { x } }] if x == selected
                 ),
-                "{largs:?} should borrow {selected}"
+                "{args:?} should borrow {selected}"
             );
         });
     }

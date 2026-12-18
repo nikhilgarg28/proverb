@@ -262,70 +262,10 @@ fn rebase(t: &c::TmTree, n: usize, vals: &[c::TmTree]) -> c::TmTree {
     })
 }
 
-/// The type of a logical entry as lowering builds it, a tree, before it
-/// is put in the program's store as a [`c::LogicalTy`].
-#[derive(Debug, Clone, PartialEq)]
-pub(super) enum Entry {
-    /// A proposition or a logical value's type.
-    Ty(c::TmTree),
-    /// A permission type of a name, at its indices.
-    Perm {
-        name: String,
-        indices: Vec<c::TmTree>,
-    },
-    /// A root permission.
-    Root(c::RootPerm),
-    /// An entry over a runtime type not yet known, at that type's model
-    /// type (`core.entry.held`).
-    Held(c::TmTree),
-}
-
-impl Entry {
-    /// The entry of the Core type `ty`, read from the store `st`; none for
-    /// a type no signature entry has.
-    pub(super) fn of(st: &proverb_store::terms::Store, ty: &c::LogicalTy) -> Option<Entry> {
-        Some(match ty {
-            c::LogicalTy::Ty { r#type } => Entry::Ty(c::tree::tree(st, *r#type)),
-            c::LogicalTy::Perm { name, indices } => Entry::Perm {
-                name: name.clone(),
-                indices: indices.iter().map(|i| c::tree::tree(st, *i)).collect(),
-            },
-            c::LogicalTy::Root { r } => Entry::Root(*r),
-            c::LogicalTy::Held { model } => Entry::Held(c::tree::tree(st, *model)),
-            _ => return None,
-        })
-    }
-
-    /// The entry with `s`'s terms for its variables.
-    pub(super) fn subst(&self, s: &[(String, c::TmTree)]) -> Entry {
-        // a field of a record written out is that field's value
-        let go = |t: &c::TmTree| super::search::record_fields(&super::holes::subst_under(t, s));
-        match self {
-            Entry::Ty(t) => Entry::Ty(go(t)),
-            Entry::Perm { name, indices } => Entry::Perm {
-                name: name.clone(),
-                indices: indices.iter().map(go).collect(),
-            },
-            Entry::Root(r) => Entry::Root(*r),
-            Entry::Held(m) => Entry::Held(go(m)),
-        }
-    }
-
-    /// The entry's type in the store `st`.
-    pub(super) fn core(&self, st: &mut proverb_store::terms::Store) -> c::LogicalTy {
-        match self {
-            Entry::Ty(t) => c::LogicalTy::Ty {
-                r#type: t_::id(st, t),
-            },
-            Entry::Perm { name, indices } => c::LogicalTy::Perm {
-                name: name.clone(),
-                indices: indices.iter().map(|i| t_::id(st, i)).collect(),
-            },
-            Entry::Root(r) => c::LogicalTy::Root { r: *r },
-            Entry::Held(m) => c::LogicalTy::Held {
-                model: t_::id(st, m),
-            },
-        }
+/// A logical entry's type `ty`, a tree, put in the program's store `st`.
+pub(super) fn entry_core(st: &mut proverb_store::terms::Store, ty: &c::TmTree) -> c::LogicalTy {
+    c::LogicalTy::Ty {
+        r#type: t_::id(st, ty),
     }
 }
 
@@ -707,12 +647,7 @@ impl Types<'_> {
             t::Ty::Adt { path, .. }
                 if self.adt(self.d.path_of(*path)).is_some()
                     || self.env.bound.contains_key(self.d.path_of(*path))
-                    || self.env.own_models.contains_key(self.d.path_of(*path))
-                    || self
-                        .env
-                        .structs
-                        .get(self.d.path_of(*path))
-                        .is_some_and(|s| s.permissions) =>
+                    || self.env.own_models.contains_key(self.d.path_of(*path)) =>
             {
                 Sort::Other(ty)
             }
@@ -807,17 +742,6 @@ impl Types<'_> {
                 if self.env.own_models.contains_key(self.d.path_of(*path)) =>
             {
                 self.own_model_type(node, self.d.path_of(*path), args)
-            }
-            // a record holding permissions is seen in logic as its
-            // snapshot, its permissions there as `()` (`Kernel.shapeOfTy`)
-            t::Ty::Adt { path, .. }
-                if self
-                    .env
-                    .structs
-                    .get(self.d.path_of(*path))
-                    .is_some_and(|s| s.permissions) =>
-            {
-                self.snapshot_type(node, ty)
             }
             // a runtime struct whose indices are all of opaque logical
             // types (`Lifetime`) has a model that does not take them
@@ -2663,34 +2587,6 @@ fn project_field(
 }
 
 impl Types<'_> {
-    /// The Core type of a logical local, a `needs` or `gives` entry or a
-    /// generic parameter, and whether it is a permission: a proposition's
-    /// proof has the proposition as its type; a root permission is the
-    /// root Core declares (`perm.root`).
-    /// `ty` is a permission type the core knows: a declared or root one
-    /// (`entry_type` reads any other as a logical value).
-    pub(super) fn perm_ty(&self, ty: t::TyId) -> bool {
-        super::contracts::indexed(self.env, self.d, ty)
-            || matches!(self.d.ty(ty), t::Ty::Adt { path, .. }
-            if self.env.perms.contains(self.d.path_of(*path))
-                || root_perm(self.d.path_of(*path)).is_some())
-    }
-
-    /// A type whose kind is not yet known: a type parameter, or an
-    /// associated type of one, which a call or an implementation may make a
-    /// permission type or any other (`core.entry.held`).
-    pub(super) fn held_ty(&self, ty: t::TyId) -> bool {
-        match self.d.ty(ty) {
-            // a logic fn's own type parameter stands for its model, a
-            // logical value (`logic.fn`)
-            t::Ty::Param(a) => !self.logic_generic(a),
-            t::Ty::Assoc { r#trait, .. } => {
-                self.d.path_of(*r#trait) != super::MODEL && self.concrete_model(ty).is_none()
-            }
-            _ => false,
-        }
-    }
-
     /// Represent an erased tuple as a right-associated conjunction.
     /// Both the binder and each projection use these component propositions.
     fn evidence_parts(
@@ -2701,9 +2597,9 @@ impl Types<'_> {
     ) -> R<Vec<c::TmTree>> {
         parts
             .iter()
-            .map(|&part| match self.entry_type(node, part, s)? {
-                (Entry::Ty(prop), false) => Ok(prop),
-                _ => unsupported(node, "a permission in a proof tuple"),
+            .map(|&part| {
+                let prop = self.entry_type(node, part, s)?;
+                Ok(prop)
             })
             .collect()
     }
@@ -2730,213 +2626,14 @@ impl Types<'_> {
         }
     }
 
-    pub(super) fn entry_type(
-        &self,
-        node: t::NodeId,
-        ty: t::TyId,
-        s: &mut Scope,
-    ) -> R<(Entry, bool)> {
+    pub(super) fn entry_type(&self, node: t::NodeId, ty: t::TyId, s: &mut Scope) -> R<c::TmTree> {
         match self.d.ty(ty) {
-            t::Ty::Proof(_) | t::Ty::Arrow { .. } => {
-                Ok((Entry::Ty(self.arrow_component(node, ty, Some(s))?), false))
-            }
+            t::Ty::Proof(_) | t::Ty::Arrow { .. } => Ok(self.arrow_component(node, ty, Some(s))?),
             t::Ty::Tuple(parts) if t::is_evidence(&self.d.tys, ty) => {
                 let props = self.evidence_parts(node, parts, s)?;
-                Ok((Entry::Ty(conjunction(&props)), false))
+                Ok(conjunction(&props))
             }
-            // `Deed<C>(asset, stake)`: Core's deed, indexed by the
-            // charter's model and its `Charter` witness, then the asset
-            // and the stake (`perm.deed`)
-            t::Ty::Adt {
-                path,
-                args,
-                indices,
-            } if self
-                .env
-                .bound
-                .get(self.d.path_of(*path))
-                .map(String::as_str)
-                == Some("Deed") =>
-            {
-                let [carrier] = args[..] else {
-                    return unsupported(node, "a deed without its charter");
-                };
-                if indices.len() != 2 {
-                    return unsupported(node, "a deed without its asset and stake");
-                }
-                let mut tms = vec![
-                    self.model_type(node, carrier)?,
-                    self.charter_witness(node, carrier)?,
-                ];
-                for i in indices {
-                    tms.push(self.term(self.d.term(*i), s)?);
-                }
-                Ok((
-                    Entry::Perm {
-                        name: "Deed".into(),
-                        indices: tms,
-                    },
-                    true,
-                ))
-            }
-            t::Ty::Adt {
-                path,
-                args,
-                indices,
-            } if self.env.perms.contains(self.d.path_of(*path))
-                || root_perm(self.d.path_of(*path)).is_some() =>
-            {
-                match root_perm(self.d.path_of(*path)) {
-                    Some(r) if args.is_empty() && indices.is_empty() => Ok((Entry::Root(r), true)),
-                    Some(_) => unsupported(node, "a permission in a contract"),
-                    // a declared opaque permission at its indices
-                    // (`perm Alive(k: Lifetime);`)
-                    None if args.is_empty() => {
-                        let indices = indices
-                            .iter()
-                            .map(|i| self.term(self.d.term(*i), s))
-                            .collect::<R<Vec<_>>>()?;
-                        Ok((
-                            Entry::Perm {
-                                name: self.path(*path),
-                                indices,
-                            },
-                            true,
-                        ))
-                    }
-                    None => unsupported(node, "a permission with type arguments in a contract"),
-                }
-            }
-            // the unit permission holds nothing: an entry of the unit type,
-            // which a caller passes as its value (`perm.tuple`)
-            t::Ty::Tuple(parts) if parts.is_empty() => Ok((Entry::Ty(t_::unit_ty()), false)),
-            // an entry over a type not yet known: opaque, passed as a
-            // permission is (`core.entry.held`)
-            _ if self.held_ty(ty) => Ok((Entry::Held(self.logical_type(node, ty)?), true)),
-            t::Ty::Adt { path, .. }
-                if self
-                    .env
-                    .structs
-                    .get(self.d.path_of(*path))
-                    .is_some_and(|s| s.permissions) =>
-            {
-                unsupported(node, "a record holding a permission in `needs` or `gives`")
-            }
-            _ => Ok((Entry::Ty(self.logical_type(node, ty)?), false)),
-        }
-    }
-
-    /// The witness of `Charter` for a deed's charter: a type parameter's
-    /// bound in scope. A concrete charter's witness is its
-    /// implementation's, which only a call names.
-    fn charter_witness(&self, node: t::NodeId, carrier: t::TyId) -> R<c::TmTree> {
-        let Some(charter) = self
-            .env
-            .bound
-            .iter()
-            .find(|(_, core)| core.as_str() == "Charter")
-            .map(|(path, _)| path)
-        else {
-            return unsupported(node, "a deed with no `Charter` trait bound to Core's");
-        };
-        match self.d.ty(carrier) {
-            t::Ty::Param(a) if self.direct_bound(node, carrier, charter)? => Ok(c::TmTree::Var {
-                x: k::dict_name(a, "Charter"),
-            }),
-            t::Ty::Param(_) => {
-                unsupported(node, "a deed whose type parameter lacks a Charter bound")
-            }
-            // a known carrier: its implementation's witness
-            _ => {
-                let at = self.image(node, carrier)?;
-                match self.witness_at(charter, &at) {
-                    Some(w) => Ok(w),
-                    None => unsupported(node, "a deed whose charter has no known implementation"),
-                }
-            }
-        }
-    }
-
-    /// Type substitution alone cannot instantiate the terms in a logical
-    /// field. Supply its model variables and dictionaries alongside the
-    /// field's earlier siblings, in one simultaneous substitution.
-    pub(super) fn field_terms(&self, node: t::NodeId, ty: t::TyId) -> R<Vec<(String, c::TmTree)>> {
-        let t::Ty::Adt { path, args, .. } = self.d.ty(ty) else {
-            return unsupported(node, "a permission record without a declared type");
-        };
-        if args.is_empty() {
-            return Ok(vec![]);
-        }
-        let name = self.path(*path);
-        let Some(record) = self.env.adts.0.iter().find(|d| d.name == name) else {
-            return unsupported(node, "a permission record without a declaration");
-        };
-        let mut terms = vec![];
-        for (q, &arg) in record.type_params.iter().zip(args) {
-            let model = self.image(node, arg)?;
-            terms.push((k::model_name(&q.name), model.clone()));
-            for bound in &q.bounds {
-                let tr = &bound.r#trait;
-                let witness = match self.d.ty(arg) {
-                    t::Ty::Param(a) => c::TmTree::Var {
-                        x: k::dict_name(a, tr),
-                    },
-                    _ => {
-                        let path = self
-                            .env
-                            .bound
-                            .iter()
-                            .find(|(_, core)| *core == tr)
-                            .map_or(tr.as_str(), |(path, _)| path.as_str());
-                        let Some(w) = self.witness_at(path, &model) else {
-                            continue;
-                        };
-                        w
-                    }
-                };
-                terms.push((k::dict_name(&q.name, tr), witness));
-            }
-        }
-        Ok(terms)
-    }
-
-    /// The witness of the implementation of the trait at `tr` whose
-    /// receiver's model is `at`: its witness is the trait's interface built
-    /// at that receiver first.
-    fn witness_at(&self, tr: &str, at: &c::TmTree) -> Option<c::TmTree> {
-        let iface = self.env.interfaces.get(tr)?;
-        let mk = format!("{}.mk", iface.name);
-        fn receiver<'w>(w: &'w c::TmTree, mk: &str) -> Option<&'w c::TmTree> {
-            let mut args = vec![];
-            let mut f = w;
-            while let c::TmTree::App { f: g, a } = f {
-                args.push(&**a);
-                f = g;
-            }
-            match f {
-                c::TmTree::Const { name, .. } if name == mk => args.last().copied(),
-                _ => None,
-            }
-        }
-        let mut found = self
-            .env
-            .witnesses
-            .values()
-            .filter(|(w, _)| receiver(w, &mk) == Some(at));
-        let w = found.next()?;
-        // one implementation per receiver (`gen.coherence`)
-        found.next().is_none().then(|| w.0.clone())
-    }
-
-    /// The root permission type `ty` is, if it is one (`perm.root`).
-    pub(super) fn root_of(&self, ty: t::TyId) -> Option<c::RootPerm> {
-        match self.d.ty(ty) {
-            t::Ty::Adt {
-                path,
-                args,
-                indices,
-            } if args.is_empty() && indices.is_empty() => root_perm(self.d.path_of(*path)),
-            _ => None,
+            _ => self.logical_type(node, ty),
         }
     }
 
@@ -3120,13 +2817,6 @@ impl Types<'_> {
                     f: field.clone(),
                 })
             }
-            // a field of a permission record in logic: that field of the
-            // record's snapshot, permissions being unit there
-            // (`types.logical.snapshot`)
-            K::Field { base, field } if self.is_record(base.ty) => Ok(c::TmTree::Field {
-                t: Box::new(self.term(base, s)?),
-                f: field.clone(),
-            }),
             K::Field { base, field }
                 if matches!(self.sort(base.node, base.ty), Ok(Sort::Other(_))) =>
             {
@@ -3212,9 +2902,7 @@ impl Types<'_> {
                 Ok(c::TmTree::Hole { id })
             }
             K::Hole => {
-                let (Entry::Ty(goal), false) = self.entry_type(e.node, e.ty, s)? else {
-                    return unsupported(e.node, "a permission left to find in logic");
-                };
+                let goal = self.entry_type(e.node, e.ty, s)?;
                 self.hole(e.node, goal, "", s)
             }
             K::ApplyProof { proof, args } => Ok(self.apply_proof(e, proof, args, s)?.0),
@@ -3350,10 +3038,10 @@ impl Types<'_> {
                 els: Some(els),
                 ..
             } => self.if_proposition(e, then, els, s),
-            _ => match self.entry_type(e.node, e.ty, s)? {
-                (Entry::Ty(r#type), false) => Ok(r#type),
-                _ => unsupported(e.node, "a permission in logic"),
-            },
+            _ => {
+                let r#type = self.entry_type(e.node, e.ty, s)?;
+                Ok(r#type)
+            }
         }
     }
 
@@ -3929,9 +3617,6 @@ impl Types<'_> {
             c::Ty::Bool => scalar(t_::bool_ty()),
             c::Ty::Tuple { elems, .. } if elems.is_empty() => scalar(t_::unit_ty()),
             c::Ty::Int { width, signed, .. } => scalar(t_::int_ty(*width, *signed)),
-            c::Ty::Logical {
-                ty: c::LogicalTy::Perm { .. },
-            } => scalar(t_::unit_ty()),
             c::Ty::Param { name } => match sub.iter().find(|(p, _)| p == name) {
                 Some((_, s)) => Ok((*s).clone()),
                 None => scalar(c::TmTree::Var { x: name.clone() }),
@@ -4751,10 +4436,10 @@ impl Types<'_> {
                         }
                     }
                 }
-                t::Ty::Proof(_) => match self.entry_type(e.node, e.ty, s)? {
-                    (Entry::Ty(r#type), false) => (r#type, 0),
-                    _ => return unsupported(e.node, "an `unreachable` at this type"),
-                },
+                t::Ty::Proof(_) => {
+                    let r#type = self.entry_type(e.node, e.ty, s)?;
+                    (r#type, 0)
+                }
                 _ => (self.logical_type(e.node, e.ty)?, 1),
             };
             return Ok(t_::apps(t_::c("False.elim", &[level]), [ty, proof]));
@@ -5293,10 +4978,7 @@ impl Types<'_> {
             (None, t::Ty::Proof(p)) if matches!(self.d.term(*p).kind, t::ExprKind::Hole) => {
                 self.if_proposition(e, then, els, s)?
             }
-            _ if proves => match self.entry_type(e.node, e.ty, s)? {
-                (Entry::Ty(p), false) => p,
-                _ => return unsupported(e.node, "a permission in logic"),
-            },
+            _ if proves => self.entry_type(e.node, e.ty, s)?,
             _ => self.logical_type(e.node, e.ty)?,
         };
         let level = u32::from(!proves);
@@ -5564,10 +5246,7 @@ impl Types<'_> {
                 ty
             }
             (None, t::Ty::Proof(_)) => self.proof_type(e, &value, s)?,
-            _ => match self.entry_type(e.node, e.ty, s)? {
-                (Entry::Ty(r#type), false) => r#type,
-                _ => return unsupported(e.node, "a permission in logic"),
-            },
+            _ => self.entry_type(e.node, e.ty, s)?,
         };
         let expect = expect.map(|g| super::holes::shift(g, 1));
         let defines = !matches!(self.d.ty(e.ty), t::Ty::Proof(_));
@@ -5928,10 +5607,8 @@ impl Types<'_> {
             let d = self.under_all(&locals, &mut scope, |s| {
                 let result = match self.d.ty(l.ty) {
                     t::Ty::Proof(_) | t::Ty::Arrow { .. } => {
-                        match self.entry_type(node, l.ty, s)? {
-                            (Entry::Ty(r#type), false) => Ok(r#type),
-                            _ => unsupported(node, "a logic fn taking a permission"),
-                        }
+                        let r#type = self.entry_type(node, l.ty, s)?;
+                        Ok(r#type)
                     }
                     // a run-time type's binder holds its model (`logic.capture`)
                     _ => self.model_type(node, l.ty),
@@ -5946,17 +5623,11 @@ impl Types<'_> {
         // proposition over them and the proofs before it (`fn.contract`).
         for n in &f.needs {
             let mut scope = new_scope();
-            let (a, perm) = self.under_all(&locals, &mut scope, |s| {
+            let r#type = self.under_all(&locals, &mut scope, |s| {
                 let result = self.entry_type(node, n.ty, s);
                 opened.push(std::mem::take(&mut s.openings));
                 result
             })?;
-            let Entry::Ty(r#type) = a else {
-                return unsupported(node, "a logic fn that needs a permission");
-            };
-            if perm {
-                return unsupported(node, "a logic fn that needs a permission");
-            }
             domains.push(r#type);
             locals.push(n.local);
         }
@@ -5969,14 +5640,12 @@ impl Types<'_> {
                 if !with_body && member.is_none() {
                     scope.width_predecessor = Some(t_::var(super::PRED));
                 }
-                match self.under_all(&locals, &mut scope, |s| {
+
+                self.under_all(&locals, &mut scope, |s| {
                     let ty = self.entry_type(node, f.ret, s)?;
                     return_openings = std::mem::take(&mut s.openings);
                     Ok(ty)
-                })? {
-                    (Entry::Ty(r#type), false) => r#type,
-                    _ => return unsupported(node, "a logic fn returning a permission"),
-                }
+                })?
             }
             _ => self.logical_type(node, f.ret)?,
         };
@@ -6479,21 +6148,6 @@ fn logic_lang_item(item: &str) -> Option<&'static str> {
     })
 }
 
-/// The root permission a standard library path names (`perm.root`).
-/// Whether `path` names a root permission (`Abort`, `Heap`, `Globals`).
-pub(super) fn is_root(path: &str) -> bool {
-    root_perm(path).is_some()
-}
-
-fn root_perm(path: &str) -> Option<c::RootPerm> {
-    match path {
-        "std::perm::Abort" => Some(c::RootPerm::Abort),
-        "std::perm::Heap" => Some(c::RootPerm::Heap),
-        "std::perm::Globals" => Some(c::RootPerm::Globals),
-        _ => None,
-    }
-}
-
 fn sort_type(s: Sort) -> c::TmTree {
     match s {
         Sort::Nat => t_::c("Nat", &[]),
@@ -6680,7 +6334,7 @@ impl Types<'_> {
     /// The type of the model of a value of `ty` (`logic.model`): an
     /// integer's is `Nat` or `Int`, a `bool`'s `Bool`, a runtime struct's
     /// or enum's its model at the arguments' models, a type parameter's
-    /// the parameter, a permission's `()`, and a logical type's itself.
+    /// the parameter, and a logical type's itself.
     pub(super) fn model_type(&self, node: t::NodeId, ty: t::TyId) -> R<c::TmTree> {
         match self.d.ty(ty) {
             t::Ty::Int(i) => Ok(t_::c(if self.int(*i).1 { "Int" } else { "Nat" }, &[])),
@@ -6693,8 +6347,6 @@ impl Types<'_> {
             t::Ty::Array { elem, .. } | t::Ty::Slice(elem) => {
                 Ok(t_::list_ty(self.model_type(node, *elem)?))
             }
-            // a permission carries no value (`Kernel::model_of_ty`)
-            _ if self.perm_ty(ty) => Ok(t_::unit_ty()),
             _ => self.logical_type(node, ty),
         }
     }
