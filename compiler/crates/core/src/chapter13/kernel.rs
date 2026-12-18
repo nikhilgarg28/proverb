@@ -3317,10 +3317,15 @@ impl<'p> Kernel<'p> {
             tele.before.push(tele.names.len());
             tele.full.push((x.clone(), a.clone()));
             // an entry is lowered under those before it, as `telescope`
-            if let Ok(t) = lower_ty(st, inds, &tele.full, &tele.names, &[], a) {
+            let scope = super::lower::Scope {
+                inds,
+                l: &tele.full,
+                names: &tele.names,
+            };
+            if let Ok(t) = lower_type_id(st, &scope, a) {
                 let value = match a {
                     LogicalTy::Defined { value, .. } => {
-                        lower(st, inds, &tele.full, &tele.names, &[], *value).ok()
+                        super::lower::lower_id(st, &scope, *value).ok()
                     }
                     _ => None,
                 };
@@ -3330,7 +3335,7 @@ impl<'p> Kernel<'p> {
         }
         let mut bad = false;
         let result = self.with_env(st, |env| {
-            if let Err(why) = env.set_telescope(keep, &more) {
+            if let Err(why) = env.set_stored_telescope(keep, &more) {
                 bad = true;
                 return Err(why);
             }
@@ -4796,6 +4801,29 @@ pub(super) fn lower(
         products: RefCell::default(),
     }
     .tm(bound, t)
+}
+
+/// Scalar and proof snapshots already name the kernel type. A structured
+/// snapshot still needs the full product or sum lowering.
+fn lower_type_id(
+    st: &mut Store,
+    scope: &super::lower::Scope<'_>,
+    a: &LogicalTy,
+) -> Result<proverb_store::terms::Id, String> {
+    match a {
+        LogicalTy::Defined { r#type, .. } => return lower_type_id(st, scope, r#type),
+        LogicalTy::Ty { r#type } => return super::lower::lower_id(st, scope, *r#type),
+        LogicalTy::Snap { s } => {
+            if let ShapeView::Scalar { r#type } | ShapeView::Proof { prop: r#type } =
+                st.shape_view(*s)
+            {
+                return super::lower::lower_id(st, scope, r#type);
+            }
+        }
+        _ => {}
+    }
+    let ty = lower_ty(st, scope.inds, scope.l, scope.names, &[], a)?;
+    crate::proof_kernel::stored::intern(st, &ty)
 }
 
 fn lower_ty(

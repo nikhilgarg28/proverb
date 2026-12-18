@@ -2074,15 +2074,34 @@ impl CheckedLogicEnv {
     /// entries. When one does not check, the telescope keeps those before
     /// it and the error is returned.
     pub fn set_telescope(&mut self, keep: usize, more: &[(Term, Option<Term>)]) -> Result<()> {
+        self.extend_telescope(keep, more, Kernel::input)
+    }
+
+    /// As [`Self::set_telescope`], reading the proposed entries in the
+    /// current store and checking them in order under the retained prefix.
+    pub(crate) fn set_stored_telescope(
+        &mut self,
+        keep: usize,
+        more: &[(Id, Option<Id>)],
+    ) -> Result<()> {
+        self.extend_telescope(keep, more, |k, id| k.take(*id))
+    }
+
+    fn extend_telescope<T>(
+        &mut self,
+        keep: usize,
+        more: &[(T, Option<T>)],
+        input: impl Fn(&mut Kernel, &T) -> Result<Id>,
+    ) -> Result<()> {
         self.own();
         if keep > self.telescope.entries.len() {
             return Err("a telescope kept longer than it is".into());
         }
         self.telescope.truncate(keep);
         let mut context = std::mem::take(&mut self.telescope);
-        let result = more
-            .iter()
-            .try_for_each(|(d, v)| check_entry(&mut self.kernel, &mut context, d, v.as_ref()));
+        let result = more.iter().try_for_each(|(d, v)| {
+            check_entry_with(&mut self.kernel, &mut context, d, v.as_ref(), &input)
+        });
         self.telescope = context;
         result
     }
@@ -2324,11 +2343,21 @@ fn check_entry(
     domain: &Term,
     value: Option<&Term>,
 ) -> Result<()> {
-    let domain = k.input(domain)?;
+    check_entry_with(k, context, domain, value, Kernel::input)
+}
+
+fn check_entry_with<T>(
+    k: &mut Kernel,
+    context: &mut Context,
+    domain: &T,
+    value: Option<&T>,
+    input: impl Fn(&mut Kernel, &T) -> Result<Id>,
+) -> Result<()> {
+    let domain = input(k, domain)?;
     k.sort_of(context, domain)?;
     match value {
         Some(value) => {
-            let value = k.input(value)?;
+            let value = input(k, value)?;
             let inferred = k.infer(context, value)?;
             if !k.equal(context, inferred, domain)? {
                 return Err("a defined variable's value has another type".into());
@@ -2772,6 +2801,27 @@ mod let_tests {
 #[cfg(test)]
 mod take_tests {
     use super::*;
+
+    #[test]
+    fn stored_telescope_checks_values_and_keeps_only_the_valid_prefix() {
+        let mut env = CheckedLogicEnv::new(vec![]).unwrap();
+        let nat = env.kernel.store.constant("Nat", &[]);
+        let zero = env.kernel.store.nat("0");
+        let prev = env.kernel.store.bound(0);
+        let sort = env.kernel.store.sort(0);
+        let err = env
+            .set_stored_telescope(
+                0,
+                &[(nat, Some(zero)), (nat, Some(prev)), (nat, Some(sort))],
+            )
+            .unwrap_err();
+        assert_eq!(err, "a defined variable's value has another type");
+        assert_eq!(env.telescope_len(), 2);
+        env.set_stored_telescope(1, &[(nat, Some(prev))]).unwrap();
+        assert_eq!(env.telescope_len(), 2);
+        assert!(env.set_stored_telescope(0, &[(nat, Some(prev))]).is_err());
+        assert_eq!(env.telescope_len(), 0);
+    }
 
     #[test]
     fn taking_a_stored_application_respects_later_reservations() {
