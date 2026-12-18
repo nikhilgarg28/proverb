@@ -1,0 +1,16 @@
+{
+  "question": "Can the overflowing quotient be proved to saturate at the largest finite magnitude?",
+  "spec": [
+    "core.check.float"
+  ],
+  "rfc": "0060",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn check() -> (r: f32)\n    gives(@(as_nat(snap!(r)) === 4286578687))\n{ -f32::MAX / 0.5 }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "as_nat(snap!(r)) === 4286578687"
+  }
+}

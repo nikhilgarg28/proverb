@@ -10,7 +10,7 @@ replace their namesakes. RFC 0058 (proposed) already states
 `ops.float.exact` and `const.eval.supplied` for every primitive of
 `ops.float.prims`; this chapter relies on them and does not restate them.
 
-The decisions behind each rule are F1 to F14 of
+The decisions behind each rule are F1 to F15 of
 [issues/floats.md](../issues/floats.md). The floats are `f32` and `f64`;
 other widths are left to
 [float-extra-widths](../issues/float-extra-widths.md), and elementary
@@ -132,6 +132,7 @@ fn nan_bits() -> (r: u32) gives(@(r === 0x7FC0_0000)) {
     n.to_bits()
 }                        // reject: ops.float.nan (only that r is the bits of some NaN is known)
 
+use std::logical::pow2;
 fn boxed(tag: u64) -> (r: f64)
     needs(@(tag < pow2(51)))
     gives(@(as_nat(snap!(r)) === 0x7FF8_0000_0000_0000 + tag))
@@ -139,7 +140,8 @@ fn boxed(tag: u64) -> (r: f64)
 ```
 
 r[ops.float.env]
-Every float operation rounds to nearest, ties to even. Subnormal inputs
+The default rounding mode is nearest, ties to even. Operations with
+an explicit rounding rule in `ops.float.prims` use that rule. Subnormal inputs
 and results are kept. The floating-point environment (rounding mode,
 exception flags, traps) cannot be read or changed by a program, and no
 operation's result depends on it. Every place where foreign code can
@@ -166,10 +168,12 @@ it returns, which its C caller receives with the same quieting. Floats
 passed as arguments there go through memory and keep every bit.
 
 r[ops.float.routines]
-A float operation that a target cannot carry out exactly in hardware is
-carried out by a routine written in Proverb, in std, whose body is proved
-against the prelude's bit-level definition of the operation. No float
-operation calls the C math library or a C soft-float runtime.
+A backend may use a native operation or compiler builtin only when the
+selected compiler, target and options give the specified result on every
+input without calling a foreign math or soft-float routine. Otherwise it
+uses a routine written in Proverb in std, proved against the prelude's
+bit-level definition. This rule covers calls introduced by compilation
+and linking, including exceptional paths.
 
 `ops.float.bits`, revised: `f32` converts to and from `u32`, and `f64` to
 and from `u64`, keeping every bit. The snapshot of a float is its bits
@@ -177,7 +181,7 @@ and from `u64`, keeping every bit. The snapshot of a float is its bits
 snapshot content; the lemmas `bits_round_trip` and `float_round_trip`
 keep their names and statements.
 
-`ops.int.convert` and `ops.as.value` (RFC 0003, proposed), revised:
+`ops.int.convert` and `ops.as.value` (RFC 0003, accepted), revised:
 `x as T` is also defined between floats and integers and between the two
 float types, by `ops.float.convert`. `ops.split`, revised: a float to
 integer `as` is a proved operation, like a narrowing integer `as` under
@@ -222,20 +226,25 @@ fn is_zero2(x: f64) -> bool { x == 0.0 }                              // accept
 
 ## Library
 
+`gen.std`, revised: replace the sentence on floats with the following.
+Floats implement `PartialEq` and `PartialOrd` and neither `Eq` nor `Ord`.
+Their model is the `Ieee` value of `types.float.model`.
+
 r[gen.std.float]
 `f32` and `f64` implement `PartialEq` and `PartialOrd` by IEEE 754
 comparison, `Copy`, `Clone`, the operator traits `Add`, `Sub`, `Mul`,
-`Div`, `Rem` and `Neg` with no bound, and none of `Eq`, `Ord`, `Hash` or
+`Div`, `Rem` and `Neg` with no bound, the class `Literal` (RFC 0052),
+and none of `Eq`, `Ord`, `Hash` or
 `Structural`. `x.total_cmp(&y)` is IEEE 754 `totalOrder`, under which two
 floats are equal exactly when their bits are. std's
-`pub struct Total<F>(pub F)` has `F`'s layout. `Total<f32>` and
+`#[derive(Copy, Literal)] pub struct Total<F>(pub F)` has `F`'s layout. `Total<f32>` and
 `Total<f64>` are `Copy`, and their `Clone` is a copy (`*self`), which
 keeps every bit: a field-wise `Clone` could not be proved, since a
 float's `Clone` contract keeps only its model, under which NaN payloads
 may differ, while `Total`'s model is the bits. Its model is the logical
 type `TotalBits<W>`, the bits, whose `Equiv` is `===` and whose
 `TotalOrder` is the prelude's `Float.total_le_bits`; it implements
-`PartialEq`, `Eq`, `PartialOrd`, `Ord`, `Hash`, `Literal` and
+`PartialEq`, `Eq`, `PartialOrd`, `Ord`, `Hash` and
 `Structural` by `totalOrder`. `Ieee` has a different total order,
 `Ieee::total_le`, with `Nan` above every other value; the two agree on
 non-NaN operands.
@@ -267,18 +276,40 @@ lists is `if is_nan_bits(v) { n } else { v }`, where `v` is the
 definition applied to the operands' contents and `n` is a variable of
 that operation alone, below `2^w`, with the fact `is_nan_bits(n)`. A
 float to integer conversion has a proof parameter, its obligation of
-`ops.float.convert`. The core names no std definition. Each definition
-rounds once, from an exact description of the result: for `+`, `-`, `*`,
-`%` and `mul_add` the exact result is a dyadic value (an integer times a
-power of two); for `/` and `sqrt`, whose exact result need not be one,
-it is an integer quotient or integer square root carrying at least two
-bits beyond the precision, with a sticky bit saying whether a remainder
-is left, so that the exact result lies strictly between two consecutive
-such values when the sticky bit is set and never on a rounding boundary.
-The prelude proves each definition correctly rounded against a statement
-in integers: for `/`, by cross-multiplication, no representable value is
-nearer `a / b` than the result; for `sqrt`, `x` lies between the squares
-of the midpoints around the result.
+`ops.float.convert`. The core names no std definition. For each width the
+prelude proves the IEEE exceptional cases and signs separately from
+the rounding of finite magnitudes, including subnormals and overflow.
+
+- Classify exceptional operands first. A NaN operand of division or
+  square root, zero divided by zero, infinity divided by infinity and
+  the root of a negative nonzero value give NaN (`ops.float.nan`).
+  Otherwise division uses the exclusive-or of the sign bits, including
+  for zero and infinity. An infinite numerator or a zero denominator
+  gives infinity. A zero numerator or an infinite denominator gives
+  zero. Square root preserves the sign of both zeros and returns positive
+  infinity for positive infinity.
+- For arithmetic rounded to nearest with a finite exact result,
+  round its magnitude once. The exact results of addition, subtraction,
+  multiplication, remainder and fused multiply-add are dyadic. For
+  nonzero division
+  and positive square root, compute a scaled integer quotient or integer
+  square root with at least two bits beyond the precision. A nonzero
+  remainder sets the sticky bit. The scale ensures that no rounding
+  boundary lies strictly inside the step containing the exact magnitude.
+  A nonzero remainder places it strictly inside that step.
+- Let `M` be the largest finite magnitude and `U` the gap from its
+  predecessor. At or above `M + U/2` the rounded magnitude is infinity.
+  Below it choose the nearest finite magnitude, including zero and
+  subnormals, breaking ties toward the even significand. Half the least
+  positive subnormal rounds to zero. Apply the operation's sign even
+  when rounding gives zero or infinity.
+- In the finite-result case for finite `a` and nonzero finite `b`,
+  division proves `|r*b - a| <= |f*b - a|` for every finite candidate
+  `f`, with the tie rule above. For positive finite `x`, square root
+  proves that the result is positive and `x` lies between the squares
+  of the midpoints to its two neighbours. These comparisons use exact
+  integers after scaling, including the comparison with the overflow
+  threshold.
 
 `core.check.prim`, revised: its sentence "A primitive operation's
 declaration has no `gives`: what it gives is this value" holds for float

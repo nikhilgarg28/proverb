@@ -1,0 +1,16 @@
+{
+  "question": "Can the square root of negative zero be proved to have positive zero bits?",
+  "spec": [
+    "core.check.float"
+  ],
+  "rfc": "0060",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn check() -> (r: f32)\n    gives(@(as_nat(snap!(r)) === 0))\n{ (-0.0f32).sqrt() }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "as_nat(snap!(r)) === 0"
+  }
+}
