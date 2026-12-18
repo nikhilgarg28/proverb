@@ -412,7 +412,7 @@ logic-match-refine/enum-matches-evidence-variant-11.reject.prvb:4 P0200: reporte
 logic-match-refine/enum-matches-evidence-variant-12.reject.prvb:4 P0209: reported
 logic-match-refine/enum-matches-evidence-variant-2.reject.prvb:4 P0241: reported
 logic-match-refine/enum-matches-evidence-variant-3.reject.prvb:4 P0201: reported
-logic-match-refine/enum-matches-evidence-variant-4.reject.prvb:4 P0200: not yet: a pattern of a variant of another type
+logic-match-refine/enum-matches-evidence-variant-4.reject.prvb:4 P0200: reported
 logic-match-refine/enum-matches-evidence-variant-5.reject.prvb:4 P0312: reported
 logic-match-refine/enum-matches-evidence-variant-6.reject.prvb:4 P0312: reported
 logic-match-refine/enum-matches-evidence-variant-7.reject.prvb:4 P0312: reported
