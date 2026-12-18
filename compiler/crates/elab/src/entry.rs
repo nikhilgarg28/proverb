@@ -75,13 +75,26 @@ pub fn host_entry(program: &c::Program, main: &str, start: &str) -> Option<(c::F
         apart: vec![],
     };
     let result = c::Place::Loc { x: "out".into() };
+    // a root moved to `main` is a part of the granted tuple: open it first
+    // (`core.check.unpack`)
+    let moves = args.iter().any(|a| matches!(a, c::Arg::Val { .. }));
+    let opened = |rest: c::Stmt| {
+        if moves {
+            c::Stmt::Unpack {
+                p: granted.clone(),
+                rest: Box::new(rest),
+            }
+        } else {
+            rest
+        }
+    };
     let body = c::Stmt::Var {
         x: "roots".into(),
         ty: c::Ty::tuple(roots.clone()),
         rest: Box::new(c::Stmt::Assign {
-            p: granted,
+            p: granted.clone(),
             r: call(start, vec![]),
-            rest: Box::new(c::Stmt::Var {
+            rest: Box::new(opened(c::Stmt::Var {
                 x: "out".into(),
                 ty: out.clone(),
                 rest: Box::new(c::Stmt::Assign {
@@ -92,7 +105,7 @@ pub fn host_entry(program: &c::Program, main: &str, start: &str) -> Option<(c::F
                         gives: vec![],
                     }),
                 }),
-            }),
+            })),
         }),
     };
     let entry = c::FnSig {
