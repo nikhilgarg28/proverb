@@ -918,11 +918,6 @@ impl<'a> Emit<'a> {
                 }
                 t::Ty::Param(g.name.clone())
             }
-            Kind::Std(s @ (Std::Abort | Std::Heap | Std::Globals), _) => t::Ty::Adt {
-                path: self.path(format!("std::perm::{}", s.name())),
-                args: Vec::new(),
-                indices: Vec::new(),
-            },
             // `Alive(k)` (`life.types`): its index, the lifetime key
             Kind::Std(Std::Alive, l) => {
                 let key = self.view.list(l)[0];

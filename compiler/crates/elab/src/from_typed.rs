@@ -4452,6 +4452,8 @@ impl Types<'_> {
             // `abort` is Core's statement, not a primitive operation
             None => None,
             Some(item) if item == ABORT || item == UNREACHABLE => None,
+            // std's grant of the roots to the entry is a trusted erased fn
+            Some(item) if item == START && f.attrs.trusted && f.body.is_none() => None,
             Some(item) if item == "ref.deref" && f.attrs.trusted && f.body.is_none() => None,
             Some(item) => match intrinsic_of_lang_item(item) {
                 Some((i, ty))
@@ -5080,6 +5082,7 @@ const POW: &str = "logic.pow";
 /// The language item that ends the process abnormally (RFC 0018).
 const ABORT: &str = "abort";
 const UNREACHABLE: &str = "unreachable";
+const START: &str = "start";
 
 /// A form whose value comes from more than one arm.
 fn arms(e: &t::Expr) -> bool {

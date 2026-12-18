@@ -142,11 +142,6 @@ pub enum Std {
     /// The primitive deed's carrier. Its value indices are checked by the
     /// typed charter checker in elaboration.
     Deed,
-    /// The root permissions (`perm.root`), declared by rule in `std::perm`
-    /// (`mod.std.builtin`).
-    Abort,
-    Heap,
-    Globals,
     /// `Snap<T>`: a snapshot of a `T` value (`logic.capture`), logical,
     /// distinct from its model `ModelOf<T>`.
     Snap,
@@ -158,9 +153,6 @@ impl Std {
             Std::Ptr => "Ptr",
             Std::Alive => "Alive",
             Std::Deed => "Deed",
-            Std::Abort => "Abort",
-            Std::Heap => "Heap",
-            Std::Globals => "Globals",
             Std::Snap => "Snap",
         }
     }
@@ -168,7 +160,6 @@ impl Std {
     pub fn params(self) -> usize {
         match self {
             Std::Ptr | Std::Alive | Std::Deed | Std::Snap => 1,
-            Std::Abort | Std::Heap | Std::Globals => 0,
         }
     }
 }
