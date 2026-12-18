@@ -266,7 +266,9 @@ partial def directProjection (w : World) (s : FnSig) : Nat → Ty → Ty
     | .adt n ts => .adt n (ts.map go)
     | .tuple ts => .tuple (ts.map go)
     | .ptr e => .ptr (go e)
-    | .snap e => .snap (go e)
+    -- a substitution can put a logical type under `Snap`, which is then
+    -- that type (`types.logical.snapshot`)
+    | .snap e => snapOf w s.file #[] (go e)
     | .slice e => .slice (go e)
     | .array e n => .array (go e) n
     | .arrow a b => .arrow (go a) (go b)
