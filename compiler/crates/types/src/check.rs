@@ -4869,7 +4869,67 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 
     fn lower(&mut self, t: Node<'r>) -> Ty {
+        self.changeable_in_tuple(t);
         self.type_lowerer().ty(t)
+    }
+
+    /// A tuple type written in a body whose components name one another
+    /// may name only values that stay as they are: not a `mut` local nor
+    /// a place held by `&mut` (`types.tuple.dependent`, P0268).
+    fn changeable_in_tuple(&mut self, t: Node<'r>) {
+        fn names<'r>(n: Node<'r>, out: &mut Vec<Node<'r>>) {
+            for c in n.children() {
+                if c.kind() == K::Ident {
+                    out.push(c);
+                } else if !c.is_token() {
+                    names(c, out);
+                }
+            }
+        }
+        fn tuples<'r>(n: Node<'r>, out: &mut Vec<Node<'r>>) {
+            if n.kind() == K::TupleType && n.child(K::Param).is_some() {
+                out.push(n);
+                return;
+            }
+            for c in n.children().filter(|c| !c.is_token()) {
+                tuples(c, out);
+            }
+        }
+        let mut found = Vec::new();
+        tuples(t, &mut found);
+        for tuple in found {
+            let mut idents = Vec::new();
+            names(tuple, &mut idents);
+            let changeable = idents.into_iter().find_map(|name| {
+                let Some(Def::Local(l)) = self.cx.reader.def(self.file, name.index()) else {
+                    return None;
+                };
+                let local = self.locals.get(&l.decl)?;
+                (local.mutable || local.mode == Mode::Mut).then(|| (name, local.clone()))
+            });
+            let Some((name, local)) = changeable else {
+                continue;
+            };
+            let how = if local.mode == Mode::Mut {
+                "is held by `&mut` here"
+            } else {
+                "is declared `mut` here"
+            };
+            let shown = &local.name;
+            self.report(
+                Diagnostic::new(
+                    codes::TUPLE_NAMES_CHANGEABLE,
+                    format!("this tuple type names `{shown}`, which may change"),
+                    name.span(),
+                    format!("`{shown}` may change"),
+                )
+                .also(local.span, format!("`{shown}` {how}"))
+                .help(format!(
+                    "bind its value to a local that is not `mut` first, \
+                     `let value = {shown};`, and name that local"
+                )),
+            );
+        }
     }
 
     fn type_lowerer(&mut self) -> Lower<'_, 'r, Types<'r>> {
@@ -8976,6 +9036,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Kind::Tuple(l) => {
                 let parts = self.tys.list(l).to_vec();
                 match name.parse::<usize>().ok().and_then(|i| parts.get(i)) {
+                    // a component an earlier one's value is written in
+                    // (`types.tuple.dependent`): that value has no name
+                    // here, so it is left to inference; Core checks the
+                    // read with the earlier components substituted
+                    Some(&t) if Self::mentions(&self.tys, t, Named::Component) => {
+                        let values: Vec<Ty> =
+                            parts.iter().map(|_| self.fresh(VarKind::Any)).collect();
+                        self.tys.open_tuple(&[t], &values)[0]
+                    }
                     Some(t) => *t,
                     None => {
                         self.report(Diagnostic::new(
