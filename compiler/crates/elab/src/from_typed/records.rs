@@ -4,6 +4,23 @@
 use super::*;
 
 impl Types<'_> {
+    /// A `needs` or `gives` entry that is a value (`fn.contract.entries`):
+    /// an ordinary parameter or part of the result, erased only when its
+    /// type is. Propositions and the permissions of the old category are
+    /// not.
+    pub(super) fn value_entry(&self, ty: t::TyId) -> bool {
+        matches!(self.d.ty(ty), t::Ty::Adt { path, .. } if {
+            let path = self.d.path_of(*path);
+            !self.is_permission(ty) && !logic::is_root(path)
+        })
+    }
+
+    /// The entries of `f`'s `needs` that stay Core `needs` entries, in
+    /// order: every one but the values, which are parameters.
+    pub(super) fn contract_needs<'f>(&self, f: &'f t::FnDecl) -> Vec<&'f t::Need> {
+        f.needs.iter().filter(|q| !self.value_entry(q.ty)).collect()
+    }
+
     pub(super) fn is_permission(&self, ty: t::TyId) -> bool {
         matches!(self.d.ty(ty), t::Ty::Adt { path, .. } if {
             let path = self.d.path_of(*path);

@@ -742,7 +742,7 @@ impl<'a> Emit<'a> {
                 .value_params
                 .get(i as usize)
                 .ok_or_else(|| Unsupported::new(at.index(), "a parameter index out of place"))?,
-            _ => return unsupported(at, "an index that is not a parameter in scope"),
+            k => { if std::env::var_os("PROBE_IDX").is_some() { eprintln!("PROBE_IDX {k:?}"); } return unsupported(at, "an index that is not a parameter in scope") }
         };
         let Some(&local) = self.local_index.get(&decl) else {
             return unsupported(at, "an index parameter out of place");

@@ -52,12 +52,13 @@ pub(super) enum Input {
 }
 
 pub(super) fn contract_calls(
-    d: &t::TypedDecl,
+    tys: &super::Types<'_>,
     f: &t::FnDecl,
     tr: &t::TraitDecl,
     owner: &t::TypedDecl,
 ) -> Calls<Input> {
     use t::ExprKind as K;
+    let d = tys.d;
     let input = |mut e: &t::Expr| {
         while let K::Model(p) | K::Use { place: p, .. } = &e.kind {
             e = p;
@@ -70,8 +71,8 @@ pub(super) fn contract_calls(
             _ => None,
         }
     };
-    f.needs
-        .iter()
+    tys.contract_needs(f)
+        .into_iter()
         .map(|n| n.ty)
         .chain(f.gives.iter().map(|g| g.ty))
         .map(|ty| {
@@ -116,7 +117,7 @@ pub(super) fn instantiate(
         .needs
         .iter()
         .enumerate()
-        .skip(sig.needs.len().saturating_sub(f.needs.len()))
+        .skip(sig.needs.len().saturating_sub(tys.contract_needs(f).len()))
         .map(|(i, n)| (Slot::Need(i), &n.ty))
         .chain(
             sig.gives
