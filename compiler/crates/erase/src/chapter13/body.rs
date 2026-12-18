@@ -1131,28 +1131,41 @@ impl Fx<'_, '_> {
     // ---- assignment ----
 
     /// The one value of a type whose values exist only in checking: the
-    /// result of an erased call.
+    /// result of an erased call. Its runtime parts, if any, are all `()`
+    /// or aggregates of them (`fn.erase`: an erased function returns only
+    /// Phantom values).
     fn zero(&mut self, t: &Ty) -> Result<Option<Value>> {
         let rt = self.rty(t)?;
         Ok(match &rt {
             RTy::Erased => None,
             RTy::Tuple(ts) if ts.is_empty() => Some(Value::Use(Operand::Unit)),
-            RTy::Tuple(_) => Some(Value::Struct(self.type_id(rt).0, vec![])),
+            RTy::Tuple(_) => {
+                let Ty::Tuple { elems, .. } = t else {
+                    return Err(unsupported("an erased call with a runtime result"));
+                };
+                Some(Value::Struct(self.type_id(rt).0, self.zero_parts(elems)?))
+            }
             RTy::Named { .. } if self.cx.structs.contains_key(named(t)) => {
-                if self
-                    .cx
-                    .struct_fields(t)?
-                    .iter()
-                    .any(|(_, ft)| self.rty(ft).is_ok_and(|r| r.is_runtime()))
-                {
-                    return Err(unsupported(
-                        "an erased call whose result has runtime fields",
-                    ));
-                }
-                Some(Value::Struct(self.type_id(rt).0, vec![]))
+                let fields: Vec<Ty> = self.cx.struct_fields(t)?.into_iter().map(|f| f.1).collect();
+                Some(Value::Struct(self.type_id(rt).0, self.zero_parts(&fields)?))
             }
             _ => return Err(unsupported("an erased call with a runtime result")),
         })
+    }
+
+    /// The runtime parts of [`Self::zero`]'s aggregate, each in a temporary.
+    fn zero_parts(&mut self, parts: &[Ty]) -> Result<Vec<Operand>> {
+        let mut ops = vec![];
+        for p in parts {
+            if !self.rty(p)?.is_runtime() {
+                continue;
+            }
+            let Some(v) = self.zero(p)? else { continue };
+            let x = self.temp(self.rty(p)?);
+            self.emit(Stmt::Assign(Place::local(x), v));
+            ops.push(Operand::Read(Place::local(x)));
+        }
+        Ok(ops)
     }
 
     fn value(&mut self, r: &c::RVal, t: &Ty) -> Result<Option<Value>> {
