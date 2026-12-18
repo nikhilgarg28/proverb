@@ -115,7 +115,10 @@ pub(crate) fn validate_interface(p: &Program) -> Result<()> {
         }
     }
     for f in &p.functions {
-        if !f.linkage.is_internal()
+        // A function without a body is an import, run by its binding
+        // (`validate_binding`), and publishes nothing.
+        if f.body.is_some()
+            && !f.linkage.is_internal()
             && (f.params.iter().any(|a| {
                 a.mode != Mode::Value || !admitted(p, f.locals[a.local.0].ty, &mut values)
             }) || (p.types[f.result.0] != Type::Unit && !admitted(p, f.result, &mut values)))

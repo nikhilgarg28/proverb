@@ -335,6 +335,8 @@ def environment (P : IProgram) (g : String) (args : List Cell) : M (Option Image
   match g, args with
   | "aligned_alloc", [.int al, .int n] =>
     if al ≤ 0 || n < 0 then stuck "aligned_alloc of a negative size or alignment"
+    -- C gives blocks only at a power-of-two alignment.
+    if al.toNat &&& (al.toNat - 1) != 0 then stuck "aligned_alloc at an alignment that is not a power of two"
     let l ← alloc n.toNat
     pure (some (scalar (.ptr l.block l.off) (ptrBytes P)))
   | "free", [.ptr b off] =>

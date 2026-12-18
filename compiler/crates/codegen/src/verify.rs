@@ -864,9 +864,20 @@ impl Verify<'_> {
                     Stmt::Assert(o) => self.expect(self.operand(o)?, self.ty(Type::Bool)?)?,
                     Stmt::Store(l, o) => self.expect(self.operand(o)?, self.pointee(*l)?)?,
                     Stmt::SlotRelease(mark) => self.expect(self.operand(mark)?, self.word()?)?,
-                    Stmt::CopyBytes(dst, src, n) => {
+                    Stmt::CopyBytes(dst, src, n) | Stmt::MoveBytes(dst, src, n) => {
                         self.pointer(dst)?;
                         self.pointer(src)?;
+                        self.expect(self.operand(n)?, self.word()?)?;
+                    }
+                    Stmt::SetBytes(dst, b, n) => {
+                        self.pointer(dst)?;
+                        self.expect(
+                            self.operand(b)?,
+                            self.ty(Type::Integer {
+                                bits: 8,
+                                signed: false,
+                            })?,
+                        )?;
                         self.expect(self.operand(n)?, self.word()?)?;
                     }
                 }

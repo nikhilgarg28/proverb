@@ -1826,7 +1826,7 @@ def memOp (op : MemOp) (ins : List Kernel.Ty) (os : List IOperand) : LM IValue :
   if !rt.isRuntime then return (.use .unit)
   let t ← liftM (typeOf P rt)
   let bytes (n : IOperand) : LM IOperand := do
-    let b ← liftM (temp (.int 64 false))
+    let b ← liftM (temp (← liftM wordR))
     emit (.assign ⟨b, []⟩ (.prim .mul .wrapping n (.sizeOf t)))
     pure (.read ⟨b, []⟩)
   match op, os with
