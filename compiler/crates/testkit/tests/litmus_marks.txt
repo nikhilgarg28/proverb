@@ -594,7 +594,7 @@ perm-charter/charter-creation-proof-variant-2.reject.prvb:56 P0200: reported
 perm-charter/charter-creation-proof-variant-3.reject.prvb:56 P0200: reported
 perm-charter/charter-laws-variant-2.reject.prvb:35 P0312: reported
 perm-charter/charter-member-trait-index.reject.prvb:79 P0224: stopped: P0202 on line 59
-perm-charter/charter-proofs-branch-bindings-variant-2.reject.prvb:62 P0312: core rejects
+perm-charter/charter-proofs-branch-bindings-variant-2.reject.prvb:62 P0312: reported
 perm-charter/charter-proofs-branch-bindings-variant-4.reject.prvb:57 P0200: reported
 perm-charter/charter-result-tuples-variant-2.reject.prvb:34 P0300: reported
 perm-charter/charter-result-tuples-variant-3.reject.prvb:7 P0312: wrong: reported on line 12
@@ -619,9 +619,9 @@ perm-charter/charter-steps-shared-state-variant-2.reject.prvb:61 P0312: not yet:
 perm-charter/charter-steps-shared-state-variant-4.reject.prvb:73 P0312: not yet: returning a standalone logical value from a runtime function is not supported yet
 perm-charter/charter-steps-transfer-records-variant-2.reject.prvb:75 P0310: stopped: P0230 on line 54
 perm-charter/charter-steps-transfer-records-variant-3.reject.prvb:52 P0200: reported
-perm-charter/charter-update-validation-variant-2.reject.prvb:123 P0200: not yet: this name as a value
+perm-charter/charter-update-validation-variant-2.reject.prvb:123 P0200: not yet: a dependent result bound as one value
 perm-charter/charter-update-validation-variant-3.reject.prvb:119 P0200: not yet: a dependent result bound as one value
-perm-charter/charter-validation-snapshot-variant-2.reject.prvb:57 P0200: wrong: reported on line 54
+perm-charter/charter-validation-snapshot-variant-2.reject.prvb:57 P0200: reported
 perm-charter/combined-validation-proof-variant-2.reject.prvb:118 P0200: not yet: this name as a value
 perm-charter/erased-charter-snapshots-variant-2.reject.prvb:60 P0230: wrong: reports P0200
 perm-charter/generic-charter-records-variant-2.reject.prvb:89 P0312: not yet: `_` where no proof is expected
@@ -639,7 +639,7 @@ perm-charter/opaque-keys-asset-variant-4.reject.prvb:103 P0200: reported
 perm-charter/snapshots-with-charter-actions-variant-2.reject.prvb:28 P0312: reported
 perm-charter/snapshots-with-charter-actions-variant-3.reject.prvb:24 P0224: wrong: reports P0310
 perm-charter/terminal-conditional-charter-arms-variant-2.reject.prvb:50 P0200: reported
-perm-deed/certified-loop-deed-operations-variant-2.reject.prvb:64 P0312: core rejects
+perm-deed/certified-loop-deed-operations-variant-2.reject.prvb:64 P0312: reported
 perm-deed/certified-loop-deed-operations-variant-3.reject.prvb:58 P0200: reported
 perm-deed/contract-indices-written-deeds-variant-2.reject.prvb:58 P0224: not yet: an index that is not a parameter in scope
 perm-deed/contract-indices-written-deeds-variant-3.reject.prvb:92 P0224: wrong: reports P0200
@@ -719,7 +719,7 @@ perm-fungible/concrete-fungible-law-records.reject.prvb:71 P0200: wrong: reporte
 perm-fungible/opaque-permission-contract-variant-2.reject.prvb:65 P0200: wrong: reported on line 75
 perm-fungible/opaque-permission-contract-variant-4.reject.prvb:75 P0200: wrong: reported on line 77
 perm-fungible/opaque-permission-contract-variant-5.reject.prvb:78 P0224: stopped: P0200 on line 77
-perm-fungible/pure-fungible-snapshot-equality-variant-2.reject.prvb:12 P0312: stopped: P0200 on line 11
+perm-fungible/pure-fungible-snapshot-equality-variant-2.reject.prvb:12 P0312: reported
 perm-fungible/pure-fungible-snapshot-equality-variant-3.reject.prvb:11 P0202: reported
 perm-fungible/pure-fungible-snapshot-equality-variant-4.reject.prvb:23 P0202: reported
 perm-fungible/record-requirement-fungible-variant-3.reject.prvb:78 P0200: core rejects
