@@ -75,15 +75,6 @@ struct Resolution {
     reused: bool,
 }
 
-// Match Localize::import and the signature implicit in a function
-// address. Parameter names, local positions and statements stay private.
-fn same_import(a: &Function, b: &Function) -> bool {
-    a.name == b.name
-        && a.linkage == b.linkage
-        && a.body.is_some() == b.body.is_some()
-        && super::verify::same_signature(a, b)
-}
-
 impl Plans {
     /// Called only for a verified local patch with identical publication
     /// overrides. Types, generated symbols and data declarations are fixed.
@@ -94,12 +85,6 @@ impl Plans {
         patch: &chapter13::LinkedPatch,
         ir: &Program,
     ) -> Self {
-        if !patch
-            .replaced()
-            .all(|(id, old)| same_import(old, &ir.functions[id]))
-        {
-            return Self::default();
-        }
         // Move the historical index in the usual single-owner case.
         // Only visit slots demanded in the last image. Pinned readers keep
         // their own index and their own arena. Skip in-flight work.
@@ -837,7 +822,7 @@ impl Localize<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Options;
+    use crate::{Options, verify::same_import};
 
     fn plans(shift: bool, literal: u32) -> (UnitRequest, UnitRequest) {
         let leaf = Function {

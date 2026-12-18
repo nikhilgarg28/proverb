@@ -125,6 +125,8 @@ pub struct Publication {
     pub retained_checks: usize,
     /// The verified type namespace survived publication unchanged.
     pub reused_types: bool,
+    /// Exact publication names, data types and callable interfaces matched.
+    pub reused_foreign: bool,
     /// Functions copied to apply linkage overrides, independent of checks.
     pub copied_functions: usize,
 }
@@ -147,13 +149,21 @@ impl DirectPublication {
         let source = Arc::downgrade(ir);
         let prior = self.previous.as_ref();
         let hit = prior.filter(|old| old.source.ptr_eq(&source));
-        let (types, retained_checks, reused_types) = if let Some(old) = hit {
-            (old.clone(), ir.functions.len(), true)
+        let (types, retained_checks, reused_types, reused_foreign) = if let Some(old) = hit {
+            (old.clone(), ir.functions.len(), true, true)
         } else {
             let patch = prior.and_then(|old| old.patch(revision));
             let (retained, index) = verify::verify_after(ir, None, patch, threads)?;
-            foreign::validate_interface(ir)?;
-            (CheckedTypes { source, index }, retained, patch.is_some())
+            let stable = patch.is_some_and(|(delta, _)| verify::stable_imports(delta, ir));
+            if !stable {
+                foreign::validate_interface(ir)?;
+            }
+            (
+                CheckedTypes { source, index },
+                retained,
+                patch.is_some(),
+                stable,
+            )
         };
         let hit = hit.is_some();
         self.previous = Some(types.clone());
@@ -167,6 +177,7 @@ impl DirectPublication {
                 },
                 retained_checks,
                 reused_types,
+                reused_foreign,
                 copied_functions: 0,
             },
             hit,
@@ -186,7 +197,7 @@ impl VerifiedProgram {
         previous: Option<&Self>,
         threads: usize,
     ) -> Result<(Self, usize)> {
-        Self::validate(program, previous, None, threads)
+        Self::validate(program, previous, None, threads).map(|p| (p.verified, p.retained_checks))
     }
 
     /// Consume the last publication so its storage can be reused after
@@ -199,17 +210,7 @@ impl VerifiedProgram {
     ) -> Result<Publication> {
         let ir = revision.ir();
         if exports.functions.is_empty() && exports.structs.is_empty() {
-            let (verified, retained_checks) =
-                Self::validate(ir.clone(), previous.as_ref(), Some(revision), threads)?;
-            let reused_types = previous
-                .as_ref()
-                .is_some_and(|old| Arc::ptr_eq(&old.types.index, &verified.types.index));
-            return Ok(Publication {
-                reused_types,
-                verified,
-                retained_checks,
-                copied_functions: 0,
-            });
+            return Self::validate(ir.clone(), previous.as_ref(), Some(revision), threads);
         }
         // The verifier reads no publication names. Preserve the old
         // signatures until the new bodies pass, then release cached plans
@@ -217,9 +218,15 @@ impl VerifiedProgram {
         let patch = previous.as_ref().and_then(|old| old.types.patch(revision));
         let (retained_checks, index) = verify::verify_after(ir, previous.as_ref(), patch, threads)?;
         let patch = patch.map(|(delta, _)| delta);
-        let (reuse, plans) = match (previous, patch) {
+        let (reuse, plans, reused_foreign) = match (previous, patch) {
             (Some(old), Some(delta)) if old.exports.as_deref() == Some(&exports) => {
-                let plans = old.plans.after_patch(delta, ir);
+                let stable = verify::stable_imports(delta, ir);
+                let plans = if stable {
+                    old.plans.after_patch(delta, ir)
+                } else {
+                    drop(old.plans);
+                    unit::Plans::default()
+                };
                 let reuse = Arc::try_unwrap(old.program).ok().map(|mut program| {
                     for &i in &delta.functions {
                         program.functions[i].clone_from(&ir.functions[i]);
@@ -229,16 +236,22 @@ impl VerifiedProgram {
                     }
                     (program, delta.functions.len())
                 });
-                (reuse, plans)
+                (reuse, plans, stable)
             }
-            _ => (None, unit::Plans::default()),
+            _ => (None, unit::Plans::default(), false),
         };
         let (mut program, copied_functions) =
             reuse.unwrap_or_else(|| (ir.as_ref().clone(), ir.functions.len()));
         // A changed bridge body may have restored internal linkage.
         exports.apply(&mut program)?;
-        foreign::validate_interface(&program)?;
+        // A new export mapping can change C eligibility or collide with
+        // another name even if no body changed. Only matching overrides
+        // and an unchanged import projection preserve the entire check.
+        if !reused_foreign {
+            foreign::validate_interface(&program)?;
+        }
         Ok(Publication {
+            reused_foreign,
             verified: Self {
                 types: CheckedTypes {
                     source: Arc::downgrade(ir),
@@ -259,30 +272,43 @@ impl VerifiedProgram {
         previous: Option<&Self>,
         revision: Option<&proverb_erase::chapter13::Revision<'_>>,
         threads: usize,
-    ) -> Result<(Self, usize)> {
+    ) -> Result<Publication> {
         if let Some(old) = previous.filter(|p| Arc::ptr_eq(&program, &p.program)) {
-            return Ok((old.clone(), program.functions.len()));
+            return Ok(Publication {
+                verified: old.clone(),
+                retained_checks: program.functions.len(),
+                reused_types: true,
+                reused_foreign: true,
+                copied_functions: 0,
+            });
         }
         let source = Arc::downgrade(revision.map_or(&program, |r| r.ir()));
         let patch = previous.and_then(|old| old.types.patch(revision?));
         let (retained, index) = verify::verify_after(&program, previous, patch, threads)?;
         let patch = patch.map(|(delta, _)| delta);
-        foreign::validate_interface(&program)?;
-        let plans = match (previous, patch) {
-            (Some(old), Some(delta)) if old.exports.is_none() => {
-                old.plans.clone().after_patch(delta, &program)
+        let (plans, reused_foreign) = match (previous, patch) {
+            (Some(old), Some(delta))
+                if old.exports.is_none() && verify::stable_imports(delta, &program) =>
+            {
+                (old.plans.clone().after_patch(delta, &program), true)
             }
-            _ => unit::Plans::default(),
+            _ => (unit::Plans::default(), false),
         };
-        Ok((
-            Self {
+        if !reused_foreign {
+            foreign::validate_interface(&program)?;
+        }
+        Ok(Publication {
+            reused_foreign,
+            verified: Self {
                 types: CheckedTypes { source, index },
                 exports: None,
                 program,
                 plans: Arc::new(plans),
             },
-            retained,
-        ))
+            retained_checks: retained,
+            reused_types: patch.is_some(),
+            copied_functions: 0,
+        })
     }
 
     pub fn for_revision(
@@ -290,8 +316,7 @@ impl VerifiedProgram {
         previous: Option<&Self>,
         threads: usize,
     ) -> Result<Self> {
-        Self::validate(revision.ir().clone(), previous, Some(revision), threads)
-            .map(|(verified, _)| verified)
+        Self::validate(revision.ir().clone(), previous, Some(revision), threads).map(|p| p.verified)
     }
 
     /// Exported function slots in program order, shared across selections.

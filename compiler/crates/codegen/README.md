@@ -189,7 +189,10 @@ its storage. It drops cached unit plans before trying to take ownership.
 If any reader still owns the arena, publication copies the current linked
 program and leaves the old one intact. Otherwise it copies just the
 relocated functions and updated scalar statics. Both paths reapply the
-exports and check the foreign interface. The `published-function` counter
+exports. Reuse foreign validation only when the publication mapping
+and every changed function's import signature, linkage, name and body
+presence match. A fresh export mapping must pass the full check even if
+the underlying IR is unchanged. The `published-function` counter
 reports function copies for publication only. A target without exports
 shares the linked program directly. Its `DirectPublication` retains the
 type index and a weak reference to the last successful link. Without a reader, the linker

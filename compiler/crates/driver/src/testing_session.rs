@@ -249,6 +249,7 @@ impl Target<'_> {
             verified,
             retained_checks: retained,
             reused_types,
+            reused_foreign,
             copied_functions,
         } = publication;
         timings.reuse(
@@ -265,6 +266,11 @@ impl Target<'_> {
             "verified-type-table",
             usize::from(reused_types),
             usize::from(!reused_types),
+        );
+        timings.reuse(
+            "verified-foreign",
+            usize::from(reused_foreign),
+            usize::from(!reused_foreign),
         );
         timings.reuse("verified-interface", usize::from(hit), usize::from(!hit));
         if let Some(Ok(mut fresh)) = reference {
@@ -312,6 +318,7 @@ fn publish(
                 verified: old.verified.clone(),
                 retained_checks: revision.ir().functions.len(),
                 reused_types: true,
+                reused_foreign: true,
                 copied_functions: 0,
             },
             true,

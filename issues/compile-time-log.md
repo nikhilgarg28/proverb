@@ -429,3 +429,12 @@ hit, with one changed body per target still verified. All 12 guest results
 matched the edit. Only work counts are comparable during concurrent builds.
 Keeping the index owns one copy of the type keys per live namespace,
 including function pointer argument lists. It retains no body arenas.
+
+### M5-07 · Foreign validation
+
+On the same 1,000-function workload with five edits per execution mode,
+four cold target publications performed the foreign checks. All 20 warm
+publications retained those checks. Each local patch still validates
+the changed slots before comparing parameter types and linkage. The
+separate publication test changes the export mapping, observes a fresh
+check and confirms rejection of the reserved C name `main`.

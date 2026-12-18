@@ -35,6 +35,24 @@ pub(super) fn same_signature(a: &Function, b: &Function) -> bool {
     a.result == b.result && parameters(a).eq(parameters(b))
 }
 
+// Match Localize::import and the signature implicit in a function
+// address. Parameter names, local positions and statements stay private.
+pub(super) fn same_import(a: &Function, b: &Function) -> bool {
+    a.name == b.name
+        && a.linkage == b.linkage
+        && a.body.is_some() == b.body.is_some()
+        && super::verify::same_signature(a, b)
+}
+
+/// Compare only after verification has validated every parameter slot.
+/// A local link fixes aggregate fields and generated names. This projection
+/// covers both foreign publication and all imports of unchanged native units.
+pub(super) fn stable_imports(patch: &chapter13::LinkedPatch, ir: &Program) -> bool {
+    patch
+        .replaced()
+        .all(|(id, old)| same_import(old, &ir.functions[id]))
+}
+
 // Body verification reads types and projections, static types and callable
 // signatures by dense index. Initializers and foreign publication have
 // their own checks. Both arenas must have validated parameter slots first.

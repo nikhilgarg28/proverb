@@ -6719,6 +6719,7 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
         // type namespace. Verification must still visit the changed bodies.
         let table = if i == 0 { (0, 1) } else { (1, 0) };
         assert_eq!(counts("verified-type-table"), [table; 2], "revision {i}");
+        assert_eq!(counts("verified-foreign"), [table; 2], "revision {i}");
         let bodies = counts("verified-ir-body");
         assert_eq!(bodies.len(), 2);
         for (hits, work) in bodies {

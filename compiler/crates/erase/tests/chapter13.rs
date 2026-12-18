@@ -1237,6 +1237,7 @@ fn publication_recycles_only_unpinned_images_with_identical_exports() {
     let first = || VerifiedProgram::publish_revision(&cold, exports("report"), None, 1).unwrap();
     let old = first();
     let renamed = first();
+    let invalid = first();
     assert_eq!(old.copied_functions, n);
     assert!(
         old.verified
@@ -1264,7 +1265,7 @@ fn publication_recycles_only_unpinned_images_with_identical_exports() {
     assert_eq!(pinned.copied_functions, n);
     assert_eq!(old.verified.interface().program(), &original);
     let recycled = publish(old.verified, "report");
-    assert!(recycled.reused_types);
+    assert!(recycled.reused_types && recycled.reused_foreign);
     assert_eq!(recycled.copied_functions, 1);
     assert!(
         recycled
@@ -1278,8 +1279,14 @@ fn publication_recycles_only_unpinned_images_with_identical_exports() {
     assert_ne!(original, clean);
     assert_eq!(pinned.verified.interface().program(), &clean);
     assert_eq!(recycled.verified.interface().program(), &clean);
+    // Same linked bodies but a reserved C export must still be rejected.
+    let bad =
+        VerifiedProgram::publish_revision(&edited, exports("main"), Some(invalid.verified), 2)
+            .err()
+            .unwrap();
+    assert!(bad.contains("available C identifier"), "{bad}");
     let changed = publish(renamed.verified, "replacement");
-    assert!(changed.reused_types);
+    assert!(changed.reused_types && !changed.reused_foreign);
     assert_eq!(changed.copied_functions, n);
     assert!(
         changed
@@ -1336,7 +1343,7 @@ fn direct_publication_leaves_the_linker_as_sole_owner_until_a_reader_pins_it() {
     assert_eq!(edited.ir().functions.as_ptr(), storage);
     let (reader, hit) = live.publish(&edited, 2).unwrap();
     assert!(!hit);
-    assert!(reader.reused_types);
+    assert!(reader.reused_types && reader.reused_foreign);
     assert_eq!(reader.retained_checks, count - 1);
     drop(edited);
 

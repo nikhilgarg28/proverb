@@ -410,7 +410,8 @@ With `--timings`, the completion event includes the ordered stage records.
 Look for `elaborated-decl` (client declarations), `checked-body` (client
 bodies), `erased-instance` (including library instances), `linked-instance`
 (functions relocated into the current image), `verified-type-table`
-(reuse of the runtime type index and layout cycle checks) and `verified-interface`
+(reuse of the runtime type index and layout cycle checks), `verified-foreign`
+(reuse of the C interface and export checks) and `verified-interface`
 (one per target). Reusing a declaration requires
 the same typed input, including source node numbers, the same elaboration
 environment and a compatible term store. The `elaboration-ready` job
