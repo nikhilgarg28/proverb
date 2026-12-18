@@ -7829,6 +7829,22 @@ impl<'a> Body<'a> {
                     return Ok(());
                 };
                 let x = self.local(*local);
+                // a call's result with proof parts, bound with no stated
+                // type: the local has the type the call's arguments give it
+                if let Some(e) = init
+                    && self.tys.has_proof(pat.ty)
+                    && self.dependent_call(e)
+                    && let t::ExprKind::Call { callee, .. } = &e.kind
+                {
+                    let r = self.rval(e)?;
+                    if !self.ended() {
+                        let ty = self.dependent_result(e.node, callee, &r)?;
+                        self.declare(x.clone(), ty);
+                        self.write_at(pat.node, c::Place::Loc { x }, r);
+                        self.end_temps(depth)?;
+                    }
+                    return Ok(());
+                }
                 let ty = self.body_ty(pat.node, pat.ty)?;
                 self.declare(x.clone(), ty.clone());
                 if let Some(e) = init {
