@@ -196,7 +196,12 @@ impl Fx<'_, '_> {
                 let PlaceL::Whole(path, Ty::Any { body, .. }) = self.place(p)? else {
                     return Err(unsupported("a trait value"));
                 };
-                PlaceL::Whole(path.field(0), *body)
+                // a Phantom payload has no field (`erase.phantom`)
+                if self.rty(&body).is_ok_and(|r| !r.is_runtime()) {
+                    PlaceL::Erased(*body)
+                } else {
+                    PlaceL::Whole(path.field(0), *body)
+                }
             }
             c::Place::Loc { x } => match self.names.get(x) {
                 Some(Bind::Place(path, t)) => PlaceL::Whole(path.clone(), t.clone()),

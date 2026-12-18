@@ -76,13 +76,18 @@ impl Fx<'_, '_> {
             return Ok(None);
         }
         let rt = self.rty(t)?;
-        let RTy::Package(_, groups) = &rt else {
+        let RTy::Package(payload, groups) = &rt else {
             return Err(unsupported("a trait value"));
         };
-        let payload = self
-            .operand(o)?
-            .ok_or_else(|| unsupported("a trait value"))?;
-        let mut fields = vec![payload];
+        // a Phantom payload has no field (`erase.phantom`): the package
+        // is its witnesses alone
+        let mut fields = vec![];
+        if payload.is_runtime() {
+            fields.push(
+                self.operand(o)?
+                    .ok_or_else(|| unsupported("a trait value"))?,
+            );
+        }
         for (w, group) in witnesses.iter().zip(groups) {
             let u = self.close(w);
             fields.push(if let Ty::Param { name } = &u {
@@ -101,10 +106,17 @@ impl Fx<'_, '_> {
     }
 
     pub(super) fn open_package(&mut self, p: &c::Place, names: &[String]) -> Result<()> {
-        let PlaceL::Whole(path, Ty::Any { binders, .. }) = self.place(p)? else {
+        let PlaceL::Whole(path, t @ Ty::Any { .. }) = self.place(p)? else {
             return Err(unsupported("a trait value"));
         };
-        let mut offset = 1;
+        let RTy::Package(payload, _) = self.rty(&t)? else {
+            return Err(unsupported("a trait value"));
+        };
+        let Ty::Any { binders, .. } = t else {
+            unreachable!()
+        };
+        // the witnesses follow the payload, which a Phantom one lacks
+        let mut offset = usize::from(payload.is_runtime());
         let mut load = |fx: &mut Self, rt| {
             let dst = fx.temp(rt);
             fx.emit(Stmt::Assign(
