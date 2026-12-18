@@ -75,11 +75,6 @@ function codeTools() {
       copy(find("pre", e.target.closest(".ex,.example")).textContent);
   });
 }
-async function data(name) {
-  const response = await fetch(root + "assets/" + name + ".json");
-  if (!response.ok) throw Error(response.status);
-  return response.json();
-}
 function search() {
   const dlg = find("#search"),
     input = find("input", dlg),
@@ -90,7 +85,7 @@ function search() {
     results.replaceChildren();
     const list = index
       .filter((row) => row.join(" ").toLowerCase().includes(q))
-      .slice(0, 45);
+      .slice(0, q ? 45 : 9);
     for (let [name, group, url] of list) {
       const a = document.createElement("a");
       a.textContent = name;
@@ -102,13 +97,13 @@ function search() {
     }
     if (!list.length) results.textContent = "No results.";
   }
-  async function show() {
+  function show() {
     dlg.showModal();
     input.value = "";
     input.focus();
     results.textContent = "Loading…";
     try {
-      index ??= await data("search");
+      index ??= window.proverbSearch;
       paint();
     } catch {
       results.textContent = "Search index unavailable.";
@@ -360,9 +355,9 @@ function charts() {
   let records;
   for (const group of all(".history")) {
     const select = find("select", group);
-    select.onchange = async () => {
+    select.onchange = () => {
       try {
-        records ??= await data("history");
+        records ??= window.proverbHistory;
         const run = records[group.id][select.value];
         find(".provenance", group).textContent = [
           run.cpu,
