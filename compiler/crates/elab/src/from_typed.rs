@@ -7398,7 +7398,11 @@ impl<'a> Body<'a> {
     }
 
     fn exit_scope(&mut self, x: &str, exit: ScopeExit) {
-        let result = self.temp(c::Ty::unit());
+        // the exit consumes the pinned `Alive`: the rest of the entered
+        // tuple drops as usual (`core.check.enter.pinned`)
+        let pinned = self.moved(self.at, &exit.pin);
+        debug_assert!(pinned.is_ok(), "a pin is a part of a local");
+        let result = self.temp(c::Ty::Tuple { elems: vec![] });
         let dead = self.fresh("dead");
         self.write(
             c::Place::Loc { x: result },
@@ -9722,14 +9726,44 @@ impl<'a> Body<'a> {
                 Some(x) => Some(*x),
                 None => self.find_entry(*ty, *m, &used),
             };
+            // an omitted unit entry: `()` by value, or a fresh unit
+            // temporary of its own for a borrow (`fn.contract.unit`)
+            if local.is_none() && self.tys.unit_entry(*ty) {
+                let unit = c::Operand::Const { c: c::Const::Unit };
+                out[slot] = Some(match m {
+                    t::Mode::Val => c::Arg::Val { o: unit },
+                    t::Mode::Shr | t::Mode::Mut => {
+                        let u = self.temp(c::Ty::Tuple { elems: vec![] });
+                        let p = c::Place::Loc { x: u };
+                        self.write(p.clone(), c::RVal::Use { o: unit });
+                        if *m == t::Mode::Shr {
+                            c::Arg::Shr { p }
+                        } else {
+                            c::Arg::Mut { p }
+                        }
+                    }
+                });
+                continue;
+            }
             let Some(local) = local else {
                 return Err(self.tys.missing_entry(node));
             };
             used.push((local, *m));
-            let p = c::Place::Loc {
-                x: self.local(local),
+            let p = match self.aliases.get(&local) {
+                Some(p) => p.clone(),
+                None => c::Place::Loc {
+                    x: self.local(local),
+                },
+            };
+            let copied = *m == t::Mode::Val && {
+                let cty = self.tys.ty(self.st, node, *ty)?;
+                self.copy(&cty)
             };
             out[slot] = Some(match m {
+                // a Copy entry is copied, as any argument of its type
+                t::Mode::Val if copied => c::Arg::Val {
+                    o: c::Operand::Copy { p },
+                },
                 t::Mode::Val => {
                     self.moved(node, &p)?;
                     c::Arg::Val {
@@ -9764,12 +9798,17 @@ impl<'a> Body<'a> {
             // an exclusive loan only of a binding that allows one, under
             // the ordinary call rules (`fn.contract.find.choice`)
             let lendable = mode != t::Mode::Mut || l.mutable || self.mut_param(local);
-            (free
-                && lendable
-                && self.seg.flow.scope.contains(x)
-                && self.seg.flow.whole.contains(x)
-                && self.tys.same_ty(l.ty, ty))
-            .then_some(local)
+            // a name of a part of another local, such as the `Alive` a
+            // `using` reads under (`core.check.enter.pinned`), is only
+            // shared: it stands while that local is in scope
+            let present = match self.aliases.get(&local) {
+                Some(p) => {
+                    mode == t::Mode::Shr
+                        && root(p).is_some_and(|base| self.seg.flow.scope.iter().any(|y| y == base))
+                }
+                None => self.seg.flow.scope.contains(x) && self.seg.flow.whole.contains(x),
+            };
+            (free && lendable && present && self.tys.same_ty(l.ty, ty)).then_some(local)
         })
     }
 
@@ -9789,14 +9828,6 @@ impl<'a> Body<'a> {
                 }
                 // a value entry is an ordinary argument (`value_args`)
                 t::Entry::Perm { ty, .. } if self.tys.value_entry(*ty) => continue,
-                // the unit holds nothing: its value
-                t::Entry::Perm { ty, .. }
-                    if matches!(self.tys.d.ty(*ty), t::Ty::Tuple(parts) if parts.is_empty()) =>
-                {
-                    c::LArg::Term {
-                        t: c::tree::id(self.st, &c::tree::c("PUnit.unit", &[1])),
-                    }
-                }
                 t::Entry::Perm { .. } => {
                     return unsupported(node, "a `needs` entry of this type");
                 }
