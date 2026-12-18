@@ -1208,12 +1208,15 @@ fn inspect<R: ?Discard + Charter>(record: &Wrapped<R>, other: &Wrapped<R>) -> u3
             "P0210",
         ),
         (
-            paired.replace(
-                "let held = &record.owned;",
-                "let (other_key, extra) = Deed::create(R::empty(), R::valid_empty());
-             let held: &Deed<R, other_key, record.stake> = &record.owned;",
-            ),
-            // the record's deed is at its own asset, not a fresh one
+            // a fresh deed is at another asset than the record's
+            paired
+                .replace(
+                    "let held = &record.owned;",
+                    "let e: R = R::empty();
+    let (other_key, extra) = Deed::create(e, R::valid_empty());
+    let held = &record.owned;",
+                )
+                .replace("same(&held, &record.owned)", "same(&held, &extra)"),
             "P0200",
         ),
         (
