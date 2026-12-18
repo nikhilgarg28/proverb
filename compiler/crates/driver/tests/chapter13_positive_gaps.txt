@@ -66,7 +66,6 @@ perm-charter/charter-steps-shared-state-variant-3.accept.prvb P0300
 perm-charter/charter-steps-shared-state-variant-5.accept.prvb P0300
 perm-charter/charter-steps-shared-state.accept.prvb P0300
 perm-charter/charter-steps-transfer-records-variant-4.accept.prvb P0230
-perm-charter/charter-update-validation.accept.prvb P0300
 perm-charter/combined-validation-proof.accept.prvb P0300
 perm-charter/erased-charter-snapshots.accept.prvb P0300
 perm-charter/inherent-charter-contract.accept.prvb P0312
@@ -85,7 +84,6 @@ perm-deed/deed-contracts-loops.accept.prvb P0201
 perm-deed/deed-helper-input-bound.accept.prvb P0202
 perm-deed/deed-methods-receiver-modes-variant-4.accept.prvb P0312
 perm-deed/deed-methods-receiver-modes.accept.prvb P0312
-perm-deed/deed-primitives-stake.accept.prvb P0200
 perm-deed/deed-snapshot-indices.accept.prvb P0200
 perm-deed/erased-deed-helpers-variant-3.accept.prvb P0300
 perm-deed/erased-deed-helpers.accept.prvb P0300
