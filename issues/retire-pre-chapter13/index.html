@@ -12,7 +12,7 @@
 
 <script defer src="../../assets/site.js"></script>
 </head>
-<body data-root="../../" data-page="article" data-rev="5f9b7343c55d876353f7781f74bababaf5ab3450">
+<body data-root="../../" data-page="article" data-rev="ed1b5d6e535406aefe282959c3d49d0e779c3b0b">
 <svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
 <symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
 <symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
@@ -31,7 +31,7 @@
 <button class="hamb" aria-label="Menu and search">☰</button>
 </nav></header>
 <main class="lesson">
-<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/issues/retire-pre-chapter13.md">View source ↗</a></div>
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/issues/retire-pre-chapter13.md">View source ↗</a></div>
 <h1>Retire the pre-Chapter 13 compiler</h1>
 <article><ul>
 <li><strong>Kind:</strong> task</li>
@@ -63,7 +63,7 @@ publishing their external names.</p>
 keep libraries for different widths and byte orders distinct.</p>
 </li>
 <li><p>[x] Track source verdicts and diagnostic locations independently of the
-old compiler. The <a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/compiler/crates/driver/tests/chapter13_positive_gaps.txt">positive gap list</a>
+old compiler. The <a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/compiler/crates/driver/tests/chapter13_positive_gaps.txt">positive gap list</a>
 records current failures. Preserve the coverage demonstrated by the old
 compiler. Leave features unsupported by both for later vertical slices.</p>
 </li>
@@ -423,7 +423,7 @@ drops so an attempted cleanup cannot hide the ownership diagnostic.</p>
 <li><p>The old test <code>erased_steps_move_and_return_owned_alive_permissions</code>
 also expects P0320 for leaving an unused owned <code>Alive</code>. P0320 is
 retired. <a href="../../spec/08-permissions/index.html">Chapter 8</a> makes permissions
-move-only unless declared <code>!Discard</code>. <a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/std/lifetime/lifetime.prvb">The declaration</a>
+move-only unless declared <code>!Discard</code>. <a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/std/lifetime/lifetime.prvb">The declaration</a>
 lacks that attribute, although the rationale of RFC 0052 describes
 it as linear. Follow the declaration and require ownership for moves
 and promised outputs. If every lifetime must be explicitly ended,
@@ -456,7 +456,7 @@ test also covers an accessor holding a loan, still to migrate.</p>
 </li>
 </ul>
 <h3>2026-12-14, PR #242, owner review</h3>
-<p>The <a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/issues/chapter13-migration-expectations.md#owner-review-ledger">review ledger</a>
+<p>The <a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/issues/chapter13-migration-expectations.md#owner-review-ledger">review ledger</a>
 tracks disputed behavior and fixture changes. M1-01 supersedes the earlier
 recommendation to follow the Alive declaration. P0311 explicitly carries
 the obligation forward. Both empty-body probes in the <a href="../../issues/alive-linearity/index.html">decision
@@ -637,7 +637,7 @@ ef3cde and ff3220.</li>
 <li>Arithmetic contracts (M1-05). Keep both multi-file originals
 2747fa and 6e9ef5. The missing range evidence needs a source decision.</li>
 <li>Abort authority (M1-46). Under
-<a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/spec/18-proposed-fungible-contracts.md#root-permissions">fn.entry.roots and ops.abort.authority</a>,
+<a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/spec/18-proposed-fungible-contracts.md#root-permissions">fn.entry.roots and ops.abort.authority</a>,
 an executable lists Abort by value. 2d04a2, 33a939, 939578 and d19e48
 assert in main without that grant. 356c8d and fe97e0 assert in an
 ordinary function. 7f29c8 and d2ffff abort in a helper. Those four
@@ -1103,7 +1103,7 @@ for package and +3.73% for types against its base. Local measurements are
 not the CI gate.</p>
 <p>The three failures in the canceled repository job were reproduced or
 checked against the emitted snapshot. All three passed locally after
-M1-72 and M1-73. The <a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/compiler/crates/erase/tests/missing-bindings.tsv">missing binding list</a>
+M1-72 and M1-73. The <a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/compiler/crates/erase/tests/missing-bindings.tsv">missing binding list</a>
 records a binding and the fixture's name on each line. It is checked
 against eager selection for each policy, and requested selection must
 still match eager selection. Missing bindings are not counted as native
@@ -1428,8 +1428,8 @@ include cases awaiting source migrations.</p>
 </article>
 </main>
 <footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
-<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
-<a href="https://github.com/nikhilgarg28/proverb/commit/5f9b7343c55d876353f7781f74bababaf5ab3450">5f9b7343 ↗</a></div></div></footer>
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ed1b5d6e535406aefe282959c3d49d0e779c3b0b">ed1b5d6e ↗</a></div></div></footer>
 <dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
 <div id="toast" role="status"></div>
 </body></html>

@@ -12,7 +12,7 @@
 
 <script defer src="../../assets/site.js"></script>
 </head>
-<body data-root="../../" data-page="article" data-rev="5f9b7343c55d876353f7781f74bababaf5ab3450">
+<body data-root="../../" data-page="article" data-rev="ed1b5d6e535406aefe282959c3d49d0e779c3b0b">
 <svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
 <symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
 <symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
@@ -31,7 +31,7 @@
 <button class="hamb" aria-label="Menu and search">☰</button>
 </nav></header>
 <main class="lesson">
-<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/design/rfcs/0050-compile-time-language.md">View source ↗</a></div>
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/design/rfcs/0050-compile-time-language.md">View source ↗</a></div>
 <h1>RFC 0050: Language changes for compile time</h1>
 <article><ul>
 <li><strong>Status:</strong> accepted</li>
@@ -65,10 +65,10 @@ enum variants are imported by name and type members are not. C1′ changes <code
 RFC 0006. U1 and U2 add no rule: they are requirements on the compiler's
 warnings. Six decided package examples of RFC 0006 change outcome or
 program; they are listed under
-<a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/design/rfcs/0050-compile-time-language.md#5-examples-that-change">Examples that change</a>.</p>
+<a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/design/rfcs/0050-compile-time-language.md#5-examples-that-change">Examples that change</a>.</p>
 <p>RFC 0014's other half, proof search (H1 to H9), is not here. The owner's
 later decisions and RFCs 0036 and 0047 replaced it; see
-<a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/design/rfcs/0050-compile-time-language.md#6-what-is-not-carried-over-from-rfc-0014">What is not carried over</a>.</p>
+<a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/design/rfcs/0050-compile-time-language.md#6-what-is-not-carried-over-from-rfc-0014">What is not carried over</a>.</p>
 <p>The owner accepted this RFC on 2026-12-10. Nothing here is implemented. The compiler still accepts globs and gated
 fields and reports no unused name. The package examples are paper
 examples and have not been run.</p>
@@ -138,7 +138,7 @@ no other module's import table to be complete.</li>
 variant <code>Red</code> turns the match arm <code>Red =&gt; ..</code> into a binding that
 matches everything (<code>mod.names.pattern</code>). With <code>use Color::Red</code> the
 import fails instead. Named imports have the opposite hazard, which
-<a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/design/rfcs/0050-compile-time-language.md#variants-in-patterns">Variants in patterns</a> addresses.</li>
+<a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/design/rfcs/0050-compile-time-language.md#variants-in-patterns">Variants in patterns</a> addresses.</li>
 <li><strong>Readers.</strong> Proverb is written to be read by agents from signatures
 and imports. With named imports, the declaration of any unqualified
 name is found from the file alone.</li>
@@ -469,7 +469,7 @@ costs one resolved path and one edge in the module's recorded lookups. An
 error would stop a build whenever code is commented out, and would force a
 gate on every import that only tests use. As a warning it is the same kind
 of diagnostic as U2 and is specified the same way
-(<a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/design/rfcs/0050-compile-time-language.md#warnings">Warnings</a>).</p>
+(<a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/design/rfcs/0050-compile-time-language.md#warnings">Warnings</a>).</p>
 <p>The cost to the compiler is one bit per import leaf, set during
 resolution, which resolves every name anyway. The check is per module and
 needs no other module.</p>
@@ -790,8 +790,8 @@ sanity check; that is not a run under the proposed rules.</p>
 </article>
 </main>
 <footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
-<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
-<a href="https://github.com/nikhilgarg28/proverb/commit/5f9b7343c55d876353f7781f74bababaf5ab3450">5f9b7343 ↗</a></div></div></footer>
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ed1b5d6e535406aefe282959c3d49d0e779c3b0b">ed1b5d6e ↗</a></div></div></footer>
 <dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
 <div id="toast" role="status"></div>
 </body></html>

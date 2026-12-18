@@ -12,7 +12,7 @@
 
 <script defer src="../../assets/site.js"></script>
 </head>
-<body data-root="../../" data-page="article" data-rev="5f9b7343c55d876353f7781f74bababaf5ab3450">
+<body data-root="../../" data-page="article" data-rev="ed1b5d6e535406aefe282959c3d49d0e779c3b0b">
 <svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
 <symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
 <symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
@@ -31,7 +31,7 @@
 <button class="hamb" aria-label="Menu and search">☰</button>
 </nav></header>
 <main class="lesson">
-<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/issues/type-checking-choices.md">View source ↗</a></div>
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/issues/type-checking-choices.md">View source ↗</a></div>
 <h1>Choices type checking made where the specification is silent</h1>
 <article><ul>
 <li><strong>Kind:</strong> decision</li>
@@ -42,7 +42,7 @@
 <h2>Question</h2>
 <p>Type checking checks the runtime code of each body. Where the
 specification does not say, it chose.
-<a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/compiler/crates/types/TYPES.md">compiler/crates/types/TYPES.md</a> lists
+<a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/compiler/crates/types/TYPES.md">compiler/crates/types/TYPES.md</a> lists
 the original checker conventions. All nine choices are now settled by
 this record, N4 or existing rules. The compiler documentation and pipeline
 remain to be reconciled; closing this decision issue does not certify them.
@@ -224,7 +224,7 @@ at function calls or the erasure of logical fields from runtime layout.</p>
 <p>The owner chose A over automatically generating obligations for omitted
 proof fields. Explicit construction makes every field visible and avoids
 an omission rule specific to proofs. This follows the language's design
-priorities in <a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/AGENTS.md">AGENTS.md</a>: Proverb is for AI agents, extra
+priorities in <a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/AGENTS.md">AGENTS.md</a>: Proverb is for AI agents, extra
 boilerplate is acceptable, and runtime speed, compilation speed and strong
 guarantees from signatures matter. Explicit <code>_</code> still invokes proof
 discharge; this decision makes no claim of a measured compilation speedup.
@@ -1402,8 +1402,8 @@ PR #50. Foreground work remains recording-only in one amended commit.</p>
 </article>
 </main>
 <footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
-<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
-<a href="https://github.com/nikhilgarg28/proverb/commit/5f9b7343c55d876353f7781f74bababaf5ab3450">5f9b7343 ↗</a></div></div></footer>
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ed1b5d6e535406aefe282959c3d49d0e779c3b0b">ed1b5d6e ↗</a></div></div></footer>
 <dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
 <div id="toast" role="status"></div>
 </body></html>

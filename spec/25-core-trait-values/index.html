@@ -12,7 +12,7 @@
 
 <script defer src="../../assets/site.js"></script>
 </head>
-<body data-root="../../" data-page="spec" data-rev="5f9b7343c55d876353f7781f74bababaf5ab3450">
+<body data-root="../../" data-page="spec" data-rev="ed1b5d6e535406aefe282959c3d49d0e779c3b0b">
 <svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
 <symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
 <symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
@@ -1270,7 +1270,7 @@ trait Into&lt;T&gt; { fn into(self) -&gt; T; }
 trait IntoBoth: Into&lt;u32&gt; + Into&lt;u64&gt; {}
 
 fn keep(d: Any&lt;|S: IntoBoth| -&gt; Box&lt;S&gt;&gt;) {}</pre><div class="copytools">
-<a class="ln" href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-packages/core-any/bundled-trait-bound.accept.json">Source ↗</a>
+<a class="ln" href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/litmus-packages/core-any/bundled-trait-bound.accept.json">Source ↗</a>
 <button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
 <button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
 </div></div>
@@ -1278,9 +1278,9 @@ fn keep(d: Any&lt;|S: IntoBoth| -&gt; Box&lt;S&gt;&gt;) {}</pre><div class="copy
 
 
 <div class="meta">
-<a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/spec/25-core-trait-values.md#L12" class="source">View source ↗</a>
+<a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/spec/25-core-trait-values.md#L12" class="source">View source ↗</a>
 <a href="../../rfcs/0022-trait-values-in-core/index.html">RFC 0022: Trait values in the core calculus</a>
-<details><summary>Cases (4)</summary><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-packages/core-any/bound-mismatch.reject.json">bound-mismatch.reject.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-packages/core-any/bundled-trait-bound.accept.json">bundled-trait-bound.accept.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-packages/core-any/equal-up-to-renaming.accept.json">equal-up-to-renaming.accept.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-packages/core-any/repeated-trait-bound.reject.json">repeated-trait-bound.reject.json</a></details>
+<details><summary>Cases (4)</summary><a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/litmus-packages/core-any/bound-mismatch.reject.json">bound-mismatch.reject.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/litmus-packages/core-any/bundled-trait-bound.accept.json">bundled-trait-bound.accept.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/litmus-packages/core-any/equal-up-to-renaming.accept.json">equal-up-to-renaming.accept.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/litmus-packages/core-any/repeated-trait-bound.reject.json">repeated-trait-bound.reject.json</a></details>
 </div>
 </section>
 
@@ -1315,7 +1315,7 @@ fn plain(d: Any&lt;|S: Pretty| -&gt; Box&lt;S&gt;&gt;) -&gt; Any&lt;|S: Show| -&
     let Any::&lt;T&gt;(b) = d;
     Any(b)
 }</pre><div class="copytools">
-<a class="ln" href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-packages/core-any/rehide-supertrait.accept.json">Source ↗</a>
+<a class="ln" href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/litmus-packages/core-any/rehide-supertrait.accept.json">Source ↗</a>
 <button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
 <button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
 </div></div>
@@ -1323,9 +1323,9 @@ fn plain(d: Any&lt;|S: Pretty| -&gt; Box&lt;S&gt;&gt;) -&gt; Any&lt;|S: Show| -&
 
 
 <div class="meta">
-<a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/spec/25-core-trait-values.md#L38" class="source">View source ↗</a>
+<a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/spec/25-core-trait-values.md#L38" class="source">View source ↗</a>
 <a href="../../rfcs/0022-trait-values-in-core/index.html">RFC 0022: Trait values in the core calculus</a>
-<details><summary>Cases (4)</summary><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-packages/core-any/construct-and-open.accept.json">construct-and-open.accept.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-packages/core-any/rehide-outside-bound.reject.json">rehide-outside-bound.reject.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-packages/core-any/rehide-supertrait.accept.json">rehide-supertrait.accept.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-packages/core-any/witness-without-impl.reject.json">witness-without-impl.reject.json</a></details>
+<details><summary>Cases (4)</summary><a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/litmus-packages/core-any/construct-and-open.accept.json">construct-and-open.accept.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/litmus-packages/core-any/rehide-outside-bound.reject.json">rehide-outside-bound.reject.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/litmus-packages/core-any/rehide-supertrait.accept.json">rehide-supertrait.accept.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/litmus-packages/core-any/witness-without-impl.reject.json">witness-without-impl.reject.json</a></details>
 </div>
 </section>
 
@@ -1379,7 +1379,7 @@ fn again(d: AnyShow) -&gt; AnyShow {
     let AnyShow::&lt;S&gt;(b) = d;
     AnyShow(b)
 }</pre><div class="copytools">
-<a class="ln" href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-packages/core-any/rehide-destructured.accept.json">Source ↗</a>
+<a class="ln" href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/litmus-packages/core-any/rehide-destructured.accept.json">Source ↗</a>
 <button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
 <button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
 </div></div>
@@ -1387,9 +1387,9 @@ fn again(d: AnyShow) -&gt; AnyShow {
 
 
 <div class="meta">
-<a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/spec/25-core-trait-values.md#L54" class="source">View source ↗</a>
+<a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/spec/25-core-trait-values.md#L54" class="source">View source ↗</a>
 <a href="../../rfcs/0022-trait-values-in-core/index.html">RFC 0022: Trait values in the core calculus</a>
-<details><summary>Cases (3)</summary><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-packages/core-any/compound-witness.reject.json">compound-witness.reject.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-packages/core-any/key-via-lifetime-parameter.reject.json">key-via-lifetime-parameter.reject.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-packages/core-any/rehide-destructured.accept.json">rehide-destructured.accept.json</a></details>
+<details><summary>Cases (3)</summary><a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/litmus-packages/core-any/compound-witness.reject.json">compound-witness.reject.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/litmus-packages/core-any/key-via-lifetime-parameter.reject.json">key-via-lifetime-parameter.reject.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/litmus-packages/core-any/rehide-destructured.accept.json">rehide-destructured.accept.json</a></details>
 </div>
 </section>
 
@@ -1448,9 +1448,9 @@ open; after <code>pack</code> it may be.</p>
 
 
 <div class="meta">
-<a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/spec/25-core-trait-values.md#L90" class="source">View source ↗</a>
+<a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/spec/25-core-trait-values.md#L90" class="source">View source ↗</a>
 <a href="../../rfcs/0022-trait-values-in-core/index.html">RFC 0022: Trait values in the core calculus</a>
-<details><summary>Cases (5)</summary><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-packages/core-any/construct-and-open.accept.json">construct-and-open.accept.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-packages/core-any/logical-binder-open.accept.json">logical-binder-open.accept.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-packages/core-any/move-from-borrowed-field.reject.json">move-from-borrowed-field.reject.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-packages/core-any/open-enum-payload.accept.json">open-enum-payload.accept.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-packages/core-any/write-through-shared-open.reject.json">write-through-shared-open.reject.json</a></details>
+<details><summary>Cases (5)</summary><a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/litmus-packages/core-any/construct-and-open.accept.json">construct-and-open.accept.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/litmus-packages/core-any/logical-binder-open.accept.json">logical-binder-open.accept.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/litmus-packages/core-any/move-from-borrowed-field.reject.json">move-from-borrowed-field.reject.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/litmus-packages/core-any/open-enum-payload.accept.json">open-enum-payload.accept.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/litmus-packages/core-any/write-through-shared-open.reject.json">write-through-shared-open.reject.json</a></details>
 </div>
 </section>
 
@@ -1482,7 +1482,7 @@ fn look(d: &amp;mut AnyShow) -&gt; u32 gives(@(final(d) === d)) {
     let AnyShow(b) = &amp;d;
     b.show()
 }</pre><div class="copytools">
-<a class="ln" href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-packages/core-any/shared-open-keeps-content.accept.json">Source ↗</a>
+<a class="ln" href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/litmus-packages/core-any/shared-open-keeps-content.accept.json">Source ↗</a>
 <button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
 <button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
 </div></div>
@@ -1490,9 +1490,9 @@ fn look(d: &amp;mut AnyShow) -&gt; u32 gives(@(final(d) === d)) {
 
 
 <div class="meta">
-<a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/spec/25-core-trait-values.md#L138" class="source">View source ↗</a>
+<a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/spec/25-core-trait-values.md#L138" class="source">View source ↗</a>
 <a href="../../rfcs/0022-trait-values-in-core/index.html">RFC 0022: Trait values in the core calculus</a>
-<details><summary>Cases (2)</summary><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-packages/core-any/exclusive-open-forgets-content.reject.json">exclusive-open-forgets-content.reject.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-packages/core-any/shared-open-keeps-content.accept.json">shared-open-keeps-content.accept.json</a></details>
+<details><summary>Cases (2)</summary><a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/litmus-packages/core-any/exclusive-open-forgets-content.reject.json">exclusive-open-forgets-content.reject.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/litmus-packages/core-any/shared-open-keeps-content.accept.json">shared-open-keeps-content.accept.json</a></details>
 </div>
 </section>
 
@@ -1560,7 +1560,7 @@ fn first(d: &amp;Any&lt;|S: Show| -&gt; Box&lt;(u32, S)&gt;&gt;) -&gt; &amp;u32 
     let Any::&lt;T&gt;(b) = d;
     &amp;b.0
 }</pre><div class="copytools">
-<a class="ln" href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-packages/core-any/borrow-into-payload.accept.json">Source ↗</a>
+<a class="ln" href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/litmus-packages/core-any/borrow-into-payload.accept.json">Source ↗</a>
 <button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
 <button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
 </div></div>
@@ -1568,9 +1568,9 @@ fn first(d: &amp;Any&lt;|S: Show| -&gt; Box&lt;(u32, S)&gt;&gt;) -&gt; &amp;u32 
 
 
 <div class="meta">
-<a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/spec/25-core-trait-values.md#L151" class="source">View source ↗</a>
+<a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/spec/25-core-trait-values.md#L151" class="source">View source ↗</a>
 <a href="../../rfcs/0022-trait-values-in-core/index.html">RFC 0022: Trait values in the core calculus</a>
-<details><summary>Cases (6)</summary><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-packages/core-any/borrow-into-payload.accept.json">borrow-into-payload.accept.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-packages/core-any/consume-before-exit.accept.json">consume-before-exit.accept.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-packages/core-any/fn-address-at-opened.reject.json">fn-address-at-opened.reject.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-packages/core-any/held-linear-hidden.reject.json">held-linear-hidden.reject.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-packages/core-any/hidden-type-leaves-open.reject.json">hidden-type-leaves-open.reject.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-packages/core-any/linear-payload-leaks.reject.json">linear-payload-leaks.reject.json</a></details>
+<details><summary>Cases (6)</summary><a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/litmus-packages/core-any/borrow-into-payload.accept.json">borrow-into-payload.accept.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/litmus-packages/core-any/consume-before-exit.accept.json">consume-before-exit.accept.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/litmus-packages/core-any/fn-address-at-opened.reject.json">fn-address-at-opened.reject.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/litmus-packages/core-any/held-linear-hidden.reject.json">held-linear-hidden.reject.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/litmus-packages/core-any/hidden-type-leaves-open.reject.json">hidden-type-leaves-open.reject.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/litmus-packages/core-any/linear-payload-leaks.reject.json">linear-payload-leaks.reject.json</a></details>
 </div>
 </section>
 
@@ -1605,7 +1605,7 @@ logical trait value place has no run-time effect.</p>
 trait Show { fn show(&amp;self) -&gt; u32; }
 
 logic fn forget(h: Any&lt;|S: Show| -&gt; Held&lt;Ptr&lt;S&gt;&gt;&gt;) {}</pre><div class="copytools">
-<a class="ln" href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-packages/core-any/held-discard-dropped.accept.json">Source ↗</a>
+<a class="ln" href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/litmus-packages/core-any/held-discard-dropped.accept.json">Source ↗</a>
 <button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
 <button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
 </div></div>
@@ -1613,9 +1613,9 @@ logic fn forget(h: Any&lt;|S: Show| -&gt; Held&lt;Ptr&lt;S&gt;&gt;&gt;) {}</pre>
 
 
 <div class="meta">
-<a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/spec/25-core-trait-values.md#L202" class="source">View source ↗</a>
+<a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/spec/25-core-trait-values.md#L202" class="source">View source ↗</a>
 <a href="../../rfcs/0022-trait-values-in-core/index.html">RFC 0022: Trait values in the core calculus</a>
-<details><summary>Cases (3)</summary><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-packages/core-any/held-discard-dropped.accept.json">held-discard-dropped.accept.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-packages/core-any/held-open.accept.json">held-open.accept.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-packages/core-any/held-without-permission-dropped.reject.json">held-without-permission-dropped.reject.json</a></details>
+<details><summary>Cases (3)</summary><a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/litmus-packages/core-any/held-discard-dropped.accept.json">held-discard-dropped.accept.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/litmus-packages/core-any/held-open.accept.json">held-open.accept.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/litmus-packages/core-any/held-without-permission-dropped.reject.json">held-without-permission-dropped.reject.json</a></details>
 </div>
 </section>
 
@@ -1652,7 +1652,7 @@ fn same(a: &amp;AnyShow, b: &amp;AnyShow)
     needs(@(snap(a) === snap(b)))
     gives(@(model(a) === model(b)))
 {}</pre><div class="copytools">
-<a class="ln" href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-packages/core-any/equal-snapshots-equal-models.accept.json">Source ↗</a>
+<a class="ln" href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/litmus-packages/core-any/equal-snapshots-equal-models.accept.json">Source ↗</a>
 <button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
 <button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
 </div></div>
@@ -1660,9 +1660,9 @@ fn same(a: &amp;AnyShow, b: &amp;AnyShow)
 
 
 <div class="meta">
-<a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/spec/25-core-trait-values.md#L222" class="source">View source ↗</a>
+<a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/spec/25-core-trait-values.md#L222" class="source">View source ↗</a>
 <a href="../../rfcs/0022-trait-values-in-core/index.html">RFC 0022: Trait values in the core calculus</a>
-<details><summary>Cases (2)</summary><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-packages/core-any/equal-snapshots-equal-models.accept.json">equal-snapshots-equal-models.accept.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-packages/core-any/models-unknown.reject.json">models-unknown.reject.json</a></details>
+<details><summary>Cases (2)</summary><a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/litmus-packages/core-any/equal-snapshots-equal-models.accept.json">equal-snapshots-equal-models.accept.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/litmus-packages/core-any/models-unknown.reject.json">models-unknown.reject.json</a></details>
 </div>
 </section>
 
@@ -1707,7 +1707,7 @@ fn main() -&gt; u32 {
     let AnyShow(b) = &amp;d;
     b.show()
 }</pre><div class="copytools">
-<a class="ln" href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-packages/core-any/construct-and-open.accept.json">Source ↗</a>
+<a class="ln" href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/litmus-packages/core-any/construct-and-open.accept.json">Source ↗</a>
 <button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
 <button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
 </div></div>
@@ -1715,9 +1715,9 @@ fn main() -&gt; u32 {
 
 
 <div class="meta">
-<a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/spec/25-core-trait-values.md#L242" class="source">View source ↗</a>
+<a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/spec/25-core-trait-values.md#L242" class="source">View source ↗</a>
 <a href="../../rfcs/0022-trait-values-in-core/index.html">RFC 0022: Trait values in the core calculus</a>
-<details><summary>Cases (1)</summary><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-packages/core-any/construct-and-open.accept.json">construct-and-open.accept.json</a></details>
+<details><summary>Cases (1)</summary><a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/litmus-packages/core-any/construct-and-open.accept.json">construct-and-open.accept.json</a></details>
 </div>
 </section>
 
@@ -1725,12 +1725,12 @@ fn main() -&gt; u32 {
 <aside class="annotation"><div class="refnum"></div><div class="identifier"></div>
 <div class="sideactions"><button id="permalink">Copy link</button><button id="cite">Copy citation</button></div>
 <div class="margroup" id="related"></div>
-<div class="margroup"><small>Source edition</small><br><a href="https://github.com/nikhilgarg28/proverb/commit/5f9b7343c55d876353f7781f74bababaf5ab3450">5f9b7343 ↗</a></div></aside>
+<div class="margroup"><small>Source edition</small><br><a href="https://github.com/nikhilgarg28/proverb/commit/ed1b5d6e535406aefe282959c3d49d0e779c3b0b">ed1b5d6e ↗</a></div></aside>
 </div></main>
 
 <footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
-<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
-<a href="https://github.com/nikhilgarg28/proverb/commit/5f9b7343c55d876353f7781f74bababaf5ab3450">5f9b7343 ↗</a></div></div></footer>
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ed1b5d6e535406aefe282959c3d49d0e779c3b0b">ed1b5d6e ↗</a></div></div></footer>
 <dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
 <div id="toast" role="status"></div>
 </body></html>

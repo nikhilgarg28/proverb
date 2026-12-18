@@ -12,7 +12,7 @@
 
 <script defer src="../assets/site.js"></script>
 </head>
-<body data-root="../" data-page="tour" data-rev="5f9b7343c55d876353f7781f74bababaf5ab3450">
+<body data-root="../" data-page="tour" data-rev="ed1b5d6e535406aefe282959c3d49d0e779c3b0b">
 <svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
 <symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
 <symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
@@ -39,7 +39,7 @@
 <div class="slip"><pre>fn identity(n: u32) -&gt; (r: u32)
     gives(@(r === n))
 { n }</pre><div class="copytools">
-<a class="ln" href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/website/content/identity.prvb">Source ↗</a>
+<a class="ln" href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/website/content/identity.prvb">Source ↗</a>
 <button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
 <button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
 </div></div>
@@ -57,7 +57,7 @@
 {
     xs[i]
 }</pre><div class="copytools">
-<a class="ln" href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus/fn-contract/index-by-needs.accept.prvb">Source ↗</a>
+<a class="ln" href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/litmus/fn-contract/index-by-needs.accept.prvb">Source ↗</a>
 <button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
 <button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
 </div></div>
@@ -65,41 +65,20 @@
 
 <p>The index operation depends on the fact that <code>i</code> is in bounds. The caller must supply that fact. Read <a href="../spec/04-functions/index.html#fn.contract.discharge">how a call meets a contract</a> for the lookup rules. This case describes intended behavior.</p>
 <h2>Run a complete program</h2>
-<p>In the compiler’s generic maximum test, <code>Order</code> supplies the comparison and a guarantee about its result. The implementation for <code>u32</code> connects that guarantee to integer order. Look for the two facts <code>max</code> gives its caller.</p>
+<p>Could <code>max(2, 5)</code> return <code>6</code>? The two inequalities alone would allow it. The last clause requires the result to equal one of the inputs. Each branch returns an input and the comparison tells us which one is larger.</p>
 
 <details class="ex" open>
-<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>generic-max-u32.prvb</summary>
-<div class="slip"><pre>use std::logical::ModelOf;
-trait Order {
-    logic fn below(a: ModelOf&lt;Self&gt;, b: ModelOf&lt;Self&gt;) -&gt; Prop;
-    logic fn refl(a: ModelOf&lt;Self&gt;) -&gt; @(Self::below(a,a));
-    fn compare(a: &amp;Self, b: &amp;Self) -&gt; (r: bool)
-        gives(@((r === true ==&gt; Self::below(a,b)) &amp;&amp; (r === false ==&gt; Self::below(b,a))));
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>main.prvb</summary>
+<div class="slip"><pre>fn max(a: u32, b: u32) -&gt; (r: u32)
+    gives(@(r &gt;= a &amp;&amp; r &gt;= b &amp;&amp; (r === a || r === b)))
+{
+    if a &gt;= b { a } else { b }
 }
-impl Order for u32 {
-    logic fn below(a: ModelOf&lt;Self&gt;, b: ModelOf&lt;Self&gt;) -&gt; Prop {
-        a &lt;= b
-    }
-    logic fn refl(a: ModelOf&lt;Self&gt;) -&gt; @(Self::below(a,a)) {
-        rewrite Self::below(a,a) =&gt; (a &lt;= a) using prove!(Self::below(a,a) === unfold!(Self::below(a,a)));
-        _
-    }
-    fn compare(a: &amp;u32, b: &amp;u32) -&gt; (r: bool)
-        gives(@((r === true ==&gt; Self::below(a,b)) &amp;&amp; (r === false ==&gt; Self::below(b,a)))) {
-        rewrite Self::below(a,b) =&gt; (a &lt;= b) using prove!(Self::below(a,b) === unfold!(Self::below(a,b)));
-        rewrite Self::below(b,a) =&gt; (b &lt;= a) using prove!(Self::below(b,a) === unfold!(Self::below(b,a)));
-        a &lt;= b
-    }
-}
-fn max&lt;T: Copy + Order&gt;(a: T,b: T) -&gt; (r: T) gives(@(T::below(a,r) &amp;&amp; T::below(b,r))) {
-    if &lt;T as Order&gt;::compare(&amp;a,&amp;b) { b } else { a }
-}
+
 fn main() -&gt; u32 {
-    if max&lt;u32&gt;(0,0) == 0 &amp;&amp; max&lt;u32&gt;(7,42) == 42 &amp;&amp; max&lt;u32&gt;(42,7) == 42
-        &amp;&amp; max&lt;u32&gt;(4294967295,42) == 4294967295
-        &amp;&amp; max&lt;u32&gt;(42,4294967295) == 4294967295 { 42 } else { 0 }
+    max(7, 42)
 }</pre><div class="copytools">
-<a class="ln" href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/compiler/crates/elab/tests/generic-max-u32.prvb">Source ↗</a>
+<a class="ln" href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/website/content/maximum/src/main.prvb">Source ↗</a>
 <button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
 <button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
 </div></div>
@@ -109,7 +88,7 @@ fn main() -&gt; u32 {
 
 <details class="ex" open>
 <summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Shell</summary>
-<div class="slip"><pre>proverb run compiler/crates/elab/tests/generic-max-u32.prvb --backend c
+<div class="slip"><pre>proverb run --manifest-path website/content/maximum/Proverb.toml --backend c
 echo $?</pre><div class="copytools">
 
 <button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
@@ -117,12 +96,12 @@ echo $?</pre><div class="copytools">
 </div></div>
 </details>
 
-<p>The program returns <code>42</code> when all five checks succeed. That number is the process exit status, so the shell prints it on the second line.</p>
+<p>The program returns <code>42</code> as its exit status. The second command prints that number.</p>
 <p><a href="../playground/index.html">Explore the contract →</a></p>
 </main>
 <footer><div class="wrap spread"><div class="row"><a href="../index.html" class="brand"><img src="../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
-<a href="../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/LICENSE">MIT license</a><a href="../reference/index.html">Reference</a>
-<a href="https://github.com/nikhilgarg28/proverb/commit/5f9b7343c55d876353f7781f74bababaf5ab3450">5f9b7343 ↗</a></div></div></footer>
+<a href="../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/LICENSE">MIT license</a><a href="../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ed1b5d6e535406aefe282959c3d49d0e779c3b0b">ed1b5d6e ↗</a></div></div></footer>
 <dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
 <div id="toast" role="status"></div>
 </body></html>

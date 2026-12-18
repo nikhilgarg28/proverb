@@ -12,7 +12,7 @@
 
 <script defer src="../../assets/site.js"></script>
 </head>
-<body data-root="../../" data-page="article" data-rev="5f9b7343c55d876353f7781f74bababaf5ab3450">
+<body data-root="../../" data-page="article" data-rev="ed1b5d6e535406aefe282959c3d49d0e779c3b0b">
 <svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
 <symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
 <symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
@@ -31,7 +31,7 @@
 <button class="hamb" aria-label="Menu and search">☰</button>
 </nav></header>
 <main class="lesson">
-<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/issues/trait-values.md">View source ↗</a></div>
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/issues/trait-values.md">View source ↗</a></div>
 <h1>Trait values</h1>
 <article><ul>
 <li><strong>Kind:</strong> decision</li>
@@ -233,7 +233,7 @@ Recommendation: per trait. Blocks the erasure work.</p>
 </ul>
 <p><code>Static</code> was left unclaimed. The rule is <code>gen.any.prebuilt</code>.</p>
 </li>
-<li><p><strong><code>Held</code> and <code>abandon</code>.</strong> What is the <code>Held</code> of a trait value, so that an arena can release trait values by its erased walk (<code>mem.containers.release</code>)? The Lean spike (<a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/spikes/any-lean/README.md">spikes/any-lean</a>, <code>Held.lean</code>) checked three rules. All three are sound: an accepted release never gets stuck and returns exactly the value's blocks.</p>
+<li><p><strong><code>Held</code> and <code>abandon</code>.</strong> What is the <code>Held</code> of a trait value, so that an arena can release trait values by its erased walk (<code>mem.containers.release</code>)? The Lean spike (<a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/spikes/any-lean/README.md">spikes/any-lean</a>, <code>Held.lean</code>) checked three rules. All three are sound: an accepted release never gets stuck and returns exactly the value's blocks.</p>
 <ul>
 <li><strong>(a) Opaque</strong>, the current text of <code>gen.any.model</code>. The trait value's <code>Held</code> cannot be taken apart. This rejects even <code>Any&lt;|S: Show| BoxIn&lt;a, S&gt;&gt;</code>: the box's block is linear, so the <code>Held</code> is linear whatever <code>S</code> is. Yet every runtime value of that type releases cleanly. An arena holding trait values could never be destroyed.</li>
 <li><strong>(b) Through the dictionary when the bound includes <code>Dissolve&lt;a&gt;</code>.</strong> This is what the issue first leaned to. It accepts <code>Any&lt;|S: Job + ?Discard + Dissolve&lt;a&gt;| BoxIn&lt;a, S&gt;&gt;</code>, but still rejects the <code>Show</code> case above. It accepts nothing that (c) rejects.</li>
@@ -341,7 +341,7 @@ Decisions 6 and 7 were added.</p>
 </ul>
 <h3>2026-12-07, Lean spike</h3>
 <ul>
-<li>The owner asked for a standalone Lean model in the PR, kept out of <code>lean/</code>. It is in <a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/spikes/any-lean/README.md">spikes/any-lean</a>. It checks soundness of construction and destructuring, <code>gen.any.prebuilt</code> under instantiation, <code>gen.any.keys</code>, and <code>gen.any.layout</code>. The earlier rules that the reviews broke are each refuted there by a counterexample. It found no new problem with the current rules.</li>
+<li>The owner asked for a standalone Lean model in the PR, kept out of <code>lean/</code>. It is in <a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/spikes/any-lean/README.md">spikes/any-lean</a>. It checks soundness of construction and destructuring, <code>gen.any.prebuilt</code> under instantiation, <code>gen.any.keys</code>, and <code>gen.any.layout</code>. The earlier rules that the reviews broke are each refuted there by a counterexample. It found no new problem with the current rules.</li>
 <li>The owner asked to test decision 13 with the model. The result is recorded under decision 13. The opaque <code>Held</code> rejects even trait values whose bound is <code>Discard</code>, as soon as the body holds an arena block. The dictionary rule covers only bounds that name <code>Dissolve</code>. The transparent rule covers both, and rejects only what must be rejected. It is recommended, with a narrower wording of freshness. Not decided.</li>
 <li>The owner chose (c) for decision 13, as the only rule that releases both cases. <code>gen.any.held</code> was added; <code>gen.any.model</code> and <code>gen.any.destructure.fresh</code> were revised; three package cases were added.</li>
 </ul>
@@ -356,8 +356,8 @@ Decisions 6 and 7 were added.</p>
 </article>
 </main>
 <footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
-<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
-<a href="https://github.com/nikhilgarg28/proverb/commit/5f9b7343c55d876353f7781f74bababaf5ab3450">5f9b7343 ↗</a></div></div></footer>
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ed1b5d6e535406aefe282959c3d49d0e779c3b0b/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/ed1b5d6e535406aefe282959c3d49d0e779c3b0b">ed1b5d6e ↗</a></div></div></footer>
 <dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
 <div id="toast" role="status"></div>
 </body></html>
