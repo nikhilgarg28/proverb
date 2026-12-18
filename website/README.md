@@ -16,7 +16,11 @@ Each build replaces `website/dist/`. All resources use relative paths, including
 
 ## Publishing
 
-[Website](../.github/workflows/website.yml) builds on pull requests to `main`, on every push to `main` and on manual dispatch. The workflow tests the generated pages and retains a `proverb-website` artifact for 14 days. The build needs only read access. To also publish from `main`, select **Settings → Pages → Source → GitHub Actions**, then set the **Actions repository variable** `PUBLISH_WEBSITE` to `true`. Run Website manually on `main` to publish immediately or wait for the next push. Pull request builds cannot deploy. Turning off the variable stops future deployments and leaves an existing site online.
+[Website](../.github/workflows/website.yml) builds on pull requests to `main`, on every push to `main` and on manual dispatch. The workflow tests the generated pages and retains a `proverb-website` artifact for 14 days. The build needs only read access.
+
+The [public site](https://nikhilgarg.net/proverb/) initially uses the root of the [gh-pages branch](https://github.com/nikhilgarg28/proverb/tree/gh-pages). To browse the published snapshot locally, [download the HTML](https://github.com/nikhilgarg28/proverb/archive/refs/heads/gh-pages.zip), extract the archive and open `index.html`.
+
+To switch from a branch snapshot to continuous deployment from `main`, select **Settings → Pages → Source → GitHub Actions**, then set the **Actions repository variable** `PUBLISH_WEBSITE` to `true`. Run Website manually on `main` to publish immediately or wait for the next push. Pull request builds cannot deploy. Turning off the variable stops future deployments and leaves an existing site online.
 
 ## Inputs
 
