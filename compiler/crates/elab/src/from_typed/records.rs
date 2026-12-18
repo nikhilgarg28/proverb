@@ -292,7 +292,7 @@ impl Body<'_> {
         if matches!(e.kind, t::ExprKind::Call { .. }) {
             let r = self.rval_with_result(e, Some(local))?;
             if !self.ended() {
-                let x = self.temp(c::Ty::Tuple { elems: vec![] });
+                let x = self.temp(c::Ty::unit());
                 self.write_at(e.node, c::Place::Loc { x }, r);
             }
             return Ok(());
@@ -796,7 +796,7 @@ impl Body<'_> {
             types: vec![],
             indices: vec![hi[0], hi[1], hi[2], hi[3], wi[2], wi[3]],
         };
-        let x = self.temp(c::Ty::Tuple { elems: vec![] });
+        let x = self.temp(c::Ty::unit());
         self.write_at(
             node,
             c::Place::Loc { x },
