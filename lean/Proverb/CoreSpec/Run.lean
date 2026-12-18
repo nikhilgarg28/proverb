@@ -124,7 +124,7 @@ def variantsOf (P : Kernel.Program) : Kernel.Ty → Option (List (String × List
 partial def size (P : Kernel.Program) : Kernel.Ty → Except Stop Nat
   | .int .. | .bool | .char | .float _ | .ptr _ | .fnPtr .. | .externFn .. => pure 1
   | .array T (Len.lit n) => return n * (← size P T)
-  | .tuple Ts => Ts.foldlM (fun n T => return n + (← size P T)) 0
+  | .tuple Ts .. => Ts.foldlM (fun n T => return n + (← size P T)) 0
   | .never | .logical _ => pure 0
   -- One cell for the witnesses, then the body (`core.any.dyn`). The body
   -- meets `gen.any.layout`, so its size does not depend on the witnesses and
@@ -352,8 +352,8 @@ partial def prim (i : Intrinsic) (R : Kernel.Ty) (ins : List Kernel.Ty) (operand
   -- An overflowing operation gives the pair of its wrapped result and its
   -- flag; `R` is the pair's type.
   let (R, overflowing) := match i, R with
-    | .arith _ .overflowing, .tuple [v, _] | .neg .overflowing, .tuple [v, _]
-    | .convert .overflowing, .tuple [v, _] => (v, true)
+    | .arith _ .overflowing, .tuple [v, _] .. | .neg .overflowing, .tuple [v, _] ..
+    | .convert .overflowing, .tuple [v, _] .. => (v, true)
     | _, _ => (R, false)
   let one (flag : Bool) : M Prim.Result := match i, R, operands with
     | .arith op mode, .int w s _, [[.int a], [.int b]] => pure (Prim.arith op (mode.mode flag) w s a b)
