@@ -1645,18 +1645,22 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
                 let at = reader.node(imp.file, imp.node).span();
                 let d = Diagnostic::new(
                     codes::LINEAR_FIELD,
-                    format!("`{}` is declared `!Discard` and also implements `Drop`", adt.name),
-                    adt.class_span,
-                    "declared `!Discard` here",
+                    format!(
+                        "`{}` is declared `!Discard` and also implements `Drop`",
+                        adt.name
+                    ),
+                    at,
+                    "this `drop` would never run",
                 )
-                .note("a value of a type declared `!Discard` never goes out of scope implicitly, so its `drop` would never run");
+                .note("a value declared `!Discard` never goes out of scope implicitly")
+                .help("remove either the `Drop` implementation or the `!Discard` declaration");
                 let d = if imp.file == adt.file {
-                    d.also(at, "and `Drop` is implemented here")
+                    d.also(adt.class_span, "declared `!Discard` here")
                 } else {
-                    let f = reader.resolved().world.file(imp.file);
-                    d.related(&f.source(), at, "and `Drop` is implemented here")
+                    let f = reader.resolved().world.file(adt.file);
+                    d.related(&f.source(), adt.class_span, "declared `!Discard` here")
                 };
-                out.push((adt.file, d));
+                out.push((imp.file, d));
             }
             _ => {}
         }

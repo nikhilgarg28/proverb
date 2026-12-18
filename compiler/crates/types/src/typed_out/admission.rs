@@ -66,21 +66,18 @@ pub fn declaration_errors(
         }
     }
     if !untrusted.is_empty() {
+        // The missing reason belongs to the declaration. Preserve the
+        // evidence from every call, including on typed replay. Body maps
+        // need not enumerate call sites in source order.
+        let mut uses = std::collections::BTreeMap::<u32, Vec<_>>::new();
         for (i, f) in checked.sigs.fns.iter().enumerate() {
             if world.beside_std(f.file) {
                 continue;
             }
-            let mut check = |at, function| {
+            let mut check = |at, function: FnId| {
                 if untrusted.contains(&function) {
-                    errors.push((
-                        f.file,
-                        Diagnostic::new(
-                            crate::codes::UNTRUSTED_FOREIGN,
-                            "a call to an imported function requires a trusted declaration",
-                            world.file(f.file).parsed.tree.node(at).span(),
-                            "the import has no trust reason",
-                        ),
-                    ));
+                    let span = world.file(f.file).parsed.tree.node(at).span();
+                    uses.entry(function.0).or_default().push((f.file, span));
                 }
             };
             if let Some(calls) = &checked.exported_calls {
@@ -94,6 +91,31 @@ pub fn declaration_errors(
                     }
                 }
             }
+        }
+        for (id, mut sites) in uses {
+            let import = &checked.sigs.fns[id as usize];
+            let mut d = Diagnostic::new(
+                crate::codes::UNTRUSTED_FOREIGN,
+                format!(
+                    "cannot call `{}` without a trusted declaration",
+                    import.name
+                ),
+                import.name_span,
+                "this import has no trust reason",
+            );
+            sites.sort_unstable_by_key(|(file, span)| (file.0, span.start, span.end));
+            sites.dedup();
+            for (file, span) in sites {
+                d = if file == import.file {
+                    d.also(span, "called here")
+                } else {
+                    d.related(&world.file(file).source(), span, "called here")
+                };
+            }
+            errors.push((
+                import.file,
+                d.help("explain in `trusted` why the C function upholds its contract"),
+            ));
         }
     }
     // Validate even unused initializers. Constants are substituted at

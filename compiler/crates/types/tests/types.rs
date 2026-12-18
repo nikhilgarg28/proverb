@@ -895,12 +895,20 @@ fn foreign_call_errors_survive_releasing_the_type_maps() {
     let batch = proverb_types::check_beside_prefix(types, &resolved, 1, true, target);
     assert_eq!(batch.errors(), 0, "{}", batch.render(&resolved));
     let expected = declaration_errors(&resolved, &batch);
-    assert_eq!(expected.len(), 2);
+    assert_eq!(expected.len(), 1);
+    let (file, error) = &expected[0];
+    assert_eq!(error.code, codes::UNTRUSTED_FOREIGN);
+    let source = resolved.world.file(*file).source();
+    let text = |span: proverb_syntax::Span| &source.text[span.start as usize..span.end as usize];
+    assert_eq!(text(error.primary.span), "reset_cache");
+    assert_eq!(error.secondary.len(), 2);
     assert!(
-        expected
+        error
+            .secondary
             .iter()
-            .all(|(_, d)| d.code == codes::UNTRUSTED_FOREIGN)
+            .all(|site| text(site.span) == "reset_cache()")
     );
+    assert!(error.secondary[0].span.start < error.secondary[1].span.start);
     // Exercise typed replay independently of the driver's decision to
     // publish a package's pending artifacts only after admission.
     let cache = Memory::default();
