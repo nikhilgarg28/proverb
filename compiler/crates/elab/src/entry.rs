@@ -52,9 +52,17 @@ pub fn host_entry(program: &c::Program, main: &str, start: &str) -> Option<(c::F
             })
         })
         .collect::<Option<Vec<_>>>()?;
-    let c::FnResult::Owned { ty: out } = &main_sig.ret else {
+    // an executable's `main` returns the unit or a `u32`, both Copy;
+    // entry selection reports any other result on `main` itself
+    let c::FnResult::Owned {
+        ty: out @ (c::Ty::Int { .. } | c::Ty::Tuple { .. }),
+    } = &main_sig.ret
+    else {
         return None;
     };
+    if matches!(out, c::Ty::Tuple { elems } if !elems.is_empty()) {
+        return None;
+    }
     let call = |g: &str, args| c::RVal::Call {
         f: c::Target {
             callee: c::Callee::Fn { g: g.into() },
@@ -82,7 +90,7 @@ pub fn host_entry(program: &c::Program, main: &str, start: &str) -> Option<(c::F
                     p: result.clone(),
                     r: call(main, args),
                     rest: Box::new(c::Stmt::Ret {
-                        o: c::Operand::Move { p: result },
+                        o: c::Operand::Copy { p: result },
                         gives: vec![],
                     }),
                 }),
@@ -105,7 +113,6 @@ pub fn host_entry(program: &c::Program, main: &str, start: &str) -> Option<(c::F
         erased: false,
         intrinsic: None,
         closed: vec![],
-        held: vec![],
         module: None,
     };
     Some((entry, body))
