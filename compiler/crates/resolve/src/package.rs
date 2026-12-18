@@ -849,15 +849,6 @@ impl World {
             .unwrap_or(PackageId(0))
     }
 
-    /// The first file of the package being compiled.
-    pub fn root_file(&self) -> FileId {
-        let root = self.root_package();
-        (0..self.files.len() as u32)
-            .map(FileId)
-            .find(|f| self.module(self.file(*f).module).package == root)
-            .unwrap_or(FileId(0))
-    }
-
     /// Whether a module is of the standard library.
     pub fn in_std(&self, module: ModuleId) -> bool {
         self.std == Some(self.module(module).package)
@@ -874,12 +865,6 @@ impl World {
     pub fn std_item(&self, module: &str, name: &str) -> Option<ItemId> {
         let m = self.std_module(module)?;
         self.module(m).names.get(name)?.first().copied()
-    }
-
-    /// Whether an item is the one `std::<module>` declares as `name`.
-    pub fn is_std_item(&self, id: ItemId, module: &str, name: &str) -> bool {
-        let item = self.item(id);
-        item.name == name && self.std_module(module) == Some(item.module)
     }
 
     /// The module of `std` a module of the standard library is, by name:

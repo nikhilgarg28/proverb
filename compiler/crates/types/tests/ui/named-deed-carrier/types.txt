@@ -207,6 +207,14 @@ std/logical/mod.prvb:
   256:20 x: T
   256:23 rest: List<T>
   258:17 e: @(..)
+  266:42 e: @(..)
+  271:50 e: @(..)
+  271:65 f: @(..)
+  276:56 e: @(..)
+  276:71 f: A -> B
+  281:44 e: @(..)
+  281:59 p: A -> Prop
+  281:73 h: @(..)
 std/mem/mem.prvb:
   19:29 dest: T, held by `&mut`
   19:43 value: T

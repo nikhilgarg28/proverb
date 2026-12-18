@@ -15,8 +15,6 @@ mod exposure;
 mod finite;
 mod foreign;
 mod founded;
-mod recursive;
-pub use founded::has_model_relation;
 pub mod identity;
 pub mod items;
 pub mod keys;
@@ -25,6 +23,7 @@ mod members;
 mod projection;
 mod queries;
 pub mod record;
+mod recursive;
 pub mod replay;
 mod specs;
 pub mod ty;
@@ -34,9 +33,7 @@ pub use check::{Body, BodyCall, BodyLocal, BodyOpened, BuiltinOp, Lending};
 pub use items::{
     AdtKind, AdtSig, AssociatedSig, FnId, FnSig, Generic, GenericKind, ImplId, ImplSig, Mode, Sigs,
 };
-pub use queries::{
-    class_evidence, class_evidence_in_body, implementation_dependencies, unsupported_supertrait,
-};
+pub use queries::unsupported_supertrait;
 pub use ty::{HIDDEN_COPY, HIDDEN_LINEAR, HIDDEN_LOGICAL, IntTy, Kind, List, Std, Ty, View};
 
 use crate::ty::FastMap;

@@ -1,0 +1,1 @@
+fn keep(n:u32)->(r:u32) gives(@(r === n)) { n }  fn f(n:u32,c:bool)->(r:u32) gives(@(r === n)) { let answer=if c { keep(n) } else { keep(n) }; answer }

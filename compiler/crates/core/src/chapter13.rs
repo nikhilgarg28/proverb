@@ -773,6 +773,14 @@ pub enum Stmt {
         p: Place,
         rest: Box<Stmt>,
     },
+    /// `bind x := p; s`: the logical value in the place `p`, at the type
+    /// the place has there, becomes the defined variable `x`; the place
+    /// keeps it (`core.check.bind`).
+    Bind {
+        x: String,
+        p: Place,
+        rest: Box<Stmt>,
+    },
     Hold {
         x: String,
         exclusive: bool,
@@ -1080,7 +1088,8 @@ pub struct FnSig {
     pub gives: Vec<(String, LogicalTy)>,
     /// How many of `gives`, from the first, are logical results: a call
     /// binds them before the result, whose type may name them
-    /// (`core.check.logical-results`). Only a function with no body has any.
+    /// (`core.check.logical-results`); a body's `return` gives their terms
+    /// first, and its value's type is checked with them substituted.
     #[serde(default)]
     pub results: usize,
     #[serde(with = "scope_pair")]

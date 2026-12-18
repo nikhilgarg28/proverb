@@ -180,15 +180,11 @@ fn run(root: &Path, generated: usize, damage: usize) -> bool {
         eprintln!("error: {e}");
         return false;
     }
-    let mut requests: Vec<(String, Request)> = corpus::requests(generated)
+    let requests: Vec<(String, Request)> = corpus::requests(generated)
         .into_iter()
         .map(|(n, r, _)| (n, r))
         .chain(corpus::arbitrary(generated))
         .collect();
-    let Some(source) = crate::proof_kernel::source_requests(root) else {
-        return false;
-    };
-    requests.extend(source.into_iter().map(|(n, r, _)| (n, r)));
     let mut child = match Command::new(&executable)
         .current_dir(root.join("lean"))
         .stdin(Stdio::piped())

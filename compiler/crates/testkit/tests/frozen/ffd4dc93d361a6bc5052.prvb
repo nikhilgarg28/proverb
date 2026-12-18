@@ -1,0 +1,1 @@
+trait Law { logic fn law(n: Nat) -> @(n === n); } struct S {} impl Law for S { logic fn law(n: Nat) -> @(n === n + 0) { _ } }
