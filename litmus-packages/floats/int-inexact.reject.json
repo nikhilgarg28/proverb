@@ -1,0 +1,16 @@
+{
+  "question": "Does `as` convert u64 to f64, which may round?",
+  "spec": [
+    "ops.float.convert"
+  ],
+  "rfc": "0060",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn wide(x: u64) -> f64 { x as f64 }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`as` converts"
+  }
+}
