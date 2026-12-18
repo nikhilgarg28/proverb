@@ -26,7 +26,7 @@ use super::{
     Stmt, Target, Tm, Ty, TyParam,
 };
 
-use super::error::Cause;
+use super::error::{Cause, FieldIndex};
 pub use super::error::{CoreError, Rule};
 
 /// A rejection, with the rule that rejects.
@@ -2786,19 +2786,45 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     terms: values.clone(),
                     params: vec![],
                 };
-                need!(
-                    rf.iter()
-                        .zip(&types)
-                        .all(|(e, t)| match lookup(&fs, e.0.as_str()) {
-                            Some(u) => {
-                                let w = k.subst_ty(self.st, &inst, u);
-                                k.conv_ty(self.st, t, &w)
-                            }
-                            None => true,
-                        }),
-                    Rule::SyntaxStatements,
-                    "a field's operand has another type"
-                );
+                for (e, t) in rf.iter().zip(&types) {
+                    let Some(u) = lookup(&fs, e.0.as_str()) else {
+                        continue;
+                    };
+                    let w = k.subst_ty(self.st, &inst, u);
+                    if k.conv_ty(self.st, t, &w) {
+                        continue;
+                    }
+                    let mut error = CoreError::new(
+                        Rule::SyntaxStatements,
+                        "a field's operand has another type".to_string(),
+                    );
+                    // the same struct at other indices: which index of the
+                    // field disagrees with the struct built, for the source
+                    // diagnostic only
+                    if let (
+                        Ty::Named {
+                            name: a,
+                            args: xs,
+                            indices: i,
+                        },
+                        Ty::Named {
+                            name: b,
+                            args: ys,
+                            indices: j,
+                        },
+                    ) = (t, &w)
+                        && a == b
+                        && xs == ys
+                        && let Some(at) = i.iter().zip(j).position(|(x, y)| x != y)
+                    {
+                        error = error.because(Cause::FieldIndex(Box::new(FieldIndex {
+                            field: e.0.clone(),
+                            permission: a.rsplit("::").next().unwrap_or(a).to_string(),
+                            index: xs.len() + at,
+                        })));
+                    }
+                    return Err(error);
+                }
                 need!(
                     lf.iter().all(|e| match lookup(&fs, e.0.as_str()) {
                         Some(Ty::Logical { ty: a }) => {
