@@ -31,5 +31,5 @@ use std::perm::{Asset, Charter, Deed as Permission};
 fn main() -> u32 { 42 }
 
         #[attr(Erase)] fn fabricate<R: ?Discard + Charter>(asset: Asset<R>, value: R)
-            -> (at: Asset<R>, share: Permission<R, at, value>) { (asset, _) } //~ error[P0300]: the compiler cannot translate a deed argument other than a named binding yet
+            -> (at: Asset<R>, share: Permission<R, at, value>) { (asset, _) } //~ error[P0200]: a hole can only stand for a proof
         
