@@ -6382,6 +6382,70 @@ fn chapter13_live_jitter_keeps_memory_artifacts_across_images() {
     exercise_live_requests(true, false);
 }
 
+/// Counterpart to lean/ReplayTests.lean. The caller, imports and original
+/// method never change. Only the available implementations do.
+#[test]
+fn chapter13_live_method_lookup_rechecks_absence_and_candidate_sets() {
+    for jitter in [false, true]
+        .into_iter()
+        .filter(|j| !j || cfg!(feature = "jitter"))
+    {
+        let w = Workspace::new();
+        fs::create_dir(w.0.join("src")).unwrap();
+        w.write("Proverb.toml", "[package]\nname = \"lookup\"\n");
+        w.write(
+            "src/lib.prvb",
+            r#"
+            mod values;
+            use crate::values::{A as _, B as _};
+            fn read(d: &values::Data) -> u32 { d.n() }
+            #[test] fn report() -> Result<(),u32> {
+                let d = values::Data {};
+                Err(read(&d))
+            }
+        "#,
+        );
+        let mut args = vec!["test", "--session", "--verify-incremental", "--timings"];
+        if jitter {
+            args.push("--jitter");
+        }
+        args.push("report");
+        let mut command = w.command(&args);
+        command.env("PROVERB_KV_DIR", w.0.join("db"));
+        let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+        let base = "pub struct Data {}
+            pub trait A { fn n(&self) -> u32; }
+            pub trait B { fn n(&self) -> u32; }
+            impl A for Data { fn n(&self) -> u32 { 1u32 } }";
+        let second = "impl B for Data { fn n(&self) -> u32 { 2u32 } }";
+        let inherent = "impl Data { pub fn n(&self) -> u32 { 3u32 } }";
+        for (b, direct, expected) in [
+            ("", "", Some(1)),
+            ("", inherent, Some(3)),
+            (second, inherent, Some(3)),
+            (second, "", None),
+            ("", "", Some(1)),
+        ] {
+            w.write("src/values.prvb", format!("{base}\n{b}\n{direct}"));
+            let (events, done) = request();
+            let reports: Vec<_> = events.iter().filter(|e| e["event"] == "finished").collect();
+            assert!(!events.iter().any(|e| e["code"] == "P0906"), "{events:?}");
+            if let Some(code) = expected {
+                assert_eq!(reports.len(), 1, "{events:?}");
+                assert_eq!(reports[0]["code"], code);
+                let stages = done["stages"].as_array().unwrap();
+                assert_eq!(stages.iter().any(|s| s["stage"] == "jitter-unit"), jitter);
+            } else {
+                assert!(reports.is_empty(), "{events:?}");
+                assert!(events.iter().any(|e| e["code"] == "P0219"), "{events:?}");
+            }
+        }
+        drop(request);
+        // The last test deliberately reports Err(1).
+        assert_eq!(child.wait().unwrap().code(), Some(1));
+    }
+}
+
 fn live_session(
     mut command: Command,
     log: PathBuf,
