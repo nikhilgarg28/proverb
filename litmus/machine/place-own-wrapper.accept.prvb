@@ -12,10 +12,10 @@ struct Pinned<T, a: Loc> { g: Grant<T, a, 1> }
 impl<T, a: Loc> Place<T, a> for Pinned<T, a> {
     type C = Heap;
     logic fn ready(self: Snap<Self>) -> Prop { <Grant<T, a, 1> as Place<T, a>>::ready(self.g) }
-    logic fn value(self: Snap<Self>) -> Snap<T> { <Grant<T, a, 1> as Place<T, a>>::value(self.g) }
-    logic fn load_ok(self: Snap<Self>)
-        -> @(Self::ready(self) ==> reads<Heap, T>(stakes<Heap>(self), a, Self::value(self)))
-    { <Grant<T, a, 1> as Place<T, a>>::load_ok(self.g) }   // stakes<Heap>(self) is stakes<Heap>(self.g)
+    logic fn value(self: Snap<Self>, h: @(Self::ready(self))) -> Snap<T> { <Grant<T, a, 1> as Place<T, a>>::value(self.g, h) }
+    logic fn load_ok(self: Snap<Self>, h: @(Self::ready(self)))
+        -> @(reads<Heap, T>(stakes<Heap>(self), a, Self::value(self, h)))
+    { <Grant<T, a, 1> as Place<T, a>>::load_ok(self.g, h) }   // stakes<Heap>(self) is stakes<Heap>(self.g)
 }
 
 fn main() -> u32 needs(Heap, Abort) {

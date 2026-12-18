@@ -247,7 +247,9 @@ every assignment: `p = e` on an initialized place installs the new value
 first and then drops the old one. For memory this is a `replace` followed
 by the drop, so a Corp's books hold, with the new value, while the
 destructor runs arbitrary code. It replaces chapter 14's drop-then-store
-row and `values.open.assign`'s "drops the old value first", and makes
+row, chapter 13's "Elaboration writes the drop of an old value before it"
+(`core.check.assign`), and `values.open.assign`'s "drops the old value
+first", and makes
 array elements (`values.element.move`) no longer a special case. If the old value is
 linear, the assignment is an error, as for a field or an element.
 `replace(&mut place, new)` returns the old value instead of dropping it.
@@ -265,17 +267,17 @@ can be written implements `PlaceMut`:
 pub trait Place<T: ?Discard, a: Loc> {
     type C: Corp;
     logic fn ready(self: Snap<Self>) -> Prop;
-    logic fn value(self: Snap<Self>) -> Snap<T>;
-    logic fn load_ok(self: Snap<Self>)
-        -> @(Self::ready(self) ==> reads<Self::C, T>(stakes<Self::C>(self), a, Self::value(self)));
+    logic fn value(self: Snap<Self>, h: @(Self::ready(self))) -> Snap<T>;
+    logic fn load_ok(self: Snap<Self>, h: @(Self::ready(self)))
+        -> @(reads<Self::C, T>(stakes<Self::C>(self), a, Self::value(self, h)));
 }
 pub trait PlaceMut<T: ?Discard, a: Loc>: Place<T, a> {
     logic fn set(self: Snap<Self>, v: Snap<T>) -> Snap<Self>;
-    logic fn store_ok(self: Snap<Self>, v: Snap<T>)
-        -> @(Self::ready(self) ==> writes<Self::C, T>(stakes<Self::C>(self), a, v,
+    logic fn store_ok(self: Snap<Self>, v: Snap<T>, h: @(Self::ready(self)))
+        -> @(writes<Self::C, T>(stakes<Self::C>(self), a, v,
                                                        stakes<Self::C>(Self::set(self, v))));
     logic fn set_ready(self: Snap<Self>, v: Snap<T>) -> @(Self::ready(Self::set(self, v)));
-    logic fn set_value(self: Snap<Self>, v: Snap<T>) -> @(Self::value(Self::set(self, v)) === v);
+    logic fn set_value(self: Snap<Self>, v: Snap<T>) -> @(Self::value(Self::set(self, v), Self::set_ready(self, v)) === v);
     logic fn set_frame(self: Snap<Self>, v: Snap<T>)
         -> @(frame<Self::C>(Self::set(self, v)) === frame<Self::C>(self));
 }
@@ -322,11 +324,11 @@ permission:
 ```
 impl<T: ?Discard> Ptr<T> {
     fn via<a: Loc, P: Place<T, a>>(self, c: &P) -> (e: &T)
-        needs(@(self.loc === a), @(P::ready(snap!(c))))
-        gives(@(snap!(e) === P::value(snap!(c))))
+        needs(@(self.loc === a), r: @(P::ready(snap!(c))))
+        gives(@(snap!(e) === P::value(snap!(c), r)))
     fn via_mut<a: Loc, P: PlaceMut<T, a>>(self, c: &mut P) -> (e: &mut T)
-        needs(@(self.loc === a), @(P::ready(snap!(c))))
-        gives(@(snap!(e) === P::value(snap!(c))),
+        needs(@(self.loc === a), r: @(P::ready(snap!(c))))
+        gives(@(snap!(e) === P::value(snap!(c), r)),
               @(snap!(final!(c)) === P::set(snap!(c), snap!(final!(e)))))
 }
 ```
@@ -368,9 +370,9 @@ permission (`PointsTo` and `Uninit` go). `slot` may be read anywhere.
 Assigning it outside `std::heap` is rejected: `st` mentions it, so the
 assignment opens the struct (`values.open.dependent`), and `st` cannot be
 proved again without the private `s`. In logic, `ready(g)` below abbreviates
-`<Grant<T, a, f> as Place<T, a>>::ready(snap!(g))`, and `value(g)` likewise.
+`<Grant<T, a, f> as Place<T, a>>::ready(snap!(g))`, and `value(g, h)` likewise.
 Heap implements `Place<T, a>` for every `Grant<T, a, f>`, with `ready(g)`
-true when `g.slot` is `Init(v)` and `value(g)` that `v`, and `PlaceMut<T,
+true when `g.slot` is `Init(v)` and `value(g, h)` that `v`, and `PlaceMut<T,
 a>` for `Grant<T, a, 1>`. Heap's books key cells by logical address, so
 two zero-sized cells are two cells with two ghost records. `init` is a
 `store`, `take` is the machine `take`, and reading through `via` borrows
@@ -381,23 +383,30 @@ std's Heap functions are checked code over `foundation`'s operations:
 ```
 fn init<T: ?Discard, a: Loc>(p: Ptr<T>, g: Grant<T, a, 1>, x: T) -> (h: Grant<T, a, 1>)
     needs(@(p.loc === a), @(!ready(g)))
-    gives(@(h.slot === Slot::Init(snap!(x))), @(ready(h)), @(value(h) === snap!(x)))
+    gives(@(h.slot === Slot::Init(snap!(x))), r: @(ready(h)), @(value(h, r) === snap!(x)))
 fn take<T: ?Discard, a: Loc>(p: Ptr<T>, g: Grant<T, a, 1>) -> (x: T, h: Grant<T, a, 1>)
-    needs(@(p.loc === a), @(ready(g)))
-    gives(@(snap!(x) === value(g)), @(h.slot === Slot::Uninit), @(!ready(h)))
+    needs(@(p.loc === a), r: @(ready(g)))
+    gives(@(snap!(x) === value(g, r)), @(h.slot === Slot::Uninit), @(!ready(h)))
 fn halves<T: ?Discard, a: Loc>(g: Grant<T, a, 1>) -> (l: Grant<T, a, HALF>, r: Grant<T, a, HALF>)
     gives(@(l.slot === g.slot), @(r.slot === g.slot),
-          @(ready(l) === ready(g)), @(ready(r) === ready(g)),
-          @(value(l) === value(g)), @(value(r) === value(g)))
+          @(ready(l) === ready(g)), @(ready(r) === ready(g)))
 fn whole<T: ?Discard, a: Loc>(l: Grant<T, a, HALF>, r: Grant<T, a, HALF>) -> (h: Grant<T, a, 1>)
     needs(@(l.slot === r.slot))
-    gives(@(h.slot === l.slot), @(ready(h) === ready(l)), @(value(h) === value(l)))
+    gives(@(h.slot === l.slot), @(ready(h) === ready(l)))
 ```
 
 The Place-form facts are given so that a caller never has to open Heap's
 `ready` or `value`, whose bodies are sealed outside `std::heap`
 (`logic.unfold.privacy`). Heap also exports the lemma that `ready(g)` holds
-exactly when `g.slot` is `Init`, and that `value(g)` is its payload.
+exactly when `g.slot` is `Init`, and that `value(g, h)` is its payload
+for any proof `h`. That lemma carries a value from one Grant to another
+whose `slot` is equal, so `halves` and `whole` state only `slot` and
+`ready`: they never promise anything about the value of an empty cell.
+
+`value` takes a proof of `ready` because an empty cell has no value:
+logic functions are total, and for an arbitrary `T`, which may have proof
+fields, no stand-in value of type `T` need exist. The Lean model states it
+the same way.
 
 **Allocation.** The root permission `Heap` (`perm.root`, which today
 authorizes obtaining a block from the system allocator) becomes the type
@@ -495,9 +504,10 @@ Needs milestone M1 finished and RFC 0080 built (with `Deed` renamed
 | 1e | Environment: the `env.birth` module check, birth and retire; std's system allocator binding | 1c | 4-6 |
 | 1f | std `Heap`: `Grant`, its books, `Place` impls, `init`/`take`/`halves`/`whole`/`try_alloc`/`alloc`/`free` as checked code; the root `Heap` becomes the Corp | 1c, 1d, 1e | 15-25 |
 | 1g | Lending a `Grant` as chapter 10's `Ref<k, T>`/`RefMut<k, T>` | 1f | 8-12 |
+| 1i | Assignment order (`mach.assign`) in elaboration, chapters 3, 13 and 14; an elaboration test that checks the generated order (`replace`, then `drop`), since no run result can tell the two orders apart; a Lean differential over the same programs | 1a | 4-6 |
 | 1h | The range permission (`Grant` over `n` cells, `Seq` state), once Q4 is decided: what `Vec` needs | 1f | 10-15 |
 
-About 80 to 130 agent-hours in all; with three agents the critical path
+About 85 to 135 agent-hours in all; with three agents the critical path
 (1a, 1b, 1c, 1f, then 1g and 1h side by side) is about 50 to 65. 1d and 1e
 run beside 1c. The main risk is 1f: Heap's proofs are the first large
 proofs written in Proverb over a logical memory, and the spike found gaps
@@ -564,7 +574,8 @@ force until then):
 
 - retired: `mem.deeds`, `mem.frac` (moves to `heap.grant`), `mem.class`,
   `mem.vacate`, `mem.abandon`, and the cell items of `mem.trusted`;
-- outside chapter 9: `values.open.assign` and chapter 14's row for `p = e`
+- outside chapter 9: `values.open.assign`, `core.check.assign`'s note on
+  where elaboration puts the drop, and chapter 14's row for `p = e`
   (assignment replaces, then drops: `mach.assign`); `values.element.move`
   keeps its order, now the general one;
 - revised: `mem.cell.owns` (a Grant's value holds what it holds, as

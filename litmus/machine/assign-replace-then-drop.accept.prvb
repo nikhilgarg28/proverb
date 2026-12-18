@@ -1,4 +1,4 @@
-//~ question: Does assignment install the new value before dropping the old one, the same for a local's field and for a heap place?
+//~ question: Does one assignment through `&mut` work the same for a local's field and for a heap place?
 //~ spec: mach.assign
 //~ rfc: 0082
 
@@ -7,7 +7,7 @@ use std::perm::Abort;
 
 struct Res { n: u32 }
 impl Drop for Res {
-    fn drop(&mut self) { }                         // runs after the new value is in place
+    fn drop(&mut self) { }                         // no run result shows the order; step 1i's elaboration test checks it
 }
 struct Holder { r: Res }
 
