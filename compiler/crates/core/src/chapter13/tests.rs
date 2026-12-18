@@ -40,12 +40,6 @@ fn the_exported_corpus_reads_and_writes_back_unchanged() {
     let prelude_json = read(&corpus().join("prelude.json"));
     let prelude: Program = from_json(&mut st, prelude_json.clone());
     assert_eq!(to_json(&mut st, &prelude), prelude_json);
-    assert!(
-        prelude
-            .trusted
-            .iter()
-            .any(|(name, _)| name == "Deed::create")
-    );
     let mut count = 0;
     let mut paths: Vec<_> = std::fs::read_dir(corpus())
         .expect("the corpus directory")
@@ -800,7 +794,8 @@ fn moving_a_signature_preserves_associated_bindings() {
         name: "entry".into(),
         ty: LogicalTy::Ty { r#type: model },
     });
-    sig.params.push(("subject".into(), (super::Mode::Val, subject)));
+    sig.params
+        .push(("subject".into(), (super::Mode::Val, subject)));
     let expected = to_json(&mut from, &sig);
     sig.ids(&mut Moved::new(&from, &mut into));
     assert_eq!(to_json(&mut into, &sig), expected);
@@ -872,8 +867,8 @@ fn transport_program(
     let logical =
         |t: serde_json::Value| serde_json::json!({"logical": {"ty": {"ty": {"type": t}}}});
     let json = serde_json::json!({
-        "definitions": [], "enums": [], "traits": [], "impls": [], "perms": [],
-        "records": [], "trusted": [], "erasedFns": [],
+        "definitions": [], "enums": [], "traits": [], "impls": [],
+        "erasedFns": [],
         "structs": [
             {"name": "Tag", "typeParams": [], "indices": ["i"], "fields": [["b", "bool"]],
              "plain": true},
@@ -950,8 +945,8 @@ fn seal_program_alone(st: &mut Store, decl: serde_json::Value, module: Option<&s
         .unwrap()
         .extend(decl.as_object().unwrap().clone());
     let json = serde_json::json!({
-        "definitions": [], "enums": [], "traits": [], "impls": [], "perms": [],
-        "records": [], "trusted": [], "erasedFns": [],
+        "definitions": [], "enums": [], "traits": [], "impls": [],
+        "erasedFns": [],
         "structs": [d],
         "fns": [["make", {
             "typeParams": [], "generic": [], "params": [], "needs": [],
@@ -1115,8 +1110,8 @@ fn bind_program(
         "value": refl,
         "rest": {"ret": {"o": {"const": {"c": "unit"}}, "gives": []}}}}}});
     let json = serde_json::json!({
-        "definitions": [], "enums": [], "traits": [], "impls": [], "perms": [],
-        "records": [], "trusted": [], "erasedFns": [],
+        "definitions": [], "enums": [], "traits": [], "impls": [],
+        "erasedFns": [],
         "structs": [{"name": "L", "typeParams": [], "indices": [], "plain": true,
                      "fields": [["n", {"logical": {"ty": {"ty": {"type": nat_json()}}}}], ["b", "bool"]]}],
         "fns": [["g", {
@@ -1155,8 +1150,8 @@ fn bind_names_the_logical_value_in_a_place() {
 fn logical_result_program(st: &mut Store, given: &str) -> Program {
     let tag = |i: &str| named_json("Tag", i);
     let json = serde_json::json!({
-        "definitions": [], "enums": [], "traits": [], "impls": [], "perms": [],
-        "records": [], "trusted": [], "erasedFns": [],
+        "definitions": [], "enums": [], "traits": [], "impls": [],
+        "erasedFns": [],
         "structs": [{"name": "Tag", "typeParams": [], "indices": ["i"], "fields": [["b", "bool"]],
                      "plain": true}],
         "fns": [["make", {
@@ -1201,8 +1196,8 @@ fn an_ill_formed_entry_is_named_in_the_error() {
     let refl = serde_json::json!({"app": {"f": {"app": {"f": {"const": {"levels": [1], "name": "Eq.refl"}},
                                   "a": nat_json()}}, "a": var_json("a")}});
     let json = serde_json::json!({
-        "definitions": [], "enums": [], "traits": [], "impls": [], "perms": [],
-        "records": [], "trusted": [], "erasedFns": [], "structs": [],
+        "definitions": [], "enums": [], "traits": [], "impls": [],
+        "erasedFns": [], "structs": [],
         "fns": [["g", {
             "typeParams": [], "generic": [["a", {"ty": {"type": nat_json()}}]],
             "params": [],
@@ -1239,8 +1234,8 @@ fn bind_index_program(st: &mut Store, proofs: Vec<serde_json::Value>) -> Program
         .collect();
     let pt = serde_json::json!({"field": {"p": {"loc": {"x": "p"}}, "f": "t"}});
     let json = serde_json::json!({
-        "definitions": [], "enums": [], "traits": [], "impls": [], "perms": [],
-        "records": [], "trusted": [], "erasedFns": [],
+        "definitions": [], "enums": [], "traits": [], "impls": [],
+        "erasedFns": [],
         "structs": [
             {"name": "Tag", "typeParams": [], "indices": ["i"], "fields": [["b", "bool"]], "plain": true},
             {"name": "Pair", "typeParams": [], "indices": ["m"], "plain": true,
@@ -1341,8 +1336,8 @@ fn scope_program(
     end["generic"] = serde_json::json!([["k", {"ty": {"type": nat_json()}}]]);
     end["scopeExit"] = serde_json::json!(true);
     let json = serde_json::json!({
-        "definitions": [], "enums": [], "traits": [], "impls": [], "perms": [],
-        "records": [], "trusted": [], "erasedFns": [],
+        "definitions": [], "enums": [], "traits": [], "impls": [],
+        "erasedFns": [],
         "structs": [{"name": "A", "typeParams": [], "indices": ["i"],
                      "fields": [["_seal", unit]], "plain": true, "phantom": true}],
         "fns": [["begin", begin], ["end", end],

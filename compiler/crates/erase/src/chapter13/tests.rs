@@ -44,8 +44,6 @@ fn chain_rest(s: &mut c::Stmt) -> Option<&mut c::Stmt> {
         S::Var { rest, .. }
         | S::Assign { rest, .. }
         | S::LetE { rest, .. }
-        | S::Take { rest, .. }
-        | S::Put { rest, .. }
         | S::Unpack { rest, .. }
         | S::Destruct { rest, .. }
         | S::Pack { rest, .. }

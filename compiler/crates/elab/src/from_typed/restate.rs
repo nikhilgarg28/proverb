@@ -371,13 +371,6 @@ pub(super) fn runtime(
     // the implementation's precondition before making the concrete call.
     let mut largs = Vec::new();
     for (i, n) in contract.needs.iter_mut().enumerate() {
-        if n.perm {
-            largs.push(c::LArg::Perm {
-                k: n.name.clone(),
-                mode: n.mode,
-            });
-            continue;
-        }
         let mut proof = Term::Var { x: n.name.clone() };
         if let Some(sites) = opened.get(&Slot::Need(i))
             && let c::LogicalTy::Ty { r#type } = &mut n.ty
