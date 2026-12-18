@@ -1,0 +1,7 @@
+//~ question: Is death evidence a sealed indexed proposition (a program with `forward`)?
+//~ spec: life.rules, logic.prop
+
+
+        use std::lifetime::{Dead, Lifetime};
+        logic fn forward<k: Lifetime, other: Lifetime>(evidence: @Dead(k)) -> @Dead(other) { evidence } //~ error[P0312]: this proof could not be checked against the declared result
+    

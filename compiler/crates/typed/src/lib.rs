@@ -64,6 +64,10 @@ pub struct TypedDecl {
     /// in): each path's item, std only.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub langs: Vec<(PathId, String)>,
+    /// Direct body dependencies of explicit `unfold!` expressions, in
+    /// first-use order. Only the expression itself licenses proof transport.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub opened_bodies: Vec<PathId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -121,6 +125,10 @@ pub struct TyParam {
     /// `T: Copy`: a value of the parameter is copied, not moved.
     #[serde(default)]
     pub copy: bool,
+    /// `T: Logical`, written or through a supertrait (`Charter`): a value
+    /// of the parameter is a logical value (`types.logical`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub logical: bool,
 }
 
 /// `Trait<T..>` as a bound or an implemented trait.
@@ -181,12 +189,20 @@ pub struct Need {
 /// permission), which may mention the parameters, `result` and `final x`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Give {
+    /// Accessor evidence mentioning a final place is bound when the
+    /// caller releases the result, not when the accessor yields it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub at_release: bool,
     pub local: LocalId,
     pub ty: TyId,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct FnAttrs {
+    /// Generated definition of a structural model comparison. This is
+    /// provenance from derive expansion, never a source attribute.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub structural_comparison: bool,
     pub erased: bool,
     pub trusted: bool,
     pub c_abi: bool,
@@ -259,6 +275,8 @@ pub struct FieldDecl {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StructDecl {
+    #[serde(default)]
+    pub c_abi: bool,
     pub type_params: Vec<TyParam>,
     pub indices: Vec<LogicalParam>,
     pub fields: Vec<FieldDecl>,
@@ -410,6 +428,20 @@ pub struct Expr {
     pub kind: ExprKind,
 }
 
+impl Expr {
+    /// Whether this operand can require statements before the containing
+    /// call or aggregate. Even a place can invoke an indexer or accessor.
+    pub fn may_emit(&self) -> bool {
+        match &self.kind {
+            ExprKind::Lit(_) | ExprKind::FnItem(_) => false,
+            ExprKind::Use { place, .. } | ExprKind::Borrow { place, .. } => {
+                !matches!(place.kind, ExprKind::Local(_))
+            }
+            _ => true,
+        }
+    }
+}
+
 /// A literal, typed after literal fallback.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -466,6 +498,8 @@ pub enum LogicOp {
     Shr,
     /// `!a` on an `Int`: `-a - 1`
     Complement,
+    /// The logical Nat shared by usize::BITS and isize::BITS (ops.by.prop).
+    PointerWidth,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -504,6 +538,10 @@ pub enum ImplRef {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Callee {
     pub item: PathId,
+    /// Permissions and explicitly bound step proofs by position in `gives`.
+    /// Even an unnamed permission output introduces a new local.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outputs: Vec<(usize, Give)>,
     pub types: Vec<TyId>,
     pub logical: Vec<Expr>,
     /// One per bound of the callee and of its trait, in declaration order.
@@ -571,6 +609,22 @@ pub enum Link {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub enum PrimProof {
+    Term(Box<Expr>),
+    By(Procedure),
+}
+
+/// Select only this procedure for an obligation. Search for an ordinary
+/// proof hole may use more facts than a named procedure admits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Procedure {
+    Compute,
+    Linear,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum ExprKind {
     // Values and places.
     Lit(Lit),
@@ -588,6 +642,8 @@ pub enum ExprKind {
         base: Box<Expr>,
         index: Box<Expr>,
         via: Option<Callee>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        proof: Option<PrimProof>,
     },
     /// `base[start..end]` on a built-in array or slice (`elab.element`):
     /// the range place, a slice. A missing start is 0 and a missing end
@@ -596,6 +652,8 @@ pub enum ExprKind {
         base: Box<Expr>,
         start: Option<Box<Expr>>,
         end: Option<Box<Expr>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        proof: Option<PrimProof>,
     },
     /// `base.len()` on a built-in array, slice or `str`: its length, a
     /// `usize`.
@@ -613,7 +671,7 @@ pub enum ExprKind {
         mode: UseMode,
         place: Box<Expr>,
     },
-    /// `&p` or `&mut p`, written or automatic, as an argument: the
+    /// `&p` or `&mut p`, written or automatic, as an argument or match scrutinee: the
     /// language has no reference types, so its type is the place's.
     Borrow {
         mode: Mode,
@@ -650,7 +708,7 @@ pub enum ExprKind {
         /// The proof of its obligation given with `by` (RFC 0036), role
         /// `Proof`; `None` when it is found (a hole).
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        proof: Option<Box<Expr>>,
+        proof: Option<PrimProof>,
     },
 
     // Calls: a method, an overloaded operator and an overloaded form are
@@ -668,10 +726,21 @@ pub enum ExprKind {
     },
     Cast {
         value: Box<Expr>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        proof: Option<PrimProof>,
     },
 
     // Control.
-    /// `place = value`; a compound assignment is written out as one.
+    /// Evaluate the place once, read its value, apply the primitive
+    /// operation and write back to the same place (`ops.by.target`).
+    CompoundAssign {
+        place: Box<Expr>,
+        op: PrimOp,
+        rhs: Box<Expr>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        proof: Option<PrimProof>,
+    },
+    /// `place = value`.
     Assign {
         place: Box<Expr>,
         value: Box<Expr>,
@@ -793,6 +862,15 @@ pub enum ExprKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         within: Option<Box<ForWithin>>,
     },
+    /// Compiler-selected shared lending. The key and its capability
+    /// are distinct locals even when the key has no source name.
+    Lend {
+        place: Box<Expr>,
+        key: LocalId,
+        pin: LocalId,
+        reference: LocalId,
+        body: Block,
+    },
     /// `using<K> (h, ..) as P { body }` (RFC 0030): one head or several.
     Using {
         key: Option<Pat>,
@@ -877,6 +955,10 @@ pub enum ExprKind {
         args: Vec<Expr>,
     },
     Assume(Box<Expr>),
+    /// `decide!(p)` (`logic.decide`): the `bool` that decides the
+    /// proposition `p`, a comparison of numbers or of `bool`s or a
+    /// connective of such; `true` exactly when `p` holds.
+    Decide(Box<Expr>),
     Model(Box<Expr>),
     Snap(Box<Expr>),
     /// `final!(x)`: the model of what `x` holds when its exclusive borrow
@@ -892,6 +974,12 @@ pub enum ExprKind {
         name: String,
         args: Vec<Expr>,
     },
+    /// `prove!(p) by procedure` requires that procedure's certificate.
+    /// It cannot fall back to the search for an ordinary proof hole.
+    ByProcedure(Procedure, Box<Expr>),
+    /// `prove!(P) by e`. The outer type requires P and the supplied
+    /// expression retains its own type, even for another proof request.
+    ByProof(Box<Expr>),
 }
 
 /// An entry of a loop's `gives` (`ops.loop.gives`): its proof's type,
@@ -913,9 +1001,14 @@ pub enum Entry {
     Hole,
     /// A proof written at the call (role `Proof`).
     Given(Box<Expr>),
-    /// A permission, with its exact type at this call: the value consumed
-    /// or borrowed is chosen from what is in scope.
-    Perm { ty: TyId, mode: Mode },
+    /// A permission, with its exact type at this call.
+    Perm {
+        ty: TyId,
+        mode: Mode,
+        /// A written `#` argument reserves its local before implicit lookup.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        explicit: Option<LocalId>,
+    },
 }
 
 /// A primitive operator (`ops.split`): binary `+ - * / % << >> & | ^`
@@ -1117,6 +1210,16 @@ pub enum LenKey {
     Param(String),
 }
 
+/// A proof or a nonempty tuple consisting entirely of proofs has no
+/// runtime representation. A unit or mixed tuple is not a proof.
+pub fn is_evidence(tys: &[Ty], id: TyId) -> bool {
+    match &tys[id.0 as usize] {
+        Ty::Proof(_) => true,
+        Ty::Tuple(parts) => !parts.is_empty() && parts.iter().all(|&p| is_evidence(tys, p)),
+        _ => false,
+    }
+}
+
 impl TypedDecl {
     pub fn ty(&self, id: TyId) -> &Ty {
         &self.tys[id.0 as usize]
@@ -1142,6 +1245,7 @@ mod tests {
         let decl = TypedDecl {
             lang: None,
             langs: vec![],
+            opened_bodies: vec![],
             path: PathId(0),
             paths: vec!["app::main".into()],
             file: 0,

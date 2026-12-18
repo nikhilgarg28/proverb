@@ -1,0 +1,13 @@
+[package]
+name = "proverb-c-headers"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+description = "Checking C import blocks against their headers with the target C compiler"
+
+[dependencies]
+proverb-target = { path = "../target_config" }
+proverb-syntax = { path = "../syntax" }
+proverb-resolve = { path = "../resolve" }
+proverb-types = { path = "../types" }
+proverb-elab = { path = "../elab" }

@@ -11,7 +11,7 @@ impl Iterator for Countdown {
     type Item = u32;
     type Needs = ();
     logic fn step(b: ModelOf<Self>, item: ModelOf<Option<u32>>, a: ModelOf<Self>) -> Prop {
-        if b.n === 0 { item === None && a === b }
+        if decide!(b.n === 0) { item === None && a === b }
         else { item === Some(b.n) && a.n + 1 === b.n }
     }
     // claims the count never changes, which a step breaks
@@ -19,11 +19,11 @@ impl Iterator for Countdown {
     logic fn within_start(o: ModelOf<Self>) -> @(o.n === o.n) { _ }
     logic fn within_step(o: ModelOf<Self>, b: ModelOf<Self>, item: ModelOf<Option<u32>>,
         a: ModelOf<Self>, w: @(b.n === o.n),
-        s: @(if b.n === 0 { item === None && a === b } else { item === Some(b.n) && a.n + 1 === b.n }))
+        s: @(if decide!(b.n === 0) { item === None && a === b } else { item === Some(b.n) && a.n + 1 === b.n }))
         -> @(a.n === o.n) { _ } //~ error[P0312]: cannot prove
     fn next(&mut self) -> (item: Option<u32>)
         needs(&())
-        gives(@(if self.n === 0 { item === None && final!(self) === self }
+        gives(@(if decide!(self.n === 0) { item === None && final!(self) === self }
                 else { item === Some(self.n) && final!(self).n + 1 === self.n }))
     {
         if h: self.n == 0 { None }

@@ -1,20 +1,38 @@
 // Generic logic fns: type arguments, witnesses of known implementations,
 // a bound passed on, an associated type in the result, and `unfold!`.
 //~ exit 42
-trait Size { logic fn size(a: Self) -> Nat; }
-impl Size for Nat { logic fn size(a: Nat) -> Nat { a + 1 } }
+// Runtime type parameters appear in logical signatures as their models,
+// and logical ones are `Logical` (owner decision 4).
+use std::logical::ModelOf;
+trait Size {
+    logic fn size(a: ModelOf<Self>) -> Nat;
+    logic fn size_eq(a: ModelOf<Self>) -> @(Self::size(a) === Self::size(a));
+}
+impl Size for Nat {
+    logic fn size(a: Nat) -> Nat { a + 1 }
+    logic fn size_eq(a: Nat) -> @(<Nat as Size>::size(a) === unfold!(<Nat as Size>::size(a))) {
+        prove!(<Nat as Size>::size(a) === unfold!(<Nat as Size>::size(a)))
+    }
+}
 
-trait Widen<B> {
+trait Widen<B: Logical + Copy>: Logical {
     type Out;
     logic fn widen(a: Self, b: B) -> Out;
+    logic fn widen_eq(a: Self, b: B) -> @(Self::widen(a, b) === Self::widen(a, b));
 }
-impl Widen<Nat> for Nat { type Out = Nat; logic fn widen(a: Nat, b: Nat) -> Nat { a + b } }
+impl Widen<Nat> for Nat {
+    type Out = Nat;
+    logic fn widen(a: Nat, b: Nat) -> Nat { a + b }
+    logic fn widen_eq(a: Nat, b: Nat) -> @(<Nat as Widen<Nat>>::widen(a, b) === unfold!(<Nat as Widen<Nat>>::widen(a, b))) {
+        prove!(<Nat as Widen<Nat>>::widen(a, b) === unfold!(<Nat as Widen<Nat>>::widen(a, b)))
+    }
+}
 
-logic fn twice<T: Size>(t: T) -> Nat { T::size(t) + T::size(t) }
+logic fn twice<T: Size>(t: ModelOf<T>) -> Nat { T::size(t) + T::size(t) }
 
-logic fn through<T: Size>(t: T) -> Nat { twice(t) }
+logic fn through<T: Size>(t: ModelOf<T>) -> Nat { unfold!(twice(t)) }
 
-logic fn wide<A: Widen<B>, B>(a: A, b: B) -> A::Out { A::widen(a, b) }
+logic fn wide<A: Widen<B> + Copy, B: Logical + Copy>(a: A, b: B) -> A::Out { A::widen(a, b) }
 
 fn sizes(x: u32) -> u32 needs(@(twice(3) === 8)) { x }
 
@@ -31,4 +49,12 @@ fn unfolded<T: Size>(t: T) -> T needs(@(T::size(t) === 1)) {
     t
 }
 
-fn main() -> u32 { widened(passed(sizes(42u32))) }
+fn main() -> u32 {
+    let _size3 = <Nat as Size>::size_eq(3);
+    let _size1 = <Nat as Size>::size_eq(1);
+    let _widen2 = <Nat as Widen<Nat>>::widen_eq(2, 3);
+    let size_eq = prove!(twice(3) === unfold!(twice(3)));
+    let through_eq = prove!(through(1) === unfold!(through(1)));
+    let wide_eq = prove!(wide<Nat, Nat>(2, 3) === unfold!(wide<Nat, Nat>(2, 3)));
+    widened(passed(sizes(42u32)))
+}

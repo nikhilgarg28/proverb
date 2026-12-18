@@ -1,0 +1,11 @@
+//~ question: Is a short-circuit operand that changes live permissions on only one path rejected?
+//~ spec: elab.join, values.open.join
+//~ rfc: 0080
+
+
+        use std::lifetime::{Alive, Lifetime};
+        fn check<k: Lifetime>(own: Alive<k>) -> bool gives(Alive<k>) { true }
+        fn run<k: Lifetime>(try_it: bool) -> bool needs(own: Alive<k>) gives(Alive<k>) {
+            try_it && check(own) //~ error[P0310]: a place used after its value is moved out
+        }
+    

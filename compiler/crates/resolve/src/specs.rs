@@ -525,11 +525,7 @@ fn same_marks(
         let d = if spec_file == file {
             d.also(at, "the spec's declaration")
         } else {
-            d.related(
-                &proverb_syntax::Source::new(&s.path, &s.text),
-                at,
-                "the spec's declaration",
-            )
+            d.related(&s.source(), at, "the spec's declaration")
         };
         out.push(file, d);
     }

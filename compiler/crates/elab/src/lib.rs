@@ -16,19 +16,18 @@
 
 mod cleanup;
 pub mod codes;
+pub mod diagnostics;
 pub mod from_source;
 pub mod from_typed;
 mod logic;
-pub mod logical_access;
 mod lower;
 mod permissions;
 mod replay;
 mod source_std;
-pub mod std_coverage;
 
 use proverb_core::{EnumDecl, Linkage, Program, StructDecl};
 use proverb_resolve::{FileId, ItemId, Resolved};
-use proverb_syntax::{Diagnostic, Kind as SyntaxKind, Source};
+use proverb_syntax::{Diagnostic, Kind as SyntaxKind};
 use proverb_types::replay::{Reuse, SourceCache};
 use proverb_types::ty::FastMap;
 use proverb_types::{AdtKind, Checked, FnId, Kind};
@@ -74,10 +73,7 @@ impl Elaborated {
         let mut out = String::new();
         for (file, d) in &self.diags {
             let f = resolved.world.file(*file);
-            out.push_str(&proverb_syntax::render_text(
-                &Source::new(&f.path, &f.text),
-                d,
-            ));
+            out.push_str(&proverb_syntax::render_text(&f.source(), d));
             out.push('\n');
         }
         out
@@ -268,7 +264,7 @@ pub(crate) fn pending_bounds(
                 let represented = traits
                     && matches!(def, Some(Def::Item(id)) if
                         resolved.world.item(id).kind == proverb_resolve::ItemKind::Interface
-                        && !resolved.world.is_std_item(id, "perm", "Fungible"));
+                        && !resolved.world.is_lang(id, "fungible"));
                 if !matches!(named, Some("Copy" | "Discard")) && !represented {
                     return Some(b.span());
                 }
@@ -505,10 +501,8 @@ fn run(
         let f = &sigs.fns[id as usize];
         let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
         logic::charter::has_index_requirement(resolved, f, decl)
-    }) && let Some(&charter) = sigs
-        .traits
-        .keys()
-        .find(|&&id| resolved.world.is_std_item(id, "perm", "Charter"))
+    }) && let Some(charter) = resolved.world.lang_item("charter")
+        && sigs.traits.contains_key(&charter)
     {
         // These signatures use the checked logical telescope even when no
         // source operation needs a Charter implementation.
@@ -590,13 +584,13 @@ fn run(
                     return None;
                 }
                 match f.name.as_str() {
-                    "deref" if resolved.world.is_std_item(reference, "lifetime", "Ref") => {
+                    "deref" if resolved.world.is_lang(reference, "ref") => {
                         Some(Intrinsic::BorrowSharedRef)
                     }
-                    "deref_mut" if resolved.world.is_std_item(reference, "lifetime", "RefMut") => {
+                    "deref_mut" if resolved.world.is_lang(reference, "ref_mut") => {
                         Some(Intrinsic::BorrowMutableRef)
                     }
-                    "freeze" if resolved.world.is_std_item(reference, "lifetime", "RefMut") => {
+                    "freeze" if resolved.world.is_lang(reference, "ref_mut") => {
                         Some(Intrinsic::FreezeMutableRef)
                     }
                     _ => None,
@@ -813,7 +807,10 @@ fn run(
                 });
             continue;
         }
-        if !names.items.contains_key(id) || (adt.logical && names.deed_records.contains(id)) {
+        if !names.items.contains_key(id)
+            || (adt.logical && names.deed_records.contains(id))
+            || logic::pure_record(checked, adt)
+        {
             continue;
         }
         let at = resolved.world.item(*id).name_span;
@@ -841,9 +838,7 @@ fn run(
             && adt.bounds.iter().all(|bound| {
                 bound.arguments.is_empty()
                     && matches!(sigs.interner.global_kind(bound.receiver), Kind::Param(_))
-                    && resolved
-                        .world
-                        .is_std_item(bound.interface, "perm", "Charter")
+                    && resolved.world.is_lang(bound.interface, "charter")
             });
         if let Some(span) = pending_bounds(
             resolved,
@@ -888,9 +883,9 @@ fn run(
         match adt.kind {
             AdtKind::Struct => {
                 use proverb_core::syntax::StructRepresentation;
-                let representation = if resolved.world.is_std_item(*id, "lifetime", "Ref") {
+                let representation = if resolved.world.is_lang(*id, "ref") {
                     StructRepresentation::SharedReference
-                } else if resolved.world.is_std_item(*id, "lifetime", "RefMut") {
+                } else if resolved.world.is_lang(*id, "ref_mut") {
                     StructRepresentation::MutableReference
                 } else {
                     StructRepresentation::Ordinary
@@ -949,11 +944,7 @@ fn run(
                         None => {
                             diags.push((
                                 adt.file,
-                                codes::not_yet(
-                                    f.span,
-                                    "this field's type",
-                                    "a field of a type the core cannot hold yet",
-                                ),
+                                codes::not_yet(f.span, "this field's type", "this field type"),
                             ));
                             ok = false;
                         }
@@ -1005,7 +996,7 @@ fn run(
                                     codes::not_yet(
                                         v.span,
                                         "this variant's payload",
-                                        "a payload of a type the core cannot hold yet",
+                                        "this variant payload type",
                                     ),
                                 ));
                                 ok = false;
@@ -1097,11 +1088,7 @@ fn run(
                 None => {
                     diags.push((
                         item.file,
-                        codes::not_yet(
-                            item.name_span,
-                            "alias target",
-                            "an extern alias target outside the core fragment",
-                        ),
+                        codes::not_yet(item.name_span, "alias target", "this extern alias target"),
                     ));
                     continue;
                 }
@@ -1519,10 +1506,11 @@ fn run(
         ) {
             diags.push((
                 tr.file,
-                codes::not_yet(
+                Diagnostic::new(
+                    codes::NOT_YET,
+                    "this trait bound is not supported in executable code yet",
                     span,
-                    "declared here",
-                    "an unsupported trait declaration requirement",
+                    "required by this declaration",
                 ),
             ));
             continue;
@@ -1609,7 +1597,7 @@ fn run(
         for a in tr.associated.iter().filter(|a| !a.logical) {
             let source = resolved.world.file(tr.file).parsed.tree.node(a.node);
             if a.indexed
-                || a.value.is_some()
+                || (a.value.is_some() && !tr.ordinary_parameters())
                 || pending_bounds(resolved, tr.file, source, true, &[], false).is_some()
             {
                 diags.push((
@@ -1646,14 +1634,12 @@ fn run(
                 bounds,
             });
         }
-        let charter = resolved.world.is_std_item(id, "perm", "Charter");
+        let charter = resolved.world.is_lang(id, "charter");
         let charter_asset = if charter {
-            names.logical_types.iter().find_map(|(id, name)| {
-                resolved
-                    .world
-                    .is_std_item(*id, "perm", "Asset")
-                    .then(|| name.clone())
-            })
+            resolved
+                .world
+                .lang_item("asset")
+                .and_then(|id| names.logical_types.get(&id).cloned())
         } else {
             None
         };
@@ -1754,7 +1740,7 @@ fn run(
                 codes::not_yet(
                     decl.span(),
                     "declared here",
-                    "an implementation of a standard trait not elaborated yet",
+                    "an implementation of this standard trait",
                 ),
             ));
             continue;
@@ -1875,6 +1861,24 @@ fn run(
                 name: a.name.clone(),
                 indices: vec![],
                 value: value.unwrap(),
+            });
+        }
+        for (name, ty) in &d.inherited {
+            let Some(value) = lw.core_ty(*ty) else {
+                diags.push((
+                    d.file,
+                    codes::not_yet(
+                        decl.span(),
+                        "declared here",
+                        "an unsupported associated type default",
+                    ),
+                ));
+                continue 'implementations;
+            };
+            associated.push(proverb_core::AssociatedDefinition {
+                name: name.clone(),
+                indices: vec![],
+                value,
             });
         }
         program.generics.impls.push(proverb_core::ImplDecl {

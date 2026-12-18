@@ -3,7 +3,7 @@
   "paths": [
     "struct_fields::Small"
   ],
-  "file": 33,
+  "file": 34,
   "node": 1,
   "tys": [
     {
@@ -56,6 +56,7 @@
   ],
   "kind": {
     "struct": {
+      "c_abi": false,
       "type_params": [],
       "indices": [],
       "fields": [
@@ -98,7 +99,7 @@
   "paths": [
     "struct_fields::Credits"
   ],
-  "file": 33,
+  "file": 34,
   "node": 31,
   "tys": [
     "nat"
@@ -106,6 +107,7 @@
   "terms": [],
   "kind": {
     "struct": {
+      "c_abi": false,
       "type_params": [],
       "indices": [],
       "fields": [
@@ -130,7 +132,7 @@
     "struct_fields::Ticket",
     "struct_fields::Credits"
   ],
-  "file": 33,
+  "file": 34,
   "node": 56,
   "tys": [
     {
@@ -193,6 +195,7 @@
   ],
   "kind": {
     "struct": {
+      "c_abi": false,
       "type_params": [],
       "indices": [],
       "fields": [
@@ -246,7 +249,7 @@
   "paths": [
     "struct_fields::Flag"
   ],
-  "file": 33,
+  "file": 34,
   "node": 96,
   "tys": [
     "bool",
@@ -296,6 +299,7 @@
   ],
   "kind": {
     "struct": {
+      "c_abi": false,
       "type_params": [],
       "indices": [],
       "fields": [

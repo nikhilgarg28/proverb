@@ -66,6 +66,21 @@ instance {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson (Bound Tm L) where
       let bindings := (j.getObjValAs? (List (String × CTy Tm L)) "bindings").toOption.getD []
       pure { trait, args, indices, bindings }
 
+/-- A listed place is the pair `[x, v]`, or `[x, v, t]` when its variable
+is defined as `t`, so joins that define nothing keep their form. -/
+instance {Tm : Type} [ToJson Tm] : ToJson (Listed Tm) where
+  toJson xv := match xv.value with
+    | none => Json.arr #[toJson xv.place, toJson xv.var]
+    | some t => Json.arr #[toJson xv.place, toJson xv.var, toJson t]
+
+instance {Tm : Type} [FromJson Tm] : FromJson (Listed Tm) where
+  fromJson? j := do
+    let xs ← j.getArr?
+    match xs.toList with
+    | [x, v] => pure { place := ← Lean.fromJson? x, var := ← Lean.fromJson? v }
+    | [x, v, t] => pure { place := ← Lean.fromJson? x, var := ← Lean.fromJson? v, value := some (← Lean.fromJson? t) }
+    | _ => throw "a listed place is not a pair or a triple"
+
 deriving instance ToJson, FromJson for Place, Operand, Arg, LArg, Callee,
   Target, RVal, Stmt, NeedsParam, TyParam, Result, FnSig
 
@@ -76,6 +91,9 @@ instance (priority := high) {Tm L : Type} [ToJson Tm] [ToJson L] : ToJson (FnSig
     let j : Lean.Json := match instToJsonFnSig.toJson s, s.closed with
       | .obj kvs, [] => .obj (kvs.erase "closed")
       | j, _ => j
+    let j := match j, s.scopeEnter with
+      | .obj kvs, none => Lean.Json.obj (kvs.insert "scopeEnter" (.bool false))
+      | j, _ => j
     match j, s.held with
     | .obj kvs, [] => .obj (kvs.erase "held")
     | j, _ => j
@@ -85,6 +103,9 @@ instance (priority := high) {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson 
     | .obj kvs =>
       let kvs := if kvs.contains "closed" then kvs else kvs.insert "closed" (.arr #[])
       let kvs := if kvs.contains "held" then kvs else kvs.insert "held" (.arr #[])
+      let kvs := match kvs.get? "scopeEnter" with
+        | some (.bool false) => kvs.insert "scopeEnter" .null
+        | _ => kvs
       instFromJsonFnSig.fromJson? (.obj kvs)
     | _ => instFromJsonFnSig.fromJson? j
 
@@ -195,12 +216,42 @@ instance : ToJson KTms := ⟨fun ts => toJson ts.toList⟩
 instance : FromJson KTms := ⟨fun j => (fromJson? j : Except String (List KTm)).map KTms.ofList⟩
 deriving instance ToJson, FromJson for KTy, OwnModel, StructDecl, TraitDecl, Impl, PermRecord, StaticDecl
 
+instance (priority := high) : ToJson TraitDecl where
+  toJson t := match instToJsonTraitDecl.toJson t with
+    | .obj kvs =>
+      let kvs := if t.maybeLinearAssocs.isEmpty then kvs.erase "maybeLinearAssocs" else kvs
+      let kvs := if t.copyAssocs.isEmpty then kvs.erase "copyAssocs" else kvs
+      .obj (if t.assocBounds.isEmpty then kvs.erase "assocBounds" else kvs)
+    | j => j
+
+instance (priority := high) : FromJson TraitDecl where
+  fromJson? j := match j with
+    | .obj kvs =>
+      let kvs := if kvs.contains "assocBounds" then kvs else kvs.insert "assocBounds" (.arr #[])
+      let kvs := if kvs.contains "copyAssocs" then kvs else kvs.insert "copyAssocs" (.arr #[])
+      instFromJsonTraitDecl.fromJson?
+        (.obj (if kvs.contains "maybeLinearAssocs" then kvs else kvs.insert "maybeLinearAssocs" (.arr #[])))
+    | _ => instFromJsonTraitDecl.fromJson? j
+
+instance (priority := high) : ToJson StructDecl where
+  toJson s := match instToJsonStructDecl.toJson s with
+    | .obj kvs => .obj (if s.cAbi then kvs else kvs.erase "cAbi")
+    | j => j
+
+instance (priority := high) : FromJson StructDecl where
+  fromJson? j := match j with
+    | .obj kvs => instFromJsonStructDecl.fromJson?
+        (.obj (if kvs.contains "cAbi" then kvs else kvs.insert "cAbi" (.bool false)))
+    | _ => instFromJsonStructDecl.fromJson? j
+
+
 /-- An enum; `union` is written only when it holds, so a plain enum's JSON
 is the same as before unions. -/
 instance : ToJson EnumDecl where
   toJson d := Json.mkObj ([("name", toJson d.name), ("typeParams", toJson d.typeParams),
     ("variants", toJson d.variants), ("plain", toJson d.plain), ("copy", toJson d.copy),
     ("drop", toJson d.drop), ("model", toJson d.model)] ++
+    (if d.linear then [("linear", toJson true)] else []) ++
     (if d.union then [("union", toJson true)] else []))
 
 instance : FromJson EnumDecl where
@@ -216,6 +267,7 @@ instance : FromJson EnumDecl where
              copy := ← opt "copy" false
              drop := ← opt "drop" none
              model := ← opt "model" none
+             linear := ← opt "linear" false
              union := ← opt "union" false }
 deriving instance ToJson, FromJson for BoundDecl
 

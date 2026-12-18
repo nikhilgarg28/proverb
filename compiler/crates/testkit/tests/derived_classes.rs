@@ -2,31 +2,15 @@
 //! (RFC 0004). Each program here means something else if the class is lost.
 use proverb_resolve::{PackageSource, resolve};
 
-/// Whether the front end and the core accept a one-file program, and the
-/// first complaint if not.
+use proverb_testkit::checked;
+
 fn verdict(source: &str) -> Result<(), String> {
-    let text = format!("// file: app/main.prvb\n{source}");
-    let resolved = resolve(PackageSource::from_example(&text));
-    if resolved.errors() != 0 {
-        return Err(resolved.render());
-    }
-    let checked = proverb_types::check_with_locals(&resolved, 1);
-    if checked.errors() != 0 {
-        return Err(checked.render(&resolved));
-    }
-    let lowered = proverb_elab::elaborate(&resolved, &checked, 1);
-    if !lowered.diags.is_empty() {
-        return Err(lowered.render(&resolved));
-    }
-    match proverb_elab::check_core(&resolved, &lowered) {
-        None => Ok(()),
-        Some(e) => Err(format!("{e:?}")),
-    }
+    checked::with_program(source, proverb_target::Target::host(), |_, _| ())
 }
 
 const TWICE: &str = "struct Point { x: u32, y: u32 }
 fn first(p: Point) -> u32 { p.x }
-fn twice(p: Point) -> u32 { first(p) + first(p) }
+fn twice(p: Point) -> u32 { first(p) ^ first(p) }
 ";
 
 #[test]
@@ -43,7 +27,7 @@ fn lose(t: Ticket) { }
 #[test]
 fn a_derived_linear_value_is_not_dropped() {
     let kept = verdict(&format!("#[derive(!Discard)]\n{TICKET}")).unwrap_err();
-    assert!(kept.contains("cannot be discarded"), "{kept}");
+    assert!(kept.contains("would be discarded"), "{kept}");
     verdict(TICKET).unwrap();
 }
 

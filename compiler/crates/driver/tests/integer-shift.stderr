@@ -1,0 +1,8 @@
+error[P0312]: cannot prove `a * pow2(b) < pow2(32)`
+ --> main.prvb:1:35
+  |
+1 | fn shift(x: u32, n: u32) -> u32 { x << n }
+  |                                   ^^^^^^ here
+  |
+  = `linear` read 1 product, quotient or remainder of non-numeral terms as unknowns; state the step with `by` or as a named fact
+help: Here `a` and `b` are the left and right operands. Pass a proof of this proposition with `by`.

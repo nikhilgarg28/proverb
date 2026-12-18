@@ -32,6 +32,41 @@ partial def headPattern (w : World) : Ty → Option Pattern
       return .node k out
   | _ => none
 
+/-- What a `Model` implementation is written for, as far as it decides
+whether a type keeps its structural model. -/
+def modelHead : Ty → Option String
+  | .adt k _ => some ("adt " ++ k)
+  | .int n => some ("int " ++ n)
+  | .char => some "char"
+  | .bool => some "bool"
+  | .nat => some "nat"
+  | .logicInt => some "logicInt"
+  | .prop => some "prop"
+  | _ => none
+
+/-- Whether some implementation of `Model` is written for the type's head:
+its structural model then does not apply (`types.logical.model.replace`). -/
+def replacedModel (w : World) (t : Ty) : Bool :=
+  match w.lang.get? "model", modelHead t with
+  | some model, some mine => w.instances.any fun i =>
+      i.application.key == model && modelHead i.application.receiver == some mine
+  | _, _ => false
+
+/-- Only the default model of a nonlogical nominal type introduces a
+distinct constructor (RFC 0044 T6). A replacement can reduce to an
+arbitrary type, and a logical value is already its own model. -/
+def structuralSource (w : World) (t : Ty) : Option Ty := do
+  let .assoc key member [a@(.adt k _)] := t | none
+  guard (w.lang.get? "model" == some key && modelMember w key == some member)
+  let data ← w.adts[k]?
+  guard (!replacedModel w a && !hasClass w data.file data.node "Logical")
+  return a
+
+def implementationReceiver (w : World) (t : Ty) : Option Pattern := do
+  if let some source := structuralSource w t then
+    return .node "structural-model" [← headPattern w source]
+  headPattern w t
+
 partial def rigidReceiver : Pattern → Pattern
   | .variable n => .node s!"abstract:{n}" []
   | .node k xs => .node k (xs.map rigidReceiver)
@@ -72,7 +107,7 @@ def implementationHeads (w : World) : Array ImplHead × Array (Nat × Nat) := Id
       let args := argNodes f (segments f tys[0]!).2
       let found : Option (List Pattern) := do
         if args.size != parameters.size then none else do
-          let mut parts := [← headPattern w (readTy w sc tys[1]!)]
+          let mut parts := [← implementationReceiver w (readTy w sc tys[1]!)]
           for (g,a) in parameters.toList.zip args.toList do
             if g.kind == .logical then continue
             if g.kind == .const then return ← none

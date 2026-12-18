@@ -1,0 +1,18 @@
+//~ question: Are unit contract inputs checked before erasure, and is it rejected when `right` is written as `left`?
+//~ spec: fn.contract.unit, core.ghost
+//~ rfc: 0080
+
+
+        fn pass() -> u32 needs(value: (), read: &(), left: &mut (), right: &mut ()) {
+            left = value;
+            right = read;
+            42
+        }
+        fn main() -> u32 {
+            let read = ();
+            let mut left = ();
+            let mut right = ();
+            pass();
+            pass() # ((), &read, &mut left, &mut left) //~ error[P0307]: overlapping mutable contract arguments
+        }
+    

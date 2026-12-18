@@ -1,0 +1,18 @@
+//~ question: Do steps borrow the same `Alive` with no runtime call, and is it rejected when `logic fn bad<k: Lifetime>() -> @(observe<k>() === ()) { _ }` added?
+//~ spec: life.alive-explicit, perm.deed
+//~ rfc: 0080
+
+
+        use std::lifetime::{Alive, Lifetime};
+        logic fn observe<k: Lifetime>() needs(&Alive<k>) {}
+        logic fn forward<k: Lifetime>() needs(&Alive<k>) { observe<k>(); }
+
+        fn main() -> u32 {
+            let x = 42u32;
+            using<k> x.lend() as r {
+                forward<k>();
+                r.get()
+            }
+        }
+    
+logic fn bad<k: Lifetime>() -> @(observe<k>() === ()) { _ } //~ error[P0230]: a runtime function called from logical code

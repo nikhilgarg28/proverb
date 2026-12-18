@@ -3,7 +3,7 @@
   "paths": [
     "plain_functions::P"
   ],
-  "file": 33,
+  "file": 34,
   "node": 1,
   "tys": [
     {
@@ -13,6 +13,7 @@
   "terms": [],
   "kind": {
     "struct": {
+      "c_abi": false,
       "type_params": [],
       "indices": [],
       "fields": [
@@ -43,7 +44,7 @@
     "plain_functions::P",
     "plain_functions::g"
   ],
-  "file": 33,
+  "file": 34,
   "node": 20,
   "tys": [
     {
@@ -465,7 +466,7 @@
   "paths": [
     "plain_functions::g"
   ],
-  "file": 33,
+  "file": 34,
   "node": 142,
   "tys": [
     {

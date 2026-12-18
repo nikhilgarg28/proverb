@@ -3,6 +3,45 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2026-12-18
+
+### Dependent tuples (RFC 0081, accepted, not yet built)
+
+- A tuple type may name its components and let later components mention
+  earlier ones, `(r: u32, @(a <= r))`, anywhere a type is written, under the
+  rules for a struct's dependent fields (`types.tuple.dependent`). Types
+  that differ only in names are the same; proof components leave the model;
+  mentioning a `mut` local or `&mut` parameter is rejected (P0268).
+- Grammar: a tuple type's components may be written `name: type`
+  (`syntax.type.tuple.dependent`).
+
+### Rules for the M1 owner decisions (RFC 0079, accepted)
+
+- A logical `if` takes a `bool`; a proposition is decided with `decide!`
+  (`logic.if`, `logic.decide`).
+- A runtime type parameter appears in a logical signature as `ModelOf<T>`
+  unless it is `Logical` (`logic.fn.model`).
+- A statement control cannot reach is an error (`ops.reachable`).
+- C type names are aliases in `std::ffi`; in an import block, `const` marks
+  a pointer to a const value (`trust.import.types`).
+- A borrowed pattern binding is read with ordinary place syntax.
+- A rewrite's sides are evaluated like the goal before they are compared
+  (`logic.rewrite.compare`).
+
+## 2026-12-16
+
+### Permissions as ordinary structs (RFC 0080, accepted, not yet built)
+
+- Permissions stop being a language category: a permission is a `Phantom`
+  struct with logical generic parameters for identity and logical fields
+  for state, sealed by private fields, linear by `!Discard`. Core loses its
+  permission context, steps, `take`/`put`, held entries, root types and the
+  `abort` operand. The rules change as the build lands; until then the
+  current chapters stay in force.
+- `needs`/`gives` take any `Fungible` type, whose coexisting values are
+  equal, whether or not it erases; entries become ordinary parameters and
+  results and are erased by type.
+
 ## 2026-12-13
 
 ### Arguments choose among the implementations of one trait (RFC 0073)

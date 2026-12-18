@@ -401,7 +401,8 @@ inductive Args where
 def forms : List (String × String × Args) :=
   [("snap", "SnapExpr", .exprs 1 1), ("model", "ModelExpr", .exprs 1 1),
    ("final", "FinalExpr", .exprs 1 1), ("held", "HeldExpr", .exprs 1 1),
-   ("assume", "AssumeExpr", .exprs 1 1), ("cfg", "CfgExpr", .predicate),
+   ("assume", "AssumeExpr", .exprs 1 1), ("decide", "DecideExpr", .exprs 1 1),
+   ("cfg", "CfgExpr", .predicate),
    ("abort", "AbortExpr", .none), ("debug", "DebugExpr", .format),
    ("assert", "AssertExpr", .exprs 1 2), ("assert_eq", "AssertEqExpr", .exprs 2 3),
    ("matches", "MatchesExpr", .matchArgs)]
@@ -725,13 +726,16 @@ partial def contract : P Unit := do
   let m ← openN
   let kind := if ← atWord 0 "needs" then "Needs" else "Gives"
   bump
-  listHere "RParen" (return (← at_ "DotDot") || (← atTypeStart)) do
+  listHere "RParen" (return (← at_ "DotDot") || (← atTypeStart)
+      || ((← at_ "Mut") && (← nth 1) == "Ident")) do
     if ← at_ "DotDot" then
       let m ← openN
       bump
       discard <| close m "Elided"
       return
     let m ← openN
+    -- `mut own: Alive(k)`: an entry its body may lend by `&mut`
+    if (← at_ "Mut") && (← nth 1) == "Ident" && (← nth 2) == "Colon" then bump
     if (← at_ "Ident") && (← nth 1) == "Colon" then bumpN 2
     ty
     if ← eat "If" then expr
@@ -782,7 +786,7 @@ partial def genericDefault : P Unit := do
   if ← eat "Eq" then
     if ← atGenericArg then genericArg else expected
 
-/-- `A + ?B + !C` -/
+/-- `A + ?B` -/
 partial def bounds : P Unit := do
   let m ← openN
   repeat
@@ -790,10 +794,11 @@ partial def bounds : P Unit := do
     if !(← eat "Plus") then break
   discard <| close m "Bounds"
 
-/-- One bound: `A`, `?A` or `!A`. -/
+/-- One bound: `A` or `?A`. -/
 partial def bound : P Unit := do
   let b ← openN
-  if !(← eat "Question") then discard <| eat "Bang"
+  if ← at_ "Bang" then expected
+  discard <| eat "Question"
   -- the trait of a bound may fix its associated types
   let isPath ← atAny ["Ident", "SelfUpper", "ColonColon"]
   modify fun s => { s with boundArgs := isPath }
@@ -1831,7 +1836,14 @@ each step of one gives (`fn.contract.explicit`). -/
 partial def entryNames : P Unit := do
   let b ← openN
   if ← at_ "LBrace" then namedPermissions true
-  else if ← at_ "LParen" then listHere "RParen" (atAny ["Ident", "Underscore"]) bump
+  else if ← at_ "LParen" then
+    listHere "RParen"
+      (return (← atAny ["Ident", "Underscore"]) || ((← at_ "Mut") && (← nth 1) == "Ident"))
+      (do
+        -- `mut r`: a name its scope may lend by `&mut`
+        if ← at_ "Mut" then bump
+        bump)
+  else if (← at_ "Mut") && (← nth 1) == "Ident" then bumpN 2
   else if !(← eat "Ident") then
     if !(← eat "Underscore") then expected
   discard <| close b "PermBinds"

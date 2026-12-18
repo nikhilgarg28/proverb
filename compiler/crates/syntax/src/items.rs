@@ -737,6 +737,10 @@ impl P<'_> {
                     return;
                 }
                 let m = p.open();
+                // `mut own: Alive(k)`: an entry its body may lend by `&mut`
+                if p.at(Mut) && p.nth(1) == Ident && p.nth(2) == Colon {
+                    p.bump();
+                }
                 if p.at(Ident) && p.nth(1) == Colon {
                     p.bump();
                     p.bump();
@@ -752,7 +756,7 @@ impl P<'_> {
     }
 
     fn at_contract_item(&self) -> bool {
-        self.at(DotDot) || self.at_type_start()
+        self.at(DotDot) || self.at_type_start() || (self.at(Mut) && self.nth(1) == Ident)
     }
 
     /// `(` parameters `)`, or between bars for a closure's type.
@@ -845,7 +849,7 @@ impl P<'_> {
         }
     }
 
-    /// `A + ?B + !C`
+    /// `A + ?B`
     pub(crate) fn bounds(&mut self) {
         let m = self.open();
         loop {
@@ -857,11 +861,21 @@ impl P<'_> {
         self.close(m, Bounds);
     }
 
-    /// One bound: `A`, `?A` or `!A`.
+    /// One bound: `A` or `?A`.
     pub(crate) fn bound(&mut self) {
         let b = self.open();
-        if !self.eat(Question) {
-            self.eat(Bang);
+        if self.at(Bang) {
+            self.report(|p| {
+                Diagnostic::new(
+                    codes::EXPECTED,
+                    "a bound cannot require the absence of a trait",
+                    p.tok(0).span(),
+                    "remove `!` for a required trait, or use `?Discard` to allow linear values",
+                )
+            });
+            self.bump();
+        } else {
+            self.eat(Question);
         }
         // the trait of a bound may fix its associated types
         self.bound_args = self.at_any(&[Ident, SelfUpper, ColonColon]);
@@ -938,6 +952,10 @@ impl P<'_> {
                 });
             }
             self.bump();
+            if class {
+                // The obsolete class spelling above has its own diagnostic.
+                self.eat(Bang);
+            }
             self.bounds();
         }
         if self.at(Where) {

@@ -2,19 +2,21 @@
 // Tuples in logic: a component of a tuple, its model the positional
 // record of its components' models; a generic implementation over tuples
 // of its parameters; a tuple of run-time values read as their models.
+use std::logical::ModelOf;
+// a run-time type's member reads its model (owner decision 4)
 trait Below {
-    logic fn below(a: Self, b: Self) -> Prop;
+    logic fn below(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop;
 }
 impl Below for u32 {
-    logic fn below(a: u32, b: u32) -> Prop { a < b }
+    logic fn below(a: Nat, b: Nat) -> Prop { a < b }
 }
 impl<A: Below> Below for (A,) {
-    logic fn below(a: (A,), b: (A,)) -> Prop { A::below(a.0, b.0) }
+    logic fn below(a: ModelOf<(A,)>, b: ModelOf<(A,)>) -> Prop { A::below(a.0, b.0) }
 }
 impl<A: Below, B: Below> Below for (A, B) {
-    logic fn below(a: (A, B), b: (A, B)) -> Prop { A::below(a.0, b.0) || (a.0 === b.0 && B::below(a.1, b.1)) }
+    logic fn below(a: ModelOf<(A, B)>, b: ModelOf<(A, B)>) -> Prop { A::below(a.0, b.0) || (a.0 === b.0 && B::below(a.1, b.1)) }
 }
-logic fn below_of<T: Below>(a: T, b: T) -> Prop { T::below(a, b) }
+logic fn below_of<T: Below>(a: ModelOf<T>, b: ModelOf<T>) -> Prop { T::below(a, b) }
 logic fn second(a: (Nat, Nat)) -> Nat { a.1 }
 fn main() -> u32 {
     let x: u32 = 3;

@@ -448,6 +448,38 @@ def wrapImpl (ps : List TyParam := [{ name := "T", bounds := ["Flag"] }]) (ty : 
 def wrapGetSig (ps : List TyParam := [{ name := "T", bounds := ["Flag"] }]) : Sig :=
   { typeParams := ps, params := [("x", .shr, wrapOf (.param "T"))], ret := .owned .bool }
 
+/-- A permutation of the parameter names cannot change which argument
+the trait promises to return. Both candidate bodies meet their own contracts. -/
+def binderCases : List TraitCase :=
+  let signature (x y r selected : String) : Sig :=
+    { params := [(x, .val, .bool), (y, .val, .bool)], ret := .owned .bool, result := r
+      gives := [("h", .ty (eq boolTy (v r) (v selected)))] }
+  let choose : TraitDecl :=
+    { name := "Choose", interface := .lam (.sort 1) boolTy
+      members := [("first", signature "a" "b" "result" "a")] }
+  let example_ (r selected expect : String) : TraitCase :=
+    { name := s!"parameter permutation returns {selected}", traits := [choose]
+      impls := [{ ty := pair, trait := "Choose", witness := star, members := [("first", "pick")] }]
+      fns := [("pick", signature "b" "a" r selected)]
+      bodies := [("pick", .ret (.copy (loc selected)) [.term (refl boolTy (v selected))])]
+      sig := { ret := .owned .bool }, body := retBool true, expect }
+  [example_ "value" "b" "ok", example_ "result" "a" "core.check.trait"] ++
+  -- A member's own type parameters are matched by position, not by name:
+  -- `fn keep<U, W>(x: U, y: &W) -> U` is met by `fn<V, X>(x: V, y: &X) -> V`
+  -- and not by `fn<V, X>(x: X, y: &V) -> X`, which names the same ones.
+  let generic (a b : String) (order : List String := [a, b]) : Sig :=
+    { typeParams := order.map fun n => { name := n }
+      params := [("x", .val, .param a), ("y", .shr, .param b)], ret := .owned (.param a) }
+  let keep : TraitDecl :=
+    { name := "Keep", interface := .lam (.sort 1) boolTy, members := [("keep", generic "U" "W")] }
+  let renamed (name : String) (sig : Sig) (expect : String) : TraitCase :=
+    { name, traits := [keep]
+      impls := [{ ty := pair, trait := "Keep", witness := star, members := [("keep", "pair_keep")] }]
+      fns := [("pair_keep", sig)], bodies := [("pair_keep", .ret (.move (loc "x")) [])]
+      sig := { ret := .owned .bool }, body := retBool true, expect }
+  [renamed "a member whose own type parameters are renamed" (generic "V" "X") "ok",
+    renamed "a member whose own type parameters are swapped" (generic "X" "V" ["V", "X"]) "core.check.trait"]
+
 /-- Generic implementations (`core.syntax.decls`, `core.check.trait`): an
 implementation's parameters are matched against the receiver, its bounds
 hold there, and its functions take its parameters first. -/
@@ -954,7 +986,7 @@ def traitCases : List TraitCase := [
     sig := callerSig, body := retBool true, expect := "core.check.join" },
   { name := "an erased function implementing a runtime member",
     fns := [("pair_get", { pairGetSig with erased := true })], sig := concreteSig, body := getOf pair "p",
-    expect := "fn.erase" }] ++ genericImplCases ++ shapeLiftCases ++ superCases ++ bindingCases ++ defaultCases ++ indexCases ++ heldCases
+    expect := "fn.erase" }] ++ binderCases ++ genericImplCases ++ shapeLiftCases ++ superCases ++ bindingCases ++ defaultCases ++ indexCases ++ heldCases
 
 /-- A trait case as a program: `withDecls`, the trait `Flag`, the case's
 implementations and functions, and its `main`. -/
@@ -1010,6 +1042,33 @@ def partBody (other : S) : S :=
 def moveSecond : S :=
   .assign (loc "r") (.call { callee := .fn "sink" } [.val (.move (.field (loc "o") "1"))] [] [] [])
     (.jump "j" [])
+
+/-- `fn keep(c: bool, b: bool) -> (bool; pf: @(result = b))`. -/
+def keepSig : Sig :=
+  { params := [("c", .val, .bool), ("b", .val, .bool)], ret := .owned .bool
+    gives := [("pf", .ty (eq boolTy (v "result") (v "b")))] }
+
+/-- `var r: bool; join j[r -> rv (:= <value>)] = return (copy r) [refl b]
+in case c { true => r := copy b; jump j | false => r := <other>; jump j }`:
+the return's proof is about `b`, so it checks only where `rv` is defined
+as `b` (`core.check.join`). -/
+def keepBody (value : Option KTm) (other : Operand KTm KTy) : S :=
+  let arm (o : Operand KTm KTy) : S := .assign (loc "r") (.use o) (.jump "j" [])
+  .var "r" .bool (.join "j" [{ place := "r", var := "rv", value }] []
+    (.ret (.copy (loc "r")) [.term (refl boolTy (v "b"))])
+    (.case (.copy (loc "c")) "h" [("true", none, arm (.copy (loc "b"))), ("false", none, arm other)]))
+
+/-- A join's variable defined as the value every arrival leaves its place
+(`core.check.join`). -/
+def keepCases : List TraitCase := [
+  { name := "a variable defined as the value every path leaves", sig := keepSig,
+    body := keepBody (some (v "b")) (.copy (loc "b")), expect := "ok" },
+  { name := "a variable defined as a value one path does not leave", sig := keepSig,
+    body := keepBody (some (v "b")) (.const (.bool true)), expect := "core.check.join" },
+  { name := "a variable not defined knows nothing of the value", sig := keepSig,
+    body := keepBody none (.copy (loc "b")), expect := "core.check.join" },
+  { name := "a variable defined as a value of another type", sig := keepSig,
+    body := keepBody (some (c "Nat.zero")) (.copy (loc "b")), expect := "core.check.join" }]
 
 /-- A place that is not plain may differ at a join only by being moved-out
 on every path, or partly moved in one shape on every path
@@ -1385,8 +1444,26 @@ def primCases : List TraitCase :=
           (.ret (.copy (loc "s")) [])))),
       expect }
   -- `fn main() -> bool { r := cmp(a, b); s := is(copy r; Eq.refl v); return copy s }`:
+  let scalar (n : Nat) (expect : String) : TraitCase :=
+    let u32 : Ty := .int 32 false false
+    let fromSig := primSig .charFrom [u32] .char (proofOf (scalarProp (intModel 32 false "a0")))
+    let isSig : Sig :=
+      { params := [("a0", .val, u32)], ret := .owned u32,
+        needs := [{ name := "pf", ty := .ty (eq (c "Nat") (intModel 32 false "a0") (.nat n)) }] }
+    { name := s!"unicode scalar round trip {n}",
+      fns := [("pair_get", pairGetSig), ("from", fromSig), ("code", primSig .charCode [.char] u32), ("is", isSig)],
+      bodies := [("pair_get", pairGetBody)],
+      sig := { params := [], ret := .owned u32 },
+      body := .var "v" .char (.assign (loc "v")
+        (.call { callee := .fn "from" } [.val (.const (.int n 32 false false))] [.term (scalarProof n)] [] [])
+        (.var "r" u32 (.assign (loc "r")
+          (.call { callee := .fn "code" } [.val (.copy (loc "v"))] [] [] [])
+          (.var "s" u32 (.assign (loc "s")
+            (.call { callee := .fn "is" } [.val (.copy (loc "r"))] [.term (refl (c "Nat") (.nat n))] [] [])
+            (.ret (.copy (loc "s")) [])))))),
+      expect }
   -- a `char` comparison on constants compares their scalar values
-  -- (`core.check.prim`; a `char`'s snapshot is its scalar value).
+  -- (`core.check.prim`).
   let character (name : String) (op : CmpOp) (a b : Nat) (value : Bool) (expect : String) : TraitCase :=
     let lit := c (if value then "Bool.true" else "Bool.false")
     let isSig : Sig :=
@@ -1452,6 +1529,8 @@ def primCases : List TraitCase :=
     valued "a proved narrowing conversion from i16 to i8 keeps a negative value" (.convert .proved)
       [(-100, .int 16 true false)] i8
       (some (signedFits 8 (intModel 16 true "a0"), signedFits 8 (intLit (-100)))) (-100) "ok",
+    scalar 0xD7FF "ok", scalar 0xD800 "core.check.call", scalar 0xDFFF "core.check.call",
+    scalar 0xE000 "ok", scalar 0x10FFFF "ok", scalar 0x110000 "core.check.call",
     character "a char before another compares less" .lt 97 98 true "ok",
     character "a char is not less than itself" .lt 97 97 true "core.check.call",
     character "equal chars compare equal" .eq 120 120 true "ok",
@@ -1739,7 +1818,68 @@ def dropCases : List TraitCase :=
   let drop (name : String) (sig : Sig) (body : S) (expect : String) (prim := dropPrimSig) : TraitCase :=
     { name, fns := [("pair_get", pairGetSig), ("drop", prim)], bodies := [("pair_get", pairGetBody)],
       sig, body, expect }
-  [ drop "a value of a type parameter dropped" (ignoreSig false) (ignoreBody) "ok",
+  let family (linear : Bool) : TraitDecl :=
+    { name := "Family", interface := .lam (.sort 1) (.lam (.sort 1) boolTy), assocs := ["Out"]
+      maybeLinearAssocs := if linear then ["Out"] else [] }
+  let out : Ty := .assoc "Family" "Out" [.param "T"] []
+  let projection (name : String) (linear : Bool) (expect : String) : TraitCase :=
+    let sig := { ignoreSig false out with typeParams := [{ name := "T", bounds := ["Family"] }] }
+    { drop name sig (ignoreBody out) expect with traits := [family linear] }
+  let implementation (name : String) (linear : Bool) (expect : String) : TraitCase :=
+    { name, traits := [family linear], sig := concreteSig, body := getOf pair "p", expect
+      structs := [{ name := "Ticket", fields := [("id", u8)], linear := true }]
+      impls := [flagImpl, { ty := pair, trait := "Family", witness := star, assocTys := [("Out", .named "Ticket" [] [])] }] }
+  let bounded := { family false with assocBounds := [("Out", "Flag")] }
+  let supply (name : String) (value : Ty) (expect : String) : TraitCase :=
+    { name, traits := [bounded], sig := concreteSig, body := getOf pair "p", expect
+      fns := [("pair_get", pairGetSig)], bodies := [("pair_get", pairGetBody)]
+      impls := [flagImpl, { ty := .bool, trait := "Family", witness := star, assocTys := [("Out", value)] }] }
+  let useOut (name : String) (familyDecl : TraitDecl) (expect : String) : TraitCase :=
+    { name, traits := [familyDecl], impls := [], expect
+      sig := { boundSig ["Family"] with params := [("x", .val, .bool)] }
+      fns := [("fixed", { boundSig ["Flag"] with params := [("x", .val, .bool)] })]
+      bodies := [("fixed", retBool true)], body := fixedCall out }
+  -- `fn main<T: Family>(x: &T::Out) -> bool { Flag::get<T::Out>(&x) }`:
+  -- an abstract receiver that is an associated type dispatches by the
+  -- bound its trait declares on it.
+  let callOut (name : String) (familyDecl : TraitDecl) (expect : String) : TraitCase :=
+    { name, traits := [familyDecl], expect
+      sig := { boundSig ["Family"] with params := [("x", .shr, out)] }, body := getOf out "x" }
+  -- `fn main<T: Family>(x: &T::Out) -> T::Out { copy x }` (`gen.assoc.copy`)
+  let copyOut (name : String) (familyDecl : TraitDecl) (expect : String) : TraitCase :=
+    { name, traits := [familyDecl], expect
+      sig := { typeParams := [{ name := "T", bounds := ["Family"] }], params := [("x", .shr, out)], ret := .owned out }
+      body := .ret (.copy (loc "x")) [] }
+  let copying := { family false with copyAssocs := ["Out"] }
+  let supplyCopy (name : String) (value : Ty) (expect : String) : TraitCase :=
+    { name, traits := [copying], sig := concreteSig, body := getOf pair "p", expect
+      structs := [{ name := "Ticket", fields := [("id", u8)] }]
+      impls := [flagImpl, { ty := .bool, trait := "Family", witness := star, assocTys := [("Out", value)] }] }
+  [ copyOut "a projected type declared Copy is copied" copying "ok",
+    copyOut "a projected type not declared Copy is not copied" (family false) "core.check.copy",
+    supplyCopy "an associated value declared Copy that is Copy" .bool "ok",
+    supplyCopy "an associated value declared Copy that is not" (.named "Ticket" [] []) "core.check.trait",
+    callOut "a member called at a projected type carrying its bound" bounded "ok",
+    callOut "a member called at a projected type with no declared bound" (family false) "core.check.trait",
+    supply "an associated value meeting its bound" pair "ok",
+    supply "an associated value missing its bound" u8 "core.check.trait",
+    useOut "a projected type carrying its bound" bounded "ok",
+    useOut "a projected type with no declared bound" (family false) "core.check.trait",
+    projection "a default Discard projection dropped" false "ok",
+    -- `fn main<T: Family>(x: T::Out) {}`: a Copy projection is plain,
+    -- so it ends with no drop (`gen.assoc.copy`, `core.ctx`)
+    { drop "a projected value declared Copy left at the return"
+        { ignoreSig false out with typeParams := [{ name := "T", bounds := ["Family"] }] }
+        (ignoreBody out (drops := false)) "ok" with
+      traits := [{ family false with copyAssocs := ["Out"] }] },
+    { drop "a projected value not declared Copy left at the return"
+        { ignoreSig false out with typeParams := [{ name := "T", bounds := ["Family"] }] }
+        (ignoreBody out (drops := false)) "core.check.return" with
+      traits := [family false] },
+    projection "a potentially linear projection dropped" true "core.ctx.drop",
+    implementation "a linear associated value without permission" false "core.check.trait",
+    implementation "a linear associated value with explicit opt out" true "ok",
+    drop "a value of a type parameter dropped" (ignoreSig false) (ignoreBody) "ok",
     drop "a value of a type parameter left whole at the return" (ignoreSig false)
       (ignoreBody (drops := false)) "core.check.return",
     drop "a value of a ?Discard type parameter dropped" (ignoreSig true) (ignoreBody) "core.ctx.drop",
@@ -1772,6 +1912,8 @@ def consumeCases : List TraitCase :=
   let goptDecl : EnumDecl :=
     { name := "GOpt", typeParams := [{ name := "T" }], variants := [("None", []), ("Some", [.param "T"])] }
   let token : KTy := .perm "Token" .nil
+  let ticket : EnumDecl := { name := "Ticket", linear := true, variants := [("Seat", [.bool])] }
+  let ticketSig : Sig := { params := [("o", .val, .named "Ticket" [] [])], ret := .owned (.tuple []) }
   let heldDecl : EnumDecl := { name := "Held", variants := [("Full", [.logical token])] }
   let held : Ty := .named "Held" [] []
   let unit : S := .ret (.const .unit) []
@@ -1785,7 +1927,15 @@ def consumeCases : List TraitCase :=
   let case_ (name : String) (sig : Sig) (body : S) (expect : String) (enums : List EnumDecl) : TraitCase :=
     { name, fns := [("pair_get", pairGetSig), ("drop", dropPrimSig)], bodies := [("pair_get", pairGetBody)],
       sig, body, expect, enums }
-  [ case_ "a generic enum dropped by consuming arms" genericSig (dropO (some []) (some ["x"])) "ok" [goptDecl],
+  [ case_ "empty case eliminates never" (sinkSig .never)
+      (.case (.move (loc "o")) "h" []) "ok" [],
+    case_ "empty case borrows never" { params := [("o", .shr, .never)], ret := .owned .bool }
+      (.casePlace false (loc "o") "h" []) "ok" [],
+    case_ "empty case cannot eliminate bool" (sinkSig .bool)
+      (.case (.copy (loc "o")) "h" []) "core.check.case" [],
+    case_ "empty case cannot borrow an inhabited enum" genericSig
+      (.casePlace false (loc "o") "h" []) "core.check.case" [goptDecl],
+    case_ "a generic enum dropped by consuming arms" genericSig (dropO (some []) (some ["x"])) "ok" [goptDecl],
     case_ "a generic enum left whole in an arm that binds nothing" genericSig (dropO none (some ["x"]))
       "core.check.join" [goptDecl],
     case_ "a binder list longer than the payload" genericSig (dropO (some ["y"]) (some ["x"]))
@@ -1795,7 +1945,14 @@ def consumeCases : List TraitCase :=
       (.case (.move (loc "o")) "h" [("Full", some [], .ret (.const .unit) [.perm "h.0" .val])]) "ok" [heldDecl],
     case_ "a permission payload taken by a moving arm and left in L"
       { params := [("o", .val, held)], ret := .owned (.tuple []) }
-      (.case (.move (loc "o")) "h" [("Full", some [], unit)]) "core.check.return" [heldDecl] ]
+      (.case (.move (loc "o")) "h" [("Full", some [], unit)]) "core.check.return" [heldDecl],
+    case_ "discarding a linear enum with ordinary payload" ticketSig unit "core.check.return" [ticket],
+    case_ "borrowing a linear enum leaves it live" ticketSig
+      (.casePlace false (loc "o") "h" [("Seat", unit)]) "core.check.return" [ticket],
+    case_ "consuming a linear enum with ordinary payload" ticketSig
+      (.case (.move (loc "o")) "h" [("Seat", some ["x"], .endE "x" unit)]) "ok" [ticket],
+    case_ "a linear enum cannot claim plain cleanup" ticketSig unit
+      "core.check.drop-def" [{ ticket with plain := true }] ]
 
 /-- Copy (`core.check.copy`, `core.check.generic`, `types.class.copy`):
 `fn twice(x: T) -> (T, T) { (x, x) }` at several `T`. -/
@@ -1854,6 +2011,78 @@ def dropDefCases : List TraitCase :=
     case_ "a drop of a type declared with no cleanup" [flag] [flag] "core.check.drop-def" (plain := true),
     case_ "a drop not marked as a Drop implementation's" [flag] [flag] "core.check.drop-def" (dropDef := false) ]
 
+/-- A pure logical field is initialized only at its declared type. -/
+def logicalInit (name : String) (T : Ty) (t : KTm) (expect : String) : TraitCase :=
+  let holder : Ty := .named "Holder" [] []
+  let p := loc "h"
+  let finish : S := .pack p [] (.ret (.const (.bool true)) [])
+  { name, structs := [{name := "Holder", fields := [("x", T)], plain := true}],
+    sig := { ret := .owned .bool },
+    body := .var "h" holder (.unpack p (.assign (.field p "x") (.term t) finish)), expect }
+
+/-- The proof is checked at initialization and again at pack. The ambient
+parameter has the sibling's spelling, but cannot supply a missing field. -/
+def dependentInit (name : String) (first correct change : Bool) (expect : String) : TraitCase :=
+  let p := loc "h"
+  let x := Place.field p "x"
+  let finish : S := .pack p [] (.ret (.const (.bool true)) [])
+  let finish := if change then
+    .clear x (.assign x (.use (.const (.bool false))) finish) else finish
+  let proof := if first then refl boolTy (c (if correct then "Bool.true" else "Bool.false"))
+               else refl boolTy (v "x")
+  let init : S := .assign (.field p "check") (.term proof) finish
+  let body := if first then .assign x (.use (.const (.bool true))) init else init
+  { name, structs := [{name := "Holder", fields := [("x", .bool),
+      ("check", .logical (.ty (eq boolTy (v "x") (v "x"))))], plain := true}],
+    sig := { params := [("x", .val, .bool)], ret := .owned .bool },
+    body := .var "h" (.named "Holder" [] []) (.unpack p body), expect }
+
+/-- `fn flip(r: &mut bool)` (trusted), called on a field of a whole
+`Holder { x: bool, y: bool, check: x === x }`. A call may write a field only
+when no sibling's type mentions it (`core.check.call.part`), else the proof
+would go stale without the struct being opened. -/
+def dependentWrite (name f : String) (expect : String) : TraitCase :=
+  let holder : Ty := .named "Holder" [] []
+  { name, structs := [{name := "Holder", fields := [("x", .bool), ("y", .bool),
+      ("check", .logical (.ty (eq boolTy (v "x") (v "x"))))], plain := true}],
+    fns := [("pair_get", pairGetSig), ("flip", { params := [("r", .mut, .bool)], ret := .owned (.tuple []) })],
+    sig := { params := [("h", .mut, holder)], ret := .owned .bool },
+    body := .var "u" (.tuple []) (.assign (loc "u")
+      (.call { callee := .fn "flip" } [.mut (.field (loc "h") f)] [] [] [])
+      (.ret (.const (.bool true)) [])), expect }
+
+/-- The declared stake reduces to true. Packing should agree with putting
+the deed into a permission local, including rejection of a different stake. -/
+def packDeed (name : String) (stake : KTm) (expect : String) : TraitCase :=
+  let p := loc "h"
+  let ty : Ty := .named "Holder" [] [v "x"]
+  let expected := KTm.app (.lam U (.bound 0)) star
+  { name, structs := [{
+      name := "Holder", indices := ["x"],
+      fields := [("d", .logical (deedOf (v "x") expected))]}],
+    sig := { generic := [("x", .ty (Deeds.asset U))], params := [],
+             needs := [{ name := "k", ty := deedOf (v "x") stake, perm := true }],
+             ret := .owned ty },
+    body := .var "h" ty (.unpack p (.put (.field p "d") "k" (.pack p [] (.ret (.move p) [])))),
+    expect }
+
+/-- `fn hold_pick(t: &Pair, i: bool) -> &bool`, trusted: an accessor that also
+takes a value. -/
+def pickSig : Sig :=
+  { params := [("t", .shr, .named "Pair" [] []), ("i", .val, .bool)], ret := .places [(false, .bool)] }
+
+/-- `fn main(p: Pair, y: bool) -> bool { var x = y; hold h = hold_pick(&p, copy x);
+<change>; r := copy h; release h; return copy r }`: the hold keeps `p`
+borrowed; `x` was copied at the call and is not held (`core.check.accessor`). -/
+def pickMainSig : Sig :=
+  { params := [("p", .val, .named "Pair" [] []), ("y", .val, .bool)], ret := .owned .bool }
+def pickMainBody (changed : Place KTm KTy) : S :=
+  .var "x" .bool <| .assign (loc "x") (.use (.copy (loc "y"))) <|
+  .holdCall "h" { callee := .fn "hold_pick" } [.shr (loc "p"), .val (.copy (loc "x"))] [] [] [] <|
+  .clear changed <| .assign changed (.use (.const (.bool true))) <|
+  .var "r" .bool <| .assign (loc "r") (.use (.copy (loc "h"))) <|
+  .release "h" [] <| .ret (.copy (loc "r")) []
+
 /-- `clear p` (RFC 0032, `core.check.clear`): `fn main(..) -> bool`. -/
 def clearCases : List TraitCase :=
   let case_ (name : String) (sig : Sig) (body : S) (expect : String) (statics : List StaticDecl := []) :
@@ -1864,7 +2093,19 @@ def clearCases : List TraitCase :=
   let overwrite (p : Place KTm KTy) (rest : S) : S :=
     .clear p (.assign p (.use (.const (.bool true))) rest)
   let back (x : String) : S := .ret (.copy (loc x)) []
-  [ case_ "a plain local overwritten" (boolSig [])
+  [ packDeed "pack a deed with a convertible stake" star "ok",
+    packDeed "pack a deed with a different stake" no "core.check.pack",
+    dependentInit "proof of the initialized sibling" true true false "ok",
+    dependentInit "proof of another sibling value" true false false "core.check.construct",
+    dependentInit "proof before its sibling is initialized" false true false "core.check.construct",
+    dependentInit "sibling changed after its proof" true true true "core.check.pack",
+    dependentWrite "a call writes a field no sibling mentions" "y" "ok",
+    dependentWrite "a call writes a field a sibling's type mentions" "x" "core.check.call.part",
+    logicalInit "construct a logical field" (.logical (.ty boolTy)) (c "Bool.true") "ok",
+    logicalInit "construct a logical field with the wrong type" (.logical (.ty boolTy)) (.nat 3) "core.check.construct",
+    logicalInit "a term cannot grant a permission field" (.logical (.root .abort)) (c "Bool.true") "core.check.put",
+    logicalInit "construct a runtime field with a term" .bool (c "Bool.true") "core.check.assign",
+    case_ "a plain local overwritten" (boolSig [])
       (.var "x" .bool (.assign (.loc "x") (.use (.const (.bool false))) (overwrite (.loc "x") (back "x"))))
       "ok",
     case_ "a &mut parameter overwritten" (boolSig [("r", .mut, .bool)])
@@ -1884,7 +2125,13 @@ def clearCases : List TraitCase :=
       (statics := [limit]),
     case_ "a value of a type parameter cleared"
       { typeParams := [{ name := "T" }], params := [("x", .val, .param "T")], ret := .owned .bool }
-      (.clear (loc "x") (retBool true)) "core.check.clear" ]
+      (.clear (loc "x") (retBool true)) "core.check.clear",
+    { name := "a value copied into an accessor call is not held by it"
+      fns := [("pair_get", pairGetSig), ("hold_pick", pickSig)]
+      sig := pickMainSig, body := pickMainBody (loc "x"), expect := "ok" },
+    { name := "a place lent by & to an accessor call is held by it"
+      fns := [("pair_get", pairGetSig), ("hold_pick", pickSig)]
+      sig := pickMainSig, body := pickMainBody (.field (loc "p") "a"), expect := "core.check.hold" } ]
 
 structure Case where
   name : String
@@ -1985,10 +2232,83 @@ def freshTagBody (idx : KTm) : S :=
 
 def freshMainSig : Sig := { params := [], ret := .owned .bool }
 
+def openTag (indices : List KTm) : S :=
+  .var "tag" (.named "Tag" [] indices)
+    (.unpack (loc "tag") (.ret (.const (.bool true)) []))
+
 def logicalResultCases : List Case := [
+  ⟨"open a record with its declared index", freshMainSig, openTag [.nat 7], "ok"⟩,
+  ⟨"open a record missing its index", freshMainSig, openTag [], "core.check.unpack"⟩,
+  ⟨"open a record with an extra index", freshMainSig, openTag [.nat 7, .nat 8], "core.check.unpack"⟩,
   ⟨"a call binds a logical result the result's type names", freshMainSig, freshTagBody (v "k"), "ok"⟩,
   ⟨"the result's type at another index than the logical result", freshMainSig, freshTagBody (.nat 0),
     "core.check.assign"⟩]
+
+/-- A scope returns a tag indexed by the new key, a pin and a fact.
+Even a call to the right exit must satisfy its full signature. -/
+def scopeCases : List TraitCase :=
+  let token : KTy := .perm "Token" .nil
+  let beginSig : Sig := { freshTagSig with
+    params := [("x", .shr, .bool)],
+    scopeEnter := some "begin_exit",
+    gives := freshTagSig.gives ++ [("p", token), ("b", .ty boolTy)] }
+  let exitSig : Sig := {
+    params := [("x", .shr, .bool)], scopeExit := true,
+    generic := [("k", .ty (c "Nat"))], ret := .owned .bool,
+    needs := [{ name := "p", perm := true, mode := .val, ty := token }],
+    gives := [("done", .ty boolTy)] }
+  let release : S := .release "held" [] (retBool true)
+  let finish (g : String) (idx : KTm) : S :=
+    .var "out" .bool (.assign (loc "out")
+      (.call { callee := .fn g, indices := [idx] } [.shr (loc "held")]
+        [.perm "pin" .val] ["done"] []) release)
+  let endCall := finish "begin_exit" (v "key")
+  let case_ (name : String) (rest : S) (expect : String)
+      (endSig := exitSig) (facts := ["fact"]) : TraitCase :=
+    { name, sig := { params := [("x", .val, .bool)], ret := .owned .bool },
+      fns := [("pair_get", pairGetSig), ("begin", beginSig), ("begin_exit", endSig),
+        ("other_exit", exitSig), ("consume", { exitSig with scopeExit := false })],
+      body := .hold "held" false (loc "x") []
+        (.enter "tag" { callee := .fn "begin" } "held" "key" "pin" facts rest), expect }
+  [ case_ "enter binds key before result and exits" endCall "ok",
+    case_ "release without exit" release "core.check.enter.pinned",
+    case_ "another exit with the same signature" (finish "other_exit" (v "key")) "core.check.enter.pinned",
+    case_ "exit at another index" (finish "begin_exit" (.nat 0)) "core.check.enter.pinned",
+    case_ "ordinary call consumes pin" (finish "consume" (v "key")) "core.check.enter.pinned",
+    case_ "matching exit with incompatible permission" endCall "core.check.call"
+      { exitSig with needs := [{ name := "p", perm := true, mode := .val, ty := .root .abort }] },
+    case_ "enter omits a binding" endCall "core.check.call" exitSig [],
+    case_ "a join inside the scope keeps the pin" (.join "j" [] [] endCall (.jump "j" [])) "ok",
+    case_ "a jump passes the pin" (.join "j" [] [("q", token)] endCall (.jump "j" [.perm "pin" .val]))
+      "core.check.enter.pinned",
+    case_ "a path exits before a join inside the scope"
+      (.var "early" .bool (.join "j" [] [] endCall
+        (.assign (loc "early")
+          (.call { callee := .fn "begin_exit", indices := [v "key"] } [.shr (loc "held")]
+            [.perm "pin" .val] ["done"] []) (.jump "j" []))))
+      "core.check.hold.exit" ]
+
+/-- Even an unused external entry is checked before erasure. -/
+def foreignCases : List TraitCase :=
+  let pair : StructDecl := {
+    name := "Wire", cAbi := true, plain := true, copy := true,
+    fields := [("left", .bool), ("right", .bool)] }
+  let wire : Ty := .named "Wire" [] []
+  let externalSig : Sig := { params := [("arg", .val, wire)], ret := .owned .bool, cAbi := true }
+  let case_ (name : String) (sig : Sig) (record := pair) (expect := "core.check.foreign") : TraitCase :=
+    { name, sig := freshMainSig, body := retBool true, structs := [record],
+      fns := [("pair_get", pairGetSig), ("external", sig)],
+      bodies := [("pair_get", pairGetBody), ("external", retBool true)], expect }
+  [ case_ "copyable external struct" externalSig pair "ok",
+    case_ "plain struct without external declaration" externalSig { pair with cAbi := false },
+    case_ "logical field in an external struct" externalSig
+      { pair with fields := pair.fields ++ [("hidden", .logical (.ty boolTy))] },
+    case_ "caller obligation" { externalSig with needs := [{ name := "proof", ty := .ty (c "True") }] },
+    case_ "borrowed parameter" { externalSig with params := [("arg", .shr, .bool)] },
+    case_ "nonpropositional result" { externalSig with gives := [("value", .ty boolTy)] },
+    case_ "permission result" { externalSig with gives := [("p", .root .abort)] },
+    case_ "generic entry" { externalSig with typeParams := [{name := "T"}] },
+    case_ "nonportable return" { externalSig with ret := .owned (.tuple [.bool]) } ]
 
 def cases : List Case := [
   ⟨"a field's value is proved at return", firstSig "a", firstBody, "ok"⟩,
@@ -2098,6 +2418,15 @@ def nowBody (y : KTm) : S :=
       (.letE "e" (.ty (eq boolTy y (c "Bool.true"))) (refl boolTy (c "Bool.true"))
         (.ret (.copy (loc "y")) [])))
 
+/-- A current value reads its place, even when the proof is reflexive.
+An earlier snapshot is still usable and the alias itself is readable. -/
+def heldNow (exclusive : Bool) (value : KTm) : S :=
+  .var "y" .bool
+    (.assign (loc "y") (.use (.const (.bool true)))
+      (.hold "h" exclusive (loc "y") []
+        (.letE "e" (.ty (eq boolTy value (c "Bool.true"))) (refl boolTy (c "Bool.true"))
+          (.release "h" [] (.ret (.copy (loc "y")) [])))))
+
 def nowSig : Sig := { params := [], ret := .owned .bool }
 
 /-- `let e: @P := proof; return true`: a fact the kernel checks by
@@ -2166,6 +2495,12 @@ def fillCases : List FillCase := [
   ⟨"a hole in a call's index is the fact in scope", indexSig, indexBody (.hole 0),
     .ok [(0, v "g")]⟩,
   ⟨"a current value is the local's content", nowSig, nowBody (.now 0 "y"),
+    .ok [(0, c "Bool.true")]⟩,
+  ⟨"current capture through the exclusive alias", nowSig, heldNow true (.now 0 "h"),
+    .ok [(0, c "Bool.true")]⟩,
+  ⟨"current capture through the exclusively held parent", nowSig, heldNow true (.now 0 "y"),
+    .error "core.check.hold"⟩,
+  ⟨"current capture through a shared parent", nowSig, heldNow false (.now 0 "y"),
     .ok [(0, c "Bool.true")]⟩,
   ⟨"a current value of a local not yet whole", nowSig,
     .var "y" .bool (.letE "e" (.ty (eq boolTy (.now 0 "y") (c "Bool.true")))
@@ -2391,7 +2726,15 @@ def seqCases : List TraitCase :=
       (.call { callee := .fn "put" } [.mut (.elem (loc "a") (ixc i) (embed (numeralLe (i + 1) 3)))] [] ["h"] []) rest)
   let case (name : String) (sig : Sig) (body : S) (expect : String) : TraitCase :=
     { name, sig, body, expect }
-  [case "a slice's len is its list's length" (lenSig (listLen E8 sList))
+  let textLength (want : Nat) (expect : String) : TraitCase :=
+    { name := s!"UTF8 text length claimed to be {want}"
+      statics := [{ name := "%text", ty := .str, init := .str "é🙂" }]
+      sig := { ret := .owned usz
+               gives := [("pf", .ty (eq (c "Nat") (intModel 64 false "result") (.nat want)))] }
+      body := lenBody (.stat "%text") (refl (c "Nat") (.nat want))
+      expect }
+  [textLength 6 "ok", textLength 2 "core.check.join",
+   case "a slice's len is its list's length" (lenSig (listLen E8 sList))
      (lenBody (loc "s") (refl (c "Nat") (listLen E8 sList))) "ok",
    case "a slice's len said to be zero" (lenSig (.nat 0))
      (lenBody (loc "s") (refl (c "Nat") (.nat 0))) "core.check.join",
@@ -2534,7 +2877,10 @@ def programs (base : Program) : List (String × Program) :=
   staticCases.map (fun t => (s!"statics, {t.name}", traitProgram P t)) ++
   primCases.map (fun t => (s!"primitive operations, {t.name}", traitProgram P t)) ++
   joinCases.map (fun t => (s!"joins, {t.name}", traitProgram P t)) ++
+  keepCases.map (fun t => (s!"joins keep, {t.name}", traitProgram P t)) ++
   dropCases.map (fun t => (s!"drops, {t.name}", traitProgram P t)) ++
+  foreignCases.map (fun t => (s!"foreign entries, {t.name}", traitProgram P t)) ++
+  scopeCases.map (fun t => (s!"scope pins, {t.name}", traitProgram P t)) ++
   clearCases.map (fun t => (s!"clears, {t.name}", traitProgram P t)) ++
   consumeCases.map (fun t => (s!"consuming arms, {t.name}", traitProgram P t)) ++
   copyCases.map (fun t => (s!"copies, {t.name}", traitProgram P t)) ++

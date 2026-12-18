@@ -15,6 +15,16 @@ use proverb_syntax::identity::{head, is_declaration, ordinal, ordinals};
 
 pub type Identity = [u8; 32];
 
+fn encode_mark(s: Identity) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut text = String::with_capacity(s.len() * 2);
+    for byte in s {
+        text.push(HEX[(byte >> 4) as usize] as char);
+        text.push(HEX[(byte & 15) as usize] as char);
+    }
+    text
+}
+
 /// The identity of every declaration of every file, by file and node.
 #[derive(Default, Clone)]
 pub struct Identities {
@@ -154,14 +164,14 @@ impl Identities {
     }
 
     /// What tells apart declarations that share a written name, such as
-    /// two functions of one name in different blocks: the first 8 hex
-    /// digits of the declaration's identity, so the mark of one
-    /// declaration never changes when another is added (RFC 0056).
+    /// two functions of one name in different blocks. Marks are part of
+    /// semantic paths, including the symbols used by native code. Keep
+    /// the whole identity independent of the other declarations present.
     pub fn mark(&self, file: FileId, node: u32) -> String {
         let identity = self
             .of(file, node)
             .expect("every declaration has an identity");
-        identity[..4].iter().map(|b| format!("{b:02x}")).collect()
+        encode_mark(identity)
     }
 
     /// The mark of a declaration written at the top of a file, by its
@@ -176,7 +186,7 @@ impl Identities {
                 .of(file, node)
                 .expect("every declaration has an identity"),
         };
-        identity[..4].iter().map(|b| format!("{b:02x}")).collect()
+        encode_mark(identity)
     }
 
     /// Where the declaration with this identity is now, if it exists.
@@ -197,6 +207,11 @@ impl Identities {
     /// The item with this identity now.
     pub fn item_of(&self, identity: &Identity) -> Option<ItemId> {
         self.items.get(&self.locate(identity)?).copied()
+    }
+
+    /// The item declared at this syntax node in the current revision.
+    pub(crate) fn item_at(&self, file: FileId, node: u32) -> Option<ItemId> {
+        self.items.get(&(file, node)).copied()
     }
 
     /// The identity of the declaration at `node` of `file`.
@@ -256,5 +271,29 @@ fn walk(
                 module.as_mut().map(|(r, t)| (*r, &mut **t)),
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exported_marks_preserve_identity_beyond_a_common_prefix() {
+        // Both forms of mark become part of semantic names. A collision in
+        // their display prefix cannot merge two methods or nested functions.
+        let file = FileId(0);
+        let a = [7; 32];
+        let mut b = a;
+        b[31] = 8;
+        let mut ids = Identities::default();
+        ids.files.push([(1, a), (2, b)].into_iter().collect());
+        ids.by_module.insert((file, 1), b);
+        ids.by_module.insert((file, 2), a);
+        assert_ne!(ids.mark(file, 1), ids.mark(file, 2));
+        assert_ne!(ids.module_mark(file, 1), ids.module_mark(file, 2));
+        assert_eq!(ids.module_mark(file, 1), ids.mark(file, 2));
+        ids.by_module.clear();
+        assert_eq!(ids.module_mark(file, 1), ids.mark(file, 1));
     }
 }

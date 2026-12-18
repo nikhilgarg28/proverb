@@ -1,0 +1,8 @@
+//~ question: Is a `needs` entry whose type is not `Fungible` rejected?
+//~ spec: fn.contract.entries
+//~ rfc: 0080
+
+struct Counter { n: u32 }
+
+fn bump() needs(&mut Counter) { } //~ error[P0266]: `Counter` is not `Fungible`
+//~ if-run: a call may pick either of two counters in scope

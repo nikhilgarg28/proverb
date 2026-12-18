@@ -177,24 +177,35 @@ pub(crate) fn type_namespace(world: &World, def: Def) -> bool {
     }
 }
 
-/// How far apart two names are: the number of single-character changes,
-/// if it is at most `limit`.
-fn distance(a: &str, b: &str, limit: usize) -> Option<usize> {
-    // the lengths alone bound the distance from below
-    let ascii = a.is_ascii() && b.is_ascii();
-    let (la, lb) = if ascii {
-        (a.len(), b.len())
-    } else {
-        (a.chars().count(), b.chars().count())
-    };
-    if la.abs_diff(lb) > limit {
-        return None;
+/// Compare many suggestions to one spelling. Every ASCII character
+/// absent from the spelling costs at least one insertion or substitution.
+/// Swapping neighbours cannot supply a missing character.
+fn distances_from(a: &str) -> impl Fn(&str, usize) -> Option<usize> + '_ {
+    let mut present = [false; 256];
+    for byte in a.bytes() {
+        present[byte as usize] = true;
     }
-    if ascii {
-        return levenshtein(a.as_bytes(), b.as_bytes()).filter(|d| *d <= limit);
+    let len = a.chars().count();
+    move |b, limit| {
+        if a.len() == len && b.is_ascii() {
+            if len.abs_diff(b.len()) > limit {
+                return None;
+            }
+            let mut missing = 0;
+            for byte in b.bytes() {
+                missing += usize::from(!present[byte as usize]);
+                if missing > limit {
+                    return None;
+                }
+            }
+            return levenshtein(a.as_bytes(), b.as_bytes()).filter(|d| *d <= limit);
+        }
+        if len.abs_diff(b.chars().count()) > limit {
+            return None;
+        }
+        let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+        levenshtein(&a, &b).filter(|d| *d <= limit)
     }
-    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
-    levenshtein(&a, &b).filter(|d| *d <= limit)
 }
 
 /// The edit distance of two sequences, counting a swap of two neighbours
@@ -359,7 +370,7 @@ pub(crate) fn across_files(w: &World, from: usize) -> Vec<(FileId, Diagnostic)> 
                 let d = if a.file == b.file {
                     d.also(a.name_span, first)
                 } else {
-                    d.related(&Source::new(&fa.path, &fa.text), a.name_span, first)
+                    d.related(&fa.source(), a.name_span, first)
                         .note("the files of a module share one set of names")
                 };
                 let _ = fb;
@@ -522,6 +533,24 @@ fn find_cycle(
         }
     }
     None
+}
+
+/// What the paths of a file's derive lists name, read through the file's
+/// imports and its module alone: no other declaration of the file is
+/// resolved, so a file whose derives generate nothing costs little.
+pub(crate) fn derive_paths<'w>(w: &'w World, id: FileId, paths: &[Node<'w>]) -> Vec<Def> {
+    let root = w.file(id).parsed.tree.root();
+    let mut r = R::new(w, id);
+    for import in root.children().filter(|c| c.kind() == Kind::UseItem) {
+        r.import(import);
+    }
+    paths
+        .iter()
+        .map(|&n| {
+            r.type_namespace = true;
+            r.path_type(n)
+        })
+        .collect()
 }
 
 pub(crate) fn file(w: &World, id: FileId) -> FileNames {
@@ -1071,7 +1100,7 @@ impl<'w> R<'w> {
 
     fn source_of(&self, item: &'w Item) -> Source<'w> {
         let f = self.w.file(item.file);
-        Source::new(&f.path, &f.text)
+        f.source()
     }
 
     /// Point at a declaration, which may be in another file.
@@ -1413,13 +1442,15 @@ impl<'w> R<'w> {
     /// The names in scope that `name` could be a slip for.
     fn nearest<'a>(&self, name: &str, among: impl Iterator<Item = &'a str>) -> Option<String> {
         // a short name is one change away from too many others
-        if name.chars().count() < 4 {
+        let len = name.chars().count();
+        if len < 4 {
             return None;
         }
-        let limit = name.chars().count() / 3;
+        let limit = len / 3;
+        let distance = distances_from(name);
         among
-            .filter(|c| *c != name && c.len() > 3)
-            .filter_map(|c| distance(name, c, limit).map(|d| (d, c)))
+            .filter(|c| *c != name && c.len() > 3 && (c.is_ascii() || c.chars().count() > 3))
+            .filter_map(|c| distance(c, limit).map(|d| (d, c)))
             .min()
             .map(|(_, c)| c.to_string())
     }
@@ -2810,7 +2841,7 @@ impl<'w> R<'w> {
             // `name: type` has its name as a token; a bare type does not
             let named = item
                 .children()
-                .next()
+                .find(|c| c.kind() != Kind::Mut)
                 .filter(|c| c.kind() == Kind::Ident)
                 .filter(|_| item.child(Kind::Colon).is_some());
             self.children(item);
@@ -3220,6 +3251,22 @@ impl<'w> R<'w> {
     /// `gen.impl.coherence`, `mod.coherence`: an implementation of an
     /// trait is written in the module of the trait or of the type.
     fn coherence(&mut self, iface: Node<'w>, iface_def: Def, ty: Node<'w>, ty_def: Def) {
+        // A structural model belongs to the module of the modeled type.
+        // The type checker rejects projections with replacement models.
+        let (ty, ty_def) = if matches!(self.canonical(iface_def), Def::Item(id) if self.w.is_model_relation(id))
+            && matches!(self.canonical(ty_def), Def::Planned(i) if PLANNED[i as usize].0 == "ModelOf")
+            && let Some(inner) = ty
+                .children()
+                .filter_map(|s| s.child(Kind::GenericArgs))
+                .last()
+                .and_then(|a| a.child(Kind::PathType))
+            && let Some(token) = self.segments(inner).last()
+            && let Some(usage) = self.uses.iter().rev().find(|u| u.at == token.index())
+        {
+            (inner, usage.def)
+        } else {
+            (ty, ty_def)
+        };
         let (Some(of_iface), Some(of_ty)) = (self.declared_in(iface_def), self.declared_in(ty_def))
         else {
             return;
@@ -4021,7 +4068,9 @@ fn has_let_link(cond: Node<'_>) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::distance;
+    fn distance(a: &str, b: &str, limit: usize) -> Option<usize> {
+        super::distances_from(a)(b, limit)
+    }
 
     #[test]
     fn distances() {

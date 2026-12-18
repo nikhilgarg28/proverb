@@ -1,14 +1,32 @@
 // Logical trait members: at a known implementation and through a bound,
 // and `!b` on a bool in a contract.
 //~ exit 42
-trait Size { logic fn size(a: Self) -> Nat; }
-impl Size for Nat { logic fn size(a: Nat) -> Nat { a + 1 } }
+// Runtime type parameters appear in logical signatures as their models,
+// and logical ones are `Logical` (owner decision 4).
+use std::logical::ModelOf;
+trait Size {
+    logic fn size(a: ModelOf<Self>) -> Nat;
+    logic fn size_eq(a: ModelOf<Self>) -> @(Self::size(a) === Self::size(a));
+}
+impl Size for Nat {
+    logic fn size(a: Nat) -> Nat { a + 1 }
+    logic fn size_eq(a: Nat) -> @(<Nat as Size>::size(a) === unfold!(<Nat as Size>::size(a))) {
+        prove!(<Nat as Size>::size(a) === unfold!(<Nat as Size>::size(a)))
+    }
+}
 
-trait Plus<Rhs> {
+trait Plus<Rhs: Logical + Copy>: Logical {
     type Output;
     logic fn plus(a: Self, b: Rhs) -> Output;
+    logic fn plus_eq(a: Self, b: Rhs) -> @(Self::plus(a, b) === Self::plus(a, b));
 }
-impl Plus<Nat> for Nat { type Output = Nat; logic fn plus(a: Nat, b: Nat) -> Nat { a + b } }
+impl Plus<Nat> for Nat {
+    type Output = Nat;
+    logic fn plus(a: Nat, b: Nat) -> Nat { a + b }
+    logic fn plus_eq(a: Nat, b: Nat) -> @(<Nat as Plus<Nat>>::plus(a, b) === unfold!(<Nat as Plus<Nat>>::plus(a, b))) {
+        prove!(<Nat as Plus<Nat>>::plus(a, b) === unfold!(<Nat as Plus<Nat>>::plus(a, b)))
+    }
+}
 
 fn need(x: u32) -> u32 needs(@(<Nat as Size>::size(3) === 4)) { x }
 
@@ -23,5 +41,7 @@ fn not_b(b: bool) -> u32 needs(@(!b)) { 1u32 }
 fn from_false(b: bool) -> u32 needs(@(b === false)) { not_b(b) }
 
 fn main() -> u32 {
+    let _size3 = <Nat as Size>::size_eq(3);
+    let _plus2 = <Nat as Plus<Nat>>::plus_eq(2, 3);
     if from_false(false) == 1u32 { plus_ok(need(42u32)) } else { 0u32 }
 }

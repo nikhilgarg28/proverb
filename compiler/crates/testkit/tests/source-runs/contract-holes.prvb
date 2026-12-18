@@ -4,9 +4,9 @@
 // earlier `needs` entry.
 logic fn pred(n: Nat) -> Nat needs(@(1 <= n)) { n }
 
-fn first(x: u32) -> u32 needs(@(1 <= x && pred(x) <= x)) { x }
+fn first(x: u32) -> u32 needs(@(1 <= x && unfold!(pred(x)) <= x)) { x }
 
-fn second(x: u32) -> u32 needs(h: @(1 <= x), @(pred(x) <= x)) { x }
+fn second(x: u32) -> u32 needs(h: @(1 <= x), @(unfold!(pred(x)) <= x)) { x }
 
 fn main() -> u32 {
     let a = first(21);

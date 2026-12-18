@@ -1,0 +1,26 @@
+// `x = f(x)` moves the old value into the call, so the assignment has
+// nothing left to end (`elab.overwrite`, M1-602).
+struct Value { value: u32 }
+
+fn take_second<T>(a: T, b: T) -> (r: T) gives(@(r === b)) { b }
+
+fn replace_consumed<T>(a: T, b: T) -> (r: T) gives(@(r === b)) {
+    let mut x = a;
+    x = take_second<T>(x, b);
+    x
+}
+
+fn keep_first(a: Value, b: Value) -> Value { a }
+
+fn replace_concrete(a: Value, b: Value) -> Value {
+    let mut x = a;
+    x = keep_first(x, b);
+    x
+}
+
+fn main() -> u32 {
+    let consumed = replace_consumed<Value>(Value { value: 3u32 }, Value { value: 11u32 });
+    let kept = replace_concrete(Value { value: 31u32 }, Value { value: 5u32 });
+    if consumed.value == 11u32 && kept.value == 31u32 { 42u32 } else { 0u32 }
+}
+//~ exit 42

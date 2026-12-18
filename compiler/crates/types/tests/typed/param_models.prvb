@@ -1,11 +1,13 @@
 // The model of a value of a type parameter, `Self`'s included, is its
-// projection `<T as Model>::M`.
+// projection `<T as Model>::M`, written `ModelOf<T>` in a logical signature
+// (owner decision 4).
+use std::logical::ModelOf;
 trait Addable {
-    logic fn add_ok(a: Self, b: Self) -> Prop;
+    logic fn add_ok(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop;
     fn add(self, rhs: Self) -> Self needs(@(Self::add_ok(self, rhs)));
 }
 
-logic fn same<T>(a: T, b: T) -> Prop { a === b }
+logic fn same<T: Logical + Copy>(a: T, b: T) -> Prop { a === b }
 
 fn keep<T: Copy>(x: T) -> (r: T) gives(@(same(r, x))) { x }
 

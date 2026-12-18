@@ -688,7 +688,8 @@ pub(crate) fn lists_at(content: Revision) -> Revision {
 /// these revisions.
 pub(crate) fn entry_at(content: Revision, dependencies: Revision) -> Revision {
     let mut hash = Hasher::new();
-    hash.update(b"entry");
+    // Cached bodies retain the selected primitive operation and operand.
+    hash.update(b"typed entry v3");
     hash.update(&content);
     hash.update(&dependencies);
     finish(hash)
@@ -701,7 +702,8 @@ type EncodedCall = (
     FnId,
     Vec<Ty>,
     Option<Vec<crate::check::CallImpl>>,
-    Vec<(u32, Ty)>,
+    Vec<Ty>,
+    Vec<(usize, u32)>,
 );
 
 /// The declarations a stored result names, by identity (RFC 0056). In the
@@ -749,10 +751,19 @@ impl Lookup {
         }
         Self { fns, impls }
     }
+
+    pub(crate) fn function_at(&self, at: (FileId, u32)) -> Option<FnId> {
+        self.fns.get(&at).copied().flatten()
+    }
+
+    pub(crate) fn impl_at(&self, at: (FileId, u32)) -> Option<ImplId> {
+        self.impls.get(&at).copied().flatten()
+    }
 }
 
 #[derive(Serialize, Deserialize)]
 struct CheckedBody {
+    exposure: Vec<crate::exposure::Use>,
     /// the declarations named, by identity
     names: Vec<Identity>,
     arena: Interner,
@@ -762,6 +773,7 @@ struct CheckedBody {
     calls: Vec<EncodedCall>,
     implementations: Vec<crate::ImplId>,
     call_input_indices: Vec<(u32, Vec<usize>)>,
+    builtins: Vec<(u32, (crate::BuiltinOp, u32))>,
     lends: Vec<(u32, u32, Mode)>,
     props: Vec<u32>,
     to_nat: Vec<u32>,
@@ -895,14 +907,11 @@ pub(crate) fn encode_body(
                 call.function,
                 call.arguments.iter().copied().map(&mut ty).collect(),
                 impls,
-                // an entry's node is counted from its callee's declaration
-                call.contract
+                call.contract.iter().copied().map(&mut ty).collect(),
+                call.output_names
                     .iter()
-                    .map(|&(n, t)| {
-                        let at = sigs.fns.unrecorded().get(call.function.0 as usize)?.node;
-                        Some((n.checked_sub(at)?, ty(t)))
-                    })
-                    .collect::<Option<Vec<_>>>()?,
+                    .map(|&(i, n)| Some((i, node(n)?)))
+                    .collect::<Option<_>>()?,
             ))
         })
         .collect::<Option<_>>()?;
@@ -910,6 +919,10 @@ pub(crate) fn encode_body(
     let call_input_indices = sorted(&body.call_input_indices)
         .into_iter()
         .map(|(&index, inputs)| Some((node(index)?, inputs.clone())))
+        .collect::<Option<_>>()?;
+    let builtins = sorted(&body.builtins)
+        .into_iter()
+        .map(|(&call, &(op, arg))| Some((node(call)?, (op, node(arg)?))))
         .collect::<Option<_>>()?;
     let lends = sorted(&body.lends)
         .into_iter()
@@ -955,25 +968,40 @@ pub(crate) fn encode_body(
     })?;
     let calls: Vec<EncodedCall> = calls
         .into_iter()
-        .map(|(node, function, arguments, impls, contract)| {
-            let impls = match impls {
-                Some(impls) => Some(
-                    impls
-                        .iter()
-                        .map(|c| c.map_names(&mut |id| item(id), &mut |id| impl_name(id)))
-                        .collect::<Option<Vec<_>>>()?,
-                ),
-                None => None,
-            };
-            Some((node, fn_name(function)?, arguments, impls, contract))
-        })
+        .map(
+            |(node, function, arguments, impls, contract, output_names)| {
+                let impls = match impls {
+                    Some(impls) => Some(
+                        impls
+                            .iter()
+                            .map(|c| c.map_names(&mut |id| item(id), &mut |id| impl_name(id)))
+                            .collect::<Option<Vec<_>>>()?,
+                    ),
+                    None => None,
+                };
+                Some((
+                    node,
+                    fn_name(function)?,
+                    arguments,
+                    impls,
+                    contract,
+                    output_names,
+                ))
+            },
+        )
         .collect::<Option<_>>()?;
     let implementations = body
         .implementations
         .iter()
         .map(|&id| impl_name(id))
         .collect::<Option<_>>()?;
+    let exposure = checked
+        .exposure
+        .iter()
+        .map(|u| u.relocate(item, fn_name, node))
+        .collect::<Option<_>>()?;
     postcard::to_allocvec(&CheckedBody {
+        exposure,
         names: naming.into_inner().table,
         arena,
         exprs,
@@ -982,6 +1010,7 @@ pub(crate) fn encode_body(
         calls,
         implementations,
         call_input_indices,
+        builtins,
         lends,
         props,
         to_nat,
@@ -1008,6 +1037,7 @@ pub(crate) fn decode_body(
     wire: &[u8],
 ) -> Option<FnResult> {
     let CheckedBody {
+        exposure,
         names,
         mut arena,
         exprs,
@@ -1015,6 +1045,7 @@ pub(crate) fn decode_body(
         locals,
         calls,
         call_input_indices,
+        builtins,
         lends,
         props,
         to_nat,
@@ -1098,48 +1129,52 @@ pub(crate) fn decode_body(
         .collect::<Option<_>>()?;
     let calls: FastMap<u32, BodyCall> = calls
         .into_iter()
-        .map(|(index, function, arguments, impls, contract)| {
-            let function = fn_of(function)?;
-            let impls = match impls {
-                Some(impls) => Some(
-                    impls
-                        .iter()
-                        .map(|c| c.map_names(&mut |id| item(id), &mut |id| impl_of(id)))
-                        .collect::<Option<Vec<_>>>()?,
-                ),
-                None => None,
-            };
-            let arguments = arguments.into_iter().map(&mut ty).collect::<Option<_>>()?;
-            let impls = match impls {
-                Some(impls) => Some(
-                    impls
-                        .iter()
-                        .map(|c| c.map_types(&mut ty))
-                        .collect::<Option<Vec<_>>>()?,
-                ),
-                None => None,
-            };
-            Some((
-                node(index)?,
-                BodyCall {
-                    function,
-                    arguments,
-                    contract: contract
-                        .into_iter()
-                        .map(|(n, t)| {
-                            let at = sigs.fns.unrecorded()[function.0 as usize].node;
-                            Some((n.checked_add(at)?, ty(t)?))
-                        })
-                        .collect::<Option<_>>()?,
-                    impls,
-                },
-            ))
-        })
+        .map(
+            |(index, function, arguments, impls, contract, output_names)| {
+                let function = fn_of(function)?;
+                let impls = match impls {
+                    Some(impls) => Some(
+                        impls
+                            .iter()
+                            .map(|c| c.map_names(&mut |id| item(id), &mut |id| impl_of(id)))
+                            .collect::<Option<Vec<_>>>()?,
+                    ),
+                    None => None,
+                };
+                let arguments = arguments.into_iter().map(&mut ty).collect::<Option<_>>()?;
+                let impls = match impls {
+                    Some(impls) => Some(
+                        impls
+                            .iter()
+                            .map(|c| c.map_types(&mut ty))
+                            .collect::<Option<Vec<_>>>()?,
+                    ),
+                    None => None,
+                };
+                Some((
+                    node(index)?,
+                    BodyCall {
+                        function,
+                        arguments,
+                        contract: contract.into_iter().map(&mut ty).collect::<Option<_>>()?,
+                        output_names: output_names
+                            .into_iter()
+                            .map(|(i, n)| Some((i, node(n)?)))
+                            .collect::<Option<_>>()?,
+                        impls,
+                    },
+                ))
+            },
+        )
         .collect::<Option<_>>()?;
     let start = decl.span().start;
     let call_input_indices = call_input_indices
         .into_iter()
         .map(|(index, inputs)| Some((node(index)?, inputs)))
+        .collect::<Option<_>>()?;
+    let builtins = builtins
+        .into_iter()
+        .map(|(call, (op, arg))| Some((node(call)?, (op, node(arg)?))))
         .collect::<Option<_>>()?;
     let lends = lends
         .into_iter()
@@ -1169,6 +1204,7 @@ pub(crate) fn decode_body(
         calls,
         implementations,
         call_input_indices,
+        builtins,
         lends,
         props,
         to_nat,
@@ -1176,7 +1212,12 @@ pub(crate) fn decode_body(
         opened,
     });
     let (body, logical) = if logical { (None, body) } else { (body, None) };
+    let exposure = exposure
+        .iter()
+        .map(|u| u.relocate(item, fn_of, node))
+        .collect::<Option<_>>()?;
     Some(FnResult {
+        exposure,
         callees,
         body,
         locals: summaries,

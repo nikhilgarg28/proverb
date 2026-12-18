@@ -1,7 +1,8 @@
 # Dependent pairs: values that carry their own proof
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** RFC 0081, accepted by Nikhil on 2026-12-18
 - **Blocks:** litmus 6a1c9e (fact after an if-join, M1-506); the build of RFC 0081
 - **Rules:** `types.tuple`, `types.struct.dependent`, `values.open.dependent`, `fn.result.named`, `fn.contract.return`
 

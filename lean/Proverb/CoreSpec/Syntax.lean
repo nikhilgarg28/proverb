@@ -126,6 +126,18 @@ inductive Const where
   | str (value : String)
   deriving Repr, DecidableEq, Inhabited
 
+/-- A place a join point or loop lists, `x -> v`: the variable `v` names
+the place's content in the join's body. Where every arrival leaves the
+place one value, `x -> v := t` defines the variable as that value, and each
+arrival's content must convert to it (`core.check.join`). -/
+structure Listed (Tm : Type) where
+  place : String
+  var : String
+  value : Option Tm := none
+  deriving Repr, DecidableEq, Inhabited
+
+instance {Tm : Type} : Coe (String × String) (Listed Tm) := ⟨fun (x, v) => { place := x, var := v }⟩
+
 mutual
 /-- `p` of `core.syntax.places`. A tuple component is the field named by its
 position. -/
@@ -186,6 +198,8 @@ structure Target (Tm LT : Type) where
 
 /-- `r` of `core.syntax.statements`, without the closure. -/
 inductive RVal (Tm LT : Type) where
+  /-- A pure logical field in an open destination (`core.check.construct`). -/
+  | term (value : Tm)
   | use (o : Operand Tm LT)
   /-- `f(arg..; a..) -> (x..) apart (t..)`; a primitive operation
   `op(o..; t..)` is a call of its signature. -/
@@ -258,13 +272,13 @@ inductive Stmt (Tm LT : Type) where
   | selectVal (o : Operand Tm LT) (v : String) (proof : Tm) (h : String) (binds : List String)
       (rest : Stmt Tm LT)
   /-- `join J[x -> v, ..](y: A, ..) = body in rest` -/
-  | join (j : String) (listed : List (String × String)) (params : List (String × LT))
+  | join (j : String) (listed : List (Listed Tm)) (params : List (String × LT))
       (body : Stmt Tm LT) (rest : Stmt Tm LT)
   /-- `jump J(t..)`; a permission parameter is passed as a variable. -/
   | jump (j : String) (args : List (LArg Tm LT))
   /-- `loop L[x -> v, ..](y: A := t, ..) exit [x -> w, ..](z: A, ..) { body }; rest` -/
-  | loop (l : String) (listed : List (String × String)) (params : List (String × LT))
-      (inits : List (LArg Tm LT)) (exitListed : List (String × String))
+  | loop (l : String) (listed : List (Listed Tm)) (params : List (String × LT))
+      (inits : List (LArg Tm LT)) (exitListed : List (Listed Tm))
       (exitParams : List (String × LT)) (body : Stmt Tm LT) (rest : Stmt Tm LT)
   | continue (l : String) (args : List (LArg Tm LT))
   | break (l : String) (args : List (LArg Tm LT))
@@ -290,7 +304,7 @@ inductive Stmt (Tm LT : Type) where
   /-- `release x -> (z..); s` -/
   | release (x : String) (binds : List String) (rest : Stmt Tm LT)
   /-- `enter v := f(&x) -> (key, pin); s` -/
-  | enter (v : String) (f : Target Tm LT) (x : String) (key pin : String) (rest : Stmt Tm LT)
+  | enter (v : String) (f : Target Tm LT) (x : String) (key pin : String) (facts : List String) (rest : Stmt Tm LT)
 
 /-- A parameter of a `needs` block: a pure logical parameter, or a
 permission with its mode (`core.syntax.functions`). A function that takes a
@@ -388,11 +402,15 @@ inductive Intrinsic where
   | bits (op : BitsOp)
   /-- An integer to or from its bytes (`ops.int.bytes`). -/
   | bytes (op : BytesOp)
+  /-- A float and the unsigned integer of its bits, in either direction
+  (`ops.float.bits`). -/
+  | floatBits
+  | charFrom | charCode
   deriving Repr, DecidableEq, Inhabited
 
 /-- The operation takes a proof that its result is exact. -/
 def Intrinsic.proved : Intrinsic → Bool
-  | .arith _ .proved | .neg .proved | .convert .proved => true
+  | .charFrom | .arith _ .proved | .neg .proved | .convert .proved => true
   | _ => false
 
 /-- `fn f<a: I + .., y: A..>(x: M T, ..; z: A, ..) -> (R; w: A, ..)`
@@ -412,7 +430,9 @@ structure FnSig (Tm LT : Type) where
   them before the result, whose type may name them
   (`core.check.call`). Only a function with no body has any. -/
   results : Nat := 0
-  scopeEnter : Bool := false
+  /-- An entry names its matching exit. The exit is instantiated with
+  the entry's arguments and the freshly bound key. -/
+  scopeEnter : Option String := none
   scopeExit : Bool := false
   cAbi : Bool := false
   /-- The `drop` of a `Drop` implementation (`core.check.drop-def`). -/

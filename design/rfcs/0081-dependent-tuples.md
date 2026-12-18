@@ -1,6 +1,6 @@
 # RFC 0081: Dependent tuples
 
-- **Status:** draft
+- **Status:** accepted
 - **Issue:** issues/dependent-pairs.md
 - **Supersedes:** none
 
@@ -71,6 +71,7 @@ fn find(xs: &[u32], key: u32) -> Option<(i: usize, @(i < xs.len()), @(xs[i] === 
 | Rule | Examples |
 |---|---|
 | `types.tuple.dependent` | `litmus-packages/types-tuple-dependent/max-join.accept.json`, `litmus-packages/types-tuple-dependent/wrong-branch.reject.json`, `litmus-packages/types-tuple-dependent/mut-local.reject.json`, `litmus-packages/types-tuple-dependent/in-option.accept.json` |
+| `syntax.type.tuple.dependent` | `litmus-packages/types-tuple-dependent/max-join.accept.json`, `litmus-packages/types-tuple-dependent/in-option.accept.json` |
 
 ## Interactions
 
@@ -99,7 +100,7 @@ Unlike those, the proof is an ordinary component the program writes.
 
 ## Unresolved questions
 
-None of the owner's: P1-P6 in [dependent-pairs](../../issues/dependent-pairs.md)
-were decided as recommended on 2026-12-16 15:45Z. The RFC awaits an adversarial
-review and acceptance. Build order: Lean (after M1-305's dependent records), then the
-typer and elaboration.
+None. P1-P6 in [dependent-pairs](../../issues/dependent-pairs.md) were decided
+as recommended on 2026-12-16 15:45Z, and the owner accepted the RFC on
+2026-12-18 07:55Z, to build as slice 6 of the RFC 0080 build (Lean model,
+then Core, the parser, the typer and elaboration, in parallel).

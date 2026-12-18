@@ -243,6 +243,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             K::PrefixExpr => exprs(n).iter().all(|e| self.named(*e)),
             K::ByExpr => first_expr(n).is_some_and(|e| self.named(e)),
+            K::MethodCall
+                if matches!(
+                    self.builtins.get(&n.index()),
+                    Some((super::BuiltinOp::Length, _))
+                ) =>
+            {
+                first_expr(n).is_some_and(|recv| self.named(recv))
+            }
             _ => false,
         }
     }

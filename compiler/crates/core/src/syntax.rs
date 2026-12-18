@@ -140,7 +140,7 @@ pub enum Operand {
 }
 
 /// A mathematical runtime integer, including values above i128::MAX.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Hash)]
 #[serde(untagged)]
 pub enum IntegerValue {
     Signed(i128),
@@ -601,7 +601,7 @@ pub struct Param {
 
 /// Source visibility is resolved before core: private/module/package externs
 /// become C; only unrestricted pub extern becomes Export.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Hash)]
 pub enum Linkage {
     #[default]
     Internal,

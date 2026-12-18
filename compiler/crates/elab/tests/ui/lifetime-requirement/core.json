@@ -1,7 +1,7 @@
 {
   "logical_definitions": [
     {
-      "name": "$source opaque type 9",
+      "name": "$source opaque type 21",
       "type": {
         "sort": {
           "level": 1
@@ -60,7 +60,7 @@
           ],
           "needs": [
             {
-              "name": "$alive 367",
+              "name": "$alive 431",
               "mode": "Shr",
               "ty": {
                 "Perm": [
@@ -154,7 +154,7 @@
           ],
           "needs": [
             {
-              "name": "$alive 460",
+              "name": "$alive 524",
               "mode": "Shr",
               "ty": {
                 "Perm": [
@@ -247,7 +247,7 @@
                       ],
                       [
                         {
-                          "Shr": "$alive 460"
+                          "Shr": "$alive 524"
                         }
                       ],
                       []
