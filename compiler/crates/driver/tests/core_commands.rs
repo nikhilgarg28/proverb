@@ -225,3 +225,71 @@ fn exported_program_requires_its_original_library_and_width() {
     let result = w.run(&["check", "--core", "bad.json"]);
     assert!(String::from_utf8_lossy(&result.stderr).contains("standard library revision differs"));
 }
+
+/// The forms of a Core body in the order they run, kept to the two that
+/// `mach.assign` orders: `replace` and calls of `$drop`.
+fn replace_and_drops(body: &Value, out: &mut Vec<&'static str>) {
+    match body {
+        Value::Object(map) => {
+            if map.contains_key("replace") {
+                out.push("replace");
+            }
+            if map.get("g") == Some(&json!("$drop")) {
+                out.push("drop");
+            }
+            // `rest` is the statement after this one: walk it last.
+            for (_, value) in map.iter().filter(|(k, _)| *k != "rest") {
+                replace_and_drops(value, out);
+            }
+            if let Some(rest) = map.get("rest") {
+                replace_and_drops(rest, out);
+            }
+        }
+        Value::Array(items) => items.iter().for_each(|v| replace_and_drops(v, out)),
+        _ => {}
+    }
+}
+
+/// Assignment installs the new value and then drops the old one, for a
+/// whole local and for a field alike (`mach.assign`).
+#[test]
+fn assignment_replaces_then_drops_the_old_value() {
+    let w = Workspace::new();
+    let input = export(
+        &w,
+        "struct Res { v: u32 }
+impl Drop for Res {
+    fn drop(&mut self) { }
+}
+struct Holder { r: Res, n: u32 }
+
+fn local() -> u32 {
+    let mut a = Res { v: 1 };
+    a = Res { v: 2 };
+    a.v
+}
+
+fn field() -> u32 {
+    let mut h = Holder { r: Res { v: 1 }, n: 3 };
+    h.r = Res { v: 4 };
+    h.r.v
+}
+
+fn main() -> u32 { field() }
+",
+    );
+    let bodies = input["program"]["bodies"].as_array().unwrap();
+    let body = |name: &str| {
+        &bodies
+            .iter()
+            .find(|b| b[0] == json!(name))
+            .unwrap_or_else(|| panic!("no body for {name}"))[1]
+    };
+    // The assignment's replace, its drop of the old value, then the drop
+    // of the new value when the local ends.
+    for name in ["main::local", "main::field"] {
+        let mut order = Vec::new();
+        replace_and_drops(body(name), &mut order);
+        assert_eq!(order, ["replace", "drop", "drop"], "{name}");
+    }
+}
