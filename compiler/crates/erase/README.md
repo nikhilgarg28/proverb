@@ -140,6 +140,17 @@ check error the caller's program is unchanged. An erasure error leaves
 the checked solutions in the program. A strict session cannot see these
 cached results.
 
+Independent filling sessions may pass a common `LibraryInstances` to
+`PendingRevision::erase_with_library`. The first successful link publishes
+local bodies for monomorphic roots of the admitted library. A sibling
+can reuse a body only in the same store lineage, with an unchanged library
+prefix, target, specialization policy, runtime type and implementation
+tables and static storage. Extending the library with function declarations
+is safe only for bodies whose signature reads all resolved inside the
+library and when no extension defines a bodyless library function.
+Imports, relocation and verification still belong to each linked program.
+An edit replaces a shared entry privately so earlier readers keep their IR.
+
 Core rebuilds the namespace on each revision. Within one store lineage
 and fixed library, the session can fork the admitted logic if the generated
 and written inductives, reserved names and full definitions still match.

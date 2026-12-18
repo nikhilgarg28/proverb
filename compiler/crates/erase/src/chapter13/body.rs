@@ -27,7 +27,7 @@ pub(crate) enum Data {
 }
 
 pub(crate) struct Lowered {
-    pub(super) reads: Vec<usize>,
+    pub(super) reads: Vec<Option<usize>>,
     pub(crate) function: Function,
     pub(crate) slots: LocalSlots,
 }
@@ -81,7 +81,7 @@ enum PlaceL {
 
 struct Fx<'a, 'p> {
     cx: &'a Cx<'p>,
-    reads: Vec<usize>,
+    reads: Vec<Option<usize>>,
     s: Subst,
     locals: Vec<Local>,
     stmts: Vec<Stmt>,
@@ -1954,11 +1954,11 @@ impl<'a, 'p> Fx<'a, 'p> {
     // Track even calls with no relocation (erased targets and intrinsics).
     // The instance's own declaration is checked separately by name.
     fn read_sig(&mut self, name: &str) -> Option<&'p c::FnSig> {
-        let i = *self.cx.fn_ids.get(name)?;
+        let i = self.cx.fn_ids.get(name).copied();
         if self.cx.track_reads && self.reads.last() != Some(&i) {
             self.reads.push(i);
         }
-        self.cx.runtime_signature(i)
+        self.cx.runtime_signature(i?)
     }
 
     fn new(cx: &'a Cx<'p>, s: Subst) -> Self {

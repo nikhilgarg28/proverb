@@ -1653,3 +1653,114 @@ fn phantom_values_erase_to_nothing() {
         );
     }
 }
+
+#[test]
+fn share_only_frozen_roots_between_sibling_targets() {
+    use proverb_erase::chapter13::{LibraryInstances, LiveSession, Specialization::*, erase_with};
+    use proverb_target::{Endian, PointerWidth, Target};
+    use std::sync::Arc;
+    let fixture = || {
+        let mut st = c::new_store();
+        let fixture: Fixture = read(
+            &mut st,
+            &corpus().join("statics-a-string-literal-s-static-held-shared.accept.json"),
+        );
+        let mut base = fixture.whole(&mut st, c::prelude());
+        base.freeze();
+        Checked13::new(&mut st, &base).unwrap();
+        (st, base)
+    };
+    let (mut st, base) = fixture();
+    let kernel = Arc::new(c::kernel::LibraryKernel::admit(&mut st, &base).unwrap());
+    let sealed = Arc::new(st);
+    let target = Target::LITTLE_64;
+    let cache = LibraryInstances::new(kernel, target, AlwaysSpecialize);
+    let run = |store: &Arc<Store>, mut p: Program, target, policy| {
+        let mut st = Store::over_sealed(store.clone());
+        let mut session = LiveSession::with_search(NoFacts, None);
+        let rev = session
+            .check_and_fill(&mut st, &mut p, 2)
+            .unwrap()
+            .erase_with_library(target, policy, 2, Some(&cache))
+            .unwrap();
+        assert_eq!(
+            **rev.ir(),
+            erase_with(rev.checked(), target, policy, 1).unwrap()
+        );
+        (rev.retained_instances, rev.lowered_instances)
+    };
+    let (hits, roots) = run(&sealed, base.clone(), target, AlwaysSpecialize);
+    assert_eq!(hits, 0);
+    assert!(roots > 0);
+    let mut client = base.clone();
+    let sig = base
+        .fns
+        .iter()
+        .find(|(n, _)| n == "main")
+        .unwrap()
+        .1
+        .clone();
+    let body = base
+        .bodies
+        .iter()
+        .find(|(n, _)| n == "main")
+        .unwrap()
+        .1
+        .clone();
+    client.fns.push(("client".into(), sig));
+    client.bodies.push(("client".into(), body));
+    assert_eq!(
+        run(&sealed, client.clone(), target, AlwaysSpecialize),
+        (roots, 1)
+    );
+    assert_eq!(run(&sealed, client.clone(), target, AlwaysShare).0, 0);
+    assert_eq!(
+        run(
+            &sealed,
+            client.clone(),
+            Target::new(PointerWidth::W64, Endian::Big),
+            AlwaysSpecialize
+        )
+        .0,
+        0
+    );
+    let mut extra = base.statics[0].clone();
+    extra.name = "additional".into();
+    client.statics.push(extra);
+    assert_eq!(run(&sealed, client, target, AlwaysSpecialize).0, 0);
+    let (other, independent) = fixture();
+    assert_eq!(
+        run(&Arc::new(other), independent, target, AlwaysSpecialize).0,
+        0
+    );
+
+    // Editing one adopter must leave the published body intact.
+    let mut st = Store::over_sealed(sealed.clone());
+    let mut session = LiveSession::with_search(NoFacts, None);
+    let mut p = base.clone();
+    let original = session
+        .check_and_fill(&mut st, &mut p, 2)
+        .unwrap()
+        .erase_with_library(target, AlwaysSpecialize, 2, Some(&cache))
+        .unwrap()
+        .ir()
+        .clone();
+    p.bodies.iter_mut().find(|(n, _)| n == "main").unwrap().1 = c::Stmt::Ret {
+        o: c::Operand::Const {
+            c: c::Const::Bool { value: false },
+        },
+        gives: vec![],
+    };
+    let edited = session
+        .check_and_fill(&mut st, &mut p, 2)
+        .unwrap()
+        .erase_with_library(target, AlwaysSpecialize, 2, Some(&cache))
+        .unwrap();
+    assert_ne!(*original, **edited.ir());
+    assert_eq!(
+        **edited.ir(),
+        erase_with(edited.checked(), target, AlwaysSpecialize, 1).unwrap()
+    );
+    assert_eq!(run(&sealed, p, target, AlwaysSpecialize).0, 0);
+    assert_eq!(run(&sealed, base, target, AlwaysSpecialize), (roots, 0));
+}

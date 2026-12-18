@@ -33,7 +33,7 @@ mod body;
 mod data;
 mod link;
 mod live;
-pub use live::{LinkedPatch, LiveSession, PendingRevision, Revision};
+pub use live::{LibraryInstances, LinkedPatch, LiveSession, PendingRevision, Revision};
 mod request;
 pub use request::{DataKey, DataRef, DataRequest, Erasure, LocalBody, LocalData, Request};
 pub use ty::RTy as RuntimeType;

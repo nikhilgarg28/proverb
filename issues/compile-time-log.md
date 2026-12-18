@@ -646,3 +646,27 @@ The candidate relocated one per target. Peak driver memory was 159,412
 and 158,996 KiB. The cold small Core check measured 656,017,014
 instructions versus 655,999,259. Changing a first discovery can still
 require full linking. Cold erasure still validates all batch roots.
+
+### M5-10 · Share admitted library roots between targets
+
+Compared eb93c5760 with the shared library implementation using
+`perf/session.py --fresh --functions 12`. Each sample starts a driver.
+The KV directory survives within each mode of a run. Ran old, new,
+new, old with 10 samples and reversed the order with 25 samples.
+All 296 reports matched, including 16 initial reports excluded from
+the medians. The first series moved first AOT report time from 229.94
+to 249.55 ms. The repeat moved it from 232.09 to 219.91 ms. Startup is
+noisy. Both series consistently spent less time in erasure.
+
+| Median over 70 fresh processes per mode per build | Before | After |
+|---|---:|---:|
+| AOT erasure and link, both targets, ms | 10.067 | 9.174 |
+| Jitter erasure and link, both targets, ms | 10.047 | 9.212 |
+| First AOT report, ms | 231.91 | 225.07 |
+| First Jitter report, ms | 231.88 | 226.57 |
+
+Production lowered 570 instances each time. The test target went from
+577 to 18, reusing 559 roots. Both targets still relocated and verified
+their full image. Peak driver memory was 155,048 and 153,416 KiB. The
+small cold Core check used 655,823,297 instructions versus 656,017,014.
+Additional runtime types, implementations or statics preclude sharing.

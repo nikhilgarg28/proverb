@@ -20,9 +20,90 @@ struct LinkSession {
     last: Option<Snapshot>,
 }
 
+/// Local runtime bodies shared by targets built over one admitted library.
+/// Never share a dense relocation, a proof decision or a client instance.
+pub struct LibraryInstances {
+    library: Arc<c::kernel::LibraryKernel>,
+    target: Target,
+    policy: Specialization,
+    roots: std::sync::OnceLock<FxMap<String, Arc<Entry>>>,
+}
+
+impl LibraryInstances {
+    pub fn new(
+        library: Arc<c::kernel::LibraryKernel>,
+        target: Target,
+        policy: Specialization,
+    ) -> Self {
+        Self {
+            library,
+            target,
+            policy,
+            roots: Default::default(),
+        }
+    }
+
+    /// Lookup, normalization, classes and dispatch may depend on the
+    /// complete set of runtime types and implementations. For now allow
+    /// only extensions that preserve these tables and all static storage.
+    fn prefix(&self, cx: &Cx<'_>, policy: Specialization) -> Option<usize> {
+        if cx.target != self.target || policy != self.policy {
+            return None;
+        }
+        let p = cx.p;
+        let base = self.library.prefix(cx.st, p)?;
+        let count = base.fns.len();
+        (p.structs.len() == base.structs.len()
+            && p.enums.len() == base.enums.len()
+            && p.traits.len() == base.traits.len()
+            && p.impls.len() == base.impls.len()
+            && p.statics.len() == base.statics.len()
+            // No new definition of a previously bodyless library function.
+            && p.bodies.iter().skip(base.bodies.len()).all(|(n,_)| cx.fn_ids[n.as_str()] >= count))
+        .then_some(count)
+    }
+
+    fn publish(&self, cx: &Cx<'_>, count: usize, slots: &[Slot]) {
+        self.roots.get_or_init(|| {
+            slots
+                .iter()
+                .filter_map(|slot| {
+                    let e = &slot.entry;
+                    let name = e.input.name.as_str();
+                    let i = *cx.fn_ids.get(name)?;
+                    // Even an erased call can read a signature. A negative
+                    // read can acquire an answer in the other target.
+                    if i >= count
+                        || e.body
+                            .reads
+                            .iter()
+                            .any(|id| id.is_none_or(|id| id >= count))
+                        || Instance::root(name, &cx.p.fns[i].1)? != e.input
+                    {
+                        return None;
+                    }
+                    Some((name.to_owned(), e.clone()))
+                })
+                .collect()
+        });
+    }
+}
+
 struct Slot {
     entry: Arc<Entry>,
     relocations: link::Relocations,
+}
+impl Slot {
+    fn replace(&mut self, body: Lowered) {
+        if let Some(entry) = Arc::get_mut(&mut self.entry) {
+            entry.body = body;
+        } else {
+            self.entry = Arc::new(Entry {
+                input: self.entry.input.clone(),
+                body,
+            });
+        }
+    }
 }
 struct Entry {
     input: Instance,
@@ -114,10 +195,7 @@ impl Snapshot {
                     && slot.entry.body.slots.data == body.slots.data
                 {
                     // An erased call can change without changing any IR slot.
-                    Arc::get_mut(&mut slot.entry)
-                        .expect("private lowering")
-                        .body
-                        .reads = body.reads;
+                    slot.replace(body);
                     continue;
                 }
                 let function = slot
@@ -127,9 +205,7 @@ impl Snapshot {
                 linked.functions.push(i);
                 linked.replaced.push(std::mem::replace(dst, function));
             }
-            Arc::get_mut(&mut slot.entry)
-                .expect("private lowering")
-                .body = body;
+            slot.replace(body);
         }
         if !stable {
             return Ok(None);
@@ -361,6 +437,18 @@ impl<'p> PendingRevision<'_, 'p> {
         policy: Specialization,
         schedule: impl Into<c::check::BodySchedule<'a>>,
     ) -> Result<Revision<'p>> {
+        self.erase_with_library(target, policy, schedule, None)
+    }
+
+    /// Offer the same immutable library roots to independent client targets.
+    /// The normal collector still visits and relocates every reachable import.
+    pub fn erase_with_library<'a>(
+        self,
+        target: Target,
+        policy: Specialization,
+        schedule: impl Into<c::check::BodySchedule<'a>>,
+        library: Option<&LibraryInstances>,
+    ) -> Result<Revision<'p>> {
         let schedule = schedule.into();
         let Self {
             checked,
@@ -446,6 +534,8 @@ impl<'p> PendingRevision<'_, 'p> {
         // Only a completed patch refreshed the edited entries. In every
         // case check the full input too: the same runtime key may now
         // carry different logical arguments.
+        let shared = library.and_then(|cache| Some((cache, cache.prefix(cx, policy)?)));
+        let roots = shared.and_then(|(cache, _)| cache.roots.get());
         let prior = |input: &Instance| {
             let snapshot = last.as_ref()?;
             let slot = *snapshot.index.functions.get(&input.key)?;
@@ -456,7 +546,12 @@ impl<'p> PendingRevision<'_, 'p> {
             let name = input.name.as_str();
             if !signatures.is_empty()
                 && (cx.fn_ids.get(name).is_some_and(|i| signatures.contains(i))
-                    || entry.body.reads.iter().any(|i| signatures.contains(i))
+                    || entry
+                        .body
+                        .reads
+                        .iter()
+                        .flatten()
+                        .any(|i| signatures.contains(i))
                     || snapshot.constraints.contains(name) != cx.constraints.contains(name))
             {
                 return None;
@@ -477,6 +572,11 @@ impl<'p> PendingRevision<'_, 'p> {
                         return Ok((old.body.function.clone(), (old.clone(), hit)));
                     }
                 }
+                if let Some(entry) = roots.and_then(|r| r.get(&input.name))
+                    && entry.input == input
+                {
+                    return Ok((entry.body.function.clone(), (entry.clone(), true)));
+                }
                 let body = link::lower_one(cx, policy, &input)?;
                 let function = body.function.clone();
                 let entry = Arc::new(Entry { input, body });
@@ -492,6 +592,9 @@ impl<'p> PendingRevision<'_, 'p> {
                 slots.push(Slot { entry, relocations });
             },
         )?;
+        if let Some((cache, count)) = shared {
+            cache.publish(cx, count, &slots);
+        }
         let ir = Arc::new(ir);
         let linked_instances = slots.len();
         let lowered_instances = linked_instances - retained_instances;

@@ -5,7 +5,7 @@ use crate::pipeline::{self, Chapter13, Metadata, Result};
 use proverb_codegen::{DirectPublication, Publication, VerifiedProgram};
 use proverb_core::chapter13::check::FillingSession;
 use proverb_elab::from_typed::ProofSearch;
-use proverb_erase::chapter13::{LiveSession, Revision};
+use proverb_erase::chapter13::{LibraryInstances, LiveSession, Revision};
 use proverb_sysroot::Library;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Write};
@@ -24,6 +24,13 @@ pub(super) fn serve(options: &Options, flags: &HarnessOptions) -> ExitCode {
     let mut live = Session {
         flags,
         library: &library,
+        instances: library.kernel.as_ref().map(|k| {
+            Arc::new(LibraryInstances::new(
+                k.clone(),
+                options.target,
+                options.specialization(),
+            ))
+        }),
         targets: BTreeMap::new(),
     };
     let mut last = ExitCode::SUCCESS;
@@ -85,6 +92,7 @@ impl From<&Options> for Key {
 pub(super) struct Session<'lib> {
     pub(super) flags: &'lib HarnessOptions,
     library: &'lib Library,
+    instances: Option<Arc<LibraryInstances>>,
     targets: BTreeMap<Key, Target<'lib>>,
 }
 
@@ -98,6 +106,7 @@ impl<'lib> Session<'lib> {
         let make = || Target {
             frontend: Default::default(),
             library: self.library,
+            instances: self.instances.clone(),
             live: None,
             published: Published::default(),
         };
@@ -119,6 +128,7 @@ impl<'lib> Session<'lib> {
 pub(super) struct Target<'lib> {
     pub(super) frontend: crate::pipeline::FrontendSession,
     library: &'lib Library,
+    instances: Option<Arc<LibraryInstances>>,
     live: Option<Admission<'lib>>,
     published: Published,
 }
@@ -216,7 +226,12 @@ impl Target<'_> {
         });
         let before = source.requests.as_ref().map(|r| r.dispatched());
         let result = timings.measure("test-erase", || {
-            admitted.erase(options.target, options.specialization(), plan)
+            admitted.erase_with_library(
+                options.target,
+                options.specialization(),
+                plan,
+                self.instances.as_deref(),
+            )
         });
         if let Some((requests, before)) = source.requests.as_ref().zip(before) {
             let jobs = requests.dispatched();

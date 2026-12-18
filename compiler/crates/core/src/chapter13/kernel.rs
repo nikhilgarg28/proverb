@@ -1090,7 +1090,9 @@ impl LibraryKernel {
         })
     }
 
-    pub(super) fn prefix(&self, st: &Store, program: &Program) -> Option<&Program> {
+    /// Return the library declarations only for an exact extension in
+    /// the same store lineage. This does not check client declarations.
+    pub fn prefix(&self, st: &Store, program: &Program) -> Option<&Program> {
         let same_store = st
             .lineage()
             .iter()

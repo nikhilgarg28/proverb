@@ -462,7 +462,11 @@ bodies), `erased-instance` (including library instances), `linked-instance`
 (functions relocated into the current image), `verified-type-table`
 (reuse of the runtime type index and layout cycle checks), `verified-foreign`
 (reuse of the C interface and export checks) and `verified-interface`
-(one per target). Reusing a declaration requires
+(one per target). A first test build can report reused erased instances
+from its production sibling. Only frozen library roots can cross this
+boundary. Both targets check their own program and link their own image.
+
+Reusing a declaration requires
 the same typed input, including source node numbers, the same elaboration
 environment and a compatible term store. The `elaboration-ready` job
 count is the subset of those hits prepared on type workers and accepted

@@ -7036,6 +7036,11 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
                         assert!(hits > 0 && work >= 2, "{i} {name} {hits} {work}");
                     }
                     7 if name != "verified-interface" => assert!(hits > 0 && work == 1),
+                    0 if name == "erased-instance" && expected == 2 => {
+                        // The test target shares the same admitted library
+                        // as production. Its own roots still have to lower.
+                        assert!(hits > 0 && work > 0, "{i} {name} {hits} {work}");
+                    }
                     0 | 6 | 7 => assert!(hits == 0 && work > 0, "{i} {name} {hits} {work}"),
                     1 | 4 => assert!(hits > 0 && work == 0, "{i} {name} {hits} {work}"),
                     _ => assert_eq!(work, 1, "{i} {name}"),
