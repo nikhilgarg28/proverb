@@ -60,8 +60,6 @@ fn data_name(id: ItemId) -> String {
 }
 /// The trait solver's name for the logical arrow `A -> B`.
 const ARROW: &str = "source arrow";
-/// The trait solver's name for `Alive(k)`, a permission with one index.
-const ALIVE: &str = "source permission Alive";
 /// A lending scope's key `k`, of the opaque logical type `id`, as an index.
 fn scope_term(scope: u32, id: ItemId) -> model::Term {
     model::Term::Scope(scope, id)
@@ -100,7 +98,6 @@ pub(crate) enum Dependency {
     /// a root permission: neither `Copy` nor `Discard` (`perm.root`)
     Root(&'static str),
     Arrow,
-    Alive,
 }
 impl Dependency {
     /// A total order, for a canonical list of a program's declarations.
@@ -112,7 +109,6 @@ impl Dependency {
             Dependency::Atom(n) => (3, 0, n),
             Dependency::Root(n) => (4, 0, n),
             Dependency::Arrow => (5, 0, ""),
-            Dependency::Alive => (6, 0, ""),
         }
     }
 }
@@ -407,16 +403,6 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             Kind::Std(s @ (Std::Abort | Std::Heap | Std::Globals), _) => {
                 self.require(Dependency::Root(s.name()));
                 model::Ty::Named(root_name(s.name()))
-            }
-            // a permission with one index (`perm Alive(k: Lifetime)`)
-            Kind::Std(Std::Alive, l) if self.store.read_len(l) == 1 => {
-                let key = match self.store.read_kind(self.store.read_at(l, 0)) {
-                    Kind::Param(index) => model::Term::Var(parameter(trait_scope, index)),
-                    Kind::ScopedIndex(scope, id) => scope_term(scope, id),
-                    _ => return Err("unrepresented source logical index".into()),
-                };
-                self.require(Dependency::Alive);
-                model::Ty::Apply(ALIVE.into(), vec![], vec![key])
             }
             Kind::Std(Std::Ptr, l) if self.store.read_len(l) == 1 => model::Ty::Ptr(Box::new(
                 self.encode(self.store.read_at(l, 0), trait_scope)?,
@@ -777,21 +763,6 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             .ok_or("unavailable data declaration")?;
         // it reads the declaration of `id`
         crate::record::record(crate::record::Dep::Item(id));
-        if self
-            .sigs
-            .erased_permission_head(self.reader.unrecorded(), id)
-        {
-            self.generic_bounds(a.file, &a.generics)?;
-            let bounds = self.bounds(&a.bounds, false)?;
-            self.program.permissions.push(model::GenericPermissionDecl {
-                name: data_name(id),
-                parameters: parameters(&a.generics, false)?,
-                indices: vec![],
-                discard: false,
-                bounds,
-            });
-            return Ok(());
-        }
         // a logical value field (`captured: ModelOf<T>`) holds nothing at
         // run time and is copied and dropped freely: it adds no class
         // requirement; a permission or proof field is not represented
@@ -893,13 +864,6 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                     .atoms
                     .push(structure(root_name(n), vec![], false, true))
             }
-            Dependency::Alive => self.program.permissions.push(model::GenericPermissionDecl {
-                name: ALIVE.into(),
-                parameters: vec![],
-                indices: vec!["k".into()],
-                discard: false,
-                bounds: vec![],
-            }),
             Dependency::Arrow => self.program.structs.push(model::GenericStructDecl {
                 parameters: (0..2)
                     .map(|i| model::TypeParameter {
@@ -1098,13 +1062,6 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &model::Ty, trait_scope: bool)
             } else {
                 return Err("unknown source constructor".into());
             }
-        }
-        model::Ty::Apply(n, args, indices) if n == ALIVE && args.is_empty() => {
-            let [key] = &indices[..] else {
-                return Err("wrong source arity".into());
-            };
-            let key = decode_index(store, sigs, key, trait_scope)?;
-            Kind::Std(Std::Alive, store.mk_list(&[key]))
         }
         // a struct's logical indices go back where its declaration has
         // them, among its type arguments (`encode`)
@@ -1903,7 +1860,7 @@ mod tests {
         let source = "trait Family { type Out; } impl Family for bool { type Out=u32; }";
         for invalid in [
             "impl Family for char { type Out=<char as Family>::Out; }",
-            "perm Indexed(n: Nat) {} impl Family for char { type Out=Indexed(7); }",
+            "#[derive(Phantom)] struct Indexed<n: Nat> { _seal: () } impl Family for char { type Out=Indexed<7>; }",
             "impl<T: Family> Family for (T,) { type Out=<((T,),) as Family>::Out; }",
         ] {
             // refused, or the projection of a trait with a definition
