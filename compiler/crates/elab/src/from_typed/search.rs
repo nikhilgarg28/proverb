@@ -138,8 +138,9 @@ fn solve_t(
     solve(k, st, l, &a)
 }
 
-/// Both modes search the same visible facts. Only explicit linear goals
-/// consult persisted cancellation plans.
+/// Both modes search the same visible facts. At an explicit or automatic
+/// linear step for the requested hole, reuse only the cancellation plan.
+/// Speculative subgoals and failure diagnostics stay off the store.
 #[derive(Clone)]
 pub enum ProofSearch {
     FactSearch,
@@ -166,16 +167,16 @@ impl ProofSearch {
         l: &[(String, c::LogicalTy)],
         a: &c::LogicalTy,
     ) -> Option<c::TmTree> {
+        let plans = match self {
+            Self::FactSearch => None,
+            Self::WithPlans(plans) => Some(plans.as_ref()),
+        };
         match super::holes::procedure(id) {
             Some(proverb_typed::Procedure::Compute) => by_compute(&prop_of(st, a)?),
             Some(proverb_typed::Procedure::Linear) => {
-                let plans = match self {
-                    Self::FactSearch => None,
-                    Self::WithPlans(plans) => Some(plans.as_ref()),
-                };
                 super::linear::prove_with(k, st, l, &prop_of(st, a)?, plans).ok()
             }
-            None => solve(k, st, l, a),
+            None => solve_with(k, st, l, a, plans),
         }
     }
 }
@@ -1223,6 +1224,16 @@ pub(super) fn solve(
     l: &[(String, c::LogicalTy)],
     a: &c::LogicalTy,
 ) -> Option<c::TmTree> {
+    solve_with(k, st, l, a, None)
+}
+
+fn solve_with(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    a: &c::LogicalTy,
+    plans: Option<&super::linear::Plans>,
+) -> Option<c::TmTree> {
     // A join often asks for precisely the guarantee just established
     // by its predecessor. Compare the interned propositions before
     // unfolding models or materializing the context as trees.
@@ -1325,7 +1336,7 @@ pub(super) fn solve(
     {
         return p;
     }
-    derive(k, st, l, a)
+    derive_with(k, st, l, a, plans)
         .or_else(|| forward_step(k, st, l, a))
         .or_else(|| equality_step(k, st, l, goal.as_ref()?))
         .or_else(|| {
@@ -2446,6 +2457,16 @@ pub(super) fn derive(
     l: &[(String, c::LogicalTy)],
     a: &c::LogicalTy,
 ) -> Option<c::TmTree> {
+    derive_with(k, st, l, a, None)
+}
+
+fn derive_with(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    a: &c::LogicalTy,
+    plans: Option<&super::linear::Plans>,
+) -> Option<c::TmTree> {
     let Some(goal) = &prop_of(st, a) else {
         return fact(k, st, l, a);
     };
@@ -2506,25 +2527,24 @@ pub(super) fn derive(
     {
         return Some(t);
     }
+    let linear = |st: &mut Store| super::linear::prove_with(k, st, l, goal, plans).ok();
     // `!(a = b)` on `Nat`: by `linear` (`logic.hole.linear.goal`).
     if let c::TmTree::Pi { body, .. } = goal
         && **body == konst("False")
     {
-        return super::linear::prove(k, st, l, goal).ok();
+        return linear(st);
     }
     let (head, _, args) = spine(goal)?;
     match (head, args.as_slice()) {
         ("Eq", _) => reflexivity(k, st, l, goal)
             .or_else(|| opening(k, st, l, goal))
-            .or_else(|| super::linear::prove(k, st, l, goal).ok()),
-        ("False", []) => super::linear::prove(k, st, l, goal).ok(),
+            .or_else(|| linear(st)),
+        ("False", []) => linear(st),
         ("Int.le", [zero, e]) if is_int_zero(zero) => {
-            int_nonneg(k, st, l, e).or_else(|| super::linear::prove(k, st, l, goal).ok())
+            int_nonneg(k, st, l, e).or_else(|| linear(st))
         }
-        ("Int.le" | "Int.lt", [_, _]) => super::linear::prove(k, st, l, goal).ok(),
-        ("Nat.le", [x, y]) => {
-            order(k, st, l, x, y, ORDER_DEPTH).or_else(|| super::linear::prove(k, st, l, goal).ok())
-        }
+        ("Int.le" | "Int.lt", [_, _]) => linear(st),
+        ("Nat.le", [x, y]) => order(k, st, l, x, y, ORDER_DEPTH).or_else(|| linear(st)),
         ("And", [p, q]) => {
             let hp = derive_t(k, st, l, p)?;
             let hq = derive_t(k, st, l, q)?;

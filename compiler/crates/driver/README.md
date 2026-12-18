@@ -285,8 +285,11 @@ Keep LMDB locking enabled. Never replace, truncate or edit its files while
 the environment is open. A missing setting keeps compiler file caches and
 uses in-memory storage for Jitter. A failed cache open emits a warning.
 
-Package checks with the shared store can reuse search for explicit
-`by linear` proofs. The key includes the compiler and target context
+Package checks with the shared store can reuse cancellation plans for
+`by linear` and the automatic linear arithmetic fallback at a proof hole.
+Earlier rules such as transitivity still run first in automatic search.
+Speculative subgoals and diagnostic retries skip the store. The key
+includes the compiler and target context
 and the normalized signed rows. Each saved step identifies two rows,
 a pivot and a result. The compiler rebuilds coefficients and proof
 terms from the current premises and the kernel checks the proof.
