@@ -204,3 +204,30 @@ in the resident run. All 84 reports including warmups matched.
 | Fresh Jitter | 2010 / 2177 | 1912 / 2064 |
 
 Resident typing still accounts for 426 and 429 ms respectively.
+
+### Direct worker claims in the bounded window
+
+At dc824623e a sweep of 100, 1,000, 2,500 and 5,000 functions showed
+roughly 40 ms of typing per 1,000 functions across both targets with two
+workers. At 5,000 functions two workers were slower than one. A worker
+waited for another dispatch from the reducer even with jobs queued.
+
+With workers claiming directly, the same 10,000-function resident run
+(two workers, one warmup and 20 leaf edits per mode) measured first
+result median / p95 of 528 / 823 ms AOT and 520 / 594 ms Jitter, down
+from 693 / 1042 and 679 / 750 ms. Typecheck medians were 290 and
+284 ms. No new fresh-process measurement for this change.
+
+Smaller 5,000-function probe, six edits per mode, median ms before and
+after. All returned values and execution modes checked.
+
+| Jobs | AOT before | AOT after | Jitter before | Jitter after |
+| --- | --- | --- | --- | --- |
+| 1 | 310 | 268 | 280 | 247 |
+| 2 | 342 | 289 | 350 | 279 |
+| 4 | 265 | 247 | 266 | 261 |
+
+The serial route is unchanged. Its variation and outliers up to 708 ms
+in the short runs limit the conclusions, especially for four workers.
+Two workers still trail one on this workload. Measurements are sequential
+wall times on a shared host, not a general recommendation on job count.
