@@ -147,6 +147,19 @@ gen-assoc/logical-assoc-outputs-variant-3.reject.prvb:42 P0200: reported
 gen-assoc/logical-assoc-outputs-variant-4.reject.prvb:42 P0200: reported
 gen-assoc/permission-head-associated-type.reject.prvb:66 P0200: reported
 gen-assoc/two-bounds-two-types.reject.prvb:15 P0200: reported
+gen-equiv-laws/catch-all-guard.reject.prvb:8 P0312: not yet: a guard in logic
+gen-equiv-laws/helper-cycle.reject.prvb:13 P0312: wrong: reports P0105, P0112
+gen-equiv-laws/order-not-symmetric.reject.prvb:13 P0312: stopped: P0225 on line 8
+gen-equiv-laws/self-proof.reject.prvb:10 P0312: wrong: reports P0105, P0112
+gen-equiv-laws/symm-missing.reject.prvb:8 P0225: stopped: P0105 on line 9
+gen-equiv-laws/two-steps.reject.prvb:8 P0312: reported
+gen-exact-equiv/derive-inexact-field.reject.prvb:26 P0225: stopped: P0100 on line 5
+gen-exact-equiv/float-not-exact.reject.prvb:7 P0225: stopped: P0100 on line 5
+gen-exact-equiv/generic-equiv-only.reject.prvb:6 P0312: not yet: a pure logic function needs Copy evidence for this logical type parameter
+gen-exact-equiv/helper-needs-exact.reject.prvb:7 P0225: stopped: P0100 on line 5
+gen-exact-equiv/key-only.reject.prvb:28 P0312: stopped: P0100 on line 5
+gen-exact-equiv/refl-missing.reject.prvb:22 P0225: stopped: P0105 on line 9
+gen-exact-equiv/rewrite-equiv.reject.prvb:7 P0312: not yet: a pure logic function needs Copy evidence for this logical type parameter
 gen-impl/concrete-equality-conditional-impls.reject.prvb:5 P0103: reported
 gen-impl/identity-differs.reject.prvb:16 P0225: reported
 gen-impl/impl-cannot-change-contract-variant-2.reject.prvb:27 P0200: reported
@@ -626,8 +639,8 @@ perm-charter/charter-steps-construct-records-variant-2.reject.prvb:51 P0200: wro
 perm-charter/charter-steps-proof-requirements-variant-2.reject.prvb:62 P0312: reported
 perm-charter/charter-steps-proof-requirements-variant-3.reject.prvb:62 P0200: reported
 perm-charter/charter-steps-proof-results-variant-2.reject.prvb:46 P0312: wrong: reported on line 49
-perm-charter/charter-steps-proof-results-variant-4.reject.prvb:75 P0312: wrong: reported on line 49
-perm-charter/charter-steps-proof-results-variant-8.reject.prvb:64 P0200: core rejects
+perm-charter/charter-steps-proof-results-variant-4.reject.prvb:75 P0312: reported
+perm-charter/charter-steps-proof-results-variant-8.reject.prvb:64 P0200: reported
 perm-charter/charter-steps-shared-state-variant-2.reject.prvb:61 P0312: not yet: returning a standalone logical value from a runtime function is not supported yet
 perm-charter/charter-steps-shared-state-variant-4.reject.prvb:73 P0312: not yet: returning a standalone logical value from a runtime function is not supported yet
 perm-charter/charter-steps-transfer-records-variant-2.reject.prvb:74 P0310: reported
@@ -816,6 +829,7 @@ static-mut/static-mut-initial-value.reject.prvb:10 P0312: not yet: the compiler 
 static-mut/static-mut-no-permission.reject.prvb:6 P0224: not yet: the compiler cannot yet emit this initializer
 static-mut/static-mut-not-released.reject.prvb:8 P0311: not yet: the compiler cannot yet emit this initializer
 static-read/static-written.reject.prvb:7 P0228: not yet: the compiler cannot yet emit this initializer
+text-char/as-u32-is-not-the-next-scalar.reject.prvb:8 P0312: reported
 text-lit/literal-without-from-static.reject.prvb:8 P0200: reported
 trust-abi/extern-fn-call-untrusted.reject.prvb:4 P0231: reported
 trust-assume/trust-marker-keeps-obligations-variant-2.reject.prvb:19 P0312: reported
