@@ -1,0 +1,11 @@
+//~ question: Is a function whose argument mentions `Val` not storable, even where `Val` occurs positively?
+//~ spec: logic.store
+//~ rfc: 0085
+
+use foundation::logical::Val;
+
+logic fn wrap(p: (Nat -> Val) -> bool) -> Val {
+    Val::of(p) //~ error[P0291]: `(Nat -> Val) -> bool` is not storable
+}
+
+fn main() {}

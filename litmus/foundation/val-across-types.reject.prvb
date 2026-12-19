@@ -4,8 +4,8 @@
 
 use foundation::logical::Val;
 
-logic fn cross(a: u8, b: u16, h: @(Val::of(a) === Val::of(b))) -> @(true === true) {
-    let same = Val::of_inj(a, b, h); //~ error[P0200]: expected `u8`, found `u16`
+logic fn cross(a: Nat, b: Int, h: @(Val::of(a) === Val::of(b))) -> @(true === true) {
+    let same = Val::of_inj(a, b, h); //~ error[P0200]: expected `Nat`, found `Int`
     _
 }
 

@@ -1,0 +1,14 @@
+//~ question: Is a struct that uses its parameter as a function's argument not storable at `Val`?
+//~ spec: logic.store
+//~ rfc: 0085
+
+use foundation::logical::Val;
+
+#[derive(Logical)]
+struct F<T: Logical> { f: T -> Nat }
+
+logic fn wrap(x: F<Val>) -> Val {
+    Val::of(x) //~ error[P0291]: `F<Val>` is not storable
+}
+
+fn main() {}

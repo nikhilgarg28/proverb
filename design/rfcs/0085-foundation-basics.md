@@ -50,7 +50,7 @@ use foundation::option::Option;
 #[derive(Logical)]
 pub struct Mem {
     bytes: foundation::bytes::Mem,      // layer 0
-    records: Loc -> Option<Val>,       // one ghost record per location
+    records: Loc -> Option<Rec>,       // one ghost record per location
 }
 ```
 
@@ -107,9 +107,11 @@ The following move with the declarations they serve:
 - the language items elaboration inserts, such as `unreachable`, the list
   items, `int.to_nat`, `logic.pow`, and the operator traits with `Widen`.
 
-The primitive types and their implementations stay in `std`. `std` owns the
-primitive types, so the orphan rule allows it to implement `foundation`'s
-traits for them. The root permissions (`Abort`, `Heap`, `Globals`) also stay
+The primitive types and their inherent methods stay in `std`. The
+implementations of moved traits for primitive types (comparison, the
+operator traits, `Widen`) move to `foundation`, which owns those traits,
+so that `foundation`'s own code can compare an `Option<u32>`. Arithmetic
+on primitives is Core's and needs no trait. The root permissions (`Abort`, `Heap`, `Globals`) also stay
 in `std`.
 
 Each `std` module keeps a `pub use` of what left it, variants included.
@@ -122,85 +124,150 @@ of the prelude that `foundation` declares, and elsewhere it is unchanged.
 ### `Val` and the encoding
 
 ```proverb
-use foundation::logical::{Val, Plain, Store};
+use foundation::logical::Val;
+use foundation::marker::{Plain, Store};
 
 logic fn same<T: Logical + Store>(a: T, b: T, h: @(Val::of(a) === Val::of(b))) -> @(a === b) {
     Val::of_inj(a, b, h)
 }
 ```
 
-- **`logic.val`.** `Val` is a small logical type with no constructors and
-  no operations of its own, so two `Val`s can only be compared. `Val::of`
-  encodes a value of any storable type. `Val::of_inj` is the one trusted
-  lemma: at one type, equal encodings mean equal values. Encodings of
-  values of two different types are unrelated, and nothing says whether
-  they are equal. `Val`, `Val::of` and `Val::of_inj` are declarations of
-  the kernel's prelude. `foundation` binds them by language item, as `List`
-  and `Charter` are bound (`core.check.bound`). A load gets its value back
-  by `choose` from a proof that a record is `Val::of(v)` for some `v` of
-  the load's type. The load's permission names that type.
-- **`logic.store`** defines two marker classes structurally, as `Copy` is
-  defined. Neither can be implemented by hand.
-  - A type is **plain** (`Plain`) when it does not mention `Val`.
-  - A type is **storable** (`Store`) when `Val` occurs in it only in
-    positive positions. Concretely, the argument of every function type in
-    it is plain, and `Set<A>` counts as a function from `A` to `Prop`.
+- **`logic.val`.** `Val` is an opaque type constant of the kernel's
+  prelude, not an inductive type, so nothing proves it empty or inhabited
+  except through `Val::of`. It has no operations of its own, so two `Val`s
+  can only be compared. `Val::of` encodes a logical value of a storable
+  type. `Val::of_inj` is the one trusted lemma: at one type, equal
+  encodings mean equal values. Encodings of values of two different types
+  are unrelated, and nothing says whether they are equal. `foundation`
+  binds `Val`, `Val::of` and `Val::of_inj` by language item, as `List` and
+  `Charter` are bound (`core.check.bound`).
+- **`Val` holds snapshots, never permissions.** `Val::of` takes logical
+  values only. A permission's place in a record is its snapshot
+  `Snap<P>`, which is logical and copyable. `choose` gives back a value of
+  a logical type, so it can give back a snapshot and never a permission.
+  The permissions inside a stored value come back to the program through
+  RFC 0082's typed `take`, whose contract hands them back. They never come
+  back through `choose`, and a record also says which Shares it holds (see
+  below), so the Corp's counting of stakes (`stakes<C>`) stays exact.
+- **`logic.store`** defines two marker classes, `Plain` and `Store`, in
+  `foundation::marker`, re-exported as `std::marker::Plain` and
+  `std::marker::Store`. Neither can be implemented or derived by hand.
+  - A type is **plain** when it does not mention `Val`.
+  - A type is **storable** when every function type in it, at any depth,
+    has a plain argument type, and every `Set<A>` in it has a plain `A`.
 
-  Every plain type is storable. `Val` itself is storable but not plain.
-  So are `Option<Val>`, a `Share` whose stake holds a `Val`, a `Grant`, a
-  `Box`, and a function `Loc -> Option<Val>`. `Val -> Prop`, `Set<Val>`
-  and `Set<Box<u32>>` are not storable. A proposition and a proof type are
-  plain whatever they mention. A type parameter is plain or storable only
-  when its bound says so. A trait value type (RFC 0012) is neither, for
-  now (Q5).
+  Both are decided on the type after its aliases are expanded, its
+  associated types normalized and `Snap`, `Held` and `ModelOf` computed.
+  The check sees through private fields, as the `Copy` check does, so
+  which classes a type is in belongs to its interface. A type parameter, or
+  an associated type that does not normalize, is plain or storable only
+  when its bound says so. A generic declaration's classes are decided from
+  a summary of how it uses each parameter: storability needs a parameter
+  to be plain when it occurs in a function's argument or a `Set`, and
+  storable otherwise. The summary is computed once per declaration, not by
+  substituting through its fields.
 
-Memory's operations are generic over `T: Store`, and so are the Heap's
-`Grant<T, a, f>`, `Box<T>` and `Vec<T>` that build on them. Everything else
-about `Val` is ordinary: it is small, so `Option<Val>`, `Share<HeapStake,
-..>` and `Mem` are ordinary types and ordinary generic arguments. RFC
-0082's Heap keeps its one stake type, which holds each cell's `Val`. A
-retype (transmute) needs no exchange between charters.
+  Every plain type is storable. A proposition and a proof type are plain
+  whatever they mention, and `Prop` is plain. `Val` itself is storable but
+  not plain. So are `Option<Val>`, `Nat -> Val`, a `Share` whose stake
+  holds a `Val`, a `Grant`, and a `Box`. `Val -> Prop`, `Set<Val>`,
+  `Set<Option<Val>>`, `(Nat -> Val) -> bool`, `F<Val>` for
+  `struct F<T> { f: T -> Nat }`, and `Set<Snap<Box<u32>>>` are not
+  storable. A trait value type is neither plain nor storable, for now (Q5).
+- **The kernel checks storability.** The kernel cannot run a structural
+  check on types that proofs compute, for example by recursion into a
+  universe. So `Plain` and `Store` are kernel predicates on the first
+  universe, opaque constants of the prelude. `Val::of` and `Val::of_inj`
+  take a proof of `Store(T)`. Proofs of `Plain` and `Store` come only from
+  the prelude's closure facts:
+  - `Store(Val)`, `Plain(Prop)`, `Plain(Nat)` and `Plain(Int)`;
+  - plain implies storable;
+  - a function or a dependent function type is plain when its argument
+    and result are plain, and storable when its argument is plain and its
+    result storable;
+  - `Set<A>` is plain when `A` is plain;
+  - for each inductive declaration the kernel admits, one closure fact for
+    each class, computed by the kernel from the constructors' argument
+    types as above.
+
+  The compiler's class check builds these proofs, and the kernel checks
+  them. A bound `T: Store` is a hypothesis `Store(T)`.
+
+Memory's operations are generic over a runtime `T` whose snapshot is
+storable (`Snap<T>: Store`), written `T: Store`. So are the Heap's
+`Grant<T, a, f>`, `Box<T>` and `Vec<T>`, and RFC 0082 requires each Corp's
+stake to be storable (`type Stake: Charter + Store`), so that values
+holding its Shares are storable. Everything else about `Val` is ordinary.
+It is small, so `Option<Val>`, `Share<HeapStake, ..>` and `Mem` are
+ordinary types and ordinary generic arguments. RFC 0082's Heap keeps its
+one stake type, which holds each cell's `Val`. A retype (transmute) needs
+no exchange between charters.
 
 ### Why it is consistent
 
-`Val::of_inj` is trusted. When the build lands, `design/TRUST.md` lists it
-as `trusted.val-encoding`, with this argument. The argument is a model. It
-is not proved in Lean.
+`Val::of_inj` and the closure facts are trusted. When the build lands,
+`design/TRUST.md` lists them as `trusted.val-encoding`, with this
+argument, and `assumed.logic` names the model below. The argument is a
+model. It is not proved in Lean.
 
-The usual set model of the kernel's logic interprets the first universe
-as the sets of rank below an inaccessible cardinal κ₂. Choose a smaller
-inaccessible κ₁ (the model of Lean with two universes already assumes two).
-Then:
+The set model of the kernel's logic interprets its universes as the sets
+of rank below an increasing sequence of inaccessible cardinals, one for
+each universe the kernel uses. Choose one more inaccessible κ₁ below the
+first of them, κ₂. Then:
 
-1. Interpret every plain type as a set of rank below κ₁. This is possible
-   because the sets below κ₁ are closed under every type former of the
-   first universe, and a plain type mentions neither `Val` nor a type
-   parameter that might.
-2. Interpret `Val` as a set of cardinality κ₁. It is not plain, and its
-   rank is below κ₂, so it is in the first universe.
-3. Every storable type then has at most κ₁ elements.
-   - Finite products and sums keep the bound.
+1. Interpret `Plain(T)` as "T has rank below κ₁" and `Store(T)` as "T has
+   at most κ₁ elements".
+2. Interpret `Val` as a set of cardinality κ₁. Its rank is below κ₂, so it
+   is in the first universe, and it is not plain.
+3. Each closure fact holds.
+   - The sets below κ₁ are closed under every type former of the first
+     universe, so plain types stay plain.
    - A function from a plain `A` (fewer than κ₁ elements) to a type with
-     at most κ₁ has at most κ₁^|A| = κ₁ elements, because κ₁ is
+     at most κ₁ elements has at most κ₁^|A| = κ₁ elements, because κ₁ is
      inaccessible.
-   - An inductive type whose fields are storable has at most κ₁
-     elements, because its branching is plain and κ₁ is regular.
+   - An inductive type whose constructor arguments are storable, with
+     plain branching, has at most κ₁ elements, because κ₁ is regular.
    - Propositions have at most one proof.
 4. For each storable type choose an injection into `Val` (the metatheory
    has choice), and interpret `Val::of` as that injection. `Val::of_inj`
    then holds.
+5. The model's other parts do not change: no other prelude declaration,
+   trusted rule (shares, lifetimes, statics), `choose`, or opaque type
+   (trait values, layouts) mentions `Val`, `Plain` or `Store`. The build
+   checks this against the list of the kernel's type formers, universes
+   and axioms, and TRUST.md records it.
 
 Without the restriction there is no such model: `Val -> Prop` has 2^κ₁
 elements, more than `Val`. That is the same reason Cantor's argument
 derives `false` inside the logic. A type that is not storable is therefore
 rejected wherever `Store` is needed, with code P0291.
 
+### What a record holds
+
+RFC 0082's records need more than the value's encoding. A load and a copy
+fault unless the record is copyable, and each Corp counts the Shares its
+stakes are held in. So a record is:
+
+```proverb
+#[derive(Logical)]
+pub struct Rec {
+    snap: Val,                 // Val::of(snap!(v))
+    copyable: bool,            // no linear part and no Share in v
+    holds: List<(Nat, Val)>,   // each Share in v: its asset and its stake
+}
+```
+
+A typed store computes `copyable` and `holds` from `T` and the value, and
+the Corp invariant reads `holds` without knowing `T`. The Lean model
+keeps the same facts (`ghost`, `copyable` and the holdings).
+
 ### The cost
 
 Code generic over the heap's types writes `T: Store`, as it writes
-`T: Copy`. A value whose logical part is a predicate over heap-bearing
-types cannot be stored, for example a struct with a logical field
-`seen: Snap<Set<Box<u32>>>`. The same limit holds in Lean, where memory at
+`T: Copy`. A value whose logical part is a predicate over values that hold
+heap permissions cannot be stored, for example a struct with a logical
+field `seen: Set<Snap<Box<u32>>>`. A predicate over the values' models,
+such as `Set<u32>`, is fine. The same limit holds in Lean, where memory at
 one universe level cannot hold predicates over itself. Iris lifts it with
 step-indexing, a different logic.
 
@@ -210,10 +277,10 @@ step-indexing, a different logic.
 |---|---|
 | `mod.foundation.basics` | `litmus/foundation/basics-one-declaration.accept.prvb`, `litmus/foundation/basics-one-declaration-overlap.reject.prvb` |
 | `logic.val` | `litmus/foundation/val-of-injective.accept.prvb`, `litmus/foundation/val-across-types.reject.prvb`, `litmus/foundation/val-in-option.accept.prvb` |
-| `logic.store` | `litmus/foundation/val-of-injective.accept.prvb`, `litmus/foundation/val-in-option.accept.prvb`, `litmus/foundation/val-predicate.reject.prvb`, `litmus/foundation/store-plain-domain.accept.prvb`, `litmus/foundation/store-generic-domain.reject.prvb`, `litmus/foundation/store-generic-plain.accept.prvb`, `litmus/foundation/store-by-hand.reject.prvb` |
+| `logic.store` | `litmus/foundation/val-of-injective.accept.prvb`, `litmus/foundation/val-in-option.accept.prvb`, `litmus/foundation/val-predicate.reject.prvb`, `litmus/foundation/store-plain-domain.accept.prvb`, `litmus/foundation/store-generic-domain.reject.prvb`, `litmus/foundation/store-generic-plain.accept.prvb`, `litmus/foundation/store-by-hand.reject.prvb`, `litmus/foundation/store-higher-order.reject.prvb`, `litmus/foundation/store-set-of-option.reject.prvb`, `litmus/foundation/store-domain-argument.reject.prvb`, `litmus/foundation/store-domain-argument.accept.prvb`, `litmus/foundation/store-bound-at-call.reject.prvb`, `litmus/foundation/store-prop-field.accept.prvb` |
 
-One new code: P0291 (a type that is not storable where `Store` is needed),
-planned.
+One new code: P0291 (a type that is not storable where `Store` is needed,
+or `Plain` or `Store` named by an `impl` or a `derive`), planned.
 
 ## Rules revised when built
 
@@ -231,20 +298,23 @@ shown here.
 | `types.logical.snapshot` | "`std::logical` declares" reads "`foundation::logical` declares". |
 | `logic.index.list` | "`std`'s `get`" reads "`foundation`'s `get`". |
 | `life.rules` | The lifetime rules are trusted declarations of `foundation`. |
-| `core.sound.trusted` | The trusted rules are those of `foundation` and `std`. `design/TRUST.md` names their new home, `Share` (its `Deed` entry is stale since PR 305) and `trusted.val-encoding`. |
+| `core.sound.trusted` | The trusted rules are those of `foundation` and `std`. `design/TRUST.md` names their new home, `Share` (its `Deed` entry is stale since PR 305) and `trusted.val-encoding` (`Val::of_inj` and the closure facts). `assumed.logic` names the model with the extra inaccessible. |
+| `mach.model`, `mach.value` (RFC 0082) | A ghost record is a `Rec`: the encoding of the value's snapshot, whether it is copyable, and the Shares it holds. Typed memory's operations take `T: Store`. |
+| `corp.trait` (RFC 0082) | `type Stake: Charter + Store`. |
+| `heap.grant` (RFC 0082) | `Grant<T: ?Discard + Store, ..>`, and the Heap's `init` and `take` with it. |
 
 ## Interactions
 
 | Area | Effect |
 |---|---|
 | Types and interfaces | Each moved basic has one declaration with two paths. Two new marker classes, `Plain` and `Store`, decided by the type's structure. |
-| Contracts, logic and proofs | One new trusted lemma, `Val::of_inj`, restricted to storable types. Every type stays in the first universe, and `Val` is an ordinary generic argument. |
+| Contracts, logic and proofs | One new trusted lemma, `Val::of_inj`, restricted to storable types, and the closure facts that prove storability in the kernel. Every type stays in the first universe, and `Val` is an ordinary generic argument. `choose` never gives back a permission from a `Val`. |
 | Ownership and permissions | References, `Asset`, `Charter` and `Share` live in `foundation`. The root permissions stay in `std`. RFC 0082's Heap keeps one stake type holding `Val`, and `Grant<T, ..>` needs `T: Store`. |
 | Erasure and runtime behavior | None. `Val` is logical and erases. |
 | Modules, compilation and caching | `foundation` is checked before `std`, per the decision `foundation-is-its-own-crate` (built as PR 300). Moving declarations changes `std`'s checked Core and the sysroot. |
 | C interoperability | None. |
 | Diagnostics | P0291, planned. |
-| Trust model and Lean model | The share rules' and the lifetime rules' trusted declarations move. `TRUST.md` says so and gains `trusted.val-encoding`. The Lean kernel's prelude gains `Val`, `Val::of` and the axiom first, then the Rust kernel. The Lean machine model's abstract value type (`Vs.V`) already assumes the same lemma. |
+| Trust model and Lean model | The share rules' and the lifetime rules' trusted declarations move. `TRUST.md` says so and gains `trusted.val-encoding`. The Lean kernel's prelude gains `Val`, `Plain`, `Store`, `Val::of`, the lemma and the closure facts first, then the Rust kernel. Today the Lean proof kernel admits no axioms, so this is a new kind of prelude declaration there. |
 
 ## Alternatives
 
@@ -276,9 +346,10 @@ shown here.
   impredicative.
 - Iris. `gen_heap` keeps a heap of one fixed value type, the language's
   values, and higher-order ghost state is step-indexed.
-- The Lean model of RFC 0082 (`lean/Proverb/Machine`) is written over an
-  abstract value type with an injective encoding as a hypothesis. This RFC
-  makes that hypothesis the kernel's, for storable types.
+- The Lean model of RFC 0082 (`lean/Proverb/Machine`) is written over one
+  abstract value type `Values.V` with a typing relation. It does not
+  encode Proverb's types, so it neither assumes nor checks `Val::of_inj`.
+  Step 2 of the build adds that check of the closure facts' shapes.
 
 ## Unresolved questions
 
@@ -291,8 +362,10 @@ shown here.
   1. Move the basics with `std` re-exports: the Lean reference first, then
      the resolver, sysroot and std. Verified by `lean-compare resolve` and
      `types` and by the moved litmus.
-  2. Lean kernel: `Val`, `Val::of` and the axiom in the prelude; `Plain`
-     and `Store` in the Lean reference's class check.
+  2. Lean kernel: `Val`, `Plain`, `Store`, `Val::of`, the lemma and the
+     closure facts in the prelude, with the per-inductive closure facts
+     computed at admission; the class check in the Lean reference, which
+     builds the proofs.
   3. The Rust kernel, then the class check and P0291 in the compiler.
      Verified by this RFC's litmus and the kernel litmus.
   4. RFC 0082's layer 1 in `foundation`.

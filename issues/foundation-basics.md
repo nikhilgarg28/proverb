@@ -41,7 +41,10 @@ lemma that its encoding is injective at each storable type.
   code could not be written. Blocks the move.
 - **Q2. Spelling.** Recommended: `Val`, `Val::of(v)`, the lemma
   `Val::of_inj`, and the classes `Plain` and `Store`. Alternatives: `Code`
-  or `Univ` for `Val`, `Storable` for `Store`. Blocks only naming.
+  or `Univ` for `Val`, `Storable` for `Store`. `lean/Proverb/Dyn.lean`
+  already has an interpreter type `Val`, and `GenericRunLitmus.lean` a
+  trait `Val`; both are internal to the Lean tree and can be renamed.
+  Blocks only naming.
 - **Q4. How code meets `Store`.** Recommended: written as a bound where
   it is needed, as `T: Copy` is (`Grant<T: Store, ..>`, `Box<T: Store>`,
   and code generic over them). Alternative: implied on every type
@@ -50,10 +53,12 @@ lemma that its encoding is injective at each storable type.
   `Store` does not hold for functions over type parameters. Blocks the
   build of the Heap's signatures.
 - **Q5. Trait values.** A trait value type is neither plain nor storable
-  for now, so a `Box<dyn ..>`-like value cannot be stored. Making it
-  storable needs a model of trait values inside the model of `Val`, with
-  every hidden type storable. Recommended: leave it out of phase 1 and
-  revisit with RFC 0082's later phases. Blocks nothing in phase 1.
+  for now, so a `Box<dyn ..>`-like value cannot be stored. The exclusion
+  is conservative. The kernel's trait-value type is opaque, with no
+  eliminator (`core.any.kernel`), so it may well be modeled as small or
+  plain, but that needs checking against how its methods see the hidden
+  value. Recommended: leave it out of phase 1 and decide with RFC 0082's
+  later phases. Blocks nothing in phase 1.
 
 ## Log
 
@@ -71,3 +76,11 @@ Owner, 06:51Z: universe polymorphism or a trusted lemma instead of `Dyn`
 one universe up. RFC 0085 rewritten to the trusted encoding: `Val`,
 `Val::of_inj`, the classes `Plain` and `Store`, and the model that
 justifies the lemma. Q3 decided, Q4 and Q5 added.
+
+Second adversarial review (19 findings): storability became a kernel
+predicate with trusted closure facts, since the kernel cannot run a
+structural check on computed types; the classes are decided on normalized
+types through a per-declaration summary; records hold snapshots plus
+`copyable` and the Shares held, never permissions; Corp stakes must be
+storable; the move list takes the primitive implementations of moved
+traits; litmus corrected and extended.

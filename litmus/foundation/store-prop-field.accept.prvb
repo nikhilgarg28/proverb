@@ -1,0 +1,12 @@
+//~ question: Is a proof field plain, even when its proposition quantifies over predicates on `Val`?
+//~ spec: logic.store
+//~ rfc: 0085
+
+use foundation::logical::Val;
+
+#[derive(Logical)]
+struct Witness { n: Nat, ok: @(forall |p: Val -> Prop| p(Val::of(n)) || !p(Val::of(n))) }
+
+logic fn wrap(w: Witness) -> Val { Val::of(w) }
+
+fn main() {}

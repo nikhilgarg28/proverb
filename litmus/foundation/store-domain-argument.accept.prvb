@@ -1,0 +1,12 @@
+//~ question: Is the same struct storable at a plain argument?
+//~ spec: logic.store
+//~ rfc: 0085
+
+use foundation::logical::Val;
+
+#[derive(Logical)]
+struct F<T: Logical> { f: T -> Nat }
+
+logic fn wrap(x: F<Nat>) -> Val { Val::of(x) }
+
+fn main() {}
