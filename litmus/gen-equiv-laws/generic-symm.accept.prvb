@@ -1,6 +1,6 @@
 //~ question: Does a fact a == b under a PartialEquiv bound prove b == a?
 //~ spec: logic.hole.laws
-//~ rfc: 0083
+//~ rfc: 0084
 
 use std::logical::PartialEquiv;
 use std::marker::Copy;

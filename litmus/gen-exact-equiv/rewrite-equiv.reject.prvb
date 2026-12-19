@@ -1,6 +1,6 @@
 //~ question: Can a rewrite substitute along a == b at a type that is only Equiv?
 //~ spec: logic.hole.laws, logic.rewrite
-//~ rfc: 0083
+//~ rfc: 0084
 
 use std::logical::Equiv;
 logic fn use_it<T: Equiv>(a: T, b: T, p: T -> Prop, h: @(a == b), pa: @(p(a))) -> @(p(b)) {

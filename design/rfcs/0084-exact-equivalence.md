@@ -1,4 +1,4 @@
-# RFC 0083: The equivalence laws as checked members, and `ExactEquiv`
+# RFC 0084: The equivalence laws as checked members, and `ExactEquiv`
 
 - **Status:** proposed
 - **Issue:** issues/exact-equivalence.md
@@ -49,9 +49,9 @@ Accepting this RFC authorizes:
 `==` still permits no substitution by itself (`logic.eq`), and a
 relation that compares only some fields stays a valid `Equiv`. It
 carries out owner decision 8 ("checked normally") and replaces
-M1-404's "one check of the laws by form", which no RFC decided. It
-replaces the unmerged RFC 0075 draft of PR #253 (that number belongs to
-the wrapping-conversions RFC) and the RFC 0084 draft of PR #296, which
+M1-404's "one check of the laws by form", which no RFC decided. It was drafted as RFC 0083 and renumbered when main took 0083 (the
+Phantom module RFC). It replaces the unmerged RFC 0075 draft of PR #253 (that number belongs to
+the wrapping-conversions RFC) and the equivalence-laws draft of PR #296, which
 the thread "Kernel-check equivalence relation laws" wrote and which
 the owner asked to fold in here. It depends on RFC 0063 (accepted
 2026-12-12, PR #191 not yet merged) and on M1 (#270) for the Lean typer

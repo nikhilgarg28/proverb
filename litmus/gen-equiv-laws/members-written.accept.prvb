@@ -1,6 +1,6 @@
 //~ question: Does a key-only relation that proves its laws with holes implement PartialEquiv?
 //~ spec: gen.std.logical.laws
-//~ rfc: 0083
+//~ rfc: 0084
 
 use std::logical::PartialEquiv;
 #[derive(Logical, Copy)]

@@ -2,8 +2,8 @@
 
 - **Aliases:** —
 - **Date (UTC):** 2026-12-19 03:08Z
-- **Rules or area:** `gen.std.logical.laws` (RFC 0083, E1 and E2)
+- **Rules or area:** `gen.std.logical.laws` (RFC 0084, E1 and E2)
 - **Source:** project thread "Write RFC for ExactEquiv trait" (card)
 - **Serves:** P1
-- **Recorded in:** RFC 0083 (PR #291), issues/exact-equivalence.md
+- **Recorded in:** RFC 0084 (PR #291), issues/exact-equivalence.md
 - **Audit:** —

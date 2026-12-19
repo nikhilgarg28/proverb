@@ -1,6 +1,6 @@
 //~ question: Does a catch-all arm know its variable missed the earlier patterns, so a match on it reduces?
 //~ spec: logic.match.rest
-//~ rfc: 0083
+//~ rfc: 0084
 
 logic fn f(b: Option<Nat>, x: Nat, h: @(x === 0)) -> @(match b { Some(y) => y === y, _ => x === 0 }) {
     match b {

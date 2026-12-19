@@ -1,6 +1,6 @@
 //~ question: Must a PartialEquiv implementation define its laws?
 //~ spec: gen.std.logical.laws
-//~ rfc: 0083
+//~ rfc: 0084
 
 use std::logical::PartialEquiv;
 #[derive(Logical, Copy)]

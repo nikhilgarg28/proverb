@@ -1,6 +1,6 @@
 //~ question: Does a known a === b prove the goal a == b at an Equiv type?
 //~ spec: logic.hole.laws, gen.std.logical.refl
-//~ rfc: 0083
+//~ rfc: 0084
 
 use std::logical::Equiv;
 logic fn back<T: Equiv>(a: T, b: T, h: @(a === b)) -> @(a == b) { _ }

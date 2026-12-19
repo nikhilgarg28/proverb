@@ -1,6 +1,6 @@
 //~ question: Is a relation that is not symmetric rejected at its symm member?
 //~ spec: gen.std.logical.laws
-//~ rfc: 0083
+//~ rfc: 0084
 
 use std::logical::PartialEquiv;
 #[derive(Logical, Copy)]

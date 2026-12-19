@@ -2,8 +2,8 @@
 
 - **Aliases:** —
 - **Date (UTC):** 2026-12-19 02:07Z
-- **Rules or area:** `gen.std.logical`, `gen.std.logical.laws` (RFC 0083, folded in from the RFC 0084 draft), `gen.std.logical.refl` (RFC 0083)
+- **Rules or area:** `gen.std.logical`, `gen.std.logical.laws` (RFC 0084, folded in from the equivalence-laws draft), `gen.std.logical.refl` (RFC 0084)
 - **Source:** project thread "Kernel-check equivalence relation laws" (decision card "Laws as members (Lean split)")
 - **Serves:** —
-- **Recorded in:** RFC 0083 (PR #291), issues/exact-equivalence.md
+- **Recorded in:** RFC 0084 (PR #291), issues/exact-equivalence.md
 - **Audit:** issues/consistency-audit.md A7
