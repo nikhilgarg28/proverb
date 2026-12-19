@@ -682,6 +682,7 @@ impl Types<'_> {
             t::Ty::Adt { path, .. }
                 if self.adt(self.d.path_of(*path)).is_some()
                     || self.env.bound.contains_key(self.d.path_of(*path))
+                    || self.env.opaque.contains_key(self.d.path_of(*path))
                     || self.env.own_models.contains_key(self.d.path_of(*path)) =>
             {
                 Sort::Other(ty)
@@ -791,7 +792,12 @@ impl Types<'_> {
             t::Ty::Adt { path, args, .. } => {
                 // a std type bound to Core's own by language item
                 // (`Asset C`) is Core's at its arguments' models
-                if let Some(core) = self.env.bound.get(self.d.path_of(*path)) {
+                if let Some(core) = self
+                    .env
+                    .bound
+                    .get(self.d.path_of(*path))
+                    .or_else(|| self.env.opaque.get(self.d.path_of(*path)))
+                {
                     let args = args
                         .iter()
                         .map(|a| self.model_type(node, *a))
@@ -2154,6 +2160,28 @@ impl Types<'_> {
         ))
     }
 
+    /// The proof that meets a bound of `Plain` or `Store` (RFC 0085), the
+    /// kernel's predicates: the caller's own hypothesis for a type
+    /// parameter it bounds the same way.
+    fn class_proof(&self, node: t::NodeId, tr: &str, r: &t::ImplRef) -> R<c::TmTree> {
+        let class = &self.env.opaque[tr];
+        match r {
+            t::ImplRef::Bound(by, ty) if self.d.path_of(by.r#trait) == tr => {
+                let Some(a) = self.bound_param(*ty) else {
+                    return unsupported(
+                        node,
+                        "a class bound on something other than a type parameter",
+                    );
+                };
+                let index = self.bound_index(node, a, tr, &by.args)?;
+                Ok(c::TmTree::Var {
+                    x: k::dict_name(a, &k::slot_trait(class, index)),
+                })
+            }
+            _ => unsupported(node, "storability of a type that is not a parameter"),
+        }
+    }
+
     // Compare source types before taking logical images (both u32 and u64
     // model as Nat). Number applications in declaration order as Core does.
     fn bound_index(&self, node: t::NodeId, a: &str, tr: &str, args: &[t::TyId]) -> R<usize> {
@@ -2365,6 +2393,10 @@ impl Types<'_> {
         for (a, bounds) in generics {
             for (pos, (tr, fixed)) in bounds.iter().enumerate() {
                 let index = bounds[..pos].iter().filter(|(i, _)| i == tr).count();
+                if let Some(class) = self.env.opaque.get(tr) {
+                    out.push(k::dict_name(a, &k::slot_trait(class, index)));
+                    continue;
+                }
                 let Some(iface) = self.env.interfaces.get(tr) else {
                     continue;
                 };
@@ -4865,6 +4897,10 @@ impl Types<'_> {
                 let Some(r) = impls.next() else {
                     return unsupported(node, "a call of a generic logic fn");
                 };
+                if self.env.opaque.contains_key(tr.as_str()) {
+                    out.push(self.class_proof(node, tr, r)?);
+                    continue;
+                }
                 let Some(iface) = self.env.interfaces.get(tr) else {
                     continue;
                 };
@@ -4949,6 +4985,14 @@ impl Types<'_> {
                     .filter(|other| other.r#trait == b.r#trait)
                     .count();
                 let tr = self.d.path_of(b.r#trait);
+                // `q: Store`: a hypothesis `Store(q)` (RFC 0085)
+                if let Some(class) = self.env.opaque.get(tr) {
+                    out.push((
+                        k::dict_name(&q.name, &k::slot_trait(class, index)),
+                        t_::apps(t_::c(class, &[]), [c::TmTree::Var { x: q.name.clone() }]),
+                    ));
+                    continue;
+                }
                 let Some(iface) = self.env.interfaces.get(tr) else {
                     continue;
                 };
@@ -6330,6 +6374,10 @@ fn logic_lang_item(item: &str) -> Option<&'static str> {
         "shr" => "shr",
         "int.to_nat" => "Int.toNat",
         "int.to_bits" => "Int.toBits",
+        // the memory prelude (RFC 0085 `logic.val`)
+        "val.of" => "Val.of",
+        "val.decode" => "Val.decode",
+        "val.decode_of" => "Val.decode_of",
         _ => return None,
     })
 }

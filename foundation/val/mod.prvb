@@ -1,0 +1,42 @@
+// `Val` (RFC 0085 `logic.val`): one small logical type that holds the
+// logical part of a value of any storable type. Memory's ghost records
+// hold it. The module is private, so nothing outside `foundation` names
+// `Val` or its operations.
+
+use crate::marker::Store;
+
+// The kernel's opaque type `Val`, bound by language item: nothing builds
+// or takes apart a `Val` except the operations below.
+#[derive(Logical, Copy)]
+#[attr(Lang { item: "val" })]
+pub(crate) struct Val {
+    opaque: (),
+}
+
+impl Val {
+    // The encoding of `x` (`Val.of`).
+    #[attr(Lang { item: "val.of" })]
+    pub(crate) logic fn of<T: Logical + Copy + Store>(x: T) -> Val {
+        ..
+    }
+
+    // The `T` encoded by `v`, or `d` when `v` encodes no `T` (`Val.decode`).
+    #[attr(Lang { item: "val.decode" })]
+    pub(crate) logic fn decode<T: Logical + Copy + Store>(d: T, v: Val) -> T {
+        ..
+    }
+
+    // Decoding inverts encoding (`Val.decode_of`): the trusted law.
+    #[attr(Lang { item: "val.decode_of" })]
+    pub(crate) logic fn decode_of<T: Logical + Copy + Store>(d: T, x: T) -> @(Val::decode(d, Val::of(x)) === x) {
+        ..
+    }
+
+    // The encoding is injective at each type, proved from `decode_of`.
+    pub(crate) logic fn of_inj<T: Logical + Copy + Store>(a: T, b: T, h: @(Val::of(a) === Val::of(b))) -> @(a === b) {
+        let back = Val::decode_of(a, b);
+        rewrite Val::of(b) => Val::of(a) by h;
+        rewrite Val::decode(a, Val::of(a)) => a by Val::decode_of(a, a);
+        back
+    }
+}

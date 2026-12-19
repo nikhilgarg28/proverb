@@ -35,3 +35,6 @@ pub mod perm;
 // part of `logical`.
 #[path = "logical/tuple.prvb"]
 mod tuple;
+
+// `Val`, private to `foundation` (RFC 0085 `logic.val`).
+mod val;
