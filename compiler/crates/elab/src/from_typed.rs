@@ -397,6 +397,10 @@ pub struct Where {
     pub assocs: Vec<String>,
     /// Whether `J` has an interface: then [`where_field`] is a field.
     pub field: bool,
+    /// The dictionaries of `J`'s supertraits that its interface takes at
+    /// `X`, over the interface's parameters (`core.check.trait`).
+    #[serde(default)]
+    pub dicts: Vec<c::TmTree>,
 }
 
 /// The field of a trait's interface holding the witness of its `k`th
@@ -2212,9 +2216,10 @@ fn build_interface(
                 .map(|a| tys.image(d.node, *a))
                 .collect::<R<Vec<_>>>()
                 .ok()?;
+            let mut dicts = vec![];
             if field {
                 let ji = &env.interfaces[&j];
-                let dicts = ji
+                dicts = ji
                     .supers
                     .iter()
                     .map(|(s, _)| where_super_dict(env, &path, &iface, &at, s))
@@ -2226,7 +2231,7 @@ fn build_interface(
                         .chain(js.iter().map(|n| c::TmTree::Var {
                             x: model(&where_assoc(k, n)),
                         }))
-                        .chain(dicts),
+                        .chain(dicts.iter().cloned()),
                 );
                 iface.members.push((where_field(k), ty));
             }
@@ -2236,6 +2241,7 @@ fn build_interface(
                 args,
                 assocs: js,
                 field,
+                dicts,
             });
         }
         env.interfaces.insert(path.clone(), iface.clone());
@@ -2872,7 +2878,7 @@ fn fill_definitions(
         }?;
         let lower = |t: &c::TmTree| {
             c::tree::lower_closed(t)
-                .or_else(|e| { if std::env::var_os("DBG_LOWER").is_some() { eprintln!("DBG2: {e}"); } unsupported(node, "a logic fn the proof checker does not represent") })
+                .or_else(|e| { if std::env::var_os("DBG_LOWER").is_some() { eprintln!("DBG2 {name}: {e}"); } unsupported(node, "a logic fn the proof checker does not represent") })
         };
         if let Some(shape) = &def.fuel {
             // `f.body`, `f.fuel`, `f`, then the equation `f.unfold`
@@ -3984,7 +3990,7 @@ impl Types<'_> {
         interface: t::PathId,
     ) -> R<c::Ty> {
         if self.d.langs.iter().any(|(id, name)| {
-            *id == interface && matches!(name.as_str(), "logic.partial_equiv" | "logic.equiv")
+            *id == interface && matches!(name.as_str(), "logic.partial_equiv" | "logic.equiv" | "logic.exact_equiv")
         }) {
             match self.d.ty(id) {
                 t::Ty::Assoc { r#trait, args, .. }
