@@ -34,6 +34,8 @@ use proverb_syntax::{Diagnostic, Kind as K, Node, Source, Span};
 pub(crate) fn written_call_args(n: Node<'_>) -> Option<Node<'_>> {
     if n.kind() == K::MethodCall {
         n.child(K::GenericArgs)
+    } else if matches!(n.kind(), K::BinExpr | K::PrefixExpr | K::AssignExpr) {
+        None // An operand's type arguments belong to the operand.
     } else {
         n.children().find(|n| is_expr(n.kind())).and_then(|callee| {
             if callee.kind() == K::QualifiedExpr {
@@ -440,6 +442,39 @@ fn comparison_member(op: &str) -> (&'static str, &'static str) {
     }
 }
 
+/// The operator trait of `std::ops` and its member that an operator calls
+/// on a type that is not built in (`ops.trait`, `ops.trait.assign`):
+/// `op` is a binary or compound assignment operator, or, with `prefix`, a
+/// prefix one.
+pub(crate) fn operator_member(op: &str, prefix: bool) -> Option<(&'static str, &'static str)> {
+    Some(match (op, prefix) {
+        ("-", true) => ("Neg", "neg"),
+        ("!", true) => ("Not", "not"),
+        (_, true) => return None,
+        ("+", _) => ("Add", "add"),
+        ("-", _) => ("Sub", "sub"),
+        ("*", _) => ("Mul", "mul"),
+        ("/", _) => ("Div", "div"),
+        ("%", _) => ("Rem", "rem"),
+        ("&", _) => ("BitAnd", "bitand"),
+        ("|", _) => ("BitOr", "bitor"),
+        ("^", _) => ("BitXor", "bitxor"),
+        ("<<", _) => ("Shl", "shl"),
+        (">>", _) => ("Shr", "shr"),
+        ("+=", _) => ("AddAssign", "add_assign"),
+        ("-=", _) => ("SubAssign", "sub_assign"),
+        ("*=", _) => ("MulAssign", "mul_assign"),
+        ("/=", _) => ("DivAssign", "div_assign"),
+        ("%=", _) => ("RemAssign", "rem_assign"),
+        ("&=", _) => ("BitAndAssign", "bitand_assign"),
+        ("|=", _) => ("BitOrAssign", "bitor_assign"),
+        ("^=", _) => ("BitXorAssign", "bitxor_assign"),
+        ("<<=", _) => ("ShlAssign", "shl_assign"),
+        (">>=", _) => ("ShrAssign", "shr_assign"),
+        _ => return None,
+    })
+}
+
 /// Whether every implementation named is one of `count`.
 fn retain_implementations(into: &mut Vec<ImplId>, selected: impl IntoIterator<Item = ImplId>) {
     for id in selected {
@@ -631,6 +666,9 @@ struct Fcx<'c, 'r> {
     /// each `unfold!` of the body, by its call's node, for the access
     /// rules once the call's types are known (`logic.unfold.lookup`)
     unfolds: Vec<(u32, Span)>,
+    /// The call `unfold!` names, being checked: its callee's kind is
+    /// `unfold!`'s to report (P0249), not the call's (P0230).
+    unfolding: Option<u32>,
     /// Prefix of the openings which appear in the signature.
     signature_unfolds: usize,
     /// First body call of a logical definition, after its signature.
@@ -943,6 +981,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             arm_scope: None,
             by_types: Vec::new(),
             unfolds: Vec::new(),
+            unfolding: None,
             signature_unfolds: 0,
             definition_calls: None,
             exposure: Vec::new(),
@@ -2495,7 +2534,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    /// `Deed<C>(asset, stake)`: `asset` is logical code of type
+    /// `Share<C>(asset, stake)`: `asset` is logical code of type
     /// `Asset<C>` and `stake` of type `C` (`perm.deed`).
     fn value_indices(&mut self, path: Node<'r>) {
         // `@Dead(k)`: a declared proposition's arguments are logical code,
@@ -2645,7 +2684,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.logical(|s| s.check(c, None));
             return self.error_ty();
         }
+        let was = self.unfolding.replace(c.index());
         let t = self.logical(|s| s.check(c, exp));
+        self.unfolding = was;
         if !matches!(c.kind(), K::CallExpr | K::MethodCall) {
             self.report(
                 Diagnostic::new(
@@ -3196,7 +3237,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     fn logic_member(&mut self, n: Node<'r>, item: &str, operands: &[Ty]) -> Option<Ty> {
         let sigs = self.cx.sigs;
         let interface = self.cx.reader.std().lang_item(item)?;
-        let member = operator_member(item)?;
+        let member = logic_operator_member(item)?;
         let fid = *sigs
             .traits
             .get(&interface)?
@@ -4894,9 +4935,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return;
         };
         let function = &self.cx.sigs.fns[target.0 as usize];
-        if function.permission_outputs().next().is_none() {
-            return;
-        }
         let declaration = self.cx.reader.node(function.file, function.node);
         let text = self.cx.reader.text(function.file);
         let bindings = if let Some(named) = list.child(K::NamedPerms) {
@@ -4921,14 +4959,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .map(|node| (node.kind() == K::Ident).then_some(node))
                 .collect()
         };
-        let locals = function
-            .permission_outputs()
-            .filter_map(|(_, entry)| {
-                Some((
-                    entry.position,
-                    bindings.get(entry.position).copied().flatten()?,
-                    Some(self.tys.subst(entry.ty, types)),
-                ))
+        // Keep declaration positions, including skipped proofs. A value
+        // return has only immediate postconditions. Accessors may also
+        // have release-time obligations, which cannot be named here.
+        let locals = crate::items::contract_entries(declaration, K::Gives)
+            .enumerate()
+            .filter_map(|(position, entry)| {
+                let name = bindings.get(position).copied().flatten()?;
+                let ty = if entry.child(K::ProofType).is_some() && function.ret_mode == Mode::Val {
+                    None
+                } else {
+                    let (_, output) = function
+                        .permission_outputs()
+                        .find(|(_, e)| e.position == position)?;
+                    Some(self.tys.subst(output.ty, types))
+                };
+                Some((position, name, ty))
             })
             .collect::<Vec<_>>();
         for (position, name, ty) in locals {
@@ -7322,10 +7368,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .iter()
             .find(|f| self.cx.sigs.fns[f.0 as usize].name == name.text(self.text))
             .copied();
+        // Only overlapping heads need full selection. With no head,
+        // inherited bounds are the only possible evidence.
         let inherited = !explicit
             && candidates != 1
-            && !self.f.bounds.is_empty()
-            && crate::queries::inherited_bound(
+            && (candidates > 1 || !self.f.bounds.is_empty())
+            && crate::queries::qualified_evidence(
                 &self.cx.reader,
                 self.cx.sigs,
                 &self.tys,
@@ -7335,6 +7383,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     receiver,
                     arguments,
                 },
+                candidates > 1,
             )
             .unwrap_or(false);
         if member.is_none() || (!explicit && !inherited && candidates != 1) {
@@ -7768,8 +7817,42 @@ impl<'c, 'r> Fcx<'c, 'r> {
         receiver: Option<(Ty, Node<'r>)>,
         application: Option<&[Ty]>,
     ) -> Ty {
+        self.call_with_rhs(n, fid, at, args, receiver, application, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn call_with_rhs(
+        &mut self,
+        n: Node<'r>,
+        fid: FnId,
+        at: Node<'r>,
+        args: &[Node<'r>],
+        receiver: Option<(Ty, Node<'r>)>,
+        application: Option<&[Ty]>,
+        checked_rhs: Option<Ty>,
+    ) -> Ty {
         let sigs = self.cx.sigs;
         let f = &sigs.fns[fid.0 as usize];
+        // logical code calls no runtime function, whatever its arguments
+        // (P0230): the call is reported for its callee, before its
+        // arguments, which a logical body could not write to fit anyway.
+        // `unreachable(p)` is the one it calls (`logic.unreachable.logic`).
+        if self.logic
+            && !f.logic
+            && self.unfolding != Some(n.index())
+            && sigs.unreachable.and_then(|id| sigs.fn_of_item.get(&id)) != Some(&fid)
+        {
+            self.report(
+                Diagnostic::new(
+                    codes::RUNTIME_CALL_IN_LOGIC,
+                    "logical code cannot call a runtime function",
+                    n.span(),
+                    "called from logical code",
+                )
+                .help("Call a logic fn here, or compute the value in runtime code and pass it in."),
+            );
+            return self.unchecked_args(args);
+        }
         let targs = self.call_types(n, f);
         if let Some(application) = application {
             for (v, t) in targs.iter().zip(application) {
@@ -7839,7 +7922,23 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.report(d);
         }
         for (&argument, &(name, mode, ty, span, file)) in args.iter().zip(&params) {
-            self.check_parameter_argument(argument, &f.name, (name, mode, ty, span, file));
+            if let Some(rhs) = checked_rhs {
+                debug_assert_eq!(args.len(), 1);
+                self.expect(
+                    argument,
+                    rhs,
+                    Some(&Exp {
+                        ty,
+                        why: Some(Why {
+                            file,
+                            span,
+                            reason: Reason::Param(name),
+                        }),
+                    }),
+                );
+            } else {
+                self.check_parameter_argument(argument, &f.name, (name, mode, ty, span, file));
+            }
         }
         self.unchecked_args(args.get(params.len()..).unwrap_or_default());
         self.record_input_indices(n, f, &targs);
@@ -9499,6 +9598,99 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .map(|(id, _)| id)
     }
 
+    /// An operator on a value of a type parameter or an associated type: a
+    /// call of its operator trait's member (`ops.trait`), found through the
+    /// bounds in scope as a method is (`gen.bound.method`), with `operand`
+    /// as the receiver and `args` as the other operands. The call is
+    /// recorded at `n`, the operator's expression; its type is the
+    /// member's result. `None` where `operand` is of another type.
+    fn bounded_operator(
+        &mut self,
+        n: Node<'r>,
+        op: &str,
+        prefix: bool,
+        span: Span,
+        operand: (Ty, Node<'r>),
+        args: &[Node<'r>],
+    ) -> Option<Ty> {
+        let (interface, name) = operator_member(op, prefix)?;
+        let ty = self.resolved_type(operand.0);
+        if !matches!(self.kind(ty), Kind::Param(_) | Kind::Associated(..)) {
+            return None;
+        }
+        let operator_trait = self.cx.reader.std().std_item("ops", interface);
+        let mut found: Vec<(FnId, TraitApplication)> = self
+            .bound_methods(ty, name)
+            .into_iter()
+            .filter(|(_, bound)| operator_trait == Some(bound.interface))
+            .collect();
+        // A single bound gives contextual typing (including literal width).
+        // With multiple bounds, type the RHS once before choosing a member.
+        let mut checked_rhs = None;
+        if found.len() > 1
+            && let [rhs] = args
+        {
+            let actual = self.check(*rhs, None);
+            checked_rhs = Some(actual);
+            // A failed probe must not constrain later candidates.
+            let saved = self.vars.clone();
+            found.retain(|(_, bound)| {
+                let matches = bound
+                    .arguments
+                    .first()
+                    .is_some_and(|&r| self.unify(actual, r));
+                self.vars.clone_from(&saved);
+                matches
+            });
+        }
+        let [(member, bound)] = found.as_slice() else {
+            let shown = self.show(ty);
+            let rhs_name = checked_rhs.map(|rhs| self.show(rhs));
+            let message = if found.is_empty()
+                && let Some(rhs) = &rhs_name
+            {
+                format!("no declared bound of `{shown}` supplies `{op}` with right operand `{rhs}`")
+            } else if found.is_empty() {
+                format!("no declared bound of `{shown}` is `{interface}`, which `{op}` needs")
+            } else {
+                format!("more than one declared bound of `{shown}` supplies `{op}`")
+            };
+            self.report(
+                Diagnostic::new(codes::NO_OPERATOR, message, span, format!("`{op}` on `{shown}`"))
+                    .note(format!(
+                        "`{op}` on a value of a generic type calls `{name}` of `std::ops::{interface}`"
+                    ))
+                    .help(if found.is_empty() && let Some(rhs) = &rhs_name {
+                        format!("use a supported operand or add the bound `{shown}: {interface}<{rhs}>`")
+                    } else if found.is_empty() {
+                        format!("add the bound `{shown}: {interface}`")
+                    } else {
+                        format!("specify the operand type or call the member with a qualified path, as `<{shown} as {interface}<..>>::{name}`")
+                    }),
+            );
+            if let Some(rhs) = checked_rhs {
+                let unknown = self.unknown();
+                self.unify(rhs, unknown);
+            } else {
+                self.unchecked_args(args);
+            }
+            return Some(self.error_ty());
+        };
+        let application = std::iter::once(bound.receiver)
+            .chain(bound.arguments.iter().copied())
+            .collect::<Vec<_>>();
+        let member = *member;
+        Some(self.call_with_rhs(
+            n,
+            member,
+            n,
+            args,
+            Some(operand),
+            Some(&application),
+            checked_rhs,
+        ))
+    }
+
     fn no_operator(&mut self, op: &str, span: Span, t: Ty, what: &str) {
         let shown = self.show(t);
         let mut d = Diagnostic::new(
@@ -9559,6 +9751,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         match op.as_str() {
             "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^" | "<<" | ">>" => {
                 let lt = self.check(l, None);
+                if let Some(t) = self.bounded_operator(n, &op, false, span, (lt, l), &[r]) {
+                    return t;
+                }
                 if self.operands(
                     &op,
                     span,
@@ -9734,6 +9929,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     return self.int_lit(tok, Some((span, n.span())));
                 }
                 let t = self.check(e, None);
+                if let Some(t) = self.bounded_operator(n, "-", true, span, (t, e), &[]) {
+                    return t;
+                }
                 if !self.numeric(t, false) && self.kind(t) != Kind::LogicInt {
                     self.no_operator(
                         "-",
@@ -9748,6 +9946,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             K::Bang => {
                 let t = self.check(e, None);
+                if let Some(t) = self.bounded_operator(n, "!", true, span, (t, e), &[]) {
+                    return t;
+                }
                 match self.kind(t) {
                     Kind::Bool
                     | Kind::Int(_)
@@ -9890,7 +10091,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     self.reject_escaping_index(assigned, destination, false, r.span());
                 }
             }
-        } else {
+        } else if self
+            .bounded_operator(n, &op, false, span, (lt, l), &[r])
+            .is_none()
+        {
             // `a op= b` is defined where `a op b` is
             self.operands(&op, span, (l.span(), "the place assigned"), lt, r);
         }
@@ -12333,7 +12537,7 @@ fn split_logical(sigs: &Sigs, b: &TraitApplication) -> (Vec<Ty>, Vec<Ty>) {
 }
 
 /// The member of a logical operator trait that its operator calls.
-fn operator_member(item: &str) -> Option<&'static str> {
+fn logic_operator_member(item: &str) -> Option<&'static str> {
     Some(match item {
         "logic.partial_equiv" => "equiv",
         "logic.sum" => "sum",

@@ -1,4 +1,4 @@
-import Proverb.CoreSpec.Deeds
+import Proverb.CoreSpec.Shares
 import Proverb.CoreSpec.Pointers
 import Proverb.CoreSpec.Integers
 import Proverb.CoreSpec.Lists
@@ -8,12 +8,12 @@ import Proverb.CoreSpec.Lists
 
 Small programs whose proofs sit at the sites chapter 13 gives them: the
 `gives` proofs at `return`, the `needs` proofs at a call, and the arguments
-of the six deed rules, which are steps like any other (`CoreSpec.Deeds`).
+of the six share rules, which are steps like any other (`CoreSpec.Shares`).
 Each accepted program stands beside the same program with one planted
 mistake, which must be rejected by the named rule.
 
 `CoreSpecKernelTests.lean` checks each against its expected rule, and
-`Export.lean` writes them to `litmus-chapter13/` beside the deed litmus
+`Export.lean` writes them to `litmus-chapter13/` beside the share litmus
 programs, so the compiler's checker is compared with the model on them.
 -/
 namespace Proverb.CoreSpec.Kernel.KernelLitmus
@@ -83,8 +83,8 @@ def callerBody (b : Bool) : S :=
 
 /-! ## The `bool` charter, and erased functions (`fn.erase`, RFC 0023) -/
 
-section Deeds
-open Proverb.CoreSpec.Kernel.Deeds
+section Shares
+open Proverb.CoreSpec.Kernel.Shares
 /-- The charter of `bool` from the model's litmus programs: `join` is
 "or", every stake is valid, and `valid(a)` is `a = a`. -/
 def boolWitness : KTm :=
@@ -146,14 +146,14 @@ def erasedCallsRuntime : S :=
     (.endE "r" erasedRound))
 
 /-- Planted: an erased body that aborts. -/
-def erasedAborts : S := Deeds.abortCall "t"
+def erasedAborts : S := Shares.abortCall "t"
 
 /-- A runtime function that takes the address of an erased one. -/
 def addressSig : Sig := { params := [], ret := .owned .bool }
 def addressBody : S :=
   .var "p" (.fnPtr [.val] [tokTy] tokTy) (.assign (.loc "p") (.use (.fnAddr "pass" [] [])) (retTrue []))
 
-end Deeds
+end Shares
 
 /-! ## Enums (`core.check.case`; payload names bound by an equation) -/
 
@@ -179,11 +179,11 @@ def peekBody (planted : Bool) : S :=
 /-- `fn look(o: &Opt) -> (bool; pf: @(o = Some(result)))`: the payload read
 through `o@Some.0` is the arm's name `h.0`, so `h` is the proof. -/
 def lookSig : Sig :=
-  { params := [("o", .shr, optTy), ("ab", .shr, Deeds.abortTy)], ret := .owned .bool
+  { params := [("o", .shr, optTy), ("ab", .shr, Shares.abortTy)], ret := .owned .bool
     gives := [("pf", .ty (eq (.shapeTy optShape) (v "o") (some_ (v "result"))))] }
 def lookBody : S :=
   .casePlace false (loc "o") "h"
-    [("None", Deeds.abortCall "ab"),
+    [("None", Shares.abortCall "ab"),
      ("Some", .var "r" .bool (.assign (.loc "r") (.use (.copy (.field (.payload (loc "o") "Some") "0")))
         (.ret (.copy (loc "r")) [.term (v "h")])))]
 
@@ -199,11 +199,11 @@ def peekJoinBody : S :=
 /-- `fn unwrap(o: Opt) -> (bool; pf: @(o = <expected result>))`: the arm's
 fact `h : @(o === Some(h.0))` is the proof. `None` aborts. -/
 def unwrapOptSig (expected : KTm) : Sig :=
-  { params := [("o", .val, optTy), ("ab", .shr, Deeds.abortTy)], ret := .owned .bool
+  { params := [("o", .val, optTy), ("ab", .shr, Shares.abortTy)], ret := .owned .bool
     gives := [("pf", .ty (eq (.shapeTy optShape) (v "o") expected))] }
 def unwrapOptBody : S :=
   .case (.move (loc "o")) "h"
-    [("None", none, Deeds.abortCall "ab"), ("Some", some ["x"], .ret (.copy (loc "x")) [.term (v "h")])]
+    [("None", none, Shares.abortCall "ab"), ("Some", some ["x"], .ret (.copy (loc "x")) [.term (v "h")])]
 
 /-- `fn wrap(b: bool) -> (Opt; pf: @(result = Some(b)))` -/
 def wrapOptSig : Sig :=
@@ -717,6 +717,27 @@ def capCase (A : KTm) (expect : String) (name : String) : TraitCase :=
     sig := { params := [("c", .val, .named "Cap" [u8] [])], ret := .owned .bool
              gives := [("pf", .ty (eq A cap cap))] } }
 
+/-- `fn main(p: (u8, bool)) -> (bool; pf: @((model p).0 === (model p).0 : A))`
+proved by reflexivity at `A`: a field of a tuple's model, whose type is the
+snapshot type of its components' models, is the first component's model, a
+`Nat`. -/
+def tupleModelField (A : KTm) (expect : String) (name : String) : TraitCase :=
+  let M : KTm := .shapeTy (positional "()" [.scalar (c "Nat"), .scalar boolTy])
+  let fld := KTm.field (.model (v "p") M) "0"
+  { name, expect, body := .ret (.const (.bool true)) [.term (refl A fld)],
+    sig := { params := [("p", .val, .tuple [u8, .bool])], ret := .owned .bool
+             gives := [("pf", .ty (eq A fld fld))] } }
+
+/-- Chained projections must recover the shape of the inner model. -/
+def nestedTupleModelField : TraitCase :=
+  let inner := positional "()" [.scalar boolTy, .scalar (c "Nat")]
+  let M := KTm.shapeTy (positional "()" [.scalar boolTy, .scalar (.shapeTy inner)])
+  let fld := KTm.field (.field (.model (v "p") M) "1") "1"
+  { name := "a nested tuple model projects through both records", expect := "ok"
+    body := .ret (.const (.bool true)) [.term (refl (c "Nat") fld)]
+    sig := { params := [("p", .val, .tuple [.bool, .tuple [.bool, u8]])], ret := .owned .bool
+             gives := [("pf", .ty (eq (c "Nat") fld fld))] } }
+
 def tupleModel (a : KTm) : KTm :=
   .record (positional "()" [.scalar (c "Nat"), .scalar boolTy]) (.ofList [a, c "Bool.true"])
 
@@ -724,6 +745,10 @@ def tupleSnapshot (a : KTm) : KTm :=
   .record (positional "()" [.scalar (intTy 8 false), .scalar boolTy]) (.ofList [a, c "Bool.true"])
 
 def traitCases : List TraitCase := [
+  nestedTupleModelField,
+  tupleModelField (c "Nat") "ok" "a field of a tuple's model is its component's model",
+  tupleModelField (intTy 8 false) "core.check.join"
+    "a field of a tuple's model is not its component's snapshot",
   capCase (c "Nat") "ok" "a field of a type parameter's model type is the type argument's model",
   capCase (intTy 8 false) "core.check.join"
     "a field of a type parameter's model type is not the type argument's snapshot",
@@ -2364,12 +2389,12 @@ def cases : List Case := [
   ⟨"the arm's equation is not of another variant", unwrapOptSig none_, unwrapOptBody, "core.check.join"⟩,
   ⟨"a variant built, with its value", wrapOptSig, wrapOptBody (refl (.shapeTy optShape) (some_ (v "b"))), "ok"⟩,
   ⟨"a variant built, with another value", wrapOptSig, wrapOptBody (refl (.shapeTy optShape) none_), "core.check.join"⟩,
-  ⟨"an abort that borrows Abort", { callerSig with params := [("ab", .shr, Deeds.abortTy)] },
-    Deeds.abortCall "ab", "ok"⟩,
-  ⟨"an abort with no Abort", callerSig, Deeds.abortCall "ab", "core.ctx"⟩,
+  ⟨"an abort that borrows Abort", { callerSig with params := [("ab", .shr, Shares.abortTy)] },
+    Shares.abortCall "ab", "ok"⟩,
+  ⟨"an abort with no Abort", callerSig, Shares.abortCall "ab", "core.ctx"⟩,
   ⟨"an abort that borrows another value",
     { callerSig with params := [("ab", .shr, .named "Pair" [] [])] },
-    Deeds.abortCall "ab", "core.check.call"⟩,
+    Shares.abortCall "ab", "core.check.call"⟩,
   ⟨"a path ended by a proof of False", { callerSig with generic := [("no", .ty (c "False"))] },
     .absurd (v "no"), "ok"⟩,
   ⟨"a path ended by a proof of something else", { callerSig with generic := [("yes", .ty (c "True"))] },
@@ -2386,10 +2411,10 @@ def takesTrueSig : Sig :=
 def withDecls (base : Program) : Program :=
   { base with
     structs := base.structs ++ [{ name := "Pair", fields := [("a", .bool), ("b", .bool)], plain := true },
-      tagStruct, sameDecl, Deeds.abortDecl, tokDecl "Tok" false, tokDecl "LinTok" true]
+      tagStruct, sameDecl, Shares.abortDecl, tokDecl "Tok" false, tokDecl "LinTok" true]
     enums := base.enums ++ [{ name := "Opt", variants := [("None", []), ("Some", [.bool])] }]
     fns := base.fns ++ [("check", checkSig), ("order", orderSig), ("first_of", firstOfSig),
-      ("takes_true", takesTrueSig), ("fresh_tag", freshTagSig), ("abort", Deeds.abortSig),
+      ("takes_true", takesTrueSig), ("fresh_tag", freshTagSig), ("abort", Shares.abortSig),
       ("pass", passSig)] }
 
 /-! ## Holes and current values filled in (`elab.hole`, `logic.capture`) -/
@@ -2637,6 +2662,29 @@ def listCases : List TraitCase :=
                              (.lam (.app (.constant "Asset" []) (.constant "Nat" [])) (.constant "Nat" [])))
                              (.lam (.constant "Nat" []) (.bound 0))) (.bound 0)) }] }]
 
+/-! ## Layout (RFC 0082 `mach.value`, D167) -/
+
+/-- `fn main() -> bool gives(@(fact)) { true # proof }` about the layout of
+`u64`'s snapshot type: the alignment is a power of two and divides the
+size by unfolding `Layout.align` and `Layout.size`; nothing else is known,
+as `Layout.of` is opaque. -/
+def layoutCases : List TraitCase :=
+  let A := intTy 64 false
+  let parts := apps (c "Layout.of") [A]
+  let part (p : String) := apps (c p [1, 1]) [c "Nat", .lam (c "Nat") (c "Nat"), parts]
+  let eqN (a b : KTm) := apps (c "Eq" [1]) [c "Nat", a, b]
+  let case (name : String) (fact proof : KTm) (expect : String) : TraitCase :=
+    { name, sig := { params := [], ret := .owned .bool, gives := [("pf", .ty fact)] }
+      body := .ret (.const (.bool true)) [.term proof], expect }
+  let align := apps (c "Layout.align") [A]
+  let size := apps (c "Layout.size") [A]
+  [case "the alignment is a power of two" (eqN align (apps (c "pow2") [part "PSigma.fst"]))
+     (refl (c "Nat") align) "ok",
+   case "the size is a multiple of the alignment" (eqN size (apps (c "Nat.mul") [part "PSigma.snd", align]))
+     (refl (c "Nat") size) "ok",
+   case "the layout's body is not seen" (eqN size (.nat 0)) (refl (c "Nat") size) "core.check.join",
+   case "the alignment's value is not seen" (eqN align (.nat 1)) (refl (c "Nat") align) "core.check.join"]
+
 /-- The library's `Charter` bound to the prelude's (`core.check.bound`). -/
 def boundCases : List TraitCase :=
   let arr : Ty := .array u8 (.lit 2)
@@ -2646,7 +2694,7 @@ def boundCases : List TraitCase :=
     { params := [("b", .val, arr)], ret := .owned .bool, gives := [("pf", .ty (arrayLenIs 2))] }
   let case (name : String) (bound : List (String × BoundDecl)) (expect : String) : TraitCase :=
     { name, sig := main, body := .ret (.const (.bool true)) [.term snd], expect, bound }
-  let T := Deeds.charterTrait
+  let T := Shares.charterTrait
   [case "the library's charter declared as the prelude's" [("Charter", .trait T)] "ok",
    case "the library's charter with an associated type" [("Charter", .trait { T with assocs := ["Part"] })] "core.check.bound",
    case "the library's charter with a parameter" [("Charter", .trait { T with params := ["P"] })] "core.check.bound"]
@@ -2848,8 +2896,8 @@ def unionCases : List TraitCase :=
           (.ret (.const .unit) [])))) "core.ctx.drop" ]
 
 /-- Each case as a program of its own: its function is `main`, after the
-declarations of `withDecls`. The base program needs `Deeds.withWitnesses`
-and `Deeds.withCharters`. -/
+declarations of `withDecls`. The base program needs `Shares.withWitnesses`
+and `Shares.withCharters`. -/
 def programs (base : Program) : List (String × Program) :=
   let P := withDecls base
   (cases ++ filledCases ++ arithCases ++ elemCases).map (fun t =>
@@ -2873,6 +2921,7 @@ def programs (base : Program) : List (String × Program) :=
   depTupleCases.map (fun t => (s!"dependent tuples, {t.name}", traitProgram P t)) ++
   dropDefCases.map (fun t => (s!"drop definitions, {t.name}", traitProgram P t)) ++
   listCases.map (fun t => (s!"array contents, {t.name}", traitProgram P t)) ++
+  layoutCases.map (fun t => (s!"layout, {t.name}", traitProgram P t)) ++
   boundCases.map (fun t => (s!"bound declarations, {t.name}", traitProgram P t)) ++
   seqCases.map (fun t => (s!"sequence contents, {t.name}", traitProgram P t)) ++
   replaceCases.map (fun t => (s!"replace, {t.name}", traitProgram P t)) ++

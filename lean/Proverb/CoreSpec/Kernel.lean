@@ -2041,19 +2041,24 @@ partial def dictOrder (P : Program) (bs : List Bound) : List Bound :=
         if out.any (·.trait == b.trait) then out else out ++ [b]
   bs.foldl (fun out b => visit bs.length b out) []
 
-/-- The logical variables of the type parameters in scope. -/
+/-- The logical variables of the type parameters in scope. A bound's
+interface is at its associated types: the variables of each, or, where the
+bound binds it (`N = U`), `U`'s model type. -/
 def scopeContext (P : Program) : List (String × KTy) :=
   P.scope.flatMap fun a =>
     typeVarContext a.name ++ (dictOrder P (broughtAt P a [] (.param a.name))).flatMap fun b =>
       match P.traits.find? (·.name == b.trait) with
       | some t =>
         let assocs := t.assocs.map (assocName a.name b.trait)
+        let models := t.assocs.map fun n =>
+          match b.bindings.lookup n with
+          | some u => modelImage P u
+          | none => .var (modelName (assocName a.name b.trait n))
         let dicts := (t.superDictsAt (.param a.name) b.args).map fun S =>
           KTm.var (dictName a.name S.trait)
         assocs.flatMap typeVarContext ++
           [(dictName a.name b.trait,
-            .ty (t.dictTy (.var (modelName a.name)) (b.args.map (modelImage P))
-              (assocs.map (.var ∘ modelName)) dicts))]
+            .ty (t.dictTy (.var (modelName a.name)) (b.args.map (modelImage P)) models dicts))]
       | none => []
 
 /-! ## Lowering to the kernel -/
@@ -2088,9 +2093,14 @@ partial def shapeOf (L : List (String × KTy)) (bound : List (Option Shape) := [
     if s.boundBelow i 0 then
       throw s!"the field {f}, whose snapshot type names the fields before it, read as a struct"
     -- outside the binders of the fields before it
-    pure (s.drop i 0)
+    match s.drop i 0 with
+    | .scalar (.shapeTy inner) => pure inner
+    | s => pure s
   | .setField t _ _ => shapeOf L bound t
   | .record s _ | .variant s _ _ => pure s
+  -- a tuple's model, whose type is the snapshot type of its components'
+  -- models (`modelOfTy`)
+  | .model _ (.shapeTy s) => pure s
   -- a case into a snapshot type, as a payload write states it
   | .cases _ _ (.shapeTy s) _ => pure s
   | _ => throw "the type of this term is not a struct's snapshot type"
@@ -2777,7 +2787,7 @@ def isPhantom (P : Program) (t : Ty) : Bool := isPhantomF P 64 t
 /-- The module path `m` is `p` or a descendant of it: `p` followed by
 `::` and more segments (`mod.vis.default`). -/
 def withinModule (p : String) : Option String → Bool
-  | some m => m == p || m.startsWith (p ++ "::")
+  | some m => !p.isEmpty && (m == p || m.startsWith (p ++ "::"))
   | none => false
 
 /-- `Decls.sealedFrom`: the struct type is sealed and `m` is outside the
@@ -2913,6 +2923,28 @@ where
     | a :: b :: rest => a < b && sorted (b :: rest)
     | _ => true
 
+/-- The conservative by-value fragment of `core.check.foreign`. A
+recursive path cannot describe a finite by-value layout. -/
+private def foreignValue (P : Program) : Nat → Ty → Bool
+  | _, .int w _ _ => [8, 16, 32, 64, 128].contains w
+  | _, .float w => w == 32 || w == 64
+  | _, .bool => true
+  | fuel + 1, .named name [] [] =>
+    match P.structs.find? (·.name == name) with
+    | some s => s.cAbi && s.typeParams.isEmpty && s.indices.isEmpty &&
+        s.copy && s.plain && !s.linear && s.drop.isNone && !s.fields.isEmpty &&
+        s.fields.all fun (_, t) => foreignValue P fuel t
+    | none => false
+  | _, _ => false
+
+/-- Destruction needs an aggregate whose fields are visible from the
+lexical module of the body, including when the body is generic. -/
+def canDestruct (P : Program) (T : Ty) (m : Option String) : Bool :=
+  match normTy P T with
+  | .tuple .. => true
+  | .named n .. => P.structs.any (·.name == n) && !isSealedFrom P T m
+  | _ => false
+
 def decls (P : Program) : Decls KTm KTy where
   sig
     | .fn f => P.sigs.lookup f
@@ -2924,7 +2956,7 @@ def decls (P : Program) : Decls KTm KTy where
   droppable T := isDroppable P T = true
   fields := fieldsOf P
   dependedOn T f := dependedOnTy P T f = true
-  destructible _ := True
+  destructible T m := canDestruct P T m = true
   linear T := isLinearStruct P T
   variants
     | .never => some []
@@ -2941,7 +2973,7 @@ def decls (P : Program) : Decls KTm KTy where
   statics x := (P.statics.find? fun d => d.name == x && !d.mutable).map fun d =>
     (d.ty, (logic P).const d.init)
   usize := P.usize
-  complete _ := True
+  complete T := foreignValue P P.structs.length T = true
   erasable T := isPhantom P T = true
   sealedFrom T m := isSealedFrom P T m = true
   phantom T := isPhantom P T = true
@@ -2958,9 +2990,9 @@ def oracle (P : Program) : Oracle KTm KTy where
   anyType := anyTypeOk P
   droppable := isDroppable P
   dependedOn := dependedOnTy P
-  destructible _ := true
+  destructible := canDestruct P
   linear := isLinearStruct P
-  complete _ := true
+  complete := foreignValue P P.structs.length
   erasable := isPhantom P
   sealedFrom := isSealedFrom P
   phantom := isPhantom P
@@ -3441,20 +3473,6 @@ def Program.boundOk (P : Program) : Chk Unit := do
       throw { decl := name, rule := "core.check.bound",
               detail := "the library's declaration is not the prelude's" }
 
-/-- The conservative by-value fragment of `core.check.foreign`. A
-recursive path cannot describe a finite by-value layout. -/
-private def foreignValue (P : Program) : Nat → Ty → Bool
-  | _, .int w _ _ => [8, 16, 32, 64, 128].contains w
-  | _, .float w => w == 32 || w == 64
-  | _, .bool => true
-  | fuel + 1, .named name [] [] =>
-    match P.structs.find? (·.name == name) with
-    | some s => s.cAbi && s.typeParams.isEmpty && s.indices.isEmpty &&
-        s.copy && s.plain && !s.linear && s.drop.isNone && !s.fields.isEmpty &&
-        s.fields.all fun (_, t) => foreignValue P fuel t
-    | none => false
-  | _, _ => false
-
 /-- An imported declaration has callers with obligations. A defined
 external entry must be callable without any logical input. -/
 private def checkForeign (P : Program) (name : String) (sig : FnSig KTm KTy) : Chk Unit := do
@@ -3464,7 +3482,7 @@ private def checkForeign (P : Program) (name : String) (sig : FnSig KTm KTy) : C
     failAt "defined extern functions cannot have generic parameters"
   unless sig.needs.isEmpty do
     failAt "defined extern functions cannot have a nonempty needs block"
-  let ok := foreignValue P P.structs.length
+  let ok := (oracle P).complete
   unless sig.params.all (fun (_, m, t) => m == .val && ok t) do
     failAt "an extern parameter is not a conservative by-value type"
   let .owned result := sig.ret | failAt "an extern result cannot be a place"

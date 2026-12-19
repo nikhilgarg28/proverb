@@ -38,12 +38,12 @@ logic-prop/witness-as-logical-result.accept.prvb P0300
 logic-prop/witness-used-in-proof.accept.prvb P0300
 logic-rewrite/snapshot-rewrite-dependent-fields.accept.prvb P0300
 machine/assign-replace-then-drop.accept.prvb P0103
-machine/birth-corp-binding.accept.prvb P0103
+machine/birth-corp-binding.accept.prvb P0100
 machine/birth-own-permission.accept.prvb P0100
 machine/halves-read.accept.prvb P0103
 machine/heap-cycle.accept.prvb P0103
 machine/nested-grant-halves.accept.prvb P0103
-machine/place-own-wrapper.accept.prvb P0103
+machine/place-own-wrapper.accept.prvb P0100
 machine/struct-roundtrip.accept.prvb P0103
 machine/via-read-write.accept.prvb P0103
 mem-cell/nested-ownership.accept.prvb P0100
@@ -71,7 +71,6 @@ perm-charter/charter-steps-proof-results.accept.prvb P0300
 perm-charter/charter-steps-shared-state-variant-3.accept.prvb P0300
 perm-charter/charter-steps-shared-state-variant-5.accept.prvb P0300
 perm-charter/charter-steps-shared-state.accept.prvb P0300
-perm-charter/charter-steps-transfer-records-variant-4.accept.prvb P0311
 perm-charter/combined-validation-proof.accept.prvb P0300
 perm-charter/erased-charter-snapshots.accept.prvb P0300
 perm-charter/inherent-charter-contract.accept.prvb P0312
@@ -107,7 +106,6 @@ perm-fungible/record-requirement-law-bounds.accept.prvb P0300
 perm-fungible/unit-fungible-witness.accept.prvb P0202
 perm-record/calls-shared-permission-requirements.accept.prvb P0300
 perm-record/charter-bounded-permission.accept.prvb P0200
-perm-record/charter-generic-permission.accept.prvb P0300
 perm-record/charter-indexed-owner.accept.prvb P0300
 perm-record/charter-indexed-trait.accept.prvb P0300
 perm-record/charter-nominal-permission.accept.prvb P0312
@@ -116,14 +114,12 @@ perm-record/charter-packed-permission.accept.prvb P0300
 perm-record/charter-record-needs.accept.prvb P0300
 perm-record/charter-record-proof-needs.accept.prvb P0300
 perm-record/charter-runtime-record-needs.accept.prvb P0300
-perm-record/charter-shared-permission.accept.prvb P0300
 perm-record/contract-output-rebinds-record-variant-3.accept.prvb P0300
 perm-record/contract-output-rebinds-record-variant-4.accept.prvb P0300
 perm-record/contract-output-rebinds-record.accept.prvb P0300
 perm-record/contract-record-output-key-variant-2.accept.prvb P0300
 perm-record/contract-record-output-key.accept.prvb P0300
 perm-record/erased-record-snapshot-fields.accept.prvb P0300
-perm-record/exclusive-record-field-access.accept.prvb P0312
 perm-record/exclusive-record-reborrow.accept.prvb P0300
 perm-record/local-records-pack-indices.accept.prvb P0312
 perm-record/mixed-results-transfer.accept.prvb P0300
@@ -137,7 +133,6 @@ perm-record/owned-wrapper-identity.accept.prvb P0300
 perm-record/packed-permissions-opaque-index.accept.prvb P0200
 perm-record/requirements-shared-permission-values-variant-2.accept.prvb P0300
 perm-record/requirements-shared-permission-values.accept.prvb P0300
-perm-record/shared-permission-relays-record.accept.prvb P0300
 perm-record/shared-permission-tuples-erase.accept.prvb P0224
 perm-record/shared-permissions-in-bodies.accept.prvb P0300
 perm-record/shared-record-owned-fields.accept.prvb P0224

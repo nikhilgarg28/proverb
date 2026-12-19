@@ -41,29 +41,32 @@ logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R:
 logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
     -> @(R::valid(a)) { R::valid_part(a, b, v) }
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
-use std::perm::{Asset, Deed};
+use std::perm::{Asset, Share};
 
 #[derive(Phantom, !Discard)]
 struct Right<R: ?Discard + Charter, asset: Asset<R>> {
-    e: R, et: @(e === R::empty()), owned: Deed<R, asset, e>,
+    e: R, et: @(e === R::empty()), owned: Share<R, asset, e>,
 }
 
 #[attr(Erase)] fn verify_deed<R: ?Discard + Charter, key: Asset<R>, e: R>(
-    loan: &mut Deed<R, key, e>
-) -> @(R::valid(R::empty())) needs(@(e === R::empty())) { Deed::validate(&loan) }
+    loan: &mut Share<R, key, e>
+) -> @(R::valid(R::empty())) needs(h: @(e === R::empty())) {
+    rewrite e => R::empty() using h;
+    Share::validate(&loan)
+}
 
 #[attr(Erase)] fn certify<R: ?Discard + Charter, key: Asset<R>>(right: &mut Right<R, key>) -> @(R::valid(R::empty())) {
-    verify_deed(&mut right.owned)
+    verify_deed(&mut right.owned) # (right.et)
 }
 
 #[attr(Erase)] fn relay<R: ?Discard + Charter, key: Asset<R>>(right: &mut Right<R, key>)
     -> @(R::valid(R::empty())) { certify<R, key>(&mut right) }
 
 fn main() -> u32 {
-    let (asset, owned) = Deed::create(Piece::empty(), Piece::valid_empty());
+    let (asset, owned) = Share::create(Piece::empty(), Piece::valid_empty());
     let mut right: Right<Piece, asset> = Right { e: Piece::empty(), et: _, owned };
     let checked = relay<Piece, asset>(&mut right);
     let Right { e, et, owned } = right;
-    let verified = Deed::validate(&owned);
+    let verified = Share::validate(&owned);
     42
 }

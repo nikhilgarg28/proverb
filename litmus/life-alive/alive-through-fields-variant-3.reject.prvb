@@ -15,8 +15,8 @@
             data
         }
         fn refill<k: Lifetime>(envelope: &mut Envelope<k>) {
-            let deed = envelope.permission;
-            envelope.permission = deed;
+            let share = envelope.permission;
+            envelope.permission = share;
         }
         fn relay<k: Lifetime>(data: u32) -> u32 needs(Alive<k>) gives(Alive<k>) {
             let mut envelope = wrap<k>(data);

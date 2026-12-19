@@ -442,8 +442,8 @@ fn reviewed_extern_type_examples_fail_for_one_reason() {
 
 #[test]
 fn permissions_remain_non_copyable() {
-    let source = "#[derive(Phantom)] struct Deed { _seal: () }
-                  #[derive(Copy)] struct Bad { deed: Deed }";
+    let source = "#[derive(Phantom)] struct Share { _seal: () }
+                  #[derive(Copy)] struct Bad { share: Share }";
     let resolved = resolve(PackageSource::from_example(source));
     assert_eq!(resolved.errors(), 0, "{}", resolved.render());
     let checked = check(&resolved, 1);
@@ -1615,7 +1615,10 @@ fn associated_permission_bounds_follow_a_renamed_fungible_trait() {
         trait Pred { type Needs: Shareable; fn test(&self) -> bool needs(&Needs); }
     "#;
     let mut packages = proverb_resolve::with_std(PackageSource::from_example(source));
-    let std = packages.iter_mut().find(|p| p.standard).unwrap();
+    let std = packages
+        .iter_mut()
+        .find(|p| p.standard && p.name == "std")
+        .unwrap();
     for (_, text) in &mut std.files {
         *text = text.replace("Fungible", "Shareable");
     }

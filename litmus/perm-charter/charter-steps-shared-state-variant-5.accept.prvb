@@ -41,17 +41,17 @@ logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R:
 logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
     -> @(R::valid(a)) { R::valid_part(a, b, v) }
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
-use std::perm::{Asset, Deed};
+use std::perm::{Asset, Share};
 
 #[derive(Phantom, !Discard)]
 struct Right<R: ?Discard + Charter, key: Asset<R>> {
     count: Nat,
     evidence: @(count === 42),
-    e: R, et: @(e === R::empty()), owned: Deed<R, key, e>,
+    e: R, et: @(e === R::empty()), owned: Share<R, key, e>,
 }
 
 #[attr(Erase)] fn make<R: ?Discard + Charter>(count: Nat, evidence: @(count === 42)) -> (key: Asset<R>, right: Right<R, key>) {
-    let (key, owned) = Deed::create(R::empty(), R::valid_empty());
+    let (key, owned) = Share::create(R::empty(), R::valid_empty());
     let right: Right<R, key> = Right { e: R::empty(), et: _, count, evidence, owned };
     (key, right)
 }
@@ -63,9 +63,9 @@ struct Right<R: ?Discard + Charter, key: Asset<R>> {
 }
 
 #[attr(Erase)] fn replay<R: ?Discard + Charter, key: Asset<R>, e: R>(
-    value: Nat, count: Nat, held: &Deed<R, key, e>
+    value: Nat, count: Nat, held: &Share<R, key, e>
 ) needs(@(e === R::empty()), @(value === count)) {
-    let valid = Deed::validate(&held);
+    let valid = Share::validate(&held);
 }
 
 logic fn answer() -> @(42 === 42) { _ }

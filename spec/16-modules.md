@@ -432,7 +432,7 @@ source: the primitive types of [types.primitive](02-types.md), in
 `Int`, `Seq`, `Set`, `Prop`, `Snap` and `Held`,
 in `std::logical`; and the root permissions `Abort`, `Heap` and `Globals`
 ([perm.root](18-proposed-fungible-contracts.md)), in `std::perm`, beside
-`Deed`, which are also in the prelude. For `mod.coherence` and `mod.method.own` that module is
+`Share`, which are also in the prelude. For `mod.coherence` and `mod.method.own` that module is
 the one that declares them, and an `impl` block with no trait for one
 of the primitive types is written nowhere else. The names of the primitive
 types are usable in every file without an import, as the prelude's are.
@@ -453,7 +453,7 @@ written `{ .. }` is an error.
 r[mod.std.trusted]
 A function of `std` may be a trusted declaration: it has no body, and its
 contract is assumed. Every such declaration is one of the trusted rules of
-the trust model ([design/TRUST.md](../design/TRUST.md)): the deed rules,
+the trust model ([design/TRUST.md](../design/TRUST.md)): the share rules,
 the memory primitives and the lifetime rules. Outside `std`, only an
 imported C function may assume its whole contract ([trust.import.contract](11-trust-and-c.md)).
 RFC 0011 also permits a source function in any package to mark its checked

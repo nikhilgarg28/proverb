@@ -1105,9 +1105,10 @@ impl LibraryKernel {
     }
 }
 
-#[derive(Default)]
+use super::functions::Functions;
+
 struct Declarations<'p> {
-    functions: crate::intern::FxMap<&'p str, (usize, &'p super::FnSig)>,
+    functions: Functions<'p>,
     immutable: crate::intern::FxMap<&'p str, usize>,
 }
 
@@ -2214,6 +2215,7 @@ impl<'p> Admission<'p> {
         Self(Kernel::from_admission(
             program,
             admit_after(st, program, prefix_len),
+            Functions::new(program),
         ))
     }
 
@@ -2242,7 +2244,7 @@ impl<'p> Kernel<'p> {
     /// The program's kernel, its definitions admitted in `st`, the store
     /// its terms are in.
     pub fn new(st: &mut Store, program: &'p Program) -> Kernel<'p> {
-        Self::from_admission(program, admit(st, program))
+        Self::from_admission(program, admit(st, program), Functions::new(program))
     }
 
     /// The caller verified the library prefix before deriving any types.
@@ -2253,29 +2255,27 @@ impl<'p> Kernel<'p> {
         program: &'p Program,
         library: Option<&LibraryKernel>,
         retained: Option<&CheckedLogicEnv>,
+        functions: Functions<'p>,
     ) -> Kernel<'p> {
         if let Some(logic) = retained {
-            return Self::from_admission(program, Ok(logic.fork()));
+            return Self::from_admission(program, Ok(logic.fork()), functions);
         }
         let env = match library {
             Some(l) => l.extended(st, program),
             None => admit(st, program),
         };
-        Self::from_admission(program, env)
+        Self::from_admission(program, env, functions)
     }
 
     fn from_admission(
         program: &'p Program,
         env: Result<CheckedLogicEnv, Unadmitted>,
+        functions: Functions<'p>,
     ) -> Kernel<'p> {
-        let mut declarations = Declarations::default();
-        for (index, (name, sig)) in program.fns.iter().enumerate() {
-            // Preserve first-match behavior during provisional search.
-            declarations
-                .functions
-                .entry(name.as_str())
-                .or_insert((index, sig));
-        }
+        let mut declarations = Declarations {
+            functions,
+            immutable: Default::default(),
+        };
         for (i, item) in program.statics.iter().enumerate() {
             if !item.mutable {
                 declarations.immutable.entry(&item.name).or_insert(i);
@@ -3179,7 +3179,17 @@ impl<'p> Kernel<'p> {
                         out.extend(type_var_context(st, n));
                     }
                     let args = b.args.iter().map(|u| self.model_image(st, u)).collect();
-                    let assocs = assocs.iter().map(|x| mk::var(st, &model_name(x))).collect();
+                    // at each associated type: its variables, or the
+                    // model type of the type the bound binds it to
+                    let assocs = t
+                        .assocs
+                        .iter()
+                        .zip(&assocs)
+                        .map(|(n, x)| match lookup(&b.bindings, n) {
+                            Some(u) => self.model_image(st, u),
+                            None => mk::var(st, &model_name(x)),
+                        })
+                        .collect();
                     let dicts = super_dicts_at(t, &me, &b.args)
                         .iter()
                         .map(|s| mk::var(st, &dict_name(&a.name, &s.r#trait)))
@@ -4164,25 +4174,20 @@ impl<'p> Kernel<'p> {
                 indices,
             } => return self.member_sig(st, r#trait, args, m, indices),
         };
-        if let Some(&(index, s)) = self.declarations.functions.get(g.as_str()) {
-            // The ordinary namespace and its order must match for replay.
-            // Trusted signatures and every other lookup source still have
-            // to agree in full, which also covers unsuccessful lookups.
-            if let Some(reads) = &self.signature_reads
-                && index < self.program.fns.len()
-            {
-                let mut reads = reads.borrow_mut();
-                if reads.last() != Some(&index) {
-                    reads.push(index);
-                }
+        let row = self.functions().get(g)?;
+        if let Some(index) = row.signature
+            && let Some(reads) = &self.signature_reads
+        {
+            let mut reads = reads.borrow_mut();
+            if reads.last() != Some(&index) {
+                reads.push(index);
             }
-            return Some(s.clone());
         }
-        self.program
-            .erased_fns
-            .iter()
-            .find(|e| &e.0 == g)
-            .map(|e| e.1.0.clone())
+        Some(row.sig.clone())
+    }
+
+    pub(super) fn functions(&self) -> &Functions<'p> {
+        &self.declarations.functions
     }
 
     /// A type an erased function may take, give or hold (`fn.erase`):
@@ -4339,8 +4344,27 @@ impl<'p> Kernel<'p> {
         }
     }
 
-    pub fn destructible(&self, _t: &Ty) -> bool {
-        true
+    /// A sealed aggregate is visible only inside the declaring module
+    /// or a descendant. Compare components so vault2 cannot open vault.
+    pub fn destructible(&self, t: &Ty, module: Option<&str>) -> bool {
+        match t {
+            Ty::Tuple { .. } => true,
+            Ty::Named { name, .. } => self
+                .program
+                .structs
+                .iter()
+                .find(|d| &d.name == name)
+                .is_some_and(|d| {
+                    d.sealed.as_deref().is_none_or(|m| {
+                        !m.is_empty()
+                            && module.is_some_and(|b| {
+                                b == m
+                                    || b.strip_prefix(m).is_some_and(|rest| rest.starts_with("::"))
+                            })
+                    })
+                }),
+            _ => false,
+        }
     }
 
     pub fn variants(&self, st: &mut Store, t: &Ty) -> Option<Vec<(String, Vec<Ty>)>> {
@@ -4382,8 +4406,10 @@ impl<'p> Kernel<'p> {
         (1u128 << self.usize()) - 1
     }
 
-    pub fn complete(&self, _t: &Ty) -> bool {
-        true
+    /// The same full layout check as a defined C entry. Unit is allowed
+    /// separately as a result, never as a parameter or a field.
+    pub fn complete(&self, t: &Ty) -> bool {
+        super::check::foreign_value(self.program, t, &mut std::collections::HashMap::new())
     }
 }
 
@@ -4466,6 +4492,37 @@ pub fn lower_under(st: &Store, names: &[String], t: Tm) -> Result<Term, String> 
 /// [`Telescope::ids`].
 type Ids = std::collections::HashMap<Tm, proverb_store::terms::Id>;
 
+/// Kernel syntax plus named variables can stay in the store. A shared
+/// variable under two different binders needs two different indices. Keep
+/// the memo local to this telescope and store. Snapshot operations need
+/// shape information from the full lowering below.
+fn lower_graph(
+    st: &mut Store,
+    names: &[String],
+    t: Tm,
+    depth: u32,
+    memo: &mut crate::intern::FxMap<(Tm, u32), Tm>,
+) -> Option<Tm> {
+    if !st.info(t.0).has_core() {
+        return Some(t);
+    }
+    if let Some(&out) = memo.get(&(t, depth)) {
+        return Some(out);
+    }
+    let out = match st.tm_view(t) {
+        View::Var { x } => mk::bound(st, var_index(names, depth, st.name(x)).ok()?),
+        View::App { .. } | View::Lam { .. } | View::Pi { .. } | View::LetE { .. } => {
+            super::terms::map_children(st, t, &mut |st, child, under| {
+                lower_graph(st, names, child, depth + u32::from(under), memo).ok_or(())
+            })
+            .ok()?
+        }
+        _ => return None,
+    };
+    memo.insert((t, depth), out);
+    Some(out)
+}
+
 /// `t` lowered and interned under the kept telescope, once per telescope.
 fn interned(
     ids: &mut Ids,
@@ -4478,8 +4535,15 @@ fn interned(
     if let Some(&id) = ids.get(&t) {
         return Ok(id);
     }
-    let term = lower(env.store(), inds, l, names, &[], t)?;
-    let id = env.input_here(&term)?;
+    let id = match env.input_graph_here(|st| {
+        lower_graph(st, names, t, 0, &mut Default::default()).map(|out| out.0)
+    }) {
+        Some(result) => result?,
+        None => {
+            let term = lower(env.store(), inds, l, names, &[], t)?;
+            env.input_here(&term)?
+        }
+    };
     ids.insert(t, id);
     Ok(id)
 }
@@ -4600,6 +4664,13 @@ impl Lo<'_> {
                         "the field {f}, whose snapshot type names the fields before it, read as a struct"
                     ));
                 }
+                let s = match self.st.shape_view(s) {
+                    ShapeView::Scalar { r#type } => match self.st.tm_view(r#type) {
+                        View::ShapeTy { s } => s,
+                        _ => s,
+                    },
+                    _ => s,
+                };
                 Ok((
                     s,
                     At {
@@ -4611,7 +4682,7 @@ impl Lo<'_> {
             View::SetField { t, .. } => self.shape_of(bound, t),
             View::Record { s, .. } | View::Variant { s, .. } => Ok((s, At::HERE)),
             // a case into a snapshot type, as a payload write states it
-            View::Cases { r, .. } => match self.st.tm_view(r) {
+            View::Model { r, .. } | View::Cases { r, .. } => match self.st.tm_view(r) {
                 View::ShapeTy { s } => Ok((s, At::HERE)),
                 _ => Err("the type of this term is not a struct's snapshot type".into()),
             },
@@ -4879,55 +4950,10 @@ impl Lo<'_> {
                     self.tm(bound, t)?,
                 )?
             }
-            View::Model { t: inner, r } => match self.tuple_model(r) {
-                // a tuple's model (`model_of_ty`): the tuple of its
-                // components' models, a component whose model type is its
-                // snapshot type kept as it is
-                Some(fields) => {
-                    let (s, k) = self.shape_of(bound, inner)?;
-                    let Some((_, sources)) = self.record(s) else {
-                        return Err("the model of a tuple of a value that is not a tuple".into());
-                    };
-                    let mut values = Vec::with_capacity(fields.len());
-                    // a proof component has no model: the model's components
-                    // are found in the value's by name (`types.tuple.dependent`)
-                    for (j, (f, r)) in fields.iter().enumerate() {
-                        let j = j as u32;
-                        let Some(i) = sources.iter().position(|e| &e.0 == f) else {
-                            return Err("the model of a tuple with another component".into());
-                        };
-                        let (i, source) = (i as u32, &sources[i].1);
-                        let ShapeView::Scalar { r#type } = st.shape_view(*r) else {
-                            return Err("a tuple model component that is not a type".into());
-                        };
-                        let field = self.field(bound, inner, f)?;
-                        // component `j` of the model's record shape is under
-                        // the binders of the components before it
-                        let model = runtime_model::unshift(
-                            &self.tm(&Self::under_fields(bound, j), r#type)?,
-                            j,
-                            0,
-                        )?;
-                        values.push(if self.field_shape_at(bound, k, i, *source)? == model {
-                            field
-                        } else {
-                            let outer = Self::under_fields(&Self::context(bound, k)?, i);
-                            let x = self
-                                .lowered(&outer, *source)?
-                                .unshift(i)?
-                                .map(&|t| k.here(t, 0))?;
-                            model_term(self.inds, &x, field, &model)?
-                        });
-                    }
-                    self.product(bound, At::HERE, "()", &fields, &values)?
-                }
-                None => {
-                    let (s, k) = self.shape_of(bound, inner)?;
-                    let shape = self.lowered_at(bound, k, s)?;
-                    let value = self.tm(bound, inner)?;
-                    model_term(self.inds, &shape, value, &self.tm(bound, r)?)?
-                }
-            },
+            View::Model { t: inner, r } => {
+                let (source, k) = self.shape_of(bound, inner)?;
+                self.component_model(bound, k, source, self.tm(bound, inner)?, At::HERE, r)?
+            }
             View::Unrepresented { what } => {
                 return Err(format!(
                     "{} is not represented in the kernel logic",
@@ -4942,6 +4968,69 @@ impl Lo<'_> {
                 ));
             }
         })
+    }
+
+    fn component_model(
+        &self,
+        bound: &[Option<Shape>],
+        k: At,
+        source: Shape,
+        value: Term,
+        m: At,
+        r: Tm,
+    ) -> Result<Term, String> {
+        let Some(fields) = self.tuple_model(r) else {
+            let shape = self.lowered_at(bound, k, source)?;
+            let model = m.here(&self.tm(&Self::context(bound, m)?, r)?, 0)?;
+            return model_term(self.inds, &shape, value, &model);
+        };
+        let Some((name, sources)) = self.record(source) else {
+            return Err("the model of a tuple of a value that is not a tuple".into());
+        };
+        // Proof components have no model. Match by name and track the
+        // source and model binder depths separately (types.tuple.dependent).
+        let mut values = Vec::with_capacity(fields.len());
+        for (j, (f, r)) in fields.iter().enumerate() {
+            let i = sources
+                .iter()
+                .position(|e| e.0 == *f)
+                .ok_or_else(|| format!("no field {f}"))?;
+            let source = sources[i].1;
+            let ShapeView::Scalar { r#type } = self.st.shape_view(*r) else {
+                return Err("a tuple model component that is not a type".into());
+            };
+            let field = if self.plain(&sources) {
+                let product = self.product_of(bound, k, &name, &sources)?;
+                runtime_model::project_at(&product.types, &product.families, value.clone(), i)?
+            } else {
+                let types = self.field_types_at(bound, k, &sources)?;
+                let tail = runtime_model::marker(&origin(&name))?.0;
+                runtime_model::telescope_project(&types, &tail, value.clone(), i)?
+            };
+            let target = At {
+                under: m.under + j as u32,
+                ..m
+            };
+            let model = target.here(&self.tm(&Self::context(bound, target)?, r#type)?, 0)?;
+            values.push(
+                if self.field_shape_at(bound, k, i as u32, source)? == model {
+                    field
+                } else {
+                    self.component_model(
+                        bound,
+                        At {
+                            under: k.under + i as u32,
+                            ..k
+                        },
+                        source,
+                        field,
+                        target,
+                        r#type,
+                    )?
+                },
+            );
+        }
+        self.product(bound, m, "()", &fields, &values)
     }
 
     /// The fields of `r` where it is the type of a tuple's models.
@@ -5467,4 +5556,99 @@ fn fields_bound(st: &mut Store, d: &StructDecl) -> StructDecl {
         out.fields[j].1.ids(&mut Bind { st, names });
     }
     out
+}
+
+#[cfg(test)]
+mod graph_tests {
+    use super::*;
+
+    fn compare(env: &mut CheckedLogicEnv, st: &mut Store, names: &[String], t: Tm) {
+        env.with_store(st, |env| {
+            let got = interned(&mut Ids::new(), env, &LayeredVec::new(), &[], names, t);
+            let expected =
+                lower_under(env.store(), names, t).and_then(|tree| env.input_here(&tree));
+            assert_eq!(got, expected);
+        });
+    }
+
+    #[test]
+    fn shared_names_depend_on_the_telescope_and_depth() {
+        let mut env = CheckedLogicEnv::new(vec![]).unwrap();
+        let st = &mut Store::new();
+        let x = mk::var(st, "x");
+        let y = mk::var(st, "y");
+        let inner = mk::lam(st, x, x);
+        let term = mk::let_e(st, x, inner, inner);
+        let mut terms = vec![
+            term,
+            x,
+            y,
+            mk::bound(st, 3),
+            mk::nat(st, "003"),
+            mk::c(st, "Nat", &[]),
+        ];
+        // Bounded random graphs. The same node can occur as a domain,
+        // value and body, with different numbers of intervening binders.
+        let mut seed = 17u32;
+        let mut draw = |len: usize| {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            (seed >> 8) as usize % len
+        };
+        for _ in 0..100 {
+            let mut next = || terms[draw(terms.len())];
+            let (a, b, c) = (next(), next(), next());
+            terms.push(match draw(4) {
+                0 => mk::app(st, a, b),
+                1 => mk::lam(st, a, b),
+                2 => mk::pi(st, a, b),
+                _ => mk::let_e(st, a, b, c),
+            });
+        }
+        for names in [
+            vec!["x".into(), "y".into()],
+            vec!["x".into(), "y".into(), "x".into()],
+        ] {
+            for &t in &terms {
+                assert!(lower_graph(st, &names, t, 0, &mut Default::default()).is_some());
+                compare(&mut env, st, &names, t);
+            }
+        }
+        for bad in [
+            mk::hole(st, 2),
+            x,
+            mk::c(st, "Nat", &[1]),
+            mk::c(st, "Unknown", &[]),
+        ] {
+            compare(&mut env, st, &[], bad);
+        }
+    }
+
+    #[test]
+    fn repeated_subgraphs_stay_shared() {
+        let st = &mut Store::new();
+        let mut t = mk::var(st, "x");
+        for _ in 0..32 {
+            t = mk::app(st, t, t);
+        }
+        let mut memo = Default::default();
+        let out = lower_graph(st, &["x".into()], t, 0, &mut memo).unwrap();
+        assert_eq!(memo.len(), 33);
+        let mut env = CheckedLogicEnv::new(vec![]).unwrap();
+        env.with_store(st, |env| {
+            let result = env.input_graph_here(|_| Some(out.0));
+            assert_eq!(result, Some(Ok(out.0)));
+        });
+    }
+
+    #[test]
+    fn the_same_id_in_an_unrelated_store_is_new_input() {
+        let mut env = CheckedLogicEnv::new(vec![]).unwrap();
+        let mut a = Store::new();
+        let mut b = Store::new();
+        let good = mk::c(&mut a, "Nat", &[]);
+        let bad = mk::c(&mut b, "Unknown", &[]);
+        assert_eq!(good, bad);
+        compare(&mut env, &mut a, &[], good);
+        compare(&mut env, &mut b, &[], bad);
+    }
 }

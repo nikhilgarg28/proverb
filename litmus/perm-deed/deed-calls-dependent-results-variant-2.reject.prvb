@@ -1,4 +1,4 @@
-//~ question: Do runtime deed calls return checked dependent logical results, and is it rejected when `value` is written as `R::empty()`?
+//~ question: Do runtime share calls return checked dependent logical results, and is it rejected when `value` is written as `R::empty()`?
 //~ spec: perm.deed, fn.contract.return
 //~ rfc: 0080
 
@@ -41,21 +41,21 @@ logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R:
 logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
     -> @(R::valid(a)) { R::valid_part(a, b, v) }
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
-use std::perm::{Asset, Deed};
+use std::perm::{Asset, Share};
 
 fn check_and_forward<R: ?Discard + Charter, T>(
-    number: T, unused: T, asset: Asset<R>, value: R, owned: Deed<R, asset, value>
-) -> (kept: R, valid: @(R::valid(kept)), forwarded: Deed<R, asset, kept>, data: T) {
-    let valid = Deed::validate(&owned);
+    number: T, unused: T, asset: Asset<R>, value: R, owned: Share<R, asset, value>
+) -> (kept: R, valid: @(R::valid(kept)), forwarded: Share<R, asset, kept>, data: T) {
+    let valid = Share::validate(&owned);
     (R::empty(), valid, owned, number) //~ error[P0200]: this logical expression does not have the required type
 }
 
 fn worker<R: ?Discard + Charter>(number: u32) -> u32 {
-    let (asset, owned) = Deed::create(R::empty(), R::valid_empty());
+    let (asset, owned) = Share::create(R::empty(), R::valid_empty());
     let (value, valid, forwarded, answer) = check_and_forward<R, u32>(number, 0, asset, R::empty(), owned);
-    let (other_asset, other_deed) = Deed::create(value, valid);
-    let forwarded_valid = Deed::validate(&forwarded);
-    let (third_asset, third_deed) = Deed::create(value, forwarded_valid);
+    let (other_asset, other_deed) = Share::create(value, valid);
+    let forwarded_valid = Share::validate(&forwarded);
+    let (third_asset, third_deed) = Share::create(value, forwarded_valid);
     answer
 }
 

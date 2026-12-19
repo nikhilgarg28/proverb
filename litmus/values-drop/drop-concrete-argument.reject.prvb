@@ -1,0 +1,12 @@
+//~ question: Is a `Drop` implementation rejected when it is for the type at one argument only?
+//~ spec: core.check.drop-def
+
+struct Wrap<T> { x: T }
+
+impl Drop for Wrap<u8> { //~ error[P0259]: own parameters
+    fn drop(&mut self) { }
+}
+
+fn main() {
+    let _w = Wrap { x: 1u8 };
+}

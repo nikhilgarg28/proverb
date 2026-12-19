@@ -45,7 +45,7 @@ instance : FromJson Const where
     if let .ok o := j.getObjVal? "str" then return .str (← o.getObjValAs? String "value")
     throw "not a constant"
 
-deriving instance ToJson, FromJson for ArithOp, CmpOp, OpMode, BitsOp, BytesOp, Intrinsic, Mode, Len, CTy
+deriving instance ToJson, FromJson for ArithOp, CmpOp, OpMode, BitsOp, BytesOp, MemOp, Intrinsic, Mode, Len, CTy
 
 /-- A tuple type's `proofs` (RFC 0081) is left out when empty, so other
 programs keep their form: `strip` removes an empty one throughout a
@@ -375,7 +375,7 @@ def Exported.program (env : Lean.Environment) (E : Exported) : Program :=
     erasedFns := E.erasedFns, bodies := E.bodies, statics := E.statics, bound := E.bound, reserved := E.reserved }
 
 /-- The declarations of `E` after those of `prelude`. The prelude is the
-part every program of a corpus shares (the deed rules, the `Charter`
+part every program of a corpus shares (the share rules, the `Charter`
 vocabulary, the witnesses), written once; each of its lists must begin the
 program's list of the same kind, so that `after` gives the program back. -/
 def Exported.own (E prelude : Exported) : Except String Exported := do

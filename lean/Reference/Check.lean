@@ -89,6 +89,9 @@ structure BSt where
   unsupported : Option String := none
   /-- checking logical code: a proposition, a quantifier, a proof -/
   logic : Bool := false
+  /-- the call `unfold!` names, being checked: its callee's kind is
+  `unfold!`'s to report (P0249), not the call's (P0230) -/
+  unfolding : Option Nat := none
   /-- integer literals of logical code, `Nat`s unless fixed (`Int`s if
   negative) -/
   logicLiterals : Array (Ty × Bool) := #[]
@@ -1490,8 +1493,8 @@ def indexParameters (w : World) (key name : String) : Array Ty := Id.run do
   return out
 
 /-- `P<..>(e, ..)`: a type of an item written with value indices. Those of
-`Deed` are logical code (`perm.deed`); a type that checking finds is not
-`Deed` keeps its indices unchecked. -/
+`Share` are logical code (`perm.deed`); a type that checking finds is not
+`Share` keeps its indices unchecked. -/
 def valueIndexed (f : SFile) (names : Std.HashMap Nat RDef) (n : Nat) : Bool :=
   f.kind n == "PathType" && (f.child n "ValueArgs").isSome &&
     (match ((f.nodes n).filter (f.kind · == "PathSeg")).back? with
@@ -2021,7 +2024,10 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
       report "P0213" n
       logical (discard <| expr c none)
       return .error
+    let was := (← get).unfolding
+    modify fun st => { st with unfolding := some c }
     let t ← logical (expr c exp)
+    modify fun st => { st with unfolding := was }
     if f.kind c != "CallExpr" && f.kind c != "MethodCall" then
       report "P0249" c
       return .error
@@ -2156,7 +2162,7 @@ partial def proposition (n : Nat) : B Unit := do
       let exp := if params.size == terms.size then some params[i]! else none
       logical do let _ ← expr terms[i]! exp
     return
-  -- `Deed<C>(asset, stake)`: `asset` is logical code of type `Asset<C>`
+  -- `Share<C>(asset, stake)`: `asset` is logical code of type `Asset<C>`
   -- and `stake` of type `C` (`perm.deed`)
   if valueIndexed f cx.w.files[cx.fi]!.names n then
     -- `@P(e, ..)` of a declared `prop P(p: A, ..)`: each `e` of its
@@ -2185,7 +2191,7 @@ partial def proposition (n : Nat) : B Unit := do
             logical do let _ ← expr terms[i]! exp
           return
     match readTy cx.w (← scope) n, f.child n "ValueArgs" with
-    | .adt "Deed" [c], some args =>
+    | .adt "Share" [c], some args =>
       let asset := match cx.w.lang.get? "asset" with
         | some key => Ty.adt key [c]
         | none => .unknown
@@ -2888,15 +2894,19 @@ partial def binary (n : Nat) (exp : Option Ty) : B Ty := do
     let _ ← expr r (some .bool)
     expect n .bool exp
     return .bool
+  -- on a value of a generic type, its operator trait's member (`ops.trait`)
+  let a ← expr l none
+  if let some t ← boundedOperator n op false a #[r] then
+    expect n t exp
+    return t
+  expect l a exp
   if ["<<", ">>"].contains op then
-    let a ← expr l exp
     shiftCount r
     if !(← numeric a false false) then
       report "P0206" n
       return .error
     return a
   -- arithmetic and bits: both operands of one type
-  let a ← expr l exp
   let _ ← expr r (some a)
   let logical := match ← shallow a with | .nat | .logicInt => true | _ => false
   if logical then
@@ -2912,6 +2922,56 @@ partial def binary (n : Nat) (exp : Option Ty) : B Ty := do
     report "P0206" n
     return .error
   return a
+
+/-- An operator on a value of a type parameter or an associated type: a
+call of its operator trait's member (`ops.trait`), found through the bounds
+in scope as a method is, with the left operand, of type `a`, as the
+receiver and `others` as the arguments. `none` where `a` is of another
+type. -/
+partial def boundedOperator (n : Nat) (op : String) (pre : Bool) (a : Ty) (others : Array Nat) :
+    B (Option Ty) := do
+  let w := (← read).w
+  let some (iface, name) := operatorMember op pre | return none
+  let a ← resolvedType a
+  let abstract := match ← shallow a with
+    | .param _ | .assoc .. => true
+    | _ => false
+  if !abstract then return none
+  let mut candidates := (← boundMembers a name).filter fun (_, b) => isOpsTrait w b.key iface
+  -- Check the RHS once. Probe each application in the same inference state.
+  let mut rhs := none
+  if candidates.size > 1 && others.size == 1 then
+    let t ← expr others[0]! none
+    rhs := some t
+    let saved ← get
+    candidates ← candidates.filterM fun (_, b) => do
+      let some r := b.arguments[0]? | return false
+      let ok ← unify t r
+      set saved
+      return ok
+  if candidates.size != 1 then
+    report "P0206" n
+    if let some t := rhs then
+      let _ ← unify t .unknown
+    else
+      for e in others do
+        let t ← expr e none
+        let _ ← unify t .unknown
+    return some .error
+  let (i, bound) := candidates[0]!
+  let sig := w.fns[i]!
+  let vs ← genericArguments n sig none
+  for (v, t) in vs.toList.zip (bound.receiver :: bound.arguments.toList) do
+    let _ ← unify v t
+  if let some (.mut, _) := sig.receiver then changeable ((← file).nodes n)[0]! n
+  for (e, p) in others.toList.zip sig.params.toList do
+    if let some t := rhs then
+      expect e t (some (p.ty.subst vs))
+    else
+      let _ ← expr e (some (p.ty.subst vs))
+  if !sig.generics.isEmpty then
+    modify fun st => {st with requirements := st.requirements.push (n, sig, vs)}
+  return some (sig.ret.subst vs)
 
 /-- Whether an operator on integers is defined on a type: and on `bool`
 for the bit operators, and on floats for arithmetic (`ops.int.bits`). -/
@@ -3052,7 +3112,13 @@ partial def prefixExpr (n : Nat) (exp : Option Ty) : B Ty := do
     | _ => return .unknown
   | "-" =>
     -- a negative number is one literal
-    let t ← if f.kind inner == "Lit" then literal inner exp true else expr inner exp
+    let t ← if f.kind inner == "Lit" then literal inner exp true else expr inner none
+    -- on a value of a generic type, its operator trait's member (`ops.trait`)
+    if f.kind inner != "Lit" then
+      if let some r ← boundedOperator n "-" true t #[] then
+        expect n r exp
+        return r
+      expect inner t exp
     match ← shallow t with
     -- a negated numeral may be a bounded integer (`types.logical.snapshot.int`)
     | .int _ | .var _ | .snap (.int _) =>
@@ -3063,7 +3129,11 @@ partial def prefixExpr (n : Nat) (exp : Option Ty) : B Ty := do
       report "P0206" n
       return .error
   | "!" =>
-    let t ← expr inner exp
+    let t ← expr inner none
+    if let some r ← boundedOperator n "!" true t #[] then
+      expect n r exp
+      return r
+    expect inner t exp
     match ← shallow t with
     | .int _ | .bool | .var _ | .unknown | .error | .param _ => return t
     | _ =>
@@ -3233,6 +3303,12 @@ partial def assign (n : Nat) (exp : Option Ty) : B Ty := do
     return unit
   changeable place n
   let a ← expr place none
+  -- on a value of a generic type, its `OpAssign` trait's member
+  -- (`ops.trait.assign`)
+  if op != "=" then
+    if let some _ ← boundedOperator n op false a #[parts[1]!] then
+      expect n unit exp
+      return unit
   if op == "<<=" || op == ">>=" then
     shiftCount parts[1]!
   else
@@ -3354,6 +3430,14 @@ partial def unknownArgs (n : Nat) : B Unit := do
 
 partial def callSig (n : Nat) (s : FnSig) (receiver : Bool) (exp : Option Ty)
     (application : Array Ty := #[]) : B Ty := do
+  -- logical code calls no runtime function, whatever its arguments
+  -- (P0230): the call is reported for its callee, before its arguments;
+  -- `unreachable(p)` is the one it calls (`logic.unreachable.logic`)
+  let st ← get
+  if st.logic && !s.logic && st.unfolding != some n && !(← callsUnreachable n) then
+    report "P0230" n
+    uncheckedArgs n
+    return .unknown
   rememberCallMode n s.retMode
   modify fun st => { st with lastCall := some (n, s) }
   let vs ← callTypes n s
@@ -3466,8 +3550,9 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
         (.tuple (inst.application.receiver :: ordinary inst.application.arguments))
         (.tuple (receiver :: ordinary arguments))
     let members := ((w.traitMembers[key]?).getD #[]).filter fun i => w.fns[i]!.name == f.text tok
-    let inherited := !explicit && candidates.size != 1 && !(← bounds).isEmpty &&
-      Queries.inheritedBound w sc (← bounds) app
+    let inherited := !explicit && candidates.size != 1 &&
+      (candidates.size > 1 || !(← bounds).isEmpty) &&
+      Queries.qualifiedEvidence w sc (← bounds) app (candidates.size > 1)
     if members.size != 1 || (!explicit && !inherited && candidates.size != 1) then
       report (if candidates.size > 1 then "P0219" else "P0203") tok
       unknownArgs n
@@ -3680,7 +3765,7 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
           | .item key =>
             -- The method table is keyed by the type representation, while
             -- resolution gives us the declaration behind this path.
-            pure (some (if isLang w (.item key) "deed" then "Deed" else key))
+            pure (some (if isLang w (.item key) "share" then "Share" else key))
           | .selfType => match (← read).sig.owner with
             | some (.adt k _) => pure (some k)
             | _ => pure none
@@ -4583,7 +4668,7 @@ private def hasPermissionContract (w : World) (s : FnSig) : Bool := Id.run do
 
 private def hasTypedDeedPort (s : FnSig) : Bool :=
   let isToken : Ty → Bool := fun t => match t with
-    | .adt "Deed" [_] => true
+    | .adt "Share" [_] => true
     | _ => false
   s.params.any (fun p => isToken p.ty) || match s.ret with
     | .tuple parts => parts.any isToken
@@ -5058,7 +5143,7 @@ def checkFn (w : World) (tb : Founded.Tables) (s : FnSig) : Option (Except Strin
   let mut logicBody := false
   if s.logic && !hasPermissionContract w s then
     if block.isSome && hasTypedDeedPort s then
-      return .error "typed deed bodies are checked by the Core reference"
+      return .error "typed share bodies are checked by the Core reference"
     logicBody := true
   let props := signaturePropositions f w.files[s.file]!.names s.node
   if runtime.isNone && props.isEmpty then none
@@ -5214,7 +5299,7 @@ def checkStruct (w : World) (tb : Founded.Tables) (a : Adt) : Option (Except Str
 
 def codes : List String :=
   ["P0200", "P0201", "P0202", "P0203", "P0204", "P0205", "P0206", "P0207", "P0209", "P0210", "P0211", "P0212", "P0213", "P0214",
-   "P0219", "P0220", "P0221", "P0222", "P0226", "P0231", "P0235", "P0236", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0270", "W0002", "W0003", "W0005"]
+   "P0219", "P0220", "P0221", "P0222", "P0226", "P0230", "P0231", "P0235", "P0236", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0259", "P0270", "W0002", "W0003", "W0005"]
 
 /-- Whether a type mentions a parameter. -/
 partial def mentions (i : Nat) : Ty → Bool
@@ -6031,6 +6116,10 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
   let (headErrors, headSkipped) := coherenceErrors w
   for (fi, pos) in headErrors do
     out := out.modify fi fun r => { r with errors := r.errors.push ("P0235", w.files[fi]!.src.line pos) }
+  -- a `Drop` implementation is for its type at its own parameters with
+  -- the type's bounds (`core.check.drop-def`)
+  for (fi, pos) in dropHeadErrors w do
+    out := out.modify fi fun r => { r with errors := r.errors.push ("P0259", w.files[fi]!.src.line pos) }
   for (fi, pos) in headSkipped do
     let f := w.files[fi]!.src
     let stop := f.elems[pos]!.next

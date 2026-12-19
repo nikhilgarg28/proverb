@@ -3,7 +3,7 @@
 //~ rfc: 0080
 
 
-        use std::perm::{Asset, Charter, Deed};
+        use std::perm::{Asset, Charter, Share};
         logic fn valid_at<R: ?Discard + Charter>(
             a: Snap<u32>, b: Snap<u32>, same: @(a === b)
         ) -> @(R::valid(R::empty())) { R::valid_empty() }
@@ -12,7 +12,7 @@
             let mut current = entry;
             let frozen = snap!(current);
             current = replacement;
-            let (at, deed) = Deed::create(R::empty(), valid_at<R>(frozen, snap!(current), _)); //~ error[P0312]: cannot prove `_`
+            let (at, share) = Share::create(R::empty(), valid_at<R>(frozen, snap!(current), _)); //~ error[P0312]: cannot prove `_`
             prove(frozen === snap!(entry));
             current
         }

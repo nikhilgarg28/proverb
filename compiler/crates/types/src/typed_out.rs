@@ -1320,7 +1320,7 @@ impl<'a> Emit<'a> {
             .child(K::Ret)
             .and_then(|r| r.children().find(|c| crate::items::is_type_node(c.kind())));
         // the result, each named part as written and in scope in the parts
-        // after it (`-> (at: Asset<C>, deed: Deed<C>(at, s))`)
+        // after it (`-> (at: Asset<C>, share: Share<C>(at, s))`)
         let Results {
             logical: logical_results,
             ret,
@@ -2027,6 +2027,24 @@ impl<'a> Emit<'a> {
                 },
             ));
         }
+        // A named proof takes its proposition from the instantiated
+        // signature in Core. Do not evaluate the operands a second time.
+        for &(position, token) in &call.output_names {
+            if outputs.iter().any(|(slot, _)| *slot == position) {
+                continue;
+            }
+            let name = self.node(token);
+            let ty = self.proof_from_callee(name);
+            let local = self.declare(name, name.text(self.text), ty, false);
+            outputs.push((
+                position,
+                t::Give {
+                    local,
+                    ty,
+                    at_release: false,
+                },
+            ));
+        }
         Ok((
             sig,
             t::Callee {
@@ -2511,7 +2529,7 @@ impl<'a> Emit<'a> {
                 self.locals[local.0 as usize].ty = value.ty;
             }
         }
-        // The compact tuple type omits proof propositions and deed
+        // The compact tuple type omits proof propositions and share
         // indices. Preserve each written constraint on its own binding,
         // leaving the initializer's inferred types untouched.
         if let Some(w) = written.filter(|w| w.kind() == K::TupleType)
@@ -3018,8 +3036,8 @@ impl<'a> Emit<'a> {
 
     /// What resolution found the name at this token to be.
     /// The logical generics of `f`'s `impl` that its signature never
-    /// names, as `prior` and `old` for `Deed::create` in `impl<C, prior,
-    /// old> Deed<C, prior, old>`: no parameter of `f`, since no call could
+    /// names, as `prior` and `old` for `Share::create` in `impl<C, prior,
+    /// old> Share<C, prior, old>`: no parameter of `f`, since no call could
     /// give them (`types.param.index`).
     fn free_generics(&self, f: &FnSig) -> Vec<usize> {
         let inherited = &f.generics[..f.inherited_generics.min(f.generics.len())];
@@ -4945,12 +4963,20 @@ impl<'a> Emit<'a> {
                 return unsupported(at, format!("`{op}` through a member with other arguments"));
             }
             let args = vec![self.operand(a, modes[0])?, self.operand(b, modes[1])?];
+            let needs = self.call_needs(key, sig, &callee.types)?;
             let call = t::ExprKind::Call {
                 callee,
                 args,
-                needs: Vec::new(),
+                needs,
             };
             return match (op, sig.name.as_str()) {
+                // an operator on a type that is not built in (`ops.trait`)
+                (op, name)
+                    if crate::check::operator_member(op, false)
+                        .is_some_and(|(_, member)| member == name) =>
+                {
+                    Ok(call)
+                }
                 ("==", "eq")
                 | ("!=", "ne")
                 | ("<", "lt")
@@ -5209,6 +5235,10 @@ impl<'a> Emit<'a> {
             Some(&ty) => ty,
             None => return unsupported(operand, "an operand the compiler could not type"),
         };
+        if self.body.calls.contains_key(&n.index()) {
+            // an operator on a type that is not built in (`ops.trait`)
+            return self.operator_member_call(n, &[operand]);
+        }
         let op = match op {
             "-" => t::PrimOp::Neg,
             "!" => t::PrimOp::Not,
@@ -5228,6 +5258,29 @@ impl<'a> Emit<'a> {
         })
     }
 
+    /// The call of an operator trait's member that checking recorded at
+    /// the operator's expression `n` (`ops.trait`): each operand passed in
+    /// the member's mode, the receiver first, and its `needs` as any
+    /// call's.
+    fn operator_member_call(&mut self, n: Node<'a>, operands: &[Node<'a>]) -> R<t::ExprKind> {
+        let (sig, callee) = self.callee(n)?;
+        let modes = Self::modes(sig);
+        if modes.len() != operands.len() {
+            return unsupported(n, "an operator through a member with other arguments");
+        }
+        let args = operands
+            .iter()
+            .zip(modes)
+            .map(|(&o, m)| self.argument(o, m))
+            .collect::<R<Vec<_>>>()?;
+        let needs = self.call_needs(n, sig, &callee.types)?;
+        Ok(t::ExprKind::Call {
+            callee,
+            args,
+            needs,
+        })
+    }
+
     fn assign(&mut self, n: Node<'a>) -> R<t::ExprKind> {
         let mut sides = n.children().filter(|c| !c.is_token());
         let (Some(place), Some(value)) = (sides.next(), sides.next()) else {
@@ -5240,6 +5293,11 @@ impl<'a> Emit<'a> {
             );
         }
         let op = self.operator_token(n).unwrap_or("=");
+        if op != "=" && self.body.calls.contains_key(&n.index()) {
+            // `x op= e` on a type that is not built in: its `OpAssign`
+            // member, with `&mut x` (`ops.trait.assign`)
+            return self.operator_member_call(n, &[place, value]);
+        }
         let target = Box::new(self.expr(place)?);
         let rhs = Box::new(self.value(value)?);
         if let Some(binary) = compound_operator(op) {
@@ -5780,6 +5838,7 @@ fn is_expr(k: K) -> bool {
             | K::WithPerms
             | K::ByExpr
             | K::DecideExpr
+            | K::UnfoldExpr
     )
 }
 
@@ -6003,7 +6062,7 @@ pub fn emit_adt(
                 fields,
                 tuple: adt.tuple,
                 locals,
-                // A record holding a deed needs a place for ownership and
+                // A record holding a share needs a place for ownership and
                 // borrowing even though all its fields erase. A logical
                 // inductive would allow unrestricted projection and copying.
                 logical: adt.logical,
@@ -6044,9 +6103,9 @@ pub fn emit_adt(
     Ok(e.finish(path, adt.file, it.node, kind))
 }
 
-/// The module whose code sees every field of a struct, when some field is
-/// not visible everywhere (`mod.vis`): the narrowest reach among its
-/// fields, as a module path; the package's root module for a field
+/// The module whose code sees the type and every field, when either is
+/// not visible everywhere (`mod.vis`): the narrowest reach among the
+/// type and its fields, as a module path; the package's root module for a field
 /// visible in its package. A field with no visibility is visible in its
 /// module here: the core checks modules, and the file rule stays with
 /// type checking (`perm.struct`).
@@ -6057,7 +6116,9 @@ fn sealed_scope(resolved: &Resolved, adt: &crate::items::AdtSig) -> Option<Strin
     let depth = adt
         .fields
         .iter()
-        .filter_map(|f| match f.vis {
+        .map(|f| f.vis)
+        .chain(std::iter::once(world.item(adt.item).vis))
+        .filter_map(|vis| match vis {
             Vis::Public => None,
             Vis::File | Vis::Module => Some(path.len()),
             Vis::Ancestor(up) => Some(path.len().saturating_sub(up)),
@@ -6181,7 +6242,7 @@ impl Header {
             ItemKind::Interface if sigs.traits.get(&id).is_some() => Self::Trait(id),
             ItemKind::Static if sigs.values.get(&id).is_some() => Self::Static(id),
             ItemKind::Prop => Self::Prop(id),
-            // Only opaque permissions. The prelude supplies std's Deed.
+            // Only opaque permissions. The prelude supplies std's Share.
             ItemKind::Perm if sigs.props.get(&id).is_some() => Self::Perm(id),
             _ => return None,
         })

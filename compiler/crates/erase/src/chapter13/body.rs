@@ -151,7 +151,11 @@ impl Fx<'_, '_> {
     /// The instance of a function at type arguments. A primitive operation
     /// has none: its calls are machine operations (`Self::intrinsic`).
     fn callee(&mut self, name: &str, types: Vec<Ty>) -> Result<usize> {
-        if self.cx.fns.get(name).is_some_and(|s| s.intrinsic.is_some()) {
+        if self
+            .cx
+            .signature(name)
+            .is_some_and(|s| s.intrinsic.is_some())
+        {
             return Err(unsupported(
                 "a primitive operation used as a function value",
             ));
@@ -517,21 +521,12 @@ impl Fx<'_, '_> {
                 member_fn(self.cx, r#trait, &args, m, types)?
             }
         };
-        let Some(sig) = self.cx.fns.get(g.as_str()).copied() else {
+        let Some(sig) = self.cx.signature(g.as_str()) else {
             return Ok(None);
         };
         let s = bind(&sig.type_params, &types)?;
         let sig = close_sig_in(self.cx, sig, &s, &self.scope);
         Ok(Some((g, types, sig)))
-    }
-
-    /// The instance a target calls and its signature, or nothing for an
-    /// erased function.
-    fn resolve(&mut self, f: &c::Target) -> Result<Option<(usize, c::FnSig)>> {
-        let Some((g, types, sig)) = self.target(f)? else {
-            return Ok(None);
-        };
-        Ok(Some((self.callee(&g, types)?, sig)))
     }
 
     fn args(&mut self, params: &[(String, (CMode, Ty))], args: &[CArg]) -> Result<Vec<Arg>> {
@@ -616,7 +611,7 @@ impl Fx<'_, '_> {
     /// The target is the `abort` intrinsic (`Intrinsic::Abort`).
     fn aborts(&self, f: &c::Target) -> bool {
         matches!(&f.callee, Callee::Fn { g }
-            if self.cx.fns.get(g.as_str()).is_some_and(|s| s.intrinsic == Some(c::Intrinsic::Abort)))
+            if self.cx.signature(g.as_str()).is_some_and(|s| s.intrinsic == Some(c::Intrinsic::Abort)))
     }
 
     /// The call's value, or nothing for a call of an erased function.
@@ -640,6 +635,31 @@ impl Fx<'_, '_> {
         };
         if sig.intrinsic == Some(c::Intrinsic::Drop) {
             return self.drop_call(&types, args).map(Some);
+        }
+        // `size_of<T>()`, `align_of<T>()` (`mach.value`): constants of `T`'s
+        // layout; a type with no runtime part has size 0 and alignment 1.
+        if let Some(c::Intrinsic::Mem {
+            op: op @ (c::MemOp::SizeOf | c::MemOp::AlignOf),
+        }) = sig.intrinsic
+        {
+            let [t] = types.as_slice() else {
+                return Err(unsupported("a layout query without its type"));
+            };
+            let rt = self.rty(t)?;
+            let size = op == c::MemOp::SizeOf;
+            if !rt.is_runtime() {
+                return Ok(Some(Value::Use(self.cx.usize_const(if size {
+                    0
+                } else {
+                    1
+                }))));
+            }
+            let id = self.type_id(rt);
+            return Ok(Some(Value::Use(if size {
+                Operand::SizeOf(id)
+            } else {
+                Operand::AlignOf(id)
+            })));
         }
         let args = self.args(&sig.params, args)?;
         if let Some(i) = sig.intrinsic {
@@ -1018,6 +1038,60 @@ impl Fx<'_, '_> {
         })
     }
 
+    /// A memory operation (RFC 0082 `mach.model`) at a concrete `T`
+    /// (`Erase.memOp`): a load or store through the pointer, or a byte copy,
+    /// move or set of `n` values' bytes. A `T` with no runtime part moves no
+    /// data.
+    fn mem_op(&mut self, op: c::MemOp, ins: &[Ty], os: Vec<Operand>) -> Result<Value> {
+        let Some(Ty::Ptr { target }) = ins.first() else {
+            return Err(unsupported("a memory operation without a pointer"));
+        };
+        let rt = self.rty(target)?;
+        if !rt.is_runtime() {
+            return Ok(Value::Use(Operand::Unit));
+        }
+        let t = self.type_id(rt);
+        let pointee = |o: &Operand| match o {
+            Operand::Read(p) => Ok(p.clone().then(Proj::Deref)),
+            _ => Err(unsupported(
+                "a memory operation on a pointer that is not read from a place",
+            )),
+        };
+        let bytes = |this: &mut Self, n: &Operand| {
+            let b = this.temp(this.cx.usize_rty());
+            this.emit(Stmt::Assign(
+                Place::local(b),
+                Value::Prim(Op::Mul, Overflow::Wrapping, n.clone(), Operand::SizeOf(t)),
+            ));
+            Operand::Read(Place::local(b))
+        };
+        use c::MemOp as M;
+        match (op, os.as_slice()) {
+            (M::Load | M::Take, [p]) => Ok(Value::Use(Operand::Read(pointee(p)?))),
+            (M::Store, [p, v]) => {
+                let dst = pointee(p)?;
+                self.emit(Stmt::Assign(dst, Value::Use(v.clone())));
+                Ok(Value::Use(Operand::Unit))
+            }
+            (M::Copy, [s, d, n]) => {
+                let n = bytes(self, n);
+                self.emit(Stmt::CopyBytes(d.clone(), s.clone(), n));
+                Ok(Value::Use(Operand::Unit))
+            }
+            (M::Move, [s, d, n]) => {
+                let n = bytes(self, n);
+                self.emit(Stmt::MoveBytes(d.clone(), s.clone(), n));
+                Ok(Value::Use(Operand::Unit))
+            }
+            (M::WriteBytes, [d, b, n]) => {
+                let n = bytes(self, n);
+                self.emit(Stmt::SetBytes(d.clone(), b.clone(), n));
+                Ok(Value::Use(Operand::Unit))
+            }
+            _ => Err(unsupported("a memory operation with the wrong operands")),
+        }
+    }
+
     /// A primitive operation: its runtime arguments are its operands, and
     /// its proofs, if any, are erased already (`core.check.prim`).
     fn intrinsic(
@@ -1034,6 +1108,9 @@ impl Fx<'_, '_> {
                 _ => Err(unsupported("a primitive operation on a borrowed place")),
             })
             .collect::<Result<Vec<_>>>()?;
+        if let c::Intrinsic::Mem { op } = i {
+            return self.mem_op(op, ins, operands);
+        }
         if matches!(i, c::Intrinsic::Bits { .. } | c::Intrinsic::Bytes { .. }) {
             let FnResult::Owned { ty: r } = ret else {
                 return Err(unsupported("a primitive operation that returns places"));
@@ -1278,6 +1355,32 @@ impl Fx<'_, '_> {
                         ));
                         if let Some(o) = o {
                             self.emit(Stmt::Assign(path.clone(), Value::Use(o)));
+                        }
+                        Some(Value::Use(Operand::Read(Place::local(old))))
+                    }
+                    // A split tuple: the old components gathered, then
+                    // `o`'s written into them one by one, as a write to the
+                    // split place does.
+                    PlaceL::Split(parts, pt) => {
+                        let rt = self.rty(&pt)?;
+                        // the unit value has no cells to exchange
+                        if matches!(&rt, RTy::Tuple(ts) if ts.is_empty()) {
+                            return Ok(Some(Value::Use(Operand::Unit)));
+                        }
+                        let sid = self.type_id(rt.clone()).0;
+                        let ins: Vec<Place> = parts.iter().flatten().cloned().collect();
+                        let old = self.temp(rt.clone());
+                        let ops = ins.iter().map(|q| Operand::Read(q.clone())).collect();
+                        self.emit(Stmt::Assign(Place::local(old), Value::Struct(sid, ops)));
+                        if let Some(o) = o {
+                            let tmp = self.temp(rt);
+                            self.emit(Stmt::Assign(Place::local(tmp), Value::Use(o)));
+                            for (i, part) in ins.into_iter().enumerate() {
+                                self.emit(Stmt::Assign(
+                                    part,
+                                    Value::Use(Operand::Read(Place::local(tmp).field(i))),
+                                ));
+                            }
                         }
                         Some(Value::Use(Operand::Read(Place::local(old))))
                     }
@@ -1643,7 +1746,7 @@ impl Fx<'_, '_> {
             return Ok(());
         }
         let start = self.stmts.len();
-        let Some((id, sig)) = self.resolve(f)? else {
+        let Some((g, types, sig)) = self.target(f)? else {
             return Err(unsupported("an erased accessor"));
         };
         let FnResult::Places { components } = &sig.ret else {
@@ -1652,7 +1755,21 @@ impl Fx<'_, '_> {
         let args = self.args(&sig.params, args)?;
         let rt = result_rty(self.cx, &sig.ret)?;
         let tmp = self.temp(rt);
-        self.emit(Stmt::Assign(Place::local(tmp), Value::Call(id, args)));
+        // `via`, `via_mut` (RFC 0082 `ptr.via`): the place is at the pointer.
+        let v = if matches!(
+            sig.intrinsic,
+            Some(c::Intrinsic::Mem {
+                op: c::MemOp::Via | c::MemOp::ViaMut
+            })
+        ) {
+            match args.first() {
+                Some(Arg::Value(p)) => Value::Use(p.clone()),
+                _ => return Err(unsupported("via without its pointer")),
+            }
+        } else {
+            Value::Call(self.callee(&g, types)?, args)
+        };
+        self.emit(Stmt::Assign(Place::local(tmp), v));
         self.flush(start, out);
         let bind = match components.as_slice() {
             [(_, t)] => Bind::Place(Place::local(tmp).then(Proj::Deref), t.clone()),
@@ -2101,9 +2218,7 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowere
         InstanceKey::Function { .. } => {}
     }
     let sig = cx
-        .fns
-        .get(inst.name.as_str())
-        .copied()
+        .signature(inst.name.as_str())
         .ok_or_else(|| unsupported("a call of a function the program does not declare"))?;
     let s = bind(&sig.type_params, &inst.types)?;
     let closed = close_sig(cx, sig, &s);
@@ -2114,7 +2229,7 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowere
     }
     let result_rt = result_rty(cx, &closed.ret)?;
     let result = fx.type_id(result_rt);
-    let body = match cx.bodies.get(inst.name.as_str()) {
+    let body = match cx.body(inst.name.as_str()) {
         Some(b) => Some(fx.block(b)?),
         None => fx.shared_lifetime(&inst.name, &closed, &params, result)?,
     };

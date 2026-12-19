@@ -480,6 +480,37 @@ def comparisonTraitName (w : World) (d : RDef) : Option String := do
     ["cmp.partial_eq", "cmp.eq", "cmp.partial_ord", "cmp.ord"].find?
       (fun item => w.lang.get? item == some key)
 
+/-- The operator trait of `std::ops` and its member that an operator calls
+on a type that is not built in (`ops.trait`, `ops.trait.assign`): `op` is a
+binary or compound assignment operator, or, with `pre`, a prefix one. -/
+def operatorMember (op : String) (pre : Bool) : Option (String × String) :=
+  if pre then
+    match op with
+    | "-" => some ("Neg", "neg")
+    | "!" => some ("Not", "not")
+    | _ => none
+  else
+    match op with
+    | "+" => some ("Add", "add") | "-" => some ("Sub", "sub")
+    | "*" => some ("Mul", "mul") | "/" => some ("Div", "div")
+    | "%" => some ("Rem", "rem") | "&" => some ("BitAnd", "bitand")
+    | "|" => some ("BitOr", "bitor") | "^" => some ("BitXor", "bitxor")
+    | "<<" => some ("Shl", "shl") | ">>" => some ("Shr", "shr")
+    | "+=" => some ("AddAssign", "add_assign") | "-=" => some ("SubAssign", "sub_assign")
+    | "*=" => some ("MulAssign", "mul_assign") | "/=" => some ("DivAssign", "div_assign")
+    | "%=" => some ("RemAssign", "rem_assign") | "&=" => some ("BitAndAssign", "bitand_assign")
+    | "|=" => some ("BitOrAssign", "bitor_assign") | "^=" => some ("BitXorAssign", "bitxor_assign")
+    | "<<=" => some ("ShlAssign", "shl_assign") | ">>=" => some ("ShrAssign", "shr_assign")
+    | _ => none
+
+/-- Whether `key` is the trait `name` of `std::ops`. -/
+def isOpsTrait (w : World) (key : String) (name : String) : Bool := Id.run do
+  let some (fi, n) := w.locate key | return false
+  let tf := w.files[fi]!
+  if !tf.standard || tf.path != "ops/ops.prvb" || tf.src.kind n != "TraitItem" then return false
+  let some token := tf.src.child n "Ident" | return false
+  return tf.src.text token == name
+
 /-- Whether a name is the library's `Model`, the derive that generates a
 type (`gen.derive.args`). -/
 def isModelTrait (w : World) (d : RDef) : Bool := Id.run do
@@ -668,12 +699,12 @@ def genericLogical (w : World) (fi : Nat) (g : Generic) : Bool :=
 
 /-- What `Snap<t>` is when it is not a type of its own
 (`types.logical.snapshot`): a logical type, `bool` and a snapshot are their
-own snapshots, a deed's is the unit value (`types.logical.snapshot.perm`),
+own snapshots, a share's is the unit value (`types.logical.snapshot.perm`),
 and so is a model. `none`: an opaque snapshot type, or one not known yet. -/
 def snapReduce (w : World) (fi : Nat) (gens : Array Generic) (t : Ty) : Option Ty :=
   match t with
   | .nat | .logicInt | .prop | .proof | .arrow .. | .snap _ | .bool | .unknown | .error => some t
-  | .adt "Deed" [_] => some (.tuple [])
+  | .adt "Share" [_] => some (.tuple [])
   | .adt k _ => match w.adts[k]? with
     | some a => if hasClass w a.file a.node "Logical" then some t else none
     | none => none
@@ -917,10 +948,15 @@ partial def readTy (w : World) (sc : TyScope) (n : Nat) (busy : List String := [
     return .assoc key member (readTy w sc receiver busy :: arguments.map (readTy w sc · busy))
   -- a named component `x: T` is a component of type `T`
   -- (`types.tuple.dependent`)
-  | "TupleType" => .tuple ((f.nodes n).toList.map fun c =>
+  -- `(T)` is a parenthesized type and `(T,)` a tuple of one
+  | "TupleType" =>
+    let part := fun c =>
       if f.kind c == "Param" then
         (((f.nodes c).find? (fun t => isType (f.kind t))).map (readTy w sc · busy)).getD .unknown
-      else readTy w sc c busy)
+      else readTy w sc c busy
+    match (f.nodes n).toList with
+    | [c] => if f.kind c != "Param" && !f.has n "Comma" then readTy w sc c busy else .tuple [part c]
+    | cs => .tuple (cs.map part)
   | "ArrayType" =>
     let parts := f.nodes n
     let elem := readTy w sc parts[0]! busy
@@ -1444,6 +1480,10 @@ def declarationBounds (w : World) (sc : TyScope) (decl : Nat) : Array TraitAppli
       if f.kind b != "Bound" then continue
       if let some a := boundApplication w sc receiver b then out := out.push a
   return out
+
+/-- Both Drop checks use the resolved language item (values.drop.trait). -/
+def namesDrop (w : World) (fi tok : Nat) : Bool :=
+  w.files[fi]!.names[tok]?.any (fun d => isLang w d "drop")
 
 /-- What a trait requires of `Self`: its parameters' bounds, its `where`
 clause and its supertraits, in the scope of `Self` then its parameters. -/

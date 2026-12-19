@@ -98,7 +98,7 @@ impl Snapshot {
         // Every root precedes all derived instances. Its first slot by
         // name is fixed by the unchanged batch declaration environment.
         let root = |inst: &Instance| {
-            let sig = cx.fns.get(inst.name.as_str())?;
+            let sig = cx.signature(inst.name.as_str())?;
             if Instance::root(&inst.name, sig)? != *inst {
                 return None;
             }

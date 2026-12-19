@@ -3,15 +3,15 @@
 //~ rfc: 0080
 
 use std::perm::Charter;
-use std::perm::{Asset, Deed as Permission};
+use std::perm::{Asset, Share as Permission};
 
-#[attr(Erase)] fn relay<R: ?Discard + Charter>(at: Asset<R>, value: R, deed: Permission<R, at, value>)
+#[attr(Erase)] fn relay<R: ?Discard + Charter>(at: Asset<R>, value: R, share: Permission<R, at, value>)
     -> (asset: Asset<R>, carried: Permission<R, asset, value>) {
-    (at, deed)
+    (at, share)
 }
 
 #[attr(Erase)] fn observe<R: ?Discard + Charter>(
-    at: Asset<R>, value: R, deed: &Permission<R, at, value>, proof: @(R::valid(value))
+    at: Asset<R>, value: R, share: &Permission<R, at, value>, proof: @(R::valid(value))
 ) {}
 
 fn invoke<R: ?Discard + Charter>(value: u32) -> u32 {

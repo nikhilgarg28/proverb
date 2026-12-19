@@ -24,8 +24,8 @@ predate numbered RFCs without changing their status.
 | [05-logic](05-logic.md) | The logical layer |
 | [06-operations](06-operations.md) | Proved and checked operations, control flow, loops |
 | [07-generics](07-generics.md) | Traits, laws, implementations |
-| [08-permissions](08-permissions.md) | Charters, assets, deeds, the deed rules |
-| [09-memory](09-memory.md) | Memory deeds and primitives, unions |
+| [08-permissions](08-permissions.md) | Charters, assets, shares, the share rules |
+| [09-memory](09-memory.md) | Memory shares and primitives, unions |
 | [10-lifetimes](10-lifetimes.md) | The lifetime library and its trusted rules |
 | [11-trust-and-c](11-trust-and-c.md) | Trusted declarations, C interop, compilation |
 | [12-deferred](12-deferred.md) | What the first version leaves out |
@@ -55,6 +55,7 @@ predate numbered RFCs without changing their status.
 | [80-proposed-permissions-as-structs](80-proposed-permissions-as-structs.md) | Permissions as ordinary structs: sealing, transport by equality, `Phantom`, erased functions, `Remains<T>` (RFC 0080, accepted, not built) |
 | [81-proposed-dependent-tuples](81-proposed-dependent-tuples.md) | Tuple types whose components mention earlier ones: values that carry their own proof (RFC 0081, accepted, not built) |
 | [82-proposed-machine-model](82-proposed-machine-model.md) | A sequential machine model, Corps, `Place` and `Ptr::via`, the Heap's `Grant` (RFC 0082, proposed) |
+| [84-proposed-exact-equivalence](84-proposed-exact-equivalence.md) | The equivalence laws as checked members, `ExactEquiv`, and how proof search uses them (RFC 0084, accepted, not built) |
 | [32-proposed-using-blocks](32-proposed-using-blocks.md) | `using` blocks and tuples of scopes (RFC 0030, accepted, not built) |
 | [33-proposed-recursive-logical-types](33-proposed-recursive-logical-types.md) | Accepted by RFC 0031, not yet implemented: recursive and nested logical types |
 | [35-proposed-consuming-arms](35-proposed-consuming-arms.md) | Consuming arms of a by-value `case` (RFC 0034, accepted, not built) |

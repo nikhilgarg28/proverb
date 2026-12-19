@@ -501,18 +501,21 @@ impl Kernel {
         }
         Ok(())
     }
-    /// Take in a term made in the store outside the kernel (by Core, or
-    /// held by a store below the kernel's): check it as [`Self::input`]
-    /// checks a tree, and fill its tables. A term taken in once is not
-    /// checked again.
-    #[allow(dead_code)] // the Core checker takes its terms in by id next
+    /// Validate a stored graph as input, once per distinct node. The kernel
+    /// may already know a node from its own reductions or from before a
+    /// constructor was reserved. Filled tables alone do not authorize input.
     fn take(&mut self, id: Id) -> Result<Id> {
-        if self.taken(id) {
-            return Ok(id);
+        self.take_node(id, &mut HashMap::default())
+    }
+
+    fn take_node(&mut self, id: Id, memo: &mut HashMap<Id, Id>) -> Result<Id> {
+        if let Some(&out) = memo.get(&id) {
+            return Ok(out);
         }
         let Some(view) = self.store.kernel_view(id) else {
             return Err("a term of the logic that is not of the kernel".into());
         };
+        let mut child = |i| self.take_node(i, memo);
         let node = match view {
             View::Sort { level } => Node::Sort(level),
             View::Bound { index } => Node::Bound(index),
@@ -521,19 +524,21 @@ impl Kernel {
                 self.check_constant(&text, self.store.items(levels).len())?;
                 Node::Constant(self.name(&text), levels)
             }
-            View::App { r#fn, arg } => Node::App(self.take(r#fn)?, self.take(arg)?),
-            View::Lam { domain, body } => Node::Lam(self.take(domain)?, self.take(body)?),
-            View::Pi { domain, body } => Node::Pi(self.take(domain)?, self.take(body)?),
+            View::App { r#fn, arg } => Node::App(child(r#fn)?, child(arg)?),
+            View::Lam { domain, body } => Node::Lam(child(domain)?, child(body)?),
+            View::Pi { domain, body } => Node::Pi(child(domain)?, child(body)?),
             View::LetE {
                 r#type,
                 value,
                 body,
-            } => Node::Let(self.take(r#type)?, self.take(value)?, self.take(body)?),
+            } => Node::Let(child(r#type)?, child(value)?, child(body)?),
             View::Nat { value } => {
                 let digits = self.store.name(value);
-                let v: BigUint = digits.parse().map_err(|_| "invalid natural literal")?;
+                let v = Self::parse_nat(digits)?;
                 // a numeral written with leading zeros is the one without
-                return Ok(self.mk_nat(v));
+                let out = self.mk_nat(v);
+                memo.insert(id, out);
+                return Ok(out);
             }
         };
         // a part taken in as another term (a numeral written otherwise)
@@ -552,12 +557,25 @@ impl Kernel {
             ) => (*a, *b, *c) == (r#type, value, body),
             _ => true,
         };
-        if !same {
-            return Ok(self.intern(node));
-        }
-        self.fill(id, &node);
-        Ok(id)
+        let out = if same {
+            if !self.taken(id) {
+                self.fill(id, &node);
+            }
+            id
+        } else {
+            self.intern(node)
+        };
+        memo.insert(id, out);
+        Ok(out)
     }
+
+    fn parse_nat(value: &str) -> Result<BigUint> {
+        if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
+            return Err("invalid natural literal".into());
+        }
+        value.parse().map_err(|_| "invalid natural literal".into())
+    }
+
     fn input(&mut self, t: &Term) -> Result<Id> {
         let node = match t {
             Term::Sort { level } => Node::Sort(*level),
@@ -576,10 +594,7 @@ impl Kernel {
                 body,
             } => Node::Let(self.input(r#type)?, self.input(value)?, self.input(body)?),
             Term::Nat { value } => {
-                if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
-                    return Err("invalid natural literal".into());
-                }
-                return Ok(self.mk_nat(value.parse().map_err(|_| "invalid natural literal")?));
+                return Ok(self.mk_nat(Self::parse_nat(value)?));
             }
         };
         Ok(self.intern(node))
@@ -2125,6 +2140,17 @@ impl CheckedLogicEnv {
         self.in_telescope(&[], |k, c| equal_terms(k, c, left, right))
     }
 
+    /// Lower in the current store and validate the resulting kernel graph.
+    /// None requests tree lowering. Validation errors are final.
+    pub(crate) fn input_graph_here(
+        &mut self,
+        lower: impl FnOnce(&mut Store) -> Option<Id>,
+    ) -> Option<Result<Id>> {
+        self.own();
+        let id = lower(&mut self.kernel.store)?;
+        Some(self.kernel.take(id))
+    }
+
     /// `term` interned in the store the environment works in, for the
     /// `*_ids_here` comparisons: a caller comparing one term many times
     /// under one telescope interns it once.
@@ -2742,6 +2768,36 @@ mod let_tests {
 #[cfg(test)]
 mod take_tests {
     use super::*;
+
+    #[test]
+    fn a_previously_seen_constructor_can_become_reserved() {
+        let name = "Marker".to_string();
+        let marker = Inductive {
+            name: name.clone(),
+            params: 0,
+            r#type: Term::Sort { level: 1 },
+            ctors: vec![Ctor {
+                name: "Marker.mk".into(),
+                r#type: Term::Constant {
+                    name: name.clone(),
+                    levels: vec![],
+                },
+            }],
+        };
+        let mut env = CheckedLogicEnv::with_inductives(&[marker], vec![]).unwrap();
+        let ctor = Term::Constant {
+            name: "Marker.mk".into(),
+            levels: vec![],
+        };
+        let term = Term::Lam {
+            domain: Box::new(Term::Sort { level: 1 }),
+            body: Box::new(ctor),
+        };
+        let id = env.input_here(&term).unwrap();
+        env.reserve([&name]);
+        let err = env.input_here(&term).unwrap_err();
+        assert_eq!(env.input_graph_here(|_| Some(id)), Some(Err(err)));
+    }
 
     /// A term made in the store outside the kernel is taken in: checked as
     /// a tree would be, and the same id as the kernel's own making of it.

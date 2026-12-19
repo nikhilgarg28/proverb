@@ -174,10 +174,10 @@ def main : IO Unit := do
   let charter := GenericLitmus.deedStepProgram .accept
   let mixed := attach charter scalarPost
   discard <| checked (checkProgram mixed (some env))
-  assertThat "runtime certificates preserve deed rejection"
+  assertThat "runtime certificates preserve share rejection"
     (!(checkProgram (attach (GenericLitmus.deedStepProgram .missing) scalarPost) (some env)).isOk)
   let falsePost := { scalarPost with condition := .lam (c "Nat") (equal (c "Nat") (.bound 0) (.nat "43")) }
-  assertThat "valid deed actions do not justify an incorrect runtime result"
+  assertThat "valid share actions do not justify an incorrect runtime result"
     (!(checkProgram (attach charter falsePost) (some env)).isOk)
   let worker := charter.fns.head!
   let some (.seq acquire (.seq validate _)) := worker.body
@@ -188,6 +188,6 @@ def main : IO Unit := do
   let plainLoop := loopWith .skip .skip
   let mixedGoal ← checked (ProofLoop.obligation mixedLoop scalarPost [mixedLoop] [] [] charter)
   let plainGoal ← checked (ProofLoop.obligation plainLoop scalarPost [plainLoop] [] [] charter)
-  assertThat "deed actions leave the typed loop obligation unchanged" (mixedGoal == plainGoal)
+  assertThat "share actions leave the typed loop obligation unchanged" (mixedGoal == plainGoal)
   discard <| checked (checkProgram {charter with fns := [mixedLoop]} (some env))
   IO.println "Straight-line proof-site plan contexts, erasure, capture availability and kernel checks passed"

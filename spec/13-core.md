@@ -63,7 +63,10 @@ independently of shared numeric representation: `int(w, sign, size)` marks
 whether it is `usize`/`isize`, so `isize` and `i64` on a 64-bit target are
 distinct types (each may have its own implementation of a trait) with one
 layout and the same operations. An integer constant carries the same mark. `char` is a Unicode scalar
-value whose snapshot is a `Nat`. `Lifetime`, `Asset` and `Addr` are logical types
+value whose snapshot is that value, a `Nat`, with the proof that it is at
+most `0x10FFFF` and either at most `0xD7FF` or at least `0xE000`.
+A character constant carries a decided proof of both conditions. Its model is the value,
+the snapshot's first part. `Lifetime`, `Asset` and `Addr` are logical types
 declared in `D` like any other.
 
 r[core.syntax.terms]
@@ -80,14 +83,14 @@ payload components to `R`. `model t : R` is the structural model
 ([types.logical.model.structural](02-types.md)) of `t`, a snapshot of a
 struct or enum, as a value of `R`, an inductive type whose constructors
 are the variants in order (one for a struct), each taking the models of
-the variant's fields: an integer's value, any other scalar itself, a
+the variant's fields: an integer's or character's value, any other scalar itself, a
 nested struct or enum's model at the constructor's field type. Elaboration
 declares that inductive type for each struct and enum whose model it
 represents. The shape of `t` is read from `L`, or for a variable the term
 binds, from the binder's snapshot type.
 
 r[core.syntax.steps]
-A permission step `g` is one of: the deed rules; the construction or
+A permission step `g` is one of: the share rules; the construction or
 taking apart of a logical struct or enum that contains a permission; the
 construction of a logical trait value (core.any.construct); `cast`
 on a permission; or a logic fn whose signature mentions a permission. A
@@ -248,7 +251,7 @@ Some declarations of the prelude have a readable declaration in `std`,
 bound to the prelude's by language item: the logical types `List`
 (language item `list`, the twin of array and slice contents) and `Asset`
 (`asset`), the trait `Charter` (`charter`) with its interface, and the
-trusted deed rules (`deed.create` and the others). `D` records each such
+trusted share rules (`share.create` and the others). `D` records each such
 declaration, as written, with the name of the prelude declaration it is
 bound to. Each must be the prelude's declaration of that name, or the
 program is rejected at it. "Be" means the same terms, compared as written:
@@ -263,7 +266,7 @@ Only `std` declares language items (RFC 0018), so only `std` is bound.
 
 r[core.check.reserved]
 Some prelude inductive types are reserved to the prelude: `Asset`, which
-only the deed rules supply. A program may name such a type, but no term or
+only the share rules supply. A program may name such a type, but no term or
 definition of the program names its constructors or its recursor; the
 kernel admits them for the prelude and refuses them in a program. So no
 term outside the prelude builds a value of the type or takes one apart.
@@ -347,7 +350,7 @@ the loss of a place that `end` or `move` accounts for.
 r[core.ctx.own.cell]
 The permission for a cell and what the cell's value holds are different
 things in different homes. `PointsTo<T>(a, f)` is the right to reach the
-cell at `a`; it is in `L` or in a place like any deed. What the stored
+cell at `a`; it is in `L` or in a place like any share. What the stored
 value holds is in the cell. `init` moves it there from the value passed in;
 `take` moves it out with the value returned; `abandon` moves it into the
 `Held` returned. Splitting and joining fractions of `PointsTo` move
@@ -513,7 +516,7 @@ pack p using (t..)   leaves  G[p -> S { fi = ti }]
 ```
 
 `pack` gathers the fields' holdings back into the place. It is the inverse
-of `unpack`, so opening a struct, taking a deed out, putting it back and
+of `unpack`, so opening a struct, taking a share out, putting it back and
 packing leaves exactly the permissions there were at the start.
 
 `pack` is the only place where the index equalities of
@@ -702,7 +705,7 @@ r[core.check.enter]
 implementation of the trait `Scope` ([ops.using](06-operations.md))
 names for `enter`, for the type of `x`. `x` must be a name bound by a hold
 of mode `&`, and the hold must not have been entered before. `v` is bound to
-the runtime result, and `ys` to the key and the deed, as for a call. A
+the runtime result, and `ys` to the key and the share, as for a call. A
 function that implements `Scope::enter` is called only by `enter`. That the
 key is new on every entry is a promise of the implementation's contract
 ([life.rules](10-lifetimes.md) for lending), not of the names `ys`.
@@ -720,7 +723,7 @@ A helper that takes it by value and gives it back is rejected; a helper
 that borrows it is accepted. That is deliberate: the checker never follows
 the permission through calls, fields or other values, and `exit` is the
 only function that can consume it. The core does not know what the
-permission is; for a lifetime scope it is a deed
+permission is; for a lifetime scope it is a share
 ([ops.using.deed](06-operations.md)).
 
 r[core.check.case]
@@ -878,7 +881,7 @@ mathematical one. `+`, `-`, `*`, `<<`, negation and a conversion take each
 mode; division and remainder are only proved, since a zero divisor has no
 wrapped result; `&`, `|`, `^` and `>>` are only wrapping, which for them is
 exact. A comparison's result's value is its decider applied to the
-operands' models, a `Bool` that is `true` exactly when the comparison
+operands' models (a `char`'s scalar value), a `Bool` that is `true` exactly when the comparison
 holds (`Nat.ble (a + 1) b` for `a < b` on unsigned operands, `Int.blt a b`
 on signed ones, `Bool.not` of the equality decider for `!=`), and `!` on a
 `bool` is `Bool.not` of its operand, and `&`, `|` and `^` on `bool` are
@@ -907,7 +910,10 @@ holds every value of the source's, signed to unsigned excluded) gives the
 snapshot of the same value, `Int.ofNat x` from unsigned to signed, whose
 fit follows from the source's bound, decided against the target's; a
 proved narrowing conversion from unsigned, or from signed to signed, does
-too, its fit following from its proof parameter. Any other wrapping
+too, its fit following from its proof parameter. The separate `char_code` primitive takes a `char` and returns a
+`u32` with the same scalar value. Its fit follows from the upper bound in
+the snapshot. The inverse `char_from` takes a `u32` and a proof of both
+scalar conditions and returns the character with that value. Any other wrapping
 conversion keeps the low `W` bits of the source's two's complement, read
 in the target's signedness: to an unsigned type, the source's bits at the
 wider of the two widths (the prelude's `Int.toBits` for a signed source)
@@ -1031,7 +1037,7 @@ A trait's logical members are its interface, a family of types over the
 receiver's model type, the model types of the trait's arguments and of its
 associated types, in that order: in logic a run-time value is its model
 ([types.logical.model.structural](02-types.md)), so an integer is seen as
-`Nat` or `Int`, any other scalar and a logical type as themselves, and a
+`Nat` or `Int`, a character to its scalar value in `Nat`, any other scalar and a logical type as themselves, and a
 struct or enum as the inductive type its declaration names as its model
 (the one `model t : R` reads into, at its type arguments' models). A type
 parameter `a`, and an associated type of one, brings three logical
@@ -1169,7 +1175,7 @@ ledger is valid and agrees with the heap, and the permission of each
 
 r[core.ghost]
 To state soundness the semantics is extended with a ledger that maps each
-asset to the join of all deed values that exist for it. The deed rules
+asset to the join of all share values that exist for it. The share rules
 of [perm.rules](08-permissions.md) are its only transitions. The ledger is
 not part of the run-time state.
 
@@ -1183,12 +1189,12 @@ ownership. This accounting belongs to checking and the soundness model
 and introduces no runtime ownership flags.
 
 r[core.ghost.homes]
-The deeds that exist are exactly those in the homes of
+The shares that exist are exactly those in the homes of
 [core.ctx.own](#contexts), over all frames, all initialized cells and all
 `static mut`s, each counted once. The ledger's heap value records, for each initialized cell,
 what its stored value holds. Checking
 preserves this: `unpack`, `pack`, `take`, `put` and `replace` (proposed,
-RFC 0067) move deeds between homes without creating or losing any.
+RFC 0067) move shares between homes without creating or losing any.
 
 r[core.ghost.heap]
 One asset holds the heap charter. Its ledger value determines, for each
@@ -1221,13 +1227,13 @@ the heap:
 
 r[core.sound.trusted]
 The proof obligations for the trusted parts are separate and finite: each
-of the deed rules preserves validity; each memory primitive of
+of the share rules preserves validity; each memory primitive of
 [mem.trusted](09-memory.md) preserves heap agreement and satisfies its
 contract; `acquire` and `release` of each `static mut` give out its
 permission at most once at a time; and each trusted declaration of the
 lifetime library ([life.rules](10-lifetimes.md)) satisfies its contract in
 a model of lifetimes over the ledger, given that a hold lasts until its
-`release` and that the deed a scope's `enter` gives is passed to its
+`release` and that the share a scope's `enter` gives is passed to its
 `exit` before then ([core.check.enter.pinned](#checking-statements)). Among
 those contracts, *New* and the lending scopes' `enter` must give a lifetime
 distinct from every existing one on each run of the call.
@@ -1236,5 +1242,5 @@ r[core.sound.kernel]
 Soundness depends on the kernel only through `L |- t : A`. Holes,
 procedures and stored proofs produce terms that the kernel checks; none is
 trusted. Permission steps are checked by `core.check.step`, and the only
-steps whose effect is assumed are the deed rules and the trusted
+steps whose effect is assumed are the share rules and the trusted
 declarations.

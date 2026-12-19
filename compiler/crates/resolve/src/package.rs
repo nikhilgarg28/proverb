@@ -493,6 +493,8 @@ pub struct World {
     pub by_name: HashMap<String, Vec<ItemId>>,
     /// the package the compiler loaded as the standard library (`mod.std`)
     pub std: Option<PackageId>,
+    /// the crate below it, `foundation` (RFC 0082), loaded with it
+    pub foundation: Option<PackageId>,
     /// `mod.prelude`: what each name of the table refers to in `std`
     pub prelude: HashMap<&'static str, Def>,
     /// The language items (`mod.std.lang`, RFC 0018): each declaration of
@@ -543,18 +545,32 @@ impl World {
     pub fn item(&self, id: ItemId) -> &Item {
         &self.items[id.0 as usize]
     }
-    /// The package a path begins with. `std` is the standard library,
-    /// whatever else is named so (`mod.std`).
+    /// The package a path begins with. `std` is the standard library and
+    /// `foundation` the crate below it, whatever else is named so
+    /// (`mod.std`).
     pub fn package_named(&self, name: &str) -> Option<PackageId> {
-        if name == "std"
-            && let Some(std) = self.std
-        {
-            return Some(std);
+        if let Some(library) = self.library_named(name) {
+            return Some(library);
         }
         self.packages
             .iter()
             .position(|p| p.name == name)
             .map(|i| PackageId(i as u32))
+    }
+
+    /// `std` or `foundation`, if `name` is one of them and it is loaded.
+    fn library_named(&self, name: &str) -> Option<PackageId> {
+        match name {
+            "std" => self.std,
+            "foundation" => self.foundation,
+            _ => None,
+        }
+    }
+
+    /// Whether a package is one of the libraries the compiler loads with
+    /// every program: `std` or `foundation`.
+    pub fn is_library(&self, package: PackageId) -> bool {
+        self.std == Some(package) || self.foundation == Some(package)
     }
 
     /// Whether the packages were loaded from manifests, with edges.
@@ -579,7 +595,7 @@ impl World {
         }
         let others: Vec<PackageId> = (0..self.packages.len() as u32)
             .map(PackageId)
-            .filter(|p| self.std != Some(*p))
+            .filter(|p| !self.is_library(*p))
             .collect();
         assert_eq!(others.len(), edges.len(), "one entry of edges per package");
         let mut by_package: Vec<Option<crate::CrateEdges>> = vec![None; self.packages.len()];
@@ -595,19 +611,19 @@ impl World {
     pub fn package_named_from(&self, from: ModuleId, name: &str) -> Option<PackageId> {
         let source = self.module(from).package;
         if let Some(edges) = self.edges(source) {
-            if name == "std" {
-                return self.std;
+            if let Some(library) = self.library_named(name) {
+                return Some(library);
             }
             edges.aliases.get(name).map(|edge| edge.0)
         } else if self.organized_modules.contains_key(&from) {
-            if name == "std" { self.std } else { None }
+            self.library_named(name)
         } else {
             self.package_named(name)
         }
     }
 
     pub fn public_path(&self, from: PackageId, to: PackageId) -> bool {
-        if Some(to) == self.std {
+        if self.is_library(to) {
             return true;
         }
         let mut pending = vec![from];
@@ -740,7 +756,9 @@ impl World {
         for source in sources {
             let package = PackageId(world.packages.len() as u32);
             let root = world.add_module(package, vec![source.name.clone()]);
-            if source.standard && world.std.is_none() {
+            if source.standard && source.name == "foundation" && world.foundation.is_none() {
+                world.foundation = Some(package);
+            } else if source.standard && world.std.is_none() {
                 world.std = Some(package);
             }
             world.packages.push(Package {
@@ -848,7 +866,8 @@ impl World {
     /// Whether a file is of the standard library, loaded beside the
     /// packages being compiled: what is printed of them leaves it out.
     pub fn beside_std(&self, file: FileId) -> bool {
-        self.in_std(self.file(file).module) && self.packages.len() > 1
+        self.in_std(self.file(file).module)
+            && (0..self.packages.len() as u32).any(|p| !self.is_library(PackageId(p)))
     }
 
     /// The package being compiled: the first that is not the standard
@@ -856,13 +875,14 @@ impl World {
     pub fn root_package(&self) -> PackageId {
         (0..self.packages.len() as u32)
             .map(PackageId)
-            .find(|p| self.std != Some(*p))
+            .find(|p| !self.is_library(*p))
             .unwrap_or(PackageId(0))
     }
 
-    /// Whether a module is of the standard library.
+    /// Whether a module is of the standard library: of `std`, or of the
+    /// crate below it, `foundation`.
     pub fn in_std(&self, module: ModuleId) -> bool {
-        self.std == Some(self.module(module).package)
+        self.is_library(self.module(module).package)
     }
 
     /// The module `std::<name>`, if the standard library is loaded and has it.

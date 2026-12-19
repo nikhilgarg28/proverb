@@ -1614,3 +1614,101 @@ kernel's constants only for a program that writes a trait value type.
 Erasure refuses a program that uses a run-time trait value ("the compiler
 does not support a trait value yet"); `erase/tests/chapter13.rs` counts
 the 11 accepted programs it refuses.
+
+## 2026-12-18: the sequential machine model (RFC 0082 step 1a, `Proverb/Machine`)
+
+The machine model, Corps and the Heap of RFC 0082, written as definitions
+and proved, with no `sorry` and only the standard axioms. The files:
+`Charter` (charters and their big joins), `Mem` (blocks, ghost records keyed
+by `Loc`, the steps `load`, `take`, `store`, `observe`, `copy`,
+`write_bytes`, `birth`, `retire`), `Corp` (books, the Corp laws, the
+invariant, `triple_step`, `birth_step`, `retire_step`, `exchange_step`,
+`drop_step`, `adequacy`, `no_fault`), `Place` (`reads`, `writes`,
+`Replace`, `Place`/`PlaceMut` and the theorems `via_read`, `via_load`,
+`via_write`), `Heap`/`HeapOps` (the Heap's stake and books, its Corp laws,
+`Grant` as `Place`/`PlaceMut`, `init`, `take`, `halves`, the `try_alloc`
+and `free` exchanges) and `Example` (the first worked proof:
+`replace_then_drop`).
+
+The worked proof replaces a heap value holding another cell's Grant: the
+replace returns the old value, its destructor `take`s from the inner cell
+(returns the stored byte), gives the empty cell and token back through
+`free`'s exchange, and the retire does not fault; the invariant holds at
+every step.
+
+What writing it forced:
+
+**1. `born` needs the alignment.** A Corp's stake for a new block must
+record its alignment, or the Heap's books cannot prove that a cell placed
+in the block is aligned. `born(a, n, al)` replaces `born(a, n)`.
+
+**2. A new Corp law, `born_live`.** Nothing proved that a `retire` of a
+block whose born stake is held cannot fault. The law says: books that
+include a block's born stake imply the block is live and tagged with the
+Corp. RFC 0082 needs this law.
+
+**3. Simplifications.** `move` (memmove) is left to step 1h with the range
+permission; ghost records hold whole values only (no partial overlap); the
+Heap puts one cell at offset 0 of each block. None of these changes a rule
+of the RFC; each is a later extension.
+
+## 2026-12-18: the machine model in two layers (owner's decision)
+
+The machine model is now two layers. `Machine/Bytes.lean` is layer 0, the
+processor's memory: blocks of raw bytes (uninitialized, data, or part of a
+pointer), byte-range reads, writes, copies and fills, and the
+environment's births and retires. It knows no types, ghost data or Corps.
+`Machine/Mem.lean` is layer 1, typed memory: `Values` (types, `encode`,
+`decode`, ghost parts), a typed `Block` that extends the raw one with its
+Corp and its ghost record, and the typed operations. `Step.lowers` proves
+that every typed step is a layer-0 step on the memory with tags and ghost
+records forgotten. The Corp, Place and Heap theorems keep their statements.
+
+## 2026-12-18: bulk operations in typed memory (Codex's review of the split)
+
+- Typed `copy` and `write_bytes` take `T` and count values (D145); lowering
+  multiplies by `size_of<T>()`, and layer 0 counts bytes. Element `i` of a
+  run at `a` is at `Loc.elem a size i`: offset `a + i * size`, cell
+  `a.cell + i`, so zero-sized elements stay distinct.
+- An empty byte range covers no record (`Block.over` needs `0 < n`); a bulk
+  operation on zero values changes nothing (`Step.copy_zero`,
+  `Step.writeBytes_zero`).
+- A typed `copy` carries each source element's record (copyable only) to
+  the matching destination element, so the copy reads back
+  (`Step.copy_observe`). `write_bytes` gives each element the type's plain
+  ghost part (`Values.plain`) when it has one.
+- Every write (store, copy, write_bytes) replaces the records it hits and
+  faults unless they are copyable (D147). `writes` now also promises room
+  around the cell (`room`); the Heap meets it because every record of a
+  Heap block is at its one cell.
+- `Step.lowers` also ties replies: a load's raw bytes decode to its value
+  with its record, and a birth returns the same block at both layers.
+- `Values` gains `align_dvd_size`; typed bulk operations need their runs
+  aligned for `T`.
+
+## 2026-12-18: memory operations in the core (RFC 0082 step 1b)
+
+The core gains `Intrinsic.mem`, one per machine operation of RFC 0082
+`mach.model`: `load`, `take`, `store`, `copy`, `move`, `write_bytes`, and
+the accessors `via` and `via_mut`. The checker checks only each one's
+runtime shape (`memOpOk`); its contract is `foundation`'s trusted
+declaration, justified by `Proverb.Machine`. `copy`, `move` and
+`write_bytes` count elements of `T` (owner's decision, 12-18).
+
+`Run` gives them meaning over blocks the environment births: the C
+library's `aligned_alloc` and `free`, interpreted for bodyless C functions
+(pulled forward from step 1e so programs can obtain pointers). A block is
+a run of byte-indexed cells laid out as `CoreSpec.Layout` lays out the
+type; an access faults when the block is not environment memory, is
+retired, is left, or is misaligned, and a copy faults on overlap.
+
+Erasure lowers them to IR reads and writes through the pointer,
+`copyBytes`, and two new statements, `moveBytes` (memmove) and `setBytes`
+(memset). `via` lowers to the pointer itself. In a shared body the size is
+`T`'s record's, and a `Ptr<T>` is read out of the dynamic place that holds
+it (`ptrArg`).
+
+`MemRunLitmus` runs 18 programs (13 that return, 5 that fault) at
+concrete and generic types; the core, the specialized IR and the shared IR
+agree on every one that returns. One gap: the IR does not check alignment,
+so the misaligned store that the core rejects runs there.

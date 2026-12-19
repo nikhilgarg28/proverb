@@ -1,0 +1,6 @@
+//~ question: Is a parenthesized function type in a logic fn's return position a function type, not a one-element tuple?
+//~ spec: syntax.type.tuple.dependent
+
+use std::logical::Nat;
+logic fn adder(i: Nat) -> (Nat -> Nat) { |j: Nat| j + i }
+fn main() {}

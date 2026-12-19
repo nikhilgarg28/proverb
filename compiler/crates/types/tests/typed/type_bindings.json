@@ -19,7 +19,8 @@
       "copy": false,
       "linear": false,
       "drops": false,
-      "drop": null
+      "drop": null,
+      "sealed": "type_bindings"
     }
   }
 }

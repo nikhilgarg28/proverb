@@ -6,7 +6,7 @@
   "rfc": "0003",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::perm::{Asset, Charter, Deed};\n\n#[derive(Logical)]\nstruct Credits { n: Nat }\n\nimpl Charter for Credits { .. }\n\n// No state: the type says everything. It still implements nothing.\n#[derive(Phantom)]\nstruct Seat<pool: Asset<Credits>> {\n    s: Credits, st: @(s === Credits { n: 1 }),\n    deed: Deed<Credits, pool, s>,\n}\n\n#[attr(Erase)] fn sit<pool: Asset<Credits>>()\n    needs(&Seat<pool>)\n{ }\n",
+    "app/main.prvb": "use std::perm::{Asset, Charter, Share};\n\n#[derive(Logical)]\nstruct Credits { n: Nat }\n\nimpl Charter for Credits { .. }\n\n// No state: the type says everything. It still implements nothing.\n#[derive(Phantom)]\nstruct Seat<pool: Asset<Credits>> {\n    s: Credits, st: @(s === Credits { n: 1 }),\n    share: Share<Credits, pool, s>,\n}\n\n#[attr(Erase)] fn sit<pool: Asset<Credits>>()\n    needs(&Seat<pool>)\n{ }\n",
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
   },
   "error": {

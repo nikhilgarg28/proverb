@@ -178,6 +178,7 @@ gen-impl/trait-signatures-structural.reject.prvb:4 P0200: reported
 gen-impl/unused-false-implementation.reject.prvb:4 P0312: reported
 gen-instance/argument-not-copy.reject.prvb:12 P0225: reported
 gen-instance/unequal-keys-miss-bound.reject.prvb:17 P0225: reported
+gen-member/qualified-unknown-trait-step.reject.prvb:6 P0100: reported
 gen-param/field-of-parameter.reject.prvb:8 P0203: reported
 gen-recursion/growing-argument.reject.prvb:9 P0237: wrong: reported on line 8
 gen-recursion/interface-argument-grows.reject.prvb:13 P0237: reported
@@ -474,13 +475,13 @@ logic-unreachable/unreachable-member-calls-variant-2.reject.prvb:4 P0255: report
 logic-unreachable/unreachable-member-calls.reject.prvb:4 P0255: reported
 machine/birth-foreign-grant.reject.prvb:9 P0290: wrong: reports P0100
 machine/birth-wrapped-grant.reject.prvb:11 P0290: wrong: reports P0100
-machine/corp-empty-books.reject.prvb:14 P0312: stopped: P0103 on line 5
-machine/corp-invalid-born.reject.prvb:15 P0312: stopped: P0103 on line 5
+machine/corp-empty-books.reject.prvb:14 P0312: stopped: P0100 on line 5
+machine/corp-invalid-born.reject.prvb:15 P0312: stopped: P0100 on line 5
 machine/free-while-init.reject.prvb:14 P0312: wrong: reports P0100
-machine/place-direct-share-frame.reject.prvb:62 P0312: stopped: P0103 on line 5
-machine/place-set-frame.reject.prvb:34 P0312: stopped: P0103 on line 5
+machine/place-direct-share-frame.reject.prvb:62 P0312: stopped: P0100 on line 5
+machine/place-set-frame.reject.prvb:34 P0312: stopped: P0100 on line 5
 machine/place-snapshot-stake.reject.prvb:17 P0312: wrong: reports P0203
-machine/place-without-proof.reject.prvb:17 P0312: stopped: P0103 on line 5
+machine/place-without-proof.reject.prvb:17 P0312: stopped: P0100 on line 5
 machine/read-after-take.reject.prvb:14 P0312: stopped: P0103 on line 5
 machine/star-on-ptr.reject.prvb:11 P0225: stopped: P0103 on line 5
 machine/via-mut-half.reject.prvb:14 P0225: stopped: P0103 on line 5
@@ -605,7 +606,7 @@ perm-charter/charter-calls-before-erasure-variant-4.reject.prvb:62 P0200: report
 perm-charter/charter-creation-proof-variant-2.reject.prvb:56 P0200: reported
 perm-charter/charter-creation-proof-variant-3.reject.prvb:56 P0200: reported
 perm-charter/charter-laws-variant-2.reject.prvb:35 P0312: reported
-perm-charter/charter-member-trait-index.reject.prvb:79 P0224: not yet: a declaration with a logical or const parameter
+perm-charter/charter-member-trait-index.reject.prvb:81 P0224: not yet: a declaration with a logical or const parameter
 perm-charter/charter-proofs-branch-bindings-variant-2.reject.prvb:62 P0312: reported
 perm-charter/charter-proofs-branch-bindings-variant-4.reject.prvb:57 P0200: reported
 perm-charter/charter-result-tuples-variant-2.reject.prvb:34 P0200: reported
@@ -616,9 +617,9 @@ perm-charter/charter-results-scope-variant-3.reject.prvb:56 P0312: reported
 perm-charter/charter-results-scope-variant-4.reject.prvb:25 P0200: core rejects
 perm-charter/charter-results-scope-variant-5.reject.prvb:36 P0312: reported
 perm-charter/charter-results-scope-variant-6.reject.prvb:30 P0312: reported
-perm-charter/charter-steps-borrow-records-variant-3.reject.prvb:57 P0230: wrong: reports P0200, P0202
+perm-charter/charter-steps-borrow-records-variant-3.reject.prvb:57 P0230: reported
 perm-charter/charter-steps-borrow-records-variant-4.reject.prvb:57 P0202: reported
-perm-charter/charter-steps-borrow-records-variant-5.reject.prvb:62 P0230: wrong: reports P0200, P0202
+perm-charter/charter-steps-borrow-records-variant-5.reject.prvb:62 P0230: reported
 perm-charter/charter-steps-construct-records-variant-2.reject.prvb:51 P0200: wrong: reported on line 54
 perm-charter/charter-steps-proof-requirements-variant-2.reject.prvb:62 P0312: reported
 perm-charter/charter-steps-proof-requirements-variant-3.reject.prvb:62 P0200: reported
@@ -627,7 +628,7 @@ perm-charter/charter-steps-proof-results-variant-4.reject.prvb:75 P0312: wrong: 
 perm-charter/charter-steps-proof-results-variant-8.reject.prvb:64 P0200: core rejects
 perm-charter/charter-steps-shared-state-variant-2.reject.prvb:61 P0312: not yet: returning a standalone logical value from a runtime function is not supported yet
 perm-charter/charter-steps-shared-state-variant-4.reject.prvb:73 P0312: not yet: returning a standalone logical value from a runtime function is not supported yet
-perm-charter/charter-steps-transfer-records-variant-2.reject.prvb:74 P0310: stopped: P0311 on line 67
+perm-charter/charter-steps-transfer-records-variant-2.reject.prvb:74 P0310: reported
 perm-charter/charter-steps-transfer-records-variant-3.reject.prvb:52 P0200: reported
 perm-charter/charter-update-validation-variant-2.reject.prvb:123 P0200: reported
 perm-charter/charter-update-validation-variant-3.reject.prvb:119 P0200: reported
@@ -677,7 +678,7 @@ perm-deed/deed-create-fresh-asset-variant-2.reject.prvb:12 P0200: wrong: reporte
 perm-deed/deed-create-fresh-asset-variant-4.reject.prvb:7 P0200: wrong: reported on line 9
 perm-deed/deed-create-fresh-asset-variant-5.reject.prvb:14 P0225: reported
 perm-deed/deed-function-own-proof-variant-2.reject.prvb:93 P0200: reported
-perm-deed/deed-helper-input-bound-variant-2.reject.prvb:83 P0200: reported
+perm-deed/deed-helper-input-bound-variant-2.reject.prvb:85 P0200: reported
 perm-deed/deed-helper-logical-index-variant-2.reject.prvb:72 P0224: reported
 perm-deed/deed-helper-logical-index-variant-3.reject.prvb:74 P0200: reported
 perm-deed/deed-helper-logical-index-variant-4.reject.prvb:69 P0310: reported
@@ -751,8 +752,8 @@ perm-record/contract-record-output-key-variant-3.reject.prvb:79 P0224: not yet: 
 perm-record/declared.reject.prvb:10 P0017: reported
 perm-record/erased-record-snapshot-fields-variant-2.reject.prvb:59 P0312: not yet: the snapshot type of an indexed type
 perm-record/erased-record-snapshot-fields-variant-3.reject.prvb:59 P0312: stopped: P0200 on line 57
-perm-record/exclusive-record-field-access-variant-2.reject.prvb:65 P0307: core rejects
-perm-record/exclusive-record-field-access-variant-3.reject.prvb:65 P0210: reported
+perm-record/exclusive-record-field-access-variant-2.reject.prvb:68 P0307: reported
+perm-record/exclusive-record-field-access-variant-3.reject.prvb:68 P0210: reported
 perm-record/exclusive-record-reborrow-variant-2.reject.prvb:80 P0224: not yet: a logical member at a type without a model
 perm-record/generic-payload-records-variant-2.reject.prvb:85 P0311: reported
 perm-record/generic-payload-records-variant-3.reject.prvb:60 P0312: reported
@@ -780,7 +781,7 @@ perm-record/requirements-shared-permission-values-variant-3.reject.prvb:79 P0200
 perm-record/requirements-shared-permission-values-variant-4.reject.prvb:79 P0312: not yet: a logical member at a type without a model
 perm-record/requirements-shared-permission-values-variant-5.reject.prvb:80 P0312: not yet: a logical member at a type without a model
 perm-record/shared-permission-relays-record-variant-2.reject.prvb:68 P0202: reported
-perm-record/shared-permission-relays-record-variant-3.reject.prvb:58 P0200: not yet: a computed checked result
+perm-record/shared-permission-relays-record-variant-3.reject.prvb:58 P0200: wrong: reports P0312
 perm-record/shared-permission-tuples-variant-2.reject.prvb:10 P0224: reported
 perm-record/shared-permission-tuples-variant-3.reject.prvb:10 P0224: reported
 perm-record/shared-permission-tuples-variant-4.reject.prvb:10 P0224: reported
@@ -1017,6 +1018,10 @@ values-alias/alias-root-used.reject.prvb:6 P0307: not yet: this type
 values-alias/alias-shared-moved-out.reject.prvb:9 P0308: reported
 values-alias/alias-shared-root-changed.reject.prvb:9 P0307: reported
 values-alias/alias-twice.reject.prvb:8 P0307: reported
+values-drop/drop-concrete-argument.reject.prvb:6 P0259: reported
+values-drop/drop-extra-bound.reject.prvb:6 P0259: reported
+values-drop/drop-missing-bound.reject.prvb:8 P0259: reported
+values-drop/drop-swapped-parameters.reject.prvb:6 P0259: reported
 values-drop/not-discard-with-drop.reject.prvb:7 P0216: wrong: reported on line 4
 values-element/assign-linear-element.reject.prvb:8 P0311: reported
 values-element/fact-about-old-version.reject.prvb:10 P0312: reported

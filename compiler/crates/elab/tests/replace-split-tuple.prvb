@@ -1,0 +1,16 @@
+struct Res { v: u32 }
+impl Drop for Res {
+    fn drop(&mut self) { }
+}
+struct Parcel<T> { before: u8, item: T, after: u32 }
+fn put<T>(p: &mut Parcel<T>, value: T) {
+    let item = &mut p.item;
+    item = value;
+}
+fn main() -> u32 {
+    let mut t = (Res { v: 1 }, 2u32);
+    t = (Res { v: 30u32 }, 4u32);
+    let mut u = Parcel { before: 1u8, item: (), after: 8u32 };
+    put<()>(&mut u, ());
+    if t.1 == 4u32 && u.after == 8u32 { t.0.v + 12u32 } else { 0u32 }
+}

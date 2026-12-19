@@ -3,21 +3,21 @@
 //~ rfc: 0080
 
 use std::perm::Charter;
-use std::perm::{Asset, Deed as Permission};
+use std::perm::{Asset, Share as Permission};
 
 #[attr(Erase)] fn seed<R: ?Discard + Charter>()
-    -> (at: Asset<R>, value: R, deed: Permission<R, at, value>) {
-    let (at, deed) = Permission::create(R::empty(), R::valid_empty());
-    (at, R::empty(), deed)
+    -> (at: Asset<R>, value: R, share: Permission<R, at, value>) {
+    let (at, share) = Permission::create(R::empty(), R::valid_empty());
+    (at, R::empty(), share)
 }
 
-#[attr(Erase)] fn relay<R: ?Discard + Charter>(at: Asset<R>, v: R, deed: Permission<R, at, v>)
-    -> (at: Asset<R>, deed: Permission<R, at, v>) {
-    (at, deed)
+#[attr(Erase)] fn relay<R: ?Discard + Charter>(at: Asset<R>, v: R, share: Permission<R, at, v>)
+    -> (at: Asset<R>, share: Permission<R, at, v>) {
+    (at, share)
 }
 
 #[attr(Erase)] fn observe<R: ?Discard + Charter>(
-    at: Asset<R>, v: R, deed: &Permission<R, at, v>, proof: @(R::valid(v))
+    at: Asset<R>, v: R, share: &Permission<R, at, v>, proof: @(R::valid(v))
 ) {}
 
 enum Choice { Left, Right }

@@ -1,4 +1,4 @@
-//~ question: Is a deed validation result an ordinary proof, and is it rejected when `R::valid(R::empty())` is written as `0 === 1`?
+//~ question: Is a share validation result an ordinary proof, and is it rejected when `R::valid(R::empty())` is written as `0 === 1`?
 //~ spec: perm.rules, logic.prop
 //~ rfc: 0080
 
@@ -41,17 +41,17 @@ logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R:
 logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
     -> @(R::valid(a)) { R::valid_part(a, b, v) }
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
-use std::perm::{Asset, Deed};
+use std::perm::{Asset, Share};
 
 #[attr(Erase)] fn observe<R: ?Discard + Charter, e: R>(
-    at: Asset<R>, deed: &Deed<R, at, e>, proof: @(R::valid(R::empty()))
+    at: Asset<R>, share: &Share<R, at, e>, proof: @(R::valid(R::empty()))
 ) needs(@(e === R::empty())) {}
 
 fn worker<R: ?Discard + Charter>() -> u32 {
-    let (at, deed) = Deed::create(R::empty(), R::valid_empty());
-    let valid = Deed::validate(&deed);
+    let (at, share) = Share::create(R::empty(), R::valid_empty());
+    let valid = Share::validate(&share);
     prove(0 === 1) by valid; //~ error[P0200]: the term does not have the expected logical type
-    observe(at, &deed, valid);
+    observe(at, &share, valid);
     42
 }
 

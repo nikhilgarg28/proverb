@@ -1,24 +1,24 @@
-//~ question: Do deed primitives track the selected stake (a program with `wrong_split`)?
+//~ question: Do share primitives track the selected stake (a program with `wrong_split`)?
 //~ spec: perm.rules, perm.deed
 //~ rfc: 0080
 
-use std::perm::{Asset, Charter, Deed as Permission};
+use std::perm::{Asset, Charter, Share as Permission};
 
 #[attr(Erase)] fn observe<R: ?Discard + Charter>(
-    at: Asset<R>, value: R, deed: &Permission<R, at, value>, valid: @(R::valid(value))
+    at: Asset<R>, value: R, share: &Permission<R, at, value>, valid: @(R::valid(value))
 ) {}
 
-#[attr(Erase)] fn relay<R: ?Discard + Charter>(at: Asset<R>, value: R, deed: Permission<R, at, value>)
+#[attr(Erase)] fn relay<R: ?Discard + Charter>(at: Asset<R>, value: R, share: Permission<R, at, value>)
     -> (out: Asset<R>, returned: Permission<R, out, value>) {
-    (at, deed)
+    (at, share)
 }
 
 #[attr(Erase)] fn through_create<R: ?Discard + Charter>(value: R, valid: @(R::valid(value)))
     -> (at: Asset<R>, returned: Permission<R, at, value>, proof: @(R::valid(value))) {
-    let (asset, deed) = Permission::create(value, valid);
-    let initial = Permission::validate(&deed);
-    observe<R>(asset, value, &deed, initial);
-    let (new_asset, returned) = relay<R>(asset, value, deed);
+    let (asset, share) = Permission::create(value, valid);
+    let initial = Permission::validate(&share);
+    observe<R>(asset, value, &share, initial);
+    let (new_asset, returned) = relay<R>(asset, value, share);
     let inspected = Permission::validate(&returned);
     observe<R>(new_asset, value, &returned, inspected);
     (new_asset, returned, inspected)

@@ -1,14 +1,14 @@
-use std::perm::{Asset, Deed};
+use std::perm::{Asset, Share};
 
 #[attr(Erase)] fn observe<R: ?Discard + Charter, e: R>(
-    at: Asset<R>, deed: &Deed<R, at, e>, proof: @(R::valid(e))
+    at: Asset<R>, share: &Share<R, at, e>, proof: @(R::valid(e))
 ) {}
 
 fn worker<R: ?Discard + Charter>() -> u32 {
-    let (at, deed) = Deed::create(R::empty(), R::valid_empty());
-    let valid = Deed::validate(&deed);
+    let (at, share) = Share::create(R::empty(), R::valid_empty());
+    let valid = Share::validate(&share);
     prove(R::valid(R::empty())) by valid;
-    observe(at, &deed, valid);
+    observe(at, &share, valid);
     42
 }
 

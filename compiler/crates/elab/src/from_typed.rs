@@ -173,7 +173,7 @@ pub struct Env {
     #[serde(default)]
     pub list_get: Option<String>,
     /// The permission class with structural evidence for roots, proofs,
-    /// deeds and tuples (`perm.fungible.builtin`).
+    /// shares and tuples (`perm.fungible.builtin`).
     #[serde(default)]
     pub fungible: Option<String>,
     /// Supertraits without arguments bring their own where-bound witnesses.
@@ -203,7 +203,7 @@ pub struct Env {
     /// arguments for the parameters (`types.tuple.dependent`).
     pub dependent_results: LayeredMap<String, (Vec<String>, c::Ty)>,
     /// The functions whose result begins with logical results
-    /// (`-> (j: C, jt: @(..), deed: Deed<C, prior, j>)`): the whole result
+    /// (`-> (j: C, jt: @(..), share: Share<C, prior, j>)`): the whole result
     /// as one dependent tuple, which a call bound to one name has
     /// (`types.tuple.dependent`).
     #[serde(default)]
@@ -237,8 +237,8 @@ pub struct Env {
     /// name (`gen.assoc.copy`): a value of one is copied, not moved.
     pub copy_assocs: LayeredMap<String, Vec<String>>,
     /// The std declarations bound to the prelude's by language item, by
-    /// path: the prelude's name for each (`Charter`, `Asset`, `Deed`,
-    /// `Deed::split`). Core checks each equals the prelude's
+    /// path: the prelude's name for each (`Charter`, `Asset`, `Share`,
+    /// `Share::split`). Core checks each equals the prelude's
     /// (`core.check.bound`).
     #[serde(default)]
     pub bound: LayeredMap<String, String>,
@@ -716,7 +716,7 @@ impl Env {
                 env.bound.insert(path.to_string(), core);
             }
             // a language item the tree names with no tree of its own
-            // (`Deed`)
+            // (`Share`)
             for (p, lang) in &d.langs {
                 if let Some(core) = bound_name(lang) {
                     env.bound.insert(d.path_of(*p).to_string(), core);
@@ -1711,6 +1711,7 @@ fn elaborate_with_reads(
                         Origins {
                             chain,
                             bounds: body.bounds,
+                            returned: body.returned,
                         },
                         prims,
                     )
@@ -2625,13 +2626,6 @@ fn elaborate_program_over(
                     sig_holes,
                     unwritten,
                 } = *f;
-                if !sig_holes.is_empty() {
-                    sigs.push(PendingSig {
-                        slot: p.fns.len(),
-                        file: d.file,
-                        holes: sig_holes,
-                    });
-                }
                 prims.extend(ps);
                 for (name, value) in strings {
                     p.statics.push(c::StaticDecl {
@@ -2658,6 +2652,14 @@ fn elaborate_program_over(
                     let (signature, body) = *pair;
                     p.fns.push((restate::name(&name), signature));
                     p.bodies.push((restate::name(&name), body));
+                }
+                // A restatement adapter occupies the preceding slot.
+                if !sig_holes.is_empty() {
+                    sigs.push(PendingSig {
+                        slot: p.fns.len(),
+                        file: d.file,
+                        holes: sig_holes,
+                    });
                 }
                 p.fns.push((name, sig));
             }
@@ -4084,7 +4086,7 @@ impl Types<'_> {
             t::Ty::Ptr(e) => c::Ty::Ptr {
                 target: Box::new(self.ty_in(st, node, *e, s)?),
             },
-            // A deed's Core type comes from the binding that introduced it:
+            // A share's Core type comes from the binding that introduced it:
             // a rule's `gives`, a `needs` or `gives` entry, an annotated
             // `let`. One the typed tree inferred has no index terms, and
             // lowering it would guess them.
@@ -4093,7 +4095,7 @@ impl Types<'_> {
                     .env
                     .bound
                     .get(self.d.path_of(*path))
-                    .is_some_and(|c| c == "Deed") =>
+                    .is_some_and(|c| c == "Share") =>
             {
                 if indices.is_empty() {
                     return bug(
@@ -4855,6 +4857,9 @@ pub struct Origin {
 pub struct Origins {
     /// Bounds obligations may occur inside operands of the same statement.
     pub bounds: BTreeMap<u32, t::NodeId>,
+    /// The holes of written proofs a return compares with the declared
+    /// result along the rewrites in force (`logic.rewrite.compare`).
+    pub returned: BTreeSet<u32>,
     pub chain: Vec<Origin>,
 }
 
@@ -5745,6 +5750,8 @@ struct Body<'a> {
     /// The next id of a hole or a current value (`elab.hole`).
     next_id: u32,
     bounds: BTreeMap<u32, t::NodeId>,
+    /// The written-proof holes a return compares with the result.
+    returned: BTreeSet<u32>,
     /// Locals a pattern binds by `&` or `&mut` (`ops.pat.modes`): each
     /// names the place it was bound from, as `p` itself would.
     aliases: BTreeMap<t::LocalId, c::Place>,
@@ -6247,6 +6254,7 @@ impl<'a> Body<'a> {
             drop_self,
             next_id: 0,
             bounds: BTreeMap::new(),
+            returned: BTreeSet::new(),
             aliases: BTreeMap::new(),
             alias_temps: BTreeSet::new(),
             elements: vec![],
@@ -7159,6 +7167,42 @@ impl<'a> Body<'a> {
         Ok(())
     }
 
+    /// The parts of an open place's old value that are still in it and have
+    /// something to drop, each moved into a temporary of its own, in field
+    /// order; parts with nothing to drop end here (`mach.assign`: the new
+    /// value is written before any of the old value's drops run, and the
+    /// temporaries end after it).
+    fn take_open(
+        &mut self,
+        p: c::Place,
+        ty: &c::Ty,
+        open: &Opened,
+        out: &mut Vec<String>,
+    ) -> R<()> {
+        for (f, u) in self.fields_of(ty)? {
+            let fp = c::Place::Field {
+                p: Box::new(p.clone()),
+                f: f.clone(),
+            };
+            match open.get(&f) {
+                None if self.plain(&u) => self.drop_value(fp, &u)?,
+                None => {
+                    let t = self.temp(u);
+                    self.write(
+                        c::Place::Loc { x: t.clone() },
+                        c::RVal::Use {
+                            o: c::Operand::Move { p: fp },
+                        },
+                    );
+                    out.push(t);
+                }
+                Some(Part::Moved) => {}
+                Some(Part::Open(inner)) => self.take_open(fp, &u, inner, out)?,
+            }
+        }
+        Ok(())
+    }
+
     /// `p.f.. = v` (`elab.overwrite` on a field): the new value first, then
     /// each whole place on the path is opened with `unpack`, the old field
     /// value ends, the field is written, and each place on the path whose
@@ -7244,15 +7288,30 @@ impl<'a> Body<'a> {
         for q in unpacks {
             self.push(Frame::Unpack { p: q });
         }
-        // The old value ends; a field moved out has none.
+        // `mach.assign`: the new value is installed, then the old one ends;
+        // a field moved out has none, and a plain one is only cleared.
         let ty = self.ty(place)?;
+        let mut olds = Vec::new();
         match old {
-            None if self.plain(&ty) => self.push(Frame::Clear { p: p.clone() }),
-            None => self.drop_value(p.clone(), &ty)?,
-            Some(Part::Moved) => {}
-            Some(Part::Open(fields)) => self.drop_open(p.clone(), &ty, &fields)?,
+            None if self.plain(&ty) => {
+                self.push(Frame::Clear { p: p.clone() });
+                self.write_at(e.node, p, c::RVal::Use { o });
+            }
+            None => {
+                let t = self.temp(ty);
+                self.write_at(
+                    e.node,
+                    c::Place::Loc { x: t.clone() },
+                    c::RVal::Replace { p, o },
+                );
+                olds.push(t);
+            }
+            Some(Part::Moved) => self.write_at(e.node, p, c::RVal::Use { o }),
+            Some(Part::Open(fields)) => {
+                self.take_open(p.clone(), &ty, &fields, &mut olds)?;
+                self.write_at(e.node, p, c::RVal::Use { o });
+            }
         }
-        self.write_at(e.node, p, c::RVal::Use { o });
         // Close each place on the path whose fields are all whole again.
         for (depth, q) in prefixes.iter().enumerate().rev() {
             let mut open = match self.seg.flow.open.get_mut(&x) {
@@ -7282,6 +7341,9 @@ impl<'a> Body<'a> {
                 }
                 parent.remove(&inner[depth - 1]);
             }
+        }
+        for t in olds {
+            self.drop_local(&t)?;
         }
         self.unit_into(dest);
         Ok(())
@@ -8294,6 +8356,77 @@ impl<'a> Body<'a> {
             .any(|(x, _)| x.starts_with("$rewrite"))
     }
 
+    /// A written proof `a` where it meets the proposition due, compared
+    /// along the rewrites in force (`logic.rewrite.compare`): a hole the
+    /// search fills from that proof alone, moved along them. `None` with
+    /// no rewrite in force, or for a proof that is no fact here and states
+    /// no proposition.
+    fn written_along(&mut self, a: &t::Expr) -> R<Option<c::Tm>> {
+        if !self.rewrites_in_force() || matches!(a.kind, t::ExprKind::Hole) {
+            return Ok(None);
+        }
+        let t::Ty::Proof(p) = self.tys.d.ty(a.ty) else {
+            return Ok(None);
+        };
+        let value = self.logic_term(a)?;
+        let x = match value {
+            // a proof binding is a fact in scope already
+            c::TmTree::Var { x } => x,
+            // another proof becomes one at the proposition it states
+            _ if !matches!(self.tys.d.term(*p).kind, t::ExprKind::Hole) => {
+                let prop = self.logic_term(self.tys.d.term(*p))?;
+                let x = self.fresh("given");
+                self.let_fact(x.clone(), &prop, &value);
+                self.scoped_facts.push((x.clone(), self.level));
+                x
+            }
+            _ => return Ok(None),
+        };
+        Ok(Some(self.written_hole(&x)))
+    }
+
+    /// The hole filled from the fact `x` alone along the rewrites in force
+    /// (see [`Self::written_along`]), which a marker fact names.
+    fn written_hole(&mut self, x: &str) -> c::Tm {
+        self.written_hole_id(x).1
+    }
+
+    /// [`Self::written_hole`], with the hole's id.
+    fn written_hole_id(&mut self, x: &str) -> (u32, c::Tm) {
+        let n = self.next_id;
+        self.next_id += 1;
+        let marker = format!("{}{n}.{x}", search::WRITTEN_FACT);
+        self.let_fact(
+            marker,
+            &c::tree::c("True", &[]),
+            &c::tree::c("True.intro", &[]),
+        );
+        let id = holes::written_proof(n);
+        (id, self.id(&c::TmTree::Hole { id }))
+    }
+
+    /// The written proof `a` returned as the function's checked result,
+    /// met along the rewrites in force like a written argument
+    /// ([`Self::written_along`]); its hole is a return's, whose failure
+    /// is the return's (`logic.rewrite.compare`).
+    pub(super) fn returned_along(&mut self, a: &t::Expr) -> R<Option<c::Tm>> {
+        let from = self.next_id;
+        let t = self.written_along(a)?;
+        if t.is_some() {
+            self.returned
+                .extend((from..self.next_id).map(holes::written_proof));
+        }
+        Ok(t)
+    }
+
+    /// The hole of a call's proof `x` returned as the function's checked
+    /// result ([`Self::returned_along`]).
+    pub(super) fn returned_hole(&mut self, x: &str) -> c::Tm {
+        let (id, t) = self.written_hole_id(x);
+        self.returned.insert(id);
+        t
+    }
+
     /// `rewrite t => u using h;` in a run-time body (`logic.rewrite`):
     /// the fact `$rewrite{n} : t = u`, by `h` or a hole for it, in force
     /// to the end of the enclosing block. The search proves each goal
@@ -8429,7 +8562,8 @@ impl<'a> Body<'a> {
             && let Some(layout) = self.split_result
             && (matches!(e.kind, K::Tuple(_))
                 || matches!(e.kind, K::Call { .. })
-                || (layout.tuple.is_none() && e.role == t::Role::Proof))
+                || (layout.tuple.is_none()
+                    && (e.role == t::Role::Proof || t::is_evidence(&self.tys.d.tys, e.ty))))
         {
             return self.return_split(layout, e);
         }
@@ -8749,14 +8883,17 @@ impl<'a> Body<'a> {
                         };
                     }
                     // A value that moved the old one out (`x = f(x)`)
-                    // leaves nothing to end (`elab.overwrite`).
+                    // leaves nothing to end (`elab.overwrite`). Otherwise
+                    // the new value is installed, then the old one ends
+                    // (`mach.assign`); a plain one is only cleared.
                     let ty = self.ty(place)?;
-                    if matches!(&p, c::Place::Loc { x } if self.seg.flow.whole.contains(x)) {
-                        if self.plain(&ty) {
-                            self.push(Frame::Clear { p: p.clone() });
-                        } else {
-                            self.drop_value(p.clone(), &ty)?;
-                        }
+                    let whole =
+                        matches!(&p, c::Place::Loc { x } if self.seg.flow.whole.contains(x));
+                    if whole && !self.plain(&ty) {
+                        return self.replace_operand(e, place, p, o, dest);
+                    }
+                    if whole {
+                        self.push(Frame::Clear { p: p.clone() });
                     }
                     self.write_at(e.node, p, c::RVal::Use { o });
                 }
@@ -11154,44 +11291,10 @@ impl<'a> Body<'a> {
                 let target = self.tys.path(callee.item);
                 for (i, a) in proofs.into_iter().enumerate() {
                     // a written proof meets its parameter as compared along
-                    // the rewrites in force (`logic.rewrite.compare`): it is
-                    // a fact here, and the parameter's proof is found from
-                    // it along them, as for a `_`
-                    if self.rewrites_in_force()
-                        && !matches!(a.kind, t::ExprKind::Hole)
-                        && let t::Ty::Proof(p) = self.tys.d.ty(a.ty)
-                    {
-                        let value = self.logic_term(a)?;
-                        let stated = !matches!(self.tys.d.term(*p).kind, t::ExprKind::Hole);
-                        // a proof binding is a fact in scope already; another
-                        // proof becomes one at the proposition it states
-                        let fact = match value {
-                            c::TmTree::Var { ref x } => Some(x.clone()),
-                            _ if stated => {
-                                let prop = self.logic_term(self.tys.d.term(*p))?;
-                                let x = self.fresh("given");
-                                self.let_fact(x.clone(), &prop, &value);
-                                self.scoped_facts.push((x.clone(), self.level));
-                                Some(x)
-                            }
-                            _ => None,
-                        };
-                        if let Some(x) = fact {
-                            let n = self.next_id;
-                            self.next_id += 1;
-                            let marker = format!("{}{n}.{x}", search::WRITTEN_FACT);
-                            self.let_fact(
-                                marker,
-                                &c::tree::c("True", &[]),
-                                &c::tree::c("True.intro", &[]),
-                            );
-                            largs.push(c::LArg::Term {
-                                t: self.id(&c::TmTree::Hole {
-                                    id: holes::written_proof(n),
-                                }),
-                            });
-                            continue;
-                        }
+                    // the rewrites in force (`logic.rewrite.compare`)
+                    if let Some(t) = self.written_along(a)? {
+                        largs.push(c::LArg::Term { t });
+                        continue;
                     }
                     let (value, openings) = self.logic_with_openings(a)?;
                     let value = self
@@ -11257,6 +11360,17 @@ impl<'a> Body<'a> {
                     if self.tys.value_entry(g.ty) {
                         values.push(g);
                         value_slots.push(first + *slot);
+                    } else if matches!(self.tys.d.ty(g.ty), t::Ty::Proof(_)) {
+                        // Bind before removing value slots, while positions
+                        // still match the source contract.
+                        let Some(name) = binds.get_mut(first + *slot) else {
+                            return unsupported(
+                                e.node,
+                                "a proof outside the immediate call outputs",
+                            );
+                        };
+                        *name = self.local(g.local);
+                        self.contract.push(g.local);
                     }
                 }
                 value_slots.sort_unstable();

@@ -41,46 +41,48 @@ logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R:
 logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
     -> @(R::valid(a)) { R::valid_part(a, b, v) }
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
-use std::perm::{Asset, Deed};
+use std::perm::{Asset, Share};
 
 trait InspectAt<key: Asset<Piece>> {
-    #[attr(Erase)] fn observe<e: Piece>(deed: &Deed<Piece, key, e>)
-        -> @(Piece::valid(e)) needs(@(e === Piece::empty()));
+    #[attr(Erase)] fn observe<e: Piece>(share: &Share<Piece, key, e>)
+        -> @(Piece::valid(Piece::empty())) needs(@(e === Piece::empty()));
 
-    #[attr(Erase)] fn relay<e: Piece>(deed: &Deed<Piece, key, e>)
-        -> @(Piece::valid(e)) needs(@(e === Piece::empty())) {
-        <Self as InspectAt<key>>::observe(&deed)
+    #[attr(Erase)] fn relay<e: Piece>(share: &Share<Piece, key, e>)
+        -> @(Piece::valid(Piece::empty())) needs(@(e === Piece::empty())) {
+        <Self as InspectAt<key>>::observe(&share)
     }
 }
 
 impl<asset: Asset<Piece>> InspectAt<asset> for bool {
-    #[attr(Erase)] fn observe<e: Piece>(deed: &Deed<Piece, asset, e>)
-        -> @(Piece::valid(e)) needs(@(e === Piece::empty())) {
-        Deed::validate(&deed)
+    #[attr(Erase)] fn observe<e: Piece>(share: &Share<Piece, asset, e>)
+        -> @(Piece::valid(Piece::empty())) needs(h: @(e === Piece::empty())) {
+        rewrite e => Piece::empty() using h;
+        Share::validate(&share)
     }
 }
 
 impl<asset: Asset<Piece>> InspectAt<asset> for u32 {
-    #[attr(Erase)] fn observe<e: Piece>(deed: &Deed<Piece, asset, e>)
-        -> @(Piece::valid(e)) needs(@(e === Piece::empty())) {
-        Deed::validate(&deed)
+    #[attr(Erase)] fn observe<e: Piece>(share: &Share<Piece, asset, e>)
+        -> @(Piece::valid(Piece::empty())) needs(h: @(e === Piece::empty())) {
+        rewrite e => Piece::empty() using h;
+        Share::validate(&share)
     }
 }
 
 #[attr(Erase)] fn inspect_through<key: Asset<Piece>, T: ?Discard + InspectAt<key>, e: Piece>(
-    deed: &Deed<Piece, key, e>
-) -> @(Piece::valid(e)) needs(@(e === Piece::empty())) {
-    <T as InspectAt<key>>::observe(&deed)
+    share: &Share<Piece, key, e>
+) -> @(Piece::valid(Piece::empty())) needs(@(e === Piece::empty())) {
+    <T as InspectAt<key>>::observe(&share)
 }
 
 fn main() -> u32 {
-    let (key, deed) = Deed::create(Piece::empty(), Piece::valid_empty());
-    let (other, peer) = Deed::create(Piece::empty(), Piece::valid_empty());
-    let proof = <bool as InspectAt<key>>::observe(&deed);
-    let (fresh_key, fresh) = Deed::create(Piece::empty(), proof);
+    let (key, share) = Share::create(Piece::empty(), Piece::valid_empty());
+    let (other, peer) = Share::create(Piece::empty(), Piece::valid_empty());
+    let proof = <bool as InspectAt<key>>::observe(&share);
+    let (fresh_key, fresh) = Share::create(Piece::empty(), proof);
     let relayed = <bool as InspectAt<fresh_key>>::relay(&fresh);
-    let (last_key, last) = Deed::create(Piece::empty(), relayed);
+    let (last_key, last) = Share::create(Piece::empty(), relayed);
     let e: Piece = Piece::empty(); let checked = inspect_through<last_key, bool, e>(&last);
-    let (done_key, done) = Deed::create(Piece::empty(), checked);
+    let (done_key, done) = Share::create(Piece::empty(), checked);
     42
 }

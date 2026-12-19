@@ -190,7 +190,7 @@ A permission entry works as a function's: each exit passes one of that
 type, found or explicit, and the code after binds it.
 
 ```
-let _ # (d) = loop gives(d: Deed<C>(a, s)) {
+let _ # (d) = loop gives(d: Share<C>(a, s)) {
     ..
     if done { break # {d: whole}; }       // the permission this exit has
 };

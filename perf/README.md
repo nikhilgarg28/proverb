@@ -572,3 +572,137 @@ builds. Repeating `bench-one` on the same file in five alternating pairs
 gave medians of 241.23 → 266.02 ms and 161.45 → 167.24 ms respectively.
 Pinning the single worker to the same CPU for ten more pairs gave
 255.89 → 245.91 ms. This control exercises no certificate generation.
+
+## Proof graphs
+
+[Samples, inputs and Core hashes](proof-graphs.json) compare #288
+(`a64d88d`) with `3564b35`. Both binaries use the release compiler without
+instrumentation. Each starts from its own elaboration of the same source.
+The table shows median wall times in ms across four batches of five runs
+per build. Build order alternated by batch. The benchmark used one worker
+pinned to a single logical CPU. Other checks ran concurrently on separate
+CPUs of the same host.
+
+Each run uses a fresh store over the sealed input and a clone of the
+unfilled program. Fill times `check_and_fill` with `FactSearch`. Recheck
+times `check_program_over` on its result with search disabled. These
+measurements exclude reading the input, elaboration, store setup, prelude
+admission and serialization. Growth counts new store nodes during fill.
+
+| Input | Fill before | Fill after | Recheck before | Recheck after | Growth before | Growth after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Mixed package | 49.95 | 21.85 | 19.92 | 7.07 | 23,352 | 5,586 |
+| 19 strict comparisons | 15.01 | 4.93 | 9.44 | 3.03 | 15,177 | 794 |
+| Automatic postcondition | 10.95 | 6.14 | 6.82 | 3.03 | 9,340 | 717 |
+| Sum of two bounds | 5.64 | 4.83 | 4.69 | 4.41 | 4,665 | 4,665 |
+| Equality premise | 5.01 | 5.92 | 4.20 | 4.86 | 4,209 | 4,209 |
+| Order | 3.29 | 3.56 | 2.78 | 2.90 | 336 | 336 |
+| Empty | 2.42 | 2.40 | 2.35 | 2.35 | 1 | 1 |
+
+The package repeats eight proof patterns twice. Shorter transitivity
+proofs account for the reduction in store growth. The sum needs a
+weighted certificate and has identical serialized Core in both builds.
+The other controls are noisy. On a different logical CPU, six batches of
+ten runs gave 5.27 → 5.18 ms for equality, 3.39 → 3.28 ms for order and
+2.40 → 2.58 ms for empty. Sum measured 5.39 → 5.06 ms and the package
+49.99 → 21.04 ms.
+
+For the same package from source through Core checking,
+`proverb_testkit::litmus::report` measured 346.76 → 290.52 ms with
+a warm standard library. This includes parsing, resolution and type
+checking and excludes code generation. The new compiler was faster in
+five of eight alternating pairs. Shared-host variation was substantial.
+The proof mix is deliberate and the result does not predict a typical build.
+
+The two `bench --record --only small` entries for pre-generated Core give
+237.41 → 174.01 ms with one worker and 129.33 → 117.89 ms with all workers.
+Ten alternating one-worker `bench-one` pairs pinned to the same CPU gave
+282.14 → 196.65 ms with other checks on separate CPUs. The samples include
+an earlier series that shared its CPU with an integration test and ran
+much slower in both builds. This control measures checking without search.
+
+## Scoped proof search
+
+[Inputs, CPU and wall samples, Core hashes and errors](scoped-proof-search.json)
+compare the first production version of #289 (`04d477f`) with `d775212`.
+This measures the additional effect of the search changes. The proof graphs
+table above has a different baseline and ran under different host load.
+
+The two release binaries alternate which runs first in each pair on one
+logical CPU. Each gets two warmups and 24 measured runs per source. A fresh
+store and unfilled program are set up for each run as above. A wrapper
+times the search callbacks inside fill. These callbacks include checking
+candidates. The independent recheck runs on the filled result, outside
+both timers. Each cell shows the two medians in milliseconds, before and
+after. The last column repeats the experiment with process CPU time to
+check the effect of scheduling on this shared host.
+
+| Input | Search wall | Fill wall | Fill CPU |
+| --- | ---: | ---: | ---: |
+| Mixed package | 20.23 → 17.51 | 30.50 → 24.43 | 25.75 → 19.42 |
+| 11 comparisons, automatic | 3.50 → 1.94 | 8.17 → 4.91 | 6.30 → 4.67 |
+| Same with 48 unrelated Boolean premises | 6.51 → 3.75 | 11.97 → 7.23 | 10.77 → 7.15 |
+| 19 comparisons, automatic | 5.90 → 3.39 | 9.63 → 6.09 | 9.74 → 6.49 |
+| 19 comparisons, explicit `linear` | 2.86 → 2.73 | 5.83 → 5.71 | 4.90 → 4.74 |
+| 20 unused implications | 6.44 → 3.41 | 9.86 → 7.42 | 8.46 → 6.43 |
+| Failed automatic postcondition | 2.51 → 1.23 | 5.18 → 3.78 | 5.12 → 3.87 |
+| Failed forward search | 6.66 → 3.63 | 9.51 → 6.41 | 8.91 → 5.92 |
+| Repeated exact fact | 0.026 → 0.026 | 3.12 → 3.41 | 3.48 → 3.34 |
+| Empty | 0 → 0 | 2.52 → 2.53 | 2.53 → 2.53 |
+
+An automatic comparison with 11 premises expanded the facts 15 times
+in the original trace. The procedures now borrow the same split facts
+within a derivation. They start over when a branch or implication changes
+the context. Order search compares the left operands of inequalities by
+conversion when the right operands are identical. Fact lookup copies
+only the selected witness. The 19-comparison automatic case added 852 store nodes,
+down from 1,112. Explicit `linear` already avoided most of this work.
+
+Each arithmetic premise now supplies its atoms once per build. Elimination
+scores columns without allocating a row list per column and moves rows
+into the selected partition. Search retains an arithmetic failure for the
+original request. A failed subgoal or transformed goal cannot supply that
+reason.
+
+All 25 successes produced byte-identical serialized Core, and all five
+timed failures produced identical errors. The independent recheck of the
+package measured 8.11 → 7.73 ms wall and 7.32 → 7.74 ms CPU. The changes
+target search. A zero callback count means no search during fill. For
+example, a logical definition can already contain its proof on input.
+
+The same source through Core checking with a warm standard library took
+213.56 → 206.75 ms. Each of 12 alternating pairs ran the two binaries in
+fresh processes with separate standard-library caches. The new build won
+six pairs. This does not establish a general compile-time gain.
+
+The `bench-run --record --only small` control checks pre-generated Core,
+so it exercises no search. The two records show 165.83 → 190.73 ms for
+one worker and 120.40 → 184.87 ms for all workers. The latter run shared
+the host with the test suite. Twelve alternating pairs on one logical CPU
+gave 255.38 → 243.94 ms for the checker. Another 12 pairs with all workers
+gave 141.97 → 132.50 ms. There is no change to Core in this comparison.
+
+### Alternatives tried
+
+- Running arithmetic before fact search would change the order in
+  `logic.hole`, including length and rewrite handling. The fast lookup
+  instead uses the same exact-ID preference as `Kernel::first_same` at
+  the fact step.
+- An experimental shortcut for chains with one incoming and outgoing
+  edge per atom saved about 4% on the mixed package in an exploratory
+  run. It needed a separate bound on row growth and coefficient sizes
+  tied to the elimination strategy. The implementation keeps one numeric
+  decision and the existing limits for all encodings.
+- A separate store builder for transitivity paths saved roughly 2% on
+  the explicit 19-comparison case and 3% on the package in an isolated
+  experiment. It duplicated the tree builder for these short proofs.
+  Weighted certificates keep their existing store builder.
+- A one-entry cache of failed kernel comparisons changed package fill
+  from 18.48 to 18.54 ms. The kernel keeps no such state.
+- In a separate incremental check of the mixed package, `FillingSession`
+  reused all 17 bodies on an unchanged revision and 16 after a one-body
+  edit. All 24 revisions matched fresh checking. A second cross-edit cache
+  would duplicate the existing invalidation work.
+
+The exploratory runs use separate builds and smaller samples. Only the
+production comparison above uses the linked release series.

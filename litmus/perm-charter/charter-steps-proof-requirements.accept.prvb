@@ -41,26 +41,26 @@ logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R:
 logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
     -> @(R::valid(a)) { R::valid_part(a, b, v) }
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
-use std::perm::{Asset, Deed};
+use std::perm::{Asset, Share};
 
 logic fn answer() -> @(42 === 42) { _ }
 
 #[attr(Erase)] fn confirm<k: Asset<Piece>, n: Nat, e: Piece>() -> @(n === 42)
-    needs(@(e === Piece::empty()), evidence: @(n === 42), held: &Deed<Piece, k, e>)
+    needs(@(e === Piece::empty()), evidence: @(n === 42), held: &Share<Piece, k, e>)
 {
     evidence
 }
 
 #[attr(Erase)] fn relay<k: Asset<Piece>, n: Nat, e: Piece>(
-    evidence: @(n === 42), held: &Deed<Piece, k, e>
+    evidence: @(n === 42), held: &Share<Piece, k, e>
 ) -> @(n === 42) needs(@(e === Piece::empty())) {
     confirm<k, n, e>() # {held: &held}
 }
 
 fn main() -> u32 {
-    let (key, deed) = Deed::create(Piece::empty(), Piece::valid_empty());
-    let e1: Piece = Piece::empty(); let first = confirm<key, 42, e1>() # (_, answer(), &deed);
-    let e: Piece = Piece::empty(); let second = relay<key, 42, e>(first, &deed);
+    let (key, share) = Share::create(Piece::empty(), Piece::valid_empty());
+    let e1: Piece = Piece::empty(); let first = confirm<key, 42, e1>() # (_, answer(), &share);
+    let e: Piece = Piece::empty(); let second = relay<key, 42, e>(first, &share);
     42
 }
 

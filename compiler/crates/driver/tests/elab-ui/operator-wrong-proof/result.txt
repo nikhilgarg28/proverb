@@ -1,0 +1,8 @@
+exit: 1
+error[P0312]: the proof carried by this path no longer establishes the required fact
+ --> app/main.prvb:7:5
+  |
+7 |     r # (ok)
+  |     ^^^^^^^^ here
+help: After changing a value, update the proof about it on every path before continuing.
+

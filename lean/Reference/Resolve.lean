@@ -114,6 +114,8 @@ structure World where
   files : Array WFile
   items : Array Item
   std : Option Nat
+  /-- the crate below it, `foundation` (RFC 0082), loaded with it -/
+  foundation : Option Nat := none
   planned : Array (String × String)
   deriving Inhabited
 
@@ -228,7 +230,9 @@ def build (pkgs : Array SPackage) (planned : Array (String × String)) : World :
     let p := pkgs[pi]!
     let root : Module := { pkg := pi, path := #[p.name], children := #[] }
     w := { w with roots := w.roots.push w.modules.size, modules := w.modules.push root }
-    if p.standard && w.std.isNone then w := { w with std := some pi }
+    if p.standard && p.name == "foundation" && w.foundation.isNone then
+      w := { w with foundation := some pi }
+    else if p.standard && w.std.isNone then w := { w with std := some pi }
   for pi in [0:pkgs.size] do
     for f in pkgs[pi]!.files do
       let (w', m) := moduleAt w pi f.dirs
@@ -249,6 +253,11 @@ def build (pkgs : Array SPackage) (planned : Array (String × String)) : World :
 
 namespace World
 
+/-- Whether a package is one of the libraries loaded with every program:
+`std` or `foundation`. -/
+def isLibrary (w : World) (pi : Nat) : Bool :=
+  w.std == some pi || w.foundation == some pi
+
 def stdModule (w : World) (name : String) : Option Nat := do
   let s ← w.std
   (w.modules[w.roots[s]!]!.children.find? (·.1 == name)).map (·.2)
@@ -260,9 +269,11 @@ def stdName (w : World) (m : Nat) : Option String :=
   else none
 
 /-- A package by the name an import begins with. `std` is the standard
-library, whatever else is so named (`mod.std`). -/
+library and `foundation` the crate below it, whatever else is so named
+(`mod.std`). -/
 def package (w : World) (name : String) : Option Nat :=
   if name == "std" && w.std.isSome then w.std
+  else if name == "foundation" && w.foundation.isSome then w.foundation
   else (List.range w.pkgs.size).find? (fun i => w.pkgs[i]!.name == name)
 
 /-- Whether a declaration can be seen from a file (`mod.vis`). -/
@@ -1785,7 +1796,7 @@ declaration or the start of its first file. -/
 def namedStd (w : World) : Array (Nat × String × Nat) := Id.run do
   let mut out := #[]
   for pi in [0:w.pkgs.size] do
-    if w.pkgs[pi]!.name == "std" && w.std != some pi then
+    if (w.pkgs[pi]!.name == "std" || w.pkgs[pi]!.name == "foundation") && !w.isLibrary pi then
       let files := (List.range w.files.size).filter (fun fi => w.files[fi]!.pkg == pi)
       let first := files.findSome? fun fi =>
         let src := w.files[fi]!.src
@@ -1841,12 +1852,12 @@ def resolveAll (pkgs : Array SPackage) (planned : Array (String × String)) :
     Array FileResult × Array String := Id.run do
   let w := build pkgs planned
   let pre := w.preludeDefs
-  let alone := pkgs.size == 1
+  let alone := pkgs.all (·.standard)
   let mut out := #[]
   let mut unsup := #[]
   let extra := namedStd w ++ duplicates w ++ packageCycles w
   for fi in [0:w.files.size] do
-    if w.std == some w.files[fi]!.pkg && !alone then continue
+    if w.isLibrary w.files[fi]!.pkg && !alone then continue
     let (r, u) := resolveFile w pre fi
     unsup := unsup ++ u
     let f := w.files[fi]!.src

@@ -16,7 +16,7 @@ names need no import is the table of `mod.prelude`.
 | `ops` | `assert` |
 | `test` | Consuming test reports, unit and Result conversions, and the Boolean `expect` helper |
 | `prim` | The methods of the integer types, one file per type |
-| `perm` | Checked `Charter` laws, opaque assets, and primitive deeds |
+| `perm` | Checked `Charter` laws, opaque assets, and primitive shares |
 | `iter` | `Iterator::next` and the owning conversion `Consume::into_iter`, publicly re-exported as `std::IntoIterator` |
 | `mem`, `alloc`, `vec`, `boxed`, `text`, `hash`, `fmt` | Nothing yet: a file that says what the module will declare |
 
@@ -127,7 +127,7 @@ in the lifetime task.
 
 The private lifetime carrier implements the checked `Charter` laws. A
 live stake is exclusive, and ended stakes can coexist. The
-library creates a live deed with `Deed::create` and uses `Deed::update`
+library creates a live share with `Share::create` and uses `Share::update`
 with a proof that changing live to ended preserves validity in every frame.
 The transition keeps the exact asset. The public `Lifetime`, `Alive`
 and `Dead` interfaces still need to connect to this carrier.
@@ -136,22 +136,22 @@ and `Dead` interfaces still need to connect to this carrier.
 logical type, including `valid_empty`. Generic pure logical functions can
 call those laws through a `Charter` bound. `Asset<R>` retains its carrier
 type in logical signatures. An erased `logic fn` can take
-`Deed<R>(asset, value)` by value or shared borrow, take it through `needs`,
-and return owned deeds and checked logical results. A named result tuple
-can give the asset for a returned deed and a proof about an earlier
+`Share<R>(asset, value)` by value or shared borrow, take it through `needs`,
+and return owned shares and checked logical results. A named result tuple
+can give the asset for a returned share and a proof about an earlier
 logical result. Calls between these helpers carry the selected `Charter`
-witness. Pass deed requirements explicitly using `# (..)`.
+witness. Pass share requirements explicitly using `# (..)`.
 
-A deed helper can call `Deed::create(value, valid)` to obtain a fresh
-asset and its owned deed. The validity proof uses the checked
-`Charter` implementation for the value's type. `Deed::split(a, b, deed)` consumes a combined deed and returns its two
-stakes. `Deed::join(first, second)` combines owned deeds from one
-asset. `Deed::update(deed, value, frame)` consumes a deed and
+A share helper can call `Share::create(value, valid)` to obtain a fresh
+asset and its owned share. The validity proof uses the checked
+`Charter` implementation for the value's type. `Share::split(a, b, share)` consumes a combined share and returns its two
+stakes. `Share::join(first, second)` combines owned shares from one
+asset. `Share::update(share, value, frame)` consumes a share and
 returns the new stake when the frame proof checks.
-`Deed::validate(&deed)` gives a validity proof for the stake.
-`Deed::validate_two(&first, &second, distinct)` gives a validity proof
+`Share::validate(&share)` gives a validity proof for the stake.
+`Share::validate_two(&first, &second, distinct)` gives a validity proof
 for the join of distinct borrowed stakes at one asset. A free
-runtime function can call these operations and deed helpers in
+runtime function can call these operations and share helpers in
 statements and bindings, including in branches and loops. The lifetime
 task tracks runtime snapshots and general permission wrappers. A
 source permission step with only borrowed `Alive` requirements

@@ -1,4 +1,4 @@
-//~ question: Does a function that relays a charter's deed check and run?
+//~ question: Does a function that relays a charter's share check and run?
 //~ spec: perm.charter, fn.contract.modes
 //~ rfc: 0080
 
@@ -41,33 +41,34 @@ logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R:
 logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
     -> @(R::valid(a)) { R::valid_part(a, b, v) }
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
-use std::perm::{Asset, Deed};
+use std::perm::{Asset, Share};
 
 trait CertifyDeed {
     #[attr(Erase)] fn observe<R: ?Discard + Charter, key: Asset<R>, e: R>(
-        deed: &Deed<R, key, e>
-    ) -> @(R::valid(e)) needs(@(e === R::empty()));
+        share: &Share<R, key, e>
+    ) -> @(R::valid(R::empty())) needs(@(e === R::empty()));
 }
 
 impl CertifyDeed for bool {
     #[attr(Erase)] fn observe<R: ?Discard + Charter, key: Asset<R>, e: R>(
-        deed: &Deed<R, key, e>
-    ) -> @(R::valid(e)) needs(@(e === R::empty())) {
-        Deed::validate(&deed)
+        share: &Share<R, key, e>
+    ) -> @(R::valid(R::empty())) needs(h: @(e === R::empty())) {
+        rewrite e => R::empty() using h;
+        Share::validate(&share)
     }
 }
 
 fn main() -> u32 {
-    let (key, deed) = Deed::create(Piece::empty(), Piece::valid_empty());
-    let e: Piece = Piece::empty(); let proof = certify<bool, Piece, key, e>(&deed);
-    let (other, checked) = Deed::create(Piece::empty(), proof);
+    let (key, share) = Share::create(Piece::empty(), Piece::valid_empty());
+    let e: Piece = Piece::empty(); let proof = certify<bool, Piece, key, e>(&share);
+    let (other, checked) = Share::create(Piece::empty(), proof);
     42
 }
 
 #[attr(Erase)] fn certify<S: CertifyDeed, R: ?Discard + Charter, key: Asset<R>, e: R>(
-    deed: &Deed<R, key, e>
-) -> @(R::valid(e)) needs(@(e === R::empty())) {
-    <S as CertifyDeed>::observe(&deed)
+    share: &Share<R, key, e>
+) -> @(R::valid(R::empty())) needs(@(e === R::empty())) {
+    <S as CertifyDeed>::observe(&share)
 }
 
 //~ run: main() => 42

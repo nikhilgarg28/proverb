@@ -1,0 +1,63 @@
+error[P0259]: this `Drop` implementation's bounds differ from those `Extra` declares
+  --> app/main.prvb:19:24
+   |
+19 | impl<T: Show> Drop for Extra<T> { fn drop(&mut self) { } }
+   |                        ^^^^^^^^ `Extra` is declared with other bounds
+   |
+   = every value of a type is dropped by the same `drop`, so it is written for the type's parameters, in order, each with exactly the bounds the type declares
+help: write the implementation's parameters and bounds as `Extra` declares them
+
+error[P0259]: this `Drop` implementation's bounds differ from those `Missing` declares
+  --> app/main.prvb:22:18
+   |
+22 | impl<T> Drop for Missing<T> { fn drop(&mut self) { } }
+   |                  ^^^^^^^^^^ `Missing` is declared with other bounds
+   |
+   = every value of a type is dropped by the same `drop`, so it is written for the type's parameters, in order, each with exactly the bounds the type declares
+help: write the implementation's parameters and bounds as `Missing` declares them
+
+error[P0259]: this `Drop` implementation's bounds differ from those `Linear` declares
+  --> app/main.prvb:25:18
+   |
+25 | impl<T> Drop for Linear<T> { fn drop(&mut self) { } }
+   |                  ^^^^^^^^^ `Linear` is declared with other bounds
+   |
+   = every value of a type is dropped by the same `drop`, so it is written for the type's parameters, in order, each with exactly the bounds the type declares
+help: write the implementation's parameters and bounds as `Linear` declares them
+
+error[P0259]: a `Drop` implementation is for `Concrete` at the type's own parameters
+  --> app/main.prvb:28:15
+   |
+28 | impl Drop for Concrete<u32> { fn drop(&mut self) { } }
+   |               ^^^^^^^^^^^^^ `Concrete<u32>` names other arguments
+   |
+   = every value of a type is dropped by the same `drop`, so it is written for the type's parameters, in order, each with exactly the bounds the type declares
+help: write the implementation's parameters and bounds as `Concrete` declares them
+
+error[P0259]: a `Drop` implementation is for `Swapped` at the type's own parameters
+  --> app/main.prvb:31:21
+   |
+31 | impl<A, B> Drop for Swapped<B, A> { fn drop(&mut self) { } }
+   |                     ^^^^^^^^^^^^^ `Swapped<B, A>` names other arguments
+   |
+   = every value of a type is dropped by the same `drop`, so it is written for the type's parameters, in order, each with exactly the bounds the type declares
+help: write the implementation's parameters and bounds as `Swapped` declares them
+
+error[P0259]: a `Drop` implementation is for `Repeated` at the type's own parameters
+  --> app/main.prvb:34:18
+   |
+34 | impl<A> Drop for Repeated<A, A> { fn drop(&mut self) { } }
+   |                  ^^^^^^^^^^^^^^ `Repeated<A, A>` names other arguments
+   |
+   = every value of a type is dropped by the same `drop`, so it is written for the type's parameters, in order, each with exactly the bounds the type declares
+help: write the implementation's parameters and bounds as `Repeated` declares them
+
+error[P0259]: this `Drop` implementation's bounds differ from those `Where` declares
+  --> app/main.prvb:37:18
+   |
+37 | impl<T> Drop for Where<T> where T: Show { fn drop(&mut self) { } }
+   |                  ^^^^^^^^ `Where` is declared with other bounds
+   |
+   = every value of a type is dropped by the same `drop`, so it is written for the type's parameters, in order, each with exactly the bounds the type declares
+help: write the implementation's parameters and bounds as `Where` declares them
+

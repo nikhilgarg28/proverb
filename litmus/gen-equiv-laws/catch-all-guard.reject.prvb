@@ -1,0 +1,10 @@
+//~ question: Does an earlier guarded arm exclude its pattern from a catch-all arm?
+//~ spec: logic.match.rest
+//~ rfc: 0084
+
+logic fn f(b: Option<Nat>, x: Nat, h: @(x === 0)) -> @(match b { Some(y) => y === y, _ => x === 0 }) {
+    match b {
+        Some(y) if decide!(y === 0) => _,
+        _ => _, //~ error[P0312]: no fact in scope proves
+    }
+}

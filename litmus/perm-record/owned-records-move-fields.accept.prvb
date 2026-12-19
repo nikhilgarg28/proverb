@@ -1,4 +1,4 @@
-//~ question: Do owned deed records move with their fields?
+//~ question: Do owned share records move with their fields?
 //~ spec: perm.record, perm.fields
 //~ rfc: 0080
 
@@ -41,29 +41,29 @@ logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R:
 logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
     -> @(R::valid(a)) { R::valid_part(a, b, v) }
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
-use std::perm::{Asset, Deed};
+use std::perm::{Asset, Share};
 
 #[derive(!Discard)]
 struct Wrapped {
     asset: Asset<Piece>,
-    e: Piece, et: @(e === Piece::empty()), owned: Deed<Piece, asset, e>,
+    e: Piece, et: @(e === Piece::empty()), owned: Share<Piece, asset, e>,
     number: u32,
 }
 
 logic fn same_asset(at: Asset<Piece>) -> @(at === at) { _ }
 
 fn use_record<e1: Piece>(asset: Asset<Piece>, requested: Asset<Piece>, same: @(asset === requested),
-              owned: Deed<Piece, asset, e1>, number: u32) -> u32 needs(@(e1 === Piece::empty())) {
+              owned: Share<Piece, asset, e1>, number: u32) -> u32 needs(@(e1 === Piece::empty())) {
     let wrapped = Wrapped { e: Piece::empty(), et: _, asset: requested, owned, number };
     let forwarded = wrapped;
     let Wrapped { e, et, asset: saved_asset, owned: saved, number } = forwarded;
-    let restored: Deed<Piece, saved_asset, e1> = saved by _;
-    let valid = Deed::validate(&restored);
+    let restored: Share<Piece, saved_asset, e1> = saved by _;
+    let valid = Share::validate(&restored);
     number
 }
 
 fn main() -> u32 {
-    let (asset, owned) = Deed::create(Piece::empty(), Piece::valid_empty());
+    let (asset, owned) = Share::create(Piece::empty(), Piece::valid_empty());
     let result = use_record(asset, asset, same_asset(asset), owned, 42);
     result
 }

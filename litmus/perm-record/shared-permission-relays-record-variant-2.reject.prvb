@@ -41,20 +41,20 @@ logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R:
 logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
     -> @(R::valid(a)) { R::valid_part(a, b, v) }
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
-use std::perm::{Asset, Deed};
+use std::perm::{Asset, Share};
 
 #[derive(Phantom, !Discard)]
 struct PackedRight {
     key: Asset<Piece>,
     count: Nat,
     check: @(count === 42),
-    e: Piece, et: @(e === Piece::empty()), deed: Deed<Piece, key, e>,
+    e: Piece, et: @(e === Piece::empty()), share: Share<Piece, key, e>,
 }
 
 logic fn count_is_42() -> @(42 === 42) { _ }
 
 #[attr(Erase)] fn inspect(view: &PackedRight) -> @(view.count === 42) {
-    let valid = Deed::validate(&view.deed);
+    let valid = Share::validate(&view.share);
     view.check
 }
 
@@ -63,10 +63,10 @@ logic fn count_is_42() -> @(42 === 42) { _ }
 }
 
 fn main() -> u32 {
-    let (key, deed) = Deed::create(Piece::empty(), Piece::valid_empty());
-    let mut right = PackedRight { e: Piece::empty(), et: _, key, count: 42, check: count_is_42(), deed };
+    let (key, share) = Share::create(Piece::empty(), Piece::valid_empty());
+    let mut right = PackedRight { e: Piece::empty(), et: _, key, count: 42, check: count_is_42(), share };
     let witnessed = relay(&mut right); //~ error[P0202]: `relay` takes `view` by `&`, and the argument is passed by `&mut`
-    let PackedRight { e, et, key, count, check, deed } = right;
-    let still_valid = Deed::validate(&deed);
+    let PackedRight { e, et, key, count, check, share } = right;
+    let still_valid = Share::validate(&share);
     42
 }

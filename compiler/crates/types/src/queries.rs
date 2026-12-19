@@ -1091,7 +1091,7 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &model::Ty, trait_scope: bool)
                     .parse()
                     .map_err(|_| "unknown source trait")?,
             );
-            let deed = sigs
+            let share = sigs
                 .traits
                 .get(&id)
                 .and_then(|t| t.associated.iter().find(|a| a.name == *member))
@@ -1101,7 +1101,7 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &model::Ty, trait_scope: bool)
                 .chain(args)
                 .map(|t| decode(store, sigs, t, trait_scope))
                 .collect::<Result<Vec<_>>>()?;
-            Kind::Associated(id, deed, store.mk_list(&ts))
+            Kind::Associated(id, share, store.mk_list(&ts))
         }
         _ => return Err("unrepresented query result".into()),
     };
@@ -1430,19 +1430,25 @@ pub(crate) fn fungible_projection(
         })
 }
 
-/// Resolve a qualified abstract member through the caller's inherited bounds.
-pub(crate) fn inherited_bound(
+/// The full solver checks inherited bounds first, in the same environment.
+pub(crate) fn qualified_evidence(
     reader: &Reader<'_>,
     sigs: &Sigs,
     store: &impl Store,
     scope: &FnSig,
     goal: &TraitApplication,
+    select_impl: bool,
 ) -> Result<bool> {
     let mut builder = Builder::new(reader, sigs, store);
     let context = builder.function_scope(scope, &scope.bounds)?;
     let goal = builder.application(goal, scope.trait_owner.is_some())?;
     builder.finish()?;
-    Ok(Environment::new(&builder.program).bound_evidence(&context, &goal))
+    let mut env = Environment::new(&builder.program);
+    Ok(if select_impl {
+        env.evidence(&context, &goal).is_ok()
+    } else {
+        env.bound_evidence(&context, &goal)
+    })
 }
 
 pub(crate) enum CallEvidence {
@@ -1876,7 +1882,7 @@ mod tests {
     }
     #[test]
     fn custom_drop_is_not_misreported_as_missing_discard() {
-        let source = "#[derive(!Discard)] struct Deed {} struct Auto { deed: Deed } impl Drop for Auto { fn drop(&mut self) {} } trait Family { type Out; } impl Family for Auto { type Out=u32; } fn query() -> <Auto as Family>::Out;";
+        let source = "#[derive(!Discard)] struct Share {} struct Auto { share: Share } impl Drop for Auto { fn drop(&mut self) {} } trait Family { type Out; } impl Family for Auto { type Out=u32; } fn query() -> <Auto as Family>::Out;";
         assert_eq!(
             query(source),
             Err("unrepresented Drop implementation".into())
