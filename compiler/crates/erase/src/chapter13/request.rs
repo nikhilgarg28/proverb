@@ -162,7 +162,7 @@ impl<'p> Erasure<'p> {
             schedule,
             |inst| link::lower_one(&self.cx, self.policy, &inst).map(body::Lowered::into_parts),
             |slots| slots,
-            |_, _| {},
+            |_, _, _| {},
         )
         .map(|(program, _)| program)
     }

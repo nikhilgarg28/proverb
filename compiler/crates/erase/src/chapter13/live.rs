@@ -160,7 +160,7 @@ impl LibraryInstances {
                 Source::Candidate(entry) => &entry.body.slots,
                 Source::Hit(slots) => slots,
             },
-            |source, _| match source {
+            |source, _, _| match source {
                 Source::Candidate(entry) => {
                     pending.insert(entry.input.key.clone(), entry);
                 }
@@ -646,34 +646,49 @@ impl<'p> PendingRevision<'_, 'p> {
             {
                 return None;
             }
-            Some(entry)
+            Some((snapshot, slot, entry))
         };
         let mut slots = vec![];
         let mut by_name = FxMap::<String, Vec<usize>>::default();
         let mut retained_instances = 0;
+        let mut relocated = 0;
         let (ir, index) = link::link_with(
             cx,
             link::Roots::All(None),
             schedule,
             |input| {
-                if let Some(old) = prior(&input) {
+                if let Some((snapshot, slot, old)) = prior(&input) {
                     let hit = edits.is_some_and(|c| !c.bodies.contains(&input.name));
                     if hit || patched {
-                        return Ok((old.body.function.clone(), (old.clone(), hit)));
+                        // Signature edits never attempt an in-place patch. Only
+                        // then is the retained local entry guaranteed to match
+                        // both the old relocations and the linked instructions.
+                        let candidate = if signatures.is_empty() {
+                            link::Candidate::Local(old.body.function.clone())
+                        } else {
+                            link::Candidate::Linked {
+                                function: snapshot.ir.functions[slot].clone(),
+                                local: &old.body.function,
+                                slots: &snapshot.slots[slot].relocations,
+                                globals: &snapshot.ir.types,
+                            }
+                        };
+                        return Ok((candidate, (old.clone(), hit)));
                     }
                 }
                 if let Some(entry) = instances.and_then(|r| r.get(&input.key))
                     && entry.input == input
                 {
-                    return Ok((entry.body.function.clone(), (entry.clone(), true)));
+                    return Ok((entry.body.function.clone().into(), (entry.clone(), true)));
                 }
                 let body = link::lower_one(cx, policy, &input)?;
                 let function = body.function.clone();
                 let entry = Arc::new(Entry { input, body });
-                Ok((function, (entry, false)))
+                Ok((function.into(), (entry, false)))
             },
             |(entry, _)| &entry.body.slots,
-            |(entry, hit), relocations| {
+            |(entry, hit), relocations, reused| {
+                relocated += usize::from(!reused);
                 retained_instances += usize::from(hit);
                 by_name
                     .entry(entry.input.name.clone())
@@ -693,8 +708,7 @@ impl<'p> PendingRevision<'_, 'p> {
             });
         }
         let ir = Arc::new(ir);
-        let linked_instances = slots.len();
-        let lowered_instances = linked_instances - retained_instances;
+        let lowered_instances = slots.len() - retained_instances;
         let scalars = checked
             .program
             .statics
@@ -720,7 +734,7 @@ impl<'p> PendingRevision<'_, 'p> {
             retained_checks,
             retained_instances,
             lowered_instances,
-            linked_instances,
+            linked_instances: relocated,
             patch: None,
             relinked_from: last
                 .filter(|old| !signatures.is_empty() && Arc::weak_count(&old.ir) != 0)

@@ -532,7 +532,7 @@ fn live_edits_recheck_and_relower_only_the_changed_leaf() {
             let abi = session.update(&mut st, &p, target, AlwaysShare, 3).unwrap();
             assert_eq!(abi.lowered_instances, work, "{name} c_abi={c_abi}");
             assert!(abi.retained_instances >= 2);
-            assert_eq!(abi.linked_instances, abi.ir().functions.len());
+            assert_eq!(abi.linked_instances, work);
             assert_eq!(
                 **abi.ir(),
                 erase_with(abi.checked(), target, AlwaysShare, 1).unwrap()

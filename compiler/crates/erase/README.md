@@ -249,6 +249,15 @@ comparison through `relinked_since`. The reference must identify that
 exact input. This provides no change list. Only the new image enters the
 session, so retaining successive revisions cannot form a history chain.
 
+A signature edit still rediscovers the graph. For a retained local body,
+a worker copies its previously linked instructions. The collector rebuilds
+the relocation maps and compares every function, data and type slot. A
+type slot must also have the same type table entry because constructors
+use the struct or enum index stored there. On a mismatch, relocate the
+local body again. Publish fresh discovery prefixes either way. A failed
+speculative patch can leave the old local and linked instructions out
+of sync, so rediscovery after a patch always relocates from local bodies.
+
 The batch collector reserves source statics and roots before discovery.
 Keep the instance and type indices and record their sizes immediately
 before each body. A previously discovered instance, including one

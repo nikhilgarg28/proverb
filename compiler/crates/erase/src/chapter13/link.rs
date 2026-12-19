@@ -57,7 +57,7 @@ pub(crate) fn link(
         threads.into(),
         |inst| lower_one(cx, policy, &inst).map(Lowered::into_parts),
         |slots| slots,
-        |_, _| {},
+        |_, _, _| {},
     )
     .map(|(program, _)| program)
 }
@@ -73,16 +73,34 @@ enum DataSlot {
     Table(Recipe),
 }
 
+/// Workers copy the likely result. A changed mapping falls back to the
+/// retained local instructions before publishing anything to the new image.
+pub(super) enum Candidate<'a> {
+    Local(Function),
+    Linked {
+        function: Function,
+        local: &'a Function,
+        slots: &'a Relocations,
+        globals: &'a [Type],
+    },
+}
+
+impl From<Function> for Candidate<'_> {
+    fn from(function: Function) -> Self {
+        Self::Local(function)
+    }
+}
+
 /// The collector determines discovery, relocation and diagnostic order.
 /// One-shot producers move their function and slots here. Live producers
 /// copy the function on a worker and lend the slots from the retained entry.
-pub(super) fn link_with<M: Send>(
+pub(super) fn link_with<'a, M: Send, F: Send + Into<Candidate<'a>>>(
     cx: &Cx<'_>,
     roots: Roots<'_>,
     plan: c::check::BodySchedule<'_>,
-    produce: impl Fn(Instance) -> Result<(Function, M)> + Sync,
+    produce: impl Fn(Instance) -> Result<(F, M)> + Sync,
     slots_of: impl Fn(&M) -> &LocalSlots,
-    mut retain: impl FnMut(M, Relocations),
+    mut retain: impl FnMut(M, Relocations, bool),
 ) -> Result<(Program, Discovery)> {
     let mut instances: Vec<Instance> = vec![];
     let mut ids: FxMap<InstanceKey, usize> = FxMap::default();
@@ -184,9 +202,16 @@ pub(super) fn link_with<M: Send>(
                         slot
                     }),
                 };
-                match types.function(function, l, function_prefix, map, &table_map, source_slot) {
-                    Ok((f, slots)) => {
-                        retain(metadata, slots);
+                match types.function(
+                    function.into(),
+                    l,
+                    function_prefix,
+                    map,
+                    &table_map,
+                    source_slot,
+                ) {
+                    Ok((f, slots, reused)) => {
+                        retain(metadata, slots, reused);
                         types.program.functions.push(f);
                     }
                     Err(e) => link_error = Some(e),
@@ -639,13 +664,13 @@ impl<'a, 'p> Types<'a, 'p> {
 
     fn function(
         &mut self,
-        function: Function,
+        function: Candidate<'_>,
         l: &LocalSlots,
         function_prefix: usize,
         callees: Vec<usize>,
         tables: &[usize],
         mut source_slot: impl FnMut(usize) -> usize,
-    ) -> Result<(Function, Relocations)> {
+    ) -> Result<(Function, Relocations, bool)> {
         use super::body::Data;
         let data: Vec<_> = l
             .data
@@ -667,8 +692,21 @@ impl<'a, 'p> Types<'a, 'p> {
             callees,
             data,
         };
-        let f = slots.apply(&self.program.types, function)?;
-        Ok((f, slots))
+        let local = match function {
+            Candidate::Local(f) => f,
+            Candidate::Linked {
+                function,
+                local,
+                slots: old,
+                globals,
+            } => {
+                if slots.same_mapping(old, &self.program.types, globals) {
+                    return Ok((function, slots, true));
+                }
+                local.clone()
+            }
+        };
+        Ok((slots.apply(&self.program.types, local)?, slots, false))
     }
 }
 
@@ -732,6 +770,20 @@ fn remap<T: Eq, I: Copy>(
 }
 
 impl Relocations {
+    // These are all inputs to apply besides the local instructions.
+    // Aggregate constructors read a second index through the type table.
+    // The discovery prefixes belong to the new link and are never reused.
+    fn same_mapping(&self, old: &Self, globals: &[Type], previous: &[Type]) -> bool {
+        self.callees == old.callees
+            && self.data == old.data
+            && self.types == old.types
+            && self
+                .types
+                .iter()
+                .flatten()
+                .all(|id| globals[id.0] == previous[id.0])
+    }
+
     /// Batch discovery reserves every source static and root. Previously
     /// discovered callees are fixed too. A key suffices for those references
     /// because register ignores subsequent requests for the same key.
@@ -875,4 +927,35 @@ fn type_imports_cannot_move_a_later_discovery_into_an_earlier_body() {
     }
     assert!(remap(&mut slots, &old, &[ty(2), ty(1), ty(3)], fixed));
     assert_eq!(slots, [Some(TypeId(2)), Some(TypeId(1)), Some(TypeId(3))]);
+}
+
+#[test]
+fn relocated_instructions_depend_on_imports_and_aggregate_indices() {
+    let slots = || Relocations {
+        function_prefix: 2,
+        type_prefix: 2,
+        types: vec![Some(TypeId(0)), None, Some(TypeId(1))],
+        callees: vec![1],
+        data: vec![0],
+    };
+    let old = slots();
+    let globals = [Type::Struct(4), Type::Enum(1)];
+    let mut new = slots();
+    new.type_prefix += 1;
+    new.function_prefix += 1;
+    assert!(new.same_mapping(&old, &globals, &globals));
+    for changed in [
+        [Type::Struct(3), Type::Enum(1)],
+        [Type::Struct(4), Type::Enum(0)],
+    ] {
+        assert!(!new.same_mapping(&old, &changed, &globals));
+    }
+    new.callees[0] = 0;
+    assert!(!new.same_mapping(&old, &globals, &globals));
+    new = slots();
+    new.data[0] = 1;
+    assert!(!new.same_mapping(&old, &globals, &globals));
+    new = slots();
+    new.types.swap(0, 2);
+    assert!(!new.same_mapping(&old, &globals, &globals));
 }

@@ -6550,6 +6550,47 @@ fn chapter13_live_jitter_keeps_memory_artifacts_across_images() {
 }
 
 #[test]
+fn chapter13_live_signature_relocates_a_shifted_type_in_an_unchanged_body() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"shifted\"\n");
+    let (mut child, mut request) = live_session(
+        w.command(&[
+            "test",
+            "--session",
+            "--timings",
+            "--verify-incremental",
+            "report",
+        ]),
+        w.0.join("stderr"),
+    );
+    for (i, ty) in ["u32", "[u32; 773]", "u32"].iter().enumerate() {
+        w.write(
+            "src/lib.prvb",
+            format!(
+                "fn first(_a:{ty}) -> u32 {{ 1u32 }}
+             fn later(_a:[u32; 792]) -> u32 {{ 2u32 }}
+             #[test] fn report() -> Result<(),u32> {{ Err(42u32) }}"
+            ),
+        );
+        let (events, done) = request();
+        let report = events.iter().find(|e| e["event"] == "finished").unwrap();
+        assert_eq!(report["code"], 42);
+        if i > 0 {
+            let stages = done["stages"].as_array().unwrap();
+            let erased = revision_counts(stages, "erased-instance");
+            let linked = revision_counts(stages, "linked-instance");
+            // Only first changes. Later keeps the local body but must
+            // use the new dense type slot on both edit and revert.
+            assert_eq!(erased[0].1, 1);
+            assert!(linked[0].0 > 0 && linked[0].1 >= 2, "{linked:?}");
+        }
+    }
+    drop(request);
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+}
+
+#[test]
 fn chapter13_live_signature_relinks_keep_unrelated_runtime_checks() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
@@ -6584,6 +6625,9 @@ fn chapter13_live_signature_relinks_keep_unrelated_runtime_checks() {
         let checks = revision_counts(stages, "verified-ir-body");
         assert_eq!(checks.len(), 2);
         if code != 10 {
+            let linked = revision_counts(stages, "linked-instance");
+            assert_eq!(linked, revision_counts(stages, "erased-instance"));
+            assert_eq!((linked[0].1, linked[1].1), (1, 2));
             // The production target publishes directly. The test target
             // additionally changes the caller and republishes its bridge.
             assert!(checks[0].0 > 0 && checks[0].1 == 1, "{checks:?}");

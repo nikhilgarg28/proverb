@@ -718,7 +718,10 @@ python3 perf/session.py /path/to/proverb --edit-signature --functions 18 --sampl
 The leaf parameter alternates between u32 and bool. The report must
 return the current revision's value. Compare both `verified-ir-body`
 rows. Production publishes the linked program directly. The test target
-also updates the caller and exports a bridge. Both targets relink.
+also updates the caller and exports a bridge. Both targets rediscover
+the graph. Compare `linked-instance` with `erased-instance` to count
+bodies relocated and lowered respectively. These counters exclude
+copying previously linked instructions and rebuilding the slot maps.
 
 To change an immutable scalar without editing its reader, run
 

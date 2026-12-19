@@ -1519,3 +1519,26 @@ linked image lives through publication for this comparison and is released
 with the revision unless a reader still holds it. This probe checks work
 counts under differential verification with concurrent builds. It does
 not estimate normal edit latency.
+
+### M5-18 · Reuse relocated instructions during signature rediscovery
+
+Repeated the M5-17 probe with the same flags against its recorded
+9dfed49ea results. All 12 candidate reports matched. Every warm edit in
+both AOT and Jitter gave these counts.
+
+| Target | Relocated before | Relocated after | Reverified before and after |
+| --- | ---: | ---: | ---: |
+| Production | 575 | 1 | 1 |
+| Test | 582 | 2 | 3 |
+
+The live collector still copies retained instructions, rebuilds discovery
+and compares the import maps. The counts describe instruction relocation
+only. An unrelated array whose type slot shifts requires relocation even
+though its local body stays unchanged. A separate regression compares
+that edit and its revert with a fresh link.
+
+After the tests finished, a separate release run without
+`--verify-incremental` used 30 warm edits per mode, 18 functions and
+two jobs. All 62 reports including the two initial requests matched.
+Median and p95 report latency were 61.50 and 94.41 ms in AOT and
+44.49 and 59.88 ms in Jitter. These are candidate timings only.
