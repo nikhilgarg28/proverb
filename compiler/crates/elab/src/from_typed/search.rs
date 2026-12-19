@@ -230,6 +230,11 @@ impl c::check::Search for ProofSearch {
         };
         let kernel = context.kernel;
         let l = visible(l);
+        if super::holes::procedure(id).is_none()
+            && let Some(p) = stored_comparison(kernel, st, &l, a)
+        {
+            return Ok(p);
+        }
         if let Some(p) = self.solution(id, kernel, st, &l, a) {
             return Ok(c::tree::id(st, &p));
         }
@@ -990,12 +995,12 @@ fn opening(
 
 /// Expose one layer of a transparent predicate. Leave ordinary source
 /// definitions opaque even if their spelling matches a generated method.
-fn predicate_body(
+fn unfold_predicate(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
     term: &c::TmTree,
-) -> Option<c::TmTree> {
+) -> Option<c::Tm> {
     // Keep the prelude in the vocabulary used by the dedicated solvers.
     // For instance, expanding Int.le into its recursor loses arithmetic
     // facts when proving range invariants.
@@ -1020,12 +1025,106 @@ fn predicate_body(
         return None;
     }
     let id = c::tree::id(st, term);
-    let body = k.unfold_head(st, l, &id, name)?;
+    k.unfold_head(st, l, &id, name)
+}
+
+fn predicate_body(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    term: &c::TmTree,
+) -> Option<c::TmTree> {
+    let body = unfold_predicate(k, st, l, term)?;
     // An explicit opening exports a transparent projection from an
     // opaque package. Replacing the user's predicate by a stuck projection
     // loses rewrite matches. Only expose heads these rules can consume.
     let body = c::tree::tree(st, body);
     matches!(spine(&body), Some(("And" | "Eq", _, _))).then_some(body)
+}
+
+/// The component solvers only inspect the conjunction spine. Keep its
+/// leaves in the store: expanding the projections of a large product at
+/// every use in a proof can otherwise allocate millions of tree nodes.
+/// Slots are local to this candidate and filled before kernel checking.
+fn comparison_spine(st: &Store, t: c::Tm, slots: &mut Vec<(u32, c::Tm)>) -> Option<c::TmTree> {
+    use c::terms::mk;
+    let (head, args) = mk::spine(st, t);
+    if let [p, q] = args.as_slice()
+        && mk::as_const(st, head) == Some("And")
+    {
+        return Some(c::tree::and_prop(
+            comparison_spine(st, *p, slots)?,
+            comparison_spine(st, *q, slots)?,
+        ));
+    }
+    // The same proposition may be inserted under different binders.
+    let info = st.info(t.0);
+    if info.loose() != 0 || info.has_hole() || info.has_now() {
+        return None;
+    }
+    let id = u32::try_from(slots.len()).ok()?;
+    slots.push((id, t));
+    Some(c::TmTree::Hole { id })
+}
+
+const ORDERING_REC: &str = "std::cmp::Ordering.model.rec";
+
+fn stored_comparison(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    a: &c::LogicalTy,
+) -> Option<c::Tm> {
+    use c::TmTree as T;
+    use c::terms::mk;
+    let target = prop_id(a)?;
+    let (head, args) = mk::spine(st, target);
+    let name = mk::as_const(st, head)?;
+    if !matches!((name, args.len()), ("And", 2) | (ORDERING_REC, 5)) {
+        return None;
+    }
+    let g = c::tree::tree(st, target);
+    let (name, levels, args) = spine(&g)?;
+    let mut slots = Vec::new();
+    let mut expand = |p| {
+        let id = unfold_predicate(k, st, l, p)?;
+        let tree = comparison_spine(st, id, &mut slots)?;
+        (slots.len() > 1).then_some(tree)
+    };
+    let proof = match args.as_slice() {
+        [
+            T::Pi {
+                domain: test,
+                body: p,
+            },
+            T::Pi { domain: q, body },
+        ] if p == q && test == body => {
+            let both = expand(p)?;
+            let goal = c::tree::and_prop(
+                T::Pi {
+                    domain: test.clone(),
+                    body: Box::new(both.clone()),
+                },
+                T::Pi {
+                    domain: Box::new(both),
+                    body: body.clone(),
+                },
+            );
+            comparison_iff(st, l, &goal)?
+        }
+        [m, less, p, greater, d] if negation(less) == Some(*p) && less == greater => {
+            let both = expand(p)?;
+            let no = c::tree::not_prop(both.clone());
+            let goal = apps(
+                c::tree::c(name, levels),
+                [(*m).clone(), no.clone(), both, no, (*d).clone()],
+            );
+            ordering_prefix(st, l, &goal)?
+        }
+        _ => return None,
+    };
+    let id = c::tree::id(st, &proof).fill(st, &slots);
+    k.has_type(st, l, &id, a).then_some(id)
 }
 
 fn component_comparisons(
@@ -1130,7 +1229,7 @@ fn ordering_prefix(
     let [_, _, both, _, d] = args.as_slice() else {
         return None;
     };
-    if rec != "std::cmp::Ordering.model.rec" || !matches!(spine(both), Some(("And", _, _))) {
+    if rec != ORDERING_REC || !matches!(spine(both), Some(("And", _, _))) {
         return None;
     }
     let known = facts(st, l);
@@ -5198,6 +5297,21 @@ mod comparison_tests {
     fn final_ordering_after_equal_prefix_is_a_proof() {
         let name = "std::cmp::Ordering.model";
         let mut program = c::prelude().clone();
+        let sort = || Box::new(Term::Sort { level: 0 });
+        program
+            .definitions
+            .push(proverb_core::proof_kernel::Definition {
+                name: "test::wrap".into(),
+                r#type: Term::Pi {
+                    domain: sort(),
+                    body: sort(),
+                },
+                value: Term::Lam {
+                    domain: sort(),
+                    body: Box::new(Term::Bound { index: 0 }),
+                },
+                opaque_body: false,
+            });
         program.inductives.push(Inductive {
             name: name.into(),
             params: 0,
@@ -5264,6 +5378,28 @@ mod comparison_tests {
         let t = id(st, &proof);
         let a = prop(st, &goal);
         k.check(st, &locals, &t, &a).unwrap();
+
+        // Compare the actual proof, not just the verdict: general search
+        // can otherwise hide a candidate whose slot order is wrong.
+        let wrapped = |a, b| {
+            contract(
+                c::tree::app(konst("test::wrap"), and_prop(var(a), var(b))),
+                var("y"),
+            )
+        };
+        let target = prop(st, &wrapped("P", "Q"));
+        assert_eq!(stored_comparison(&k, st, &locals, &target), Some(t));
+        let reversed = prop(st, &wrapped("Q", "P"));
+        assert_eq!(stored_comparison(&k, st, &locals, &reversed), None);
+    }
+
+    #[test]
+    fn component_slots_do_not_capture_bound_variables_or_other_holes() {
+        let st = &mut c::new_store();
+        for t in [T::Bound { i: 0 }, T::Hole { id: 0 }] {
+            let term = id(st, &t);
+            assert!(comparison_spine(st, term, &mut Vec::new()).is_none());
+        }
     }
 
     #[test]
