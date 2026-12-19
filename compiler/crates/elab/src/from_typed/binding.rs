@@ -63,13 +63,16 @@ fn rewrite(t: &mut Tm, depth: u32, index: &dyn Fn(&Tm) -> Option<u32>) -> Option
     }
 }
 
+/// A record's field is under a binder for each field before it.
 fn shape(s: &mut Shape, depth: u32, index: &dyn Fn(&Tm) -> Option<u32>) -> Option<()> {
     match s {
         Shape::Scalar { r#type } => rewrite(r#type, depth, index),
-        Shape::Record { fields, .. }
-        | Shape::Enum {
-            variants: fields, ..
-        } => fields
+        Shape::Proof { prop } => rewrite(prop, depth, index),
+        Shape::Record { fields, .. } => fields
+            .iter_mut()
+            .enumerate()
+            .try_for_each(|(j, (_, s))| shape(s, depth + j as u32, index)),
+        Shape::Enum { variants, .. } => variants
             .iter_mut()
             .try_for_each(|(_, s)| shape(s, depth, index)),
     }
@@ -114,33 +117,34 @@ pub(super) fn visit(t: &Tm, depth: u32, matched: &mut dyn FnMut(&Tm, u32) -> boo
     if matched(t, depth) {
         return Some(());
     }
-    let mut go = |u: &Tm| visit(u, depth, matched);
+    // `k` counts the binders between `t` and the visited term
+    let mut go = |u: &Tm, k: u32| visit(u, depth + k, matched);
     match t {
         Tm::App { f, a } | Tm::Model { t: f, r: a } | Tm::SetField { t: f, v: a, .. } => {
-            go(f)?;
-            go(a)
+            go(f, 0)?;
+            go(a, 0)
         }
         Tm::Lam { domain, body } | Tm::Pi { domain, body } => {
-            go(domain)?;
-            visit(body, depth + 1, matched)
+            go(domain, 0)?;
+            go(body, 1)
         }
         Tm::LetE { ty, value, body } => {
-            go(ty)?;
-            go(value)?;
-            visit(body, depth + 1, matched)
+            go(ty, 0)?;
+            go(value, 0)?;
+            go(body, 1)
         }
-        Tm::Field { t, .. } | Tm::IsBool { t, .. } => go(t),
+        Tm::Field { t, .. } | Tm::IsBool { t, .. } => go(t, 0),
         Tm::Record { s, values } | Tm::Variant { s, values, .. } => {
-            visit_shape(s, &mut go)?;
-            values.iter().try_for_each(go)
+            visit_shape(s, 0, &mut go)?;
+            values.iter().try_for_each(|u| go(u, 0))
         }
         Tm::Cases { s, t, r, arms } => {
-            visit_shape(s, &mut go)?;
-            go(t)?;
-            go(r)?;
-            arms.iter().try_for_each(go)
+            visit_shape(s, 0, &mut go)?;
+            go(t, 0)?;
+            go(r, 0)?;
+            arms.iter().try_for_each(|u| go(u, 0))
         }
-        Tm::ShapeTy { s } => visit_shape(s, &mut go),
+        Tm::ShapeTy { s } => visit_shape(s, 0, &mut go),
         Tm::Now { .. } => None,
         Tm::Var { .. }
         | Tm::Bound { .. }
@@ -152,13 +156,18 @@ pub(super) fn visit(t: &Tm, depth: u32, matched: &mut dyn FnMut(&Tm, u32) -> boo
     }
 }
 
-fn visit_shape(s: &Shape, go: &mut dyn FnMut(&Tm) -> Option<()>) -> Option<()> {
+/// A record's field is under a binder for each field before it.
+fn visit_shape(s: &Shape, k: u32, go: &mut dyn FnMut(&Tm, u32) -> Option<()>) -> Option<()> {
     match s {
-        Shape::Scalar { r#type } => go(r#type),
-        Shape::Record { fields, .. }
-        | Shape::Enum {
-            variants: fields, ..
-        } => fields.iter().try_for_each(|(_, s)| visit_shape(s, go)),
+        Shape::Scalar { r#type } => go(r#type, k),
+        Shape::Proof { prop } => go(prop, k),
+        Shape::Record { fields, .. } => fields
+            .iter()
+            .enumerate()
+            .try_for_each(|(j, (_, s))| visit_shape(s, k + j as u32, go)),
+        Shape::Enum { variants, .. } => {
+            variants.iter().try_for_each(|(_, s)| visit_shape(s, k, go))
+        }
     }
 }
 
