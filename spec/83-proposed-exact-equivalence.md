@@ -1,7 +1,7 @@
 # 83. Proposed: the equivalence laws as members, and exact equivalence (RFC 0083)
 
 **Every rule in this chapter is from
-[RFC 0083](../design/rfcs/0083-exact-equivalence.md), a draft.** None is
+[RFC 0083](../design/rfcs/0083-exact-equivalence.md), proposed.** None is
 accepted or implemented. It depends on RFC 0063 (accepted, not yet on
 main). On acceptance `gen.std.logical.laws`, `gen.std.logical.refl`,
 `gen.std.exact-equiv`, its helper and `gen.derive.exact-equiv` join
@@ -51,8 +51,8 @@ member, `logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b)`.
 Its body is a proof the kernel checks like any logic fn body; an
 implementation whose body does not prove it is rejected. With `refl`, it
 makes `==` and `===` one relation on the type. `Nat`, `Int`, `bool` and
-the bounded integers implement it (which covers the models of the integer
-types and `char`); so do `()` and tuples of up to 12 components, `List<T>`,
+the bounded integers implement it (the `Nat` and `Int` impls cover the
+models of the integer types and `char`); so do `()` and tuples of up to 12 components, `List<T>`,
 `ModelOf<Option<T>>` and `ModelOf<Result<T, E>>`, when their components'
 types, or the payloads' models, do. Float types do not.
 
@@ -62,7 +62,10 @@ struct Rec { key: Nat, note: Nat }
 impl PartialEquiv for Rec { logic fn equiv(a: Rec, b: Rec) -> Prop { a.key === b.key } .. }
 impl Equiv for Rec { .. }
 impl ExactEquiv for Rec {
-    logic fn exact(a: Rec, b: Rec, h: @(a == b)) -> @(a === b) { _ }   // reject: a.note is not compared
+    logic fn exact(a: Rec, b: Rec, h: @(a == b)) -> @(a === b) {
+        rewrite (a == b) => unfold!(Self::equiv(a, b));
+        _   // reject: a.note is not compared
+    }
 }
 ```
 
@@ -87,9 +90,9 @@ names the conversion, for `rewrite .. using` and for arguments.
 `rewrite` itself still needs `===` or `<==>` (`logic.rewrite`).
 
 r[logic.hole.laws]
-The fact reading of `logic.hole.fact` gains six rules, applied to every
-known fact of that rule and in each case of a split, before `compute` and
-`linear`. Evidence for a trait at a type `T` is an implementation the
+The known-fact step of `logic.hole` gains six rules: three read known
+facts (in the sense of `logic.hole.fact`, in each case of a split), each
+once per source fact, and three apply to an `==` goal. Evidence for a trait at a type `T` is an implementation the
 trait solver finds or a bound in scope. Where `T` has `ExactEquiv`
 evidence, a fact `a == b` at `T` is also the fact `a === b`, and a fact
 `!(a === b)` is also `!(a == b)` (by `T::exact`). Where `T` has `Equiv`

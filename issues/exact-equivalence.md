@@ -10,7 +10,7 @@ RFC 0083 proposes the equivalence laws as checked members and
 so the RFC 0084 draft (PR #296, thread "Kernel-check equivalence relation
 laws", whose issue was issues/equivalence-laws.md on that branch) is
 folded in here. The owner decided E0-E3 and D1-D7 and the
-text follows their recommendations. Acceptance of the RFC as a whole is
+text follows each decision. Acceptance of the RFC as a whole is
 still open.
 
 | # | Question | Options | Recommendation |
@@ -76,7 +76,7 @@ its own impl's evidence, S/T are goal-directed, helper relations unfold
 the helper, the migration list is complete, there is no Lean model of
 elaboration's search. History from that thread: the form check came from
 PR #254 (12-14), was widened by M1-404 and mirrored in Lean by M1-411; no
-unsound program was found. RFC back to draft until E1-E3 are decided.
+unsound program was found. RFC back to draft until E1-E3 were decided.
 
 ### 2026-12-19, E1 and E2
 
@@ -85,3 +85,10 @@ Owner chose Lean's `symm` + `trans` with no defaults (one card covering both).
 ### 2026-12-19, E3
 
 Owner chose both search rules, goal-directed, one step (card). All decisions made.
+
+### 2026-12-19, combined review
+
+A fresh review of the combined text found 12 issues (migration sites,
+enum arm counts, recursive derives, tuple proofs, goal-rule placement,
+X2/R2 termination wording, exclusion limits); all addressed. RFC marked
+proposed.

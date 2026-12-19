@@ -1,6 +1,6 @@
 # RFC 0083: The equivalence laws as checked members, and `ExactEquiv`
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/exact-equivalence.md
 - **Supersedes:** none
 
@@ -142,7 +142,10 @@ impl Equiv for Rec {
     }
 }
 impl ExactEquiv for Rec {
-    logic fn exact(a: Rec, b: Rec, h: @(a == b)) -> @(a === b) { .. }   // P0312: a.note is not compared
+    logic fn exact(a: Rec, b: Rec, h: @(a == b)) -> @(a === b) {
+        rewrite (a == b) => unfold!(Self::equiv(a, b));   // h: a.key === b.key
+        _                                                 // P0312: a.note is not compared
+    }
 }
 ```
 
@@ -186,13 +189,24 @@ impl<T: ?Discard + Eq> ExactEquiv for ModelOf<Option<T>> where ModelOf<T>: Exact
 }
 ```
 
-`symm` matches both operands, `trans` all three: for an enum of `n`
-variants that is `n` same-variant arms plus the mismatches, which a
-catch-all arm per operand keeps to `O(n)` written arms (`n^2`/`n^3`
-if spelled out). The same-variant arms are holes the payloads' laws
-close (rules S and T). `List<T>`'s proofs are a recursive lemma each
-(`#[decreases(a)]`). A tuple's read its fields (`a.0`, `a.1`, ..) after
-the unfolding. Each std proof is checked once, when std is checked at
+A catch-all arm does not refine its variable (`logic.match.refine`),
+so the facts and goal under it stay unevaluated matches. Every arm is
+therefore spelled out: for an enum of `n` variants, `symm`, `refl`-free
+`exact` and the relation's own cases need the `n^2` pairs of `a` and
+`b`; `trans` needs those pairs and, where `a` and `b` agree, the `n`
+cases of `c` (an arm where `h1` is `False` closes as it is), so
+`O(n^2)` arms. The same-variant arms are holes the payloads' laws close
+(rules S, T, R1, X1). A tuple's proofs are one arm: a match on each
+operand's tuple pattern, so that the goal compares constructor values.
+`List<T>`'s proofs are a recursive lemma each (`#[decreases(a)]`).
+
+**Recursive types.** Where a payload's type is the type itself, its
+goal sits at the impl being checked, where the rules may not use that
+impl (below). The derive then writes the structural recursive call
+explicitly (`Self::symm(l1, l2, h)` on the smaller payloads, allowed by
+`logic.fn.total`), as `List<T>`'s proofs do. Mutually recursive types
+cannot be derived, since logic fns admit no mutual recursion; their
+authors write the members. Each std proof is checked once, when std is checked at
 toolchain build.
 
 ### What search does with the laws (`logic.hole.laws`)
@@ -203,14 +217,20 @@ search never uses std lemmas, decided 2026-12-09). These rules apply a
 type's own law members through its evidence; they are the trait's
 contract, like the facts of a call's `gives`, not library lemmas.
 
-The rules join the fact reading of `logic.hole.fact`. They apply to
-every *known* fact in the sense of that rule (a part of a `&&` fact,
-the conclusion of a `==>` fact whose premise is known, a case of a
-split), and run in its fact-closure step, before `compute` and
-`linear`, again in each case of a split. Evidence for a trait at a type
+The rules extend the first of `logic.hole`'s three steps, the known
+fact. The fact rules (X1, X2, R2) apply to every *known* fact in the
+sense of `logic.hole.fact` (a part of a `&&` fact, the conclusion of a
+`==>` fact whose premise is known, a case of a split), in its
+fact-closure step, again in each case of a split; each fires once per
+source fact, and a fact already known is not added again. The goal
+rules (R1, S, T) apply when the goal, or a goal `logic.hole.fact`
+reduces it to (a side of `||`, a case), is an `==` at `T`: S and T look
+only at known facts, and R1's subgoal `a === b` is searched by all
+three steps (fact, `compute`, `linear`). Evidence for a trait at a type
 `T` is an implementation the trait solver finds, or a bound in scope
-(directly, through a supertrait, or through `T: PartialEq` giving
-`ModelOf<T>: PartialEquiv`). Elaboration runs after type checking, so
+(directly, through a supertrait, through `T: PartialEq` giving
+`ModelOf<T>: PartialEquiv`, or through `T: Eq` giving
+`ModelOf<T>: Equiv`). Elaboration runs after type checking, so
 `T` is fully known when evidence is looked up; the lookup is cached per
 type.
 
@@ -242,10 +262,12 @@ At a type `T` with `PartialEquiv` evidence (so at every `Equiv` type):
 Where `T`'s `==` already is kernel equality (`Nat`, `Int`, `bool`, the
 bounded integers), X1 adds nothing and is skipped.
 
-**Termination.** No rule produces a `==` fact: X1 and R2 produce `===`
-facts or their negations, X2 produces a negation, and R1, S and T are
-goal-directed and take one step. So no rule reads another's output in a
-cycle. Cost: one cached evidence query per `==` type, one fact per `==`
+**Termination.** No rule produces a `==` fact. X1 produces `===`
+facts, which no rule reads. X2 and R2 turn a negation into the other
+negation, so at an exact type each can feed the other, but the result
+is the fact it started from, which is not added again; each fires once
+per source fact. R1, S and T are goal-directed and take one step. So the
+rules end. Cost: one cached evidence query per `==` type, one fact per `==`
 fact at an exact type (X1), and for each `==` goal at most three extra
 alternatives (R1, S, and T's scan of the `==` facts at the same type).
 Because S and T are goal-directed, the `==` facts are not doubled and
@@ -254,9 +276,13 @@ Because S and T are goal-directed, the `==` facts are not doubled and
 **No law proves itself.** Inside the members of an implementation `I`,
 and in the bodies they open, the rules do not use evidence that
 resolves to `I` itself. Otherwise `logic fn symm(..) { _ }` would close
-by rule S as `Self::symm(a, b, h)`. A helper fn that a member calls and
-that uses `I` through evidence is a call cycle among logic fns, and
-the existing termination check of logic fns rejects it.
+by rule S as `Self::symm(a, b, h)`. Only `I` itself is excluded: the
+impls of one type may use each other, so `exact` may use R1, S and T,
+and `symm` may use R1 (the type's `Equiv` impl) and X1. A helper fn
+that a member calls and that reaches `I` through evidence (`Lt::symm`
+calling `back::<Lt>`, which uses rule S at `Lt`) is a cycle among logic
+fns: the elaborator's check of logical cycles rejects it, and
+`logic.fn.total` admits no mutual recursion.
 
 ```
 logic fn back<T: Copy + PartialEquiv>(a: T, b: T, h: @(a == b)) -> @(b == a) { _ }    // accept (S)
@@ -304,7 +330,7 @@ logic fn use_it<T: ExactEquiv>(a: T, b: T, p: T -> Prop,
 | Type | Implements | Why |
 |---|---|---|
 | `Nat`, `Int`, `bool` | yes | their `==` is kernel equality. The models of the integer types and of `char` are `Nat` or `Int` (`types.logical.model`, `text.char`), so these impls cover them; there is no separate impl |
-| bounded integers (`Nat32`, ..) | yes | their `==` is fixed to `===` (`types.logical` in chapter 2) |
+| bounded integers (`Nat32`, ..) | yes | their `==` is `===` (`logic.eq.equiv`); impls from their builtin declaration |
 | `()`, tuples up to 12 | when every component does | componentwise; written by the existing tuple generator (`cargo xtask std`) |
 | `List<T>` | when `T` does | `list_equiv` is elementwise; proved by a recursive lemma on the list |
 | `ModelOf<Option<T>>`, `ModelOf<Result<T, E>>` | when the payloads' models do | variant and payload |
@@ -374,9 +400,9 @@ The build PR carries these with the `expectation-change` label:
 | `std/logical/mod.prvb`, `std/option/option.prvb`, `std/result/result.prvb`, `std/README.md` (lines 42, 58) | members written as above |
 | `std/tuple/tuple.prvb` | generated by `compiler/xtask/src/stdgen.rs` with the members |
 | builtins (`Seq`, `Set`, bounded integers) | members from the builtin declaration |
-| `litmus/logic-eq/equivalence-selected-relation.accept.prvb`, `equivalence-selected-relation-variant-2.reject.prvb`, `equivalence-structural-model.accept.prvb` | add members; verdicts unchanged |
+| `litmus/logic-hole/constructor-facts.accept.prvb`, `litmus/types-class/structural-written-eq.accept.prvb` | add members (or rely on the derive); verdicts unchanged |
 | derived relations (e.g. `litmus/types-class/structural-enum.accept.prvb`) | the derive writes the members; verdicts unchanged |
-| `compiler/crates/types/tests/type_decisions.rs`; types UI cases `relation-laws`, `operators`, `propositions`; `compiler/crates/driver/tests/build_commands.rs` (2 impls, 7 derives) | add members. `relation-laws`'s form-check rejections become P0312 at a member, its "cannot establish `Equiv`" becomes "is missing `refl`" or P0312 at `refl` |
+| `compiler/crates/types/tests/type_decisions.rs`; types UI cases `relation-laws`, `operators`, `propositions`; `compiler/crates/driver/tests/build_commands.rs` (2 impls, 7 derives); `compiler/crates/elab/tests/logical.rs` (the selected-relation and structural-model tests); `compiler/crates/resolve/tests/resolve.rs`; `compiler/crates/syntax/tests/ui/attributes.prvb`; `compiler/xtask/src/parse_reference.rs` | add members. `relation-laws`'s form-check rejections become P0312 at a member, its "cannot establish `Equiv`" becomes "is missing `refl`" or P0312 at `refl` |
 
 ### Runtime code
 
@@ -394,10 +420,10 @@ fn same<T: Eq>(a: &T, b: &T) -> (r: bool)
 
 | Rule | Examples |
 |---|---|
-| `gen.std.logical.laws` | `litmus/gen-equiv-laws/members-written.accept.prvb`, `litmus/gen-equiv-laws/symm-missing.reject.prvb`, `litmus/gen-equiv-laws/order-not-symmetric.reject.prvb`, `litmus/gen-equiv-laws/self-proof.reject.prvb`, `litmus/gen-equiv-laws/helper-relation.accept.prvb`, `litmus/gen-equiv-laws/parenthesized-relation.accept.prvb`, `litmus/gen-equiv-laws/derive-writes-laws.accept.prvb` |
+| `gen.std.logical.laws` | `litmus/gen-equiv-laws/members-written.accept.prvb`, `litmus/gen-equiv-laws/symm-missing.reject.prvb`, `litmus/gen-equiv-laws/order-not-symmetric.reject.prvb`, `litmus/gen-equiv-laws/self-proof.reject.prvb`, `litmus/gen-equiv-laws/helper-cycle.reject.prvb`, `litmus/gen-equiv-laws/helper-relation.accept.prvb`, `litmus/gen-equiv-laws/parenthesized-relation.accept.prvb` |
 | `gen.std.logical.refl` | `litmus/gen-exact-equiv/refl-missing.reject.prvb`, `litmus/gen-exact-equiv/refl-written.accept.prvb`, `litmus/gen-exact-equiv/goal-equiv.accept.prvb` |
 | `gen.std.exact-equiv` | `litmus/gen-exact-equiv/key-only.reject.prvb`, `litmus/gen-exact-equiv/float-not-exact.reject.prvb`, `litmus/gen-exact-equiv/option-model.accept.prvb`, `litmus/gen-exact-equiv/list.accept.prvb` |
-| `gen.derive.exact-equiv` | `litmus/gen-exact-equiv/struct-derive.accept.prvb`, `litmus/gen-exact-equiv/derive-inexact-field.reject.prvb` |
+| `gen.derive.exact-equiv` | `litmus/gen-equiv-laws/derive-writes-laws.accept.prvb`, `litmus/gen-exact-equiv/struct-derive.accept.prvb`, `litmus/gen-exact-equiv/derive-inexact-field.reject.prvb` |
 | `logic.hole.laws` | `litmus/gen-exact-equiv/tuple-fact.accept.prvb`, `litmus/gen-exact-equiv/generic-bound.accept.prvb`, `litmus/gen-exact-equiv/generic-equiv-only.reject.prvb`, `litmus/gen-exact-equiv/goal-equiv.accept.prvb`, `litmus/gen-exact-equiv/runtime-branch.accept.prvb`, `litmus/gen-exact-equiv/rewrite-equiv.reject.prvb`, `litmus/gen-equiv-laws/generic-symm.accept.prvb`, `litmus/gen-equiv-laws/generic-trans.accept.prvb`, `litmus/gen-equiv-laws/two-steps.reject.prvb` |
 | `gen.std.exact-equiv.helper` | `litmus/gen-exact-equiv/rewrite-helper.accept.prvb`, `litmus/gen-exact-equiv/helper-needs-exact.reject.prvb` |
 
@@ -417,7 +443,7 @@ and `gen.derive.model.relations` (derives write the members).
 | Floats (RFC 0060) | `f32`/`f64` cannot implement `ExactEquiv`; `Total<F>` can. RFC 0060's relation impls gain the members. |
 | Ownership and permissions | None. |
 | Erasure and runtime behavior | Logical only; erased. Runtime `==` still calls `eq`, whose contract is unchanged. |
-| Modules, compilation and caching | std: once at toolchain build. User code: up to four small proofs per relation, plus the search rules. To be measured against the 5% rule in the build. |
+| Modules, compilation and caching | std: once at toolchain build. User code: up to four proofs per relation, `O(n^2)` arms for an enum of `n` variants, plus the search rules. To be measured against the 5% rule in the build. |
 | C interoperability | None. |
 | Diagnostics | Two P0225 messages of the form check go away. A false law is P0312 at its member; a missing member, or a missing impl a bound needs, is P0225. |
 | Trust model and Lean model | Removes an unlisted assumption (the form check and the std skip). No axiom, no Core primitive. There is no Lean model of elaboration's search: the rules are not trusted, since the kernel checks every term they produce; they are tested by the litmus examples. The Lean typer reference loses its copy of the form check. TRUST.md gains a line that search applies law members and adds no trust. |
