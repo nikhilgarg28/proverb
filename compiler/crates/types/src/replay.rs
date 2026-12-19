@@ -252,7 +252,10 @@ impl ResidentBodies {
             self.declarations = Some(saved);
             return;
         };
-        if sigs.project_positions(change, &saved.positions).is_none() {
+        if sigs
+            .project_positions(change, &saved.positions, resolved)
+            .is_none()
+        {
             self.snapshot = None;
             return;
         }
@@ -752,7 +755,7 @@ impl Revisions {
             write(&mut layout, &(module.package, &module.path, &module.files));
         }
         let mut function_headers = vec![None; world.items.len()];
-        for item in &world.items {
+        for item in world.items.iter() {
             write(
                 &mut layout,
                 &(&item.name, item.kind, item.vis, item.module, item.file),
@@ -977,7 +980,7 @@ impl Revisions {
                 write(&mut hash, &file.expanded_derives);
             }
         }
-        for item in &resolved.world.items {
+        for item in resolved.world.items.iter() {
             hash.update(&item.node.to_le_bytes());
         }
         for f in sigs.fns.iter() {

@@ -496,7 +496,7 @@ pub struct Sigs {
     #[serde(skip)]
     pub unreachable: Option<ItemId>,
     pub adts: crate::record::ItemTable<AdtSig>,
-    pub fns: crate::record::Table<FnSig, crate::record::FnKey>,
+    pub fns: crate::function_table::Functions,
     pub traits: crate::record::ItemTable<TraitSig>,
     pub fn_of_item: crate::record::ItemTable<FnId>,
     #[serde(with = "local_functions")]
@@ -545,26 +545,34 @@ pub struct Sigs {
 #[derive(Default)]
 pub(crate) struct PositionIndex {
     data: FastMap<FileId, Vec<ItemId>>,
-    functions: FastMap<FileId, Vec<usize>>,
+    anchors: std::sync::Arc<Vec<u32>>,
     filled: FastMap<FileId, Vec<(usize, usize)>>,
 }
 
 impl PositionIndex {
-    pub(crate) fn new(sigs: &Sigs, first: usize) -> Self {
+    pub(crate) fn new(sigs: &Sigs, first: usize, resolved: &Resolved) -> Self {
         let mut index = Self::default();
         for (&id, a) in &sigs.adts {
             index.data.entry(a.file).or_default().push(id);
         }
         let fns = sigs.fns.unrecorded();
+        let mut anchors = vec![0; first];
         for (i, f) in fns.iter().enumerate().skip(first) {
-            index.functions.entry(f.file).or_default().push(i);
+            anchors.push(
+                resolved
+                    .world
+                    .file(f.file)
+                    .parsed
+                    .tree
+                    .node(f.node)
+                    .span()
+                    .start,
+            );
             for (j, d) in f.filled.iter().enumerate() {
                 index.filled.entry(d.file).or_default().push((i, j));
             }
         }
-        for entries in index.functions.values_mut() {
-            entries.sort_by_key(|&i| fns[i].name_span.start);
-        }
+        index.anchors = std::sync::Arc::new(anchors);
         index
     }
 }
@@ -576,6 +584,7 @@ impl Sigs {
         &mut self,
         change: proverb_resolve::Displacement,
         index: &PositionIndex,
+        resolved: &Resolved,
     ) -> Option<()> {
         if !change.moves_bytes() {
             return Some(());
@@ -590,28 +599,13 @@ impl Sigs {
                 v.span = change.project(v.span)?;
             }
         }
-        if let Some(entries) = index.functions.get(&change.file()) {
-            let start = entries
-                .partition_point(|&i| self.fns.unrecorded()[i].name_span.start < change.old_end());
-            for &i in &entries[start..] {
-                let f = self.fns.get_mut(i)?;
-                f.name_span = change.project(f.name_span)?;
-                if let Some(span) = &mut f.ret_span {
-                    *span = change.project(*span)?;
-                }
-                for p in &mut f.params {
-                    p.span = change.project(p.span)?;
-                }
-                for n in &mut f.needs {
-                    n.span = change.project(n.span)?;
-                }
-            }
-        }
-        for &(i, j) in index.filled.get(&change.file()).into_iter().flatten() {
-            let filled = &mut self.fns.get_mut(i)?.filled[j];
-            filled.at = change.project(filled.at)?;
-        }
-        Some(())
+        self.fns.project(
+            index.anchors.clone(),
+            change.file(),
+            resolved.world.file(change.file()).parsed.tree.clone(),
+            index.filled.get(&change.file()).map_or(&[], Vec::as_slice),
+            change,
+        )
     }
 
     /// Save only the columns of a portable file shard. In particular,

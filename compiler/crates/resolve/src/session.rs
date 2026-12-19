@@ -33,10 +33,6 @@ impl Displacement {
         self.file
     }
 
-    pub fn old_end(self) -> u32 {
-        self.old.end
-    }
-
     pub fn moves_bytes(self) -> bool {
         self.old.end != self.end
     }
@@ -98,7 +94,7 @@ struct Inputs {
 }
 
 struct Snapshot {
-    items_by_file: Vec<Vec<usize>>,
+    anchors: Arc<Vec<u32>>,
     prefix: Arc<()>,
     inputs: Inputs,
     resolved: Arc<Resolved>,
@@ -212,16 +208,10 @@ impl ResolutionSession {
             }
             let movement = movement.map(|change| {
                 if change.moves_bytes() {
-                    let entries = &snapshot.items_by_file[change.file.0 as usize];
-                    let start = entries
-                        .partition_point(|&i| old.world.items[i].name_span.end <= change.old.start);
-                    for &i in &entries[start..] {
-                        let item = &mut old.world.items[i];
-                        item.name_span = change.project(item.name_span).expect("name outside body");
-                        for (_, span) in &mut item.variants {
-                            *span = change.project(*span).expect("variant outside body");
-                        }
-                    }
+                    let tree = parsed[change.file.0 as usize - start].tree.clone();
+                    old.world
+                        .items
+                        .advance(snapshot.anchors.clone(), change.file, tree);
                 }
                 let prior = old.epoch.replace(DeclarationEpoch(Arc::new(()))).unwrap();
                 (prior, change)
@@ -279,22 +269,23 @@ impl ResolutionSession {
         }
         let resolved = Arc::new(resolved);
         self.0 = clean.then(|| Snapshot {
-            items_by_file: {
-                let mut files = vec![vec![]; resolved.world.files.len()];
-                for (i, item) in resolved
+            anchors: Arc::new(
+                resolved
                     .world
                     .items
                     .iter()
-                    .enumerate()
-                    .skip(std.resolved().world.items.len())
-                {
-                    files[item.file.0 as usize].push(i);
-                }
-                for entries in &mut files {
-                    entries.sort_by_key(|&i| resolved.world.items[i].name_span.end);
-                }
-                files
-            },
+                    .map(|item| {
+                        resolved
+                            .world
+                            .file(item.file)
+                            .parsed
+                            .tree
+                            .node(item.node)
+                            .span()
+                            .start
+                    })
+                    .collect(),
+            ),
             prefix: std.identity.clone(),
             inputs,
             resolved: resolved.clone(),

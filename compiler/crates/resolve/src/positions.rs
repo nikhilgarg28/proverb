@@ -1,0 +1,145 @@
+//! Current positions for immutable declaration rows. An anchor is the
+//! original byte start of the declaration, indexed by its row number.
+//! Only a validated revision with stable node identities may advance it.
+use crate::{FileId, Item};
+use proverb_syntax::{Span, Tree, hash::FastMap};
+use std::sync::{
+    Arc, OnceLock,
+    atomic::{AtomicUsize, Ordering},
+};
+
+pub trait Anchored: Clone {
+    fn location(&self) -> (FileId, u32);
+    fn translate(&mut self, shift: impl Fn(Span) -> Span);
+}
+
+pub struct Positions<T> {
+    anchors: Arc<Vec<u32>>,
+    files: FastMap<FileId, Tree>,
+    cache: Cache<T>,
+    translated: AtomicUsize,
+}
+
+// Only allocate paths to the borrowed rows requested in this revision.
+// OnceLock keeps references stable across concurrent body checks.
+struct Cache<T> {
+    children: OnceLock<Box<[Cache<T>; 2]>>,
+    row: OnceLock<Box<T>>,
+}
+impl<T> Default for Cache<T> {
+    fn default() -> Self {
+        Self {
+            children: OnceLock::new(),
+            row: OnceLock::new(),
+        }
+    }
+}
+impl<T> Cache<T> {
+    fn at(&self, mut i: usize) -> &OnceLock<Box<T>> {
+        let mut page = self;
+        while i != 0 {
+            let children = page.children.get_or_init(Default::default);
+            i -= 1;
+            page = &children[i % 2];
+            i /= 2;
+        }
+        &page.row
+    }
+}
+
+impl<T: Anchored> Positions<T> {
+    pub fn advance(prior: Option<&Self>, anchors: Arc<Vec<u32>>, file: FileId, tree: Tree) -> Self {
+        let mut files = prior.map(|v| v.files.clone()).unwrap_or_default();
+        files.insert(file, tree);
+        Self {
+            anchors,
+            files,
+            cache: Cache::default(),
+            translated: AtomicUsize::new(0),
+        }
+    }
+
+    pub fn translated(&self) -> usize {
+        self.translated.load(Ordering::Relaxed)
+    }
+
+    pub fn get<'a>(&'a self, i: usize, row: &'a T) -> &'a T {
+        let (file, node) = row.location();
+        let Some(tree) = self.files.get(&file) else {
+            return row;
+        };
+        let start = tree.node(node).span().start;
+        let anchor = self.anchors[i];
+        if start == anchor {
+            return row;
+        }
+        self.cache.at(i).get_or_init(|| {
+            self.translated.fetch_add(1, Ordering::Relaxed);
+            let mut copy = Box::new(row.clone());
+            let shift = |p: u32| start + (p - anchor);
+            copy.translate(|s| Span::new(shift(s.start), shift(s.end)));
+            copy
+        })
+    }
+}
+
+impl Anchored for Item {
+    fn location(&self) -> (FileId, u32) {
+        (self.file, self.node)
+    }
+    fn translate(&mut self, shift: impl Fn(Span) -> Span) {
+        self.name_span = shift(self.name_span);
+        for (_, span) in &mut self.variants {
+            *span = shift(*span);
+        }
+    }
+}
+
+/// Names are collected before a session publishes its first revision.
+#[derive(Default, Clone)]
+pub struct Items {
+    rows: Vec<Item>,
+    positions: Option<Arc<Positions<Item>>>,
+}
+impl Items {
+    pub(crate) fn advance(&mut self, anchors: Arc<Vec<u32>>, file: FileId, tree: Tree) {
+        self.positions = Some(Arc::new(Positions::advance(
+            self.positions.as_deref(),
+            anchors,
+            file,
+            tree,
+        )));
+    }
+    pub fn translated(&self) -> usize {
+        self.positions.as_ref().map_or(0, |p| p.translated())
+    }
+    pub(crate) fn push(&mut self, row: Item) {
+        assert!(self.positions.is_none());
+        self.rows.push(row);
+    }
+    pub fn len(&self) -> usize {
+        self.rows.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+    pub fn get(&self, i: usize) -> Option<&Item> {
+        let row = self.rows.get(i)?;
+        Some(self.positions.as_ref().map_or(row, |p| p.get(i, row)))
+    }
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = &Item> + DoubleEndedIterator {
+        (0..self.rows.len()).map(|i| &self[i])
+    }
+}
+impl std::ops::Index<usize> for Items {
+    type Output = Item;
+    fn index(&self, i: usize) -> &Item {
+        self.get(i).expect("item index")
+    }
+}
+impl std::ops::IndexMut<usize> for Items {
+    fn index_mut(&mut self, i: usize) -> &mut Item {
+        assert!(self.positions.is_none());
+        &mut self.rows[i]
+    }
+}
