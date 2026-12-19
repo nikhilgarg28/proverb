@@ -1,6 +1,6 @@
 # RFC 0082: A sequential machine model, Corps, and the Heap
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/machine-model.md
 - **Supersedes:** none
 
