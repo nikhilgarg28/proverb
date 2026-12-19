@@ -1615,7 +1615,10 @@ fn associated_permission_bounds_follow_a_renamed_fungible_trait() {
         trait Pred { type Needs: Shareable; fn test(&self) -> bool needs(&Needs); }
     "#;
     let mut packages = proverb_resolve::with_std(PackageSource::from_example(source));
-    let std = packages.iter_mut().find(|p| p.standard).unwrap();
+    let std = packages
+        .iter_mut()
+        .find(|p| p.standard && p.name == "std")
+        .unwrap();
     for (_, text) in &mut std.files {
         *text = text.replace("Fungible", "Shareable");
     }
