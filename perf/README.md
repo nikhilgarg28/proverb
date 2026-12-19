@@ -911,3 +911,10 @@ send the replacement from the previous revision in memory. The default
 reads the new file from disk. Both runs include the runtime result check.
 The gates count body work and reuse. They do not bound file copies, span
 updates, source hashing or linking time.
+
+The linked runner key uses groups of 128 selected declarations per file.
+`selected-source-groups` reports retained and rehashed groups for the
+test target. A stable layout permits comparing each covered range with
+the previous source. Groups containing a displaced token are always
+rehashed. The digest includes every group in order for both one-shot
+and live builds. Both leaf gates require one rehashed group.

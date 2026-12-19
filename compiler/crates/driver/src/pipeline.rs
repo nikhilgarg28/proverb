@@ -1,3 +1,4 @@
+mod selection;
 use crate::{build_options::Options, timings::Timings};
 use proverb_syntax::{Code, Diagnostic, Source, Span};
 use std::path::{Path, PathBuf};
@@ -878,6 +879,7 @@ pub fn load(
 pub struct FrontendSession {
     pub(super) modules: ModuleParses,
     roots: Vec<RootSource>,
+    selected: Vec<selection::SelectedFile>,
     interface: Option<InterfaceRevision>,
     discovery: Option<(proverb_resolve::DeclarationEpoch, Vec<crate::testing::Test>)>,
     declarations: Option<(
@@ -966,9 +968,15 @@ pub fn load_in(
             cache.is_some() && !options.types && parsed.iter().all(|p| p.diags.is_empty());
         // Only a test target can consume a linked runner.
         if cacheable_sources && options.test_build {
-            frontend_key = Some(timings.measure("selected-source-key", || {
-                selected_source_key(&sources, &parsed, &organization)
-            }));
+            let (key, hits, reads) = timings.measure("selected-source-key", || {
+                let mut scratch = Vec::new();
+                let selected = session
+                    .as_mut()
+                    .map_or(&mut scratch, |(_, state)| &mut state.selected);
+                selected_source_key(&sources, &parsed, &organization, selected)
+            });
+            timings.reuse("selected-source-groups", hits, reads);
+            frontend_key = Some(key);
         }
         prefix = manifest_prefix(options, timings);
         let resolved = if let (Some((_, state)), Some(std)) = (session.as_mut(), prefix.as_deref())
@@ -1528,7 +1536,7 @@ pub fn load_in(
     }
     // Separate the runner namespace even if both pipelines read identical source.
     let frontend_key =
-        frontend_key.map(|key| blake3::derive_key("proverb chapter13 runner v1", &key));
+        frontend_key.map(|key| blake3::derive_key("proverb chapter13 runner v2", &key));
     // Use the same source partition for native object reuse as for
     // diagnostics. Generated functions without origins stay together.
     // A node-preserving edit of this exact parent keeps
@@ -1669,17 +1677,21 @@ fn selected_source_key(
     sources: &[proverb_resolve::PackageSource],
     parsed: &[proverb_syntax::Parsed],
     modules: &[Option<proverb_resolve::organization::ModuleInput>],
-) -> [u8; 32] {
+    selected: &mut Vec<selection::SelectedFile>,
+) -> ([u8; 32], usize, usize) {
     use crate::cache::encode;
     let mut hash = blake3::Hasher::new();
-    let mut files = parsed.iter().zip(modules);
+    selected.resize_with(parsed.len(), Default::default);
+    let (mut hits, mut reads) = (0, 0);
+    let mut files = parsed.iter().zip(modules).zip(selected);
     for source in sources {
         encode(
             &mut hash,
             &(&source.name, &source.shown_under, source.files.len()),
         );
         for (path, text) in &source.files {
-            let (parsed, module) = files.next().expect("module input has a selected tree");
+            let ((parsed, module), groups) =
+                files.next().expect("module input has a selected tree");
             let module = module
                 .as_ref()
                 .expect("manifest source has a module identity");
@@ -1692,17 +1704,12 @@ fn selected_source_key(
                     format_args!("{:?}", module.visibility).to_string(),
                 ),
             );
-            for item in parsed.tree.root().children() {
-                // Keep exact text of each selected declaration. Text outside
-                // the projection (including excluded sibling bodies) is irrelevant.
-                let text = item.text(text).as_bytes();
-                hash.update(&[item.kind() as u8]);
-                hash.update(&(text.len() as u64).to_le_bytes());
-                hash.update(text);
-            }
+            let work = groups.update(&parsed.tree, text, &mut hash);
+            reads += work;
+            hits += groups.len() - work;
         }
     }
-    *hash.finalize().as_bytes()
+    (*hash.finalize().as_bytes(), hits, reads)
 }
 
 impl Metadata {

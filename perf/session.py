@@ -104,6 +104,7 @@ def check_leaf_replay(row):
     n = row["functions"]
     for stage, expected in [
         ("module-revisions", [(0, 1), (1, 0)]),
+        ("selected-source-groups", [(n // 128, 1)]),
         ("root-projections", [(1, 0), (1, 0)]),
         ("interface-revisions", [(1, 0), (1, 0)]),
         ("source-bridge-index", [(1, 0), (1, 0)]),
