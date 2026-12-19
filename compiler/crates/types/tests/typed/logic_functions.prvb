@@ -5,8 +5,8 @@ enum S { A, B }
 
 logic fn cases(a: S, pr: S -> Prop, x: @(pr(S::A)), y: @(pr(S::B))) -> @(pr(a)) {
     match a {
-        h: S::A => { rewrite a => S::A using h; x },
-        h: S::B => { rewrite a => S::B using h; y },
+        h: S::A => { rewrite a => S::A by h; x },
+        h: S::B => { rewrite a => S::B by h; y },
     }
 }
 

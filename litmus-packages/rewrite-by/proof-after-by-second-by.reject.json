@@ -11,6 +11,7 @@
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "`e by p` ends the expression"
+    "contains": "another `by` follows it",
+    "stage": "syntax"
   }
 }

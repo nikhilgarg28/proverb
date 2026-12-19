@@ -347,7 +347,7 @@ fn spacing(k: Kind, p: Kind, c: Kind, inside: bool) -> Gap {
         || (k == WithPerms && c == Hash && p != Kind::Break)
         || (k == ByExpr && c == Ident)
         || (k == ProveExpr && c == Ident)
-        || (k == RewriteStmt && matches!(c, FatArrow | Using))
+        || (k == RewriteStmt && matches!(c, FatArrow | Ident))
     {
         return Wrap;
     }

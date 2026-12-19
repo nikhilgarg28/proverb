@@ -541,7 +541,7 @@ fn computation_uses_scoped_rewrites_and_checks_disjunctions() {
     for (name, before, after) in [
         (
             "opaque",
-            "rewrite identity(n) => n using prove!(identity(n) === unfold!(identity(n)));",
+            "rewrite identity(n) => n by prove!(identity(n) === unfold!(identity(n)));",
             "",
         ),
         ("false-alternatives", "2 <= 3", "4 <= 3"),
@@ -575,7 +575,8 @@ fn dependent_permission_results_erase_after_checking() {
 /// per input id in `tests/frozen` (their litmus copies may be migrated).
 fn frozen_source(id: &str) -> String {
     let path = format!("{}/tests/frozen/{id}.prvb", env!("CARGO_MANIFEST_DIR"));
-    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
+    let source = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    proverb_testkit::archived::rewrite_proofs_after_by(&source)
 }
 
 /// Every frozen program in `tests/frozen`, with its id.

@@ -2,4 +2,4 @@
 //~ spec: logic.facts.flow, logic.version
 
 logic fn model(n: Nat) -> Nat { n }
-fn keep(n: u32) -> (r: u32) gives(@(r === model(n))) { rewrite model(n) => (n) using prove!(model(n) === unfold!(model(n))); n } fn f(b:bool)->u32 { let mut x = if b { 7 } else { 9 }; let old = x; let h: @(x === old) = _; x = keep(11); prove(old === old) by h; old }
+fn keep(n: u32) -> (r: u32) gives(@(r === model(n))) { rewrite model(n) => (n) by prove!(model(n) === unfold!(model(n))); n } fn f(b:bool)->u32 { let mut x = if b { 7 } else { 9 }; let old = x; let h: @(x === old) = _; x = keep(11); prove(old === old) by h; old }

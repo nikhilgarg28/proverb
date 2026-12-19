@@ -290,20 +290,22 @@ impl P<'_> {
                 // (`ops.by.target`)
                 if plain_assign
                     && let Some(rhs) = rhs
+                    && !self.outer_by
                     && self.at_word(0, "by")
                 {
                     self.by_suffix(rhs, true);
                 }
                 lhs = self.close(m, AssignExpr);
-                if self.at_word(0, "by") {
+                if !self.outer_by && self.at_word(0, "by") {
                     lhs = self.by_suffix(lhs, true);
                 }
                 continue;
             }
             lhs = self.close(m, BinExpr);
         }
-        // `e by p` where an expression ends (`ops.by.where`)
-        if min == 0 && self.at_word(0, "by") {
+        // `e by p` where an expression ends (`ops.by.where`), unless the
+        // `by` is the construct's around this expression (`outer_by`)
+        if min == 0 && !self.outer_by && self.at_word(0, "by") {
             let head = self.no_struct;
             if head {
                 let span = self.tok(0).span();
@@ -330,14 +332,7 @@ impl P<'_> {
     fn by_suffix(&mut self, target: Closed, ends: bool) -> Closed {
         let m = self.open_before(target);
         self.bump(); // by
-        if self.at_any(&[Minus, Bang, Star, Amp, DotDot, DotDotEq, Move, Pipe]) {
-            self.expected("a proof after `by`: a name, a call, or a proof in parentheses");
-        } else {
-            let start = self.pos;
-            let procedure = self.at_procedure();
-            let proof = self.postfix_expr();
-            self.procedure(procedure, start, proof);
-        }
+        self.proof_after_by();
         let done = self.close(m, ByExpr);
         if ends && !self.at_any(&[Semi, Comma, RParen, RBracket, RBrace, Eof]) {
             let span = self.tok(0).span();
@@ -354,6 +349,80 @@ impl P<'_> {
             });
         }
         done
+    }
+
+    /// The proof after a `by` (`ops.by`): a postfix expression, `_`,
+    /// `compute` or `linear`. A `by` after it is not its own: a `prove!`
+    /// that is the proof takes none (`ops.by.where`).
+    fn proof_after_by(&mut self) {
+        if self.at_any(&[Minus, Bang, Star, Amp, DotDot, DotDotEq, Move, Pipe]) {
+            self.expected("a proof after `by`: a name, a call, or a proof in parentheses");
+        } else {
+            let start = self.pos;
+            let procedure = self.at_procedure();
+            let proof = self.with_outer_by(P::postfix_expr);
+            self.procedure(procedure, start, proof);
+        }
+    }
+
+    /// The proof of a rewrite, after its right side (`logic.rewrite.by`):
+    /// `by p`, or nothing for a hole. `using p` is the spelling Proverb no
+    /// longer has: it is reported with a fix that writes `by`, and the
+    /// proof is read as any expression, so nothing else is reported.
+    fn rewrite_proof(&mut self) {
+        if self.at_word(0, "by") {
+            self.bump();
+            self.proof_after_by();
+            if self.at_word(0, "by") {
+                let span = self.tok(0).span();
+                self.report(|_| {
+                    Diagnostic::new(
+                        codes::PROOF_ENDS,
+                        "a rewrite's proof ends the statement, but another `by` follows it",
+                        span,
+                        "after the proof",
+                    )
+                    .note("the `by` after a rewrite's right side gives the rewrite its proof")
+                    .help("put a proof that has its own `by` in parentheses: `by (prove!(P) by h)`")
+                });
+            }
+            return;
+        }
+        if !self.at(Using) {
+            return;
+        }
+        let using = self.tok(0).span();
+        self.bump();
+        let start = self.tok(0).start;
+        // a proof that `by` takes as written, or one that needs parentheses
+        let saved = self.save();
+        self.with_outer_by(P::postfix_expr);
+        let postfix = self.at(Semi);
+        if !postfix {
+            self.restore(saved);
+            self.expr();
+        }
+        let end = self.prev_end();
+        let text = self.text;
+        self.report(|_| {
+            let d = Diagnostic::new(
+                codes::OLD_SPELLING,
+                "a rewrite takes its proof after `by`",
+                using,
+                "not written so",
+            )
+            .note("`by` gives a proof; `using` enters a scope");
+            if postfix {
+                d.fix("write `by`", using, "by")
+            } else {
+                let proof = &text[start as usize..end as usize];
+                d.fix(
+                    "write `by`, with the proof in parentheses",
+                    Span::new(using.start, end),
+                    format!("by ({proof})"),
+                )
+            }
+        });
     }
 
     /// Whether the proof after `by` starts with the name of a procedure,
@@ -853,7 +922,10 @@ impl P<'_> {
                 } else {
                     self.expected("`(` and the proposition to prove");
                 }
-                if self.at_word(0, "by") {
+                // a `prove!` at the end of a rewrite's side, or that is a
+                // proof after `by`, leaves the `by` after it to that
+                // construct (`logic.rewrite.by`, `ops.by.where`)
+                if !self.outer_by && self.at_word(0, "by") {
                     self.bump();
                     let start = self.pos;
                     let procedure = self.at_procedure();
@@ -1523,10 +1595,9 @@ impl P<'_> {
                 self.bump();
                 self.expr();
                 self.expect(FatArrow, "`=>` and what to rewrite it to");
-                self.expr();
-                if self.eat(Using) {
-                    self.expr();
-                }
+                // a `by` after the right side is the rewrite's
+                self.with_outer_by(P::expr);
+                self.rewrite_proof();
                 self.end_of_stmt("after a `rewrite`");
                 self.close(m, RewriteStmt);
             }

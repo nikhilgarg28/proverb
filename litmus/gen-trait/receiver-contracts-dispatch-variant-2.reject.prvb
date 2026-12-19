@@ -13,13 +13,13 @@ impl Order for bool {
         a === true ==> b === true
     }
     logic fn refl(a: ModelOf<Self>) -> @(Self::below(a,a)) {
-        rewrite Self::below(a,a) => (a === true ==> a === true) using prove!(Self::below(a,a) === unfold!(Self::below(a,a)));
+        rewrite Self::below(a,a) => (a === true ==> a === true) by prove!(Self::below(a,a) === unfold!(Self::below(a,a)));
         _
     }
     fn compare(&self, b: &bool) -> (r: bool)
         gives(@((r === true ==> Self::below(self,b)) && (r === false ==> Self::below(b,self)))) {
-        rewrite Self::below(self,b) => (self === true ==> b === true) using prove!(Self::below(self,b) === unfold!(Self::below(self,b)));
-        rewrite Self::below(b,self) => (b === true ==> self === true) using prove!(Self::below(b,self) === unfold!(Self::below(b,self)));
+        rewrite Self::below(self,b) => (self === true ==> b === true) by prove!(Self::below(self,b) === unfold!(Self::below(self,b)));
+        rewrite Self::below(b,self) => (b === true ==> self === true) by prove!(Self::below(b,self) === unfold!(Self::below(b,self)));
         if self { true } else { b } //~ error[P0312]: no fact in scope proves what this needs
     }
 }

@@ -1,4 +1,4 @@
 //~ question: Do declared propositions build and match checked proofs?
 //~ spec: logic.prop.build, logic.prop.match
 
-prop Through(n:Nat) { At => { condition(n) } } logic fn condition(n:Nat)->Prop { n===0 } logic fn build()->@Through(0) { rewrite condition(0) => (0===0) using prove!(condition(0) === unfold!(condition(0))); Through::At @ _ }
+prop Through(n:Nat) { At => { condition(n) } } logic fn condition(n:Nat)->Prop { n===0 } logic fn build()->@Through(0) { rewrite condition(0) => (0===0) by prove!(condition(0) === unfold!(condition(0))); Through::At @ _ }

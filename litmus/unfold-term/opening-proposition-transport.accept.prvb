@@ -2,4 +2,4 @@
 //~ spec: logic.unfold.open, logic.rewrite
 
 logic fn le(a: Nat, b: Nat) -> Prop { a <= b }
-logic fn reflexive(n: Nat) -> @(le(n,n)) { rewrite le(n,n) => (n <= n) using prove!(le(n,n) === unfold!(le(n,n))); _ }
+logic fn reflexive(n: Nat) -> @(le(n,n)) { rewrite le(n,n) => (n <= n) by prove!(le(n,n) === unfold!(le(n,n))); _ }
