@@ -44,8 +44,9 @@ fn grammar_examples_cover_clean_syntax() {
         [true, true],
         "include both module and loose examples"
     );
-    // EOF is a sentinel. Invalid tokens, reserved spellings and error nodes
-    // cannot occur in a clean parse. Check the exact difference so a newly
+    // EOF is a sentinel. Invalid tokens, reserved spellings, error nodes and
+    // the old `perm` declaration (one error since RFC 0080) cannot occur in
+    // a clean parse. Check the exact difference so a newly
     // accepted spelling also has to leave this list.
     let missing: Vec<_> = Kind::ALL
         .iter()
@@ -55,7 +56,16 @@ fn grammar_examples_cover_clean_syntax() {
     use Kind::*;
     assert_eq!(
         missing,
-        [Unknown, Eof, Export, OldImport, OldInterface, Error],
+        [
+            Unknown,
+            Eof,
+            Export,
+            OldImport,
+            OldInterface,
+            Error,
+            PermItem,
+            PermWord
+        ],
         "add a formatted example for each uncovered kind to syntax/GRAMMAR.md"
     );
 }
