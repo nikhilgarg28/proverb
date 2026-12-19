@@ -1,6 +1,6 @@
 # RFC 0083: `ExactEquiv`, types whose `==` is `===`
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/exact-equivalence.md
 - **Supersedes:** none
 
