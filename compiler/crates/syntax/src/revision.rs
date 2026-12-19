@@ -1,0 +1,124 @@
+//! Keep the original token boundaries around a replacement. A complete,
+//! clean function ending at the same closing brace leaves the lexer and
+//! parser in the same state at the start of the unchanged suffix.
+use crate::{Kind, Parsed, Tree, parse_module};
+
+/// Try a single top-level function edit. The caller pairs a raw module
+/// parse with its exact source. Selection and expansion must run afterwards.
+pub fn reparse_module(before: &str, old: &Parsed, after: &str) -> Option<Parsed> {
+    if old.ordinals.is_some() || !old.diags.is_empty() || old.tree.is_empty() {
+        return None;
+    }
+    let delta =
+        i64::from(u32::try_from(after.len()).ok()?) - i64::from(u32::try_from(before.len()).ok()?);
+    let first = before
+        .bytes()
+        .zip(after.bytes())
+        .position(|(a, b)| a != b)?;
+    let item = old
+        .tree
+        .root()
+        .children()
+        .find(|n| n.span().end as usize > first)?;
+    let span = item.span();
+    let body = item.child(Kind::Block)?.span();
+    if item.kind() != Kind::FnItem || body.start as usize >= first || body.end != span.end {
+        return None;
+    }
+    let shift = |n: u32| u32::try_from(i64::from(n) + delta).ok();
+    let end = shift(span.end)? as usize;
+    if after.get(end.checked_sub(1)?..)? != before.get(span.end as usize - 1..)? {
+        return None;
+    }
+    let fragment = after.get(span.start as usize..end)?;
+    let new = parse_module(fragment);
+    let mut children = new.tree.root().children();
+    let replacement = children.next()?;
+    if !new.diags.is_empty()
+        || children.next().is_some()
+        || replacement.kind() != Kind::FnItem
+        || replacement.span().start != 0
+        || replacement.child(Kind::Block)?.span().end as usize != fragment.len()
+    {
+        return None;
+    }
+    let start = item.index();
+    let stop = item.end_index();
+    let len = old
+        .tree
+        .len()
+        .checked_sub((stop - start) as usize)?
+        .checked_add(new.tree.len() - 1)?;
+    let mut elems = Vec::with_capacity(len);
+    elems.extend_from_slice(&old.tree.elems[..start as usize]);
+    elems[0].end = shift(elems[0].end)?;
+    elems[0].next = u32::try_from(len).ok()?;
+    elems.extend_from_slice(&new.tree.elems[1..]);
+    for e in &mut elems[start as usize..] {
+        e.next += start - 1;
+        e.start += span.start;
+        e.end += span.start;
+    }
+    let next = elems.len() as u32;
+    for mut e in old.tree.elems[stop as usize..].iter().copied() {
+        e.next = next + (e.next - stop);
+        e.start = shift(e.start)?;
+        e.end = shift(e.end)?;
+        elems.push(e);
+    }
+    let mut comments = Vec::new();
+    comments.extend(
+        old.comments
+            .iter()
+            .copied()
+            .take_while(|c| c.end <= span.start),
+    );
+    for mut c in new.comments {
+        c.start += span.start;
+        c.end += span.start;
+        comments.push(c);
+    }
+    for mut c in old.comments.iter().copied().filter(|c| c.start >= span.end) {
+        c.start = shift(c.start)?;
+        c.end = shift(c.end)?;
+        comments.push(c);
+    }
+    Some(Parsed {
+        tree: Tree { elems },
+        comments,
+        diags: Vec::new(),
+        ordinals: None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn splice_matches_raw_module_including_comments_and_successor_offsets() {
+        let mut text =
+            "// α\nfn a() {}\n#[test] fn b() -> u32 { 12u32 } // end\nfn c() {}\n".to_owned();
+        let mut old = parse_module(&text);
+        let mut prev = "12u32";
+        for body in ["13u32", "// β\n let x = 4u32; x", "0u32", "{ 42u32 }"] {
+            let next = text.replace(prev, body);
+            let parsed = reparse_module(&text, &old, &next).unwrap();
+            assert_eq!(
+                parsed.encode_clean().unwrap(),
+                parse_module(&next).encode_clean().unwrap()
+            );
+            old = parsed;
+            text = next;
+            prev = body;
+        }
+        for next in [
+            text.replace("fn b", "fn d"),
+            text.replace(prev, "1u32 } fn d() {"),
+            text.replace(prev, "//"),
+            text.replace(prev, "let ="),
+            text.replace("fn c", "fn d").replace(prev, "3u32"),
+        ] {
+            assert!(reparse_module(&text, &old, &next).is_none());
+        }
+    }
+}
