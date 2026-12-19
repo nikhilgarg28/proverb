@@ -1351,3 +1351,16 @@ memory changed by −178 and −174 KiB respectively. These runs establish
 a selection allocation saving. End-to-end performance remains uncertain.
 The 128-callback incremental workload passed all 18 AOT and Jitter
 requests with differential checking.
+
+### M3-17 · Share the callable namespace in Core
+
+Measured 72cf83132 against 4cfcf76ed on the c0036c21c parent before
+the RFC 0080 step 8 refresh. Small Core instructions rose from
+655,397,478 to 656,128,652 (+0.11%). With 10,000 functions, two workers
+and 14 live edits per mode, median total chapter13-check across both
+targets went from 18.41 to 16.84 ms for AOT and 20.04 to 17.13 ms for
+Jitter. Paired median first-result deltas were +8.12 and −0.40 ms.
+The check stage improved, with no consistent end-to-end gain.
+All 72 differential requests on 128 functions with mixed edits passed.
+The parent subsequently removed trusted and record signatures, so
+these measurements describe the earlier four-source namespace only.
