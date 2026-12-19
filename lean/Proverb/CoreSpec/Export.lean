@@ -46,6 +46,7 @@ instance : FromJson Const where
     throw "not a constant"
 
 deriving instance ToJson, FromJson for ArithOp, CmpOp, OpMode, BitsOp, BytesOp, MemOp, Intrinsic, Mode, Len, CTy
+deriving instance ToJson, FromJson for Ev
 
 /-- A tuple type's `proofs` (RFC 0081) is left out when empty, so other
 programs keep their form: `strip` removes an empty one throughout a

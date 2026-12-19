@@ -46,7 +46,7 @@ inductive OperandUses : State Tm LT → Operand Tm LT → List (RPlace Tm × Mod
   | copy {S p rp T c} : PlaceOk K D S p rp T c → OperandUses S (.copy p) [(rp, .shr)]
   | move {S p rp T c} : PlaceOk K D S p rp T c → OperandUses S (.move p) [(rp, .val)]
   | const {S c} : OperandUses S (.const c) []
-  | fnAddr {S g Ts is} : OperandUses S (.fnAddr g Ts is) []
+  | fnAddr {S g Ts is es} : OperandUses S (.fnAddr g Ts is es) []
 
 /-- The parts of a tuple of places (`core.check.place-tuple`): each is a whole
 place that can be read (`&`) or written (`&mut`), with its type and content. -/
@@ -141,7 +141,7 @@ inductive Passes : State Tm LT → Target Tm LT → List (Arg Tm LT) → List (L
     List Tm → FnSig Tm LT → Inst Tm LT → State Tm LT → List (RPlace Tm × Tm) →
     List (RPlace Tm × Mode) → Prop
   | intro {S S1 f args largs us fs σ0 σ1 σ2 ws used held} :
-      D.sig f.callee = some fs →
+      D.sig f.callee f.evidence = some fs →
       Instantiates K D S.logic fs.typeParams fs.generic f σ0 →
       ClosedArgs K S fs f →
       (∀ e ∈ fs.needs.zip largs, e.1.name ∈ fs.closed → ∀ t, e.2 = .term t → TmClosed K S t) →
@@ -373,7 +373,7 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
   for the hold it is pinned to, and only the function the same
   implementation names for `exit`. -/
   | exitCall {S S2 S3 S3' S4 f fs x q rq Tq cq h R r binds us σ σ1 σ' ws used} :
-      D.sig f.callee = some fs → fs.scopeExit = true →
+      D.sig f.callee f.evidence = some fs → fs.scopeExit = true →
       h ∈ S.holds → h.name = x → h.entered = true →
       PlaceOk K D S q rq Tq cq → h.pinned = some rq → h.exitFn = some f →
       Passes K D
@@ -561,7 +561,7 @@ address, no call through a pointer, and a call only of an erased function
 inductive ErasedRVal : RVal Tm LT → Prop
   | use {o} : o.noStatic = true → ErasedRVal (.use o)
   | call {f args largs xs us fs} :
-      D.sig f.callee = some fs → fs.erased = true →
+      D.sig f.callee f.evidence = some fs → fs.erased = true →
       (∀ a ∈ args, a.noStatic = true) → (∀ a ∈ largs, a.noStatic = true) →
       ErasedRVal (.call f args largs xs us)
   | struct {T fs ts} : (∀ e ∈ fs, e.2.noStatic = true) → ErasedRVal (.struct T fs ts)
@@ -1061,7 +1061,7 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
   pinned to the hold: held by `&` until the exit call moves it. A pinned
   field leaves `v` open one level. -/
   | enter {J S S0 S1 S2 v f fs x key pin rq Tq cq facts exit σ1 h l t self P R σ0 σ' s} :
-      D.sig f.callee = some fs → fs.scopeEnter = some exit → fs.scopeExit = false → fs.results = 1 →
+      D.sig f.callee f.evidence = some fs → fs.scopeEnter = some exit → fs.scopeExit = false → fs.results = 1 →
       Instantiates K D S.logic fs.typeParams fs.generic f σ0 →
       ClosedArgs K S fs f →
       h ∈ S.holds → h.name = x → h.entered = false →

@@ -103,13 +103,14 @@ def bothSig : FnSig String LTy :=
 
 def decls : Decls String LTy where
   sig
-    | .fn "consume" => some consumeSig
-    | .fn "peek" => some peekSig
-    | .fn "sink" => some sinkSig
-    | .fn "both" => some bothSig
-    | _ => none
+    | .fn "consume", _ => some consumeSig
+    | .fn "peek", _ => some peekSig
+    | .fn "sink", _ => some sinkSig
+    | .fn "both", _ => some bothSig
+    | _, _ => none
   erasable _ := False
   implements _ _ := False
+  proves _ _ _ := False
   copy
     | .bool | .int _ _ _ => True
     | _ => False
@@ -178,7 +179,7 @@ example : FnChecks toy decls mainSig useOnce := by
   · apply RValOk.call
     · apply Passes.intro
       · rfl
-      · exact ⟨rfl, IndicesOk.nil, by simp [consumeSig]⟩
+      · exact ⟨rfl, trivial, rfl, IndicesOk.nil, by simp [consumeSig]⟩
       · exact ⟨fun _ _ h => absurd h List.not_mem_nil, fun _ _ h => absurd h List.not_mem_nil⟩
       · exact fun _ _ h => absurd h List.not_mem_nil
       · intro h; simp_all
@@ -466,7 +467,7 @@ example : FnChecks toy decls pairSig takeApart := by
   · apply RValOk.call
     · apply Passes.intro
       · rfl
-      · exact ⟨rfl, IndicesOk.nil, by simp [sinkSig]⟩
+      · exact ⟨rfl, trivial, rfl, IndicesOk.nil, by simp [sinkSig]⟩
       · exact ⟨fun _ _ h => absurd h List.not_mem_nil, fun _ _ h => absurd h List.not_mem_nil⟩
       · exact fun _ _ h => absurd h List.not_mem_nil
       · intro h; simp_all
@@ -577,7 +578,7 @@ example : FnChecks toy decls pickSig (callBoth ["pn"]) := by
   · apply RValOk.call
     · apply Passes.intro
       · rfl
-      · exact ⟨rfl, IndicesOk.nil, by simp [bothSig]⟩
+      · exact ⟨rfl, trivial, rfl, IndicesOk.nil, by simp [bothSig]⟩
       · exact ⟨fun _ _ h => absurd h List.not_mem_nil, fun _ _ h => absurd h List.not_mem_nil⟩
       · exact fun _ _ h => absurd h List.not_mem_nil
       · intro h; simp_all

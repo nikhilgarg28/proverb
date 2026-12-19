@@ -18,6 +18,7 @@ def oracle : Oracle String LTy where
   conv _ _ A B := A == B
   convTy _ _ T U := T == U
   implements _ _ := false
+  proves _ _ _ := false
   copy
     | .bool | .int _ _ _ => true
     | _ => false

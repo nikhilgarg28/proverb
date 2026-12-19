@@ -1601,7 +1601,7 @@ partial def operand : Operand KTm KTy → LM (Option IOperand)
     | .erased _ => pure none
     | .dyn .. => throwE (unsupported "a value of a type parameter where a scalar is needed")
   | .const c => do pure (some (← liftE (constant c)))
-  | .fnAddr g types _ => do
+  | .fnAddr g types _ _ => do
     let types ← types.mapM fun t => liftM (closeTy P t)
     pure (some (.function (← liftM (callee P g types))))
 

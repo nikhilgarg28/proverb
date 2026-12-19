@@ -77,6 +77,20 @@ inductive CTy (Tm LT : Type) where
       (body : CTy Tm LT)
   deriving Inhabited
 
+/-- Evidence that a requirement `X: I<B..; t..>` holds
+(`core.check.evidence`): an implementation by name, at its type parameters'
+types and its logical indices, with the evidence of its requirements (each
+bound of each of its type parameters, in declaration order); or a bound in
+scope, `k`-th of those its receiver has (a type parameter, or an associated
+type of one), followed along `via`, each step the position of a supertrait
+in the trait's list. Elaboration writes it; Core checks it and selects
+nothing. -/
+inductive Ev (Tm LT : Type) where
+  | impl (name : String) (types : List (CTy Tm LT)) (indices : List Tm) (reqs : List (Ev Tm LT))
+  | bound (recv : CTy Tm LT) (k : Nat) (via : List Nat)
+  deriving Inhabited
+
+
 /-- The name by which a trait value type's body writes its type binder `i`,
 `d` trait value types out (`core.any.type`). No source name has this form. -/
 def anyBinder (d i : Nat) : String := s!"%any{d}.{i}"
@@ -164,7 +178,7 @@ inductive Operand (Tm LT : Type) where
   | copy (p : Place Tm LT)
   | move (p : Place Tm LT)
   | const (c : Const)
-  | fnAddr (g : String) (types : List (CTy Tm LT)) (indices : List Tm)
+  | fnAddr (g : String) (types : List (CTy Tm LT)) (indices : List Tm) (evidence : List (Ev Tm LT) := [])
 end
 
 /-- `arg ::= o | &p | &mut p`. -/
@@ -197,6 +211,10 @@ structure Target (Tm LT : Type) where
   callee : Callee Tm LT
   types : List (CTy Tm LT) := []
   indices : List Tm := []
+  /-- The evidence for each bound of the callee's type parameters at
+  `types`, in declaration order, after, for a trait member, the receiver's
+  `Self: I` (`core.check.call`, `core.check.evidence`). -/
+  evidence : List (Ev Tm LT) := []
 
 /-- `r` of `core.syntax.statements`, without the closure. -/
 inductive RVal (Tm LT : Type) where

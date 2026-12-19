@@ -79,6 +79,11 @@ structure Inst (Tm LT : Type) where
   /-- The type parameters `types` instantiate, whose bounds say which
   dictionaries the logical variables of each stand for. -/
   params : List (TyParam Tm LT) := []
+  /-- The evidence for each parameter's bounds at its type, in declaration
+  order, by parameter: the dictionaries and associated types of the
+  parameter's logical variables are those it names
+  (`core.check.evidence`). -/
+  evidence : List (String × List (Ev Tm LT)) := []
 
 def Inst.bind (σ : Inst Tm LT) (x : String) (t : Tm) : Inst Tm LT :=
   { σ with terms := (x, t) :: σ.terms }
@@ -495,9 +500,12 @@ binder's bounds (`core.any.open`, `Stmt.openedScope`). -/
 structure Decls (Tm LT : Type) where
   /-- The signature of a function, a primitive operation or a trait member;
   a member's has Self and the trait's arguments replaced. -/
-  sig : Callee Tm LT → Option (FnSig Tm LT)
+  sig : Callee Tm LT → List (Ev Tm LT) → Option (FnSig Tm LT)
   /-- The type implements the trait at the bound's arguments. -/
   implements : CTy Tm LT → Bound Tm LT → Prop
+  /-- The evidence proves that the type meets the bound
+  (`core.check.evidence`). -/
+  proves : Ev Tm LT → CTy Tm LT → Bound Tm LT → Prop
   copy : CTy Tm LT → Prop
   /-- `core.ctx.own.cell`: discarded with no action. -/
   plain : CTy Tm LT → Prop
@@ -1066,14 +1074,44 @@ inductive IndicesOk (L : List (String × LT)) : Inst Tm LT → List Tm → List 
   | cons {σ σ' t ts y A ps} : K.hasType L t (K.subst σ A) →
       IndicesOk L (σ.bind y t) ts ps σ' → IndicesOk L σ (t :: ts) ((y, A) :: ps) σ'
 
+/-- The evidence a call gives each type parameter's bounds, in order: the
+bounds of the parameters in declaration order take `es` in turn. -/
+def evidenceFor (typeParams : List (TyParam Tm LT)) (es : List (Ev Tm LT)) :
+    List (String × List (Ev Tm LT)) :=
+  (typeParams.foldl (fun (acc : List (String × List (Ev Tm LT)) × List (Ev Tm LT)) q =>
+    (acc.1 ++ [(q.name, acc.2.take q.bounds.length)], acc.2.drop q.bounds.length)) ([], es)).1
+
+/-- A trait member call's first piece of evidence is its receiver's: it
+proves the full trait application (`core.check.trait`). The rest are the
+callee's bounds'. -/
+def Target.ownEvidence (f : Target Tm LT) : List (Ev Tm LT) :=
+  match f.callee with
+  | .member .. => f.evidence.drop 1
+  | .fn _ => f.evidence
+
+/-- A trait member call's receiver meets the trait by its first piece of
+evidence (`core.check.trait`, `core.check.evidence`). -/
+def SelfProved (f : Target Tm LT) : Prop :=
+  match f.callee with
+  | .member I (recv :: args) _ idx =>
+    ∃ e, f.evidence.head? = some e ∧ D.proves e recv { trait := I, args, indices := idx }
+  | .member .. => False
+  | .fn _ => True
+
 def Instantiates (L : List (String × LT)) (typeParams : List (TyParam Tm LT)) (generic : List (String × LT))
     (f : Target Tm LT) (σ : Inst Tm LT) : Prop :=
   f.types.length = typeParams.length ∧
-  IndicesOk K L { types := (typeParams.map TyParam.name).zip f.types, params := typeParams }
+  SelfProved D f ∧
+  -- one piece of evidence for each bound, in declaration order
+  f.ownEvidence.length = (typeParams.map (·.bounds.length)).sum ∧
+  IndicesOk K L
+    { types := (typeParams.map TyParam.name).zip f.types, params := typeParams
+      evidence := evidenceFor typeParams f.ownEvidence }
     f.indices generic σ ∧
   -- a bound's indices may name the logical parameters, so it is read under
-  -- the whole instantiation
-  (∀ e ∈ typeParams.zip f.types, ∀ b ∈ e.1.bounds, D.implements e.2 (K.substBound σ b)) ∧
+  -- the whole instantiation; each bound holds by its evidence
+  (∀ e ∈ ((typeParams.zip f.types).flatMap fun e => e.1.bounds.map fun b => (e.2, b)).zip f.ownEvidence,
+    D.proves e.2 e.1.1 (K.substBound σ e.1.2)) ∧
   -- a parameter bounded `Phantom` takes a Phantom type (`types.class.phantom`)
   (∀ e ∈ typeParams.zip f.types, e.1.phantom = true → D.phantom e.2)
 
@@ -1131,12 +1169,12 @@ inductive OperandOk : State Tm LT → Operand Tm LT → CTy Tm LT → Tm → Sta
       S.canWrite K rp → Writes K D S rp .moved S' →
       OperandOk S (.move p) T t S'
   | const {S c T} : ConstOk c T → OperandOk S (.const c) T (K.const c) S
-  | fnAddr {S g types indices sig R σ} :
-      D.sig (.fn g) = some sig → sig.erased = false → sig.needs = [] → sig.gives = [] →
+  | fnAddr {S g types indices es sig R σ} :
+      D.sig (.fn g) es = some sig → sig.erased = false → sig.needs = [] → sig.gives = [] →
       sig.ret = .owned R →
-      Instantiates K D S.logic sig.typeParams sig.generic ⟨.fn g, types, indices⟩ σ →
-      ClosedArgs K S sig ⟨.fn g, types, indices⟩ →
-      OperandOk S (.fnAddr g types indices)
+      Instantiates K D S.logic sig.typeParams sig.generic ⟨.fn g, types, indices, es⟩ σ →
+      ClosedArgs K S sig ⟨.fn g, types, indices, es⟩ →
+      OperandOk S (.fnAddr g types indices es)
         (if sig.cAbi then
           .externFn (sig.params.map fun q => K.substTy σ q.2.2) (K.substTy σ R)
         else

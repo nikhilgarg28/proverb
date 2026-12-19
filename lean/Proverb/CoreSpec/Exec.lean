@@ -27,6 +27,7 @@ deriving instance BEq for RPlace
 deriving instance BEq for CTy
 deriving instance BEq for Bound
 deriving instance BEq for TyParam
+deriving instance BEq for Ev
 deriving instance BEq for Callee
 deriving instance BEq for Target
 deriving instance BEq for Content
@@ -45,6 +46,8 @@ structure Oracle (Tm LT : Type) where
   /-- `Logic.same`. -/
   same : List (String × LT) → Tm → Tm → Bool := fun _ _ _ => false
   implements : CTy Tm LT → Bound Tm LT → Bool
+  /-- `Decls.proves`. -/
+  proves : Ev Tm LT → CTy Tm LT → Bound Tm LT → Bool
   copy : CTy Tm LT → Bool
   plain : CTy Tm LT → Bool
   /-- `Decls.anyType`. -/
@@ -453,10 +456,22 @@ def closedGives (S : State Tm LT) (closed : List String) (args : List (LArg Tm L
 def instantiate (L : List (String × LT)) (typeParams : List (TyParam Tm LT))
     (generic : List (String × LT)) (f : Target Tm LT) : Chk (Inst Tm LT) := do
   need (f.types.length == typeParams.length) (err "core.check.call" "the number of type arguments differs")
+  -- `SelfProved`
+  match f.callee with
+  | .member I (recv :: args) _ idx =>
+    let some e := f.evidence.head? | throw (err "core.check.evidence" "a member call has no evidence for its receiver")
+    need (O.proves e recv { trait := I, args, indices := idx })
+      (err "core.check.evidence" "the evidence for a member call's receiver does not prove its trait")
+  | .member .. => throw (err "core.check.trait" "a member call names no receiver")
+  | .fn _ => pure ()
+  let own := f.ownEvidence
+  need (own.length == (typeParams.map (·.bounds.length)).sum)
+    (err "core.check.evidence" "a call gives the wrong number of pieces of evidence")
   let types := (typeParams.map TyParam.name).zip f.types
-  let σ ← indices K O L { types, params := typeParams } f.indices generic
-  need ((typeParams.zip f.types).all fun e => e.1.bounds.all fun b => O.implements e.2 (K.substBound σ b))
-    (err "core.check.trait" "a type argument does not meet its bound")
+  let σ ← indices K O L { types, params := typeParams, evidence := evidenceFor typeParams own } f.indices generic
+  let reqs := (typeParams.zip f.types).flatMap fun e => e.1.bounds.map (e.2, ·)
+  need ((reqs.zip own).all fun e => O.proves e.2 e.1.1 (K.substBound σ e.1.2))
+    (err "core.check.evidence" "the evidence for a type argument's bound does not prove it")
   need ((typeParams.zip f.types).all fun e => !e.1.phantom || O.phantom e.2)
     (err "types.class.phantom" "a type argument bounded Phantom has a runtime representation")
   pure σ
@@ -640,14 +655,14 @@ def operand (S : State Tm LT) : Operand Tm LT → M Tm LT (CTy Tm LT × Tm × St
     let T ← constTy c
     need (!T.unsized) (err "core.ctx.unsized" "an unsized constant is not an operand")
     pure (T, K.const c, S)
-  | .fnAddr g types idx => do
-    let some sig := D.sig (.fn g) | throw (err "core.check.fn-address" s!"no function {g}")
+  | .fnAddr g types idx es => do
+    let some sig := D.sig (.fn g) es | throw (err "core.check.fn-address" s!"no function {g}")
     need (!sig.erased) (err "fn.erase.signature" "an erased function has no address")
     need (sig.needs.isEmpty && sig.gives.isEmpty)
       (err "core.check.fn-address" "the function has a needs or gives block")
     let .owned R := sig.ret | throw (err "core.check.fn-address" "the function yields places")
-    let σ ← instantiate K O S.logic sig.typeParams sig.generic ⟨.fn g, types, idx⟩
-    closedArgs K S sig ⟨.fn g, types, idx⟩
+    let σ ← instantiate K O S.logic sig.typeParams sig.generic ⟨.fn g, types, idx, es⟩
+    closedArgs K S sig ⟨.fn g, types, idx, es⟩
     let T : CTy Tm LT :=
       if sig.cAbi then
         .externFn (sig.params.map fun q => K.substTy σ q.2.2) (K.substTy σ R)
@@ -778,7 +793,7 @@ def passes (S : State Tm LT) (f : Target Tm LT) (as : List (Arg Tm LT)) (ls : Li
     (us : List Tm) :
     M Tm LT (FnSig Tm LT × Inst Tm LT × State Tm LT × List (RPlace Tm × Tm) ×
       List (RPlace Tm × Mode)) := do
-  let some fs := D.sig f.callee | throw (noSig f.callee)
+  let some fs := D.sig f.callee f.evidence | throw (noSig f.callee)
   let idx ← indicesHere K O S { types := (fs.typeParams.map TyParam.name).zip f.types, params := fs.typeParams } f.indices fs.generic
   let f := { f with indices := idx }
   let σ0 ← instantiate K O S.logic fs.typeParams fs.generic f
@@ -987,7 +1002,7 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
     pure (dest, t, S)
   | .use o => operand K D O S o
   | .call f as ls binds us => do
-    let some fs := D.sig f.callee | throw (noSig f.callee)
+    let some fs := D.sig f.callee f.evidence | throw (noSig f.callee)
     let S ← if fs.scopeExit then do
       -- `RValOk.exitCall`
       let [.shr (.loc x), .val (.move q)] := as
@@ -1724,7 +1739,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     let S1 ← releases K D O S x zs
     inRest <| checkStmt sig J S1 s
   | .enter v f x key pin facts s => do
-    let some fs := D.sig f.callee | throw (err "core.check.enter" "no such function")
+    let some fs := D.sig f.callee f.evidence | throw (err "core.check.enter" "no such function")
     let some exit := fs.scopeEnter | throw (err "core.check.enter" "the function does not implement Scope::enter")
     need (!fs.scopeExit && fs.results == 1) (err "core.check.enter" "enter returns one logical key")
     let σ0 ← instantiate K O S.logic fs.typeParams fs.generic f
@@ -1784,7 +1799,7 @@ def erasedRVal : RVal Tm LT → Chk Unit
   | .term _ => pure ()
   | .use o => noStatic o.noStatic
   | .call f as ls _ _ => do
-    let some fs := D.sig f.callee | throw (noSig f.callee)
+    let some fs := D.sig f.callee f.evidence | throw (noSig f.callee)
     need fs.erased (err "fn.erase.body" "a call of a function that is not erased")
     noStatic (as.all (·.noStatic) && ls.all (·.noStatic))
   | .callPtr .. => throw (err "fn.erase.body" "a call through a pointer")

@@ -249,11 +249,21 @@ def pairGetBody : S := .ret (.copy (.field (loc "x") "a")) []
 
 /-- `impl Flag for Pair { type Out = <out>; get = <f>; }` -/
 def flagImpl (out : Ty := .bool) (f : String := "pair_get") : Impl :=
-  { ty := pair, trait := "Flag", witness := star, assocTys := [("Out", out)], members := [("get", f)] }
+  { name := "flag_pair", ty := pair, trait := "Flag", witness := star, assocTys := [("Out", out)],
+    members := [("get", f)] }
 
-def getOf (T : Ty) (x : String) : S :=
+/-- The evidence elaboration writes for `T: Flag` here
+(`core.check.evidence`): the first bound at a type parameter, `Wrap<U>`'s
+implementation at `U` with `U`'s evidence, and `Pair`'s implementation
+for any other type, which proves nothing there. -/
+def flagEv : Ty → Ev
+  | .param a => .bound (.param a) 0 []
+  | .named "Wrap" [T] [] => .impl "flag_wrap" [T] [] [flagEv T]
+  | _ => .impl "flag_pair" [] [] []
+
+def getOf (T : Ty) (x : String) (ev : Ev := flagEv T) : S :=
   .var "r" .bool
-    (.assign (loc "r") (.call { callee := .member "Flag" [T] "get" } [.shr (loc x)] [] [] [])
+    (.assign (loc "r") (.call { callee := .member "Flag" [T] "get", evidence := [ev] } [.shr (loc x)] [] [] [])
       (.ret (.copy (loc "r")) []))
 
 /-- `fn main(p: Pair) -> bool { Flag::get<Pair>(&p) }` -/
@@ -279,7 +289,8 @@ def idOutBody : S := .ret (.move (loc "x")) [.term (refl (.var "T::Flag::Out") (
 /-- `let r = id_out::<Pair>(true); r`, with the fact at `Pair::Out = bool`. -/
 def idOutCaller (b : Bool) : S :=
   .var "r" .bool
-    (.assign (loc "r") (.call { callee := .fn "id_out", types := [pair] } [.val (.const (.bool b))] [] ["pf"] [])
+    (.assign (loc "r") (.call { callee := .fn "id_out", types := [pair], evidence := [flagEv pair] }
+        [.val (.const (.bool b))] [] ["pf"] [])
       (.ret (.copy (loc "r")) []))
 
 /-- A program-level case: the declarations it changes, its `main`, and the
@@ -312,7 +323,7 @@ def wrapOf (T : Ty) : Ty := .named "Wrap" [T] []
 
 /-- `impl<T: Flag> Flag for Wrap<T> { type Out = bool; get = wrap_get; }`. -/
 def wrapImpl (ps : List TyParam := [{ name := "T", bounds := ["Flag"] }]) (ty : Ty := wrapOf (.param "T")) : Impl :=
-  { typeParams := ps, ty, trait := "Flag", witness := star, assocTys := [("Out", .bool)],
+  { name := "flag_wrap", typeParams := ps, ty, trait := "Flag", witness := star, assocTys := [("Out", .bool)],
     members := [("get", "wrap_get")] }
 
 /-- `fn wrap_get<T: Flag>(x: &Wrap<T>) -> bool { true }`. -/
@@ -363,7 +374,14 @@ def genericImplCases : List TraitCase :=
       sig := { params := [("p", .val, recv)], ret := .owned .bool }, body := getOf recv "p", expect }
   [ case_ "a member called at an instance of a generic implementation" (wrapOf pair) "ok",
     case_ "a member called at a nested instance of a generic implementation" (wrapOf (wrapOf pair)) "ok",
-    case_ "a generic implementation whose bound does not hold" (wrapOf .bool) "core.check.trait",
+    case_ "a generic implementation whose bound does not hold" (wrapOf .bool) "core.check.evidence",
+    { case_ "generic implementation evidence at another type argument" (wrapOf pair) "core.check.evidence" with
+      body := getOf (wrapOf pair) "p" (.impl "flag_wrap" [.bool] [] [flagEv pair]) },
+    { case_ "generic implementation evidence missing its requirement's" (wrapOf pair) "core.check.evidence" with
+      body := getOf (wrapOf pair) "p" (.impl "flag_wrap" [pair] [] []) },
+    { case_ "generic implementation evidence whose requirement's evidence is wrong" (wrapOf pair)
+        "core.check.evidence" with
+      body := getOf (wrapOf pair) "p" (.impl "flag_wrap" [pair] [] [.impl "flag_wrap" [pair] [] [flagEv pair]]) },
     case_ "a generic implementation overlapping a concrete one" (wrapOf pair) "core.check.trait"
       (impls := [flagImpl, wrapImpl, { wrapImpl [] (wrapOf pair) with members := [("get", "pair_get")] }]),
     case_ "a generic implementation whose function does not take its parameters first" (wrapOf pair)
@@ -377,7 +395,7 @@ def genericImplCases : List TraitCase :=
       gives := [("pf", .ty (eq boolTy (v "result") (v "T::Flag")))] }
   let dictCall (T : Ty) : S :=
     .var "r" .bool
-      (.assign (loc "r") (.call { callee := .fn "dict_of", types := [T] } [] [] ["pf"] [])
+      (.assign (loc "r") (.call { callee := .fn "dict_of", types := [T], evidence := [flagEv T] } [] [] ["pf"] [])
         (.ret (.copy (loc "r")) [.term (v "pf")]))
   let dictCase (name : String) (witness : KTm) (claim : KTm) (expect : String) : TraitCase :=
     { name, impls := [flagImpl, { wrapImpl with witness }], structs := [wrapDecl]
@@ -419,7 +437,7 @@ def taggedTrait : TraitDecl :=
 
 /-- `impl<; a: Nat> Tagged<; a> for Owned<; a> { tag = owned_tag; }`. -/
 def taggedImpl (traitIndices : List KTm := [v "a"]) (ty : Ty := ownedOf (v "a")) : Impl :=
-  { indices := [("a", .ty (c "Nat"))], ty, trait := "Tagged", witness := star, traitIndices,
+  { name := "tagged_owned", indices := [("a", .ty (c "Nat"))], ty, trait := "Tagged", witness := star, traitIndices,
     members := [("tag", "owned_tag")] }
 
 /-- `fn owned_tag<; a: Nat>(x: &Owned<; a>) -> bool { x.b }`. -/
@@ -438,10 +456,17 @@ def taggedAnySig : Sig :=
   { typeParams := [{ name := "T", bounds := ["Tagged"] }], params := [("x", .shr, .param "T")],
     ret := .owned .bool }
 
+/-- The evidence for `T: Tagged<; _>` here: the first bound at a type
+parameter, `Owned<; n>`'s implementation at `n` (`core.check.evidence`). -/
+def tagEv : Ty → Ev
+  | .named "Owned" [] [n] => .impl "tagged_owned" [] [n] []
+  | T => .bound T 0 []
+
 /-- `Tagged<T; i>::tag(&x)`. -/
 def tagOf (T : Ty) (i : KTm) (x : String) : S :=
   .var "r" .bool
-    (.assign (loc "r") (.call { callee := .member "Tagged" [T] "tag" [i] } [.shr (loc x)] [] [] [])
+    (.assign (loc "r") (.call { callee := .member "Tagged" [T] "tag" [i], evidence := [tagEv T] }
+        [.shr (loc x)] [] [] [])
       (.ret (.copy (loc "r")) []))
 
 /-- Logical indices of traits and implementations (`core.check.trait`,
@@ -460,7 +485,7 @@ def indexCases : List TraitCase :=
   -- `tagged_at::<Owned<; 3>; i>(&p)`
   let taggedAt (i : KTm) : S :=
     .var "r" .bool
-      (.assign (loc "r") (.call { callee := .fn "tagged_at", types := [ownedOf (.nat 3)], indices := [i] }
+      (.assign (loc "r") (.call { callee := .fn "tagged_at", types := [ownedOf (.nat 3)], indices := [i], evidence := [tagEv (ownedOf (.nat 3))] }
           [.shr (loc "p")] [] [] [])
         (.ret (.copy (loc "r")) []))
   let concrete : Sig := { params := [("p", .val, ownedOf (.nat 3))], ret := .owned .bool }
@@ -470,20 +495,20 @@ def indexCases : List TraitCase :=
   [ case_ "a member called at the indices its implementation's head fixes" concrete
       (tagOf (ownedOf (.nat 3)) (.nat 3) "p") "ok",
     case_ "a member called at a trait index its implementation's head does not agree with" concrete
-      (tagOf (ownedOf (.nat 3)) (.nat 4) "p") "core.check.trait",
+      (tagOf (ownedOf (.nat 3)) (.nat 4) "p") "core.check.evidence",
     case_ "a member called through a bound at its indices" (generic [v "b"])
       (tagOf (.param "T") (v "b") "x") "ok",
     case_ "a member called through a bound at other indices" (generic [v "b"])
-      (tagOf (.param "T") (.nat 0) "x") "core.check.trait",
+      (tagOf (.param "T") (.nat 0) "x") "core.check.evidence",
     case_ "a generic function whose bound names its index, called at the implementation's index"
       concrete (taggedAt (.nat 3)) "ok",
     case_ "a generic function whose bound names its index, called at another index"
-      concrete (taggedAt (.nat 4)) "core.check.trait",
+      concrete (taggedAt (.nat 4)) "core.check.evidence",
     case_ "a bound that gives none of its trait's indices" concrete
       (.var "r" .bool
-        (.assign (loc "r") (.call { callee := .fn "tagged_any", types := [ownedOf (.nat 3)] }
+        (.assign (loc "r") (.call { callee := .fn "tagged_any", types := [ownedOf (.nat 3)], evidence := [tagEv (ownedOf (.nat 3))] }
             [.shr (loc "p")] [] [] [])
-          (.ret (.copy (loc "r")) []))) "core.check.trait",
+          (.ret (.copy (loc "r")) []))) "core.check.evidence",
     case_ "two implementations whose heads differ only in indices" concrete
       (tagOf (ownedOf (.nat 3)) (.nat 3) "p") "core.check.trait"
       (impls := [taggedImpl, { taggedImpl [.nat 1] (ownedOf (.nat 1)) with indices := [] }]),
@@ -501,7 +526,8 @@ def strictTrait (supers : List Bound := ["Flag"]) : TraitDecl :=
   { name := "Strict", interface := .lam (.sort 1) boolTy, supers }
 
 def strictImpl (ps : List TyParam := []) (ty : Ty := pair) : Impl :=
-  { typeParams := ps, ty, trait := "Strict", witness := star }
+  { name := if ps.isEmpty then "strict_pair" else "strict_wrap", typeParams := ps, ty, trait := "Strict",
+    witness := star }
 
 /-- Supertraits (`core.check.trait`): a bound brings its supertraits, and an
 implementation needs one of each supertrait for its type. -/
@@ -509,10 +535,10 @@ def superCases : List TraitCase :=
   let strictT : List TyParam := [{ name := "T", bounds := ["Strict"] }]
   let base : TraitCase :=
     { name := "", traits := [strictTrait], impls := [flagImpl, strictImpl], sig := boundSig ["Strict"],
-      body := getOf (.param "T") "x", expect := "ok" }
+      body := getOf (.param "T") "x" (.bound (.param "T") 0 [0]), expect := "ok" }
   [ { base with name := "a member of a supertrait called through a bound" },
     { base with name := "a member of a trait called through a bound on another trait"
-                traits := [strictTrait []], expect := "core.check.trait" },
+                traits := [strictTrait []], expect := "core.check.evidence" },
     { base with name := "an implementation whose type does not implement its supertrait"
                 impls := [strictImpl], sig := concreteSig, body := getOf pair "p", expect := "core.check.trait" },
     { base with name := "a generic implementation whose supertrait holds through its bound"
@@ -532,7 +558,7 @@ def sureTrait (supers superDicts : List Bound := ["Flag"]) : TraitDecl :=
 
 /-- `impl Sure for Pair`: its witness proves the flag of `Pair`'s `Flag`
 implementation is `true`. -/
-def sureImpl : Impl := { ty := pair, trait := "Sure", witness := refl boolTy star }
+def sureImpl : Impl := { name := "sure_pair", ty := pair, trait := "Sure", witness := refl boolTy star }
 
 /-- Supertrait dictionaries in an interface (`core.check.trait`): the
 witness is checked at the dictionary of the implementation of the
@@ -540,7 +566,7 @@ supertrait, and a bound's dictionary is typed at the bound's own. -/
 def superDictCases : List TraitCase :=
   let base : TraitCase :=
     { name := "", traits := [sureTrait], impls := [flagImpl, sureImpl], sig := boundSig ["Sure"],
-      body := getOf (.param "T") "x", expect := "ok" }
+      body := getOf (.param "T") "x" (.bound (.param "T") 0 [0]), expect := "ok" }
   [ { base with name := "an interface over a supertrait's dictionary, through a bound" },
     { base with name := "an implementation whose witness holds at the supertrait's witness"
                 sig := concreteSig, body := getOf pair "p" },
@@ -557,10 +583,11 @@ def fixedSig (bound : Bound := { trait := "Flag", bindings := [("Out", .bool)] }
   { typeParams := [{ name := "T", bounds := [bound] }], params := [("x", .val, outOf (.param "T"))]
     ret := .owned .bool }
 
-/-- `let r = fixed::<T>(true); r`. -/
-def fixedCall (T : Ty) : S :=
+/-- `let r = fixed::<T>(true); r`, with the evidence of `fixed`'s bound. -/
+def fixedCall (T : Ty) (ev : Ev := flagEv T) : S :=
   .var "r" .bool
-    (.assign (loc "r") (.call { callee := .fn "fixed", types := [T] } [.val (.const (.bool true))] [] [] [])
+    (.assign (loc "r") (.call { callee := .fn "fixed", types := [T], evidence := [ev] }
+        [.val (.const (.bool true))] [] [] [])
       (.ret (.copy (loc "r")) []))
 
 /-- Equality bounds `T: Flag<Out = bool>` (`core.ty.assoc`,
@@ -583,11 +610,17 @@ def bindingCases : List TraitCase :=
                 body := retBool true, expect := "core.check.copy" },
     { base with name := "a call where the implementation gives the type the bound fixes"
                 body := fixedCall pair },
+    { base with name := "a call missing its bound's evidence"
+                body := .var "r" .bool (.assign (loc "r")
+                  (.call { callee := .fn "fixed", types := [pair] } [.val (.const (.bool true))] [] [] [])
+                  (.ret (.copy (loc "r")) []))
+                expect := "core.check.evidence" },
     { base with name := "a call where the implementation gives another type than the bound fixes"
-                impls := [flagImpl (.int 8 false false)], expect := "core.check.trait" },
+                impls := [flagImpl (.int 8 false false)], expect := "core.check.evidence" },
     { base with name := "an associated type a supertrait's bound fixes"
                 traits := [strictFixed], impls := [flagImpl, strictImpl]
-                fns := [("pair_get", pairGetSig), ("fixed", fixedSig "Strict")] },
+                fns := [("pair_get", pairGetSig), ("fixed", fixedSig "Strict")]
+                body := fixedCall pair (.impl "strict_pair" [] [] []) },
     { base with name := "an implementation whose supertrait's bound fixes another type"
                 traits := [strictFixed], impls := [flagImpl (.int 8 false false), strictImpl]
                 fns := [("pair_get", pairGetSig), ("fixed", fixedSig "Strict")]
@@ -608,10 +641,11 @@ names no function for a member uses the trait's default. -/
 def defaultCases : List TraitCase :=
   let call : S :=
     .var "r" .bool
-      (.assign (loc "r") (.call { callee := .member "Dflt" [pair] "get" } [.shr (loc "p")] [] [] [])
+      (.assign (loc "r") (.call { callee := .member "Dflt" [pair] "get", evidence := [.impl "dflt_pair" [] [] []] }
+          [.shr (loc "p")] [] [] [])
         (.ret (.copy (loc "r")) []))
   let base : TraitCase :=
-    { name := "", traits := [dfltTrait], impls := [flagImpl, { ty := pair, trait := "Dflt", witness := star }]
+    { name := "", traits := [dfltTrait], impls := [flagImpl, { name := "dflt_pair", ty := pair, trait := "Dflt", witness := star }]
       fns := [("pair_get", pairGetSig), ("dflt_get", dfltGetSig)]
       bodies := [("pair_get", pairGetBody), ("dflt_get", retBool true)]
       sig := concreteSig, body := call, expect := "ok" }
@@ -632,12 +666,27 @@ def pickTrait : TraitDecl :=
   { name := "Pick", interface := .lam (.sort 1) (.lam (.sort 1) boolTy), params := ["R"]
     members := [("pick", { params := [("x", .shr, .param "Self")], ret := .owned .bool })] }
 
+def pickName : Ty → String
+  | .int w signed size => s!"pick_{if signed then "i" else "u"}{if size then "size" else toString w}"
+  | .tuple _ => "pick_tuple"
+  | .named n _ _ => s!"pick_{n}"
+  | _ => "pick"
+
 def pickImpl (R : Ty) : Impl :=
-  { ty := pair, trait := "Pick", witness := star, args := [R], members := [("pick", "pair_get")] }
+  { name := pickName R, ty := pair, trait := "Pick", witness := star, args := [R],
+    members := [("pick", "pair_get")] }
+
+/-- The evidence for `T: Pick<R>` here: the first bound at a type
+parameter, else `Pair`'s implementation at `R` (`core.check.evidence`). -/
+def pickEv (T R : Ty) : Ev :=
+  match T with
+  | .param _ => .bound T 0 []
+  | _ => .impl (pickName R) [] [] []
 
 def pickOf (T R : Ty) (x : String) : S :=
   .var "r" .bool
-    (.assign (loc "r") (.call { callee := .member "Pick" [T, R] "pick" } [.shr (loc x)] [] [] [])
+    (.assign (loc "r") (.call { callee := .member "Pick" [T, R] "pick", evidence := [pickEv T R] }
+        [.shr (loc x)] [] [] [])
       (.ret (.copy (loc "r")) []))
 
 def pickCase (name : String) (bound : List Bound) (T R : Ty) (x : String) (expect : String)
@@ -766,6 +815,26 @@ def traitCases : List TraitCase := [
   pickTuple (tupleSnapshot (intConst 0 8 false)) "core.check.trait"
     "an implementation's witness at a tuple argument is not its snapshot",
   { name := "a member called at a concrete receiver", sig := concreteSig, body := getOf pair "p", expect := "ok" },
+  -- Evidence (`core.check.evidence`): every check is a substitution and an
+  -- equality, and the receiver of implementation evidence is not abstract.
+  { name := "evidence naming no implementation", sig := concreteSig,
+    body := getOf pair "p" (.impl "flag_none" [] [] []), expect := "core.check.evidence" },
+  { name := "evidence naming an implementation of another trait", traits := [strictTrait],
+    impls := [flagImpl, strictImpl], sig := concreteSig,
+    body := getOf pair "p" (.impl "strict_pair" [] [] []), expect := "core.check.evidence" },
+  { name := "implementation evidence at a type parameter whose bound holds", impls := [flagImpl],
+    sig := boundSig ["Flag"], body := getOf (.param "T") "x" (.impl "flag_pair" [] [] []),
+    expect := "core.check.evidence" },
+  { name := "a bound's evidence past its bounds", sig := boundSig ["Flag"],
+    body := getOf (.param "T") "x" (.bound (.param "T") 1 []), expect := "core.check.evidence" },
+  { name := "a bound's evidence along a path with no supertrait", sig := boundSig ["Flag"],
+    body := getOf (.param "T") "x" (.bound (.param "T") 0 [0]), expect := "core.check.evidence" },
+  { name := "a bound's evidence for another type parameter",
+    sig := { boundSig ["Flag"] with typeParams := [{ name := "T", bounds := ["Flag"] }, { name := "U", bounds := ["Flag"] }] },
+    body := getOf (.param "T") "x" (.bound (.param "U") 0 []), expect := "core.check.evidence" },
+  { name := "a member call with no evidence", sig := concreteSig,
+    body := .var "r" .bool (.assign (loc "r") (.call { callee := .member "Flag" [pair] "get" } [.shr (loc "p")] [] [] [])
+      (.ret (.copy (loc "r")) [])), expect := "core.check.evidence" },
   pickValued (.nat 0) (.nat 0) "ok"
     "an implementation's witness has the interface at its argument",
   pickValued (apps (c "Int.ofNat") [.nat 0]) (.nat 0) "core.check.trait"
@@ -778,17 +847,17 @@ def traitCases : List TraitCase := [
   pickCase "a member called through a bound with an argument" [{ trait := "Pick", args := [u8] }]
     (.param "T") u8 "x" "ok",
   pickCase "a member called through a bound at another argument" [{ trait := "Pick", args := [u8] }]
-    (.param "T") (.int 16 false false) "x" "core.check.trait",
+    (.param "T") (.int 16 false false) "x" "core.check.evidence",
   pickCase "a member at a concrete receiver and an implemented argument" [] pair (.int 16 false false) "p" "ok"
     (sig := concreteSig),
   pickCase "a member at a concrete receiver and an argument with no implementation" [] pair (.int 32 false false)
-    "p" "core.check.trait" (sig := concreteSig),
+    "p" "core.check.evidence" (sig := concreteSig),
   { name := "a member called at a receiver with no implementation", impls := [], sig := concreteSig,
-    body := getOf pair "p", expect := "core.check.trait" },
+    body := getOf pair "p", expect := "core.check.evidence" },
   { name := "a member called through a bound", sig := boundSig ["Flag"], body := getOf (.param "T") "x",
     expect := "ok" },
   { name := "a member called at a type parameter without the bound", sig := boundSig [],
-    body := getOf (.param "T") "x", expect := "core.check.trait" },
+    body := getOf (.param "T") "x", expect := "core.check.evidence" },
   { name := "an associated type is the implementation's", sig := outSig, body := retBool true, expect := "ok" },
   { name := "an associated type given as another type", impls := [flagImpl (.int 8 false false)], sig := outSig,
     body := retBool true, expect := "core.check.return" },
@@ -809,7 +878,7 @@ def traitCases : List TraitCase := [
       (sig := concreteSig) with
     impls := [flagImpl, pickImpl (.int 64 true false), pickImpl (.int 64 true true)] },
   { pickCase "a pointer-sized integer is not the fixed-width one" [] pair (.int 64 true true) "p"
-      "core.check.trait" (sig := concreteSig) with
+      "core.check.evidence" (sig := concreteSig) with
     impls := [flagImpl, pickImpl (.int 64 true false)] },
   { name := "a value of an associated type of a type parameter",
     fns := [("pair_get", pairGetSig), ("id_out", idOutSig)],
@@ -1678,13 +1747,13 @@ def dropCases : List TraitCase :=
     { name, traits := [familyDecl], impls := [], expect
       sig := { boundSig ["Family"] with params := [("x", .val, .bool)] }
       fns := [("fixed", { boundSig ["Flag"] with params := [("x", .val, .bool)] })]
-      bodies := [("fixed", retBool true)], body := fixedCall out }
+      bodies := [("fixed", retBool true)], body := fixedCall out (.bound out 0 []) }
   -- `fn main<T: Family>(x: &T::Out) -> bool { Flag::get<T::Out>(&x) }`:
   -- an abstract receiver that is an associated type dispatches by the
   -- bound its trait declares on it.
   let callOut (name : String) (familyDecl : TraitDecl) (expect : String) : TraitCase :=
     { name, traits := [familyDecl], expect
-      sig := { boundSig ["Family"] with params := [("x", .shr, out)] }, body := getOf out "x" }
+      sig := { boundSig ["Family"] with params := [("x", .shr, out)] }, body := getOf out "x" (.bound out 0 []) }
   -- `fn main<T: Family>(x: &T::Out) -> T::Out { copy x }` (`gen.assoc.copy`)
   let copyOut (name : String) (familyDecl : TraitDecl) (expect : String) : TraitCase :=
     { name, traits := [familyDecl], expect
@@ -1700,11 +1769,11 @@ def dropCases : List TraitCase :=
     supplyCopy "an associated value declared Copy that is Copy" .bool "ok",
     supplyCopy "an associated value declared Copy that is not" (.named "Ticket" [] []) "core.check.trait",
     callOut "a member called at a projected type carrying its bound" bounded "ok",
-    callOut "a member called at a projected type with no declared bound" (family false) "core.check.trait",
+    callOut "a member called at a projected type with no declared bound" (family false) "core.check.evidence",
     supply "an associated value meeting its bound" pair "ok",
     supply "an associated value missing its bound" u8 "core.check.trait",
     useOut "a projected type carrying its bound" bounded "ok",
-    useOut "a projected type with no declared bound" (family false) "core.check.trait",
+    useOut "a projected type with no declared bound" (family false) "core.check.evidence",
     projection "a default Discard projection dropped" false "ok",
     -- `fn main<T: Family>(x: T::Out) {}`: a Copy projection is plain,
     -- so it ends with no drop (`gen.assoc.copy`, `core.ctx`)

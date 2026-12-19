@@ -179,7 +179,7 @@ partial def operand : Operand KTm KTy → String
   | .copy p => "copy " ++ place p
   | .move p => "move " ++ place p
   | .const c => const c
-  | .fnAddr g tys is => "fn " ++ g ++ generics (tys.map ty) (is.map term)
+  | .fnAddr g tys is _ => "fn " ++ g ++ generics (tys.map ty) (is.map term)
 end
 
 def places (ps : List (Place KTm KTy)) : String := "(" ++ commas (ps.map place) ++ ")"

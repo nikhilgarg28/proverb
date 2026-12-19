@@ -454,7 +454,7 @@ partial def place (P : Kernel.Program) (fr : Frame) : Place KTm KTy → M Bindin
 partial def operand (P : Kernel.Program) (fr : Frame) : Operand KTm KTy → M (List Cell)
   | .copy p | .move p => do read P (← place P fr p)
   | .const c => pure (constCells c)
-  | .fnAddr g ts _ => pure [.fn g (ts.map (close P fr))]
+  | .fnAddr g ts _ _ => pure [.fn g (ts.map (close P fr))]
 
 partial def read (P : Kernel.Program) : Binding → M (List Cell)
   | .at l T _ => do readCells l (← sizeM P T)
