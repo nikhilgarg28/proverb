@@ -1561,6 +1561,20 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             // an unknown argument cannot construct a checked indexed shape.
             return self.unknown();
         }
+        // `types.param.index` (RFC 0080): any other variable (an earlier
+        // parameter, field or named result) or a named constant may stand
+        // for an opaque index too, known as written as for any logical
+        // index (`logical_argument`). A generic parameter of another type
+        // is still not one.
+        if binding.is_some_and(|decl| self.generics.iter().all(|p| p.decl != decl))
+            || last_segment(arg)
+                .and_then(|name| self.reader.def(self.file, name.index()))
+                .is_some_and(|d| {
+                    matches!(d, Def::Item(id) if self.reader.item(id).kind == ItemKind::Const)
+                })
+        {
+            return self.logical_argument(arg);
+        }
         let expected = &self.reader.item(expected).name;
         self.error(Diagnostic::new(
             codes::MISMATCH,

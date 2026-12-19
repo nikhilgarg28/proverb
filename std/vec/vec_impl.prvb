@@ -22,13 +22,14 @@ struct Vec<T: ?Discard, A: Allocator = Global> {
     len: usize,
     cap: usize,
     fits: @(len <= cap),
-    // the elements, and the cells that hold them
-    items: List<Snap<T>>,
-    counted: @(logical::len(items) === len),
+    // the cells: the first `len` full, the rest empty
+    l: Nat,
+    counted: @(l === len),
     c: Nat,
     capped: @(c === cap),
     cells: Grants<T, a, c, FULL>,
-    filled: @(cells.slots === append(inits(items), repeat(snap!(Slot::Uninit), c - len))),
+    full: @(all_init(logical::take(cells.slots, l))),
+    empty: @(skip(cells.slots, l) === repeat(snap!(Slot::Uninit), c - l)),
     // the block they were made from, and the allocator that takes it back
     n: Nat,
     sized: @(n === c * size_of<T>()),
@@ -38,20 +39,28 @@ struct Vec<T: ?Discard, A: Allocator = Global> {
     from: @(rest.origin() === A::id()),
 }
 
-// Full cells holding `l`, in order.
-logic fn inits<T: ?Discard>(l: List<Snap<T>>) -> List<Snap<Slot<T>>> {
+// Every cell holds a value.
+logic fn all_init<T: ?Discard>(l: List<Snap<Slot<T>>>) -> Prop {
+    match l {
+        List::Nil => true,
+        List::Cons(s, more) => matches!(s, Slot::Init(_)) && all_init(more),
+    }
+}
+
+// The values the cells hold, in order.
+logic fn values<T: ?Discard>(l: List<Snap<Slot<T>>>) -> List<Snap<T>> {
     match l {
         List::Nil => List::Nil,
-        List::Cons(x, more) => {
-            let s: Snap<Slot<T>> = Slot::Init(x);
-            List::Cons(s, inits(more))
+        List::Cons(s, more) => match s {
+            Slot::Init(v) => List::Cons(v, values(more)),
+            Slot::Uninit => values(more),
         },
     }
 }
 
 impl<T: ?Discard, A: Allocator> Vec<T, A> {
     logic fn elems(self: Snap<Self>) -> List<Snap<T>> {
-        self.items
+        values(logical::take(self.cells.slots, self.l))
     }
 
     fn new() -> (v: Self) gives(@(Self::elems(snap!(v)) === List::Nil)) {
@@ -68,13 +77,14 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
             at: _,
             len: 0,
             cap,
-            fits: _,
-            items: List::Nil,
+            l: 0,
             counted: _,
+            fits: _,
             c: cap,
             capped: _,
             cells,
-            filled: _,
+            full: _,
+            empty: _,
             n: 0,
             sized: _,
             rest,
@@ -116,8 +126,8 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
         let (_, back) = join(range(cell), tail);
         let (_, cells) = join(front, back);
         self.cells = cells;
-        self.items = append(self.items, List::Cons(snap!(x), List::Nil));
         self.len = i + 1;
+        self.l = i + 1;
         Ok(())
     }
 
@@ -143,8 +153,8 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
         let (_, back) = join(range(cell), tail);
         let (_, cells) = join(front, back);
         self.cells = cells;
-        self.items = logical::take(self.items, i);
         self.len = i;
+        self.l = i;
         Some(x)
     }
 
@@ -152,10 +162,7 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
         needs(@(i < len(Self::elems(snap!(self)))))
         gives(@(snap!(e) === get(Self::elems(snap!(self)), i)))
     {
-        // PENDING: reading one cell of a borrowed run needs a borrowed
-        // split (`Grants::at`, RFC 0090 Q4), since `split_at` takes the
-        // run by value and the vector is only borrowed here.
-        { .. }
+        self.ptr.via_at(&self.cells, i)
     }
 
     fn at_mut(&mut self, i: usize) -> (e: &mut T)
@@ -164,7 +171,9 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
             @(snap!(e) === get(Self::elems(snap!(self)), i)),
             @(Self::elems(snap!(final!(self))) === set(Self::elems(snap!(self)), i, snap!(final!(e)))),
         )
-    { .. }
+    {
+        self.ptr.via_at_mut(&mut self.cells, i)
+    }
 
     fn deinit(self) needs(alloc: &mut A, @(Self::elems(snap!(self)) === List::Nil)) {
         let Vec { cap, raw, raw_at, cells, rest, .. } = self;
