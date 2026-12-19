@@ -18,6 +18,7 @@ pub(crate) mod repo;
 mod rfc;
 mod runtime;
 mod stdgen;
+mod syntax_fmt;
 mod term_store;
 mod unfolding;
 
@@ -942,6 +943,7 @@ fn pr_check(
     let at_base = |path: &str| git(root, &["show", &format!("{merge_base}:{path}")]);
     rfc::pr_check(root, &changed, &at_base, &mut errors, &mut expectation);
     decisions::pr_check(&changed, &mut errors);
+    syntax_fmt::pr_check(root, &merge_base, &changed, &mut errors);
 
     // Decided examples.
     for (status, path) in &changed {

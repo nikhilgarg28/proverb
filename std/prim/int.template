@@ -9,9 +9,31 @@
 // is declared by `mod.std.builtin`.
 
 use std::logical::{pow, pow_int, pow2, shl, shr, count_finite, widen};
-use std::ops::{Assurance, Add, Sub, Mul, Div, Rem, Shl, Shr, BitAnd, BitOr, BitXor, Neg, Not,
-    AddAssign, SubAssign, MulAssign, DivAssign, RemAssign, ShlAssign, ShrAssign,
-    BitAndAssign, BitOrAssign, BitXorAssign};
+use std::ops::{
+    Assurance,
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+    Shl,
+    Shr,
+    BitAnd,
+    BitOr,
+    BitXor,
+    Neg,
+    Not,
+    AddAssign,
+    SubAssign,
+    MulAssign,
+    DivAssign,
+    RemAssign,
+    ShlAssign,
+    ShrAssign,
+    BitAndAssign,
+    BitOrAssign,
+    BitXorAssign,
+};
 use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};
 
 impl {T} {

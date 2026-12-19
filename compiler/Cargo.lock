@@ -1030,6 +1030,7 @@ dependencies = [
  "proverb-core",
  "proverb-elab",
  "proverb-erase",
+ "proverb-fmt",
  "proverb-package",
  "proverb-resolve",
  "proverb-store",
@@ -1043,6 +1044,8 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
+ "similar",
+ "tempfile",
  "tokio",
  "toml",
  "toml_edit",
@@ -1080,6 +1083,14 @@ dependencies = [
  "proverb-work",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "proverb-fmt"
+version = "0.0.0"
+dependencies = [
+ "proverb-syntax",
+ "unicode-width",
 ]
 
 [[package]]
@@ -1360,6 +1371,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
+name = "similar"
+version = "2.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bbbb5d9659141646ae647b42fe094daf6c6192d1620870b449d9557f748b2daa"
+
+[[package]]
 name = "siphasher"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1572,6 +1589,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 
 [[package]]
+name = "unicode-width"
+version = "0.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ca718471876992059f251e33aafc334346ada08042b7661dd1fe313a9bced557"
+
+[[package]]
 name = "url"
 version = "2.5.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1684,6 +1707,7 @@ dependencies = [
  "proverb-core",
  "proverb-elab",
  "proverb-erase",
+ "proverb-fmt",
  "proverb-resolve",
  "proverb-std",
  "proverb-store",

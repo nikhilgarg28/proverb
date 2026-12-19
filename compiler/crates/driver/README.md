@@ -581,3 +581,35 @@ still involves comparison and applying retained solutions. A changed
 body still incurs global validation, relinking and interface checks.
 An interface hit requires the identical immutable linked program and
 the same mapping from generated report functions to exported names.
+
+## Formatting
+
+```sh
+proverb fmt
+proverb fmt --all --check
+proverb fmt --diff src/
+proverb fmt --loose example.prvb
+proverb fmt --stdin-filename src/main.prvb - < src/main.prvb
+```
+
+With no arguments, format the nearest package. At a virtual workspace root
+or with `--all`, include listed workspace members. Outside a package, start
+in the current directory. Explicit directories select `.prvb` files recursively.
+Directory discovery skips symlinks, build and dependency directories,
+generated sources and `//~` fixtures. Pass a fixture by name to format it.
+Regenerate generated files from their templates.
+
+A directory may contain `.proverbfmtignore` with one literal relative
+file or directory path per line. Blank lines and lines starting with
+`#` are ignored. Rules apply when traversing that directory. Explicit
+paths start a fresh scan. Without a manifest, the default scan includes
+nested packages. A package scan stops at nested manifest boundaries.
+
+The default parser supports explicit modules. Use `--loose` for legacy
+programs. A dash reads stdin and writes formatted source to stdout.
+`--stdin-filename` supplies the diagnostic name. Use `--diff` for a unified
+diff or `--check` for a list of files that would change. Both leave source
+untouched and return 1 if changes are needed. Success returns 0. Errors
+return 2 and leave the affected file alone. Other files can still be formatted.
+
+See [proverb-fmt](../fmt/README.md) for layout rules and preservation checks.

@@ -12,6 +12,7 @@ mod tests {
         let counter = Counter::new();
         assert(counter.value() == 0u32);
     }
+
     #[test]
     fn default_counter() -> TestResult {
         let counter = Counter::new();

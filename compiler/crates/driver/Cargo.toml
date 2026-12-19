@@ -17,6 +17,9 @@ proverb-store = { path = "../store" }
 proverb-codegen = { path = "../codegen" }
 proverb-backend-cranelift = { path = "../backend_cranelift" }
 proverb-syntax = { path = "../syntax" }
+proverb-fmt = { path = "../fmt" }
+similar = "2"
+tempfile = "3"
 proverb-resolve = { path = "../resolve" }
 proverb-types = { path = "../types" }
 proverb-elab = { path = "../elab" }

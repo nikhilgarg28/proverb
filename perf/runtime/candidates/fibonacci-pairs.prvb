@@ -9,5 +9,9 @@ pub extern fn bench(n: u32) -> u32 {
         b = a + b;
         remaining = remaining - 1;
     }
-    if half * 2 == n { a } else { b }
+    if half * 2 == n {
+        a
+    } else {
+        b
+    }
 }

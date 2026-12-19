@@ -18,15 +18,21 @@ pub trait IntoTestFailure {
 }
 
 impl Termination for () {
-    fn report(self) -> Report { Report::Passed }
+    fn report(self) -> Report {
+        Report::Passed
+    }
 }
 
 impl IntoTestFailure for TestFailure {
-    fn into_test_failure(self) -> TestFailure { self }
+    fn into_test_failure(self) -> TestFailure {
+        self
+    }
 }
 
 impl IntoTestFailure for u32 {
-    fn into_test_failure(self) -> TestFailure { TestFailure { code: self } }
+    fn into_test_failure(self) -> TestFailure {
+        TestFailure { code: self }
+    }
 }
 
 impl<T: ?Discard + Termination, E: ?Discard + IntoTestFailure> Termination for Result<T, E> {

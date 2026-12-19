@@ -12,6 +12,7 @@ proverb-codegen = { path = "../crates/codegen" }
 proverb-core = { path = "../crates/core" }
 proverb-store = { path = "../crates/store" }
 proverb-syntax = { path = "../crates/syntax" }
+proverb-fmt = { path = "../crates/fmt" }
 proverb-resolve = { path = "../crates/resolve" }
 proverb-types = { path = "../crates/types" }
 proverb-elab = { path = "../crates/elab" }
