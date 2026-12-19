@@ -53,25 +53,54 @@ pub(super) fn stable_imports(patch: &chapter13::LinkedPatch, ir: &Program) -> bo
         .all(|(id, old)| same_import(old, &ir.functions[id]))
 }
 
-// Body verification reads types and projections, static types and callable
-// signatures by dense index. Initializers and foreign publication have
-// their own checks. Both arenas must have validated parameter slots first.
-fn same_body_inputs(old: &Program, p: &Program) -> bool {
+// Successful type lookups stay valid on extension because check_types
+// rejects duplicate keys. Body checking reads field types, never a
+// struct's publication linkage. Foreign validation runs independently.
+fn stable_types(old: &Program, p: &Program) -> bool {
     old.target == p.target
-        && old.types == p.types
-        && old.structs == p.structs
-        && old.enums == p.enums
+        && p.types.starts_with(&old.types)
+        && p.enums.starts_with(&old.enums)
+        && p.structs.len() >= old.structs.len()
         && old
-            .statics
+            .structs
             .iter()
-            .map(|s| s.ty)
-            .eq(p.statics.iter().map(|s| s.ty))
-        && old.functions.len() == p.functions.len()
-        && old
-            .functions
-            .iter()
-            .zip(&p.functions)
-            .all(|(a, b)| same_signature(a, b))
+            .zip(&p.structs)
+            .all(|(a, b)| a.fields == b.fields)
+}
+
+// Both arenas have validated parameter slots. A body reads only the
+// signatures and static types at its own direct references. In particular
+// a function address reads the same signature as a direct call.
+fn changed_bodies(old: &Program, p: &Program) -> Vec<usize> {
+    let functions: Vec<_> = old
+        .functions
+        .iter()
+        .enumerate()
+        .map(|(i, a)| p.functions.get(i).is_none_or(|b| !same_signature(a, b)))
+        .collect();
+    let statics: Vec<_> = old
+        .statics
+        .iter()
+        .enumerate()
+        .map(|(i, a)| p.statics.get(i).is_none_or(|b| a.ty != b.ty))
+        .collect();
+    let changed = functions.contains(&true) || statics.contains(&true);
+    let mut dirty = Vec::new();
+    for (i, f) in p.functions.iter().enumerate() {
+        let mut check = old.functions.get(i) != Some(f);
+        if changed && !check {
+            references(f, |r| {
+                check |= match r {
+                    Reference::Function(id) => functions[id],
+                    Reference::Static(id) => statics[id],
+                };
+            });
+        }
+        if check {
+            dirty.push(i);
+        }
+    }
+    dirty
 }
 
 fn check_types(p: &Program, valid_ty: impl Fn(TypeId) -> Result<()>) -> Result<TypeIndex> {
@@ -305,17 +334,8 @@ fn verify_program(
     } else {
         previous
             .map(|v| &*v.program)
-            .filter(|old| same_body_inputs(old, p))
-            .map(|old| {
-                std::borrow::Cow::Owned(
-                    old.functions
-                        .iter()
-                        .zip(&p.functions)
-                        .enumerate()
-                        .filter_map(|(i, (a, b))| (a != b).then_some(i))
-                        .collect::<Vec<_>>(),
-                )
-            })
+            .filter(|old| stable_types(old, p))
+            .map(|old| std::borrow::Cow::Owned(changed_bodies(old, p)))
     };
     let jobs = dirty.as_ref().map_or(p.functions.len(), |ids| ids.len());
     for result in map_items(jobs, threads, |job| {

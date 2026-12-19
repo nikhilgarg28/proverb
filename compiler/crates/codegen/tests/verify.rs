@@ -794,6 +794,12 @@ fn published_bodies_depend_on_their_code_and_the_types_of_imports() {
         let expected = VerifiedProgram::new(p.clone(), 1).err().unwrap();
         assert_eq!(publish(p).err().unwrap(), expected);
     };
+    let mut removed = p.clone();
+    removed.functions.pop();
+    reject(removed);
+    let mut removed = p.clone();
+    removed.statics.clear();
+    reject(removed);
     let mut edited = p.clone();
     edited.functions[1].statements[0] = Stmt::Return(Operand::U32(17));
     assert_eq!(publish(edited.clone()).unwrap().1, 1);
@@ -812,4 +818,52 @@ fn published_bodies_depend_on_their_code_and_the_types_of_imports() {
     reject(p.clone());
     p.statics[0].ty = TypeId(1);
     reject(p);
+}
+
+#[test]
+fn relink_retains_only_bodies_with_stable_imports() {
+    use proverb_codegen::VerifiedProgram;
+    let mut p = program();
+    let mut target = p.functions[0].clone();
+    target.name = "target".into();
+    p.functions.push(target);
+    let mut address = p.functions[0].clone();
+    address.name = "address".into();
+    address.result = TypeId(p.types.len());
+    p.types.push(p.functions[1].pointer_type());
+    address.statements[0] = Stmt::Return(Operand::Function(1));
+    p.functions.push(address);
+    p.statics.push(Static {
+        name: "data".into(),
+        ty: TypeId(0),
+        init: vec![Operand::U32(1)],
+    });
+    let old = VerifiedProgram::new(p.clone(), 1).unwrap();
+    let publish = |p: Program| VerifiedProgram::publish(p.into(), Some(&old), 2);
+    let reject = |p: Program| {
+        let expected = VerifiedProgram::new(p.clone(), 1).err().unwrap();
+        assert_eq!(publish(p).err().unwrap(), expected);
+    };
+    let mut extended = p.clone();
+    extended.types.push(Type::Char);
+    let mut extra = p.functions[0].clone();
+    extra.name = "extra".into();
+    extended.functions.push(extra);
+    assert_eq!(publish(extended.clone()).unwrap().1, 3);
+    extended.functions[3].statements[0] = Stmt::Return(Operand::Bool(false));
+    reject(extended);
+
+    let mut changed = p.clone();
+    changed.statics[0].ty = TypeId(1);
+    changed.statics[0].init = vec![Operand::Bool(true)];
+    assert_eq!(publish(changed.clone()).unwrap().1, 3);
+    changed.functions[1].params.push(Param {
+        mode: Mode::Value,
+        local: LocalId(0),
+    });
+    reject(changed.clone());
+    changed.functions.pop();
+    assert_eq!(publish(changed).unwrap().1, 1);
+    p.functions.pop();
+    assert_eq!(publish(p).unwrap().1, 2);
 }

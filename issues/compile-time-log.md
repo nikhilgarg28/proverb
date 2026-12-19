@@ -1477,3 +1477,26 @@ only resolved nine units even with those extra callbacks. These counts
 measure possible reductions in work. Verification still performs full
 erasure plus an additional projection, and adds no artifact hits to
 the live tables.
+
+### M5-16 · Verify runtime bodies after a signature edit
+
+Compared with 5046263d7 in release sessions with two jobs and
+`--verify-incremental`. Each compiler ran an initial request and
+five edits with each of AOT and Jitter. All 48 reports across both
+workloads and compilers matched. Count checks separately for the
+production and test targets.
+
+- In the 18-function signature probe, generate 16 unchanged functions
+  returning their ordinal as u32. Alternate the last helper between
+  `leaf(_x:u32)` and `leaf(_x:bool)`, returning 10000 plus the revision
+  number as u32. The report returns Err of leaf applied to 42u32 or true.
+  Each edit retained 579 of 582 test body checks, up from zero. The
+  production target retained zero of 575 in both builds. Its direct
+  publication releases the prior image and cannot compare full links.
+- With `perf/session.py --functions 18 --samples 5 --edit-generic-edge`,
+  both compilers retained 576 of 577 production and 582 of 583 test
+  checks on every edit.
+
+The signature probe measures invalidation. Concurrent tests and fresh
+differential checks make these runs unsuitable for latency comparisons.
+Full links still validate the complete type table and initializers.

@@ -229,8 +229,11 @@ actual parameter locals and result types match, check only those bodies.
 Otherwise check every body. No caller supplies the change list.
 
 A full link, an unrelated predecessor or a plain `publish` request
-compares the target, ordered runtime types, aggregates, static types and
-function signatures after checking all local indices. If these inputs
-match, identical functions in the same slots keep their checks. Check
-the remaining functions in parallel and report errors in program order.
+checks all local indices and initializers. The target and existing type
+slots must agree, including struct fields and enum definitions. Appending
+unique types preserves every successful lookup. If any callable signature
+or static type changed or disappeared, walk references in identical
+functions at unchanged slots. Recheck each one that uses a changed slot,
+including calls, function addresses and static places. Check all new or
+edited bodies. Parallel checks report errors in program order.
 The driver reports retained checks as `verified-ir-body`.
