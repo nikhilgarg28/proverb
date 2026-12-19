@@ -2020,3 +2020,8 @@ artificially inflated job counts. Also ran 70 mixed edits per mode with
 and without fresh comparison and six moving edits per mode with fresh
 comparison. Fresh comparison bypasses several reuse paths. The ordinary
 runs exercise reuse against the expected execution result.
+
+In the small cold control the Chapter 13 checker took 102.57 → 99.01 ms
+with one worker and 78.98 → 74.46 ms with default workers. Erasure took
+3.61 → 3.56 and 2.81 → 2.08 ms respectively. These wall times do not
+measure the CI instruction budget.
