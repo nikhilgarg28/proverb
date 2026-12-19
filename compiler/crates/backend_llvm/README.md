@@ -12,6 +12,14 @@ Other backends and `check` do not load LLVM. The version is checked before
 initializing the target. Rust builds need neither LLVM development headers
 nor `llvm-config`; the small C API boundary is isolated in `src/llvm.rs`.
 
+In release builds for baseline x86-64, a small loop filling a fixed
+array of at least 256 elements from a wrapping multiply and add by
+constants can request 16-way unrolling. The matcher requires a single
+indexed store and a proved unit step of the same index. A constant right
+shift of the generated word is allowed. LLVM still checks legality.
+No memory, range or overflow assumptions follow from matching the loop.
+See the [measurements and size costs](../../../perf/runtime/STREAMING.md).
+
 `emit` performs shared backend preparation; `emit_prepared` reuses it.
 `emit_executable_prepared` additionally requires the sealed entry token from
 checked core. Both compilation profiles accept the same concrete runtime IR,

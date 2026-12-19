@@ -166,6 +166,101 @@ fn candidate(p: &Program, layouts: &[Layout], id: usize, slot: usize, top: u32) 
     (same == 1 && (1..=2).contains(&down)).then_some(Rank { slot, top, expand })
 }
 
+/// Baseline x86-64 often unrolls these loops only twice. More iterations
+/// expose independent products of the same input after reassociation.
+/// This only requests unrolling. LLVM must establish any simplifications.
+pub(super) fn affine_fill(p: &Program, f: &Function, block: &[StmtId]) -> bool {
+    let Some((last, body)) = block.split_last() else {
+        return false;
+    };
+    if body.len() > 20 || !matches!(f.statements[last.0], Stmt::Continue(_)) {
+        return false;
+    }
+    let mut body = body
+        .iter()
+        .map(|i| &f.statements[i.0])
+        .filter(|s| !matches!(s, Stmt::End(_)));
+    let (
+        Some(Stmt::Assign(product, mul)),
+        Some(Stmt::Assign(sum, add)),
+        Some(Stmt::Assign(state, Value::Use(Operand::Read(next)))),
+    ) = (body.next(), body.next(), body.next())
+    else {
+        return false;
+    };
+    if state.as_local().is_none()
+        || next != sum
+        || !constant_op(p, mul, Op::Mul, state)
+        || !constant_op(p, add, Op::Add, product)
+    {
+        return false;
+    }
+    let (
+        Some(Stmt::Assign(index, Value::Use(Operand::Read(updated)))),
+        Some(Stmt::Assign(
+            tmp,
+            Value::Prim(
+                Op::Add,
+                Overflow::Proved,
+                Operand::Read(i),
+                Operand::Integer {
+                    value: IntegerValue::Unsigned(1),
+                    ..
+                },
+            ),
+        )),
+    ) = (body.next_back(), body.next_back())
+    else {
+        return false;
+    };
+    if i != index || tmp != updated || index.as_local().is_none() {
+        return false;
+    }
+    let mut output = state;
+    let mut store = None;
+    for stmt in body {
+        match stmt {
+            Stmt::Assign(dst, Value::Prim(Op::Shr, _, Operand::Read(src), Operand::U32(_)))
+                if src == state && store.is_none() =>
+            {
+                output = dst
+            }
+            Stmt::Assign(dst, Value::Use(Operand::Read(src))) => {
+                if dst.as_local().is_some() {
+                    continue;
+                }
+                let (Root::Local(a), [Proj::Element(Index::Local(i))]) =
+                    (dst.root, dst.path.as_slice())
+                else {
+                    return false;
+                };
+                if store.is_some()
+                    || src != output
+                    || !matches!(p.types[f.locals[a.0].ty.0], Type::Array(_, 256..))
+                {
+                    return false;
+                }
+                store = Some(*i);
+            }
+            _ => return false,
+        }
+    }
+    store == index.as_local()
+}
+
+fn constant_op(p: &Program, v: &Value, op: Op, source: &Place) -> bool {
+    match v {
+        Value::Prim(actual, Overflow::Wrapping, Operand::Read(src), Operand::U32(_)) => {
+            *actual == op && src == source
+        }
+        Value::Call(callee, args) => {
+            proverb_codegen::wrapping_op(&p.functions[*callee]) == Some(op)
+                && matches!(args.as_slice(), [Arg::Value(Operand::Read(src)), Arg::Value(Operand::U32(_))] if src == source)
+        }
+        _ => false,
+    }
+}
+
 /// On a simple loop marking words with a runtime stride, computing a
 /// vector trip count may add divisions and scatter stores. Look only at
 /// the straight-line block ending in the backedge. Keep reductions and
@@ -391,6 +486,76 @@ mod tests {
         p.functions[1].statements[0] = call(4, read(0), Operand::U32(2));
         p.functions[0].statements[1] = sub(3, 2);
         assert!(ranks(&p, &layout, &[0, 1]).is_empty());
+    }
+
+    #[test]
+    fn unroll_only_affine_fills_with_a_matching_unit_step() {
+        let local = |i| Place::local(LocalId(i));
+        let read = |i| Operand::Read(local(i));
+        let mut p = Program {
+            types: vec![Type::U32, Type::Array(TypeId(0), 512)],
+            ..Program::default()
+        };
+        let mut f = Function {
+            name: "fill".into(),
+            linkage: Linkage::Internal,
+            params: vec![],
+            result: TypeId(0),
+            body: None,
+            locals: vec![
+                Local {
+                    name: String::new(),
+                    ty: TypeId(0)
+                };
+                6
+            ],
+            statements: vec![
+                Stmt::Assign(
+                    local(1),
+                    Value::Prim(Op::Mul, Overflow::Wrapping, read(0), Operand::U32(53)),
+                ),
+                Stmt::Assign(
+                    local(2),
+                    Value::Prim(Op::Add, Overflow::Wrapping, read(1), Operand::U32(17)),
+                ),
+                Stmt::Assign(local(0), Value::Use(read(2))),
+                Stmt::Assign(
+                    local(3).element(Index::Local(LocalId(4))),
+                    Value::Use(read(0)),
+                ),
+                Stmt::Assign(
+                    local(5),
+                    Value::Prim(
+                        Op::Add,
+                        Overflow::Proved,
+                        read(4),
+                        Operand::Integer {
+                            bits: 64,
+                            signed: false,
+                            value: IntegerValue::Unsigned(1),
+                        },
+                    ),
+                ),
+                Stmt::Assign(local(4), Value::Use(read(5))),
+                Stmt::Continue(0),
+            ],
+        };
+        f.locals[3].ty = TypeId(1);
+        let block = (0..7).map(StmtId).collect::<Vec<_>>();
+        assert!(affine_fill(&p, &f, &block));
+        for omitted in [3, 4, 5, 6] {
+            let mut shortened = block.clone();
+            shortened.remove(omitted);
+            assert!(!affine_fill(&p, &f, &shortened));
+        }
+        p.types[1] = Type::Array(TypeId(0), 16);
+        assert!(!affine_fill(&p, &f, &block));
+        p.types[1] = Type::Array(TypeId(0), 512);
+        f.statements[0] = Stmt::Assign(
+            local(1),
+            Value::Prim(Op::Mul, Overflow::Checked, read(0), Operand::U32(53)),
+        );
+        assert!(!affine_fill(&p, &f, &block));
     }
 
     #[test]
