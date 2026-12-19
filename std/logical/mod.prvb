@@ -37,15 +37,61 @@ impl PartialEquiv for bool {
     }
 }
 
-// Reflexivity adds the direction from sameness to equivalence.
+// Reflexivity adds the direction from sameness to equivalence
+// (`gen.std.logical.refl`).
 #[attr(Lang { item: "logic.equiv" })]
-pub trait Equiv: PartialEquiv {}
+pub trait Equiv: PartialEquiv {
+    logic fn refl(a: Self) -> @(a == a);
+}
 
-impl Equiv for Nat {}
+impl Equiv for Nat {
+    logic fn refl(a: Nat) -> @(a == a) {
+        _
+    }
+}
 
-impl Equiv for Int {}
+impl Equiv for Int {
+    logic fn refl(a: Int) -> @(a == a) {
+        _
+    }
+}
 
-impl Equiv for bool {}
+impl Equiv for bool {
+    logic fn refl(a: bool) -> @(a == a) {
+        _
+    }
+}
+
+// A type whose `==` is its sameness: equivalent values are the same value
+// (`gen.std.exact-equiv`).
+#[attr(Lang { item: "logic.exact_equiv" })]
+pub trait ExactEquiv: Equiv {
+    logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b);
+}
+
+impl ExactEquiv for Nat {
+    logic fn exact(a: Nat, b: Nat, h: @(a == b)) -> @(a === b) {
+        _
+    }
+}
+
+impl ExactEquiv for Int {
+    logic fn exact(a: Int, b: Int, h: @(a == b)) -> @(a === b) {
+        _
+    }
+}
+
+impl ExactEquiv for bool {
+    logic fn exact(a: bool, b: bool, h: @(a == b)) -> @(a === b) {
+        _
+    }
+}
+
+// `a == b` read as `a === b` at an exact type, to rewrite with
+// (`gen.std.exact-equiv.helper`).
+pub logic fn exact<T: ExactEquiv, a: T, b: T>(h: @(a == b)) -> @(a === b) {
+    T::exact(a, b, h)
+}
 
 // The logic functions on `Nat` that state the results of the bit
 // operators (`ops.int.bits`), and the powers of two the wrapping methods
@@ -496,7 +542,58 @@ impl<T: PartialEquiv> PartialEquiv for List<T> {
     }
 }
 
-impl<T: Equiv> Equiv for List<T> {}
+impl<T: Equiv> Equiv for List<T> {
+    logic fn refl(a: Self) -> @(a == a) {
+        list_refl(a)
+    }
+}
+
+logic fn list_refl<T: Equiv>(a: List<T>) -> @(list_equiv(a, a)) {
+    match a {
+        List::Nil => {
+            rewrite list_equiv(a, a) => unfold!(list_equiv(a, a));
+            _
+        }
+        List::Cons(x, xs) => {
+            rewrite list_equiv(a, a) => unfold!(list_equiv(a, a));
+            let e = T::refl(x);
+            let r = list_refl(xs);
+            _
+        }
+    }
+}
+
+impl<T: ExactEquiv> ExactEquiv for List<T> {
+    logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
+        list_exact(a, b, h)
+    }
+}
+
+logic fn list_exact<T: ExactEquiv>(a: List<T>, b: List<T>, h: @(list_equiv(a, b))) -> @(a === b) {
+    match a {
+        List::Nil => match b {
+            List::Nil => _,
+            List::Cons(_, _) => {
+                rewrite list_equiv(a, b) => unfold!(list_equiv(a, b));
+                _
+            }
+        },
+        List::Cons(x, xs) => match b {
+            List::Nil => {
+                rewrite list_equiv(a, b) => unfold!(list_equiv(a, b));
+                _
+            }
+            List::Cons(y, ys) => {
+                rewrite list_equiv(a, b) => unfold!(list_equiv(a, b));
+                let hx = prove!(x == y);
+                let hr = prove!(list_equiv(xs, ys));
+                let e = T::exact(x, y, hx);
+                let r = list_exact(xs, ys, hr);
+                _
+            }
+        },
+    }
+}
 
 // the number of elements
 #[attr(Lang { item: "list.len" })]

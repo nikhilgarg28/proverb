@@ -1715,7 +1715,7 @@ impl CheckedLogicEnv {
         std::mem::swap(&mut kernel.store, st);
         let admitted = (|| {
             for i in &inductives {
-                kernel.admit_inductive(i)?;
+                kernel.admit_inductive(i).map_err(|e| { if std::env::var_os("DBG_LOWER").is_some() { eprintln!("DBG ind {}: {e} {:?}", i.name, i.r#type); } e })?;
             }
             for d in &definitions {
                 kernel.admit(d)?;

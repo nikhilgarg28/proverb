@@ -92,7 +92,20 @@ impl<T: ?Discard + PartialEq, E: ?Discard + PartialEq> PartialEq for Result<T, E
     }
 }
 
-impl<T: ?Discard + Eq, E: ?Discard + Eq> Equiv for ModelOf<Result<T, E>> {}
+impl<T: ?Discard + Eq, E: ?Discard + Eq> Equiv for ModelOf<Result<T, E>> {
+    logic fn refl(a: Self) -> @(a == a) {
+        match a {
+            Ok(x) => {
+                let e = <ModelOf<T> as Equiv>::refl(x);
+                _
+            }
+            Err(x) => {
+                let e = <ModelOf<E> as Equiv>::refl(x);
+                _
+            }
+        }
+    }
+}
 
 impl<T: ?Discard + Eq, E: ?Discard + Eq> Eq for Result<T, E> {}
 

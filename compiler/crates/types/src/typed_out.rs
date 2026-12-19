@@ -294,6 +294,7 @@ pub fn emit_impl(
     // read through the view
     let mut store = crate::ty::Types::new(&sigs.interner);
     let evidence = crate::founded::where_evidence(sigs, &mut store, id);
+    let supers = crate::founded::super_evidence(sigs, &mut store, id);
     let empty = Body {
         local: store.into_local(),
         ..Body::default()
@@ -403,6 +404,14 @@ pub fn emit_impl(
         };
         where_impls.push(e.impl_ref(decl, found)?);
     }
+    let mut super_impls = Vec::new();
+    for (interface, found) in &supers {
+        let Some(found) = found else {
+            return unsupported(decl, "an implementation whose trait's supertraits are not met");
+        };
+        let at = e.path(item_path(resolved, *interface));
+        super_impls.push((at, e.impl_ref(decl, found)?));
+    }
     let locals = std::mem::take(&mut e.locals);
     let kind = t::DeclKind::Impl(t::ImplDecl {
         type_params,
@@ -410,6 +419,7 @@ pub fn emit_impl(
         locals,
         wheres,
         where_impls,
+        super_impls,
         r#trait,
         self_ty,
         assoc_tys,

@@ -104,7 +104,7 @@ fn tuples() -> String {
          // are lexicographic, deciding at the first component that differs.\n\
          \n\
          use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};\n\
-         use std::logical::{PartialEquiv, Equiv};\n\
+         use std::logical::{PartialEquiv, Equiv, ExactEquiv};\n\
          use std::option::Option;\n",
     );
     for n in 0..=TUPLE_ARITY {
@@ -206,6 +206,28 @@ fn tuple_impls(n: usize) -> String {
             .collect::<Vec<_>>();
         format!("        {}\n", terms.join("\n            && "))
     };
+    // a law of a tuple from the same law of each component, each named so
+    // that search assembles the goal from them (`gen.std.logical.refl`,
+    // `gen.std.exact-equiv`)
+    let laws = |member: &str, opens: &[&str], args: fn(usize) -> String| -> String {
+        // the relation opened to its components where the law names it
+        let mut lines: Vec<String> = opens
+            .iter()
+            .map(|p| {
+                format!(
+                    "        rewrite ({} == {}) => unfold!(<Self as PartialEquiv>::equiv({}, {}));\n",
+                    &p[..1],
+                    &p[1..],
+                    &p[..1],
+                    &p[1..]
+                )
+            })
+            .collect();
+        lines.extend((0..n)
+            .map(|i| format!("        let e{i} = A{i}::{member}({});\n", args(i))));
+        lines.push("        _\n".to_string());
+        lines.concat()
+    };
     let partial = lex("partial_cmp", "Some(Ordering::Equal)");
     let total = lex("cmp", "Ordering::Equal");
     format!(
@@ -220,7 +242,14 @@ fn tuple_impls(n: usize) -> String {
          \x20   {{\n{eq_body}    }}\n\
          }}\n\
          \n\
-         {reflexive_head}}}\n\
+         {reflexive_head}\n\
+         \x20   logic fn refl(a: Self) -> @(a == a) {{\n{refl_body}    }}\n\
+         }}\n\
+         \n\
+         {exact_head}\n\
+         \x20   logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {{\n{exact_body}    }}\n\
+         }}\n\
+         \n\
          {eqv_head}}}\n\
          \n\
          {po_head}\n\
@@ -236,6 +265,9 @@ fn tuple_impls(n: usize) -> String {
         relation_head = head("PartialEquiv", "PartialEquiv"),
         eq_head = head("PartialEq", "PartialEq"),
         reflexive_head = head("Equiv", "Equiv"),
+        exact_head = head("ExactEquiv", "ExactEquiv"),
+        refl_body = laws("refl", &["aa"], |i| format!("a.{i}")),
+        exact_body = laws("exact", &["ab"], |i| format!("a.{i}, b.{i}, _")),
         eqv_head = head("Eq", "Eq"),
         po_head = head("PartialOrd", "PartialOrd"),
         o_head = head("Ord", "Ord"),

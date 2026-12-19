@@ -2011,6 +2011,7 @@ impl Types<'_> {
                     .map(|n| self.assoc_term(node, &a, &i, n))
                     .collect::<R<Vec<_>>>()?,
             )
+            .chain(iface.super_dicts_at(self.env, &a))
             .collect();
             let inst: Vec<(String, c::TmTree)> = iface
                 .params
@@ -2120,6 +2121,7 @@ impl Types<'_> {
             // `Self::I::N` in the interface is `a::I::N` here.
             args.push(self.assoc_term(node, a, tr, n)?);
         }
+        args.extend(iface.super_dicts_at(self.env, a));
         Ok((
             args,
             c::TmTree::Var {
@@ -2244,6 +2246,25 @@ impl Types<'_> {
             }
         }
         args.extend(assocs.iter().cloned());
+        // what meets each supertrait whose dictionary the interface takes
+        // (`core.check.trait`)
+        for (s, _) in &iface.supers {
+            let Some((_, r)) = i.super_impls.iter().find(|(p, _)| self.d.path_of(*p) == s) else {
+                return unsupported(
+                    node,
+                    "an implementation not known to meet its trait's supertraits",
+                );
+            };
+            args.push(match r {
+                t::ImplRef::Impl {
+                    path, args, impls, ..
+                } => self.witness_selected(node, self.d.path_of(*path), args, impls, None)?.0,
+                t::ImplRef::Bound(by, ty) => self.bound_witness(node, by, *ty, None)?.1,
+                _ => {
+                    return unsupported(node, "a supertrait met by a built-in implementation");
+                }
+            });
+        }
         let mut fields = vec![];
         for (m, _) in &iface.members {
             if let Some(k) = (0..iface.wheres.len()).find(|k| super::where_field(*k) == *m) {
@@ -2297,7 +2318,9 @@ impl Types<'_> {
             out.push(k::model_name(a));
         }
         for (a, bounds) in generics {
-            for (tr, fixed) in bounds {
+            let trs: Vec<&str> = bounds.iter().map(|(tr, _)| tr.as_str()).collect();
+            for j in self.dict_order(&trs) {
+                let (tr, fixed) = &bounds[j];
                 let Some(iface) = self.env.interfaces.get(tr) else {
                     continue;
                 };
@@ -2306,6 +2329,35 @@ impl Types<'_> {
                 }
                 out.push(k::dict_name(a, &self.core_name(tr)));
             }
+        }
+        out
+    }
+
+    /// The order of a type parameter's bounds, on the traits `trs`, that
+    /// its binders take (`generic_binders`), as Core's scope gives them
+    /// (`Kernel.dictOrder`): each bound after the bounds whose
+    /// dictionaries its trait's interface takes, otherwise as written.
+    pub(super) fn dict_order(&self, trs: &[&str]) -> Vec<usize> {
+        fn visit(tys: &Types<'_>, trs: &[&str], j: usize, fuel: usize, out: &mut Vec<usize>) {
+            if out.contains(&j) {
+                return;
+            }
+            if fuel > 0
+                && let Some(iface) = tys.env.interfaces.get(trs[j])
+            {
+                for (s, _) in &iface.supers {
+                    if let Some(i) = trs.iter().position(|t| t == s) {
+                        visit(tys, trs, i, fuel - 1, out);
+                    }
+                }
+            }
+            if !out.contains(&j) {
+                out.push(j);
+            }
+        }
+        let mut out = vec![];
+        for j in 0..trs.len() {
+            visit(self, trs, j, trs.len(), &mut out);
         }
         out
     }
@@ -2372,8 +2424,16 @@ impl Types<'_> {
                 }
             }
             t::ImplRef::Bound(by, ty) if w.field => {
-                let (mut args, dict) = self.bound_witness(node, by, *ty, None)?;
-                Ok((Some(dict), args.split_off(1 + by.args.len())))
+                let (args, dict) = self.bound_witness(node, by, *ty, None)?;
+                // the bound's associated types, between its arguments and
+                // its supertraits' dictionaries
+                let assocs = args
+                    .iter()
+                    .skip(1 + by.args.len())
+                    .take(w.assocs.len())
+                    .cloned()
+                    .collect();
+                Ok((Some(dict), assocs))
             }
             _ => unsupported(
                 node,
@@ -2390,13 +2450,40 @@ impl Types<'_> {
         params: &[String],
         ctors: Vec<super::LogicalCtor>,
     ) -> R<proverb_core::proof_kernel::Inductive> {
+        let params: Vec<(String, c::TmTree)> = params
+            .iter()
+            .map(|p| (p.clone(), c::TmTree::Sort { u: 1 }))
+            .collect();
+        self.inductive_with(name, &params, ctors)
+    }
+
+    /// [`Self::inductive_from`] with the parameters' types, each over the
+    /// parameters before it: a trait's interface also takes its
+    /// supertraits' dictionaries (`core.check.trait`).
+    pub(super) fn inductive_with(
+        &self,
+        name: &str,
+        typed: &[(String, c::TmTree)],
+        ctors: Vec<super::LogicalCtor>,
+    ) -> R<proverb_core::proof_kernel::Inductive> {
         use proverb_core::proof_kernel::{Ctor, Inductive, Term};
         let node = self.d.node;
+        let params: Vec<String> = typed.iter().map(|(p, _)| p.clone()).collect();
+        let params = &params[..];
         let sort1 = || Term::Sort { level: 1 };
+        let domains = typed
+            .iter()
+            .enumerate()
+            .map(|(j, (_, ty))| {
+                t_::lower_under(&params[..j], ty).or_else(|_| {
+                    unsupported(node, "a logical type the proof checker does not represent")
+                })
+            })
+            .collect::<R<Vec<Term>>>()?;
         let over_params = |mut t: Term| {
-            for _ in params {
+            for domain in domains.iter().rev() {
                 t = Term::Pi {
-                    domain: Box::new(sort1()),
+                    domain: Box::new(domain.clone()),
                     body: Box::new(t),
                 };
             }
@@ -2569,7 +2656,7 @@ impl PartialWitness<'_, '_> {
 /// A field whose type names earlier fields has them projected from the
 /// same value. `proofs` marks the fields whose values are proofs, which
 /// the recursor eliminates into `Prop` (none when it is empty).
-fn project_field(
+pub(super) fn project_field(
     path: &str,
     params: &[String],
     fields: &[(String, c::TmTree)],
@@ -4764,11 +4851,15 @@ impl Types<'_> {
             .collect::<R<Vec<_>>>()?;
         let mut impls = callee.impls.iter();
         for (_, bounds) in generics {
+            // each bound's arguments, then in the binders' order
+            let mut chunks: Vec<Vec<c::TmTree>> = vec![];
             for (tr, fixed) in bounds {
+                let mut out = vec![];
                 let Some(r) = impls.next() else {
                     return unsupported(node, "a call of a generic logic fn");
                 };
                 let Some(iface) = self.env.interfaces.get(tr) else {
+                    chunks.push(out);
                     continue;
                 };
                 // An associated type the callee's bound fixes is no binder
@@ -4811,6 +4902,11 @@ impl Types<'_> {
                         );
                     }
                 }
+                chunks.push(out);
+            }
+            let trs: Vec<&str> = bounds.iter().map(|(tr, _)| tr.as_str()).collect();
+            for j in self.dict_order(&trs) {
+                out.append(&mut chunks[j]);
             }
         }
         Ok(out)
@@ -4846,8 +4942,10 @@ impl Types<'_> {
             .map(|q| (q.name.clone(), c::TmTree::Sort { u: 1 }))
             .collect();
         for q in params {
-            for b in &q.bounds {
-                let tr = self.d.path_of(b.r#trait);
+            let trs: Vec<&str> = q.bounds.iter().map(|b| self.d.path_of(b.r#trait)).collect();
+            for j in self.dict_order(&trs) {
+                let b = &q.bounds[j];
+                let tr = trs[j];
                 let Some(iface) = self.env.interfaces.get(tr) else {
                     continue;
                 };
@@ -4872,6 +4970,7 @@ impl Types<'_> {
                     args.push(c::TmTree::Var { x: x.clone() });
                     out.push((x, c::TmTree::Sort { u: 1 }));
                 }
+                args.extend(iface.super_dicts_at(self.env, &q.name));
                 out.push((
                     k::dict_name(&q.name, &self.core_name(tr)),
                     t_::apps(t_::c(&iface.name, &[]), args),
@@ -5637,9 +5736,8 @@ impl Types<'_> {
                 return unsupported(node, "a default without a logical field");
             };
             iface
-                .params
-                .iter()
-                .map(|n| (n.clone(), c::TmTree::Sort { u: 1 }))
+                .param_domains()
+                .into_iter()
                 .chain(
                     iface.members[..at]
                         .iter()

@@ -91,7 +91,17 @@ impl<T: ?Discard + PartialEq> PartialEq for Option<T> {
     }
 }
 
-impl<T: ?Discard + Eq> Equiv for ModelOf<Option<T>> {}
+impl<T: ?Discard + Eq> Equiv for ModelOf<Option<T>> {
+    logic fn refl(a: Self) -> @(a == a) {
+        match a {
+            None => _,
+            Some(x) => {
+                let e = <ModelOf<T> as Equiv>::refl(x);
+                _
+            }
+        }
+    }
+}
 
 impl<T: ?Discard + Eq> Eq for Option<T> {}
 

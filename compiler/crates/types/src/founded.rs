@@ -1391,6 +1391,79 @@ pub(crate) fn where_evidence(
         .collect()
 }
 
+/// What meets each supertrait with logical members of the trait an
+/// implementation implements, at its receiver and arguments, under its
+/// bounds: an interface may take those dictionaries (`core.check.trait`),
+/// so the implementation's witness takes them too. Each is the supertrait
+/// and its evidence, `None` where it is not met.
+pub(crate) fn super_evidence(
+    sigs: &Sigs,
+    store: &mut crate::ty::Types<'_>,
+    id: crate::items::ImplId,
+) -> Vec<(ItemId, Option<crate::check::CallImpl>)> {
+    let imp = &sigs.impls[id.0 as usize];
+    let Some(app) = imp.application() else {
+        return Vec::new();
+    };
+    let Some(tr) = sigs.traits.get(&app.interface) else {
+        return Vec::new();
+    };
+    let head: Vec<Ty> = std::iter::once(app.receiver)
+        .chain(app.arguments.iter().copied())
+        .collect();
+    let mut solver = Solver {
+        sigs,
+        own: Some(id),
+        assumed: Vec::new(),
+    };
+    solver.assume(store, &imp.bounds);
+    // a trait whose witness has fields: one with logical members, or a
+    // `where` bound, not on `Self`, of such a trait (`gen.trait.where`)
+    fn logical(sigs: &Sigs, store: &crate::ty::Types<'_>, i: &ItemId, depth: u32) -> bool {
+        sigs.traits.get(i).is_some_and(|t| {
+            t.methods.iter().any(|m| sigs.fns[m.0 as usize].logic)
+                || (depth < 16
+                    && t.bounds.iter().any(|r| {
+                        !matches!(store.kind(r.receiver), Kind::Param(0))
+                            && logical(sigs, store, &r.interface, depth + 1)
+                    }))
+        })
+    }
+    // the supertraits, transitively, each at the receiver and the
+    // arguments its subtrait gives it
+    let mut goals: Vec<TraitApplication> = vec![];
+    let mut todo: Vec<(&crate::items::TraitSig, Vec<Ty>)> = vec![(tr, head)];
+    while let Some((t, head)) = todo.pop() {
+        let on_self: Vec<&TraitApplication> = t
+            .bounds
+            .iter()
+            .filter(|r| matches!(store.kind(r.receiver), Kind::Param(0)))
+            .collect();
+        for r in on_self {
+            let goal = TraitApplication {
+                interface: r.interface,
+                receiver: store.subst(r.receiver, &head),
+                arguments: r.arguments.iter().map(|t| store.subst(*t, &head)).collect(),
+            };
+            if goals.iter().any(|g| g.interface == goal.interface) {
+                continue;
+            }
+            if let Some(s) = sigs.traits.get(&goal.interface) {
+                let next = std::iter::once(goal.receiver)
+                    .chain(goal.arguments.iter().copied())
+                    .collect();
+                todo.push((s, next));
+            }
+            goals.push(goal);
+        }
+    }
+    goals.retain(|g| logical(sigs, store, &g.interface, 0));
+    goals
+        .into_iter()
+        .map(|g| (g.interface, solver.evidence(store, &g, 0)))
+        .collect()
+}
+
 /// Whether `actual` is `pattern` with its parameters replaced, the
 /// replacements recorded in `subst`.
 pub(crate) fn matches(

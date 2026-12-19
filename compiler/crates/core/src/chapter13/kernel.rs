@@ -54,13 +54,31 @@ impl Inst {
 /// parameters (`Kernel.TraitDecl.lead`).
 /// The type of a witness of the trait `t` (`TraitDecl.dictTy`): its
 /// interface applied to the receiver's model type, then the model types
-/// of the trait's arguments and of its associated types.
-pub fn dict_ty(st: &mut Store, t: &super::TraitDecl, me: Tm, args: Vec<Tm>, assocs: Vec<Tm>) -> Tm {
+/// of the trait's arguments and of its associated types, then the
+/// receiver's dictionaries `dicts` for the supertraits `t.super_dicts`
+/// lists.
+pub fn dict_ty(
+    st: &mut Store,
+    t: &super::TraitDecl,
+    me: Tm,
+    args: Vec<Tm>,
+    assocs: Vec<Tm>,
+    dicts: Vec<Tm>,
+) -> Tm {
     apps(
         st,
         t.interface,
-        std::iter::once(me).chain(args).chain(assocs),
+        std::iter::once(me).chain(args).chain(assocs).chain(dicts),
     )
+}
+
+/// The supertraits whose dictionaries `t`'s interface takes, at the
+/// receiver `recv` and the trait's arguments `args`
+/// (`TraitDecl.superDictsAt`).
+pub fn super_dicts_at(t: &super::TraitDecl, recv: &Ty, args: &[Ty]) -> Vec<Bound> {
+    let mut sigma = vec![("Self".to_string(), recv.clone())];
+    sigma.extend(t.params.iter().cloned().zip(args.iter().cloned()));
+    t.super_dicts.iter().map(|b| b.subst(&sigma)).collect()
 }
 
 pub fn lead(st: &mut Store, t: &super::TraitDecl) -> Vec<TyParam> {
@@ -2517,7 +2535,7 @@ impl<'p> Kernel<'p> {
     /// witness of the implementation that applies, with its parameters'
     /// logical variables replaced as [`Self::type_terms`] gives them
     /// (`Kernel.witnessOf`, `core.check.trait`).
-    fn witness_of(
+    pub(super) fn witness_of(
         &self,
         st: &mut Store,
         image: &dyn Fn(&mut Store, &Ty) -> Tm,
@@ -3114,6 +3132,35 @@ impl<'p> Kernel<'p> {
         }
     }
 
+    /// `bs` with each bound after the bounds whose dictionaries its trait's
+    /// interface takes (`TraitDecl::super_dicts`), otherwise in order, so
+    /// that each dictionary's type names only dictionaries before it
+    /// (`Kernel.dictOrder`).
+    fn dict_order(&self, bs: Vec<Bound>) -> Vec<Bound> {
+        fn visit(k: &Kernel<'_>, bs: &[Bound], b: &Bound, fuel: usize, out: &mut Vec<Bound>) {
+            if out.iter().any(|o| o.r#trait == b.r#trait) {
+                return;
+            }
+            if fuel > 0
+                && let Some(t) = k.program.traits.iter().find(|t| t.name == b.r#trait)
+            {
+                for n in &t.super_dicts {
+                    if let Some(c) = bs.iter().find(|c| c.r#trait == n.r#trait) {
+                        visit(k, bs, c, fuel - 1, out);
+                    }
+                }
+            }
+            if !out.iter().any(|o| o.r#trait == b.r#trait) {
+                out.push(b.clone());
+            }
+        }
+        let mut out = vec![];
+        for b in &bs {
+            visit(self, &bs, b, bs.len(), &mut out);
+        }
+        out
+    }
+
     /// The logical variables of the type parameters in scope.
     pub(super) fn scope_context(&self, st: &mut Store) -> Vec<(String, LogicalTy)> {
         let mut out = vec![];
@@ -3122,7 +3169,8 @@ impl<'p> Kernel<'p> {
             let me = Ty::Param {
                 name: a.name.clone(),
             };
-            for b in self.impls().brought_at(st, a, &[], &me) {
+            let brought = self.impls().brought_at(st, a, &[], &me);
+            for b in self.dict_order(brought) {
                 let i = &b.r#trait;
                 if let Some(t) = self.program.traits.iter().find(|t| &t.name == i) {
                     let assocs: Vec<String> =
@@ -3132,11 +3180,15 @@ impl<'p> Kernel<'p> {
                     }
                     let args = b.args.iter().map(|u| self.model_image(st, u)).collect();
                     let assocs = assocs.iter().map(|x| mk::var(st, &model_name(x))).collect();
-                    let me = mk::var(st, &model_name(&a.name));
+                    let dicts = super_dicts_at(t, &me, &b.args)
+                        .iter()
+                        .map(|s| mk::var(st, &dict_name(&a.name, &s.r#trait)))
+                        .collect();
+                    let model = mk::var(st, &model_name(&a.name));
                     out.push((
                         dict_name(&a.name, i),
                         LogicalTy::Ty {
-                            r#type: dict_ty(st, t, me, args, assocs),
+                            r#type: dict_ty(st, t, model, args, assocs, dicts),
                         },
                     ));
                 }

@@ -522,6 +522,35 @@ def superCases : List TraitCase :=
     { base with name := "a trait that is its own supertrait"
                 traits := [strictTrait ["Flag", "Strict"]], expect := "core.check.trait" } ]
 
+/-- `trait Sure: Flag { law sure: @(flag(Self) === true) }`, where `Flag`'s
+interface is its flag: `Sure`'s interface takes the receiver's `Flag`
+dictionary after its own parameters (`TraitDecl.superDicts`), so its law
+names the supertrait's member. -/
+def sureTrait (supers superDicts : List Bound := ["Flag"]) : TraitDecl :=
+  { name := "Sure", supers, superDicts
+    interface := .lam (.sort 1) (.lam boolTy (eq boolTy (.bound 0) star)) }
+
+/-- `impl Sure for Pair`: its witness proves the flag of `Pair`'s `Flag`
+implementation is `true`. -/
+def sureImpl : Impl := { ty := pair, trait := "Sure", witness := refl boolTy star }
+
+/-- Supertrait dictionaries in an interface (`core.check.trait`): the
+witness is checked at the dictionary of the implementation of the
+supertrait, and a bound's dictionary is typed at the bound's own. -/
+def superDictCases : List TraitCase :=
+  let base : TraitCase :=
+    { name := "", traits := [sureTrait], impls := [flagImpl, sureImpl], sig := boundSig ["Sure"],
+      body := getOf (.param "T") "x", expect := "ok" }
+  [ { base with name := "an interface over a supertrait's dictionary, through a bound" },
+    { base with name := "an implementation whose witness holds at the supertrait's witness"
+                sig := concreteSig, body := getOf pair "p" },
+    { base with name := "an implementation whose witness fails at the supertrait's witness"
+                impls := [{ flagImpl with witness := no }, sureImpl], sig := concreteSig
+                body := getOf pair "p", expect := "core.check.trait" },
+    { base with name := "an interface over the dictionary of a trait that is not a supertrait"
+                traits := [sureTrait [] ["Flag"]], impls := [flagImpl, sureImpl]
+                sig := concreteSig, body := getOf pair "p", expect := "core.check.trait" } ]
+
 /-- `fn fixed<T: Flag<Out = bool>>(x: T::Out) -> bool { x }`: a bound that
 fixes an associated type. -/
 def fixedSig (bound : Bound := { trait := "Flag", bindings := [("Out", .bool)] }) : Sig :=
@@ -772,7 +801,7 @@ def traitCases : List TraitCase := [
     sig := callerSig, body := retBool true, expect := "core.check.join" },
   { name := "an erased function implementing a runtime member",
     fns := [("pair_get", { pairGetSig with erased := true })], sig := concreteSig, body := getOf pair "p",
-    expect := "fn.erase" }] ++ binderCases ++ genericImplCases ++ shapeLiftCases ++ superCases ++ bindingCases ++ defaultCases ++ indexCases
+    expect := "fn.erase" }] ++ binderCases ++ genericImplCases ++ shapeLiftCases ++ superCases ++ superDictCases ++ bindingCases ++ defaultCases ++ indexCases
 
 /-- A trait case as a program: `withDecls`, the trait `Flag`, the case's
 implementations and functions, and its `main`. -/
