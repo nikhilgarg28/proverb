@@ -8124,6 +8124,51 @@ impl<'a> Body<'a> {
             .any(|(x, _)| x.starts_with("$rewrite"))
     }
 
+    /// A written proof `a` where it meets the proposition due, compared
+    /// along the rewrites in force (`logic.rewrite.compare`): a hole the
+    /// search fills from that proof alone, moved along them. `None` with
+    /// no rewrite in force, or for a proof that is no fact here and states
+    /// no proposition.
+    fn written_along(&mut self, a: &t::Expr) -> R<Option<c::Tm>> {
+        if !self.rewrites_in_force() || matches!(a.kind, t::ExprKind::Hole) {
+            return Ok(None);
+        }
+        let t::Ty::Proof(p) = self.tys.d.ty(a.ty) else {
+            return Ok(None);
+        };
+        let value = self.logic_term(a)?;
+        let x = match value {
+            // a proof binding is a fact in scope already
+            c::TmTree::Var { x } => x,
+            // another proof becomes one at the proposition it states
+            _ if !matches!(self.tys.d.term(*p).kind, t::ExprKind::Hole) => {
+                let prop = self.logic_term(self.tys.d.term(*p))?;
+                let x = self.fresh("given");
+                self.let_fact(x.clone(), &prop, &value);
+                self.scoped_facts.push((x.clone(), self.level));
+                x
+            }
+            _ => return Ok(None),
+        };
+        Ok(Some(self.written_hole(&x)))
+    }
+
+    /// The hole filled from the fact `x` alone along the rewrites in force
+    /// (see [`Self::written_along`]), which a marker fact names.
+    fn written_hole(&mut self, x: &str) -> c::Tm {
+        let n = self.next_id;
+        self.next_id += 1;
+        let marker = format!("{}{n}.{x}", search::WRITTEN_FACT);
+        self.let_fact(
+            marker,
+            &c::tree::c("True", &[]),
+            &c::tree::c("True.intro", &[]),
+        );
+        self.id(&c::TmTree::Hole {
+            id: holes::written_proof(n),
+        })
+    }
+
     /// `rewrite t => u using h;` in a run-time body (`logic.rewrite`):
     /// the fact `$rewrite{n} : t = u`, by `h` or a hole for it, in force
     /// to the end of the enclosing block. The search proves each goal
@@ -10984,44 +11029,10 @@ impl<'a> Body<'a> {
                 let target = self.tys.path(callee.item);
                 for (i, a) in proofs.into_iter().enumerate() {
                     // a written proof meets its parameter as compared along
-                    // the rewrites in force (`logic.rewrite.compare`): it is
-                    // a fact here, and the parameter's proof is found from
-                    // it along them, as for a `_`
-                    if self.rewrites_in_force()
-                        && !matches!(a.kind, t::ExprKind::Hole)
-                        && let t::Ty::Proof(p) = self.tys.d.ty(a.ty)
-                    {
-                        let value = self.logic_term(a)?;
-                        let stated = !matches!(self.tys.d.term(*p).kind, t::ExprKind::Hole);
-                        // a proof binding is a fact in scope already; another
-                        // proof becomes one at the proposition it states
-                        let fact = match value {
-                            c::TmTree::Var { ref x } => Some(x.clone()),
-                            _ if stated => {
-                                let prop = self.logic_term(self.tys.d.term(*p))?;
-                                let x = self.fresh("given");
-                                self.let_fact(x.clone(), &prop, &value);
-                                self.scoped_facts.push((x.clone(), self.level));
-                                Some(x)
-                            }
-                            _ => None,
-                        };
-                        if let Some(x) = fact {
-                            let n = self.next_id;
-                            self.next_id += 1;
-                            let marker = format!("{}{n}.{x}", search::WRITTEN_FACT);
-                            self.let_fact(
-                                marker,
-                                &c::tree::c("True", &[]),
-                                &c::tree::c("True.intro", &[]),
-                            );
-                            largs.push(c::LArg::Term {
-                                t: self.id(&c::TmTree::Hole {
-                                    id: holes::written_proof(n),
-                                }),
-                            });
-                            continue;
-                        }
+                    // the rewrites in force (`logic.rewrite.compare`)
+                    if let Some(t) = self.written_along(a)? {
+                        largs.push(c::LArg::Term { t });
+                        continue;
                     }
                     let (value, openings) = self.logic_with_openings(a)?;
                     let value = self

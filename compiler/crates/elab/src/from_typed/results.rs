@@ -430,12 +430,20 @@ impl Body<'_> {
             }
             let x = self.temp(c::Ty::unit());
             self.write_at(checked.node, c::Place::Loc { x }, r);
-            c::LArg::Term {
-                t: self.id(&c::TmTree::Var { x: name }),
-            }
+            // compared with the declared result along the rewrites in force
+            // (`logic.rewrite.compare`)
+            let t = if self.rewrites_in_force() {
+                self.written_hole(&name)
+            } else {
+                self.id(&c::TmTree::Var { x: name })
+            };
+            c::LArg::Term { t }
         } else {
-            c::LArg::Term {
-                t: self.logic_id(checked)?,
+            match self.written_along(checked)? {
+                Some(t) => c::LArg::Term { t },
+                None => c::LArg::Term {
+                    t: self.logic_id(checked)?,
+                },
             }
         };
         let ty = self.split_type(layout, e.node)?;
