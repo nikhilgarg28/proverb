@@ -45,29 +45,29 @@ use std::perm::{Asset, Deed};
 
 trait InspectAt<key: Asset<Piece>> {
     #[attr(Erase)] fn observe<e: Piece>(deed: &Deed<Piece, key, e>)
-        -> @(Piece::valid(Piece::empty())) needs(@(e === Piece::empty()));
+        -> @(Piece::valid(e)) needs(@(e === Piece::empty()));
 
     #[attr(Erase)] fn relay<e: Piece>(deed: &Deed<Piece, key, e>)
-        -> @(Piece::valid(Piece::empty())) needs(@(e === Piece::empty())) {
+        -> @(Piece::valid(e)) needs(@(e === Piece::empty())) {
         <Self as InspectAt<key>>::observe(&deed)
     }
 }
 
 impl<asset: Asset<Piece>> InspectAt<asset> for bool {
-    logic fn observe<e: Piece>(deed: Snap<Deed<Piece, asset, e>>)
-        -> @(Piece::valid(Piece::empty())) needs(@(e === Piece::empty())) {
-        Deed::validate(deed)
+    #[attr(Erase)] fn observe<e: Piece>(deed: &Deed<Piece, asset, e>)
+        -> @(Piece::valid(e)) needs(@(e === Piece::empty())) {
+        Deed::validate(&deed)
     }
 }
 
 impl<asset: Asset<Piece>> InspectAt<asset> for u32 {
-    logic fn observe<e: Piece>(deed: Snap<Deed<Piece, asset, e>>)
-        -> @(Piece::valid(Piece::empty())) needs(@(e === Piece::empty())) {
-        Deed::validate(deed)
+    #[attr(Erase)] fn observe<e: Piece>(deed: &Deed<Piece, asset, e>)
+        -> @(Piece::valid(e)) needs(@(e === Piece::empty())) {
+        Deed::validate(&deed)
     }
 }
 
-#[attr(Erase)] fn inspect_through<key: Asset<Piece>, T: ?Discard + InspectAt<key>, e: Piece>() -> @(Piece::valid(Piece::empty())) needs(@(e === Piece::empty()), deed: &Deed<Piece, key, e>) {
+#[attr(Erase)] fn inspect_through<key: Asset<Piece>, T: ?Discard + InspectAt<key>, e: Piece>() -> @(Piece::valid(e)) needs(@(e === Piece::empty()), deed: &Deed<Piece, key, e>) {
     <T as InspectAt<key>>::observe(&deed)
 }
 
@@ -78,7 +78,7 @@ fn main() -> u32 {
     let (fresh_key, fresh) = Deed::create(Piece::empty(), proof);
     let relayed = <bool as InspectAt<fresh_key>>::relay(&fresh);
     let (last_key, last) = Deed::create(Piece::empty(), relayed);
-    let e: Piece = Piece::empty(); let checked = inspect_through<last_key, bool, e>() #(&last);
+    let e: Piece = Piece::empty(); let checked = inspect_through<last_key, bool, e>() #{deed: &last};
     let (done_key, done) = Deed::create(Piece::empty(), checked);
     42
 }
