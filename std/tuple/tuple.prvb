@@ -112,15 +112,10 @@ impl<A0: ?Discard + Equiv> Equiv for (A0,) {
 
 impl<A0: ?Discard + ExactEquiv> ExactEquiv for (A0,) {
     logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
-        match a {
-            (x0,) => match b {
-                (y0,) => {
-                    rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
-                    let e0 = A0::exact(x0, y0, _);
-                    _
-                },
-            },
-        }
+        rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
+        let e0 = A0::exact(a.0, b.0, _);
+        let g: @((a.0,) === (b.0,)) = _;
+        g
     }
 }
 
@@ -199,16 +194,11 @@ impl<A0: ?Discard + Equiv, A1: ?Discard + Equiv> Equiv for (A0, A1) {
 
 impl<A0: ?Discard + ExactEquiv, A1: ?Discard + ExactEquiv> ExactEquiv for (A0, A1) {
     logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
-        match a {
-            (x0, x1) => match b {
-                (y0, y1) => {
-                    rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
-                    let e0 = A0::exact(x0, y0, _);
-                    let e1 = A1::exact(x1, y1, _);
-                    _
-                },
-            },
-        }
+        rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
+        let e0 = A0::exact(a.0, b.0, _);
+        let e1 = A1::exact(a.1, b.1, _);
+        let g: @((a.0, a.1) === (b.0, b.1)) = _;
+        g
     }
 }
 
@@ -308,17 +298,12 @@ impl<
     A2: ?Discard + ExactEquiv,
 > ExactEquiv for (A0, A1, A2) {
     logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
-        match a {
-            (x0, x1, x2) => match b {
-                (y0, y1, y2) => {
-                    rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
-                    let e0 = A0::exact(x0, y0, _);
-                    let e1 = A1::exact(x1, y1, _);
-                    let e2 = A2::exact(x2, y2, _);
-                    _
-                },
-            },
-        }
+        rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
+        let e0 = A0::exact(a.0, b.0, _);
+        let e1 = A1::exact(a.1, b.1, _);
+        let e2 = A2::exact(a.2, b.2, _);
+        let g: @((a.0, a.1, a.2) === (b.0, b.1, b.2)) = _;
+        g
     }
 }
 
@@ -439,18 +424,13 @@ impl<
     A3: ?Discard + ExactEquiv,
 > ExactEquiv for (A0, A1, A2, A3) {
     logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
-        match a {
-            (x0, x1, x2, x3) => match b {
-                (y0, y1, y2, y3) => {
-                    rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
-                    let e0 = A0::exact(x0, y0, _);
-                    let e1 = A1::exact(x1, y1, _);
-                    let e2 = A2::exact(x2, y2, _);
-                    let e3 = A3::exact(x3, y3, _);
-                    _
-                },
-            },
-        }
+        rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
+        let e0 = A0::exact(a.0, b.0, _);
+        let e1 = A1::exact(a.1, b.1, _);
+        let e2 = A2::exact(a.2, b.2, _);
+        let e3 = A3::exact(a.3, b.3, _);
+        let g: @((a.0, a.1, a.2, a.3) === (b.0, b.1, b.2, b.3)) = _;
+        g
     }
 }
 
@@ -598,19 +578,15 @@ impl<
     A4: ?Discard + ExactEquiv,
 > ExactEquiv for (A0, A1, A2, A3, A4) {
     logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
-        match a {
-            (x0, x1, x2, x3, x4) => match b {
-                (y0, y1, y2, y3, y4) => {
-                    rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
-                    let e0 = A0::exact(x0, y0, _);
-                    let e1 = A1::exact(x1, y1, _);
-                    let e2 = A2::exact(x2, y2, _);
-                    let e3 = A3::exact(x3, y3, _);
-                    let e4 = A4::exact(x4, y4, _);
-                    _
-                },
-            },
-        }
+        rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
+        let ab2: @(a.0 == b.0 && a.1 == b.1) = _;
+        let e0 = A0::exact(a.0, b.0, _);
+        let e1 = A1::exact(a.1, b.1, _);
+        let e2 = A2::exact(a.2, b.2, _);
+        let e3 = A3::exact(a.3, b.3, _);
+        let e4 = A4::exact(a.4, b.4, _);
+        let g: @((a.0, a.1, a.2, a.3, a.4) === (b.0, b.1, b.2, b.3, b.4)) = _;
+        g
     }
 }
 
@@ -775,20 +751,16 @@ impl<
     A5: ?Discard + ExactEquiv,
 > ExactEquiv for (A0, A1, A2, A3, A4, A5) {
     logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
-        match a {
-            (x0, x1, x2, x3, x4, x5) => match b {
-                (y0, y1, y2, y3, y4, y5) => {
-                    rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
-                    let e0 = A0::exact(x0, y0, _);
-                    let e1 = A1::exact(x1, y1, _);
-                    let e2 = A2::exact(x2, y2, _);
-                    let e3 = A3::exact(x3, y3, _);
-                    let e4 = A4::exact(x4, y4, _);
-                    let e5 = A5::exact(x5, y5, _);
-                    _
-                },
-            },
-        }
+        rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
+        let ab3: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2) = _;
+        let e0 = A0::exact(a.0, b.0, _);
+        let e1 = A1::exact(a.1, b.1, _);
+        let e2 = A2::exact(a.2, b.2, _);
+        let e3 = A3::exact(a.3, b.3, _);
+        let e4 = A4::exact(a.4, b.4, _);
+        let e5 = A5::exact(a.5, b.5, _);
+        let g: @((a.0, a.1, a.2, a.3, a.4, a.5) === (b.0, b.1, b.2, b.3, b.4, b.5)) = _;
+        g
     }
 }
 
@@ -972,21 +944,17 @@ impl<
     A6: ?Discard + ExactEquiv,
 > ExactEquiv for (A0, A1, A2, A3, A4, A5, A6) {
     logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
-        match a {
-            (x0, x1, x2, x3, x4, x5, x6) => match b {
-                (y0, y1, y2, y3, y4, y5, y6) => {
-                    rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
-                    let e0 = A0::exact(x0, y0, _);
-                    let e1 = A1::exact(x1, y1, _);
-                    let e2 = A2::exact(x2, y2, _);
-                    let e3 = A3::exact(x3, y3, _);
-                    let e4 = A4::exact(x4, y4, _);
-                    let e5 = A5::exact(x5, y5, _);
-                    let e6 = A6::exact(x6, y6, _);
-                    _
-                },
-            },
-        }
+        rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
+        let ab4: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3) = _;
+        let e0 = A0::exact(a.0, b.0, _);
+        let e1 = A1::exact(a.1, b.1, _);
+        let e2 = A2::exact(a.2, b.2, _);
+        let e3 = A3::exact(a.3, b.3, _);
+        let e4 = A4::exact(a.4, b.4, _);
+        let e5 = A5::exact(a.5, b.5, _);
+        let e6 = A6::exact(a.6, b.6, _);
+        let g: @((a.0, a.1, a.2, a.3, a.4, a.5, a.6) === (b.0, b.1, b.2, b.3, b.4, b.5, b.6)) = _;
+        g
     }
 }
 
@@ -1191,22 +1159,21 @@ impl<
     A7: ?Discard + ExactEquiv,
 > ExactEquiv for (A0, A1, A2, A3, A4, A5, A6, A7) {
     logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
-        match a {
-            (x0, x1, x2, x3, x4, x5, x6, x7) => match b {
-                (y0, y1, y2, y3, y4, y5, y6, y7) => {
-                    rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
-                    let e0 = A0::exact(x0, y0, _);
-                    let e1 = A1::exact(x1, y1, _);
-                    let e2 = A2::exact(x2, y2, _);
-                    let e3 = A3::exact(x3, y3, _);
-                    let e4 = A4::exact(x4, y4, _);
-                    let e5 = A5::exact(x5, y5, _);
-                    let e6 = A6::exact(x6, y6, _);
-                    let e7 = A7::exact(x7, y7, _);
-                    _
-                },
-            },
-        }
+        rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
+        let ab5: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4) = _;
+        let ab2: @(a.0 == b.0 && a.1 == b.1) = _;
+        let e0 = A0::exact(a.0, b.0, _);
+        let e1 = A1::exact(a.1, b.1, _);
+        let e2 = A2::exact(a.2, b.2, _);
+        let e3 = A3::exact(a.3, b.3, _);
+        let e4 = A4::exact(a.4, b.4, _);
+        let e5 = A5::exact(a.5, b.5, _);
+        let e6 = A6::exact(a.6, b.6, _);
+        let e7 = A7::exact(a.7, b.7, _);
+        let g: @(
+            (a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7) === (b.0, b.1, b.2, b.3, b.4, b.5, b.6, b.7)
+        ) = _;
+        g
     }
 }
 
@@ -1435,23 +1402,25 @@ impl<
     A8: ?Discard + ExactEquiv,
 > ExactEquiv for (A0, A1, A2, A3, A4, A5, A6, A7, A8) {
     logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
-        match a {
-            (x0, x1, x2, x3, x4, x5, x6, x7, x8) => match b {
-                (y0, y1, y2, y3, y4, y5, y6, y7, y8) => {
-                    rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
-                    let e0 = A0::exact(x0, y0, _);
-                    let e1 = A1::exact(x1, y1, _);
-                    let e2 = A2::exact(x2, y2, _);
-                    let e3 = A3::exact(x3, y3, _);
-                    let e4 = A4::exact(x4, y4, _);
-                    let e5 = A5::exact(x5, y5, _);
-                    let e6 = A6::exact(x6, y6, _);
-                    let e7 = A7::exact(x7, y7, _);
-                    let e8 = A8::exact(x8, y8, _);
-                    _
-                },
-            },
-        }
+        rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
+        let ab6: @(
+            a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+        ) = _;
+        let ab3: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2) = _;
+        let e0 = A0::exact(a.0, b.0, _);
+        let e1 = A1::exact(a.1, b.1, _);
+        let e2 = A2::exact(a.2, b.2, _);
+        let e3 = A3::exact(a.3, b.3, _);
+        let e4 = A4::exact(a.4, b.4, _);
+        let e5 = A5::exact(a.5, b.5, _);
+        let e6 = A6::exact(a.6, b.6, _);
+        let e7 = A7::exact(a.7, b.7, _);
+        let e8 = A8::exact(a.8, b.8, _);
+        let g: @(
+            (a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8)
+                === (b.0, b.1, b.2, b.3, b.4, b.5, b.6, b.7, b.8)
+        ) = _;
+        g
     }
 }
 
@@ -1702,24 +1671,27 @@ impl<
     A9: ?Discard + ExactEquiv,
 > ExactEquiv for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9) {
     logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
-        match a {
-            (x0, x1, x2, x3, x4, x5, x6, x7, x8, x9) => match b {
-                (y0, y1, y2, y3, y4, y5, y6, y7, y8, y9) => {
-                    rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
-                    let e0 = A0::exact(x0, y0, _);
-                    let e1 = A1::exact(x1, y1, _);
-                    let e2 = A2::exact(x2, y2, _);
-                    let e3 = A3::exact(x3, y3, _);
-                    let e4 = A4::exact(x4, y4, _);
-                    let e5 = A5::exact(x5, y5, _);
-                    let e6 = A6::exact(x6, y6, _);
-                    let e7 = A7::exact(x7, y7, _);
-                    let e8 = A8::exact(x8, y8, _);
-                    let e9 = A9::exact(x9, y9, _);
-                    _
-                },
-            },
-        }
+        rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
+        let ab7: @(
+            a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                && a.6 == b.6
+        ) = _;
+        let ab4: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3) = _;
+        let e0 = A0::exact(a.0, b.0, _);
+        let e1 = A1::exact(a.1, b.1, _);
+        let e2 = A2::exact(a.2, b.2, _);
+        let e3 = A3::exact(a.3, b.3, _);
+        let e4 = A4::exact(a.4, b.4, _);
+        let e5 = A5::exact(a.5, b.5, _);
+        let e6 = A6::exact(a.6, b.6, _);
+        let e7 = A7::exact(a.7, b.7, _);
+        let e8 = A8::exact(a.8, b.8, _);
+        let e9 = A9::exact(a.9, b.9, _);
+        let g: @(
+            (a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8, a.9)
+                === (b.0, b.1, b.2, b.3, b.4, b.5, b.6, b.7, b.8, b.9)
+        ) = _;
+        g
     }
 }
 
@@ -1994,25 +1966,30 @@ impl<
     A10: ?Discard + ExactEquiv,
 > ExactEquiv for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10) {
     logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
-        match a {
-            (x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10) => match b {
-                (y0, y1, y2, y3, y4, y5, y6, y7, y8, y9, y10) => {
-                    rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
-                    let e0 = A0::exact(x0, y0, _);
-                    let e1 = A1::exact(x1, y1, _);
-                    let e2 = A2::exact(x2, y2, _);
-                    let e3 = A3::exact(x3, y3, _);
-                    let e4 = A4::exact(x4, y4, _);
-                    let e5 = A5::exact(x5, y5, _);
-                    let e6 = A6::exact(x6, y6, _);
-                    let e7 = A7::exact(x7, y7, _);
-                    let e8 = A8::exact(x8, y8, _);
-                    let e9 = A9::exact(x9, y9, _);
-                    let e10 = A10::exact(x10, y10, _);
-                    _
-                },
-            },
-        }
+        rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
+        let ab8: @(
+            a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                && a.6 == b.6
+                && a.7 == b.7
+        ) = _;
+        let ab5: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4) = _;
+        let ab2: @(a.0 == b.0 && a.1 == b.1) = _;
+        let e0 = A0::exact(a.0, b.0, _);
+        let e1 = A1::exact(a.1, b.1, _);
+        let e2 = A2::exact(a.2, b.2, _);
+        let e3 = A3::exact(a.3, b.3, _);
+        let e4 = A4::exact(a.4, b.4, _);
+        let e5 = A5::exact(a.5, b.5, _);
+        let e6 = A6::exact(a.6, b.6, _);
+        let e7 = A7::exact(a.7, b.7, _);
+        let e8 = A8::exact(a.8, b.8, _);
+        let e9 = A9::exact(a.9, b.9, _);
+        let e10 = A10::exact(a.10, b.10, _);
+        let g: @(
+            (a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8, a.9, a.10)
+                === (b.0, b.1, b.2, b.3, b.4, b.5, b.6, b.7, b.8, b.9, b.10)
+        ) = _;
+        g
     }
 }
 
@@ -2317,26 +2294,34 @@ impl<
     A11: ?Discard + ExactEquiv,
 > ExactEquiv for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11) {
     logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
-        match a {
-            (x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11) => match b {
-                (y0, y1, y2, y3, y4, y5, y6, y7, y8, y9, y10, y11) => {
-                    rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
-                    let e0 = A0::exact(x0, y0, _);
-                    let e1 = A1::exact(x1, y1, _);
-                    let e2 = A2::exact(x2, y2, _);
-                    let e3 = A3::exact(x3, y3, _);
-                    let e4 = A4::exact(x4, y4, _);
-                    let e5 = A5::exact(x5, y5, _);
-                    let e6 = A6::exact(x6, y6, _);
-                    let e7 = A7::exact(x7, y7, _);
-                    let e8 = A8::exact(x8, y8, _);
-                    let e9 = A9::exact(x9, y9, _);
-                    let e10 = A10::exact(x10, y10, _);
-                    let e11 = A11::exact(x11, y11, _);
-                    _
-                },
-            },
-        }
+        rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
+        let ab9: @(
+            a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                && a.6 == b.6
+                && a.7 == b.7
+                && a.8 == b.8
+        ) = _;
+        let ab6: @(
+            a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+        ) = _;
+        let ab3: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2) = _;
+        let e0 = A0::exact(a.0, b.0, _);
+        let e1 = A1::exact(a.1, b.1, _);
+        let e2 = A2::exact(a.2, b.2, _);
+        let e3 = A3::exact(a.3, b.3, _);
+        let e4 = A4::exact(a.4, b.4, _);
+        let e5 = A5::exact(a.5, b.5, _);
+        let e6 = A6::exact(a.6, b.6, _);
+        let e7 = A7::exact(a.7, b.7, _);
+        let e8 = A8::exact(a.8, b.8, _);
+        let e9 = A9::exact(a.9, b.9, _);
+        let e10 = A10::exact(a.10, b.10, _);
+        let e11 = A11::exact(a.11, b.11, _);
+        let g: @(
+            (a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8, a.9, a.10, a.11)
+                === (b.0, b.1, b.2, b.3, b.4, b.5, b.6, b.7, b.8, b.9, b.10, b.11)
+        ) = _;
+        g
     }
 }
 

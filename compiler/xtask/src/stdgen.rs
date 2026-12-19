@@ -309,21 +309,21 @@ fn tuple_impls(n: usize) -> String {
         exact_body = if n == 0 {
             laws("exact", &[("a", "b")], |i| format!("a.{i}, b.{i}, _"))
         } else {
-            // a match on each operand's tuple pattern, so that the goal
-            // compares constructor values (`gen.std.exact-equiv`)
-            let pat = |x: &str| {
-                let xs: Vec<String> = (0..n).map(|i| format!("{x}{i}")).collect();
+            // each component's law, then the tuple of the components, which
+            // is the tuple by the kernel's record eta (`gen.std.exact-equiv`)
+            let tuple = |x: &str| {
+                let xs: Vec<String> = (0..n).map(|i| format!("{x}.{i}")).collect();
                 if n == 1 { format!("({},)", xs[0]) } else { format!("({})", xs.join(", ")) }
             };
-            let es: String = (0..n)
-                .map(|i| format!("                let e{i} = A{i}::exact(x{i}, y{i}, _);\n"))
-                .collect();
             format!(
-                "        match a {{\n            {} => match b {{\n                {} => {{\n    {}{}                    _\n                }}\n            }},\n        }}\n",
-                pat("x"),
-                pat("y"),
-                "                rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));\n",
-                es.lines().map(|l| format!("    {l}\n")).collect::<String>()
+                "{}{}{}        let g: @({} === {}) = _;\n        g\n",
+                open(&[("a", "b")]),
+                prefixes("a", "b"),
+                (0..n)
+                    .map(|i| format!("        let e{i} = A{i}::exact(a.{i}, b.{i}, _);\n"))
+                    .collect::<String>(),
+                tuple("a"),
+                tuple("b")
             )
         },
         eqv_head = head("Eq", "Eq"),
