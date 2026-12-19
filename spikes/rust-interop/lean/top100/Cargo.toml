@@ -1,0 +1,99 @@
+[package]
+name = "top100"
+version = "0.0.0"
+edition = "2021"
+
+[dependencies]
+hashbrown = { package = "hashbrown", version = "=0.17.2" }
+syn = { package = "syn", version = "=3.0.10", features = ["full", "visit", "visit-mut", "fold", "extra-traits"] }
+getrandom = { package = "getrandom", version = "=0.4.3" }
+bitflags = { package = "bitflags", version = "=2.13.2" }
+rand_core = { package = "rand_core", version = "=0.10.1" }
+rand = { package = "rand", version = "=0.10.4" }
+base64 = { package = "base64", version = "=0.23.1" }
+libc = { package = "libc", version = "=0.2.191" }
+quote = { package = "quote", version = "=1.0.47" }
+proc_macro2 = { package = "proc-macro2", version = "=1.0.107" }
+windows_sys = { package = "windows-sys", version = "=0.101.0" }
+indexmap = { package = "indexmap", version = "=2.14.2" }
+thiserror_impl = { package = "thiserror-impl", version = "=2.0.21" }
+thiserror = { package = "thiserror", version = "=2.0.21" }
+itertools = { package = "itertools", version = "=0.15.0" }
+cfg_if = { package = "cfg-if", version = "=1.0.5" }
+memchr = { package = "memchr", version = "=2.8.4" }
+unicode_ident = { package = "unicode-ident", version = "=1.0.27" }
+serde = { package = "serde", version = "=1.0.229", features = ["derive"] }
+regex_syntax = { package = "regex-syntax", version = "=0.8.12" }
+rand_chacha = { package = "rand_chacha", version = "=0.10.0" }
+itoa = { package = "itoa", version = "=1.0.19" }
+serde_derive = { package = "serde_derive", version = "=1.0.229" }
+serde_json = { package = "serde_json", version = "=1.0.156" }
+autocfg = { package = "autocfg", version = "=1.5.1" }
+heck = { package = "heck", version = "=0.5.0" }
+log = { package = "log", version = "=0.4.35" }
+once_cell = { package = "once_cell", version = "=1.21.4" }
+cc = { package = "cc", version = "=1.13.0" }
+regex_automata = { package = "regex-automata", version = "=0.4.19" }
+socket2 = { package = "socket2", version = "=0.6.5" }
+smallvec = { package = "smallvec", version = "=1.16.6" }
+digest = { package = "digest", version = "=0.11.3" }
+rustix = { package = "rustix", version = "=1.1.6" }
+regex = { package = "regex", version = "=1.13.2" }
+aho_corasick = { package = "aho-corasick", version = "=1.1.5" }
+block_buffer = { package = "block-buffer", version = "=0.12.1" }
+cpufeatures = { package = "cpufeatures", version = "=0.3.1" }
+linux_raw_sys = { package = "linux-raw-sys", version = "=0.12.1" }
+ryu = { package = "ryu", version = "=1.0.23" }
+clap = { package = "clap", version = "=4.6.10", features = ["derive"] }
+parking_lot_core = { package = "parking_lot_core", version = "=0.10.0" }
+bytes = { package = "bytes", version = "=1.12.2" }
+parking_lot = { package = "parking_lot", version = "=0.13.0" }
+pin_project_lite = { package = "pin-project-lite", version = "=0.2.19" }
+mio = { package = "mio", version = "=1.2.5" }
+sha2 = { package = "sha2", version = "=0.11.3" }
+http = { package = "http", version = "=1.6.0" }
+strsim = { package = "strsim", version = "=0.11.1" }
+num_traits = { package = "num-traits", version = "=0.2.19" }
+version_check = { package = "version_check", version = "=0.9.5" }
+either = { package = "either", version = "=1.19.0" }
+windows_targets = { package = "windows-targets", version = "=0.53.5" }
+crypto_common = { package = "crypto-common", version = "=0.2.2" }
+winnow = { package = "winnow", version = "=1.0.5" }
+semver = { package = "semver", version = "=1.0.28" }
+tokio = { package = "tokio", version = "=1.54.1", features = ["full"] }
+lock_api = { package = "lock_api", version = "=0.5.0" }
+anyhow = { package = "anyhow", version = "=1.0.105" }
+lazy_static = { package = "lazy_static", version = "=1.5.1" }
+zerocopy = { package = "zerocopy", version = "=0.8.66" }
+futures_core = { package = "futures-core", version = "=0.3.34" }
+idna = { package = "idna", version = "=1.1.0" }
+toml = { package = "toml", version = "=1.2.3+spec-1.1.0" }
+futures_util = { package = "futures-util", version = "=0.3.34" }
+slab = { package = "slab", version = "=0.4.12" }
+futures_task = { package = "futures-task", version = "=0.3.34" }
+scopeguard = { package = "scopeguard", version = "=1.2.0" }
+typenum = { package = "typenum", version = "=1.20.1" }
+miniz_oxide = { package = "miniz_oxide", version = "=0.9.1" }
+fastrand = { package = "fastrand", version = "=2.5.0" }
+hyper = { package = "hyper", version = "=1.13.0", features = ["full"] }
+shlex = { package = "shlex", version = "=2.0.1" }
+rustls = { package = "rustls", version = "=0.23.48" }
+crossbeam_utils = { package = "crossbeam-utils", version = "=0.8.23" }
+percent_encoding = { package = "percent-encoding", version = "=2.3.2" }
+generic_array = { package = "generic-array", version = "=1.4.5" }
+equivalent = { package = "equivalent", version = "=1.0.3" }
+http_body = { package = "http-body", version = "=1.1.0" }
+futures_channel = { package = "futures-channel", version = "=0.3.34" }
+futures_sink = { package = "futures-sink", version = "=0.3.34" }
+errno = { package = "errno", version = "=0.3.15" }
+url = { package = "url", version = "=2.5.9" }
+time = { package = "time", version = "=0.3.55", features = ["formatting", "parsing", "macros"] }
+toml_datetime = { package = "toml_datetime", version = "=1.1.3+spec-1.1.0" }
+tracing_core = { package = "tracing-core", version = "=0.1.36" }
+ppv_lite86 = { package = "ppv-lite86", version = "=0.2.21" }
+tracing = { package = "tracing", version = "=0.1.44", features = ["attributes"] }
+clap_lex = { package = "clap_lex", version = "=1.1.2" }
+rustc_hash = { package = "rustc-hash", version = "=2.1.4" }
+toml_edit = { package = "toml_edit", version = "=0.25.21+spec-1.1.0" }
+futures_io = { package = "futures-io", version = "=0.3.34" }
+tempfile = { package = "tempfile", version = "=3.27.0" }

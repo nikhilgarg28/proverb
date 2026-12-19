@@ -1,0 +1,122 @@
+use app::bridge::{Regex, MapU32, Date, DateBox, RString, Res_Regex_RegexError, Opt_Date, Opt_DateBox, Opt_u32,
+                  identity, bench_start, bench_end};
+
+fn native_identity(x: u32) -> u32 { x }
+
+fn e1_calls(n: u32) {
+    let t = bench_start();
+    let mut acc = 0;
+    let mut i = 0;
+    while i < n { acc = acc + native_identity(1); i = i + 1; }
+    bench_end(t, "E1 native Proverb call", n, acc);
+
+    let t = bench_start();
+    let mut acc = 0;
+    let mut i = 0;
+    while i < n { acc = acc + identity(1); i = i + 1; }
+    bench_end(t, "E1 bridged Rust call (u32 -> u32)", n, acc);
+}
+
+fn e2_map(rounds: u32) {
+    let mut m = MapU32::new();
+    let mut i = 0;
+    while i < 4096 { let old = m.insert(i + i, i); i = i + 1; }   // even keys present
+    let mut keys = [0u32; 4096];
+    let mut i = 0usize;
+    let mut k = 0;
+    while i < 4096 { keys[i] = k; i = i + 1; k = k + 1; }
+
+    let t = bench_start();
+    let mut hits = 0;
+    let mut r = 0;
+    while r < rounds {
+        let mut i = 0usize;
+        while i < 4096 {
+            match m.get(&keys[i]) { Opt_u32::Some(v) => { hits = hits + 1; }, Opt_u32::None => {} }
+            i = i + 1;
+        }
+        r = r + 1;
+    }
+    bench_end(t, "E2 HashMap lookup, one call per key", rounds * 4096, hits);
+
+    let t = bench_start();
+    let mut hits = 0;
+    let mut r = 0;
+    while r < rounds { hits = hits + m.count_present(&keys[..]); r = r + 1; }
+    bench_end(t, "E2 HashMap lookup, batch adapter", rounds * 4096, hits);
+    m.free();
+}
+
+fn e3_dates(n: u32) {
+    let t = bench_start();
+    let mut acc = 0;
+    let mut i = 0;
+    while i < n {
+        match Date::from_ymd(2024i32, 3, 1 + i % 28) {
+            Opt_Date::Some(d) => { acc = acc + d.ordinal(); }
+            Opt_Date::None => {}
+        }
+        i = i + 1;
+    }
+    bench_end(t, "E3 small value inline (NaiveDate, 4 bytes)", n, acc);
+
+    let t = bench_start();
+    let mut acc = 0;
+    let mut i = 0;
+    while i < n {
+        match DateBox::from_ymd(2024i32, 3, 1 + i % 28) {
+            Opt_DateBox::Some(d) => { acc = acc + d.ordinal(); d.free(); }
+            Opt_DateBox::None => {}
+        }
+        i = i + 1;
+    }
+    bench_end(t, "E3 same value boxed on the Rust heap", n, acc);
+}
+
+fn e4_strings(n: u32) {
+    match Regex::new("dog") {
+        Res_Regex_RegexError::Ok(re) => {
+            let mut buf = [0u8; 512];
+            let t = bench_start();
+            let mut total = 0;
+            let mut i = 0;
+            while i < n {
+                let s = re.replace_all("The quick brown fox jumps over the lazy dog; the dog sleeps. The quick brown fox jumps over the lazy dog; the dog sleeps. The quick brown fox jumps over the lazy dog; the dog sleeps. The quick brown fox jumps over the lazy dog; the dog sleeps.", "cat");
+                total = total + s.len();          // zero-copy: bytes stay in Rust
+                s.free();
+                i = i + 1;
+            }
+            bench_end(t, "E4 String result as handle (len only)", n, total);
+
+            let t = bench_start();
+            let mut total = 0;
+            let mut i = 0;
+            while i < n {
+                let s = re.replace_all("The quick brown fox jumps over the lazy dog; the dog sleeps. The quick brown fox jumps over the lazy dog; the dog sleeps. The quick brown fox jumps over the lazy dog; the dog sleeps. The quick brown fox jumps over the lazy dog; the dog sleeps.", "cat");
+                total = total + s.read(&mut buf[..]);  // handle, then copy into Proverb
+                s.free();
+                i = i + 1;
+            }
+            bench_end(t, "E4 String result as handle + copy out", n, total);
+
+            let t = bench_start();
+            let mut total = 0;
+            let mut i = 0;
+            while i < n {
+                total = total + re.replace_all_into("The quick brown fox jumps over the lazy dog; the dog sleeps. The quick brown fox jumps over the lazy dog; the dog sleeps. The quick brown fox jumps over the lazy dog; the dog sleeps. The quick brown fox jumps over the lazy dog; the dog sleeps.", "cat", &mut buf[..]);  // straight into caller buffer
+                i = i + 1;
+            }
+            bench_end(t, "E4 String result copied into caller buffer", n, total);
+            re.free();
+        }
+        Res_Regex_RegexError::Err(e) => { e.free(); }
+    }
+}
+
+fn main() -> u32 {
+    e1_calls(20000000);
+    e2_map(500);
+    e3_dates(5000000);
+    e4_strings(200000);
+    0
+}
