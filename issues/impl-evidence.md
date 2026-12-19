@@ -22,7 +22,7 @@ laws").
 | G5 | How evidence names an implementation | its source path, unique in the program; its position in the program | Its path: stable across programs and readable in errors. |
 | G6 | Canonical evidence | keep the overlap test, allow only `bound` evidence at a type parameter or an associated type of one, and give a bound one dictionary per trait whatever the supertrait path; drop the overlap test | Keep all three: every requirement then has one dictionary, so no proof depends on which evidence elaboration wrote. |
 | G7 | Classes the compiler provides (tuple classes, tuple scopes, closure traits) | no evidence: Core checks Copy and Discard by its class rules and elaboration refuses the rest, as today; a `builtin` evidence form with Core rules for each | No evidence, until a Core rule for one is needed. |
-| G1a | Refine G1's sizes | as chosen (one name plus parameter occurrences: `LG<List<T>>` is 2); count every constant in the term too (`LG<List<T>>` is 3, as the type checker counts, except constants inside index terms) | Count every constant. Core's founded check must accept what the type checker accepts, and the chosen count can reject a correct program. |
+| G1a | Refine G1's sizes | as chosen (one name plus parameter occurrences: `LG<List<T>>` is 2); count every constant in the term too (`LG<List<T>>` is 3, as the type checker counts, except constants inside index terms) | **Decided 2026-12-19 18:13Z: count every constant** ([record](../design/decisions/logical-head-size-counts-every-constant.md)) |
 
 ## Log
 
@@ -35,3 +35,9 @@ owner chose to count the names in the logical type's term (card,
 matches a logical head only when equal. Asked why Core does type
 inference or resolution at all, the owner chose that elaboration write
 the evidence and Core only check it (16:35Z).
+
+### 2026-12-19, G1a
+
+The review found the G1 count coarser than the type checker's
+(`LG<List<T>>` 2 against 3). The owner chose to count every constant in
+the term (card, 18:13Z).

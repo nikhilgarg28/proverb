@@ -234,23 +234,25 @@ elaboration's, not the checker's.
 ### Sizes of logical types (RFC 0044)
 
 `core.check.impl.founded` is unchanged except for sizes: a logical type
-counts as one name plus each occurrence of a type parameter its term
-names, `a` standing as its snapshot type `a`, model type `a::model` or
-model function `a::model_of`. Its other names and its logical variables
-count nothing. So `LG<T>`, written `LG T::model`, has size 2 and mentions
-`T`, and `impl<T: Tr> Tr for LG<T>` meets the rule as `Wrap<T>` does.
-The check that every parameter of an implementation occurs in its head
-reads logical types the same way.
+counts each name its term writes, each occurrence counted: each constant,
+and each type parameter of the implementation, `a` standing as its
+snapshot type `a`, model type `a::model` or model function `a::model_of`.
+Its logical variables count nothing. So `LG<T>`, written `LG T::model`,
+has size 2 and mentions `T`, `LG<List<T>>` has size 3, as the type
+checker counts them, and `impl<T: Tr> Tr for LG<T>` meets the rule as
+`Wrap<T>` does. The check that every parameter of an implementation
+occurs in its head reads logical types the same way.
 
-This is what the owner chose (G1), and it is coarser than the type
-checker's sizes: `LG<List<T>>` has size 2 here and 3 there. With Core no
-longer searching, its founded check no longer guards a search of its
-own; it guards normalization by evidence, and it must accept what the
-type checker accepts, or a correct program fails in Core. Counting each
-constant in the term as a name too (`LG<List<T>>` size 3) agrees with
-the type checker except where an index term holds a constant. G1a asks
-whether to refine G1 that way. The rule as chosen is built in Rust and
-Lean on the RFC 0084 build (not yet pushed), with unit tests.
+With Core no longer searching, its founded check guards normalization by
+evidence, and it must accept what the type checker accepts. The two
+counts agree except where an index term holds a constant (`Fin<n + 1>`
+counts the addition here, nothing there), which can only make Core
+stricter; no std or litmus program has such an implementation head.
+
+The owner chose names in the term (G1, 15:38Z), then every constant
+(G1a, 18:13Z). The first count (one name plus parameter occurrences) is
+built in Rust and Lean on the RFC 0084 build, not pushed; the build moves
+it to this one.
 
 ## Rules
 
@@ -330,7 +332,7 @@ normalization; evidence was not canonical under bounds and diamonds;
 bindings were unchecked; the first G4 reversed a Core example) are fixed
 above by substitutions that carry evidence, normalization by evidence,
 the canonical-evidence rules and the binding clause. Its point on sizes
-is G1a.
+was G1a, which the owner decided.
 
 The decisions are in [issues/impl-evidence.md](../../issues/impl-evidence.md).
 

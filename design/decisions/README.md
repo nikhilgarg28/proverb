@@ -117,6 +117,7 @@ when it is out of date.
 | [Logic trait members = witness record (Core-only)](logic-trait-members-witness-record.md) | 2026-12-09 | Core | D19 |
 | [PROVISIONAL (agent, Worker C): a struct or enum field, or a pattern binder, whose type is a type parameter bound `Logical` (`C: Charter`) is a logical value, as a function's parameter of that type already is](logical-bound-fields-are-logical.md) | 2026-12-18 15:30Z | types.logical | — |
 | [Decision 3 cycles are reported as P0326 "a logical definition that depends on itself" with the chain (M1-318)](logical-cycles-reported-p0326.md) | 2026-12-15 19:05Z / 2026-12-16 | ch17 `core.check.generic-logic` | D122 |
+| [A logical type's size counts every constant its term writes, as well as its type parameters, so Core's founded check agrees with the type checker's](logical-head-size-counts-every-constant.md) | 2026-12-19 18:13Z | `core.check.impl.founded` (RFC 0089, G1a; refines G1) | — |
 | [A logical type in an implementation head counts as one name plus the type parameters its term names](logical-head-size-counts-term-names.md) | 2026-12-19 15:38Z | `core.check.impl.founded` (RFC 0044 sizes; RFC 0089, G1) | — |
 | [Logical index defaults after M1 (issue to file); `mut` on `needs`/`#` names (M1-137); unnamed permissions lent like temporaries (agent call)](logical-index-defaults-after-m1.md) | 2026-12-16 | ch04 | D105 |
 | [Logical-ness from `derive(Logical)`, not name lists; later move Nat/Int/Bool to std](logical-ness-from-derive-logical.md) | 2026-12-09 | ch02 | D25 |

@@ -84,10 +84,10 @@ the others, as today.
 
 ## Sizes of logical types
 
-`core.check.impl.founded`, revised sizes: a logical type counts as one
-name and each occurrence of a type parameter of the implementation that
-its term names, the parameter `a` standing as its snapshot type `a`, its
-model type `a::model` or its model function `a::model_of`; its other
-names and its logical variables count nothing. The rule that each
+`core.check.impl.founded`, revised sizes: a logical type counts each
+name its term writes, each occurrence counted: each constant, and each
+type parameter of the implementation, the parameter `a` standing as its
+snapshot type `a`, its model type `a::model` or its model function
+`a::model_of`; its logical variables count nothing. The rule that each
 parameter of an implementation occurs in its head reads logical types
 the same way.
