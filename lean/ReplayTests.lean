@@ -99,3 +99,22 @@ def decoded := run before (decode saved.result)
 #guard valid (fun i => if i == 7 then before i else none) decoded.reads
 
 end Decoded
+
+namespace OrderedAdmission
+
+-- A row publishes a name after checking its private reference.
+-- Zero represents a closed value.
+def validate (seen : List Nat) (row : Nat × Nat) : Option Nat :=
+  if row.2 == 0 || seen.contains row.2 then none else some row.1
+
+def previous := [(1,0), (2,1), (3,2), (4,3)]
+def replayRows := Admission.revise validate (fun seen name => name :: seen) Prod.fst [] previous
+
+#guard Admission.fresh validate (fun seen name => name :: seen) Prod.fst [] previous == none
+#guard replayRows [(1,0), (2,0), (3,2), (4,1)] == none
+-- A private edit cannot use a later declaration.
+#guard replayRows [(1,0), (2,3), (3,2), (4,1)] == some 2
+-- A changed visible name invalidates the next unchanged reference.
+#guard replayRows [(1,0), (5,1), (3,2), (4,0)] == some 3
+
+end OrderedAdmission

@@ -531,10 +531,12 @@ With `--verify-incremental`, `verify-growth` rebuilds it on each hit.
 
 `admitted-logic` counts whole environments. `admitted-definition` counts
 individual logical declarations outside the pinned library. A live check
-retains the exact ordered prefix from the last successful revision in the
-same store lineage with the same inductives and reserved names. The first
-difference, including an opaque proof edit, requires checking the remaining
-suffix. A failed attempt leaves the previous admission intact.
+retains judgments from the last successful revision in the same store
+lineage with the same inductives and reserved names. An edited opaque
+value is checked at its original position. If its statement and opacity
+are unchanged, following definitions can keep their judgments. A change
+in name, order, type, opacity or transparent body requires checking the
+remaining suffix. A failed attempt leaves the previous admission intact.
 
 Look for `elaborated-decl` (client declarations), `checked-body` (client
 bodies), `erased-instance` (including library instances), `linked-instance`

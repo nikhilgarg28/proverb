@@ -1711,3 +1711,20 @@ the Lean comparison. Serial time moved from 379.93 to 98.02 ms and
 automatic from 130.03 to 227.62 ms. The controls bypass the typer and
 the competing processes make these times unsuitable for measuring this
 change.
+
+### M4-18, admission after an opaque edit
+
+Against bbff610dc, a single-worker release probe starts a Core session
+with the prelude and 1,000 Boolean definitions. The first is opaque.
+Its value alternates between true and false. Each later definition
+refers to the first. Time only `Session::check`, excluding construction.
+Run old, new, new, old four times, with a cold request followed by 23
+edits per process. The median across 184 warm requests per build fell
+from 37.045 to 9.614 ms. The old path checked all 1,000 definitions per
+edit. The new one checked one and retained 999 plus the prelude.
+The ordinary small Core controls were 96.61 to 92.40 ms serial and
+75.00 to 72.23 ms automatic. These controls have no live edits.
+
+This workload measures the cost of discarding valid admissions. It
+still scans the suffix, compares definitions and reconstructs the
+environment. It does not measure source compilation or test latency.

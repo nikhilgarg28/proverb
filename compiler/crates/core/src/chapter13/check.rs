@@ -7169,26 +7169,10 @@ impl Snapshot {
             signatures,
             initializers,
             definitions: !admission_reused
-                && !self
-                    .environment
-                    .definitions
-                    .same_by(&p.definitions, |old, new| {
-                        // Admission must check the new value, even if opaque.
-                        // Inference reads the statement. Conversion and explicit
-                        // reduction can read the value only when transparent.
-                        // An exported unfolding equation is a separate row whose
-                        // statement must match even when its proof is opaque.
-                        let crate::proof_kernel::Definition {
-                            name,
-                            r#type,
-                            value,
-                            opaque_body,
-                        } = new;
-                        name == &old.name
-                            && r#type == &old.r#type
-                            && *opaque_body == old.opaque_body
-                            && (*opaque_body || value == &old.value)
-                    }),
+                && !self.environment.definitions.same_by(
+                    &p.definitions,
+                    crate::proof_kernel::Definition::same_interface,
+                ),
         })
     }
 }
@@ -7467,9 +7451,15 @@ fn check_program_bodies(
             && definition_prefix == p.definitions.len()
     });
     let retained = old
-        .filter(|_| admission_reused || definition_prefix > pinned)
+        .filter(|_| {
+            admission_reused
+                || definition_prefix > pinned
+                || p.definitions
+                    .get(definition_prefix)
+                    .is_some_and(|d| d.opaque_body)
+        })
         .map(|old| (&old.admission, definition_prefix));
-    let k = Kernel::new_over(st, p, library, retained, functions);
+    let (k, reused_definitions) = Kernel::new_over(st, p, library, retained, functions);
     if let Some(e) = k.admission_error() {
         let mut error = CoreError::new(Rule::SyntaxDecls, e.why).in_decl(&e.decl);
         if let Some(binding) = e.binding {
@@ -7651,8 +7641,8 @@ fn check_program_bodies(
         }
         session.admission_reused = admission_reused;
         session.definition_reuse = (
-            definition_prefix - pinned,
-            p.definitions.len() - definition_prefix,
+            reused_definitions - pinned,
+            p.definitions.len() - reused_definitions,
         );
         session.reused = reused;
         fills.append(&mut replay);

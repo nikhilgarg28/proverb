@@ -621,7 +621,55 @@ fn replay_observes_the_abi_of_a_function_used_only_by_address() {
 }
 
 #[test]
-fn only_an_exact_ordered_prefix_can_survive_a_logic_edit() {
+fn opaque_edits_preserve_later_judgments_only_under_the_same_visible_prefix() {
+    use c::tree::{c as constant, lower_closed};
+    use proverb_core::proof_kernel::Definition;
+    let mut st = c::new_store();
+    let local = read(&mut st, two_bool_functions());
+    let library = c::kernel::LibraryKernel::admit(&mut st, c::prelude()).unwrap();
+    let mut session = c::check::FillingSession::new(Intro, Some(&library));
+    let term = |name| lower_closed(&constant(name, &[])).unwrap();
+    let mut run = |first, third, middle, misses: Option<usize>| {
+        let mut p = local.clone();
+        for (name, value, opaque_body) in [
+            ("first", first, true),
+            ("middle", middle, false),
+            ("third", third, true),
+            ("last", "third", false),
+        ] {
+            p.definitions.push(Definition {
+                name: name.into(),
+                r#type: term("Bool"),
+                value: term(value),
+                opaque_body,
+            });
+        }
+        let mut p = p.after(c::prelude());
+        let fresh = c::check::check_program(&mut st, &p);
+        let live = session.check_and_fill(&mut st, &mut p, 2);
+        match misses {
+            None => assert_eq!(live.unwrap_err(), fresh.unwrap_err()),
+            Some(n) => {
+                fresh.unwrap();
+                live.unwrap();
+                assert_eq!(session.definition_reuse(), (4 - n, n));
+            }
+        }
+    };
+    run("Bool.true", "middle", "first", Some(4));
+    run("Bool.false", "middle", "first", Some(1));
+    // No forward reference to an unchanged row, even with the same type.
+    run("last", "middle", "first", None);
+    // A bad second edit cannot publish a partial replacement.
+    run("Bool.true", "True.intro", "first", None);
+    run("Bool.false", "middle", "first", Some(0));
+    run("Bool.true", "Bool.false", "first", Some(2));
+    // A transparent change ends reuse even after a valid opaque edit.
+    run("Bool.false", "Bool.false", "Bool.true", Some(4));
+}
+
+#[test]
+fn a_visible_logic_edit_invalidates_the_remaining_suffix() {
     use c::tree::{c as constant, lower_closed};
     use proverb_core::proof_kernel::Definition;
 

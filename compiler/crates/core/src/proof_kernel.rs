@@ -79,6 +79,24 @@ pub struct Definition {
     #[serde(default, rename = "opaqueBody")]
     pub opaque_body: bool,
 }
+impl Definition {
+    /// Inference reads the statement. Conversion and explicit reduction
+    /// can read the value only when transparent. An exported unfolding
+    /// equation is a separate declaration with its own statement.
+    pub(crate) fn same_interface(&self, other: &Self) -> bool {
+        let Self {
+            name,
+            r#type,
+            opaque_body,
+            value,
+        } = self;
+        name == &other.name
+            && r#type == &other.r#type
+            && *opaque_body == other.opaque_body
+            && (*opaque_body || value == &other.value)
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Request {
     /// Admitted in order, before the definitions (RFC 0031).
@@ -1797,6 +1815,50 @@ impl CheckedLogicEnv {
         self.fork_prefix(self.definitions.len())
     }
 
+    fn copy_admitted(&self, kernel: &mut Kernel, d: &Definition) {
+        if let Some(library) = self.kernel.checked_defs.get(&d.name) {
+            kernel.checked_defs.insert(d.name.clone(), library.clone());
+        } else {
+            kernel
+                .definitions
+                .insert(d.name.clone(), self.kernel.definitions[&d.name].clone());
+        }
+    }
+
+    /// Recheck the suffix in declaration order. The caller has established
+    /// the exact prefix and store lineage. Through opaque value edits the
+    /// visible prefix remains equal, so an unchanged row keeps its checked
+    /// terms. Never expose a later declaration while checking an edit.
+    pub(crate) fn revise<'a>(
+        &self,
+        st: &mut Store,
+        prefix: usize,
+        suffix: impl Iterator<Item = &'a Definition>,
+    ) -> std::result::Result<(Self, usize), (&'a str, String, Option<FailedBinding>)> {
+        let mut next = self.fork_prefix(prefix);
+        let mut reused = prefix;
+        let mut same = true;
+        next.with_store(st, |env| {
+            for d in suffix {
+                if same {
+                    let prior = self.definitions.get(env.definitions.len());
+                    if let Some(old) = prior.filter(|old| old.as_ref() == d) {
+                        self.copy_admitted(&mut env.kernel, old);
+                        Arc::make_mut(&mut env.definitions).push(old.clone());
+                        reused += 1;
+                        continue;
+                    }
+                    same = prior.is_some_and(|old| old.same_interface(d));
+                }
+                let mut binding = None;
+                env.admit_located(d.clone(), &mut binding)
+                    .map_err(|why| (d.name.as_str(), why, binding))?;
+            }
+            Ok(())
+        })?;
+        Ok((next, reused))
+    }
+
     /// Restore the environment just after an ordered prefix. Only syntax
     /// tables are independent of the discarded declarations. In particular
     /// even an unchanged term may now have a different type or normal form.
@@ -1832,13 +1894,7 @@ impl CheckedLogicEnv {
         } else {
             let prefix = &self.definitions[..count];
             for d in prefix {
-                if let Some(library) = k.checked_defs.get(&d.name) {
-                    kernel.checked_defs.insert(d.name.clone(), library.clone());
-                } else {
-                    kernel
-                        .definitions
-                        .insert(d.name.clone(), k.definitions[&d.name].clone());
-                }
+                self.copy_admitted(&mut kernel, d);
             }
             Arc::new(prefix.to_vec())
         };

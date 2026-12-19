@@ -2272,15 +2272,28 @@ impl<'p> Kernel<'p> {
         library: Option<&LibraryKernel>,
         retained: Option<(&CheckedLogicEnv, usize)>,
         functions: Callables<'p>,
-    ) -> Kernel<'p> {
+    ) -> (Kernel<'p>, usize) {
+        let mut reused = library.map_or(0, |l| l.prefix.definitions.len());
         let env = match (retained, library) {
-            (Some((logic, count)), _) => {
-                extend_definitions(st, program, logic.fork_prefix(count), count)
+            (Some((logic, count)), _) if count == program.definitions.len() => {
+                reused = count;
+                Ok(logic.fork_prefix(count))
             }
+            (Some((logic, count)), _) => logic
+                .revise(st, count, program.definitions.iter().skip(count))
+                .map(|(env, n)| {
+                    reused = n;
+                    env
+                })
+                .map_err(|(name, why, binding)| Unadmitted {
+                    decl: name.into(),
+                    why: format!("`{name}` is not admitted: {why}"),
+                    binding,
+                }),
             (None, Some(l)) => l.extended(st, program),
             (None, None) => admit(st, program),
         };
-        Self::with_functions(program, env, functions)
+        (Self::with_functions(program, env, functions), reused)
     }
 
     fn from_admission(

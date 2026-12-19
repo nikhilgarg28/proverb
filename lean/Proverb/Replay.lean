@@ -132,4 +132,62 @@ theorem publish_eq {n : Nat} (now : K → V) (jobs : Fin n → Job K V R)
       split <;> rfl
     · simp [List.mapM_cons, buffer_eq, h]
 
+namespace Admission
+
+/- A row is checked against the visible prefix, before publishing its
+interface. For an opaque definition the row includes the proof but the
+interface excludes it. This assumes all observations by later checks
+factor through the interface. It does not establish opacity in Rust. -/
+variable {Env Row View Error : Type}
+variable (check : Env → Row → Option Error) (publish : Env → View → Env) (view : Row → View)
+
+def fresh (env : Env) : List Row → Option Error
+  | [] => none
+  | d :: ds =>
+    match check env d with
+    | some e => some e
+    | none => fresh (publish env (view d)) ds
+
+variable [DecidableEq Row] [DecidableEq View]
+
+def revise (env : Env) : List Row → List Row → Option Error
+  | _, [] => none
+  | [], ds => fresh check publish view env ds
+  | o :: os, d :: ds =>
+    let next := publish env (view d)
+    if o = d then revise next os ds
+    else match check env d with
+      | some e => some e
+      | none =>
+        if view o = view d then revise next os ds
+        else fresh check publish view next ds
+
+/-- Reusing exact rows across any number of invisible edits preserves
+the first error, including failure in the middle of the edited rows. -/
+theorem revise_eq (env : Env) (old now : List Row)
+    (accepted : fresh check publish view env old = none) :
+    revise check publish view env old now = fresh check publish view env now := by
+  induction old generalizing env now with
+  | nil => cases now <;> rfl
+  | cons o os ih =>
+    cases now with
+    | nil => rfl
+    | cons d ds =>
+      simp only [fresh] at accepted
+      split at accepted
+      · contradiction
+      next valid =>
+        by_cases h : o = d
+        · subst d
+          simp [revise, fresh, valid, ih _ ds accepted]
+        · simp only [revise, h, ↓reduceIte, fresh]
+          cases check env d with
+          | some e => rfl
+          | none =>
+            by_cases v : view o = view d
+            · rw [v] at accepted
+              simp [v, ih _ ds accepted]
+            · simp [v]
+
+end Admission
 end Proverb.Replay
