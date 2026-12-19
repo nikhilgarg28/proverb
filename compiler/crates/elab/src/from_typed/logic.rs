@@ -1314,6 +1314,9 @@ impl Types<'_> {
         guard: Option<&t::Expr>,
         s: &mut Scope,
     ) -> R<c::TmTree> {
+        if let t::Ty::Snap(of) = self.d.ty(scrutinee.ty) {
+            return self.snapshot_matches(e, scrutinee, *of, pat, guard, s);
+        }
         let ty = self.model_type(scrutinee.node, scrutinee.ty)?;
         let value = self.term(scrutinee, s)?;
         let prop = self.logical_type(e.node, e.ty)?;
@@ -1742,6 +1745,76 @@ impl Types<'_> {
         Ok(c::TmTree::Cases {
             t: Box::new(self.term(scrutinee, s)?),
             r: Box::new(c::tree::lam(shape_type(shape.clone()), result)),
+            u: 1,
+            s: shape,
+            arms: minors,
+        })
+    }
+
+    /// `matches!(x, P if g)` on a snapshot `x` of an enum or union
+    /// (`types.logical.snapshot`): a case on its shape, each variant `P`
+    /// covers `g` (or `True`) over the payload's fields, each other
+    /// `False`.
+    fn snapshot_matches(
+        &self,
+        e: &t::Expr,
+        scrutinee: &t::Expr,
+        of: t::TyId,
+        pat: &t::Pat,
+        guard: Option<&t::Expr>,
+        s: &mut Scope,
+    ) -> R<c::TmTree> {
+        let shape = self.snapshot_shape(scrutinee.node, of, &mut vec![])?;
+        let c::ShapeTree::Enum { variants, .. } = &shape else {
+            return unsupported(e.node, "`matches!` in logic on the snapshot of a struct");
+        };
+        let mut minors = Vec::with_capacity(variants.len());
+        for (variant, payload) in variants {
+            let c::ShapeTree::Record { fields, .. } = payload else {
+                unreachable!("a variant's payload has a record shape");
+            };
+            let binders: Option<Vec<Option<t::LocalId>>> = match &pat.kind {
+                t::PatKind::Wild => Some(vec![None; fields.len()]),
+                t::PatKind::Variant {
+                    variant: v,
+                    fields: ps,
+                    ..
+                } if v == variant => {
+                    Some(ps.iter().map(|p| self.field_binder(p)).collect::<R<_>>()?)
+                }
+                t::PatKind::Variant { .. } => None,
+                _ => return unsupported(pat.node, "this pattern of a snapshot in logic"),
+            };
+            let mut minor = match binders {
+                None => t_::c("False", &[]),
+                Some(binders) => {
+                    if binders.len() != fields.len() {
+                        return unsupported(pat.node, "this pattern of a snapshot in logic");
+                    }
+                    match guard {
+                        None => t_::c("True", &[]),
+                        Some(g) => {
+                            let base = s.binders.len();
+                            s.binders.extend(binders.iter().copied());
+                            let body = self.term(g, s);
+                            s.binders.truncate(base);
+                            body?
+                        }
+                    }
+                }
+            };
+            for (_, field) in fields.iter().rev() {
+                minor = c::TmTree::Lam {
+                    domain: Box::new(shape_type(field.clone())),
+                    body: Box::new(minor),
+                };
+            }
+            minors.push(minor);
+        }
+        let prop = self.logical_type(e.node, e.ty)?;
+        Ok(c::TmTree::Cases {
+            t: Box::new(self.term(scrutinee, s)?),
+            r: Box::new(c::tree::lam(shape_type(shape.clone()), prop)),
             u: 1,
             s: shape,
             arms: minors,
@@ -2194,6 +2267,18 @@ impl Types<'_> {
         args: &[t::TyId],
         n: &str,
     ) -> R<c::TmTree> {
+        // a type argument's snapshot type, which the bound's argument fixes
+        if let Some(i) = super::argument_snapshot(n) {
+            let Some(&u) = args.get(i) else {
+                return unsupported(node, "a bound without its trait's arguments");
+            };
+            return self.snapshot_type(node, u);
+        }
+        // in a trait, a `where` bound's receiver is `Self`, whose snapshot
+        // type the trait's interface binds as `Self` (`gen.trait.where`)
+        if n == super::RECEIVER_SNAPSHOT && a == "Self" {
+            return Ok(c::TmTree::Var { x: "Self".into() });
+        }
         // a logical parameter is its own snapshot (`types.logical.snapshot`)
         if n == super::RECEIVER_SNAPSHOT
             && self.scope_params().iter().any(|q| q.name == a && q.logical)
@@ -2293,6 +2378,13 @@ impl Types<'_> {
                 assocs.push(self.snapshot_type(node, i.self_ty)?);
                 continue;
             }
+            if let Some(k) = super::argument_snapshot(n) {
+                let Some(&u) = tr.args.get(k) else {
+                    return unsupported(node, "an implementation without its trait's arguments");
+                };
+                assocs.push(self.snapshot_type(node, u)?);
+                continue;
+            }
             if let Some((_, u)) = i.assoc_tys.iter().find(|(m, _)| m == n) {
                 assocs.push(self.image(node, *u)?);
                 continue;
@@ -2368,7 +2460,11 @@ impl Types<'_> {
                 let Some(iface) = self.env.interfaces.get(tr) else {
                     continue;
                 };
-                for n in iface.assocs.iter().filter(|n| !fixed.contains(n)) {
+                for n in iface
+                    .assocs
+                    .iter()
+                    .filter(|n| !fixed.contains(n) && super::argument_snapshot(n).is_none())
+                {
                     out.push(k::model_name(&k::assoc_name(
                         a,
                         &k::slot_trait(tr, index),
@@ -3856,6 +3952,11 @@ impl Types<'_> {
                 at
             }
             t::Ty::Bool => at,
+            // a pointer has no model: proofs see it by its snapshot
+            // (`Kernel::model_of_ty`, `mach.model`)
+            t::Ty::Ptr(_) => at,
+            // a snapshot is a logical value, its own model (`types.logical.snapshot`)
+            t::Ty::Snap(_) => at,
             t::Ty::Char => t_::char_model(at),
             // a logic fn's own type parameter is a logical type, its own
             // model; a run-time one's model is its model function at the
@@ -4156,6 +4257,21 @@ impl Types<'_> {
             }),
             // a borrowed place's content is its referent's
             K::Deref { base, via: None } => self.snapshot(base, s),
+            // a variant built where its snapshot is taken (`snap!(Slot::Uninit)`):
+            // that variant of the shape, its payload's snapshots
+            // (`types.logical.snapshot`)
+            K::Variant { variant, fields } => {
+                let shape = self.snapshot_shape(e.node, e.ty, &mut vec![])?;
+                let values = fields
+                    .iter()
+                    .map(|f| self.snapshot(f, s))
+                    .collect::<R<Vec<_>>>()?;
+                Ok(c::TmTree::Variant {
+                    s: shape,
+                    v: variant.clone(),
+                    values,
+                })
+            }
             _ => unsupported(e.node, "the model of this expression"),
         }
     }
@@ -4875,7 +4991,9 @@ impl Types<'_> {
                         .assocs
                         .iter()
                         .zip(assocs)
-                        .filter(|(n, _)| !fixed.contains(n))
+                        .filter(|(n, _)| {
+                            !fixed.contains(n) && super::argument_snapshot(n).is_none()
+                        })
                         .map(|(_, u)| u)
                         .collect::<Vec<_>>()
                 };
@@ -4967,6 +5085,15 @@ impl Types<'_> {
                     // the parameter (`types.logical.snapshot`)
                     if n == super::RECEIVER_SNAPSHOT && q.logical {
                         args.push(c::TmTree::Var { x: q.name.clone() });
+                        continue;
+                    }
+                    // nor for a type argument's snapshot type, which the
+                    // bound's argument fixes
+                    if let Some(i) = super::argument_snapshot(n) {
+                        let Some(&u) = b.args.get(i) else {
+                            return unsupported(node, "a bound without its trait's arguments");
+                        };
+                        args.push(self.snapshot_type(node, u)?);
                         continue;
                     }
                     let x = k::assoc_name(&q.name, &k::slot_trait(tr, index), n);
@@ -6536,6 +6663,8 @@ impl Types<'_> {
             t::Ty::Array { elem, .. } | t::Ty::Slice(elem) => {
                 Ok(t_::list_ty(self.model_type(node, *elem)?))
             }
+            // a pointer has no model, so its snapshot type (`Kernel::model_of_ty`)
+            t::Ty::Ptr(_) => self.snapshot_type(node, ty),
             _ => self.logical_type(node, ty),
         }
     }

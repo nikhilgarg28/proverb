@@ -1570,9 +1570,9 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             || binding.is_some_and(|decl| self.generics.iter().all(|p| p.decl != decl))
             || last_segment(arg)
                 .and_then(|name| self.reader.def(self.file, name.index()))
-                .is_some_and(|d| {
-                    matches!(d, Def::Item(id) if self.reader.item(id).kind == ItemKind::Const)
-                })
+                .is_some_and(
+                    |d| matches!(d, Def::Item(id) if self.reader.item(id).kind == ItemKind::Const),
+                )
         {
             return self.logical_argument(arg);
         }
@@ -4246,10 +4246,12 @@ fn index_impls_from(out: &mut Sigs, from: usize) {
             Kind::Std(s, _) => Kind::Std(s, crate::ty::List::ANY),
             head => head,
         };
-        let primitive = matches!(head, Kind::Std(..)) || matches!(
-            head,
-            Kind::Int(_) | Kind::Bool | Kind::Char | Kind::Float(_) | Kind::Str | Kind::Never
-        ) || matches!(head,Kind::Tuple(l) if out.interner.global_list(l).is_empty());
+        let primitive = matches!(head, Kind::Std(..))
+            || matches!(
+                head,
+                Kind::Int(_) | Kind::Bool | Kind::Char | Kind::Float(_) | Kind::Str | Kind::Never
+            )
+            || matches!(head,Kind::Tuple(l) if out.interner.global_list(l).is_empty());
         if primitive || matches!(head, Kind::Adt(..)) {
             let implementation = ImplId(i as u32);
             let declaration = imp.interface.as_ref().and_then(|(def, _)| match def {

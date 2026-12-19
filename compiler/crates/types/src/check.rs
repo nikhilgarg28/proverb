@@ -6883,6 +6883,63 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.builtins.insert(call.index(), (op, operand.index()));
     }
 
+    /// A logical argument of a call that only a bound fixes, as `a` in
+    /// `via<a: Loc, P: Place<T, a>>(self, c: &P)`: when the bound's
+    /// receiver is a type with exactly one implementation of the trait,
+    /// the argument is that implementation's (`types.param.index`).
+    /// Selection ignores logical arguments (`gen.impl.coherence`), so the
+    /// implementation is the one the call would use.
+    fn logical_arguments_from_impls(&mut self, f: &FnSig, targs: &[Ty]) {
+        for b in &f.bounds {
+            let Some(tr) = self.cx.sigs.traits.get(&b.interface) else {
+                continue;
+            };
+            let logical: Vec<Ty> = tr
+                .generics
+                .iter()
+                .zip(&b.arguments)
+                .filter(|(g, _)| g.kind == GenericKind::Logical)
+                .map(|(_, &t)| self.tys.subst(t, targs))
+                .collect();
+            if !logical
+                .iter()
+                .any(|&t| matches!(self.kind(self.shallow(t)), Kind::Var(_)))
+            {
+                continue;
+            }
+            let receiver = self.tys.subst(b.receiver, targs);
+            let receiver = self.resolved_type(receiver);
+            let Kind::Adt(head, _) = self.kind(receiver) else {
+                continue;
+            };
+            let sigs = self.cx.sigs;
+            let mut candidates = sigs
+                .impls_of_trait
+                .get(&b.interface)
+                .into_iter()
+                .flatten()
+                .map(|id| &sigs.impls[id.0 as usize])
+                .filter(|imp| {
+                    matches!(sigs.interner.global_kind(imp.self_ty), Kind::Adt(h, _) if h == head)
+                });
+            let (Some(imp), None) = (candidates.next(), candidates.next()) else {
+                continue;
+            };
+            if imp.interface_indices.len() != logical.len() {
+                continue;
+            }
+            let fresh = self.fresh_args(imp.generics.len());
+            let own = self.tys.subst(imp.self_ty, &fresh);
+            if !self.unify(receiver, own) {
+                continue;
+            }
+            for (&arg, &index) in logical.iter().zip(&imp.interface_indices) {
+                let index = self.tys.subst(index, &fresh);
+                self.unify(arg, index);
+            }
+        }
+    }
+
     /// The layout of an open struct whose module has no implementation is
     /// not known (`mod.spec.complete`): a call of `size_of`, `align_of`,
     /// `layout_size` or `layout_align` at one, at `path`, is an error.
@@ -7890,6 +7947,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
             && let Some(formal) = f.written_receiver.or(f.self_ty)
         {
             let formal = self.tys.subst(formal, &targs);
+            // `self: Snap<Self>` at a run-time receiver takes its snapshot
+            // (`types.logical.snapshot`): the receiver's type fixes
+            // `Self`'s arguments, its indices among them
+            if let Kind::Std(Std::Snap, l) = self.kind(formal) {
+                let of = self.tys.at(l, 0);
+                let given = self.resolved_type(rty);
+                if !matches!(self.kind(self.shallow(given)), Kind::Std(Std::Snap, _)) {
+                    self.unify(of, given);
+                }
+            }
             if f.written_receiver.is_some() {
                 let why = f.receiver.map(|(_, tok)| Why {
                     file: f.file,
@@ -7966,6 +8033,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
         }
         self.unchecked_args(args.get(params.len()..).unwrap_or_default());
+        self.logical_arguments_from_impls(f, &targs);
         self.record_input_indices(n, f, &targs);
         if self.cx.locals
             || self.logic

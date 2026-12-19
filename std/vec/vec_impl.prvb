@@ -27,9 +27,12 @@ struct Vec<T: ?Discard, A: Allocator = Global> {
     counted: @(l === len),
     c: Nat,
     capped: @(c === cap),
+    // the empty cells' count, named so no fact here subtracts
+    spare: Nat,
+    split: @(c === l + spare),
     cells: Grants<T, a, c, {full()}>,
     full: @(all_init(logical::take(cells.slots, l))),
-    empty: @(skip(cells.slots, l) === repeat(snap!(Slot::Uninit), c - l)),
+    empty: @(skip(cells.slots, l) === repeat(snap!(Slot::Uninit), spare)),
     // the block they were made from, and the allocator that takes it back
     n: Nat,
     sized: @(n === c * layout_size<T>()),
@@ -64,8 +67,11 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
     }
 
     fn new() -> (v: Self) gives(@(Self::elems(snap!(v)) === List::Nil)) {
+        // GAP: associated constants of a primitive (`usize::MAX`) have no
+        // type yet (types: `Def::Member` paths are unknown); `!0usize` is
+        // the same value.
         let cap = if size_of<T>() == 0 {
-            usize::MAX
+            !0usize
         } else {
             0
         };
@@ -82,6 +88,8 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
             fits: _,
             c: cap,
             capped: _,
+            spare: cap,
+            split: _,
             cells,
             full: _,
             empty: _,
@@ -120,14 +128,15 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
         }
         let i = self.len;
         // cell `i`, alone: split, fill it, join back
-        let (front, b, m, back) = split_at(self.cells, i);
-        let (one, d, k, tail) = split_at(back, 1);
+        let (b, m, front, back) = split_at(self.cells, i);
+        let (d, k, one, tail) = split_at(back, 1);
         let cell = init(self.ptr.add(i), single(one), x);
         let (_, back) = join(range(cell), tail);
         let (_, cells) = join(front, back);
         self.cells = cells;
         self.len = i + 1;
         self.l = i + 1;
+        self.spare = self.cap - (i + 1);
         Ok(())
     }
 
@@ -147,14 +156,15 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
             return None;
         }
         let i = self.len - 1;
-        let (front, b, m, back) = split_at(self.cells, i);
-        let (one, d, k, tail) = split_at(back, 1);
+        let (b, m, front, back) = split_at(self.cells, i);
+        let (d, k, one, tail) = split_at(back, 1);
         let (x, cell) = take(self.ptr.add(i), single(one));
         let (_, back) = join(range(cell), tail);
         let (_, cells) = join(front, back);
         self.cells = cells;
         self.len = i;
         self.l = i;
+        self.spare = self.cap - i;
         Some(x)
     }
 
@@ -211,8 +221,8 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
         let (fresh, rest) = bytes.into_grants<T>(cap);
         // the first `len` cells of each, then the rest
         let len = self.len;
-        let (old, ob, om, old_spare) = split_at(self.cells, len);
-        let (new, nb, nm, new_spare) = split_at(fresh, len);
+        let (ob, om, old, old_spare) = split_at(self.cells, len);
+        let (nb, nm, new, new_spare) = split_at(fresh, len);
         let (old, new) = move_cells(self.ptr, ptr, len, old, new);
         let (_, old_cells) = join(old, old_spare);
         let (_, cells) = join(new, new_spare);
@@ -225,6 +235,7 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
         self.a = a;
         self.cap = cap;
         self.c = cap;
+        self.spare = cap - len;
         self.cells = cells;
         self.n = n;
         true

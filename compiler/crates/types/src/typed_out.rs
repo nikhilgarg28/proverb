@@ -358,8 +358,7 @@ pub fn emit_impl(
     // what meets each `where` bound of the implemented trait, its types
     // read through the view
     let mut header = header.cloned().unwrap_or_default();
-    let mut store =
-        crate::ty::Types::with_local(&sigs.interner, std::mem::take(&mut header.local));
+    let mut store = crate::ty::Types::with_local(&sigs.interner, std::mem::take(&mut header.local));
     let evidence = crate::founded::where_evidence(sigs, &mut store, id);
     let empty = Body {
         local: store.into_local(),
@@ -762,6 +761,24 @@ impl<'a> Emit<'a> {
 
     /// The index term the typer's argument `part` of an opaque logical
     /// parameter stands for: a logical parameter in scope.
+    /// The term at an opaque index parameter whose type is `opaque`: the
+    /// written index, or a hole of that type when inference left the
+    /// argument open (elaboration fills it from the selected impl).
+    fn opaque_index_arg(&mut self, at: Node<'_>, part: Ty, opaque: ItemId) -> R<t::TermId> {
+        if !matches!(self.view.kind(part), Kind::Unknown | Kind::Var(_)) {
+            return self.index_arg(at, part);
+        }
+        let ty = self.opaque_ty(at, opaque)?;
+        let id = t::TermId(self.terms.len() as u32);
+        self.terms.push(t::Expr {
+            node: t::NodeId(at.index()),
+            ty,
+            role: t::Role::Term,
+            kind: t::ExprKind::Hole,
+        });
+        Ok(id)
+    }
+
     fn index_arg(&mut self, at: Node<'_>, part: Ty) -> R<t::TermId> {
         let term = self.index_expr(at, part)?;
         let id = t::TermId(self.terms.len() as u32);
@@ -853,7 +870,9 @@ impl<'a> Emit<'a> {
         let adt = self.sigs.adts.get(&item);
         let lty = adt.and_then(|a| a.logical_tys.get(i).copied().flatten());
         // an opaque index (`a: Loc`) has its type by its declaration
-        let opaque = adt.and_then(|a| a.generics.get(i)).and_then(|g| g.opaque_index);
+        let opaque = adt
+            .and_then(|a| a.generics.get(i))
+            .and_then(|g| g.opaque_index);
         let ty = match (lty, opaque) {
             (Some(lty), _) => self.ty_in(at, lty, Some(full))?,
             (None, Some(opaque)) => self.opaque_ty(at, opaque)?,
@@ -1912,7 +1931,7 @@ impl<'a> Emit<'a> {
         if logical > 0 && b.arguments.len() == generics.len() {
             for (g, &a) in generics.iter().zip(&b.arguments) {
                 match (g.kind, g.opaque_index) {
-                    (GenericKind::Logical, Some(_)) => terms.push(self.index_arg(at, a)?),
+                    (GenericKind::Logical, Some(o)) => terms.push(self.opaque_index_arg(at, a, o)?),
                     (GenericKind::Logical, None) => {
                         return unsupported(at, "a bound with a logical argument");
                     }
@@ -1929,10 +1948,10 @@ impl<'a> Emit<'a> {
                 .filter(|g| g.kind == GenericKind::Logical)
                 .zip(indices)
             {
-                if g.opaque_index.is_none() {
+                let Some(o) = g.opaque_index else {
                     return unsupported(at, "a bound with a logical argument");
-                }
-                terms.push(self.index_arg(at, a)?);
+                };
+                terms.push(self.opaque_index_arg(at, a, o)?);
             }
         }
         // the bindings written on this bound: equalities whose projection
@@ -1981,7 +2000,8 @@ impl<'a> Emit<'a> {
                 for (i, &a) in args.iter().enumerate() {
                     match generics.get(i) {
                         Some(g) if g.kind == GenericKind::Logical && g.opaque_index.is_some() => {
-                            indices.push(self.index_arg(at, a)?);
+                            let o = g.opaque_index.unwrap();
+                            indices.push(self.opaque_index_arg(at, a, o)?);
                         }
                         // another logical parameter is fixed by the self
                         // type's indices, outside selection: elaboration
@@ -6448,9 +6468,13 @@ impl Header {
             Self::Adt(id) => emit_adt(resolved, sigs, fields, id),
             Self::Static(id) => emit_static(resolved, sigs, id),
             Self::Trait(id) => emit_trait(resolved, sigs, id),
-            Self::Impl(i) => {
-                emit_impl(resolved, sigs, fields, associated, crate::items::ImplId(i as u32))
-            }
+            Self::Impl(i) => emit_impl(
+                resolved,
+                sigs,
+                fields,
+                associated,
+                crate::items::ImplId(i as u32),
+            ),
             Self::Prop(id) => emit_prop(resolved, sigs, id),
             Self::Perm(id) => emit_perm(resolved, sigs, id),
         }

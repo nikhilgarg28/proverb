@@ -93,12 +93,12 @@ pub trait PlaceMut<T: ?Discard, a: Loc>: Place<T, a> {
 // The only access through a pointer (`ptr.via`): built in, lowered to the
 // pointer itself.
 impl<T: ?Discard> Ptr<T> {
-    pub fn via<a: Loc, P: Place<T, a>>(self, c: &P) -> (e: &T)
+    pub fn via<a: Loc, P: ?Discard + Place<T, a>>(self, c: &P) -> (e: &T)
         needs(@(self.loc() === a), r: @(P::ready(snap!(c))))
         gives(@(snap!(e) === P::value(snap!(c), r)))
     { .. }
 
-    pub fn via_mut<a: Loc, P: PlaceMut<T, a>>(self, c: &mut P) -> (e: &mut T)
+    pub fn via_mut<a: Loc, P: ?Discard + PlaceMut<T, a>>(self, c: &mut P) -> (e: &mut T)
         needs(@(self.loc() === a), r: @(P::ready(snap!(c))))
         gives(
             @(snap!(e) === P::value(snap!(c), r)),

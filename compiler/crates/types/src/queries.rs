@@ -375,7 +375,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                             {
                                 scope_term(scope, actual)
                             }
-                            _ => return Err("unrepresented source logical index".into()),
+                            other => other_index(other),
                         });
                     } else {
                         types.push(self.encode(argument, trait_scope)?);
@@ -492,7 +492,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         match self.store.read_kind(t) {
             Kind::Param(index) => Ok(model::Term::Var(parameter(trait_scope, index))),
             Kind::ScopedIndex(scope, actual) => Ok(scope_term(scope, actual)),
-            _ => Err("unrepresented source logical index".into()),
+            other => Ok(other_index(other)),
         }
     }
     fn bounds(
@@ -2137,4 +2137,13 @@ mod tests {
         let source = "trait Family { type Out:Copy; } struct MoveOnly { } impl Family for bool { type Out=MoveOnly; } fn query() -> <bool as Family>::Out;";
         assert!(query(source).is_err());
     }
+}
+
+/// A logical index that is no parameter or scope key: an earlier field or
+/// parameter, a value, a term written as the argument, or one not known.
+/// Selection ignores logical arguments (`gen.impl.coherence`), so it is an
+/// atom, the same for the same index, that only an implementation's
+/// parameter matches.
+fn other_index(kind: Kind) -> model::Term {
+    model::Term::Var(format!("source index {kind:?}"))
 }

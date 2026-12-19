@@ -84,8 +84,14 @@ pub struct Member {
 /// A struct's fields in declaration order, with whether each is logical.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct StructFields {
+    /// Its index parameters not typed by an opaque index type, which
+    /// only a written annotation can supply.
     #[serde(default)]
     value_indices: usize,
+    /// All its index parameters, opaque ones included: a Core type of
+    /// it names each (`types.logical.opaque`).
+    #[serde(default)]
+    indices: usize,
     pub fields: Vec<(String, bool)>,
 }
 
@@ -1044,6 +1050,7 @@ impl Env {
                         path,
                         StructFields {
                             value_indices: s.indices.iter().filter(|i| !i.opaque).count(),
+                            indices: s.indices.len(),
                             fields,
                         },
                     );
@@ -2114,6 +2121,16 @@ fn elaborate_with_reads(
 
 const RECEIVER_SNAPSHOT: &str = "$receiver_snapshot";
 
+/// The interface's hidden associated type for the snapshot type of the
+/// trait's type parameter `i`, where a member names `Snap<T>`: like
+/// [`RECEIVER_SNAPSHOT`], fixed wherever the trait is applied, by the
+/// snapshot type of that argument, so never a binder.
+const ARGUMENT_SNAPSHOT: &str = "$argument_snapshot:";
+
+fn argument_snapshot(n: &str) -> Option<usize> {
+    n.strip_prefix(ARGUMENT_SNAPSHOT)?.parse().ok()
+}
+
 /// A trait's interface (`core.check.trait`): a field per `where` bound
 /// whose trait has one (`gen.trait.where`), then one per logical member,
 /// over the models of `Self`, the trait's parameters, its associated types
@@ -2253,6 +2270,17 @@ fn build_interface(
             {
                 iface.assocs.push(RECEIVER_SNAPSHOT.into());
                 iface.params.push("Self".into());
+            }
+            // likewise a type parameter's snapshot, `Snap<T>`
+            for (i, q) in tr.type_params.iter().enumerate() {
+                if iface
+                    .members
+                    .iter()
+                    .any(|(_, ty)| ty.any_var(&|x| x == q.name))
+                {
+                    iface.assocs.push(format!("{ARGUMENT_SNAPSHOT}{i}"));
+                    iface.params.push(q.name.clone());
+                }
             }
             Some(iface)
         }
@@ -3843,6 +3871,19 @@ impl Types<'_> {
         let t::ExprKind::Local(l) = self.d.term(id).kind else {
             // a call's logical argument that is no name (`R::empty()`):
             // the term, over the function's logical locals by their names
+            // in a struct, a field's index term (`Grant<T, a, {full()}>`):
+            // over its indices and siblings, as its field facts are
+            if let t::DeclKind::Struct(st) = &self.d.kind {
+                let names: Vec<String> = st.locals.iter().map(|l| l.name.clone()).collect();
+                let (logical, modeled): (Vec<_>, Vec<_>) = (0..st.locals.len())
+                    .map(|i| t::LocalId(i as u32))
+                    .partition(|id| {
+                        let i = id.0 as usize;
+                        i < st.indices.len() || self.env.logical(self.d, st.locals[i].ty)
+                    });
+                let mut s = logic::Scope::new(&logical, &modeled, &names);
+                return self.term(e, &mut s);
+            }
             let (t::DeclKind::Fn(f) | t::DeclKind::LogicFn(f)) = &self.d.kind else {
                 return unsupported(node, "an index term that is not a parameter");
             };
@@ -4046,7 +4087,7 @@ impl Types<'_> {
                 }
                 if let Some(record) = self.env.structs.get(self.d.path_of(*path))
                     && record.value_indices > 0
-                    && indices.len() != record.value_indices
+                    && indices.len() != record.indices
                 {
                     return Err(Unsupported {
                         node, file: None, construct: "a record without its logical indices".into(), internal: false,

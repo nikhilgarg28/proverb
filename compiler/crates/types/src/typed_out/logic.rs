@@ -1365,13 +1365,17 @@ impl<'a> Emit<'a> {
         ty: crate::ty::Ty,
     ) -> R<t::Expr> {
         // a snapshot's field is the field of the value it snapshots
-        let base_kind = self.body.exprs.get(&base.index()).map(|&b| match self.view.kind(b) {
-            Kind::Std(crate::ty::Std::Snap, l) => match self.view.list(l) {
-                [inner] => self.view.kind(*inner),
-                _ => Kind::Unknown,
-            },
-            kind => kind,
-        });
+        let base_kind = self
+            .body
+            .exprs
+            .get(&base.index())
+            .map(|&b| match self.view.kind(b) {
+                Kind::Std(crate::ty::Std::Snap, l) => match self.view.list(l) {
+                    [inner] => self.view.kind(*inner),
+                    _ => Kind::Unknown,
+                },
+                kind => kind,
+            });
         let name = match base_kind {
             Some(Kind::Adt(item, _)) => self
                 .sigs
@@ -1584,6 +1588,31 @@ impl<'a> Emit<'a> {
                     .is_some_and(|t| logical(self.view.kind(*t))),
                 k => logical(k),
             };
+            // a run-time value passed where a snapshot is taken
+            // (`self: Snap<Self>`) is passed as its snapshot, the value as
+            // run-time code reads it (`types.logical.snapshot`)
+            let is_snap = |k: Kind| matches!(k, Kind::Std(crate::ty::Std::Snap, _));
+            if is_snap(self.view.kind(p))
+                && m == Mode::Val
+                && self
+                    .body
+                    .exprs
+                    .get(&a.index())
+                    .is_some_and(|&t| !is_snap(self.view.kind(t)) && !self.view.kind(t).logical())
+            {
+                let was = std::mem::replace(&mut self.logic, false);
+                let inner = self.value(a);
+                self.logic = was;
+                let inner = inner?;
+                let ty = self.intern(t::Ty::Snap(inner.ty));
+                args.push(t::Expr {
+                    node: t::NodeId(a.index()),
+                    ty,
+                    role: t::Role::Term,
+                    kind: t::ExprKind::Snap(Box::new(inner)),
+                });
+                continue;
+            }
             // a struct written in logic is built there, as a logical
             // value: its fields are terms (a closure among them)
             let built = m == Mode::Val && a.kind() == K::StructExpr;

@@ -129,9 +129,9 @@ pub struct Grants<T: ?Discard, a: Loc, n: Nat, f: Frac> {
 
 // The first `k` cells, and the rest from cell `k`.
 pub fn split_at<T: ?Discard, a: Loc, n: Nat, f: Frac>(g: Grants<T, a, n, f>, k: Nat) -> (
-    l: Grants<T, a, k, f>,
     b: Loc,
     m: Nat,
+    l: Grants<T, a, k, f>,
     r: Grants<T, b, m, f>,
 )
     needs(@(k <= n))
