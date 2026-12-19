@@ -9832,3 +9832,97 @@ fn llvm_impossible_enum_arm_keeps_tag_errors_and_explicit_aborts() {
         text(&out)
     );
 }
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn llvm_projection_and_conversion_facts_apply_to_the_loaded_value() {
+    let w = Workspace::new();
+    w.write(
+        "scalars.prvb",
+        r#"
+        fn convert(n: u32) -> i32 needs(@(n < 2147483648)) { n as i32 }
+        fn wide(n: i32) -> u64 needs(@(n >= 0)) { n as u64 }
+        fn read(xs: &[u8], i: usize) -> u32 needs(@(i < xs.len())) {
+            xs[i] as u32
+        }
+        fn sample(x: u8) -> u32 {
+            let a = [x; 32];
+            read(&a[1..32], 30)
+        }
+        fn main() -> u32 {
+            if convert(2147483647) == 2147483647 && wide(123) == 123
+                && i32::truncate(4294967295u32) == -1 && sample(255) == 255 { 0 } else { 1 }
+        }
+    "#,
+    );
+    success(w.run(&[
+        "build",
+        "scalars.prvb",
+        "--backend=llvm",
+        "--emit=llvm-ir",
+        "-o",
+        "scalars.ll",
+    ]));
+    let ir = fs::read_to_string(w.0.join("scalars.ll")).unwrap();
+    assert!(ir.contains("zext nneg i32"));
+    assert!(ir.lines().any(|line| line.contains("@llvm.memset")
+        && line.contains("i8 %")
+        && line.contains("i64 32,")));
+    let mut assumptions = Vec::new();
+    for body in ir.split("define ").skip(1) {
+        let lines: Vec<_> = body.lines().collect();
+        for pair in lines.windows(2) {
+            if pair[1].contains("call void @llvm.assume(") {
+                assumptions.push(pair[0]);
+                if let Some((_, args)) = pair[0].split_once("icmp ult i64 ") {
+                    let (index, len) = args.split_once(", ").unwrap();
+                    let source = body
+                        .lines()
+                        .find_map(|l| {
+                            l.trim()
+                                .strip_prefix(&format!("{len} = zext i32 "))?
+                                .strip_suffix(" to i64")
+                        })
+                        .unwrap();
+                    let small = body
+                        .lines()
+                        .find_map(|l| {
+                            l.trim()
+                                .strip_suffix(&format!(" = trunc nuw i64 {index} to i32"))
+                        })
+                        .unwrap();
+                    assert!(lines.windows(2).any(|p| {
+                        p[0].ends_with(&format!("icmp ult i32 {small}, {source}"))
+                            && p[1].contains("call void @llvm.assume(")
+                    }));
+                    assert!(body.contains(&format!("mul i64 {index}, 1")));
+                }
+            }
+        }
+    }
+    assert!(
+        assumptions
+            .iter()
+            .any(|l| l.contains("icmp sge i32") && l.ends_with(", 0"))
+    );
+    assert!(assumptions.iter().any(|l| l.contains("icmp ult i64")));
+    for profile in ["dev", "release"] {
+        success(w.run(&[
+            "run",
+            "scalars.prvb",
+            "--backend=llvm",
+            "--profile",
+            profile,
+        ]));
+    }
+    w.write(
+        "bad.prvb",
+        "fn bad(n: u32) -> i32 { n as i32 } fn main() -> u32 { 0 }",
+    );
+    let out = w.run(&["build", "bad.prvb", "--backend=llvm", "--profile=release"]);
+    assert!(
+        !out.status.success() && text(&out).contains("P0312"),
+        "{}",
+        text(&out)
+    );
+}

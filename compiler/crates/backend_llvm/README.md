@@ -47,6 +47,8 @@ directly must uphold every `Proved` mode.
 | Narrow to unsigned | `trunc nuw` because all discarded bits are zero |
 | Narrow signed to signed | `trunc nsw` because the discarded bits repeat the retained sign bit |
 | Narrow unsigned to signed | `trunc nuw nsw` because the retained sign bit and discarded bits are zero |
+| Same-width change of signedness | `llvm.assume` that this input's sign bit is clear. Core checks nonnegativity or the signed maximum |
+| Signed to wider unsigned | `zext nneg` since a negative input cannot fit |
 | Signed division or remainder | Direct `sdiv` or `srem` because Core excludes zero and MIN with −1. The result may have a remainder |
 
 Checked, wrapping and overflow-flag operations gain no assumptions. Signed
@@ -72,14 +74,19 @@ stride and at most 2³¹−1 bytes, the backend emits `llvm.assume` on the
 specific index just loaded. A 32-bit index then permits `zext nneg`.
 Scaling by stride, subtracting ordered endpoints and narrowing the difference
 to 32 bits all preserve both signed and unsigned values. Only these integer
-calculations receive both no-wrap flags. The same facts do not follow from
-a dynamic slice type. Direct producers of runtime IR must uphold the same
-index, range and unreachable obligations as erasure.
+calculations receive both no-wrap flags. A slice element with storage instead
+uses the length loaded from that same descriptor and an unsigned index
+comparison. Slice endpoints and offsets receive no additional promises.
+Direct producers of runtime IR must uphold the same index, range and
+unreachable obligations as erasure.
 
 No lowering adds `inbounds` or alias promises to object accesses. Aggregate
-copies use `memmove`, including overlapping storage. Literal integer zero
-repeats use one `memset` of the array temporary's entire layout. Repeats
-of nonzero and runtime values retain the element-store and copy path. Temporaries are allocated
+assignments and MoveBytes use `memmove` because storage can overlap.
+CopyBytes has an explicit disjointness contract and uses `llvm.memcpy`.
+Both intrinsics permit null pointers when the length is zero. Repeating
+an 8-bit integer or a literal integer whose stored bytes are all equal
+uses one `memset`. Other repeats store the first element and copy disjoint
+prefixes, each at most as large as the initialized region. Temporaries are allocated
 in the function entry, so loops do not accumulate stack allocations.
 Zero-sized values consume no storage or ABI payload; effects still execute.
 

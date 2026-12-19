@@ -2,7 +2,10 @@
 //! aggregate addresses. Structured exits become explicit terminators. LLVM may
 //! promote eligible storage without weakening the checked runtime operations.
 use crate::abi::{Abi, Pass, scalar};
-use crate::facts::{ArrayBound, IndexUse, NoWrap, defined_signed_division, direct_shift};
+use crate::facts::{
+    ArrayBound, IndexUse, NoWrap, defined_signed_division, direct_shift, repeat_byte,
+    sign_bit_clear,
+};
 use proverb_codegen::{
     Binding, Prepared, Result,
     native_layout::{Layout, align},
@@ -169,6 +172,15 @@ impl Lower<'_> {
             _ => None,
         }
     }
+    fn slice_len(&mut self, address: &str, bits: u32) -> String {
+        let p = self.offset(address, 8);
+        let len = self.expr(format!("load i32, ptr {p}, align 1"));
+        if bits == 64 {
+            self.expr(format!("zext i32 {len} to i64"))
+        } else {
+            len
+        }
+    }
     fn element(
         &mut self,
         base: &str,
@@ -215,6 +227,21 @@ impl Lower<'_> {
                         ("null".into(), elem)
                     } else {
                         let ix = self.index(i, bound, IndexUse::Element);
+                        if matches!(self.p.types[ty.0], Type::Slice(_)) {
+                            // Core checked this element against this slice. Use
+                            // the same descriptor and index as the address below.
+                            // No promise about aliasing, alignment or provenance.
+                            let len = self.slice_len(&base, 32);
+                            let wide = self.expr(format!("zext i32 {len} to i64"));
+                            let valid = self.expr(format!("icmp ult i64 {ix}, {wide}"));
+                            self.ins(format!("call void @llvm.assume(i1 {valid})"));
+                            // The preceding bound implies ix fits in u32.
+                            // Keep the relation available after LLVM narrows
+                            // arithmetic (e.g. a remainder by the slice length).
+                            let narrow = self.expr(format!("trunc nuw i64 {ix} to i32"));
+                            let valid = self.expr(format!("icmp ult i32 {narrow}, {len}"));
+                            self.ins(format!("call void @llvm.assume(i1 {valid})"));
+                        }
                         self.element(&base, ty, &ix, bound)
                     }
                 }
@@ -686,19 +713,36 @@ impl Lower<'_> {
                 let (fb, fs) = shape(&self.p.types[x.ty.0]);
                 let (tb, ts) = shape(&self.p.types[to.0]);
                 let (from, target) = (format!("i{fb}"), format!("i{tb}"));
+                let nonnegative = sign_bit_clear(*mode, (fb, fs), (tb, ts));
                 let v = if tb == fb {
+                    if nonnegative {
+                        let fits = self.expr(format!("icmp sge {from} {}, 0", x.v));
+                        self.ins(format!("call void @llvm.assume(i1 {fits})"));
+                    }
                     x.v.clone()
                 } else if tb < fb {
                     let flags = NoWrap::trunc(*mode, fs, ts).suffix();
                     self.expr(format!("trunc{flags} {from} {} to {target}", x.v))
                 } else {
-                    let ext = if fs { "sext" } else { "zext" };
+                    let ext = if nonnegative {
+                        "zext nneg"
+                    } else if fs {
+                        "sext"
+                    } else {
+                        "zext"
+                    };
                     self.expr(format!("{ext} {from} {} to {target}", x.v))
                 };
                 let v = if matches!(mode, Overflow::Checked | Overflow::Flag) {
                     // Compare in a type wide enough for both ranges.
                     let wide = format!("i{}", fb.max(tb) + 1);
-                    let ext = if fs { "sext" } else { "zext" };
+                    let ext = if nonnegative {
+                        "zext nneg"
+                    } else if fs {
+                        "sext"
+                    } else {
+                        "zext"
+                    };
                     let w = self.expr(format!("{ext} {from} {} to {wide}", x.v));
                     // The target's range, written out: at 128 bits it is
                     // past `i128`.
@@ -746,27 +790,33 @@ impl Lower<'_> {
                 };
                 let ptr = self.stack(expected);
                 let stride = self.layouts[t.0].size;
-                // A repeated integer zero has an all-zero representation.
-                // Avoid feeding a chain of expanding copies to LLVM.
-                if matches!(
-                    o,
-                    Operand::U32(0)
-                        | Operand::Integer {
-                            value: IntegerValue::Signed(0) | IntegerValue::Unsigned(0),
-                            ..
-                        }
-                ) {
-                    self.zero(&ptr, self.layouts[expected.0].size);
-                } else if stride != 0 && count != 0 {
+                let size = self.layouts[expected.0].size;
+                if size == 0 {
+                    return Val {
+                        ty: expected,
+                        v: ptr,
+                    };
+                }
+                let byte = if matches!(self.p.types[t.0], Type::Integer { bits: 8, .. }) {
+                    Some(self.operand(o).v)
+                } else {
+                    repeat_byte(o).map(|b| b.to_string())
+                };
+                if let Some(byte) = byte {
+                    self.ins(format!(
+                        "call void @llvm.memset.p0.i64(ptr {ptr}, i8 {byte}, i64 {size}, i1 false)"
+                    ));
+                } else {
                     let elem = self.operand(o);
                     self.store(&ptr, &elem);
                     let mut filled = 1;
                     while filled < count {
                         let copy = filled.min(count - filled);
                         let dst = self.offset(&ptr, filled as u32 * stride);
+                        // copy <= filled, so the source ends before the destination.
                         let size = copy as u32 * stride;
                         self.ins(format!(
-                            "call void @llvm.memmove.p0.p0.i64(ptr {dst}, ptr {ptr}, i64 {size}, i1 false)"
+                            "call void @llvm.memcpy.p0.p0.i64(ptr {dst}, ptr {ptr}, i64 {size}, i1 false)"
                         ));
                         filled += copy;
                     }
@@ -799,15 +849,7 @@ impl Lower<'_> {
                 let (address, ty) = self.place(p);
                 let v = match self.p.types[ty.0] {
                     Type::Array(_, n) => n.to_string(),
-                    Type::Slice(_) => {
-                        let p = self.offset(&address, 8);
-                        let len = self.expr(format!("load i32, ptr {p}, align 4"));
-                        if *bits == 64 {
-                            self.expr(format!("zext i32 {len} to i64"))
-                        } else {
-                            len
-                        }
-                    }
+                    Type::Slice(_) => self.slice_len(&address, *bits),
                     _ => unreachable!(),
                 };
                 Val { ty: expected, v }
@@ -825,9 +867,10 @@ impl Lower<'_> {
                 let dst = self.operand(&dst).v;
                 let src = self.operand(&src).v;
                 let n = self.operand(&n).v;
-                // The ranges never overlap; memmove is the declared form.
+                // CopyBytes requires disjoint regions. LLVM permits null
+                // pointers at zero length. MoveBytes below permits overlap.
                 self.ins(format!(
-                    "call void @llvm.memmove.p0.p0.i64(ptr {dst}, ptr {src}, i64 {n}, i1 false)"
+                    "call void @llvm.memcpy.p0.p0.i64(ptr {dst}, ptr {src}, i64 {n}, i1 false)"
                 ));
             }
             Stmt::MoveBytes(dst, src, n) => {
