@@ -1399,3 +1399,9 @@ process measurements (CPU includes user and system time).
 
 The 10.7% wall time reduction was concentrated in standard library
 construction. This sample says little about edits with a warm sysroot.
+
+The release small Core control checked the same 8,913 statements in
+14,133,412 bytes. Single-worker instructions went from 630,616,808 to
+630,490,230 (−0.02%). The first binary was the prebuilt parent xtask
+with unchanged Core. The second was rebuilt at 2bb3dfb6c. Only the
+small workload was measured for this control.
