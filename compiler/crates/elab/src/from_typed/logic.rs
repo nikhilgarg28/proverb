@@ -436,9 +436,17 @@ fn match_under(
                 slot.1 = super::holes::unshift(given, depth);
             }
         }
-        (T::App { f, a }, T::App { f: g, a: b }) => {
-            match_under(f, g, depth, solved);
-            match_under(a, b, depth, solved);
+        // an application matches one of the same head at as many
+        // arguments, argument by argument; at another head it finds
+        // nothing beneath (`logic.call.infer.proposition`)
+        (T::App { .. }, T::App { .. }) => {
+            let (h, xs) = spine(pattern);
+            let (k, ys) = spine(given);
+            if xs.len() == ys.len() && same_head(h, k, depth, solved) {
+                for (x, y) in xs.into_iter().zip(ys) {
+                    match_under(x, y, depth, solved);
+                }
+            }
         }
         (T::Pi { domain: d, body: p }, T::Pi { domain: e, body: q })
         | (T::Lam { domain: d, body: p }, T::Lam { domain: e, body: q }) => {
@@ -446,6 +454,35 @@ fn match_under(
             match_under(p, q, depth + 1, solved);
         }
         _ => {}
+    }
+}
+
+/// The head of an application and its arguments, first first.
+fn spine(t: &c::TmTree) -> (&c::TmTree, Vec<&c::TmTree>) {
+    let mut args = Vec::new();
+    let mut t = t;
+    while let c::TmTree::App { f, a } = t {
+        args.push(&**a);
+        t = f;
+    }
+    args.reverse();
+    (t, args)
+}
+
+/// Whether two heads of applications are the same: the same constant or
+/// variable, or a head to find, which is found as the other.
+fn same_head(
+    h: &c::TmTree,
+    k: &c::TmTree,
+    depth: u32,
+    solved: &mut Vec<(String, Option<c::TmTree>)>,
+) -> bool {
+    match h {
+        c::TmTree::Var { x } if solved.iter().any(|(y, _)| y == x) => {
+            match_under(h, k, depth, solved);
+            true
+        }
+        _ => h == k,
     }
 }
 
