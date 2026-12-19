@@ -38,7 +38,7 @@ def adapter(root):
     return exe
 
 
-def variants(name, ir):
+def variants(name, ir, *, unroll_only=False):
     yield "base", ir
     # Find the implementation called by the entry thunk, independent of its ID.
     entry = ir.split("define i32 @bench(", 1)[1].split("\n}", 1)[0]
@@ -49,6 +49,10 @@ def variants(name, ir):
     if name != "lookup":
         first, last = [m.end() for m in re.finditer(r"^  br label %(v\d+)$", body, re.M)
                        if f"\n{m[1]}:" in body[:m.start()]]
+        if unroll_only:
+            yield "unroll64", (ir[:start+first] + ", !llvm.loop !91" + ir[start+first:] +
+                               '\n!91 = distinct !{!91, !92}\n!92 = !{!"llvm.loop.unroll.count", i32 64}\n')
+            return
         for key, pos, flag, value in [
             ("gen4", first, "unroll.count", 4), ("gen16", first, "unroll.count", 16),
             ("gen32", first, "unroll.count", 32), ("i1", last, "interleave.count", 1),

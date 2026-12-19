@@ -12,6 +12,13 @@ Other backends and `check` do not load LLVM. The version is checked before
 initializing the target. Rust builds need neither LLVM development headers
 nor `llvm-config`; the small C API boundary is isolated in `src/llvm.rs`.
 
+For release x86-64-v4 and native AVX-512F, a complete counted loop
+that fills one or two fixed arrays with shifted words from a wrapping
+affine recurrence can use a vector prefix. The exact matcher in
+`src/affine.rs` requires distinct local slots and a proved unit increment.
+The lowering preserves the original scalar loop for nonzero starts and
+the tail. See the [derivation, measurements and costs](../../../perf/runtime/hand/README.md).
+
 In release builds for baseline x86-64, a small loop filling a fixed
 array of at least 256 elements from a wrapping multiply and add by
 constants can request 16-way unrolling. The matcher requires a single

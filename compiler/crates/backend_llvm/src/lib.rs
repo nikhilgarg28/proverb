@@ -1,5 +1,6 @@
 //! Direct lowering of verified runtime IR to LLVM, with checked arithmetic.
 mod abi;
+mod affine;
 mod facts;
 mod llvm;
 mod lower;
@@ -291,14 +292,16 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
         .map(|(i, t)| (t, TypeId(i)))
         .collect::<HashMap<_, _>>();
     #[cfg(target_arch = "x86_64")]
-    let avoid_scatter = native.optimize
+    let avx512 = native.optimize
         && (cpu == TargetCpu::V4
             || (cpu == TargetCpu::Native && std::is_x86_feature_detected!("avx512f")));
     #[cfg(not(target_arch = "x86_64"))]
-    let avoid_scatter = false;
-    let loops = if avoid_scatter {
+    let avx512 = false;
+    let loops = if avx512 {
         ir.push_str("!0 = distinct !{!0, !1}\n!1 = !{!\"llvm.loop.vectorize.enable\", i1 false}\n");
-        lower::LoopPolicy::ScalarMarks
+        // Each affine prefix iteration already carries 64 independent words.
+        ir.push_str("!4 = distinct !{!4, !5}\n!5 = !{!\"llvm.loop.unroll.disable\"}\n");
+        lower::LoopPolicy::Avx512
     } else if native.optimize && cpu == TargetCpu::X86_64 {
         ir.push_str("!2 = distinct !{!2, !3}\n!3 = !{!\"llvm.loop.unroll.count\", i32 16}\n");
         lower::LoopPolicy::UnrollFills

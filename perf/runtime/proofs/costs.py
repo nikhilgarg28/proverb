@@ -23,7 +23,7 @@ def main():
     p.add_argument("after", type=Path)
     p.add_argument("--rounds", type=int, default=7)
     cases = ("ackermann", "paths", "charges", "coupons", "layers", "grid", "decimal")
-    p.add_argument("--only", nargs="+", choices=cases)
+    p.add_argument("--only", nargs="+", choices=(*cases, "buckets", "crossings", "dot", "deviations", "edges"))
     p.add_argument("--cpu-time", action="store_true")
     args = p.parse_args()
     if args.rounds < 1 or not os.environ.get("PROVERB_LLVM_LIBRARY"):
@@ -37,7 +37,7 @@ def main():
         obj = Path(tmp) / "kernel.o"
         times = obj.with_suffix(".json")
         for case in args.only or cases:
-            src = (SUITE / "ackermann/idiomatic.prvb" if case == "ackermann"
+            src = (SUITE / case / "idiomatic.prvb" if case in ("ackermann", "dot")
                    else SUITE / "broad" / (case + ".prvb"))
             for i in range(args.rounds + 1):
                 for key, driver in drivers[::(-1 if i % 2 else 1)]:

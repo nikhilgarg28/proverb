@@ -1,0 +1,16 @@
+// Reuse a sample in a scalar carry. This still produces all 8191 differences.
+pub extern fn bench(n: u32) -> u32 {
+    let mut x = 0u32;
+    let mut previous = 0u32;
+    let mut sum = 0u32;
+    let mut i = 1usize;
+    while i < 8192 {
+        x = x.wrapping_add(n);
+        let y = (x ^ (x >> 13)) >> 24;
+        let d = if previous >= y { previous - y } else { y - previous };
+        sum = sum.wrapping_add(d);
+        previous = y;
+        i = i + 1;
+    }
+    sum
+}

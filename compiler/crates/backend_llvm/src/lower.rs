@@ -21,7 +21,7 @@ struct Val {
 #[derive(Clone, Copy)]
 pub(crate) enum LoopPolicy {
     Default,
-    ScalarMarks,
+    Avx512,
     UnrollFills,
 }
 
@@ -885,6 +885,87 @@ impl Lower<'_> {
             }
         }
     }
+    // Issue target-independent vector arithmetic. A nonzero starting
+    // counter takes the unmodified loop, including the zero-trip case.
+    fn fill_prefix(&mut self, fill: &super::affine::Fill) {
+        use super::affine::WIDTH;
+        let vector = |words: &[u32]| {
+            format!(
+                "<{}>",
+                words
+                    .iter()
+                    .map(|x| format!("i32 {x}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        };
+        let ty = format!("<{WIDTH} x i32>");
+        let pre = self.id();
+        let body = self.id();
+        let done = self.id();
+        let join = self.id();
+        let index = self.locals[fill.index.0].clone();
+        let state = self.locals[fill.state.0].clone();
+        let start = self.expr(format!("load i64, ptr {index}, align 1"));
+        let zero = self.expr(format!("icmp eq i64 {start}, 0"));
+        self.ins(format!("br i1 {zero}, label %{pre}, label %{join}"));
+        self.label(&pre);
+        let seed = self.expr(format!("load i32, ptr {state}, align 1"));
+        let first = self.expr(format!("insertelement {ty} poison, i32 {seed}, i32 0"));
+        let broadcast = self.expr(format!(
+            "shufflevector {ty} {first}, {ty} poison, <{WIDTH} x i32> zeroinitializer"
+        ));
+        let (coeffs, jump) = fill.coefficients();
+        let init = coeffs
+            .iter()
+            .map(|c| {
+                let m = vector(&c.iter().map(|a| a.mul).collect::<Vec<_>>());
+                let b = vector(&c.iter().map(|a| a.add).collect::<Vec<_>>());
+                let product = self.expr(format!("mul {ty} {broadcast}, {m}"));
+                self.expr(format!("add {ty} {product}, {b}"))
+            })
+            .collect::<Vec<_>>();
+        self.jump(&body);
+        self.label(&body);
+        let next = self.id();
+        let i = self.expr(format!("phi i64 [0, %{pre}], [%{next}, %{body}]"));
+        let streams = init
+            .iter()
+            .map(|v| {
+                let new = self.id();
+                let current = self.expr(format!("phi {ty} [{v}, %{pre}], [%{new}, %{body}]"));
+                (current, new)
+            })
+            .collect::<Vec<_>>();
+        for ((array, shift), (current, new)) in fill.outputs.iter().zip(&streams) {
+            let data = self.expr(format!("lshr {ty} {current}, {}", vector(&[*shift; WIDTH])));
+            let ptr = self.expr(format!(
+                "getelementptr i32, ptr {}, i64 {i}",
+                self.locals[array.0]
+            ));
+            self.ins(format!("store {ty} {data}, ptr {ptr}, align 1"));
+            let product = self.expr(format!(
+                "mul {ty} {current}, {}",
+                vector(&[jump.mul; WIDTH])
+            ));
+            self.ins(format!(
+                "%{new} = add {ty} {product}, {}",
+                vector(&[jump.add; WIDTH])
+            ));
+        }
+        self.ins(format!("%{next} = add i64 {i}, {WIDTH}"));
+        let end = self.expr(format!("icmp eq i64 %{next}, {}", fill.prefix));
+        self.ins(format!(
+            "br i1 {end}, label %{done}, label %{body}, !llvm.loop !4"
+        ));
+        self.label(&done);
+        let last = &streams.last().unwrap().0;
+        let carry = self.expr(format!("extractelement {ty} {last}, i32 {}", WIDTH - 1));
+        self.ins(format!("store i32 {carry}, ptr {state}, align 1"));
+        self.ins(format!("store i64 {}, ptr {index}, align 1", fill.prefix));
+        self.jump(&join);
+        self.label(&join);
+    }
     /// Whether control can reach the statement after this subtree.
     fn stmt(&mut self, id: StmtId) -> bool {
         match self.f.statements[id.0].clone() {
@@ -920,7 +1001,7 @@ impl Lower<'_> {
             }
             Stmt::Block(ss) => {
                 let hint = match self.policy {
-                    LoopPolicy::ScalarMarks
+                    LoopPolicy::Avx512
                         if super::tuning::strided_fill(self.p, self.f, &ss, |id| {
                             self.loops.contains_key(&id)
                         }) =>
@@ -1057,6 +1138,11 @@ impl Lower<'_> {
                 self.label(&join);
             }
             Stmt::Loop(id, body) => {
+                if matches!(self.policy, LoopPolicy::Avx512)
+                    && let Some(fill) = super::affine::recognize(self.p, self.f, id, body)
+                {
+                    self.fill_prefix(&fill);
+                }
                 let head = self.id();
                 let exit = self.id();
                 self.loops.insert(id, (head.clone(), exit.clone()));
