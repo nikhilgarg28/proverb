@@ -1,0 +1,9 @@
+//~ question: Must an Equiv implementation define refl?
+//~ spec: gen.std.logical.refl
+//~ rfc: 0083
+
+use std::logical::{PartialEquiv, Equiv};
+#[derive(Logical, Copy)]
+struct Rec { key: Nat, note: Nat }
+impl PartialEquiv for Rec { logic fn equiv(a: Rec, b: Rec) -> Prop { a.key === b.key } }
+impl Equiv for Rec {} //~ error[P0225]: is missing `refl`

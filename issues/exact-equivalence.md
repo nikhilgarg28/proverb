@@ -11,8 +11,8 @@ recommendation below.
 | # | Question | Options | Recommendation |
 |---|---|---|---|
 | D1 | Supertrait | `Equiv`; `PartialEquiv` | **Decided 2026-12-19: `Equiv`** ([record](../design/decisions/exact-equiv-requires-equiv.md)), as Lean's `LawfulBEq` extends `ReflBEq` |
-| D2 | Form of the law | proof member `exact(a, b) -> @(a == b <==> a === b)`; one-way member; marker checked by the relation's shape (PR #253) | the `<==>` member: kernel-checked, and both directions have a name |
-| D3 | What search does | facts `a == b` and `!(a == b)` read as `===`, and goal `a == b` from `a === b`; facts only; nothing (explicit only) | all three, each once, no chaining |
+| D2 | Form of the law | Lean's split: `ExactEquiv::exact(a, b, h: @(a == b)) -> @(a === b)` plus a new `Equiv::refl(a) -> @(a == a)`; one `<==>` member; marker checked by the relation's shape (PR #253) | **Decided 2026-12-19: Lean's split** ([record](../design/decisions/exact-equiv-law-lean-split.md)) |
+| D3 | What search does | four rules (exact: fact `a == b` gives `a === b`, fact `!(a === b)` gives `!(a == b)`; Equiv: goal `a == b` from `a === b`, fact `!(a == b)` gives `!(a === b)`); exact fact rules only; nothing | all four, each once, no chaining |
 | D4 | Rewriting | `rewrite` unchanged plus std helper `exact(h)`; `rewrite` accepts `==` proofs at exact types | unchanged plus helper; with D3 a `rewrite` with no `using` already finds it |
 | D5 | std implementations | Nat, Int, bool, (), tuples, List, Option/Result models, integer and char models; floats never; `Total<F>` once built | as listed |
 | D6 | Derive | macro derive on structural relations, proof emitted and checked; no derive | macro derive, requires every compared component exact |
@@ -37,3 +37,9 @@ Owner chose `Equiv` as the supertrait, following Lean (`LawfulBEq`
 extends `ReflBEq`; there is no class for the one-way law without
 reflexivity). `PartialEquiv` would have admitted more types; the owner
 preferred Lean's shape.
+
+### 2026-12-19, D2
+
+Owner chose Lean's split (card): `ExactEquiv::exact` is one-way and
+`Equiv` gains `refl`, as `LawfulBEq.eq_of_beq` and `ReflBEq.rfl`. Every
+`Equiv` implementation now defines `refl`; RFC text and examples revised.

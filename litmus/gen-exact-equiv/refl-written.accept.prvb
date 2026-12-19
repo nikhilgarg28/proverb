@@ -1,0 +1,9 @@
+//~ question: Is a key-only relation still a valid Equiv once it proves refl?
+//~ spec: gen.std.logical.refl
+//~ rfc: 0083
+
+use std::logical::{PartialEquiv, Equiv};
+#[derive(Logical, Copy)]
+struct Rec { key: Nat, note: Nat }
+impl PartialEquiv for Rec { logic fn equiv(a: Rec, b: Rec) -> Prop { a.key === b.key } }
+impl Equiv for Rec { logic fn refl(a: Rec) -> @(a == a) { _ } }

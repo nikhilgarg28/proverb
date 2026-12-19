@@ -4,4 +4,4 @@
 
 use std::logical::ExactEquiv;
 logic fn gen<T: ExactEquiv>(a: T, b: T, h: @(a == b)) -> @(a === b) { _ }
-logic fn neg<T: ExactEquiv>(a: T, b: T, h: @(!(a == b))) -> @(!(a === b)) { _ }
+logic fn neg<T: ExactEquiv>(a: T, b: T, h: @(!(a === b))) -> @(!(a == b)) { _ }
