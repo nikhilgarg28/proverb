@@ -1,5 +1,5 @@
 //~ question: Can search discard a reachable None arm without a variant fact?
-//~ spec: logic.hole.fact, core.syntax.terms
+//~ spec: logic.hole.fact, logic.eq.use, core.syntax.terms
 //~ rfc: 0076
 
 use std::mem::{replace};

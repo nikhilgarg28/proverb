@@ -54,6 +54,7 @@ their case by `PSigma`/`PUnit` eta.
 | Rule | Examples |
 |---|---|
 | `logic.hole.fact` | `litmus/logic-hole/match-value-cases.accept.prvb`, `litmus/logic-hole/match-value-case-fails.reject.prvb` |
+| `logic.eq.use` | `litmus/logic-hole/snapshot-cases.accept.prvb`, `litmus/logic-hole/snapshot-cases.reject.prvb` |
 | `core.syntax.terms` | `litmus/logic-hole/snapshot-cases.accept.prvb`, `litmus/logic-hole/snapshot-cases.reject.prvb` |
 
 The kernel tests also reject a proof for another variant and a family
