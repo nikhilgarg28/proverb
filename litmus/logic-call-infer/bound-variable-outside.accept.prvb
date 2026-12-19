@@ -1,0 +1,8 @@
+//~ question: Is a parameter found under a quantifier when the term at its place mentions no bound variable?
+//~ spec: logic.call.infer.proposition
+//~ rfc: 0088
+
+logic fn some_le<a: Nat>(h: @(forall |i: Nat| a <= i + a)) -> @(0 <= a) { _ }
+logic fn use_it(x: Nat, p: @(forall |i: Nat| x <= i + x)) -> @(0 <= x) {
+    some_le(p)
+}

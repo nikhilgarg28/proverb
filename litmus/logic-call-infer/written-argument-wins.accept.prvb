@@ -1,0 +1,8 @@
+//~ question: May a call still write the parameters the proofs would find?
+//~ spec: logic.call.infer
+//~ rfc: 0088
+
+use std::logical::exact;
+logic fn f(x: Nat, y: Nat, h: @(x == y)) -> @(x === y) {
+    exact<Nat, x, y>(h)
+}
