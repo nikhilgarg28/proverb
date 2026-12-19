@@ -1,0 +1,12 @@
+{
+  "question": "Does a rewrite take its proof after `by`?",
+  "spec": [
+    "logic.rewrite.by"
+  ],
+  "rfc": "0086",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "logic fn test(a: Nat, b: Nat, p: Prop, h: @(a < b), e: @((a <= b) === p)) -> @p {\n    let w: @(a <= b) = _;\n    rewrite (a <= b) => p by e;\n    _\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n"
+  }
+}
