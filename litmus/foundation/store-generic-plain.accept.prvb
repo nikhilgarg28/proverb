@@ -2,9 +2,10 @@
 //~ spec: logic.store
 //~ rfc: 0085
 
-use foundation::logical::Val;
-use foundation::marker::Plain;
+use std::marker::{Plain, Store};
 
-logic fn record<T: Logical + Plain>(s: Set<T>) -> Val { Val::of(s) }
+logic fn need<T: Logical + Store>(x: T) -> bool { true }
+
+logic fn keep<T: Logical + Plain>(s: Set<T>) -> bool { need(s) }
 
 fn main() {}

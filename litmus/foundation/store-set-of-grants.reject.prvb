@@ -1,0 +1,14 @@
+//~ question: Is a set over values that hold heap permissions not storable, the case Cantor's argument needs?
+//~ spec: logic.val, logic.store
+//~ rfc: 0085
+
+use std::heap::Grant;
+use std::marker::Store;
+
+logic fn need<T: Logical + Store>(x: T) -> bool { true }
+
+logic fn seen<a: Loc>(s: Set<Snap<Grant<u32, a, 1>>>) -> bool {
+    need(s) //~ error[P0291]: `Set<Snap<Grant<u32, a, 1>>>` is not storable
+}
+
+fn main() {}

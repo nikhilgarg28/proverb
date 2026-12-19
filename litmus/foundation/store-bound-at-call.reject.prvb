@@ -1,14 +1,16 @@
-//~ question: Is a `Store` bound checked where a call instantiates it, not only where `Val::of` is applied?
+//~ question: Is a `Store` bound checked where a call instantiates it, even through another generic function?
 //~ spec: logic.store
 //~ rfc: 0085
 
-use foundation::logical::Val;
-use foundation::marker::Store;
+use std::heap::Grant;
+use std::marker::Store;
 
-logic fn record<T: Logical + Store>(x: T) -> Val { Val::of(x) }
+logic fn need<T: Logical + Store>(x: T) -> bool { true }
 
-logic fn caller(p: Val -> Prop) -> Val {
-    record(p) //~ error[P0291]: `Val -> Prop` is not storable
+logic fn relay<T: Logical + Store>(x: T) -> bool { need(x) }
+
+logic fn caller<a: Loc>(s: Set<Snap<Grant<u32, a, 1>>>) -> bool {
+    relay(s) //~ error[P0291]: `Set<Snap<Grant<u32, a, 1>>>` is not storable
 }
 
 fn main() {}

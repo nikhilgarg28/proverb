@@ -36,7 +36,9 @@ model up to Heap":
   `Dyn` of the earlier draft.
 
 Nothing in this RFC has run, and its litmus examples are its acceptance
-criteria.
+criteria. Because `Val` is private, the litmus examples reach it through
+`Grant`'s snapshot, and `Val::of_inj` itself is tested in the Lean kernel's
+litmus (build step 2).
 
 ## Motivation
 
@@ -124,6 +126,7 @@ of the prelude that `foundation` declares, and elsewhere it is unchanged.
 ### `Val` and the encoding
 
 ```proverb
+// inside foundation
 use foundation::logical::Val;
 use foundation::marker::{Plain, Store};
 
@@ -140,7 +143,9 @@ logic fn same<T: Logical + Store>(a: T, b: T, h: @(Val::of(a) === Val::of(b))) -
   encodings mean equal values. Encodings of values of two different types
   are unrelated, and nothing says whether they are equal. `foundation`
   binds `Val`, `Val::of` and `Val::of_inj` by language item, as `List` and
-  `Charter` are bound (`core.check.bound`).
+  `Charter` are bound (`core.check.bound`). All three are `pub(crate)` in
+  `foundation`: no other package, `std` included, can name them, and no
+  diagnostic names `Val`. Users see only `Store` and `Plain`.
 - **`Val` holds snapshots, never permissions.** `Val::of` takes logical
   values only. A permission's place in a record is its snapshot
   `Snap<P>`, which is logical and copyable. `choose` gives back a value of
@@ -276,8 +281,8 @@ step-indexing, a different logic.
 | Rule | Examples |
 |---|---|
 | `mod.foundation.basics` | `litmus/foundation/basics-one-declaration.accept.prvb`, `litmus/foundation/basics-one-declaration-overlap.reject.prvb` |
-| `logic.val` | `litmus/foundation/val-of-injective.accept.prvb`, `litmus/foundation/val-across-types.reject.prvb`, `litmus/foundation/val-in-option.accept.prvb` |
-| `logic.store` | `litmus/foundation/val-of-injective.accept.prvb`, `litmus/foundation/val-in-option.accept.prvb`, `litmus/foundation/val-predicate.reject.prvb`, `litmus/foundation/store-plain-domain.accept.prvb`, `litmus/foundation/store-generic-domain.reject.prvb`, `litmus/foundation/store-generic-plain.accept.prvb`, `litmus/foundation/store-by-hand.reject.prvb`, `litmus/foundation/store-higher-order.reject.prvb`, `litmus/foundation/store-set-of-option.reject.prvb`, `litmus/foundation/store-domain-argument.reject.prvb`, `litmus/foundation/store-domain-argument.accept.prvb`, `litmus/foundation/store-bound-at-call.reject.prvb`, `litmus/foundation/store-prop-field.accept.prvb` |
+| `logic.val` | `litmus/foundation/val-private.reject.prvb`, `litmus/foundation/store-grant.accept.prvb`, `litmus/foundation/store-set-of-grants.reject.prvb` |
+| `logic.store` | `litmus/foundation/store-grant.accept.prvb`, `litmus/foundation/store-set-of-grants.reject.prvb`, `litmus/foundation/store-set-of-option.reject.prvb`, `litmus/foundation/store-higher-order.reject.prvb`, `litmus/foundation/store-plain-domain.accept.prvb`, `litmus/foundation/store-domain-argument.reject.prvb`, `litmus/foundation/store-domain-argument.accept.prvb`, `litmus/foundation/store-generic-domain.reject.prvb`, `litmus/foundation/store-generic-plain.accept.prvb`, `litmus/foundation/store-prop-field.accept.prvb`, `litmus/foundation/store-bound-at-call.reject.prvb`, `litmus/foundation/store-by-hand.reject.prvb` |
 
 One new code: P0291 (a type that is not storable where `Store` is needed,
 or `Plain` or `Store` named by an `impl` or a `derive`), planned.
@@ -290,7 +295,7 @@ shown here.
 | Rule | Revision |
 |---|---|
 | `mod.std` | Every package may also name `foundation`. |
-| `mod.std.builtin` | The marker classes, `Plain`, `Store`, the built-in logical types, `Val`, `Ptr`, `size_of` and `align_of` are declared in `foundation` (in `foundation::marker`, `foundation::logical` and `foundation::mem`). `std` re-exports them at their current paths, `Val`, `Plain` and `Store` included. The primitive types stay in `std::prim`. "That module" for `mod.coherence` is the `foundation` one. |
+| `mod.std.builtin` | The marker classes, `Plain`, `Store`, the built-in logical types, `Ptr`, `size_of` and `align_of` are declared in `foundation` (in `foundation::marker`, `foundation::logical` and `foundation::mem`). `std` re-exports them at their current paths, `Plain` and `Store` included. `Val` is private to `foundation`. The primitive types stay in `std::prim`. "That module" for `mod.coherence` is the `foundation` one. |
 | `mod.std.trusted` | "a function of `std`" reads "a function of `foundation` or `std`", and "outside `std`" reads "outside them". |
 | `mod.std.pending` | Applies to `foundation` as to `std`. |
 | `mod.prelude` | The "Declared in" column names `foundation` for moved names, and the prelude inside `foundation` is defined. |

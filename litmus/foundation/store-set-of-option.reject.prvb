@@ -1,12 +1,14 @@
-//~ question: Is a set over a type that mentions `Val` through a generic argument not storable?
+//~ question: Is a set over a type that holds a permission through a generic argument not storable?
 //~ spec: logic.store
 //~ rfc: 0085
 
-use foundation::logical::Val;
-use foundation::option::Option;
+use std::heap::Grant;
+use std::marker::Store;
 
-logic fn wrap(s: Set<Option<Val>>) -> Val {
-    Val::of(s) //~ error[P0291]: `Set<Option<Val>>` is not storable
+logic fn need<T: Logical + Store>(x: T) -> bool { true }
+
+logic fn seen<a: Loc>(s: Set<Option<Snap<Grant<u32, a, 1>>>>) -> bool {
+    need(s) //~ error[P0291]: `Set<Option<Snap<Grant<u32, a, 1>>>>` is not storable
 }
 
 fn main() {}

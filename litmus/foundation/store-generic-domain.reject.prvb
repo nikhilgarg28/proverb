@@ -2,11 +2,13 @@
 //~ spec: logic.store
 //~ rfc: 0085
 
-use foundation::logical::Val;
-use foundation::marker::Store;
+use std::heap::Grant;
+use std::marker::Store;
 
-logic fn record<T: Logical + Store>(s: Set<T>) -> Val {
-    Val::of(s) //~ error[P0291]: `Set<T>` is not storable
+logic fn need<T: Logical + Store>(x: T) -> bool { true }
+
+logic fn keep<T: Logical + Store>(s: Set<T>) -> bool {
+    need(s) //~ error[P0291]: `Set<T>` is not storable
 }
 
 fn main() {}

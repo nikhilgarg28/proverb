@@ -1,13 +1,15 @@
-//~ question: Are functions and sets over plain types storable, even when their results mention `Val`?
+//~ question: Are functions and sets over plain types storable, even when their results hold permissions?
 //~ spec: logic.store
 //~ rfc: 0085
 
-use foundation::logical::Val;
-use foundation::option::Option;
+use std::heap::Grant;
+use std::marker::Store;
+
+logic fn need<T: Logical + Store>(x: T) -> bool { true }
 
 #[derive(Logical)]
-struct Books { cells: Nat -> Option<Val>, seen: Set<Nat> }
+struct Books<a: Loc> { cells: Nat -> Option<Snap<Grant<u32, a, 1>>>, seen: Set<u32> }
 
-logic fn record(b: Books) -> Val { Val::of(b) }
+logic fn keep<a: Loc>(b: Books<a>) -> bool { need(b) }
 
 fn main() {}

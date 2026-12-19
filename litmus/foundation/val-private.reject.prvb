@@ -1,0 +1,7 @@
+//~ question: Is `Val` private to `foundation`, so that no user package names it?
+//~ spec: logic.val
+//~ rfc: 0085
+
+use foundation::logical::Val; //~ error[P0102]: declaration is private
+
+fn main() {}

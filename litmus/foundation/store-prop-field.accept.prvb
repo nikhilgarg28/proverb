@@ -1,12 +1,15 @@
-//~ question: Is a proof field plain, even when its proposition quantifies over predicates on `Val`?
+//~ question: Is a proof field plain, even when its proposition quantifies over sets of permission-holding values?
 //~ spec: logic.store
 //~ rfc: 0085
 
-use foundation::logical::Val;
+use std::heap::Grant;
+use std::marker::Store;
+
+logic fn need<T: Logical + Store>(x: T) -> bool { true }
 
 #[derive(Logical)]
-struct Witness { n: Nat, ok: @(forall |p: Val -> Prop| p(Val::of(n)) || !p(Val::of(n))) }
+struct Witness<a: Loc> { n: Nat, ok: @(forall |s: Set<Snap<Grant<u32, a, 1>>>| s === s) }
 
-logic fn wrap(w: Witness) -> Val { Val::of(w) }
+logic fn keep<a: Loc>(w: Witness<a>) -> bool { need(w) }
 
 fn main() {}

@@ -1,11 +1,14 @@
-//~ question: Is a function whose argument mentions `Val` not storable, even where `Val` occurs positively?
+//~ question: Is a function whose argument holds a permission not storable, even where it occurs positively?
 //~ spec: logic.store
 //~ rfc: 0085
 
-use foundation::logical::Val;
+use std::heap::Grant;
+use std::marker::Store;
 
-logic fn wrap(p: (Nat -> Val) -> bool) -> Val {
-    Val::of(p) //~ error[P0291]: `(Nat -> Val) -> bool` is not storable
+logic fn need<T: Logical + Store>(x: T) -> bool { true }
+
+logic fn wrap<a: Loc>(p: (Nat -> Snap<Grant<u32, a, 1>>) -> bool) -> bool {
+    need(p) //~ error[P0291]: `(Nat -> Snap<Grant<u32, a, 1>>) -> bool` is not storable
 }
 
 fn main() {}

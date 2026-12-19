@@ -2,11 +2,14 @@
 //~ spec: logic.store
 //~ rfc: 0085
 
-use foundation::logical::Val;
+use std::heap::Grant;
+use std::marker::Store;
+
+logic fn need<T: Logical + Store>(x: T) -> bool { true }
 
 #[derive(Logical)]
 struct F<T: Logical> { f: T -> Nat }
 
-logic fn wrap(x: F<Nat>) -> Val { Val::of(x) }
+logic fn keep(x: F<Nat>) -> bool { need(x) }
 
 fn main() {}

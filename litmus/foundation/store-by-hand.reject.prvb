@@ -2,7 +2,7 @@
 //~ spec: logic.store
 //~ rfc: 0085
 
-use foundation::marker::Store;
+use std::marker::Store;
 
 #[derive(Logical)]
 struct Count { n: Nat }

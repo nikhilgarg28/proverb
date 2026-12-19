@@ -51,7 +51,9 @@ for `a` and `b` of one type. Nothing relates the encodings of values of two
 different types. `Val::of` takes logical values only: a permission is
 encoded by its snapshot. `Val`, `Val::of` and `Val::of_inj` are
 declarations of the kernel's prelude, which `foundation` binds by language
-item (`core.check.bound`). `Val::of_inj` is assumed, not proved: it is part
+item (`core.check.bound`). All three are `pub(crate)` in `foundation`: no
+other package names them (P0102), and no diagnostic names `Val`.
+`Val::of_inj` is assumed, not proved: it is part
 of the trusted rule `trusted.val-encoding` of `design/TRUST.md`, which
 gives the model that justifies it. A value comes back out of a `Val` only
 by `choose` (`logic.choice`) from a proof that the `Val` is `Val::of(v)`

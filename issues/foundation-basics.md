@@ -84,3 +84,8 @@ types through a per-declaration summary; records hold snapshots plus
 `copyable` and the Shares held, never permissions; Corp stakes must be
 storable; the move list takes the primitive implementations of moved
 traits; litmus corrected and extended.
+
+Owner, 15:04Z, asked that `Val` not be user visible: `Val`, `Val::of` and
+`Val::of_inj` are `pub(crate)` in `foundation`, `std` re-exports only
+`Store` and `Plain`, no diagnostic names `Val`, and the litmus examples
+reach `Val` through `Grant`'s snapshot.
