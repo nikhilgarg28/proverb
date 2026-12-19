@@ -1,0 +1,12 @@
+//~ question: Can a relation that compares only a key claim exactness?
+//~ spec: gen.std.exact-equiv
+//~ rfc: 0083
+
+use std::logical::{PartialEquiv, Equiv, ExactEquiv};
+#[derive(Logical, Copy)]
+struct Rec { key: Nat, note: Nat }
+impl PartialEquiv for Rec { logic fn equiv(a: Rec, b: Rec) -> Prop { a.key === b.key } }
+impl Equiv for Rec {}
+impl ExactEquiv for Rec {
+    logic fn exact(a: Rec, b: Rec) -> @(a == b <==> a === b) { _ } //~ error[P0312]: no fact in scope proves
+}

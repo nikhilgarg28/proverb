@@ -1,0 +1,32 @@
+# Should a type be able to state that its `==` is `===`?
+
+- **Kind:** decision
+- **Status:** open
+- **Blocks:** acceptance of RFC 0083
+- **Rules:** `gen.std.exact-equiv`, `gen.std.exact-equiv.helper`, `logic.hole.exact`, `gen.std.logical`, `logic.eq.equiv`, `logic.hole.fact`
+
+RFC 0083 proposes `std::logical::ExactEquiv`. The RFC text follows each
+recommendation below.
+
+| # | Question | Options | Recommendation |
+|---|---|---|---|
+| D1 | Supertrait | `Equiv`; `PartialEquiv` | `Equiv`: then `==` and `===` coincide both ways, and no real type wants an exact relation that is not reflexive |
+| D2 | Form of the law | proof member `exact(a, b) -> @(a == b <==> a === b)`; one-way member; marker checked by the relation's shape (PR #253) | the `<==>` member: kernel-checked, and both directions have a name |
+| D3 | What search does | facts `a == b` and `!(a == b)` read as `===`, and goal `a == b` from `a === b`; facts only; nothing (explicit only) | all three, each once, no chaining |
+| D4 | Rewriting | `rewrite` unchanged plus std helper `exact(h)`; `rewrite` accepts `==` proofs at exact types | unchanged plus helper; with D3 a `rewrite` with no `using` already finds it |
+| D5 | std implementations | Nat, Int, bool, (), tuples, List, Option/Result models, integer and char models; floats never; `Total<F>` once built | as listed |
+| D6 | Derive | macro derive on structural relations, proof emitted and checked; no derive | macro derive, requires every compared component exact |
+| D7 | Runtime trait | none, bound `where ModelOf<T>: ExactEquiv`; a runtime `ExactEq: Eq` | none |
+
+Not decided here, flagged: the laws of `PartialEquiv` and `Equiv`
+(symmetry, transitivity, reflexivity) are checked today by the shape of
+the relation in `crates/types/src/founded.rs`, not as kernel-checked
+members, and have no names. A later RFC could make them members the
+way this one does for exactness.
+
+## Log
+
+### 2026-12-19
+
+Drafted RFC 0083, replacing the RFC 0075 draft of PR #253 (renumbered:
+0075 is the accepted wrapping-conversions RFC). No decision recorded.

@@ -1,0 +1,6 @@
+//~ question: Does a known a === b prove the goal a == b at an exact type?
+//~ spec: logic.hole.exact
+//~ rfc: 0083
+
+use std::logical::ExactEquiv;
+logic fn back<T: ExactEquiv>(a: T, b: T, h: @(a === b)) -> @(a == b) { _ }
