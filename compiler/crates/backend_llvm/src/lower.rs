@@ -1,6 +1,7 @@
 //! Mutable locals use entry-block storage; SSA temporaries hold scalars or
 //! aggregate addresses. Structured exits become explicit terminators. LLVM may
 //! promote eligible storage without weakening the checked runtime operations.
+use super::tuning::Rank;
 use crate::abi::{Abi, Pass, scalar};
 use crate::facts::{
     ArrayBound, IndexUse, NoWrap, defined_signed_division, direct_shift, repeat_byte,
@@ -11,7 +12,7 @@ use proverb_codegen::{
     native_layout::{Layout, align},
 };
 use proverb_erase::*;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 #[derive(Clone)]
 struct Val {
     ty: TypeId,
@@ -27,7 +28,10 @@ struct Lower<'a> {
     body: String,
     next: usize,
     locals: Vec<String>,
-    expand: Option<usize>,
+    function: usize,
+    ranks: &'a BTreeMap<usize, Rank>,
+    level: Option<u32>,
+    expand: bool,
     avoid_scatter: bool,
     loops: HashMap<usize, (String, String)>,
 }
@@ -476,11 +480,22 @@ impl Lower<'_> {
             Value::Call(id, args) => {
                 let values = self.args(args);
                 let abi = Abi::function(self.p, self.layouts, *id, false);
-                let suffix = if self.expand == Some(*id) {
-                    ".step"
-                } else {
-                    ""
-                };
+                let mut suffix = String::new();
+                if let Some(rank) = self.ranks.get(id) {
+                    let level = if *id == self.function {
+                        self.level.and_then(|n| rank.next(self.f, args, n))
+                    } else {
+                        rank.literal(args)
+                    };
+                    if let Some(n) = level {
+                        suffix = format!(".rank{n}");
+                        if self.expand && level == self.level {
+                            suffix.push_str(".step");
+                        }
+                    }
+                } else if self.expand && *id == self.function {
+                    suffix.push_str(".step");
+                }
                 self.call(
                     &format!("@pv_f{id}{suffix}"),
                     &abi,
@@ -1153,6 +1168,7 @@ pub(crate) fn function(
     layouts: &[Layout],
     type_ids: &HashMap<&Type, TypeId>,
     id: usize,
+    ranks: &BTreeMap<usize, Rank>,
     optimize: bool,
     avoid_scatter: bool,
 ) -> Result<String> {
@@ -1171,24 +1187,38 @@ pub(crate) fn function(
         body: String::new(),
         next: 0,
         locals: vec![],
-        expand: None,
+        function: id,
+        ranks,
+        level: None,
+        expand: false,
         avoid_scatter,
         loops: HashMap::new(),
     };
     let mut l = make(false);
     l.setup();
-    let mut expansion = None;
+    let mut expansion = String::new();
     if let Some(body) = f.body {
-        if optimize && super::tuning::expand_siblings(p, layouts, id) {
-            // Only direct self calls in the original use the copy. Its
-            // own calls and all function addresses keep the original symbol.
-            let mut step = make(false);
-            step.setup();
-            if step.stmt(body) {
-                step.abort(7);
+        let mut copy = |suffix: &str, level, expand| {
+            let mut clone = make(false);
+            clone.level = level;
+            clone.expand = expand;
+            clone.setup();
+            if clone.stmt(body) {
+                clone.abort(7);
             }
-            expansion = Some(step.finish(&format!("@pv_f{id}.step"), "internal"));
-            l.expand = Some(id);
+            expansion.push_str(&clone.finish(&format!("@pv_f{id}{suffix}"), "internal"));
+        };
+        if let Some(rank) = ranks.get(&id) {
+            for n in 0..=rank.top {
+                let expand = rank.expand && n > 0;
+                copy(&format!(".rank{n}"), Some(n), expand);
+                if expand {
+                    copy(&format!(".rank{n}.step"), Some(n), false);
+                }
+            }
+        } else if optimize && super::tuning::expand_siblings(p, layouts, id) {
+            copy(".step", None, false);
+            l.expand = true;
         }
         if l.stmt(body) {
             l.abort(7);
@@ -1257,9 +1287,7 @@ pub(crate) fn function(
         l.return_(v);
     }
     let mut text = l.finish(&format!("@pv_f{id}"), "internal");
-    if let Some(step) = expansion {
-        text.push_str(&step);
-    }
+    text.push_str(&expansion);
     if f.body.is_some() && !f.linkage.is_internal() {
         let mut l = make(true);
         l.setup();

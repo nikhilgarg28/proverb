@@ -167,7 +167,30 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
             }
         }
     }
+    // Only after whole-program verification, binding and ABI checks. The
+    // executable and exported definitions are the only external roots.
+    // Use the shared traversal for addresses, tables and drop glue too.
+    let focused;
+    let prepared = if native.optimize {
+        let roots = p
+            .functions
+            .iter()
+            .enumerate()
+            .filter_map(|(id, f)| {
+                (f.body.is_some() && matches!(f.linkage, Linkage::Export(_))).then_some(id)
+            })
+            .chain(entry)
+            .collect::<Vec<_>>();
+        focused = Prepared::for_roots(prepared.interface(), prepared.options(), &roots)
+            .map_err(|e| e.to_string())?;
+        &focused
+    } else {
+        prepared
+    };
     for (id, s) in p.statics.iter().enumerate() {
+        if !prepared.emits_static(id) {
+            continue;
+        }
         let l = &layouts[s.ty.0];
         let mut bytes = vec![0u8; l.size as usize];
         // Where each operand goes and its type: the elements of an array,
@@ -276,12 +299,19 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
     if avoid_scatter {
         ir.push_str("!0 = distinct !{!0, !1}\n!1 = !{!\"llvm.loop.vectorize.enable\", i1 false}\n");
     }
-    let results = map_items(p.functions.len(), prepared.options().threads, |id| {
+    let ids = prepared.emitted_functions().collect::<Vec<_>>();
+    let ranks = if native.optimize {
+        tuning::ranks(p, &layouts, &ids)
+    } else {
+        BTreeMap::new()
+    };
+    let results = map_items(ids.len(), prepared.options().threads, |i| {
         lower::function(
             prepared,
             &layouts,
             &type_ids,
-            id,
+            ids[i],
+            &ranks,
             native.optimize,
             avoid_scatter,
         )

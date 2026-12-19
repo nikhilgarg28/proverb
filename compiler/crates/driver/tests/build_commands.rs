@@ -9950,3 +9950,48 @@ fn llvm_recursive_expansion_preserves_base_cases_and_overflow() {
         success(w.run(&["run", "paths.prvb", "--backend=llvm", "--profile", profile]));
     }
 }
+
+#[test]
+fn llvm_specialization_keeps_dynamic_calls_and_multiple_exports() {
+    let w = Workspace::new();
+    w.write(
+        "layers.prvb",
+        r#"
+        fn layers(x: u32, level: u32) -> u32 {
+            if level == 0 { return x.wrapping_add(2); }
+            if x == 0 { return 1; }
+            layers(layers(x - 1, level), level - 1)
+        }
+        pub extern fn fixed(x: u32) -> u32 { layers(x, 2) }
+        pub extern fn dynamic(x: u32, level: u32) -> u32 { layers(x, level) }
+        pub extern fn unused_export() -> u32 { 42 }
+        fn main() -> u32 {
+            if fixed(0) == 1 && fixed(6) == 127 && dynamic(5, 1) == 11
+                && dynamic(2, 3) == 15 && dynamic(4294967295, 0) == 1 { 0 } else { 1 }
+        }
+        "#,
+    );
+    for profile in ["dev", "release"] {
+        success(w.run(&["run", "layers.prvb", "--backend=llvm", "--profile", profile]));
+        success(w.run(&[
+            "build",
+            "layers.prvb",
+            "--backend=llvm",
+            "--profile",
+            profile,
+            "--emit=llvm-ir",
+            "-o",
+            "layers.ll",
+        ]));
+        let ir = fs::read_to_string(w.0.join("layers.ll")).unwrap();
+        for name in ["fixed", "dynamic", "unused_export"] {
+            assert!(
+                ir.lines()
+                    .any(|l| l.starts_with("define ") && l.contains(&format!("@{name}(")))
+            );
+        }
+        if profile == "dev" {
+            assert!(!ir.contains(".rank"));
+        }
+    }
+}

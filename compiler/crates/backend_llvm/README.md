@@ -36,14 +36,31 @@ Objects retain frame pointers. Core target assumptions must match the host.
 
 [Cost heuristics](src/tuning.rs) have no power to remove an operation
 or assert a new fact. They run in release only. See the
-[measurements and controls](../../../perf/runtime/ASSEMBLY.md).
+[original measurements](../../../perf/runtime/ASSEMBLY.md) and
+[broader comparisons](../../../perf/runtime/BROAD.md).
 
-* For a small internal function of one integer, look for two direct calls
-  in one block on distinct proved decrements of the argument. Emit one
+After verification, binding and foreign ABI checks, release builds lower
+the closure of the executable entry and every named export. Shared
+`Prepared::for_roots` traversal follows direct calls, function addresses,
+statics, dictionary methods and drop glue. IDs stay stable. Development
+builds keep all bodies for inspection.
+
+* For small private functions taking up to three integers, look for two
+  self calls in one block with distinct proved decrements in the same
+  argument and unchanged values in the remaining slots. Emit one
   private copy. Direct self calls in the original go to the copy, whose
   calls go back to the original. Ordinary function addresses are unchanged.
   LLVM can inline the copy and reuse a common result if it proves that
   legal. No purity, termination or absence of overflow is assumed.
+* For a two-argument recurrence called with a small u32 literal (1–3),
+  consider separate bodies for levels zero through that literal. One
+  self call must preserve the argument and one or two must decrement it
+  by one. Expand the same-level edge once at positive levels if a
+  descending call also changes the other argument. Limit this to four
+  families per module and seven extra bodies per family. Every clone
+  takes the full arguments. Indirect calls, dynamic callers and a
+  decrement from level zero use the generic function. LLVM must
+  establish any actual constant or redundancy itself.
 * On native AVX-512F or fixed x86-64-v4, discourage vectorization of
   simple nested word-marking loops with a variable step. Vector trip
   count setup can require several integer divisions. Require a separate
