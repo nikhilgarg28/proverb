@@ -38,3 +38,10 @@ fn proved<T: Add<T, Output = T> + Copy>(x: T, h: @(<T as Add<T>>::add_ok(x, x)))
 }
 
 fn main() {}
+
+// The operand, not declaration order or the expected output, selects Add.
+fn narrow<T: Add<u64, Output = u64> + Add<u32, Output = u32>>(x: T) -> u32 { x + 1u32 }
+fn wide<T: Add<u64, Output = u64> + Add<u32, Output = u32>>(x: T, y: u64) -> u64 { x + y }
+fn both<T: Add<u32, Output = u32> + Add<u64, Output = u64>>(x: T) -> u32 { x + 1 }
+fn miss<T: Add<u32, Output = u32> + Add<u64, Output = u64>>(x: T) -> u32 { x + true }
+fn inc<T: AddAssign<u32> + AddAssign<u64>>(x: &mut T) { x += 1u64; }

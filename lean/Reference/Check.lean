@@ -2917,12 +2917,26 @@ partial def boundedOperator (n : Nat) (op : String) (pre : Bool) (a : Ty) (other
     | .param _ | .assoc .. => true
     | _ => false
   if !abstract then return none
-  let candidates := (← boundMembers a name).filter fun (_, b) => isOpsTrait w b.key iface
+  let mut candidates := (← boundMembers a name).filter fun (_, b) => isOpsTrait w b.key iface
+  -- Check the RHS once. Probe each application in the same inference state.
+  let mut rhs := none
+  if candidates.size > 1 && others.size == 1 then
+    let t ← expr others[0]! none
+    rhs := some t
+    let saved ← get
+    candidates ← candidates.filterM fun (_, b) => do
+      let some r := b.arguments[0]? | return false
+      let ok ← unify t r
+      set saved
+      return ok
   if candidates.size != 1 then
     report "P0206" n
-    for e in others do
-      let t ← expr e none
+    if let some t := rhs then
       let _ ← unify t .unknown
+    else
+      for e in others do
+        let t ← expr e none
+        let _ ← unify t .unknown
     return some .error
   let (i, bound) := candidates[0]!
   let sig := w.fns[i]!
@@ -2931,7 +2945,10 @@ partial def boundedOperator (n : Nat) (op : String) (pre : Bool) (a : Ty) (other
     let _ ← unify v t
   if let some (.mut, _) := sig.receiver then changeable ((← file).nodes n)[0]! n
   for (e, p) in others.toList.zip sig.params.toList do
-    let _ ← expr e (some (p.ty.subst vs))
+    if let some t := rhs then
+      expect e t (some (p.ty.subst vs))
+    else
+      let _ ← expr e (some (p.ty.subst vs))
   if !sig.generics.isEmpty then
     modify fun st => {st with requirements := st.requirements.push (n, sig, vs)}
   return some (sig.ret.subst vs)
