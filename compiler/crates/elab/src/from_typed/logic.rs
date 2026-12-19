@@ -767,7 +767,9 @@ impl Types<'_> {
                         x: self.model_var(a),
                     })
                 }
-                Some(t::Ty::Param(a)) => self.assoc_term(node, a, self.d.path_of(*r#trait), name),
+                Some(t::Ty::Param(a)) => {
+                    self.assoc_term(node, a, self.d.path_of(*r#trait), &args[1..], name)
+                }
                 Some(_) => self.bound_assoc(node, self.d.path_of(*r#trait), args, name),
                 None => unsupported(node, "an associated type of a concrete type in logic"),
             },
@@ -2003,6 +2005,21 @@ impl Types<'_> {
             let Some(iface) = self.env.interfaces.get(&i) else {
                 continue;
             };
+            if !iface.wheres.iter().any(|w| w.r#trait == tr) {
+                continue;
+            }
+            // A projected where-clause carries only logical images here.
+            // Do not guess which repeated owner supplied the witness.
+            let mut owners = self
+                .scope_params()
+                .iter()
+                .filter(|q| q.name == a)
+                .flat_map(|q| &q.bounds)
+                .filter(|b| self.d.path_of(b.r#trait) == i);
+            let source = owners.next().map_or(&[][..], |b| b.args.as_slice());
+            if owners.any(|b| !self.same_arguments(&b.args, source)) {
+                return unsupported(node, "a where projection from repeated trait applications");
+            }
             let vals: Vec<c::TmTree> = std::iter::once(c::TmTree::Var {
                 x: self.model_var(&a),
             })
@@ -2011,7 +2028,7 @@ impl Types<'_> {
                 iface
                     .assocs
                     .iter()
-                    .map(|n| self.assoc_term(node, &a, &i, n))
+                    .map(|n| self.assoc_term(node, &a, &i, source, n))
                     .collect::<R<Vec<_>>>()?,
             )
             .collect();
@@ -2121,20 +2138,62 @@ impl Types<'_> {
         }
         for n in &iface.assocs {
             // `Self::I::N` in the interface is `a::I::N` here.
-            args.push(self.assoc_term(node, a, tr, n)?);
+            args.push(self.assoc_term(node, a, tr, &by.args, n)?);
         }
         Ok((
             args,
             c::TmTree::Var {
-                x: k::dict_name(a, &self.core_name(tr)),
+                x: k::dict_name(
+                    a,
+                    &k::slot_trait(
+                        &self.core_name(tr),
+                        self.bound_index(node, a, tr, &by.args)?,
+                    ),
+                ),
             },
         ))
+    }
+
+    // Compare source types before taking logical images (both u32 and u64
+    // model as Nat). Number applications in declaration order as Core does.
+    fn bound_index(&self, node: t::NodeId, a: &str, tr: &str, args: &[t::TyId]) -> R<usize> {
+        let mut seen: Vec<&[t::TyId]> = vec![];
+        for b in self
+            .scope_params()
+            .iter()
+            .filter(|q| q.name == a)
+            .flat_map(|q| &q.bounds)
+            .filter(|b| self.d.path_of(b.r#trait) == tr)
+        {
+            if self.same_arguments(&b.args, args) {
+                return Ok(seen.len());
+            }
+            if !seen.iter().any(|xs| self.same_arguments(xs, &b.args)) {
+                seen.push(&b.args);
+            }
+        }
+        if seen.is_empty() {
+            Ok(0)
+        } else {
+            unsupported(node, "a bound without matching type arguments")
+        }
+    }
+
+    fn same_arguments(&self, xs: &[t::TyId], ys: &[t::TyId]) -> bool {
+        xs.len() == ys.len() && xs.iter().zip(ys).all(|(&x, &y)| self.same_ty(x, y))
     }
 
     /// `<a as tr<..>>::N` for a type parameter `a`: the image of `U` when a
     /// bound `a: tr<.., N = U>` in scope fixes it (`core.ty.assoc`), else
     /// the variable Core gives the bound `a: tr` for it.
-    fn assoc_term(&self, node: t::NodeId, a: &str, tr: &str, n: &str) -> R<c::TmTree> {
+    fn assoc_term(
+        &self,
+        node: t::NodeId,
+        a: &str,
+        tr: &str,
+        args: &[t::TyId],
+        n: &str,
+    ) -> R<c::TmTree> {
         // a logical parameter is its own snapshot (`types.logical.snapshot`)
         if n == super::RECEIVER_SNAPSHOT
             && self.scope_params().iter().any(|q| q.name == a && q.logical)
@@ -2148,13 +2207,17 @@ impl Types<'_> {
             .iter()
             .filter(|q| q.name == a)
             .flat_map(|q| &q.bounds)
-            .filter(|b| self.d.path_of(b.r#trait) == tr)
+            .filter(|b| self.d.path_of(b.r#trait) == tr && self.same_arguments(&b.args, args))
             .flat_map(|b| &b.bindings)
             .find(|(m, _)| m == n);
         match fixed {
             Some((_, u)) => self.image(node, *u),
             None => Ok(c::TmTree::Var {
-                x: self.assoc_var(a, tr, n),
+                x: self.assoc_var(
+                    a,
+                    &k::slot_trait(tr, self.bound_index(node, a, tr, args)?),
+                    n,
+                ),
             }),
         }
     }
@@ -2175,7 +2238,7 @@ impl Types<'_> {
             });
         }
         match self.bound_param(at) {
-            Some(a) => self.assoc_term(node, a, tr, n),
+            Some(a) => self.assoc_term(node, a, tr, rest, n),
             None => unsupported(node, "an associated type of a concrete type in logic"),
         }
     }
@@ -2300,14 +2363,19 @@ impl Types<'_> {
             out.push(k::model_name(a));
         }
         for (a, bounds) in generics {
-            for (tr, fixed) in bounds {
+            for (pos, (tr, fixed)) in bounds.iter().enumerate() {
+                let index = bounds[..pos].iter().filter(|(i, _)| i == tr).count();
                 let Some(iface) = self.env.interfaces.get(tr) else {
                     continue;
                 };
                 for n in iface.assocs.iter().filter(|n| !fixed.contains(n)) {
-                    out.push(k::model_name(&k::assoc_name(a, tr, n)));
+                    out.push(k::model_name(&k::assoc_name(
+                        a,
+                        &k::slot_trait(tr, index),
+                        n,
+                    )));
                 }
-                out.push(k::dict_name(a, &self.core_name(tr)));
+                out.push(k::dict_name(a, &k::slot_trait(&self.core_name(tr), index)));
             }
         }
         out
@@ -3839,7 +3907,19 @@ impl Types<'_> {
                     Some(t::Ty::Param(a)) if self.logic_generic(a) => at,
                     Some(t::Ty::Param(a)) => t_::app(
                         c::TmTree::Var {
-                            x: k::model_fn_name(&k::assoc_name(a, self.d.path_of(*r#trait), name)),
+                            x: k::model_fn_name(&k::assoc_name(
+                                a,
+                                &k::slot_trait(
+                                    self.d.path_of(*r#trait),
+                                    self.bound_index(
+                                        node,
+                                        a,
+                                        self.d.path_of(*r#trait),
+                                        &args[1..],
+                                    )?,
+                                ),
+                                name,
+                            )),
                         },
                         at,
                     ),
@@ -4863,7 +4943,11 @@ impl Types<'_> {
             .map(|q| (q.name.clone(), c::TmTree::Sort { u: 1 }))
             .collect();
         for q in params {
-            for b in &q.bounds {
+            for (pos, b) in q.bounds.iter().enumerate() {
+                let index = q.bounds[..pos]
+                    .iter()
+                    .filter(|other| other.r#trait == b.r#trait)
+                    .count();
                 let tr = self.d.path_of(b.r#trait);
                 let Some(iface) = self.env.interfaces.get(tr) else {
                     continue;
@@ -4885,12 +4969,12 @@ impl Types<'_> {
                         args.push(c::TmTree::Var { x: q.name.clone() });
                         continue;
                     }
-                    let x = k::assoc_name(&q.name, tr, n);
+                    let x = k::assoc_name(&q.name, &k::slot_trait(tr, index), n);
                     args.push(c::TmTree::Var { x: x.clone() });
                     out.push((x, c::TmTree::Sort { u: 1 }));
                 }
                 out.push((
-                    k::dict_name(&q.name, &self.core_name(tr)),
+                    k::dict_name(&q.name, &k::slot_trait(&self.core_name(tr), index)),
                     t_::apps(t_::c(&iface.name, &[]), args),
                 ));
             }
