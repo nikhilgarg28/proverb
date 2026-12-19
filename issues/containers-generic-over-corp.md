@@ -22,9 +22,12 @@ stronger guarantees) without first being adopted into `Heap`.
   permission).
 - How `Grant<T, a, f>` generalizes: one cell Share type per Corp, or one
   generic `Cell<C, T, a, f>` with `Heap` as the default `C`.
-- Whether `Box<T, A>` becomes `Box<T, A, C = Heap>`, or the allocator
-  names its Corp as an associated type (`A::Corp`), so existing code keeps
-  one parameter.
+- Decided (owner, 2026-12-19 19:52Z): the allocator names its Corp as an
+  associated type, `type Corp: Corp = Heap`, the Corp that adopts what it
+  births. A container's cells are Shares at `A::Corp`, so `Box<T, A>` and
+  `Vec<T, A>` keep one allocator parameter, and an allocator fixes which
+  Corp its memory goes to. Allocators that name none keep `Heap`, so
+  Heap-only containers built first need no change.
 - The cost: every container method generic over `C` is checked once, but
   monomorphized per Corp; whether that matters for compile time.
 
@@ -34,3 +37,8 @@ stronger guarantees) without first being adopted into `Heap`.
 Nikhil chose (card, 18:51Z) to make `Box` and `Vec` generic over the
 allocator now and asked for this issue so that generality over the Corp
 is done later.
+
+Nikhil asked (19:48Z) whether the allocator itself could be generic over
+the Corp; the reply proposed an associated type with `Heap` as its
+default, and he agreed (19:52Z). Box and Vec are still built over `Heap`
+first.
