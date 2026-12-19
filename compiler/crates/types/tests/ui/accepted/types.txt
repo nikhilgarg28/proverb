@@ -28,93 +28,101 @@ std/cmp/cmp.prvb:
   145:37 r: Ordering
 std/lifetime/lifetime.prvb:
   28:20 s: Snap<Ref<k, T>>
-  51:16 self: Ref<k, T>
-  51:26 value: T
-  104:9 a: State
-  105:9 predicate: State -> Prop
-  106:9 empty: @(..)
-  107:9 live: @(..)
-  108:9 ended: @(..)
-  109:9 conflict: @(..)
-  112:13 arm: @(..)
-  116:13 arm: @(..)
-  120:13 arm: @(..)
-  124:13 arm: @(..)
-  132:25 b: State
-  136:26 a: State
-  139:14 candidate: State
-  159:28 b: State
-  163:29 a: State
-  166:14 candidate: State
-  214:24 b: State
-  217:14 candidate: State
-  250:25 b: State
-  255:14 candidate: State
-  290:9 a: State
-  291:9 b: State
-  292:9 c: State
-  293:9 ab: State
-  294:9 bc: State
-  295:9 result: State
-  296:9 left_inner: @(..)
-  297:9 right_inner: @(..)
-  298:9 left: @(..)
-  299:9 right: @(..)
-  308:30 c: State
-  314:14 candidate: State
-  368:31 c: State
-  374:14 candidate: State
-  428:25 b: State
-  428:35 c: State
-  433:14 candidate: State
-  462:31 c: State
-  468:14 candidate: State
-  522:32 c: State
-  528:14 candidate: State
-  582:26 b: State
-  582:36 c: State
-  588:14 candidate: State
-  618:29 f: State
-  618:39 live: @(..)
-  622:13 arm: @(..)
-  634:13 arm: @(..)
-  644:21 impossible: @(..)
-  647:13 arm: @(..)
-  657:21 impossible: @(..)
-  660:13 arm: @(..)
-  670:21 impossible: @(..)
-  677:17 f: State
-  680:10 f: State
-  680:13 live: @(..)
-  692:19 a: State
-  692:28 b: State
-  708:20 a: State
-  719:19 a: State
-  719:28 b: State
-  722:14 candidate: State
-  742:20 a: State
-  742:29 b: State
-  742:38 c: State
-  747:14 candidate: State
-  773:19 a: State
-  780:25 a: State
-  780:34 b: State
-  780:43 v: @(..)
-  784:13 arm: @(..)
-  793:13 arm: @(..)
-  800:13 arm: @(..)
-  809:13 arm: @(..)
-  819:21 impossible: @(..)
-  841:10 asset: Asset<State>
-  841:17 live: Deed<State, asset, State::Live>
-  845:23 s: State
-  845:33 is_live: @(..)
-  846:13 f: State
-  854:5 live: Deed<State, asset, s>
-  855:5 is_live: @(..)
-  856:7 e: State
-  856:17 ended: Deed<State, asset, a tuple component>
-  857:9 ended: Deed<State, asset, State::Ended>
+  49:19 a: Snap<Alive<k>>
+  49:34 b: Snap<Alive<k>>
+  56:16 self: Ref<k, T>
+  56:26 value: T
+  123:15 self: Lending<T>, held by `&`
+  127:27 self: Lending<T>, held by `&`
+  127:39 alive: Alive<k>
+  137:15 self: LendingMut<T>, held by `&`
+  141:27 self: LendingMut<T>, held by `&`
+  141:39 alive: Alive<k>
+  177:9 a: State
+  178:9 predicate: State -> Prop
+  179:9 empty: @(..)
+  180:9 live: @(..)
+  181:9 ended: @(..)
+  182:9 conflict: @(..)
+  185:13 arm: @(..)
+  189:13 arm: @(..)
+  193:13 arm: @(..)
+  197:13 arm: @(..)
+  205:25 b: State
+  209:26 a: State
+  212:14 candidate: State
+  232:28 b: State
+  236:29 a: State
+  239:14 candidate: State
+  287:24 b: State
+  290:14 candidate: State
+  323:25 b: State
+  328:14 candidate: State
+  363:9 a: State
+  364:9 b: State
+  365:9 c: State
+  366:9 ab: State
+  367:9 bc: State
+  368:9 result: State
+  369:9 left_inner: @(..)
+  370:9 right_inner: @(..)
+  371:9 left: @(..)
+  372:9 right: @(..)
+  381:30 c: State
+  387:14 candidate: State
+  441:31 c: State
+  447:14 candidate: State
+  501:25 b: State
+  501:35 c: State
+  506:14 candidate: State
+  535:31 c: State
+  541:14 candidate: State
+  595:32 c: State
+  601:14 candidate: State
+  655:26 b: State
+  655:36 c: State
+  661:14 candidate: State
+  691:29 f: State
+  691:39 live: @(..)
+  695:13 arm: @(..)
+  707:13 arm: @(..)
+  717:21 impossible: @(..)
+  720:13 arm: @(..)
+  730:21 impossible: @(..)
+  733:13 arm: @(..)
+  743:21 impossible: @(..)
+  750:17 f: State
+  753:10 f: State
+  753:13 live: @(..)
+  765:19 a: State
+  765:28 b: State
+  781:20 a: State
+  792:19 a: State
+  792:28 b: State
+  795:14 candidate: State
+  815:20 a: State
+  815:29 b: State
+  815:38 c: State
+  820:14 candidate: State
+  846:19 a: State
+  853:25 a: State
+  853:34 b: State
+  853:43 v: @(..)
+  857:13 arm: @(..)
+  866:13 arm: @(..)
+  873:13 arm: @(..)
+  882:13 arm: @(..)
+  892:21 impossible: @(..)
+  914:10 asset: Asset<State>
+  914:17 live: Deed<State, asset, State::Live>
+  918:23 s: State
+  918:33 is_live: @(..)
+  919:13 f: State
+  927:5 live: Deed<State, asset, s>
+  928:5 is_live: @(..)
+  929:7 e: State
+  929:17 ended: Deed<State, asset, a tuple component>
+  930:9 ended: Deed<State, asset, State::Ended>
 std/logical/mod.prvb:
   23:20 a: Nat
   23:28 b: Nat

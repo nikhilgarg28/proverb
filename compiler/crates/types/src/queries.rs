@@ -314,6 +314,11 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 model::Ty::Named(atom_name(n))
             }
             Kind::Bool => model::Ty::Bool,
+            // Core's own `str`, which has no fields and is not `Copy`
+            Kind::Str => {
+                self.require(Dependency::Atom("str".into()));
+                model::Ty::Named(atom_name("str"))
+            }
             Kind::Nat | Kind::LogicInt | Kind::Prop | Kind::Proof => {
                 let n = logical_atom(self.store.read_kind(t));
                 self.require(Dependency::Atom(n.into()));
@@ -973,7 +978,7 @@ model::Term::Part(j, Box::new(model::Term::Var("k".into())))
             Dependency::Atom(n) => {
                 self.program
                     .atoms
-                    .push(structure(atom_name(&n), vec![], true, false))
+                    .push(structure(atom_name(&n), vec![], n != "str", false))
             }
             Dependency::Arrow => self.program.structs.push(model::GenericStructDecl {
                 parameters: (0..2)
@@ -1108,6 +1113,7 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &model::Ty, trait_scope: bool)
                     "Int" => Kind::LogicInt,
                     "Prop" => Kind::Prop,
                     "@" => Kind::Proof,
+                    "str" => Kind::Str,
                     _ => return Err("unknown source atom".into()),
                 }
             }
