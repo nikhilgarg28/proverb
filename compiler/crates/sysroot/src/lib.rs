@@ -416,6 +416,18 @@ mod tests {
                 assert!(decode(Bytes::from(bytes.clone()), other).is_none());
             }
         }
+        // Rebuild a valid container with identical sections. A damaged
+        // checksum would test corruption instead of stamp invalidation.
+        let original = container::open(&bytes).unwrap();
+        let mut stale = original.header;
+        stale.key[0] ^= 1;
+        let sections: Vec<_> = original
+            .kinds()
+            .map(|k| (k, original.section(k).unwrap()))
+            .collect();
+        let old = container::write(stale, &sections);
+        assert!(container::open(&old).is_some());
+        assert!(decode(Bytes::from(old), library.target).is_none());
         let mut bad = bytes.clone();
         let n = bad.len();
         bad[n / 2] ^= 0x55;
