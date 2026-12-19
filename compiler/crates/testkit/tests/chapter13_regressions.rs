@@ -1333,6 +1333,38 @@ fn an_erased_call_can_supply_the_owned_return_directly() {
 }
 
 #[test]
+fn binding_a_proof_field_keeps_its_record_identity() {
+    let source = "struct Witness { x: u32, h: @(x === 42) }
+        fn check(w: &Witness, other: &Witness) -> @(w.x === 42) {
+            let fact = w.h;
+            _
+        }";
+    expect_accepted(source);
+    expect_source_error(&source.replace("fact = w.h", "fact = other.h"), "P0312");
+}
+
+#[test]
+fn shared_deed_validity_uses_explicit_record_equality() {
+    let source = "use std::perm::{Asset, Charter, Deed};
+        #[derive(Phantom, !Discard)]
+        struct Right<R: ?Discard + Charter> {
+            asset: Asset<R>,
+            e: R, et: @(e === R::empty()), owned: Deed<R, asset, e>,
+        }
+        #[attr(Erase)] fn certify<R: ?Discard + Charter>(right: &Right<R>) -> @(R::valid(R::empty())) {
+            let eq = right.et;
+            rewrite right.e => R::empty() using eq;
+            let valid = Deed::validate(&right.owned);
+            _
+        }";
+    let implicit = source.replace("rewrite right.e => R::empty() using eq;", "");
+    expect_source_error(&implicit, "P0312");
+    let missing = source.replace("let valid = Deed::validate(&right.owned);", "");
+    expect_source_error(&missing, "P0312");
+    expect_accepted(source);
+}
+
+#[test]
 fn erased_charter_relay_must_reborrow_a_linear_record() {
     let source = "use std::perm::{Asset, Charter, Deed};
         #[derive(Phantom, !Discard)]

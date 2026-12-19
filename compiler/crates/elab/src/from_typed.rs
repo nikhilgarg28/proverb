@@ -8002,6 +8002,42 @@ impl<'a> Body<'a> {
             {
                 self.bind_output(*local, e)?;
             }
+            // A proof projected from a runtime record is already stored
+            // at its dependent type. Bind the place as in a record pattern
+            // so Core checks the borrow and retains the precise proposition.
+            t::Stmt::Let {
+                pat:
+                    t::Pat {
+                        kind:
+                            t::PatKind::Bind {
+                                local,
+                                mode: t::BindMode::ByValue,
+                                sub: None,
+                            },
+                        ty: written,
+                        ..
+                    },
+                init: Some(e),
+                els: None,
+                name: None,
+            } if e.role == t::Role::Runtime
+                && matches!(self.tys.d.ty(e.ty), t::Ty::Proof(_))
+                && let t::Ty::Proof(prop) = self.tys.d.ty(*written)
+                && matches!(self.tys.d.term(*prop).kind, t::ExprKind::Hole)
+                && let place = match &e.kind {
+                    t::ExprKind::Use { place, .. } => place.as_ref(),
+                    _ => e,
+                }
+                && matches!(place.kind, t::ExprKind::Field { .. }) =>
+            {
+                let x = self.local(*local);
+                let p = self.place(place)?;
+                self.push(Frame::Bind { x: x.clone(), p });
+                if self.level > 0 {
+                    self.scoped_facts.push((x, self.level));
+                }
+                self.contract.push(*local);
+            }
             t::Stmt::Let {
                 pat:
                     t::Pat {

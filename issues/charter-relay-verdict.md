@@ -36,3 +36,20 @@ An audit of single-file decided programs ignoring test comments and blank
 lines found this conflicting pair. The compiler regression
 `erased_charter_relay_must_reborrow_a_linear_record` isolates the
 borrowing question. Neither decided file has changed.
+
+### 2026-12-19, PR #273, explicit equality
+
+M1-941 fixes the P0300 that blocked an explicit binding of the equality
+field. The erased helper can retain its full guarantee with this body.
+
+```
+let eq = right.et;
+rewrite right.e => R::empty() using eq;
+let valid = Deed::validate(&right.owned);
+_
+```
+
+Removing the rewrite gives P0312 as required by `logic.eq.use`. Removing
+validation also gives P0312. The regression now covers both. This resolves
+the independent proof question. The two conflicting verdicts remain for
+owner review.
