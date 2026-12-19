@@ -89,6 +89,9 @@ structure BSt where
   unsupported : Option String := none
   /-- checking logical code: a proposition, a quantifier, a proof -/
   logic : Bool := false
+  /-- the call `unfold!` names, being checked: its callee's kind is
+  `unfold!`'s to report (P0249), not the call's (P0230) -/
+  unfolding : Option Nat := none
   /-- integer literals of logical code, `Nat`s unless fixed (`Int`s if
   negative) -/
   logicLiterals : Array (Ty × Bool) := #[]
@@ -2001,7 +2004,10 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
       report "P0213" n
       logical (discard <| expr c none)
       return .error
+    let was := (← get).unfolding
+    modify fun st => { st with unfolding := some c }
     let t ← logical (expr c exp)
+    modify fun st => { st with unfolding := was }
     if f.kind c != "CallExpr" && f.kind c != "MethodCall" then
       report "P0249" c
       return .error
@@ -3334,6 +3340,14 @@ partial def unknownArgs (n : Nat) : B Unit := do
 
 partial def callSig (n : Nat) (s : FnSig) (receiver : Bool) (exp : Option Ty)
     (application : Array Ty := #[]) : B Ty := do
+  -- logical code calls no runtime function, whatever its arguments
+  -- (P0230): the call is reported for its callee, before its arguments;
+  -- `unreachable(p)` is the one it calls (`logic.unreachable.logic`)
+  let st ← get
+  if st.logic && !s.logic && st.unfolding != some n && !(← callsUnreachable n) then
+    report "P0230" n
+    uncheckedArgs n
+    return .unknown
   rememberCallMode n s.retMode
   modify fun st => { st with lastCall := some (n, s) }
   let vs ← callTypes n s
@@ -5195,7 +5209,7 @@ def checkStruct (w : World) (tb : Founded.Tables) (a : Adt) : Option (Except Str
 
 def codes : List String :=
   ["P0200", "P0201", "P0202", "P0203", "P0204", "P0205", "P0206", "P0207", "P0209", "P0210", "P0211", "P0212", "P0213", "P0214",
-   "P0219", "P0220", "P0221", "P0222", "P0226", "P0231", "P0235", "P0236", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0259", "P0270", "W0002", "W0003", "W0005"]
+   "P0219", "P0220", "P0221", "P0222", "P0226", "P0230", "P0231", "P0235", "P0236", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0259", "P0270", "W0002", "W0003", "W0005"]
 
 /-- Whether a type mentions a parameter. -/
 partial def mentions (i : Nat) : Ty → Bool
