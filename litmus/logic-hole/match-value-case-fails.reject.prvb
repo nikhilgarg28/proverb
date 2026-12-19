@@ -1,10 +1,10 @@
-//~ question: Does a hole split a value a match fact matches on when one case does not prove the goal?
+//~ question: Must the programmer supply a match even when every arm implies the bound?
 //~ spec: logic.hole.fact
 //~ rfc: 0076
 
 #[derive(Logical)]
-enum Dir { Left, Right, Neither }
-
-logic fn one(d: Dir, n: Nat, h: @(match d { Dir::Left => n === 1, Dir::Right => n === 1, Dir::Neither => n === 2 })) -> @(n === 1) { _ } //~ error[P0312]: no fact in scope proves
-
-fn main() {}
+enum Side { Left, Right }
+logic fn bounded(s: Side, n: Nat,
+    h: @(match s { Side::Left => n === 1, Side::Right => n === 2 }))
+    -> @(n <= 2) { _ } //~ error[P0312]: no fact in scope proves
+fn main() -> u32 { 0 }

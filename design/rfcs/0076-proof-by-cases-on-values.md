@@ -6,49 +6,33 @@
 
 ## Summary
 
-Two rules change so that a proof can go by cases on a value:
-
-1. `logic.hole.fact`: proof search proves a goal by cases on an enum or
-   struct value that a `match` fact matches on. The owner chose this on
-   2026-12-13 06:03Z ("Yes, split by cases").
-2. `core.syntax.terms`: the core's `cases t : R` is dependent: `R` is a
-   function of the enum's snapshots, so a proof by cases on a run-time
-   value is a `cases` whose `R` is a proposition about it. The owner chose
-   this on 2026-12-13 09:20Z ("Yes, dependent cases").
+The programmer decides where to split on a value. A proof hole can
+use a constructor already fixed by the context. It cannot try all
+constructors to prove a common conclusion. Core retains dependent
+`cases` for checking explicit case analyses.
 
 ## Motivation
 
-```proverb
-fn pick(r: Option<Dir>) -> (n: u32)
-    gives(@(match r { Some(Dir::Left) => n == 1, Some(Dir::Right) => n == 2, None => n == 3 }))
-{ .. }
+Suppose a function promises a result of 1 for `Left` and 2 for `Right`.
+Both results are at most 2. To establish that bound from the conditional
+promise, the programmer can match on the direction and leave the local
+proofs to search. A function can also expose the bound directly with
+`gives` so every caller can reuse it.
 
-fn through(r: Option<Dir>) -> u32 {
-    let n = pick(r);
-    positive(n)        // needs 1 <= n && n <= 3
-}
-```
+## Design
 
-`1 <= n && n <= 3` holds in every case of `r`, but no single fact says so;
-search must go through the cases. Std needs the same step: the default
-`PartialOrd::lt` reads `partial_cmp`'s `match` contract.
+**Known constructors** (`logic.hole.fact`). A sameness equation or the
+current arm of a written match fixes a constructor. Search can then read
+a matching fact at that constructor, including facts about its payload.
+The refinement is local to the arm. An ordinary comparison does not
+authorize substitution. When the constructor is unknown, search leaves
+the obligation to the programmer. This rule does not change existing
+reasoning about disjunctions or booleans.
 
 When `replace` returns an option previously known to be `Some`, its
 `None` arm is impossible. This requires reasoning about the snapshot
 before replacement. An opaque predicate such as `is_full()` still
 requires the programmer to expose the relevant fact.
-
-## Design
-
-**Split on a value** (`logic.hole.fact`). When the goal is not otherwise
-known, search picks a value of an enum or struct type that a `match` fact
-in scope matches on, and proves the goal in each variant: the fields
-become new variables, and the facts that mention the value are taken at
-the variant (so the `match` fact reduces to its arm). Inside a split it
-splits again at most three deep, which reaches a nested pattern's payload.
-A value of a recursive type is not split. When the goal has free variables the fact must mention one of them.
-An equation fixing the value lets search read the matching arm directly. The proof is a `rec` on the value's model, checked by the
-kernel before it is used.
 
 **Dependent `cases`** (`core.syntax.terms`). `cases t : R {a1, .., an}`
 eliminates `t`, a snapshot of an enum, into `R`, a function of the enum's
@@ -74,20 +58,19 @@ of propositions placed at the sort of types.
 | Area | Effect |
 |---|---|
 | Types and interfaces | None. |
-| Contracts, logic and proofs | More goals are proved by search; no program that was accepted is rejected. A split costs a proof per variant, bounded by the depth limit. |
+| Contracts, logic and proofs | Search uses the facts of a known arm. The programmer supplies any required case analysis. |
 | Ownership and permissions | None. |
 | Erasure and runtime behavior | None: proofs and `cases` on snapshots are erased. |
-| Modules, compilation and caching | The split runs only as search's outermost step, after the ordinary search fails. |
+| Modules, compilation and caching | No speculative branch contexts or split budget. |
 | C interoperability | None. |
-| Diagnostics | None new. |
+| Diagnostics | An unproved hole still reports P0312. |
 | Trust model and Lean model | `cases` changes in the Lean kernel model first; the Rust checker mirrors it and the exported corpus is compared. Search proofs stay checked by the kernel. |
 
 ## Alternatives
 
-- Keep search without the split; users write the `match` proof by hand.
-  The std `PartialOrd` defaults would need hand proofs.
-- Split inside every search step: tried, and it made the std build take
-  over ten minutes. Hence the outermost-step limit.
+- Automatically enumerate variants. Even with a depth limit of three,
+  three independent ten-way matches can require a thousand leaves.
+  A branch budget would also make success depend on search order.
 - Keep `cases` non-dependent and prove a variant's case with an equation
   carried into each arm (`t === C(..)`): it needs a separate equality
   proof per arm, and the core would restate what the dependent eliminator

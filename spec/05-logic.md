@@ -318,12 +318,12 @@ A fact is known when it follows from the facts in scope by their logical
 form: a part of a `&&` fact; a side of a `||` goal; the conclusion of a
 `==>` fact whose premise is known; and a goal that holds in each case of a
 `||` fact, or in each value of a `bool` atom that a fact mentions, each
-case with the facts it decides (a `bool` equation and a `||` goal included);
-and a goal that holds in each variant of an enum or struct value that a
-`match` fact matches on, the facts that mention the value taken at each
-variant. Such a split on a value is tried only once the goal is not
-otherwise known, and inside such a split at most three deep (a nested
-pattern's payload); a recursive type's value is not split.
+case with the facts it decides (a `bool` equation and a `||` goal included).
+When a constructor is already known by sameness or by the current arm
+of an explicit match, a fact that matches on that value may be read at
+the determined arm. Search does not enumerate the constructors of an
+unknown enum or struct value. The programmer supplies the match or a
+fact that states the common conclusion.
 An equation between two values of an enum or struct model, after evaluation,
 is read by their constructors: between different constructors it is a
 contradiction, which proves any goal; between one constructor it gives each
@@ -335,9 +335,6 @@ logic fn either(p: bool, q: bool, r: bool,
                 h: @(p || q), hp: @(p ==> r), hq: @(q ==> r)) -> @(r) { _ }
 
 logic fn range(x: Nat, h: @(x === 1 || x === 2)) -> @(x <= 2) { _ }
-
-logic fn some(o: Option<Nat>, h: @(match o { Some(v) => v > 0, None => false }))
-    -> @(!(o === None)) { _ }
 ```
 
 r[logic.hole.length]

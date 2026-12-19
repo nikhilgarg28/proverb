@@ -1,24 +1,16 @@
-//~ question: Does a hole prove a goal in each variant of a value that a match fact matches on?
+//~ question: Does an explicit match supply the constructor in each arm?
 //~ spec: logic.hole.fact
 //~ rfc: 0076
 
-enum Dir { Left, Right }
-
-fn pick(r: Option<Dir>) -> (n: u32)
-    gives(@(match r { Some(Dir::Left) => n == 1, Some(Dir::Right) => n == 2, None => n == 3 }))
+#[derive(Logical)]
+enum Side { Left, Right }
+logic fn bounded(s: Side, n: Nat,
+    h: @(match s { Side::Left => n === 1, Side::Right => n === 2 }))
+    -> @(n <= 2)
 {
-    match r {
-        Some(Dir::Left) => 1,
-        Some(Dir::Right) => 2,
-        None => 3,
+    match s {
+        Side::Left => _,
+        Side::Right => _,
     }
 }
-
-fn positive(n: u32) -> u32 needs(@(1 <= n && n <= 3)) { n }
-
-fn through(r: Option<Dir>) -> u32 {
-    let n = pick(r);
-    positive(n)
-}
-
-fn main() {}
+fn main() -> u32 { 0 }
