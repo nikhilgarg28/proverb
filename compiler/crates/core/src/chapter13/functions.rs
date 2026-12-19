@@ -16,13 +16,14 @@ pub(super) struct Function<'p> {
 
 /// Rows are in signature order. Body order is independent and determines
 /// the first diagnostic. Secondary indexes contain only row numbers.
-pub(super) struct Functions<'p> {
+/// A read-only view of a program. Building the view does not validate it.
+pub struct Functions<'p> {
     names: FxMap<&'p str, usize>,
     rows: Vec<Function<'p>>,
     ordinary_end: usize,
     order: Vec<usize>,
-    pub duplicate: Option<String>,
-    pub body_error: Option<(&'p str, &'static str)>,
+    pub(super) duplicate: Option<String>,
+    pub(super) body_error: Option<(&'p str, &'static str)>,
 }
 
 impl<'p> Functions<'p> {
@@ -85,21 +86,38 @@ impl<'p> Functions<'p> {
             body_error,
         }
     }
-    pub fn get(&self, name: &str) -> Option<&Function<'p>> {
+    /// Erasure sees only ordinary declarations with runtime signatures.
+    pub fn runtime(&self, name: &str) -> Option<(&'p FnSig, Option<&'p Stmt>)> {
+        let row = self.get(name)?;
+        (row.signature.is_some() && !row.sig.erased).then(|| (row.sig, row.body.map(|(_, b)| b)))
+    }
+
+    pub fn runtime_names(&self) -> impl Iterator<Item = &'p str> + '_ {
+        self.ordinary()
+            .filter_map(|(n, s, _)| (!s.erased).then_some(n))
+    }
+
+    pub(super) fn ordinary_by_name(&self, name: &str) -> Option<&Function<'p>> {
+        self.get(name).filter(|r| r.signature.is_some())
+    }
+
+    pub(super) fn get(&self, name: &str) -> Option<&Function<'p>> {
         self.names.get(name).map(|&id| &self.rows[id])
     }
 
-    pub fn ordinary(&self) -> impl Iterator<Item = (&'p str, &'p FnSig, bool)> + '_ {
+    pub(super) fn ordinary(&self) -> impl Iterator<Item = (&'p str, &'p FnSig, bool)> + '_ {
         self.rows[..self.ordinary_end]
             .iter()
             .map(|r| (r.name, r.sig, r.body.is_some()))
     }
 
-    pub fn signatures(&self) -> impl Iterator<Item = (&str, &FnSig)> {
+    pub(super) fn signatures(&self) -> impl Iterator<Item = (&str, &FnSig)> {
         self.rows.iter().map(|r| (r.name, r.sig))
     }
 
-    pub fn erased(&self) -> impl Iterator<Item = (&'p str, &'p FnSig, Option<&'p Stmt>)> + '_ {
+    pub(super) fn erased(
+        &self,
+    ) -> impl Iterator<Item = (&'p str, &'p FnSig, Option<&'p Stmt>)> + '_ {
         self.rows[self.ordinary_end..]
             .iter()
             .map(|r| (r.name, r.sig, r.body.map(|(_, b)| b)))
@@ -114,14 +132,17 @@ impl<'p> Functions<'p> {
     }
 
     /// Preserve the model's order of trait value constants.
-    pub fn bodies(&self) -> impl Iterator<Item = &'p Stmt> + '_ {
+    pub(super) fn bodies(&self) -> impl Iterator<Item = &'p Stmt> + '_ {
         self.ordinary_bodies()
             .chain(self.inline_bodies())
             .filter_map(|r| Some(r.body?.1))
     }
 
     /// The diagnostic order starts with inline bodies.
-    pub fn jobs<'a>(&'a self, base: Option<&'a Program>) -> impl Iterator<Item = Body<'p>> + 'a {
+    pub(super) fn jobs<'a>(
+        &'a self,
+        base: Option<&'a Program>,
+    ) -> impl Iterator<Item = Body<'p>> + 'a {
         self.inline_bodies()
             .chain(self.ordinary_bodies())
             .filter_map(move |r| {
