@@ -75,8 +75,8 @@ pub fn key(st: &Store, t: Tm) -> String {
             keys(st, &st.tms_items(values))
         ),
         View::ShapeTy { s } => format!("(shape {})", shape_key(st, s)),
-        View::Cases { s, t, r, arms } => format!(
-            "(cases {} {} {}{})",
+        View::Cases { s, t, r, u, arms } => format!(
+            "(cases {} {} {} {u}{})",
             shape_key(st, s),
             k(t),
             k(r),

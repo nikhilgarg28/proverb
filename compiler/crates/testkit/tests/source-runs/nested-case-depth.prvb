@@ -1,0 +1,12 @@
+//~ exit 0
+// A nested parameter is not a recursive declaration. Three splits suffice.
+#[derive(Logical)]
+enum Side { Left, Right }
+logic fn bounded(o: Option<Option<Side>>, n: Nat,
+  h: @(match o {
+    Some(Some(Side::Left)) => n === 1,
+    Some(Some(Side::Right)) => n === 2,
+    Some(None) => n === 3,
+    None => n === 4,
+  })) -> @(n <= 4) { _ }
+fn main() -> u32 { 0 }
