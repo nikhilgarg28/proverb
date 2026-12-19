@@ -409,8 +409,8 @@ impl Member<'_, '_> {
             }
         }
         if let (Some(p), Some(q)) = (
-            x.child(K::Ret).and_then(|r| r.child(K::ProofType)),
-            y.child(K::Ret).and_then(|r| r.child(K::ProofType)),
+            x.child(K::Ret).and_then(|r| r.proof_annotation()),
+            y.child(K::Ret).and_then(|r| r.proof_annotation()),
         ) && self.proposition_difference(p, q)
         {
             return Some((p.span(), "the logical method's signature"));
@@ -419,7 +419,7 @@ impl Member<'_, '_> {
             for (p, q) in
                 crate::items::contract_entries(x, k).zip(crate::items::contract_entries(y, k))
             {
-                if let (Some(m), Some(n)) = (p.child(K::ProofType), q.child(K::ProofType))
+                if let (Some(m), Some(n)) = (p.proof_annotation(), q.proof_annotation())
                     && self.proposition_difference(m, n)
                 {
                     return Some((m.span(), what));

@@ -724,7 +724,7 @@ def contractInput (n : Nat) (s : FnSig) (sc : TyScope) (i : Nat) : B Bool := do
   let some slots := contractSlots f df wrapper entries | return false
   for (entry, slot) in entries.toList.zip slots.toList do
     let some g := slot | continue
-    if f.kind g == "Hole" || df.has entry "ProofType" || df.has entry "If" then continue
+    if f.kind g == "Hole" || (proofAnnotation df entry).isSome || df.has entry "If" then continue
     let some written := (df.child entry "RefType").orElse (fun _ => df.child entry "PathType") | continue
     if occurs i (modeTy cx.w sc written).2 then return true
   return false
@@ -2636,7 +2636,7 @@ partial def returnEntries (w : Nat) : B Unit := do
       | none => pure #[]
   for i in [:slots.size] do
     let some a := slots[i]! | continue
-    if (entries[i]?.map (df.has · "ProofType")).getD false then
+    if (entries[i]?.map (fun e => (proofAnnotation df e).isSome)).getD false then
       logical do let _ ← expr a (some .proof)
     else
       let _ ← expr a none
@@ -3335,7 +3335,7 @@ partial def contractArgs (n call : Nat) (s : FnSig) : B Unit := do
     -- lookup
     let path := written.bind fun t => if df.kind t == "RefType" then (df.nodes t)[0]? else none
     let path := (path.orElse fun _ => df.child entry "PathType").filter (df.kind · == "PathType")
-    if path.isSome && !df.has entry "ProofType" && !df.has entry "If" then
+    if path.isSome && !(proofAnnotation df entry).isSome && !df.has entry "If" then
       if f.kind g == "Hole" then continue
       let annotation := (df.child entry "RefType").getD path.get!
       let vs := (((← get).requirements.reverse.find? (·.1 == call)).map (·.2.2)).getD #[]
@@ -3343,7 +3343,7 @@ partial def contractArgs (n call : Nat) (s : FnSig) : B Unit := do
       let (m, t) := modeTy (← read).w sc annotation
       paramArg g m (t.subst vs)
       continue
-    if !df.has entry "ProofType" then continue
+    if !(proofAnnotation df entry).isSome then continue
     let inner := if f.kind g == "RefExpr" then (f.nodes g)[0]! else g
     if f.kind g == "RefExpr" then report "P0202" g
     let _ ← expr inner (some .proof)
@@ -5111,7 +5111,7 @@ def checkFn (w : World) (tb : Founded.Tables) (s : FnSig) : Option (Except Strin
         if let some mode := unitNeed f item then
           modify fun st => { st with locals := st.locals.insert name { ty := .tuple [], mode, mutable := mode == .mut, origin := .exempt } }
           continue
-        if f.has item "ProofType" then
+        if (proofAnnotation f item).isSome then
           modify fun st => { st with locals := st.locals.insert name { ty := .proof, mode := .val, mutable := false, origin := .exempt } }
           continue
         -- A named unconditional entry binds its declared type and mode
@@ -5974,21 +5974,21 @@ def contractDifference (w : World) (own declared : FnSig) : Option Nat := Id.run
   let fb := w.files[declared.file]!.src
   let proofs (f : SFile) (n : Nat) : Array (Option Nat) :=
     ((f.child n "Params").map f.nodes).getD #[] |>.filter (fun p =>
-      f.kind p != "SelfParam" && (f.child p "Ident").isSome) |>.map (f.child · "ProofType")
+      f.kind p != "SelfParam" && (f.child p "Ident").isSome) |>.map (proofAnnotation f)
   for (p, q) in (proofs fa own.node).zip (proofs fb declared.node) do
     if let (some i, some j) := (p, q) then
       if propositionDifference w own declared i j then
         -- the compiler points at the parameter
         return some (((fa.child own.node "Params").bind fun ps =>
-          (fa.nodes ps).find? (fun c => (fa.nodes c).contains i)).getD i)
-  let ret (f : SFile) (n : Nat) := (f.child n "Ret").bind (f.child · "ProofType")
+          (fa.nodes ps).find? (fun c => proofAnnotation fa c == some i)).getD i)
+  let ret (f : SFile) (n : Nat) := (f.child n "Ret").bind (proofAnnotation f)
   if let (some p, some q) := (ret fa own.node, ret fb declared.node) then
     if propositionDifference w own declared p q then return some p
   for k in ["Needs", "Gives"] do
     let entries (f : SFile) (n : Nat) :=
       ((f.child n k).map fun c => (f.nodes c).filter (f.kind · == "ContractItem")).getD #[]
     for (p, q) in (entries fa own.node).zip (entries fb declared.node) do
-      if let (some m, some n) := (fa.child p "ProofType", fb.child q "ProofType") then
+      if let (some m, some n) := (proofAnnotation fa p, proofAnnotation fb q) then
         if propositionDifference w own declared m n then return some m
   return none
 
@@ -6396,7 +6396,7 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
       for kind in ["Needs", "Gives"] do
         let some clause := f.child s.node kind | continue
         for item in f.nodes clause do
-          if f.kind item != "ContractItem" || f.has item "If" || f.has item "ProofType" then continue
+          if f.kind item != "ContractItem" || f.has item "If" || (proofAnnotation f item).isSome then continue
           let some ty := (f.nodes item).find? (fun c => isType (f.kind c)) | continue
           let receiver := (modeTy w sc ty).2
           if !Founded.contractEvidence w tb sc s key receiver then
@@ -6424,7 +6424,7 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
       -- each permission entry's annotation in `needs` and `gives`
       (#["Needs", "Gives"].flatMap fun clause => ((f.child s.node clause).map fun c =>
         (f.nodes c).filterMap fun entry =>
-          if (f.child entry "ProofType").isSome || (f.child entry "If").isSome then none
+          if (proofAnnotation f entry).isSome || (f.child entry "If").isSome then none
           else (f.child entry "RefType").orElse fun _ => f.child entry "PathType").getD #[])
     let mut visited := []
     let mut invalid := false

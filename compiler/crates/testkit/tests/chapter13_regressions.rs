@@ -1155,6 +1155,43 @@ fn a_returned_proof_depends_on_the_actual_data() {
 }
 
 #[test]
+fn parentheses_preserve_written_propositions() {
+    for proof in ["@p", "(@p)", "((@p))"] {
+        let source =
+            format!("logic fn test(p: Prop, h: {proof}) -> {proof} {{ let a: {proof} = h; a }}");
+        if let Some(error) = litmus::report(&source).all().next() {
+            panic!("{}", error.rendered);
+        }
+        expect_source_error(
+            &format!("logic fn test(p: Prop, q: Prop, h: @q) -> @q {{ let a: {proof} = h; a }}"),
+            "P0200",
+        );
+        expect_source_error(
+            &format!("logic fn test(p: Prop, q: Prop, h: {proof}) -> @q {{ h }}"),
+            "P0312",
+        );
+    }
+}
+
+#[test]
+fn grouped_proof_fields_and_requirements_still_need_evidence() {
+    for proof in ["@(x === 0)", "((@(x === 0)))"] {
+        for source in [
+            format!("fn test(x:u32) needs({proof}) {{}} fn main() {{ test(1); }}"),
+            format!(
+                "struct S {{ x: u32, ok: {proof} }} fn main() {{ let _ = S {{ x: 1, ok: _ }}; }}"
+            ),
+        ] {
+            expect_source_error(&source, "P0312");
+            let valid = source.replace("test(1)", "test(0)").replace("x: 1", "x: 0");
+            if let Some(error) = litmus::report(&valid).all().next() {
+                panic!("{}", error.rendered);
+            }
+        }
+    }
+}
+
+#[test]
 fn a_tuple_annotation_cannot_replace_the_returned_proposition() {
     let source = include_str!("../../elab/tests/proof-first-result.prvb");
     let annotated = source.replace(

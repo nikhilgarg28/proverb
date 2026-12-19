@@ -329,8 +329,11 @@ pub fn unit_need(entry: Node<'_>) -> Option<Mode> {
         return None;
     }
     let reference = entry.child(K::RefType);
-    let tuple = reference.unwrap_or(entry).child(K::TupleType)?;
-    if tuple.children().any(|c| !c.is_token()) {
+    let tuple = reference
+        .unwrap_or(entry)
+        .child(K::TupleType)?
+        .unparenthesized_type();
+    if tuple.kind() != K::TupleType || tuple.children().any(|c| !c.is_token()) {
         return None;
     }
     Some(match reference {
@@ -963,13 +966,12 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
     }
 
     pub fn ty(&mut self, n: Node<'r>) -> Ty {
+        let n = n.unparenthesized_type();
         let text = self.reader.text(self.file);
         match n.kind() {
             K::NeverType => self.mk(Kind::Never),
             K::PathType => self.path(n),
             K::QualifiedType => self.qualified_type(n),
-            // `(T)` is `T` (`syntax.type.tuple.dependent`)
-            K::TupleType if let Some(inner) = n.paren_type() => self.ty(inner),
             K::TupleType => {
                 // each component's type sees the components before it
                 // (`types.tuple.dependent`)
@@ -3559,6 +3561,7 @@ fn collect_file(
                         ) else {
                             continue;
                         };
+                        let tnode = tnode.unparenthesized_type();
                         let ty = lower.ty(tnode);
                         let logical = logical_type_node(lower.reader, file, tnode)
                             || logical_param(lower.interner.kind(ty), &generics);
@@ -3589,6 +3592,7 @@ fn collect_file(
                         let Some(tnode) = f.children().find(|x| is_type_node(x.kind())) else {
                             continue;
                         };
+                        let tnode = tnode.unparenthesized_type();
                         let ty = lower.ty(tnode);
                         let logical = logical_type_node(lower.reader, file, tnode)
                             || logical_param(lower.interner.kind(ty), &generics);
@@ -4592,7 +4596,7 @@ fn function(
                         mode,
                         ty,
                         span: tnode.span(),
-                        proof_type: (tnode.kind() == K::ProofType).then_some(tnode.index()),
+                        proof_type: p.proof_annotation().map(Node::index),
                         mutable: p.child(K::Mut).is_some(),
                     });
                 }
@@ -4703,7 +4707,7 @@ fn function(
         .into_iter()
         .flat_map(|clause| contract_entries(n, clause).enumerate())
         .filter_map(|(position, entry)| {
-            if entry.child(K::ProofType).is_some() || entry.child(K::If).is_some() {
+            if entry.proof_annotation().is_some() || entry.child(K::If).is_some() {
                 return None;
             }
             let annotation = entry.children().find(|n| is_type_node(n.kind()))?;
@@ -4726,7 +4730,7 @@ fn function(
         .map(|entry| NeedSlot {
             label: entry.child(K::Ident).map(|l| l.text(text).to_owned()),
             span: entry.span(),
-            proof: entry.child(K::ProofType).is_some(),
+            proof: entry.proof_annotation().is_some(),
             conditional: entry.child(K::If).is_some(),
             permission: contract_tys.iter().position(|e| e.node == entry.index()),
         })

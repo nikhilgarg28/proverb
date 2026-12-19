@@ -635,6 +635,19 @@ def isType (k : String) : Bool :=
   ["PathType", "NeverType", "RefType", "ProofType", "ArrayType", "SliceType", "TupleType", "FnType",
    "ClosureType", "ArrowType", "QualifiedType"].contains k
 
+/-- Parentheses do not add a component. A trailing comma or a
+named component makes the type a tuple. -/
+partial def ungroupType (f : SFile) (n : Nat) : Nat :=
+  if f.kind n != "TupleType" || f.has n "Comma" then n else
+    match (f.nodes n).toList with
+    | [c] => if f.kind c == "Param" then n else ungroupType f c
+    | _ => n
+
+def proofAnnotation (f : SFile) (n : Nat) : Option Nat := do
+  let t ← (f.nodes n).find? (fun c => isType (f.kind c))
+  let inner := ungroupType f t
+  if f.kind inner == "ProofType" then some inner else none
+
 /-- Class markers and logical bounds follow resolved declaration identity. -/
 def hasClass (w : World) (fi n : Nat) (name : String) : Bool :=
   let tf := w.files[fi]!
@@ -930,9 +943,8 @@ partial def readTy (w : World) (sc : TyScope) (n : Nat) (busy : List String := [
       if f.kind c == "Param" then
         (((f.nodes c).find? (fun t => isType (f.kind t))).map (readTy w sc · busy)).getD .unknown
       else readTy w sc c busy
-    match (f.nodes n).toList with
-    | [c] => if f.kind c != "Param" && !f.has n "Comma" then readTy w sc c busy else .tuple [part c]
-    | cs => .tuple (cs.map part)
+    let inner := ungroupType f n
+    if inner != n then readTy w sc inner busy else .tuple ((f.nodes n).toList.map part)
   | "ArrayType" =>
     let parts := f.nodes n
     let elem := readTy w sc parts[0]! busy
@@ -1351,7 +1363,8 @@ def unitNeed (f : SFile) (entry : Nat) : Option Mode := do
   if f.has entry "If" then none
   let reference := f.child entry "RefType"
   let tuple ← f.child (reference.getD entry) "TupleType"
-  if !(f.nodes tuple).isEmpty then none
+  let tuple := ungroupType f tuple
+  if f.kind tuple != "TupleType" || !(f.nodes tuple).isEmpty then none
   return match reference with
     | some r => if f.has r "Mut" then .mut else .shr
     | none => .val
@@ -1368,6 +1381,7 @@ type of `std`, or a type of the program declared `Logical`. -/
 partial def logicalTy (w : World) (fi : Nat) (n : Nat) : Bool :=
   let tf := w.files[fi]!
   let f := tf.src
+  let n := ungroupType f n
   match f.kind n with
   | "ProofType" => true
   | "PathType" =>

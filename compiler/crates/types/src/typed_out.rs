@@ -1607,7 +1607,10 @@ impl<'a> Emit<'a> {
             .children()
             .filter(|c| c.kind() == K::Param)
             .filter_map(|p| {
-                let ty = p.children().find(|c| crate::items::is_type_node(c.kind()));
+                let ty = p
+                    .children()
+                    .find(|c| crate::items::is_type_node(c.kind()))
+                    .map(Node::unparenthesized_type);
                 p.child(K::Ident).map(|name| (name, ty))
             })
             .collect();
@@ -1725,6 +1728,7 @@ impl<'a> Emit<'a> {
         else {
             return unsupported(entry, "an entry with no type");
         };
+        let written = written.unparenthesized_type();
         let (mode, ty) = match written.kind() {
             K::ProofType => (t::Mode::Val, self.proof_ty(written)?),
             _ => self.permission_ty(written, f, entry)?,
@@ -2299,7 +2303,7 @@ impl<'a> Emit<'a> {
         match n.kind() {
             k if proverb_syntax::identity::is_declaration(k) => return None,
             K::ProveExpr | K::UnfoldExpr | K::RewriteStmt | K::SnapExpr => return Some(n),
-            K::LetStmt if n.child(K::ProofType).is_some() => return Some(n),
+            K::LetStmt if n.proof_annotation().is_some() => return Some(n),
             K::CallExpr | K::MethodCall if self.calls_logic_fn(n) => return Some(n),
             _ => {}
         }
@@ -2507,7 +2511,8 @@ impl<'a> Emit<'a> {
             .skip_while(|c| c.index() != pattern.index())
             .skip(1)
             .take_while(|c| c.kind() != K::Eq)
-            .find(|c| c.kind().is_type_node());
+            .find(|c| c.kind().is_type_node())
+            .map(Node::unparenthesized_type);
         let mut init = init;
         let proof = match written.filter(|w| w.kind() == K::ProofType) {
             Some(pt)
@@ -4309,7 +4314,7 @@ impl<'a> Emit<'a> {
             out.push(match slots.get(i).copied().flatten() {
                 None => t::Entry::Hole,
                 Some(a) if a.kind() == K::Hole => t::Entry::Hole,
-                Some(a) if entry.child(K::ProofType).is_some() => {
+                Some(a) if entry.proof_annotation().is_some() => {
                     t::Entry::Given(Box::new(self.expr(a)?))
                 }
                 Some(a) => return unsupported(a, "a permission passed with `#` at a return"),
@@ -4373,7 +4378,7 @@ impl<'a> Emit<'a> {
             .filter(|c| c.kind() == K::ContractItem)
             .enumerate()
         {
-            let Some(pt) = entry.child(K::ProofType) else {
+            let Some(pt) = entry.proof_annotation() else {
                 return unsupported(entry, "a loop that gives a permission");
             };
             let ty = self.proof_ty(pt)?;

@@ -168,6 +168,7 @@ impl<'a> Emit<'a> {
     /// The type written at `syntax`, which checking found to be `ty`: a
     /// proof type takes its proposition from what is written.
     pub(super) fn written_ty(&mut self, syntax: Node<'a>, ty: crate::ty::Ty) -> R<t::TyId> {
+        let syntax = syntax.unparenthesized_type();
         if syntax.kind() == K::ProofType {
             return self.proof_ty(syntax);
         }
@@ -1960,7 +1961,11 @@ pub(super) fn dependent_tuple(n: Node<'_>) -> bool {
     if n.kind() != K::TupleType {
         return false;
     }
-    let parts = || n.children().filter(|c| c.kind().is_type_node());
+    let parts = || {
+        n.children()
+            .filter(|c| c.kind().is_type_node())
+            .map(Node::unparenthesized_type)
+    };
     n.child(K::Param).is_some()
         || (parts().any(|c| c.kind() == K::ProofType) && parts().any(|c| c.kind() != K::ProofType))
 }

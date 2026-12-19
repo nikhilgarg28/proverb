@@ -2263,7 +2263,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             };
             let (mode, ty) = if let Some(mode) = crate::items::unit_need(entry) {
                 (mode, self.common.unit)
-            } else if entry.child(K::ProofType).is_some() {
+            } else if entry.proof_annotation().is_some() {
                 (Mode::Val, self.mk(Kind::Proof))
             } else if let Some(need) = f.contract_tys.iter().find(|e| e.node == entry.index()) {
                 // any other typed entry is a parameter of its type
@@ -2281,7 +2281,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     mode,
                     span: name.span(),
                     deferred: false,
-                    origin: if entry.child(K::ProofType).is_none()
+                    origin: if entry.proof_annotation().is_none()
                         && crate::items::unit_need(entry).is_none()
                     {
                         Origin::ContractPermission
@@ -2356,6 +2356,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// The named components of the tuple types written in `ty`, as locals
     /// of the propositions after them (`types.tuple.dependent`).
     fn bind_components(&mut self, ty: Node<'r>) {
+        let ty = ty.unparenthesized_type();
         if ty.kind() == K::TupleType {
             for p in ty.children().filter(|c| c.kind() == K::Param) {
                 let Some(t) = p.children().find(|c| crate::items::is_type_node(c.kind())) else {
@@ -6159,7 +6160,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let Some(arg) = arg else { continue };
             let proof = entries
                 .get(i)
-                .is_some_and(|e| e.child(K::ProofType).is_some());
+                .is_some_and(|e| e.proof_annotation().is_some());
             if !proof {
                 let t = self.check(arg, None);
                 self.absorb(t);

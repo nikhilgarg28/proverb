@@ -168,6 +168,24 @@ impl<'t> Node<'t> {
         self.kind().is_token()
     }
 
+    /// Skip grouping before inspecting a written type. A comma or a
+    /// named component gives the tuple its own meaning.
+    pub fn unparenthesized_type(mut self) -> Self {
+        while let Some(inner) = self.paren_type() {
+            self = inner;
+        }
+        self
+    }
+
+    /// The proof annotation on a declaration, binding or contract entry.
+    /// A tuple containing a proof does not itself count as a proof here.
+    pub fn proof_annotation(self) -> Option<Self> {
+        self.children()
+            .find(|c| c.kind().is_type_node())
+            .map(Self::unparenthesized_type)
+            .filter(|c| c.kind() == Kind::ProofType)
+    }
+
     /// The type a parenthesized type `(T)` stands for: a tuple type with
     /// one unnamed component and no comma. `(T,)` is a tuple of one
     /// (`syntax.type.tuple.dependent`).
