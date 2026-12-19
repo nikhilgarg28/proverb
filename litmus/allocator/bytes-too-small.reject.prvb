@@ -1,13 +1,15 @@
-//~ question: Is turning Bytes too small for T into a Grant of T rejected?
+//~ question: Is turning Bytes that may be too small for T into a Grant of T rejected?
 //~ spec: heap.bytes
 //~ rfc: 0090
 
-use std::heap::{Bytes, Grant};
+use std::heap::{Bytes, Grant, Spent};
 
-fn cell<a: Loc>(b: Bytes<a, 4>) -> Grant<u64, a, 1> needs(@(aligned(a, 8))) {
-    b.into_grant<u64>() //~ error[P0312]: cannot prove
+fn cell<T, a: Loc, n: Nat>(b: Bytes<a, n>) -> (Grant<T, a, 1>, Spent<a, n>)
+    needs(@(size_of<T>() <= n && align_of<T>() <= b.align()))
+{
+    b.into_grant<T>() //~ error[P0312]: cannot prove
 }
 
 fn main() -> u32 { 0 }
 
-//~ if-run: a store of the u64 would write 4 bytes past the block
+//~ if-run: when n is less than T's size, a store of the T would write past the block; when greater, from_grant could never give the whole block back

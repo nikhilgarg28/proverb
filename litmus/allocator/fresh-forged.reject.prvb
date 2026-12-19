@@ -1,11 +1,12 @@
-//~ question: Is a Fresh block made outside a trusted declaration rejected?
+//~ question: Is building a Fresh block outside a trusted declaration rejected?
 //~ spec: env.fresh
 //~ rfc: 0090
 
 use foundation::mem::Fresh;
+use std::alloc::SYS;
 
 fn forge<a: Addr>() -> Fresh<a> {
-    Fresh { n: 64, al: 8, _seal: () } //~ error[P0204]: `_seal`
+    Fresh { size: 64, align: 8, origin: SYS, _seal: () } //~ error[P0204]: `size`
 }
 
 fn main() -> u32 { 0 }

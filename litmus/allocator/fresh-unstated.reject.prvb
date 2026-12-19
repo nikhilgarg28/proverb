@@ -1,0 +1,14 @@
+//~ question: Is a trusted declaration that takes a Fresh block without stating which allocator it returns it to rejected?
+//~ spec: env.fresh
+//~ rfc: 0090
+
+use foundation::mem::Fresh;
+
+use "pool.h" {
+    trusted "pool_put: returns 64 bytes to the C pool"
+    fn pool_put<a: Addr>(f: Fresh<a>); //~ error[P0290]: origin
+}
+
+fn main() -> u32 { 0 }
+
+//~ if-run: a block from malloc could be handed to the pool's free, which would corrupt both

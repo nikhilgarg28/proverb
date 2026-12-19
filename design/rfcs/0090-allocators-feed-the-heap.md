@@ -30,7 +30,8 @@ This RFC splits birth in two:
 The Heap's module wraps them as `Heap::adopt` and `Heap::release` over a
 new public Share, `Bytes<a, n>`: `n` uninitialized bytes at `a` in the
 Heap. An allocator (chapter 9's `Allocator` trait, revised) hands out
-`Raw<a>`, its `Block` entry together with `Bytes`. `Box<T, A>` turns
+`Raw<a, n>`: Heap `Bytes` whose origin names the allocator that takes
+them back. `Box<T, A>` turns
 whole `Bytes` into a `Grant<T, a, 1>` by an exchange in Heap's books, as
 RFC 0082's `try_alloc` does today. `Vec<T, A>` needs a range of cells,
 which waits for RFC 0082's Q4.
@@ -67,174 +68,249 @@ written over `Grant`.
 ```
 // foundation::mem
 #[derive(Phantom, !Discard)]
-pub struct Fresh<a: Addr> {
-    pub n: Nat, pub al: Nat,
-    _seal: (),
+pub struct Fresh<a: Addr> { size: Nat, align: Nat, origin: AllocId, _seal: () }
+
+impl<a: Addr> Fresh<a> {
+    pub logic fn size(self: Snap<Self>) -> Nat;
+    pub logic fn align(self: Snap<Self>) -> Nat;
+    pub logic fn origin(self: Snap<Self>) -> AllocId;   // the allocator to give it back to
 }
 ```
 
-`Fresh<a>` is the right to the block at `a` of `n` bytes, aligned to
-`al`, while no Corp keeps it: it is live, its bytes are uninitialized, and
-no ghost record is in it. The machine's invariant gains one clause: every
-live block is either tagged by exactly one Corp or held by exactly one
-`Fresh`. `Fresh` is linear, so a fresh block is never lost without an
+`Fresh<a>` is the right to the live block at `a` while no Corp keeps it:
+its bytes are uninitialized and it has no ghost record. Its size,
+alignment and origin are private fields with read-only logic accessors,
+so no code can change what a `Fresh` claims. It is sealed (RFC 0080
+`perm.struct`) and linear, so a fresh block is never lost without an
 explicit `leak`.
 
-`env.fresh`: a trusted declaration in any module may give `Fresh` in its
-results or `gives`, and take it by value. Giving one states that the block
-is fresh; taking one ends the program's right to it. This is the only
-sealed type a trusted declaration outside its declaring module may give,
-and it is safe to make it so because a `Fresh` holds no Corp's Shares: no
-Corp's books depend on it.
+The machine's invariant (`mach.model`) gains one clause: every live block
+is either tagged by exactly one Corp or held by exactly one `Fresh`, whose
+size and alignment are the block's.
+
+`env.fresh`: a trusted declaration in any module may give a `Fresh` in its
+results or `gives`, and must state its size, alignment and origin there;
+giving one states that the block is fresh. A trusted declaration may take
+a `Fresh` by value, and must then need a fact on its `origin`: that is the
+C function's statement of which allocator it returns memory to. No trusted
+declaration takes a `&mut Fresh`. `Fresh` is the only sealed type a
+trusted declaration outside its declaring module may give, and that is
+safe because a `Fresh` holds no Corp's Shares, so no Corp's books depend
+on it.
 
 ```
 use "sys/mman.h" {
     trusted "mmap: n fresh bytes, page aligned, or MAP_FAILED"
     fn mmap_anon(n: usize) -> (r: Option<(a: Addr, p: Ptr<u8>, f: Fresh<a>)>)
         needs(@(n > 0))
-        gives(@(match r { Some((a, p, f)) => p.addr === a && f.n === n && f.al === PAGE, None => true }));
+        gives(@(match r {
+            Some((a, p, f)) => p.addr === a && f.size() === n && f.align() === PAGE && f.origin() === MMAP,
+            None => true }));
     trusted "munmap: returns a block mmap gave"
-    fn munmap<a: Addr>(p: Ptr<u8>, f: Fresh<a>) needs(@(p.addr === a));
+    fn munmap<a: Addr>(p: Ptr<u8>, f: Fresh<a>) needs(@(p.addr === a && f.origin() === MMAP));
 }
 ```
+
+With the origin in the `Fresh`, the guarantees of `mem.alloc.guarantees`
+(not freed twice, not freed to the wrong allocator, not freed through an
+interior pointer) hold for C allocators without a separate `Block`:
+chapter 9's `Block` stays for allocators written in Proverb, which keep
+their own ledger (`mem.alloc.ledger`).
 
 ### Adoption (`corp.adopt`)
 
 ```
 // foundation::corp
+#[derive(Phantom, !Discard)]
+pub struct Born<C: Corp, a: Addr> { size: Nat, align: Nat, origin: AllocId, _seal: () }
+// the same three read-only accessors as Fresh
+
 pub fn adopt<C: Corp, a: Addr>(f: Fresh<a>)
-    -> (c: Asset<C::Stake>, s: C::Stake, share: Share<C::Stake, c, s>)
-    gives(@(c === corp_asset<C>() && s === C::born(a, f.n, f.al)));
-pub fn release<C: Corp, a: Addr, n: Nat, al: Nat, c: Asset<C::Stake>, s: C::Stake>(
-    share: Share<C::Stake, c, s>) -> (f: Fresh<a>)
-    needs(@(c === corp_asset<C>() && s === C::born(a, n, al)))
-    gives(@(f.n === n && f.al === al));
+    -> (k: Born<C, a>, c: Asset<C::Stake>, s: C::Stake, share: Share<C::Stake, c, s>)
+    gives(@(c === corp_asset<C>() && s === C::born(a, k.size(), k.align())
+            && k.size() === f.size() && k.align() === f.align() && k.origin() === f.origin()));
+pub fn release<C: Corp, a: Addr, c: Asset<C::Stake>, s: C::Stake>(
+    k: Born<C, a>, share: Share<C::Stake, c, s>) -> (f: Fresh<a>)
+    needs(@(c === corp_asset<C>() && s === C::born(a, k.size(), k.align())))
+    gives(@(f.size() === k.size() && f.align() === k.align() && f.origin() === k.origin()));
 ```
+
+`adopt` tags the block `C`'s and gives the Share at its born stake,
+together with `Born<C, a>`, a sealed linear record of the block's size,
+alignment and origin. `release` needs both: the record, so that the
+`Fresh` it gives back states exactly what the adopted one did, and the
+Share with the whole born stake, so that no part of the block stays in a
+live Share. Nothing the caller chooses reaches the `Fresh`.
+
+Both are accepted only in the module that implements `Corp` for `C`, or a
+descendant: the authority `env.birth` gives that module today. They are
+checked, not trusted. From `C`'s side an adoption is a birth: `Mem<C>`
+did not contain the block before, and `born_ok`'s `m.fresh(a, n, al)`
+holds of `Mem<C>` because an untagged block is in no Corp's memory. So
+`C`'s books hold afterwards by `born_ok`, and after a release by
+`retire_ok`, with `born_live` showing the block is live. The Lean model
+restates `fresh`, `birth` and `retire` of `Mem<C>` for a live, untagged
+block and proves both operations from the obligations once.
 
 The asset and the stake are results bound by name and tied down by a
 fact, because RFC 0080 allows only variables, constants and literals as
 logical type arguments.
 
-`adopt` tags the block `C`'s; `C`'s books hold afterwards by `born_ok`.
-`release` untags it; the books hold by `retire_ok`, and `born_live` shows
-the block is live. Both are accepted only in the module that implements
-`Corp` for `C`, or a descendant: the same authority `env.birth` gives that
-module today. They are not trusted: their contracts follow from the
-`Corp` obligations, and the Lean model proves that once.
-
-`env.birth` then loses its last clause. A trusted declaration no longer
-gives a Corp's Shares, and none is born into a Corp: memory reaches a
-Corp only through `adopt`. Its first clause stays for sealed types other
-than `Share` and `Fresh` (a device driver's register permission).
+`env.birth` then loses its last clause. No trusted declaration gives a
+Share at a Corp's asset, and none births memory into a Corp: memory
+reaches a Corp only through `adopt`. Its first clause stays for sealed
+types other than `Share` and `Fresh` (a device driver's register
+permission).
 
 ### The Heap's bytes (`heap.bytes`)
 
 ```
 // std::heap
 #[derive(Phantom, !Discard)]
-pub struct Bytes<a: Loc, n: Nat> { ... }   // n uninitialized bytes at a, in Heap
+pub struct Bytes<a: Loc, n: Nat> { ... }     // private: the Born<Heap, _> and the whole born stake
+impl<a: Loc, n: Nat> Bytes<a, n> {
+    pub logic fn align(self: Snap<Self>) -> Nat;
+    pub logic fn origin(self: Snap<Self>) -> AllocId;
+}
+
+#[derive(Phantom, !Discard)]
+pub struct Spent<a: Loc, n: Nat> { ... }     // what a cell made from Bytes leaves behind
+impl<a: Loc, n: Nat> Spent<a, n> { pub logic fn origin(self: Snap<Self>) -> AllocId; }
 
 impl Heap {
-    pub fn adopt<a: Addr>(f: Fresh<a>) -> (l: Loc, b: Bytes<l, f.n>) gives(@(l.addr === a));
-    pub fn release<a: Loc, n: Nat>(b: Bytes<a, n>) -> (f: Fresh<a.addr>) gives(@(f.n === n));
+    pub fn adopt<x: Addr>(p: Ptr<u8>, f: Fresh<x>)
+        -> (a: Loc, n: Nat, b: Bytes<a, n>)
+        needs(&Heap, @(p.addr === x))
+        gives(@(p.loc === a && n === f.size() && b.align() === f.align() && b.origin() === f.origin()));
+    pub fn release<a: Loc, n: Nat>(b: Bytes<a, n>) -> (x: Addr, f: Fresh<x>)
+        gives(@(x === a.addr && f.size() === n && f.align() === b.align() && f.origin() === b.origin()));
 }
 
 impl<a: Loc, n: Nat> Bytes<a, n> {
-    // a cell of T, when T fits: the exchange RFC 0082's try_alloc makes
-    pub fn into_grant<T: ?Discard>(self) -> Grant<T, a, 1>
-        needs(@(size_of<T>() <= n && aligned(a, align_of<T>())))
-        gives(@(!ready(result)));
-    pub fn from_grant<T: ?Discard>(g: Grant<T, a, 1>) -> Bytes<a, size_of<T>()>
+    // a cell of T over the whole block: the exchange RFC 0082's try_alloc makes
+    pub fn into_grant<T: ?Discard>(self) -> (g: Grant<T, a, 1>, rest: Spent<a, n>)
+        needs(@(size_of<T>() === n && align_of<T>() <= self.align()))
+        gives(@(!ready(g)));
+    pub fn from_grant<T: ?Discard>(g: Grant<T, a, 1>, rest: Spent<a, n>) -> Bytes<a, n>
         needs(@(!ready(g)));
 }
 ```
 
-`Bytes` is what RFC 0082 called the private Share of a block's bytes,
-made public. Splitting a `Bytes` into two ranges, which an arena needs, is
-RFC 0082's Q4 (the range permission), and is not in this RFC.
+`Bytes` is what RFC 0082 called the private Share of a block's bytes, made
+public. It keeps the `Born` record and the whole born stake inside, so
+`Heap::release` gives back exactly the `Fresh` that was adopted.
+`into_grant` needs the cell to fill the block exactly, and leaves the
+rest of what `Bytes` held in `Spent`, so `from_grant` returns the whole
+block and never a smaller one. Splitting `Bytes` into ranges, which an
+arena and a `Vec` need, is RFC 0082's Q4 (the range permission), and is
+not in this RFC. `Heap::adopt` needs the root permission `Heap`, as every
+allocation does (D169, `heap.grant`).
 
 ### Allocators (`mem.alloc.trait`, revised)
 
 ```
+// std::alloc
 #[derive(!Discard)]
-pub struct Raw<a: Loc> {
+pub struct Raw<a: Loc, n: Nat> {
     pub ptr: Ptr<u8>, pub at: @(ptr.loc === a),
-    pub size: usize, pub align: usize,
-    pub block: Block<a>,                  // block.by: the allocator's identity
-    pub bytes: Bytes<a, size>,
-    pub aligned: @(aligned(a, align)),
+    pub bytes: Bytes<a, n>,
 }
 
 pub trait Allocator {
     logic fn id(self: Snap<Self>) -> AllocId;
-    fn alloc(&self, size: usize, align: usize) -> Option<(a: Loc, r: Raw<a>)>
-        needs(@(size > 0 && is_pow2(align)))
-        gives(@(match result { Some((_, r)) => r.block.by === self.id() && r.size === size, None => true }));
-    fn free<a: Loc>(&self, r: Raw<a>) needs(@(r.block.by === self.id()));
+    fn alloc(&mut self, size: usize, align: usize) -> Option<(a: Loc, n: Nat, r: Raw<a, n>)>
+        needs(&Heap, @(size > 0 && is_pow2(align)))
+        gives(@(match result {
+            Some((a, n, r)) => n === size && aligned(a, align) && r.bytes.origin() === self.id(),
+            None => true }));
+    fn free<a: Loc, n: Nat>(&mut self, r: Raw<a, n>) needs(@(r.bytes.origin() === self.id()));
 }
 ```
 
-`Block`'s allocator becomes a logical field, `by`, rather than an index:
-RFC 0080 allows only variables, constants and literals as logical type
-arguments, so a type written `Block<self.id(), a>` is not allowed, and a
-proof `r.block.by === self.id()` says the same thing.
+The trait keeps chapter 9's `&mut self` (question D2): the first version
+has no interior mutability (`spec/01-overview.md`), so an arena that bumps
+a pointer must be borrowed mutably. What changes is what an allocation
+is: Heap `Bytes`, whose origin says which allocator takes it back, in
+place of chapter 9's `Block` and `UninitRange` (RFC 0082 retired the
+latter). `free` needs the origin to be this allocator's identity, which is
+what `mem.alloc.guarantees` asks. An allocator written in Proverb over
+memory it owns (an arena) hands out pieces of its own `Bytes`, which
+waits for Q4, and then keeps chapter 9's `Block` ledger beside them.
 
-The trait keeps chapter 9's shape: an allocator's `Block` entries are its
-own ledger, a library permission (`mem.alloc.ledger`), and `free` takes
-back only what this allocator gave. What changes is what comes with the
-entry: Heap `Bytes` in place of chapter 9's `UninitRange`, which RFC 0082
-retired. Methods take `&self`, as Rust's `Allocator` does, so one arena
-serves many containers at once; an allocator that needs mutation keeps it
-inside, behind a permission it owns.
+`AllocId` stays opaque (`mem.alloc.id`). `SYS` and `MMAP` are constants;
+an allocator written in Proverb takes its identity from a ledger `Asset`
+it creates (`mem.alloc.ledger`), so two arenas never share one.
 
-The system allocator (`mem.alloc.sys`, revised) is ordinary checked code
-over the C binding:
+The system allocator (`mem.alloc.sys`, revised) is checked code over the
+C binding, which gives and takes a `Fresh` whose origin is `SYS`:
 
 ```
-// std::heap
+// std::alloc
 pub struct System;
 impl Allocator for System {
     logic fn id(self: Snap<Self>) -> AllocId { SYS }
-    fn alloc(&self, size: usize, align: usize) -> Option<(a: Loc, r: Raw<a>)> {
-        let (ptr, fresh, block) = aligned_alloc(align, size)?;   // trusted: gives Fresh
-        let (a, bytes) = Heap::adopt(fresh);
-        Some((a, Raw { ptr, at: _, size, align, block, bytes, aligned: _ }))
+    fn alloc(&mut self, size: usize, align: usize) -> Option<(a: Loc, n: Nat, r: Raw<a, n>)>
+        needs(&Heap)
+    {
+        let (x, ptr, fresh) = aligned_alloc(align, size)?;     // trusted: gives Fresh, origin SYS
+        let (a, n, bytes) = Heap::adopt(ptr, fresh);
+        Some((a, n, Raw { ptr, at: _, bytes }))
     }
-    fn free<a: Loc>(&self, r: Raw<a>) {
-        free(r.ptr, Heap::release(r.bytes), r.block)                // trusted: takes Fresh
+    fn free<a: Loc, n: Nat>(&mut self, r: Raw<a, n>) {
+        let (x, fresh) = Heap::release(r.bytes);
+        free(r.ptr, fresh)                                     // trusted: takes Fresh, origin SYS
     }
 }
-```
 
-`Global` is the language item D168 names, the system allocator unless a
-program names another.
+#[lang = "global_allocator"]
+pub struct Global;    // D168: delegates to the program's named allocator, System unless named
+```
 
 ### Containers (`mem.containers`, revised)
 
 ```
+// std::boxed
 pub struct Box<T: ?Discard, A: Allocator = Global> {
     alloc: A,
     ptr: Ptr<T>, a: Loc, at: @(ptr.loc === a),
     grant: Grant<T, a, 1>, full: @(ready(grant)),
-    block: Block<a>, from: @(block.by === alloc.id()),
+    n: Nat, sized: @(n === size_of<T>()),
+    rest: Spent<a, n>,
+    raw: Ptr<u8>, raw_at: @(raw.loc === a),     // the block's pointer, for free
+    from: @(rest.origin() === alloc.id()),
 }
 
 impl<T: ?Discard, A: Allocator> Box<T, A> {
-    pub fn try_new_in(x: T, alloc: A) -> Result<Self, (T, A)>;
-    pub fn new_in(x: T, alloc: A) -> Self needs(&Abort);
-    pub fn into_inner(self) -> T;
+    pub fn try_new_in(x: T, alloc: A) -> Result<Self, (T, A)> needs(&Heap);
+    pub fn into_inner(self) -> (T, A);
 }
-impl<T> Box<T> { pub fn new(x: T) -> Self needs(&Abort); }
-impl<T: ?Discard, A: Allocator> Drop for Box<T, A> { ... }    // take, from_grant, free
+impl<T> Box<T, Global> {
+    pub fn new(x: T) -> Self needs(&Heap, &Abort);      // aborts on failure (mem.alloc.failure)
+}
+impl<T: ?Discard, A: Allocator> Deref for Box<T, A> { ... }  // self.ptr.via(&self.grant)
+impl<T: ?Discard, A: Allocator> DerefMut for Box<T, A> { ... }
+impl<T: ?Discard, A: Allocator> Drop for Box<T, A> {
+    // take the value and drop it, from_grant, rebuild the Raw from raw and bytes, alloc.free
+}
 ```
 
-The box stores its allocator, as Rust's `Box<T, A>` does. `Global`,
-`System` and `&Arena` are zero-sized or one pointer, so a `Box<T>` is one
-pointer at run time: every other field is a permission or a proof, and
-erases. Chapter 9's form, where a container stores only the allocator's
-identity and every call that may allocate or free is given the allocator,
-becomes a library pattern rather than the rule, because a container that
-stores its allocator can implement `Drop`; question D3 asks the owner.
+The box stores its allocator (question D3). Chapter 9 (`mem.containers`,
+from RFC 0003's F16, D6) stores only the allocator's identity and gives
+the allocator to each call that may allocate or free. D45 lets `drop`
+take `needs`, but a `needs` entry must be `Fungible` (RFC 0080), and an
+arena is not: two arenas are not interchangeable. So a container that
+does not store its allocator cannot free in `drop`, and must be ended by
+hand. Storing it costs nothing for `Global` and `System`, which are
+zero-sized; a `Box<T>` is one pointer at run time, because every other
+field is a permission or a proof and erases, or is the same pointer.
+
+A zero-sized `T` takes no memory: `try_new_in` does not call the
+allocator, and the cell is a zero-sized cell of RFC 0082 (its own ghost
+record, no block). `Drop` frees nothing for it.
+
+`try_new_in` returns the value and the allocator on failure, as
+`mem.alloc.failure` asks of a function that takes an allocator; only
+`Box::new` over `Global` aborts.
 
 `Vec<T, A: Allocator = Global>` has the same shape, with a range of cells
 in place of one `Grant`, and waits for RFC 0082's Q4.
@@ -243,12 +319,18 @@ in place of one `Grant`, and waits for RFC 0082's Q4.
 
 | Rule | Examples |
 |---|---|
-| `env.fresh` | `litmus/allocator/fresh-from-any-module.accept.prvb`, `litmus/allocator/fresh-forged.reject.prvb` |
+| `env.fresh` | `litmus/allocator/fresh-from-any-module.accept.prvb`, `litmus/allocator/fresh-forged.reject.prvb`, `litmus/allocator/fresh-unstated.reject.prvb` |
 | `corp.adopt` | `litmus/allocator/adopt-own-corp.accept.prvb`, `litmus/allocator/adopt-foreign-corp.reject.prvb`, `litmus/allocator/release-partial-stake.reject.prvb` |
 | `env.birth` | `litmus/allocator/fresh-from-any-module.accept.prvb`, `litmus/allocator/birth-share-from-c.reject.prvb` |
 | `heap.bytes` | `litmus/allocator/bytes-into-grant.accept.prvb`, `litmus/allocator/bytes-too-small.reject.prvb` |
 | `mem.alloc.trait` | `litmus/allocator/mmap-allocator.accept.prvb`, `litmus/allocator/free-to-other-allocator.reject.prvb` |
-| `mem.containers` | `litmus/allocator/box-new-in.accept.prvb`, `litmus/allocator/box-leak-allocator.reject.prvb` |
+| `mem.alloc.sys` | `litmus/allocator/box-new-in.accept.prvb`, `litmus/allocator/free-to-other-allocator.reject.prvb` |
+| `mem.containers` | `litmus/allocator/box-new-in.accept.prvb`, `litmus/allocator/box-not-allocator.reject.prvb` |
+
+Accepting this flips one decided example: `litmus/machine/birth-corp-binding.accept.prvb`
+(RFC 0082), whose trusted declaration gives a Corp's Share, becomes a
+rejection under `env.birth` as revised. The build records that as an
+expectation change, and rewrites the example to adopt a `Fresh`.
 
 ## Rules revised when built
 
@@ -257,22 +339,30 @@ shown here.
 
 | Rule | Revision |
 |---|---|
-| `env.birth` | Its first clause applies to sealed types other than `Share` and `Fresh`. No trusted declaration may give a `Share` at a Corp's asset, and none births memory into a Corp: memory reaches a Corp only through `corp.adopt`. |
-| `mem.alloc.trait` | `Allocator` has `logic fn id`, and `alloc` and `free` take `&self` and move a `Raw<a>`: the allocator's `Block<a>`, whose logical field `by` is the allocator's identity, with the Heap's `Bytes`. |
-| `mem.alloc.sys` | The C binding gives and takes a `Fresh` and a `Block` with `by === SYS`; `System` is checked code that adopts and releases through `Heap`. |
-| `mem.containers` | A container stores its allocator, as `Box<T, A: Allocator = Global>`, and implements `Drop`; giving every call an allocator is a library pattern, not the rule. |
+| `mach.model` | Every live block is tagged by exactly one Corp or held by exactly one `Fresh`, whose size and alignment are the block's. |
+| `corp.trait` | At a Corp's asset a Share is created only by `adopt` and given up only by `release`, in place of "a birth" and "a retire". |
+| `env.birth` | Its first clause applies to sealed types other than `Share` and `Fresh`. No trusted declaration may give a `Share` at a Corp's asset, and none births memory into a Corp. |
+| `heap.grant` | A Grant is made from Heap `Bytes` (`into_grant`) and given back to them (`from_grant`); `try_alloc`, `alloc` and `free` become `Box`'s and the allocators' business. Allocation still needs the root permission `Heap`. |
+| `mem.alloc.id` | `SYS` and `MMAP` are constants; an allocator written in Proverb takes its identity from a ledger asset it creates. |
+| `mem.alloc.block` | `Block` is the ledger entry of an allocator written in Proverb only; a C allocator's entry is the origin of its `Fresh`. |
+| `mem.alloc.sys` | The C binding gives and takes a `Fresh` whose origin is `SYS`; `System` is checked code that adopts and releases through `Heap`. |
+| `mem.alloc.trait` | `Allocator` has `logic fn id`; `alloc` needs `&Heap` and gives a `Raw<a, n>` of Heap `Bytes` whose origin is `id`; `free` needs that origin. |
+| `mem.alloc.failure` | Unchanged in meaning; `Box::try_new_in` returns `Err((x, alloc))`, and only `Box::new` over `Global` aborts. |
+| `mem.containers` | A container stores its allocator, as `Box<T, A: Allocator = Global>`, and implements `Drop`. Giving every call the allocator is a library pattern, not the rule. |
+| `mem.containers.sys` | The everyday form is the same type at its default allocator, `Box<T>` = `Box<T, Global>`, not a separate wrapper. |
+| `mem.containers.release` | `Dissolve` is indexed by the allocator's identity as a logical field, as `Block` is. |
 
 ## Interactions
 
 | Area | Effect |
 |---|---|
-| Types and interfaces | `Box` and `Vec` gain an allocator parameter with a default, so `Box<T>` keeps its meaning. `Allocator`'s methods take `&self`. |
+| Types and interfaces | `Box` and `Vec` gain an allocator parameter with a default, so `Box<T>` keeps its meaning. `Allocator` gains `id`; its methods keep `&mut self`. |
 | Contracts, logic and proofs | `adopt` and `release` are proved from each Corp's `born_ok` and `retire_ok`; no new obligation for Corp authors. |
-| Ownership and permissions | `Fresh` is a new sealed, linear permission. A Corp's Shares come only from `adopt`. `Bytes` becomes public. |
+| Ownership and permissions | `Fresh`, `Born` and `Spent` are new sealed, linear permissions. A Corp's Shares come only from `adopt`. `Bytes` becomes public. |
 | Erasure and runtime behavior | `Fresh`, `Bytes`, `Block` and `Grant` erase. A box over a zero-sized allocator is one pointer. |
 | Modules, compilation and caching | `adopt` and `release` are restricted to the Corp's module, as `env.birth` is. |
 | C interoperability | Any module's trusted declaration may give or take `Fresh`; none may give a Corp's Share. `birth-corp-binding.accept.prvb` (RFC 0082) becomes a rejection, and its Corp adopts instead. |
-| Diagnostics | `adopt` or `release` outside the Corp's module, and a trusted declaration giving a Corp's Share, report P0290 (RFC 0082). |
+| Diagnostics | A trusted declaration giving a Corp's Share reports P0290 (RFC 0082). `adopt` or `release` outside the Corp's module is a checked call, and P0290's page widens to cover it: "a declaration or call that gives or changes another module's permission". |
 | Trust model and Lean model | Trusted: each C declaration's statement that the block it gives is fresh, as today. Not trusted: `adopt`, `release`, the allocators. The Lean model of RFC 0082 (`lean/Proverb/Machine`) gains the fresh-block clause of the invariant and the two operations, proved from the `Corp` obligations. |
 
 ## Alternatives
@@ -284,9 +374,13 @@ shown here.
   a binding outside `std::heap` would then state facts about Heap's books,
   which only Heap's module can keep true.
 - **Keep chapter 9's containers that store only the allocator's
-  identity.** No allocator in the value, but no `Drop` either: every
-  container must be ended by hand with its allocator. Rust chose to store
-  the allocator; a zero-sized one costs nothing.
+  identity** (RFC 0003 F16, D6). No allocator in the value, but `drop`
+  cannot get a non-`Fungible` allocator through `needs` (D45), so such a
+  container is ended by hand. Rust chose to store the allocator; a
+  zero-sized one costs nothing.
+- **`&self` allocators, as Rust's.** One arena could serve many
+  containers at once, but the first version has no interior mutability,
+  so that waits for the RFC that adds it.
 
 ## Prior art
 
@@ -303,8 +397,9 @@ Listed with recommendations in `issues/allocators-feed-the-heap.md`:
 
 - **D1.** Birth only through `adopt` (recommended), or keep RFC 0082's
   trusted Share-giving declarations as a second way.
-- **D2.** `Allocator` methods take `&self` (recommended, as Rust), or
-  `&mut self` (chapter 9).
+- **D2.** `Allocator` methods keep `&mut self` (recommended, chapter 9;
+  the first version has no interior mutability), or move to `&self`
+  with a mechanism for interior mutability in a later RFC.
 - **D3.** Containers store their allocator (recommended), or keep chapter
   9's identity-only form as the rule.
 

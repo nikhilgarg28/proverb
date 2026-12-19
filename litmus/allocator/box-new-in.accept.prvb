@@ -1,17 +1,18 @@
-//~ question: May a box be made in an allocator of the program and dropped there?
-//~ spec: mem.containers
+//~ question: May a box be made in an allocator the program passes, read, and dropped back into it?
+//~ spec: mem.containers, mem.alloc.sys
 //~ rfc: 0090
 
-use std::alloc::Allocator;
+use std::alloc::{Allocator, System};
 use std::boxed::Box;
-use std::perm::Abort;
+use std::heap::Heap;
 
-fn boxed<A: Allocator>(x: u32, alloc: A) -> u32 needs(&Abort) {
-    let b = Box::new_in(x, alloc);
-    let y = *b;
-    y
-}   // b drops: its value, then its memory, back to `alloc`
+fn boxed<A: Allocator>(x: u32, alloc: A) -> u32 needs(&Heap) {
+    match Box::try_new_in(x, alloc) {
+        Ok(b) => *b,              // b drops here: its value, then its memory, back to `alloc`
+        Err((x, _alloc)) => x,
+    }
+}
 
-fn main() -> u32 needs(Abort) { boxed(7, std::alloc::System) }
+fn main() -> u32 needs(Heap) { boxed(7, System) }
 
 //~ run: main() => 7

@@ -2,7 +2,7 @@
 //~ spec: env.birth
 //~ rfc: 0090
 
-use foundation::{Corp, Mem, Owned, Share, corp_asset};
+use foundation::{Asset, Corp, Mem, Owned, Share, corp_asset};
 
 pub struct Pool { _seal: () }
 
@@ -10,7 +10,22 @@ impl Corp for Pool {
     type Stake = Owned;
     logic fn books(m: Snap<Mem<Self>>, x: Owned) -> Prop { Owned::covers(m, x) }
     logic fn born(a: Addr, n: Nat, al: Nat) -> Owned { Owned::range(a, n) }
-    // the obligations, proved as in litmus/machine/birth-corp-binding.accept.prvb
+    logic fn books_empty() -> @(Self::books(Mem::empty(), Owned::empty())) { Owned::covers_empty() }
+    logic fn books_valid(m: Snap<Mem<Self>>, x: Owned) -> @(Self::books(m, x) ==> Owned::valid(x))
+    { Owned::covers_valid(m, x) }
+    logic fn books_drop(m: Snap<Mem<Self>>, x: Owned, y: Owned)
+        -> @(Self::books(m, Owned::join(x, y)) ==> Self::books(m, x))
+    { Owned::covers_drop(m, x, y) }
+    logic fn born_ok(m: Snap<Mem<Self>>, x: Owned, a: Addr, n: Nat, al: Nat)
+        -> @(Self::books(m, x) && m.fresh(a, n, al)
+             ==> Self::books(m.birth(a, n, al), Owned::join(x, Self::born(a, n, al))))
+    { Owned::covers_birth(m, x, a, n, al) }
+    logic fn retire_ok(m: Snap<Mem<Self>>, x: Owned, a: Addr, n: Nat, al: Nat)
+        -> @(Self::books(m, Owned::join(x, Self::born(a, n, al))) ==> Self::books(m.retire(a), x))
+    { Owned::covers_retire(m, x, a, n, al) }
+    logic fn born_live(m: Snap<Mem<Self>>, x: Owned, a: Addr, n: Nat, al: Nat)
+        -> @(Self::books(m, Owned::join(x, Self::born(a, n, al))) ==> m.live(a))
+    { Owned::covers_live(m, x, a, n, al) }
 }
 
 #[derive(Phantom, !Discard)]
@@ -27,4 +42,4 @@ use "pool.h" {
 
 fn main() -> u32 { 0 }
 
-//~ if-run: the C side would state facts about Pool's books. Under RFC 0090 it gives a Fresh block and the module adopts it
+//~ if-run: the C side would state facts about Pool's books. Under RFC 0090 it gives a Fresh block and the module adopts it.

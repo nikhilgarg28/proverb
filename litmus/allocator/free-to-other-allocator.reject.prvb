@@ -1,10 +1,10 @@
 //~ question: Is giving memory back to an allocator it did not come from rejected?
-//~ spec: mem.alloc.trait
+//~ spec: mem.alloc.trait, mem.alloc.sys
 //~ rfc: 0090
 
-use std::alloc::{Allocator, Raw, System};
+use std::alloc::{Allocator, Raw, SYS};
 
-fn swap<A: Allocator, a: Loc>(other: &A, r: Raw<a>) needs(@(r.block.by === SYS)) {
+fn swap<A: Allocator, a: Loc, n: Nat>(other: &mut A, r: Raw<a, n>) needs(@(r.bytes.origin() === SYS)) {
     other.free(r) //~ error[P0312]: cannot prove
 }
 

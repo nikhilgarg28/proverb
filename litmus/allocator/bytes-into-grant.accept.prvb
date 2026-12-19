@@ -1,11 +1,14 @@
-//~ question: Does whole Bytes with room for a T become an empty Grant of T?
+//~ question: Does Bytes that exactly fit a T become an empty Grant of T?
 //~ spec: heap.bytes
 //~ rfc: 0090
 
-use std::heap::{Bytes, Grant, ready};
+use std::heap::{Bytes, Grant, Spent, ready};
 
-fn cell<a: Loc>(b: Bytes<a, 8>) -> Grant<u64, a, 1> needs(@(aligned(a, 8))) {
-    b.into_grant<u64>()
+fn cell<T, a: Loc, n: Nat>(b: Bytes<a, n>) -> (g: Grant<T, a, 1>, rest: Spent<a, n>)
+    needs(@(size_of<T>() === n && align_of<T>() <= b.align()))
+    gives(@(!ready(g)))
+{
+    b.into_grant<T>()
 }
 
 fn main() -> u32 { 0 }

@@ -1,10 +1,11 @@
-//~ question: Is releasing a block with a stake other than its whole born stake rejected?
+//~ question: Is releasing a block with another block's stake rejected?
 //~ spec: corp.adopt
 //~ rfc: 0090
 
 use foundation::corp::{adopt, release};
 use foundation::mem::Fresh;
-use foundation::{Corp, Mem, Owned, Share, corp_asset};
+use foundation::{Asset, Corp, Mem, Owned, Share};
+use std::alloc::AllocId;
 
 pub struct Pool { _seal: () }
 
@@ -12,20 +13,44 @@ impl Corp for Pool {
     type Stake = Owned;
     logic fn books(m: Snap<Mem<Self>>, x: Owned) -> Prop { Owned::covers(m, x) }
     logic fn born(a: Addr, n: Nat, al: Nat) -> Owned { Owned::range(a, n) }
-    // the obligations, proved as in litmus/machine/birth-corp-binding.accept.prvb
+    logic fn books_empty() -> @(Self::books(Mem::empty(), Owned::empty())) { Owned::covers_empty() }
+    logic fn books_valid(m: Snap<Mem<Self>>, x: Owned) -> @(Self::books(m, x) ==> Owned::valid(x))
+    { Owned::covers_valid(m, x) }
+    logic fn books_drop(m: Snap<Mem<Self>>, x: Owned, y: Owned)
+        -> @(Self::books(m, Owned::join(x, y)) ==> Self::books(m, x))
+    { Owned::covers_drop(m, x, y) }
+    logic fn born_ok(m: Snap<Mem<Self>>, x: Owned, a: Addr, n: Nat, al: Nat)
+        -> @(Self::books(m, x) && m.fresh(a, n, al)
+             ==> Self::books(m.birth(a, n, al), Owned::join(x, Self::born(a, n, al))))
+    { Owned::covers_birth(m, x, a, n, al) }
+    logic fn retire_ok(m: Snap<Mem<Self>>, x: Owned, a: Addr, n: Nat, al: Nat)
+        -> @(Self::books(m, Owned::join(x, Self::born(a, n, al))) ==> Self::books(m.retire(a), x))
+    { Owned::covers_retire(m, x, a, n, al) }
+    logic fn born_live(m: Snap<Mem<Self>>, x: Owned, a: Addr, n: Nat, al: Nat)
+        -> @(Self::books(m, Owned::join(x, Self::born(a, n, al))) ==> m.live(a))
+    { Owned::covers_live(m, x, a, n, al) }
 }
 
 use "pool.h" {
-    trusted "pool_get: 64 fresh bytes"
-    fn pool_get() -> (a: Addr, f: Fresh<a>) gives(@(f.n === 64 && f.al === 8));
+    trusted "pool_get: 64 fresh bytes from the C pool"
+    fn pool_get() -> (a: Addr, f: Fresh<a>)
+        gives(@(f.size() === 64 && f.align() === 8 && f.origin() === POOL_ID));
+    trusted "pool_put: returns them"
+    fn pool_put<a: Addr>(f: Fresh<a>) needs(@(f.origin() === POOL_ID));
 }
 
-pub fn shrink() -> u32 {
+const POOL_ID: AllocId = AllocId::named("pool");
+
+pub fn crossed() -> u32 {
     let (a, f) = pool_get();
-    let (c, s, share) = adopt<Pool, a>(f);
-    // the block was born with 64 bytes; this claims 32
-    let f = release<Pool, a, 32, 8, c, s>(share); //~ error[P0312]: cannot prove
+    let (b, g) = pool_get();
+    let (ka, ca, sa, sha) = adopt<Pool, a>(f);
+    let (kb, cb, sb, shb) = adopt<Pool, b>(g);
+    let f = release<Pool, a, cb, sb>(ka, shb); //~ error[P0312]: cannot prove
+    let g = release<Pool, b, ca, sa>(kb, sha);
+    pool_put(f);
+    pool_put(g);
     0
 }
 
-//~ if-run: the C side would get back a Fresh of 32 bytes for a 64-byte block, so the other 32 bytes would leave every Corp's books while the block stays live
+//~ if-run: block a would leave Pool's books while a live Share still covers it, so a later write through that Share would hit memory given back to C

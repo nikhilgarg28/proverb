@@ -16,8 +16,8 @@ trusted declaration gives a `Fresh` block, a Corp adopts it, and `Box` and
 | | Question | Recommendation |
 |---|---|---|
 | D1 | Memory reaches a Corp only through `adopt`, or RFC 0082's trusted Share-giving declarations stay as a second way | Only through `adopt`: one path, and `env.birth` no longer states facts about a Corp's books |
-| D2 | `Allocator` methods take `&self` or `&mut self` | `&self`, as Rust's, so one arena serves many containers |
-| D3 | Containers store their allocator, or store only its identity and take it at every call (chapter 9) | Store it, so containers implement `Drop`; a zero-sized allocator costs nothing |
+| D2 | `Allocator` methods keep `&mut self`, or move to `&self` | Keep `&mut self`: the first version has no interior mutability; `&self` needs the RFC that adds it |
+| D3 | Containers store their allocator, or keep chapter 9's form (RFC 0003 F16, D6): only its identity, the allocator given to each call | Store it: `drop` can't get a non-`Fungible` allocator through `needs` (D45), so the other form must be ended by hand; a zero-sized allocator costs nothing |
 
 ## Log
 
@@ -26,3 +26,12 @@ Nikhil chose (card, 18:51Z) that `Box` and `Vec` be generic over the
 allocator, and that generality over the Corp wait
 ([containers-generic-over-corp](containers-generic-over-corp.md)).
 RFC number 0090 from the coordinator.
+
+### 2026-12-19, PR #331
+An adversarial review found 16 problems, 6 High: editable `Fresh` size,
+`release` trusting the caller's size, `from_grant` shrinking a block,
+no origin on `Fresh`, `Block` from C without sealing, and `&self` with no
+interior mutability. The draft now keeps size, alignment and origin
+private in `Fresh`, `Born` and `Bytes`, makes `into_grant` exact with a
+`Spent` remainder, drops `Block` from C bindings, and recommends `&mut
+self`.
