@@ -83,6 +83,9 @@ pub(super) struct Laws<'a> {
     pub(super) model_of: Option<&'a Tokens>,
 }
 
+/// A relation a law assumes, `x == y`, and its proof's name.
+type Assumed = (&'static str, &'static str, &'static str);
+
 #[derive(Clone, Copy)]
 enum Law {
     Refl,
@@ -104,12 +107,7 @@ impl Law {
 
     /// The relations the law assumes, each with its proof, then the one it
     /// proves: for `exact`, none, since it proves `===`.
-    fn relations(
-        self,
-    ) -> (
-        &'static [(&'static str, &'static str, &'static str)],
-        Option<(&'static str, &'static str)>,
-    ) {
+    fn relations(self) -> (&'static [Assumed], Option<(&'static str, &'static str)>) {
         match self {
             Law::Refl => (&[], Some(("a", "a"))),
             Law::Symm => (&[("a", "b", "h")], Some(("b", "a"))),
@@ -287,7 +285,7 @@ fn law(decl: Node<'_>, text: &str, laws: &Laws<'_>, path: &Tokens, l: Law) -> To
     };
     let mut out = Tokens::default();
     opened(&mut out);
-    out.splice(&prefixes(assumed, fields.len(), &part));
+    out.splice(&prefixes(assumed, fields.len(), part));
     for (i, (_, ty)) in fields.iter().enumerate() {
         let xs: Vec<Tokens> = l.sides().iter().map(|s| part(s, i)).collect();
         let e = Tokens::ident(format!("_e{i}"));

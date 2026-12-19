@@ -7292,12 +7292,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             | Kind::Nat
             | Kind::LogicInt
             | Kind::Never => true,
-            Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => {
-                (0..self.tys.len(l)).all(|i| {
-                    let e = self.tys.at(l, i);
-                    self.known_exactly(e)
-                })
-            }
+            Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => (0..self.tys.len(l)).all(|i| {
+                let e = self.tys.at(l, i);
+                self.known_exactly(e)
+            }),
             Kind::Array(e, _) | Kind::Slice(e) => self.known_exactly(e),
             _ => false,
         }

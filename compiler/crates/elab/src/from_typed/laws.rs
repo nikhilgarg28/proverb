@@ -852,7 +852,7 @@ fn declared(st: &mut Store, l: &[(String, c::LogicalTy)], a: &c::TmTree) -> Opti
     match &l.iter().rev().find(|(y, _)| y == x)?.1 {
         c::LogicalTy::Ty { r#type } => Some(c::tree::tree(st, *r#type)),
         c::LogicalTy::Snap { s } => {
-            let t = c::Shape::as_type(st, Some(s.clone()));
+            let t = c::Shape::as_type(st, Some(*s));
             Some(c::tree::tree(st, t))
         }
         _ => None,

@@ -313,7 +313,11 @@ fn tuple_impls(n: usize) -> String {
             // is the tuple by the kernel's record eta (`gen.std.exact-equiv`)
             let tuple = |x: &str| {
                 let xs: Vec<String> = (0..n).map(|i| format!("{x}.{i}")).collect();
-                if n == 1 { format!("({},)", xs[0]) } else { format!("({})", xs.join(", ")) }
+                if n == 1 {
+                    format!("({},)", xs[0])
+                } else {
+                    format!("({})", xs.join(", "))
+                }
             };
             format!(
                 "{}{}{}        let g: @({} === {}) = _;\n        g\n",

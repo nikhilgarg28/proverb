@@ -98,9 +98,7 @@ fn pattern(sigs: &Sigs, i: &impl Store, t: Ty) -> Option<Pattern> {
 fn scoped(p: &Pattern, side: usize) -> Pattern {
     match p {
         Pattern::Var(n) => Pattern::Var(n * 2 + side),
-        Pattern::Node(k, args) => {
-            Pattern::Node(*k, args.iter().map(|p| scoped(p, side)).collect())
-        }
+        Pattern::Node(k, args) => Pattern::Node(*k, args.iter().map(|p| scoped(p, side)).collect()),
     }
 }
 fn resolved<'a>(mut p: &'a Pattern, bindings: &'a FastMap<usize, Pattern>) -> &'a Pattern {

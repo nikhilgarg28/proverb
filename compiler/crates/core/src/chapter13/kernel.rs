@@ -1419,7 +1419,13 @@ pub fn match_ty(vars: &[&str], s: &mut Vec<(String, Ty)>, p: &Ty, t: &Ty) -> Opt
 /// variables named by `vars`, against the logical type `t`, under `depth`
 /// binders: a parameter takes the subterm at its place, which names none of
 /// the binders, the same one at each place.
-fn match_image(vars: &[&str], s: &mut Vec<(String, super::TmTree)>, p: &super::TmTree, t: &super::TmTree, depth: u32) -> bool {
+fn match_image(
+    vars: &[&str],
+    s: &mut Vec<(String, super::TmTree)>,
+    p: &super::TmTree,
+    t: &super::TmTree,
+    depth: u32,
+) -> bool {
     use super::TmTree as T;
     match (p, t) {
         (T::Var { x }, _) if vars.contains(&x.as_str()) => {
@@ -1437,10 +1443,26 @@ fn match_image(vars: &[&str], s: &mut Vec<(String, super::TmTree)>, p: &super::T
         (T::App { f: f1, a: a1 }, T::App { f: f2, a: a2 }) => {
             match_image(vars, s, f1, f2, depth) && match_image(vars, s, a1, a2, depth)
         }
-        (T::Lam { domain: d1, body: b1 }, T::Lam { domain: d2, body: b2 })
-        | (T::Pi { domain: d1, body: b1 }, T::Pi { domain: d2, body: b2 }) => {
-            match_image(vars, s, d1, d2, depth) && match_image(vars, s, b1, b2, depth + 1)
-        }
+        (
+            T::Lam {
+                domain: d1,
+                body: b1,
+            },
+            T::Lam {
+                domain: d2,
+                body: b2,
+            },
+        )
+        | (
+            T::Pi {
+                domain: d1,
+                body: b1,
+            },
+            T::Pi {
+                domain: d2,
+                body: b2,
+            },
+        ) => match_image(vars, s, d1, d2, depth) && match_image(vars, s, b1, b2, depth + 1),
         _ => p == t,
     }
 }
@@ -1452,13 +1474,23 @@ fn closed_under(t: &super::TmTree, depth: u32) -> bool {
         match t {
             T::Bound { i } => *i < d || *i >= d + depth,
             T::App { f, a } => go(f, depth, d) && go(a, depth, d),
-            T::Lam { domain, body } | T::Pi { domain, body } => go(domain, depth, d) && go(body, depth, d + 1),
-            T::LetE { ty, value, body } => go(ty, depth, d) && go(value, depth, d) && go(body, depth, d + 1),
+            T::Lam { domain, body } | T::Pi { domain, body } => {
+                go(domain, depth, d) && go(body, depth, d + 1)
+            }
+            T::LetE { ty, value, body } => {
+                go(ty, depth, d) && go(value, depth, d) && go(body, depth, d + 1)
+            }
             T::Field { t, .. } => go(t, depth, d),
             T::SetField { t, v, .. } => go(t, depth, d) && go(v, depth, d),
-            T::Record { values, .. } | T::Variant { values, .. } => values.iter().all(|v| go(v, depth, d)),
+            T::Record { values, .. } | T::Variant { values, .. } => {
+                values.iter().all(|v| go(v, depth, d))
+            }
             T::IsBool { t, .. } => go(t, depth, d),
-            T::Var { .. } | T::Sort { .. } | T::Const { .. } | T::Nat { .. } | T::ShapeTy { .. } => true,
+            T::Var { .. }
+            | T::Sort { .. }
+            | T::Const { .. }
+            | T::Nat { .. }
+            | T::ShapeTy { .. } => true,
             // anything else is taken as naming a binder
             _ => depth == 0,
         }
@@ -2656,7 +2688,10 @@ impl<'p> Kernel<'p> {
         }
         let xt = super::tree::tree(st, x);
         // a variable, or a type no implementation's head spells
-        if !matches!(xt, super::TmTree::App { .. } | super::TmTree::Const { .. } | super::TmTree::ShapeTy { .. }) {
+        if !matches!(
+            xt,
+            super::TmTree::App { .. } | super::TmTree::Const { .. } | super::TmTree::ShapeTy { .. }
+        ) {
             return logical;
         }
         let mut found = None;
@@ -3673,12 +3708,11 @@ impl<'p> Kernel<'p> {
 
     pub fn type_of(&self, st: &mut Store, l: &[(String, LogicalTy)], t: &Tm) -> Option<(Tm, u32)> {
         let inds = &self.program.inductives;
-        let r = self
-            .under(st, l, |l, names, _, env| {
-                let lowered = lower(env.store(), inds, l, names, &[], *t)?;
-                let (a, w) = env.infer_sort_here(&lowered)?;
-                Ok((a, w, names.to_vec()))
-            });
+        let r = self.under(st, l, |l, names, _, env| {
+            let lowered = lower(env.store(), inds, l, names, &[], *t)?;
+            let (a, w) = env.infer_sort_here(&lowered)?;
+            Ok((a, w, names.to_vec()))
+        });
         let (a, w, names) = r.ok()?;
         Some((embed_named(st, &a, &names), w))
     }
