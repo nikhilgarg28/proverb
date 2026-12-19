@@ -1023,10 +1023,13 @@ records. Compare measurements on an idle machine with alternating baseline
 and candidate requests. CI gates deterministic work counts. The log tracks
 wall time separately, including costs outside instrumented stages.
 
-For a fresh-process method edit with 100 functions the suite checks
-that Gravel groups reads and still hits typed artifacts. The driver
-batches up to 32 jobs at a time. Directory rows precede the first
-resolvable body per declaration. Historical alternatives use point reads.
+For fresh-process method edits at 100 and 1,024 functions, the suite
+requires Gravel to restore the production target's unchanged typed bodies
+from revision pages and leave the base untouched. Allow one read per
+128-job page and 24 other reads including the changed declaration's
+historical lookup, signatures and native artifacts. Only the unresolved
+subset can issue directory and body batches. The sibling test target and
+warm body edits must perform no page traversal.
 A warm unchanged request must avoid these batches. Jitter must reuse its
 template without object or plan lookups on unchanged requests and must
 replace the revision-specific runner when the method or leaf changes.

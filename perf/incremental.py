@@ -53,12 +53,20 @@ def check(row, workload):
         # Count those separately from the remaining cold store hits.
         n = row["functions"]
         production, tests = records(row, "resident-bodies")
-        if production["hits"] or tests["hits"] != n - 1 or cache.get("read_batches", 0) > 2 * ((n + 33) // 32):
+        if production["hits"] or tests["hits"] != n - 1 or tests["restart_pages"]:
             raise RuntimeError(f"unexpected sibling replay {production} {tests} {cache}")
-        if cache["backend"] == "gravel" and not (
-                cache["read_batches"] and cache["hits"] >= 2*n - 4 and cache["reads"] <= 2*n + 24):
-            raise RuntimeError(f"cold typed replay missed batching or reuse {cache}")
+        if cache["backend"] == "gravel":
+            pages = (n + 2 + 127) // 128
+            if (production["restart_matches"] != n - 2 or production["restart_writes"]
+                    or production["restart_pages"] != pages):
+                raise RuntimeError(f"unexpected restart coverage {production}")
+            if not (1 <= cache["read_batches"] <= 2 and cache["hits"] >= pages
+                    and cache["reads"] <= pages + 24):
+                raise RuntimeError(f"cold replay lost page or fallback budget {cache}")
+            budget(row, "typed-body", (1, 2))
         return
+    if workload in ("unchanged", "edit-method", "edit-body", "check-leaf"):
+        budget(row, "resident-bodies", (0, 0), "restart_pages")
     if row["cache"].get("read_batches", 0) and workload == "unchanged":
         raise RuntimeError("resident replay issued speculative batches")
     n = row["functions"]
@@ -166,7 +174,8 @@ def main():
                      "edit-predicates", "edit-signature", "edit-static",
                      "edit-generic-body", "edit-generic-edge"):
         run(args.compiler, workload, 32)
-    run(args.compiler, "edit-method", 100, 2, "--fresh")
+    for size in (100, 1024):
+        run(args.compiler, "edit-method", size, 2, "--fresh")
     run(args.compiler, "untaken", 64, 2, "24", "--callbacks")
     for workload in ("check-leaf", "edit-method", "edit-body", "edit-width"):
         run(args.compiler, workload, 127)

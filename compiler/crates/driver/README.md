@@ -599,6 +599,23 @@ prepare the embedded frontend prefix alongside loading the checked
 library. The first timing report records the combined wall time as
 `session-startup`, outside the request clock.
 
+A fresh Gravel session can restore a **typed revision snapshot**.
+Each page covers up to 128 jobs in the current target configuration.
+Its key hashes the ordered file and declaration identities. The value
+holds portable body bytes, source digests and the dependency keys and
+answers recorded by typing. Each row must match the current identities,
+content and dependency answers before decoding against current declarations.
+The ordinary per-body cache handles misses, including partial publication
+and edits. No page stores proof judgments or process-local term indices.
+Resolution, typed export, elaboration, Core checking and erasure still run.
+
+The `resident-bodies` counters report `restart_pages` examined,
+`restart_matches` passing input checks before decode and `restart_writes`
+queued. The snapshot is a base for subsequent edits. Only a missing page
+or one with fewer than half its eligible inputs matching is repacked.
+Pages above 1 MiB are skipped. A warm target bypasses the page directory.
+LMDB and file caches keep their ordinary replay paths.
+
 The first load of a test target can seed its portable body directory
 from the corresponding production target. Both use the same KV item
 namespace. Each lookup checks the archive, declaration, content and
