@@ -120,7 +120,7 @@ Record CI and local limitations in the draft PR. No merge.
   object promotion, child state isolation, timeout and trap recovery.
   The Gravel probe is independent of this gate.
 
-## Integration check
+### Integration check
 
 Integrated main through 92df34365. The release runs on the compiler
 sources at 30746f398 passed 460 tests across the selected suites.
