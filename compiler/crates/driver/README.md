@@ -61,8 +61,14 @@ that choice. C uses `-O0`/`-O2`; Cranelift uses no optimization/speed
 optimization. LLVM uses O0/O3. All preserve overflow checks, assertions and explicit aborts.
 `--emit c` implies C, `--emit clif` implies Cranelift, and `--emit llvm-ir`
 implies LLVM; conflicting explicit
-backends are errors. Native objects use the host ISA, without source debug or
-unwind information. The native backends use the host ISA.
+backends are errors. Native objects omit source debug and unwind information.
+
+For LLVM builds and runs, `--target-cpu` accepts `x86-64` (portable default),
+`x86-64-v2`, `x86-64-v3`, `x86-64-v4` and `native`. For example,
+`proverb build --profile release --target-cpu native` enables the build
+host's CPU features during optimization and object emission. Move the
+result only to compatible hosts. Cranelift uses the host CPU independently.
+`check`, header generation and non-LLVM backends reject this flag.
 
 The default path is `target/<profile>/<first-input-name>` with `.o`, `.c`,
 `.h`, `.clif` or `.ll` for non-executable artifacts. `-o` overrides it. `run` always
@@ -79,7 +85,7 @@ shell command. C builds invoke compilation and linking separately. Cranelift and
 emit objects in process and uses CC only for final linking. C text, headers,
 Cranelift/LLVM IR and native object emission need no external compiler.
 LLVM emission requires `libLLVM-19.so` (`libllvm19` on Debian/Ubuntu), or an
-absolute path supplied with `PROVERB_LLVM_LIBRARY`. It is loaded only when
+absolute path to LLVM 19 or 23 supplied with `PROVERB_LLVM_LIBRARY`. It is loaded only when
 that backend is selected; no silent fallback changes the requested backend. `check`
 uses neither compiler nor linker. This prototype supplies only the five
 model memory primitives, not arbitrary trusted FFI imports or test bindings.
