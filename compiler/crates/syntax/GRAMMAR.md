@@ -30,7 +30,7 @@ either; `list(x)` is zero or more `x` separated by `,` with an optional
   `import`, `interface`.
 - Contextual words include `needs` and `gives` in signatures, `gives` on
   loops, `by` before a proof, `take` before a name, `derive` before `impl`,
-  `perm` before a declaration name and the module and visibility words below.
+  and the module and visibility words below.
 - Numbers: decimal, `0x`, `0o`, `0b`, with `_` between digits; a fraction
   and an exponent make a float; a suffix names the type (`7u32`,
   `2.5f64`).
@@ -54,7 +54,7 @@ prefix. An alias applies to one entry in an explicit module import.
 ```
 file        = shebang? frontmatter? item*
 item        = attr* vis? ( use | function | trait | impl | const | static | module
-                         | `extern`? (struct | enum | type-item | prop | perm) )
+                         | `extern`? (struct | enum | type-item | prop) )
 attr        = `#` `[` `derive` `(` list(derive-entry) `)` `]`   -- at most one
             | `#` `[` tokens `]`
 derive-entry = `!`? type (`(` list(name (`(` list(derive-entry) `)`)? ) `)`)?
@@ -92,7 +92,7 @@ where       = `where` type1 `:` bounds (`,` type1 `:` bounds)* `,`?
 struct      = `struct` name generics? where?
               ( `{` list(field) `}` | `;` )
             | `struct` name generics? `(` list(attr* vis? type) `)` where? `;`   -- a tuple struct
-            -- `struct Name(index: T)`, an old permission record, is one error suggesting `perm`
+            -- `struct Name(index: T)`, an old permission record, is one error: indices are generic parameters
 enum        = (`enum` | `union`) name generics? where?
               `{` list( attr* name (`(` list(type) `)`)? ) `}`
 trait       = `trait` name generics? (`:` bounds)? where? `{` (item | `..`)* `}`
@@ -102,8 +102,7 @@ const       = `const` name `:` type `=` expr `;`
 static      = `static` `mut`? name `:` type `=` expr `;`
 prop        = `prop` name generics? (`(` list(param) `)`)?
               ( `{` ( name (`(` list(param) `)`)? `=>` block `,`? )* `}` | `;` )
-perm        = `perm` name generics? (`(` list(param) `)`)? `;`
-            | `perm` name generics? `(` list(param) `)` `{` list(field) `}`
+            -- a `perm` declaration, the old spelling of a permission struct, is one error
 field       = `..` | attr* vis? name `:` type
 ```
 
@@ -115,7 +114,8 @@ type1       = path-type | `!`
             | `&` `mut`? type1
             | `@` ( `(` expr `)` | path-type )         -- proofs of a proposition
             | `[` type `]` | `[` type `;` expr `]`
-            | `(` list(type) `)`
+            | `(` list((name `:`)? type) `)`            -- later parts may name earlier ones
+            | `const` path-type                         -- a C pointer to constant data
             | `extern`? `fn` `(` list(type) `)` (`->` type)?
             | `|` list((name `:`)? type) `|` (`->` type)?   -- of a closure
             | `<` type `as` type `>` (`::` name generic-args?)*
@@ -341,6 +341,8 @@ impl mod api {
 
 use "math.h" {
     extern fn abs(x: i32) -> i32;
+
+    extern fn strlen(s: const Ptr<u8>) -> usize;
 }
 ```
 
@@ -398,10 +400,18 @@ fn stop() -> !;
 ### Contracts and permissions
 
 ```proverb
-perm Own(p: Ptr);
+#[derive(Phantom)]
+struct Own<p: Ptr> {
+    _seal: (),
+}
 
-perm Access(p: Ptr) {
-    own: Own(p),
+#[derive(Phantom)]
+struct Access<p: Ptr> {
+    own: Own<p>,
+}
+
+fn split(x: u32) -> (n: u32, @(n === x)) {
+    (x, _)
 }
 
 prop Ready(x: u32) {
