@@ -43,23 +43,24 @@ logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::joi
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
 use std::perm::{Asset, Deed};
 
-#[derive(Logical, !Discard)]
+#[derive(Phantom, !Discard)]
 struct Right<R: ?Discard + Charter> {
     asset: Asset<R>,
     e: R, et: @(e === R::empty()), owned: Deed<R, asset, e>,
 }
 
-logic fn certify<R: ?Discard + Charter>(right: Snap<Right<R>>) -> @(R::valid(R::empty())) {
-    Deed::validate(&right.owned)
+#[attr(Erase)] fn certify<R: ?Discard + Charter>(right: &Right<R>) {
+    let proof = Deed::validate(&right.owned);
 }
 
-logic fn relay<R: ?Discard + Charter>(right: Snap<Right<R>>)
-    -> @(R::valid(R::empty())) { certify<R>(right) } //~ error[P0202]: `certify` takes `right` by `&`, and the argument is passed by value
+#[attr(Erase)] fn relay<R: ?Discard + Charter>(right: &Right<R>) {
+    certify<R>(right); //~ error[P0202]: `certify` takes `right` by `&`, and the argument is passed by value
+}
 
 fn main() -> u32 {
     let (asset, owned) = Deed::create(Piece::empty(), Piece::valid_empty());
     let right = Right { e: Piece::empty(), et: _, asset, owned };
-    let checked = relay<Piece>(&right);
+    relay<Piece>(&right);
     let Right { e, et, asset, owned } = right;
     let verified = Deed::validate(&owned);
     42
