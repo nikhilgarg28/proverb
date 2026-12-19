@@ -37,6 +37,7 @@ gen-assoc/permission-head-associated-type.reject.prvb: P0200
 gen-assoc/two-bounds-two-types.reject.prvb: P0200
 gen-equiv-laws/symm-missing.reject.prvb: P0225
 gen-exact-equiv/derive-inexact-field.reject.prvb: P0225
+gen-exact-equiv/helper-needs-exact.reject.prvb: P0225
 gen-exact-equiv/refl-missing.reject.prvb: P0225
 gen-impl/concrete-equality-conditional-impls.reject.prvb: P0225
 gen-impl/identity-differs.reject.prvb: P0225
@@ -75,7 +76,10 @@ life-final/smaller-mut.accept.prvb: P0201 P0202 P0202 P0202 P0202
 life-lend/shared-scope-key-variant-2.reject.prvb: P0234
 life-lend/shared-scope-key-variant-3.reject.prvb: P0234
 life-lend/shared-scope-key.reject.prvb: P0234
-logic-call-infer/partly-written.accept.prvb: P0201
+logic-call-infer/bound-variable.reject.prvb: P0281
+logic-call-infer/expected-type-unused.reject.prvb: P0281
+logic-call-infer/hole-argument-finds-nothing.reject.prvb: P0281
+logic-call-infer/written-form-only.reject.prvb: P0281
 logic-decide/proposition-condition.reject.prvb: P0200
 logic-eq/equivalence-builtin-scalars-variant-2.reject.prvb: P0206
 logic-eq/equivalence-builtin-scalars-variant-3.reject.prvb: P0206

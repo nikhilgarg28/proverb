@@ -8313,11 +8313,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return;
         }
         // the same operator, constructor or name at this place
+        // a part that is itself a term is compared by the recursion below,
+        // where a parameter matches any term
         for (d, s) in ds.iter().zip(&ss) {
-            if d.kind() != s.kind() {
+            if d.is_token() != s.is_token() {
                 return;
             }
-            if d.is_token() && d.kind() != K::Ident && d.text(dt) != s.text(st) {
+            if d.is_token()
+                && (d.kind() != s.kind() || (d.kind() != K::Ident && d.text(dt) != s.text(st)))
+            {
                 return;
             }
         }
