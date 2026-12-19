@@ -4,7 +4,7 @@
 
 **Answer.** Start with comparison paths. In a 16-function arithmetic package they nearly halved fill time on their own. There is also a separate benefit from preserving sharing. With the exact same serialized proofs, direct construction plus graph lowering reduced fill from 52.88 to 33.47 ms. Combining all switches brought it to 22.52 ms. A second run on another CPU measured 48.35, 33.18 and 22.13 ms respectively.
 
-This is an experiment against [a64d88d](https://github.com/nikhilgarg28/proverb/commit/a64d88d959f5c76f215f47cd1d8bda3e8a04b8e8). The [patch](experiment.patch) runs only in a disposable checkout. Merging this directory leaves the compiler and kernel unchanged.
+This is an experiment against [a64d88d](https://github.com/nikhilgarg28/proverb/commit/a64d88d959f5c76f215f47cd1d8bda3e8a04b8e8). The [patch](experiment.patch) runs only in a disposable checkout. The production implementation is separate. See the [measurements for the shipped algorithms](../../perf/README.md#proof-graphs) for the combined results. The compiler has no dependency on this directory.
 
 ## What helped
 
@@ -26,7 +26,7 @@ The combined mode won all 20 package pairs in each run. It reduced package store
 
 **How much survives earlier stages?** A different series starts from source, including parsing, resolution and type checking with standard library sources. On the package the median from typed input through fill fell from 88.22 to 49.69 ms (9 of 10 pairs faster). Counting the front end gave 340.21 → 288.12 ms (7 of 10, about 15% less time). Process startup, file reads, prelude admission, serialization, code generation and linking are excluded. The package deliberately repeats eight proof patterns twice. The front end dominates this measurement and varies considerably on the shared host. This gives no estimate of the proof mix in a typical project.
 
-## What to build next
+## Recommendations from the experiment
 
 1. **Use transitivity when the premises already form a path.** For `a < b < c`, use `a + 1 ≤ b`, weaken the second edge to `b ≤ c`, then apply `Nat.le_trans`. This experiment still requires successful numeric elimination with the existing limits. It excludes the negated goal, generated zero bounds and split cases from path search. The eager search constructs every visited prefix. The lazy one keeps predecessor links and emits only the winning path. On the package, 10 goals used a path. The combined mode used no direct sum builder there because paths handled the eligible explicit goals. The wins overlap.
 
