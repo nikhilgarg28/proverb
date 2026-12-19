@@ -19,8 +19,12 @@ use "sys/mman.h" {
 
 pub struct Pages;
 
+impl Fungible for Pages {
+    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }
+}
+
 impl Allocator for Pages {
-    logic fn id(self: Snap<Self>) -> AllocId { MMAP }
+    logic fn id() -> AllocId { MMAP }
     fn alloc(&mut self, size: usize, align: usize) -> Option<(a: Loc, n: Nat, r: Raw<a, n>)>
         needs(&Heap)
     {

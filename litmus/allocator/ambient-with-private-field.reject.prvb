@@ -1,0 +1,12 @@
+//~ question: Is deriving Ambient rejected for a type other modules cannot build?
+//~ spec: fn.contract.ambient
+//~ rfc: 0090
+
+use std::marker::Ambient;
+
+#[derive(Ambient)] //~ error[P0292]: `Ambient`
+pub struct Token { _seal: () }
+
+fn main() -> u32 { 0 }
+
+//~ if-run: any module could conjure a Token it was never meant to have

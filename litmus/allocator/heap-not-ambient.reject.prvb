@@ -1,0 +1,15 @@
+//~ question: Is a root permission still required, when Global is ambient?
+//~ spec: fn.contract.ambient
+//~ rfc: 0090
+
+use std::boxed::Box;
+use std::ops::Abort;
+
+fn boxed(x: u32) -> u32 needs(&Abort) {
+    let b = Box::new(x); //~ error[P0224]: `Heap`
+    *b
+}
+
+fn main() -> u32 { 0 }
+
+//~ if-run: memory would be allocated by code that was never given the Heap

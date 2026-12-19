@@ -38,3 +38,11 @@ back into the `Fresh` that was adopted. `into_grant<T>` needs
 `size_of<T>() === n` and `align_of<T>()` at most the block's alignment, and
 gives an empty `Grant<T, a, 1>` with a `Spent<a, n>`; `from_grant` takes
 an empty Grant with its `Spent` and gives the `Bytes` back.
+
+r[fn.contract.ambient]
+`foundation::marker::Ambient` is derived, and the derive is accepted only
+for a public, zero-sized struct whose fields are all public, which is
+`Fungible` because its snapshot is the unit value, and has no `Drop`. A
+`needs` entry of type `T`, `&T` or `&mut T` with `T: Ambient`, that the
+caller's scope does not hold, is filled with a value of `T` made at the
+call, which ends after it. `std::alloc::Global` is ambient.

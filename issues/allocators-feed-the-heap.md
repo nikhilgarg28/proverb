@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** `Box` and `Vec` over an allocator; RFC 0082 build step 1e (environment and allocator binding)
-- **Rules:** `env.fresh`, `corp.adopt`, `env.birth`, `heap.bytes`, `mem.alloc.trait`, `mem.containers`
+- **Rules:** `env.fresh`, `corp.adopt`, `env.birth`, `heap.bytes`, `mem.alloc.trait`, `mem.containers`, `fn.contract.ambient`
 
 ## Question
 
@@ -17,7 +17,8 @@ trusted declaration gives a `Fresh` block, a Corp adopts it, and `Box` and
 |---|---|---|
 | D1 | Memory reaches a Corp only through `adopt`, or RFC 0082's trusted Share-giving declarations stay as a second way | Only through `adopt`: one path, and `env.birth` no longer states facts about a Corp's books |
 | D2 | `Allocator` methods keep `&mut self`, or move to `&self` | Keep `&mut self`: the first version has no interior mutability; `&self` needs the RFC that adds it |
-| D3 | Containers store their allocator, or keep chapter 9's form (RFC 0003 F16, D6): only its identity, the allocator given to each call | Store it: `drop` can't get a non-`Fungible` allocator through `needs` (D45), so the other form must be ended by hand; a zero-sized allocator costs nothing |
+| D3 | Containers store their allocator, or take it through `needs` at each call | **Decided 2026-12-19:** one `Box`/`Vec` storing no allocator; allocating calls and `Drop` take `needs(&mut A)`; allocators are `Fungible` (arenas branded by their ledger asset); `Global` is ambient |
+| D4 | Ambient entries through a derived marker `Ambient`, or a `#[lang]` exception for `Global` only | `Ambient` marker: a general rule, checked at the derive, no special case |
 
 ## Log
 
@@ -35,3 +36,9 @@ interior mutability. The draft now keeps size, alignment and origin
 private in `Fresh`, `Born` and `Bytes`, makes `into_grant` exact with a
 `Spent` remainder, drops `Block` from C bindings, and recommends `&mut
 self`.
+
+### 2026-12-19 21:32Z
+Nikhil chose that the allocator be passed through `needs` (card), after
+doubting a stored allocator: one `Vec`, allocating calls and `Drop` take
+`needs(&mut A)`. The RFC is rewritten around it; D4 (how `Global` is
+found without being written) is new.

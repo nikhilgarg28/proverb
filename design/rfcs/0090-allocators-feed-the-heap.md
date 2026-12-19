@@ -1,4 +1,4 @@
-# RFC 0090: Allocators feed the Heap; containers take an allocator
+# RFC 0090: Allocators feed the Heap; containers need their allocator
 
 - **Status:** draft
 - **Issue:** issues/allocators-feed-the-heap.md
@@ -36,6 +36,15 @@ whole `Bytes` into a `Grant<T, a, 1>` by an exchange in Heap's books, as
 RFC 0082's `try_alloc` does today. `Vec<T, A>` needs a range of cells,
 which waits for RFC 0082's Q4.
 
+A container stores no allocator (the owner's decision, 2026-12-19). There
+is one `Box<T, A = Global>` and one `Vec<T, A = Global>`. Every call that
+may allocate or free, `Drop` included, takes the allocator through
+`needs(&mut A)`. An allocator is therefore `Fungible`: an arena is branded
+by the ledger asset it creates, so two `Arena<k>` never exist together.
+`Global` is *ambient*: a call that needs it finds one without the caller
+holding it, so `Box<T>` and `Vec<T>` code writes nothing about
+allocators.
+
 Accepting this authorizes changing `env.birth` (accepted with RFC 0082,
 not yet built), `mem.alloc.trait`, `mem.alloc.sys` and `mem.containers`
 (chapter 9), and adding `env.fresh`, `corp.adopt` and `heap.bytes`. Nothing
@@ -47,11 +56,12 @@ A request handler allocates many small values and frees them all at once.
 With only the system allocator every `Box` costs a `malloc` and a `free`:
 
 ```
-fn handle(arena: &Arena, req: &Request) -> Response {
-    let header = Box::new_in(parse_header(req), arena);   // bump, no malloc
-    let body = Box::new_in(parse_body(req), arena);
+fn handle<k: ArenaKey>(req: &Request) -> Response needs(&mut Arena<k>) {
+    let header: Box<Header, Arena<k>> = Box::try_new_in(parse_header(req))?;  // bump, no malloc
+    let body: Box<Body, Arena<k>> = Box::try_new_in(parse_body(req))?;
     respond(&header, &body)
-}   // both boxes go back to the arena; the arena frees its pages once
+}   // both boxes drop here, back into the arena the function needs;
+    // the arena frees its pages once, when its owner ends it
 ```
 
 And a kernel or embedded program has no `malloc` at all: its memory is a
@@ -216,14 +226,14 @@ pub struct Raw<a: Loc, n: Nat> {
     pub bytes: Bytes<a, n>,
 }
 
-pub trait Allocator {
-    logic fn id(self: Snap<Self>) -> AllocId;
+pub trait Allocator: Fungible {
+    logic fn id() -> AllocId;          // one identity per type: no two values coexist
     fn alloc(&mut self, size: usize, align: usize) -> Option<(a: Loc, n: Nat, r: Raw<a, n>)>
         needs(&Heap, @(size > 0 && is_pow2(align)))
         gives(@(match result {
-            Some((a, n, r)) => n === size && aligned(a, align) && r.bytes.origin() === self.id(),
+            Some((a, n, r)) => n === size && aligned(a, align) && r.bytes.origin() === Self::id(),
             None => true }));
-    fn free<a: Loc, n: Nat>(&mut self, r: Raw<a, n>) needs(@(r.bytes.origin() === self.id()));
+    fn free<a: Loc, n: Nat>(&mut self, r: Raw<a, n>) needs(@(r.bytes.origin() === Self::id()));
 }
 ```
 
@@ -233,7 +243,23 @@ a pointer must be borrowed mutably. What changes is what an allocation
 is: Heap `Bytes`, whose origin says which allocator takes it back, in
 place of chapter 9's `Block` and `UninitRange` (RFC 0082 retired the
 latter). `free` needs the origin to be this allocator's identity, which is
-what `mem.alloc.guarantees` asks. An allocator written in Proverb over
+what `mem.alloc.guarantees` asks.
+
+An allocator is `Fungible`, because containers take it through `needs`
+(`fn.contract.fungible`). Its identity is therefore a property of its
+type, `A::id()`, not of a value. A zero-sized allocator (`System`,
+`Global`) is `Fungible` because its snapshot is the unit value. An arena
+is `Fungible` because two cannot exist together: `Arena<k>` holds the
+whole Share at the ledger asset `k` it created, and `same` is proved from
+the contradiction of two whole Shares at one asset (`perm.fungible`):
+
+```
+// std::alloc (sketch; carving pieces from an arena's Bytes waits for Q4)
+pub struct Arena<k: Asset<ArenaBook>> { /* pages, bump pointer */ whole: Share<ArenaBook, k, FULL>, ... }
+impl<k: Asset<ArenaBook>> Fungible for Arena<k> { logic fn same(a: &Self, b: &Self) -> @(..) { /* two whole Shares at k */ } }
+impl<k: Asset<ArenaBook>> Allocator for Arena<k> { logic fn id() -> AllocId { arena_id(k) } ... }
+pub fn new_arena(pages: usize) -> (k: Asset<ArenaBook>, arena: Arena<k>) needs(&Heap);
+``` An allocator written in Proverb over
 memory it owns (an arena) hands out pieces of its own `Bytes`, which
 waits for Q4, and then keeps chapter 9's `Block` ledger beside them.
 
@@ -248,7 +274,7 @@ C binding, which gives and takes a `Fresh` whose origin is `SYS`:
 // std::alloc
 pub struct System;
 impl Allocator for System {
-    logic fn id(self: Snap<Self>) -> AllocId { SYS }
+    logic fn id() -> AllocId { SYS }
     fn alloc(&mut self, size: usize, align: usize) -> Option<(a: Loc, n: Nat, r: Raw<a, n>)>
         needs(&Heap)
     {
@@ -263,57 +289,88 @@ impl Allocator for System {
 }
 
 #[lang = "global_allocator"]
+#[derive(Ambient)]
 pub struct Global;    // D168: delegates to the program's named allocator, System unless named
 ```
+
+### Ambient entries (`fn.contract.ambient`)
+
+`foundation::marker::Ambient` marks a type a call may need without the
+caller holding a value of it. It is derived, and the derive is accepted
+only for a public struct that is zero-sized, has only public fields
+(so every module can build it), is `Fungible` because its snapshot is the
+unit value, and has no `Drop`. A `needs` entry of type `T`, `&T` or `&mut
+T` with `T: Ambient` that the caller's scope does not hold is filled with
+a fresh value `T {}` made at the call, which ends after it. Nothing is
+gained by holding one: any value of the type could be made anywhere. A
+held one is used as any entry is, so `fn.contract.determined` is
+unchanged. `Global` is the only ambient type in `std`; `Abort`, `Heap`
+and the other roots are not, since they are made only by `start`.
 
 ### Containers (`mem.containers`, revised)
 
 ```
 // std::boxed
 pub struct Box<T: ?Discard, A: Allocator = Global> {
-    alloc: A,
     ptr: Ptr<T>, a: Loc, at: @(ptr.loc === a),
     grant: Grant<T, a, 1>, full: @(ready(grant)),
     n: Nat, sized: @(n === size_of<T>()),
     rest: Spent<a, n>,
     raw: Ptr<u8>, raw_at: @(raw.loc === a),     // the block's pointer, for free
-    from: @(rest.origin() === alloc.id()),
+    from: @(rest.origin() === A::id()),
+    _alloc: PhantomData<A>,
 }
 
 impl<T: ?Discard, A: Allocator> Box<T, A> {
-    pub fn try_new_in(x: T, alloc: A) -> Result<Self, (T, A)> needs(&Heap);
-    pub fn into_inner(self) -> (T, A);
+    pub fn try_new_in(x: T) -> Result<Self, T> needs(&Heap, &mut A);
+    pub fn into_inner(self) -> T needs(&mut A);
 }
-impl<T> Box<T, Global> {
-    pub fn new(x: T) -> Self needs(&Heap, &Abort);      // aborts on failure (mem.alloc.failure)
+impl<T> Box<T> {
+    pub fn new(x: T) -> Self needs(&Heap, &Abort);      // over Global, ambient; aborts on failure
 }
 impl<T: ?Discard, A: Allocator> Deref for Box<T, A> { ... }  // self.ptr.via(&self.grant)
 impl<T: ?Discard, A: Allocator> DerefMut for Box<T, A> { ... }
 impl<T: ?Discard, A: Allocator> Drop for Box<T, A> {
-    // take the value and drop it, from_grant, rebuild the Raw from raw and bytes, alloc.free
+    type NeedsMut = A;     // RFC 0049: drop needs(&mut A)
+    // take the value and drop it, from_grant, rebuild the Raw from raw and bytes, A::free
 }
 ```
 
-The box stores its allocator (question D3). Chapter 9 (`mem.containers`,
-from RFC 0003's F16, D6) stores only the allocator's identity and gives
-the allocator to each call that may allocate or free. D45 lets `drop`
-take `needs`, but a `needs` entry must be `Fungible` (RFC 0080), and an
-arena is not: two arenas are not interchangeable. So a container that
-does not store its allocator cannot free in `drop`, and must be ended by
-hand. Storing it costs nothing for `Global` and `System`, which are
-zero-sized; a `Box<T>` is one pointer at run time, because every other
-field is a permission or a proof and erases, or is the same pointer.
+The box stores no allocator (question D3, decided). It stores only what
+ties its memory to the allocator's type: the fact that its block's origin
+is `A::id()`. Every call that may allocate or free takes the allocator
+through `needs(&mut A)`, and so does `drop` (RFC 0049, D45). This is
+chapter 9's form (RFC 0003 F16, D6) with `drop` added, now that `drop`
+may need, and with one type for every allocator in place of a separate
+everyday wrapper.
+
+- **Over `Global`**, nothing is written: `Global` is ambient, so
+  `Box::new`, `v.push(x)` and the implicit drop at the end of a scope
+  find it at the call. A `Box<T>` is one pointer at run time.
+- **Over an arena**, the code that makes, grows or drops the container
+  needs the arena: `needs(&mut Arena<k>)` on the function, or the arena
+  as a local in scope. Dropping a `Box<T, Arena<k>>` where the arena is
+  not in scope is an error at the drop (`fn.contract.entries`), so a box
+  never outlives its way back to its arena unnoticed. Its lifetime is
+  still bounded the usual way: the box cannot be dropped after the arena
+  is ended, because ending the arena consumes the only `Arena<k>`.
+- **Moving a container** moves no allocator: two vectors in one arena
+  share it by each needing it at its own calls, which `&mut` allows one
+  at a time.
 
 A zero-sized `T` takes no memory: `try_new_in` does not call the
 allocator, and the cell is a zero-sized cell of RFC 0082 (its own ghost
 record, no block). `Drop` frees nothing for it.
 
-`try_new_in` returns the value and the allocator on failure, as
-`mem.alloc.failure` asks of a function that takes an allocator; only
-`Box::new` over `Global` aborts.
+`try_new_in` returns the value on failure, as `mem.alloc.failure` asks of
+a function that may fail to allocate; only `Box::new` over `Global`
+aborts.
 
 `Vec<T, A: Allocator = Global>` has the same shape, with a range of cells
-in place of one `Grant`, and waits for RFC 0082's Q4.
+in place of one `Grant`, and waits for RFC 0082's Q4. With the allocator
+naming its Corp as an associated type (`type Corp: Corp = Heap`,
+`issues/containers-generic-over-corp.md`), the same `needs(&mut A)` later
+carries the Corp too.
 
 ## Rules
 
@@ -325,7 +382,8 @@ in place of one `Grant`, and waits for RFC 0082's Q4.
 | `heap.bytes` | `litmus/allocator/bytes-into-grant.accept.prvb`, `litmus/allocator/bytes-too-small.reject.prvb` |
 | `mem.alloc.trait` | `litmus/allocator/mmap-allocator.accept.prvb`, `litmus/allocator/free-to-other-allocator.reject.prvb` |
 | `mem.alloc.sys` | `litmus/allocator/box-new-in.accept.prvb`, `litmus/allocator/free-to-other-allocator.reject.prvb` |
-| `mem.containers` | `litmus/allocator/box-new-in.accept.prvb`, `litmus/allocator/box-not-allocator.reject.prvb` |
+| `mem.containers` | `litmus/allocator/box-new-in.accept.prvb`, `litmus/allocator/box-not-allocator.reject.prvb`, `litmus/allocator/box-drop-without-arena.reject.prvb` |
+| `fn.contract.ambient` | `litmus/allocator/global-is-ambient.accept.prvb`, `litmus/allocator/heap-not-ambient.reject.prvb`, `litmus/allocator/ambient-with-private-field.reject.prvb` |
 
 Accepting this flips one decided example: `litmus/machine/birth-corp-binding.accept.prvb`
 (RFC 0082), whose trusted declaration gives a Corp's Share, becomes a
@@ -346,23 +404,24 @@ shown here.
 | `mem.alloc.id` | `SYS` and `MMAP` are constants; an allocator written in Proverb takes its identity from a ledger asset it creates. |
 | `mem.alloc.block` | `Block` is the ledger entry of an allocator written in Proverb only; a C allocator's entry is the origin of its `Fresh`. |
 | `mem.alloc.sys` | The C binding gives and takes a `Fresh` whose origin is `SYS`; `System` is checked code that adopts and releases through `Heap`. |
-| `mem.alloc.trait` | `Allocator` has `logic fn id`; `alloc` needs `&Heap` and gives a `Raw<a, n>` of Heap `Bytes` whose origin is `id`; `free` needs that origin. |
-| `mem.alloc.failure` | Unchanged in meaning; `Box::try_new_in` returns `Err((x, alloc))`, and only `Box::new` over `Global` aborts. |
-| `mem.containers` | A container stores its allocator, as `Box<T, A: Allocator = Global>`, and implements `Drop`. Giving every call the allocator is a library pattern, not the rule. |
-| `mem.containers.sys` | The everyday form is the same type at its default allocator, `Box<T>` = `Box<T, Global>`, not a separate wrapper. |
+| `mem.alloc.trait` | `Allocator: Fungible` has `logic fn id() -> AllocId`, one per type; `alloc` needs `&Heap` and gives a `Raw<a, n>` of Heap `Bytes` whose origin is `Self::id()`; `free` needs that origin. |
+| `mem.alloc.failure` | Unchanged in meaning; `Box::try_new_in` returns `Err(x)`, and only `Box::new` over `Global` aborts. |
+| `mem.containers` | A container stores no allocator, only the fact that its memory's origin is `A::id()`. Every call that may allocate or free, and its `Drop`, takes the allocator through `needs(&mut A)`. |
+| `mem.containers.sys` | The everyday form is the same type at its default allocator, `Box<T>` = `Box<T, Global>`, not a separate wrapper; `Global` is ambient. |
 | `mem.containers.release` | `Dissolve` is indexed by the allocator's identity as a logical field, as `Block` is. |
 
 ## Interactions
 
 | Area | Effect |
 |---|---|
-| Types and interfaces | `Box` and `Vec` gain an allocator parameter with a default, so `Box<T>` keeps its meaning. `Allocator` gains `id`; its methods keep `&mut self`. |
+| Types and interfaces | `Box` and `Vec` gain an allocator parameter with a default, so `Box<T>` keeps its meaning. `Allocator` becomes `Fungible` and gains a per-type `id`; its methods keep `&mut self`. `Ambient` is a new derived marker. |
+| Contracts | Container calls and `Drop` impls need `&mut A`. An ambient entry is made at the call when the caller holds none (`fn.contract.ambient`). |
 | Contracts, logic and proofs | `adopt` and `release` are proved from each Corp's `born_ok` and `retire_ok`; no new obligation for Corp authors. |
 | Ownership and permissions | `Fresh`, `Born` and `Spent` are new sealed, linear permissions. A Corp's Shares come only from `adopt`. `Bytes` becomes public. |
-| Erasure and runtime behavior | `Fresh`, `Bytes`, `Block` and `Grant` erase. A box over a zero-sized allocator is one pointer. |
+| Erasure and runtime behavior | `Fresh`, `Bytes`, `Block` and `Grant` erase. Every box is one pointer at run time, whatever its allocator; the allocator is passed to the calls that use it. |
 | Modules, compilation and caching | `adopt` and `release` are restricted to the Corp's module, as `env.birth` is. |
 | C interoperability | Any module's trusted declaration may give or take `Fresh`; none may give a Corp's Share. `birth-corp-binding.accept.prvb` (RFC 0082) becomes a rejection, and its Corp adopts instead. |
-| Diagnostics | A trusted declaration giving a Corp's Share reports P0290 (RFC 0082). `adopt` or `release` outside the Corp's module is a checked call, and P0290's page widens to cover it: "a declaration or call that gives or changes another module's permission". |
+| Diagnostics | A trusted declaration giving a Corp's Share reports P0290 (RFC 0082). `adopt` or `release` outside the Corp's module is a checked call, and P0290's page widens to cover it: "a declaration or call that gives or changes another module's permission". A `needs(&mut A)` entry missing at a drop or call reports P0224 (no local of an entry's type in scope). A rejected `#[derive(Ambient)]` reports a new code, P0292 (planned): "a type every module could make cannot have a private field, a size, a destructor or a value other than its unit". |
 | Trust model and Lean model | Trusted: each C declaration's statement that the block it gives is fresh, as today. Not trusted: `adopt`, `release`, the allocators. The Lean model of RFC 0082 (`lean/Proverb/Machine`) gains the fresh-block clause of the invariant and the two operations, proved from the `Corp` obligations. |
 
 ## Alternatives
@@ -373,11 +432,16 @@ shown here.
 - **Let any trusted declaration give Heap Shares directly.** Simpler, but
   a binding outside `std::heap` would then state facts about Heap's books,
   which only Heap's module can keep true.
-- **Keep chapter 9's containers that store only the allocator's
-  identity** (RFC 0003 F16, D6). No allocator in the value, but `drop`
-  cannot get a non-`Fungible` allocator through `needs` (D45), so such a
-  container is ended by hand. Rust chose to store the allocator; a
-  zero-sized one costs nothing.
+- **Store the allocator in the container, as Rust does.** `drop` then
+  needs nothing, but without interior mutability a stored `&mut Arena`
+  lets only one container use an arena, so it serves zero-sized
+  allocators only.
+- **Two forms, as Zig's `ArrayList` and `ArrayListUnmanaged`.** A linear
+  allocator-taking form ended by hand, plus a `Global`-only wrapper with
+  `Drop`. Two types for one thing; with `drop` able to need the
+  allocator, the one form covers both.
+- **No ambient rule, `Global` passed like any root.** Every function
+  that boxes would need `&mut Global` written in its signature.
 - **`&self` allocators, as Rust's.** One arena could serve many
   containers at once, but the first version has no interior mutability,
   so that waits for the RFC that adds it.
@@ -386,8 +450,12 @@ shown here.
 
 - Rust's `Allocator` trait (unstable, `allocator_api`): `&self` methods,
   `Box<T, A>` and `Vec<T, A>` store `A`, `Global` the default.
-- Zig passes an allocator to every allocating call and stores it in
-  managed containers (`ArrayList` vs `ArrayListUnmanaged`): both forms.
+- Zig passes an allocator to every allocating call (`ArrayListUnmanaged`),
+  and stores it only in managed containers; the unmanaged form is the
+  one this RFC keeps, with Proverb's `needs` finding the allocator.
+- Odin's implicit `context.allocator` is an ambient allocator found at
+  the call, as `Global` is here, though Odin's can be swapped at run
+  time.
 - Iris's `gen_heap` has one heap and allocation as a single step; it has
   no notion of memory changing hands between owners.
 
@@ -400,8 +468,10 @@ Listed with recommendations in `issues/allocators-feed-the-heap.md`:
 - **D2.** `Allocator` methods keep `&mut self` (recommended, chapter 9;
   the first version has no interior mutability), or move to `&self`
   with a mechanism for interior mutability in a later RFC.
-- **D3.** Containers store their allocator (recommended), or keep chapter
-  9's identity-only form as the rule.
+- **D3, decided 2026-12-19.** Containers store no allocator; every
+  allocating or freeing call and `Drop` take it through `needs(&mut A)`.
+- **D4.** `Ambient` as a derived marker trait (recommended), or a
+  `#[lang]` exception for `Global` alone.
 
 Build order after acceptance: the Lean model (fresh blocks, `adopt`,
 `release`, their proofs from `born_ok`/`retire_ok`), then `foundation`,
