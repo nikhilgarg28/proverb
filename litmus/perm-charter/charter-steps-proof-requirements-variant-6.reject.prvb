@@ -1,6 +1,5 @@
 //~ question: Do erased charter steps check their proof requirements (`(answer` written as `{held: &deed, evidence: answer` and `, &deed)` written as `}`) (no evidence for the count)?
 //~ spec: perm.charter, fn.contract.discharge
-//~ rfc: 0080
 
 use std::perm::Charter;
 

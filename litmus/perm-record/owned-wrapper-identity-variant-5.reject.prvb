@@ -1,6 +1,5 @@
 //~ question: Does an owned logical permission wrapper erase and keep its identity (the wrapper used twice)?
 //~ spec: perm.value, core.ghost
-//~ rfc: 0080
 
 use std::perm::Charter;
 

@@ -1,6 +1,5 @@
 //~ question: Do deed primitives track the selected stake, and is a result proof about another stake rejected (variant 10)?
 //~ spec: perm.rules, perm.deed
-//~ rfc: 0080
 
 use std::perm::{Asset, Charter, Deed as Permission};
 
