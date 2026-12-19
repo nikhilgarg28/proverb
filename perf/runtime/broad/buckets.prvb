@@ -1,0 +1,24 @@
+// Categorize a stream of readings against three thresholds.
+pub extern fn bench(n: u32) -> u32 {
+    let mut data = [0u32; 12288];
+    let mut seed = n;
+    let mut i = 0usize;
+    while i < 12288 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        data[i] = seed >> 24;
+        i = i + 1;
+    }
+    let mut sum = 0u32;
+    i = 0;
+    while i < 12288 {
+        let v = data[i];
+        let weight = if v < 64 { 1u32 } else {
+            if v < 128 { 3u32 } else {
+                if v < 192 { 9u32 } else { 27u32 }
+            }
+        };
+        sum = sum.wrapping_add(weight);
+        i = i + 1;
+    }
+    sum
+}

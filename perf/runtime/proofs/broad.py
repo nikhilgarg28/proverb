@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 
+import streaming
 from adaptive import version
 from assembly import oracle
 from compare import HERE, SUITE, measure
@@ -52,6 +53,8 @@ def prefixes():
 
 
 def answer(name, n):
+    if name in streaming.CASES:
+        return streaming.answer(name, n)
     if n > LIMIT.get(name, MAX):
         return MAX
     if name in ("runs", "halves"):
@@ -130,7 +133,8 @@ def main():
     p.add_argument("--target", choices=["native", "x86-64"], default="native")
     p.add_argument("--rounds", type=int, default=11)
     p.add_argument("--cpu", default="0")
-    p.add_argument("--only", nargs="+", choices=[*BASE, *SCREEN, *HOLDOUT, "sweep"])
+    p.add_argument("--only", nargs="+", choices=[*BASE, *SCREEN, *HOLDOUT, *streaming.CASES, "sweep"])
+    p.add_argument("--streaming", action="store_true", help="run just the new nonrecursive cases")
     p.add_argument("--experiments", action="store_true")
     p.add_argument("--validate-only", action="store_true")
     p.add_argument("--assembly-dir", type=Path)
@@ -143,7 +147,12 @@ def main():
                          "median_ns", "ratio_to_proverb", "wins",
                          *(f"r{i}_seconds" for i in range(1, args.rounds + 1))])
     groups = {"original": BASE, "screen": SCREEN, "holdout": HOLDOUT}
-    if args.experiments:
+    if args.streaming:
+        if args.only:
+            p.error("--streaming selects a group and cannot be combined with --only")
+        groups = {}
+    groups.update({"stream": streaming.SCREEN, "stream-holdout": streaming.HOLDOUT})
+    if args.experiments and not args.streaming:
         groups["probe"] = {"sweep": [120, 500, 4096, 32768]}
     elif args.only and "sweep" in args.only:
         p.error("sweep requires --experiments")
@@ -188,6 +197,11 @@ def main():
                     for variant in ("guard", "pairsteps"):
                         compile_one(variant, HERE / f"{variant}.prvb", args.driver)
                     compile_one("original", SUITE / "collatz/idiomatic.prvb", args.driver)
+                if args.experiments and name in ("lookup", "ceiling"):
+                    for variant in ("fixed", "reuse", "step"):
+                        trial = root / f"{variant}.prvb"
+                        trial.write_text(streaming.fixed_steps(src, variant))
+                        compile_one(trial.stem, trial, args.driver)
                 for n, answers in jobs:
                     for exe in bins.values():
                         check(exe, [(n-i, a) for i, a in enumerate(answers)])
