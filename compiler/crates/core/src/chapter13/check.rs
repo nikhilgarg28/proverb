@@ -7428,11 +7428,10 @@ impl Session {
         let base = self.runtime.as_ref()?;
         let old = self.previous.as_mut()?;
         // The library prefix has already been checked in this store.
-        // User logic, changed signatures, initializers or outstanding
-        // proof substitutions require ordinary replay.
+        // User logic, changed signatures and initializers require ordinary
+        // replay. The verified directory maps retained fills to this input.
         let pinned = library?.prefix(st, p)?;
-        if !old.solutions.is_empty()
-            || !old.same_base(st, p)
+        if !old.same_base(st, p)
             || p.definitions.len() != pinned.definitions.len()
             || !old.environment_changes(p, true)?.unchanged()
         {
@@ -7458,6 +7457,16 @@ impl Session {
             jobs.push(job);
             names.insert(name.clone());
         }
+        // Start from the unfilled input on every request. Replay only
+        // solutions belonging to unchanged bodies. Each edited body must
+        // supply its own proofs, even if its local hole IDs are identical.
+        let mut replay = Vec::new();
+        for (name, terms) in &old.solutions {
+            if !names.contains(name) {
+                let (slot, _) = functions.get(name)?.body?;
+                replay.push((slot, terms.clone()));
+            }
+        }
         let (k, logic) = Kernel::new_over(
             st,
             p,
@@ -7469,7 +7478,7 @@ impl Session {
             return None;
         }
         let mut reads = Dependencies::default();
-        let fills = match check_local(st, k, jobs, search, plan, Some(&mut reads)) {
+        let mut fills = match check_local(st, k, jobs, search, plan, Some(&mut reads)) {
             Ok(fills) => fills,
             Err(e) => return Some(Err(e)),
         };
@@ -7477,6 +7486,7 @@ impl Session {
             let (name, stmt) = &p.bodies[*i];
             old.bodies.insert(name.clone(), stmt.clone());
             old.reads.remove(name);
+            old.solutions.remove(name);
         }
         old.reads.extend(reads);
         for (slot, terms) in &fills {
@@ -7494,6 +7504,7 @@ impl Session {
         self.definition_reuse = (0, 0);
         self.sparse = true;
         self.runtime.as_mut().unwrap().bodies = p.bodies.clone();
+        fills.append(&mut replay);
         Some(Ok(fills))
     }
 }
