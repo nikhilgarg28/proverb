@@ -1008,6 +1008,12 @@ fn changing_the_shared_call_graph_retains_unrelated_instances() {
     };
     f.callee = c::Callee::Fn { g: "inner".into() };
     f.types = vec![c::Ty::Param { name: "T".into() }];
+    // `inner`'s bound on `T` is met by `pair_sum`'s own
+    f.evidence = vec![c::Ev::Bound {
+        recv: c::Ty::Param { name: "T".into() },
+        k: 0,
+        via: vec![],
+    }];
     args.truncate(1);
 
     let mut session = LiveSession::default();
