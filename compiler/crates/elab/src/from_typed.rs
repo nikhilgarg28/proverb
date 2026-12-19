@@ -39,6 +39,7 @@ fn listed_core(ls: Vec<(String, String)>) -> Vec<c::Listed> {
 }
 mod fuel;
 mod holes;
+mod laws;
 
 /// Whether the hole `id` stands for a written proof met along the rewrites
 /// in force (the diagnostic reports it as that proof's mismatch).

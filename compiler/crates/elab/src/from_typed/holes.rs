@@ -380,6 +380,9 @@ impl Walk<'_, '_> {
                 facts.push((x, prop, proof));
             }
         }
+        // each law of each relation's dictionary in scope, named
+        // (`logic.hole.laws`)
+        facts.extend(super::laws::entries(self.k, self.st, &self.l));
         let mut l = self.l.clone();
         for (x, prop, _) in &facts {
             l.push((x.clone(), search::prop(self.st, prop)));

@@ -728,6 +728,15 @@ fn facts(st: &Store, l: &[(String, c::LogicalTy)]) -> Vec<(c::TmTree, c::TmTree)
             );
         }
     }
+    // what the laws of `==` add to each (`logic.hole.laws`)
+    let laws = super::laws::Laws::of(st, l);
+    if !laws.is_empty() {
+        let mut more = vec![];
+        for (p, t) in &out {
+            laws.facts_of(p, t, &mut more);
+        }
+        out.extend(more);
+    }
     out
 }
 
@@ -2601,6 +2610,14 @@ fn derive_reporting(
     let Some(goal) = &prop_of(st, a) else {
         return fact(k, st, l, a);
     };
+    // An `==` goal by one law step (`logic.hole.laws`).
+    let laws = super::laws::Laws::of(st, l);
+    if !laws.is_empty() {
+        let known = facts(st, l);
+        if let Some(p) = laws.goal(goal, &known, &mut |eq| derive_t(k, st, l, eq)) {
+            return Some(p);
+        }
+    }
     // After a constructor rewrite an equivalence may reduce to a
     // reflexive equality. Unfold once and let conversion check the proof.
     if let Some((name, _, _)) = spine(goal)
