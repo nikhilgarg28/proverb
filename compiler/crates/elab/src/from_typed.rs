@@ -1667,6 +1667,7 @@ fn elaborate_with_reads(
                         Origins {
                             chain,
                             bounds: body.bounds,
+                            returned: body.returned,
                         },
                         prims,
                     )
@@ -4685,6 +4686,9 @@ pub struct Origin {
 pub struct Origins {
     /// Bounds obligations may occur inside operands of the same statement.
     pub bounds: BTreeMap<u32, t::NodeId>,
+    /// The holes of written proofs a return compares with the declared
+    /// result along the rewrites in force (`logic.rewrite.compare`).
+    pub returned: BTreeSet<u32>,
     pub chain: Vec<Origin>,
 }
 
@@ -5575,6 +5579,8 @@ struct Body<'a> {
     /// The next id of a hole or a current value (`elab.hole`).
     next_id: u32,
     bounds: BTreeMap<u32, t::NodeId>,
+    /// The written-proof holes a return compares with the result.
+    returned: BTreeSet<u32>,
     /// Locals a pattern binds by `&` or `&mut` (`ops.pat.modes`): each
     /// names the place it was bound from, as `p` itself would.
     aliases: BTreeMap<t::LocalId, c::Place>,
@@ -6077,6 +6083,7 @@ impl<'a> Body<'a> {
             drop_self,
             next_id: 0,
             bounds: BTreeMap::new(),
+            returned: BTreeSet::new(),
             aliases: BTreeMap::new(),
             alias_temps: BTreeSet::new(),
             elements: vec![],
@@ -8156,6 +8163,11 @@ impl<'a> Body<'a> {
     /// The hole filled from the fact `x` alone along the rewrites in force
     /// (see [`Self::written_along`]), which a marker fact names.
     fn written_hole(&mut self, x: &str) -> c::Tm {
+        self.written_hole_id(x).1
+    }
+
+    /// [`Self::written_hole`], with the hole's id.
+    fn written_hole_id(&mut self, x: &str) -> (u32, c::Tm) {
         let n = self.next_id;
         self.next_id += 1;
         let marker = format!("{}{n}.{x}", search::WRITTEN_FACT);
@@ -8164,9 +8176,30 @@ impl<'a> Body<'a> {
             &c::tree::c("True", &[]),
             &c::tree::c("True.intro", &[]),
         );
-        self.id(&c::TmTree::Hole {
-            id: holes::written_proof(n),
-        })
+        let id = holes::written_proof(n);
+        (id, self.id(&c::TmTree::Hole { id }))
+    }
+
+    /// The written proof `a` returned as the function's checked result,
+    /// met along the rewrites in force like a written argument
+    /// ([`Self::written_along`]); its hole is a return's, whose failure
+    /// is the return's (`logic.rewrite.compare`).
+    pub(super) fn returned_along(&mut self, a: &t::Expr) -> R<Option<c::Tm>> {
+        let from = self.next_id;
+        let t = self.written_along(a)?;
+        if t.is_some() {
+            self.returned
+                .extend((from..self.next_id).map(holes::written_proof));
+        }
+        Ok(t)
+    }
+
+    /// The hole of a call's proof `x` returned as the function's checked
+    /// result ([`Self::returned_along`]).
+    pub(super) fn returned_hole(&mut self, x: &str) -> c::Tm {
+        let (id, t) = self.written_hole_id(x);
+        self.returned.insert(id);
+        t
     }
 
     /// `rewrite t => u using h;` in a run-time body (`logic.rewrite`):

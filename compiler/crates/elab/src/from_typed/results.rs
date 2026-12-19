@@ -441,13 +441,13 @@ impl Body<'_> {
             // compared with the declared result along the rewrites in force
             // (`logic.rewrite.compare`)
             let t = if self.rewrites_in_force() {
-                self.written_hole(&name)
+                self.returned_hole(&name)
             } else {
                 self.id(&c::TmTree::Var { x: name })
             };
             c::LArg::Term { t }
         } else {
-            match self.written_along(checked)? {
+            match self.returned_along(checked)? {
                 Some(t) => c::LArg::Term { t },
                 None => c::LArg::Term {
                     t: self.logic_id(checked)?,

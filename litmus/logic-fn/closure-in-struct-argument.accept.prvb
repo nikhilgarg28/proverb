@@ -1,0 +1,11 @@
+//~ question: May a logic closure that ignores its parameter be a call argument inside an `if`?
+//~ spec: logic.fn, logic.if
+
+use std::logical::Nat;
+#[derive(Logical, Copy)]
+pub struct F { f: Nat -> Nat }
+logic fn wrap(x: F) -> F { x }
+logic fn pick(n: Nat) -> F {
+    if decide!(0 < n) { wrap(F { f: |k: Nat| 0 }) } else { F { f: |j: Nat| j } }
+}
+fn main() {}

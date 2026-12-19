@@ -617,9 +617,9 @@ perm-charter/charter-results-scope-variant-3.reject.prvb:56 P0312: reported
 perm-charter/charter-results-scope-variant-4.reject.prvb:25 P0200: core rejects
 perm-charter/charter-results-scope-variant-5.reject.prvb:36 P0312: reported
 perm-charter/charter-results-scope-variant-6.reject.prvb:30 P0312: reported
-perm-charter/charter-steps-borrow-records-variant-3.reject.prvb:57 P0230: wrong: reports P0200, P0202
+perm-charter/charter-steps-borrow-records-variant-3.reject.prvb:57 P0230: reported
 perm-charter/charter-steps-borrow-records-variant-4.reject.prvb:57 P0202: reported
-perm-charter/charter-steps-borrow-records-variant-5.reject.prvb:62 P0230: wrong: reports P0200, P0202
+perm-charter/charter-steps-borrow-records-variant-5.reject.prvb:62 P0230: reported
 perm-charter/charter-steps-construct-records-variant-2.reject.prvb:51 P0200: wrong: reported on line 54
 perm-charter/charter-steps-proof-requirements-variant-2.reject.prvb:62 P0312: reported
 perm-charter/charter-steps-proof-requirements-variant-3.reject.prvb:62 P0200: reported
@@ -628,7 +628,7 @@ perm-charter/charter-steps-proof-results-variant-4.reject.prvb:75 P0312: wrong: 
 perm-charter/charter-steps-proof-results-variant-8.reject.prvb:64 P0200: core rejects
 perm-charter/charter-steps-shared-state-variant-2.reject.prvb:61 P0312: not yet: returning a standalone logical value from a runtime function is not supported yet
 perm-charter/charter-steps-shared-state-variant-4.reject.prvb:73 P0312: not yet: returning a standalone logical value from a runtime function is not supported yet
-perm-charter/charter-steps-transfer-records-variant-2.reject.prvb:74 P0310: stopped: P0311 on line 67
+perm-charter/charter-steps-transfer-records-variant-2.reject.prvb:74 P0310: reported
 perm-charter/charter-steps-transfer-records-variant-3.reject.prvb:52 P0200: reported
 perm-charter/charter-update-validation-variant-2.reject.prvb:123 P0200: reported
 perm-charter/charter-update-validation-variant-3.reject.prvb:119 P0200: reported
@@ -781,7 +781,7 @@ perm-record/requirements-shared-permission-values-variant-3.reject.prvb:79 P0200
 perm-record/requirements-shared-permission-values-variant-4.reject.prvb:79 P0312: not yet: a logical member at a type without a model
 perm-record/requirements-shared-permission-values-variant-5.reject.prvb:80 P0312: not yet: a logical member at a type without a model
 perm-record/shared-permission-relays-record-variant-2.reject.prvb:68 P0202: reported
-perm-record/shared-permission-relays-record-variant-3.reject.prvb:58 P0200: not yet: a computed checked result
+perm-record/shared-permission-relays-record-variant-3.reject.prvb:58 P0200: wrong: reports P0312
 perm-record/shared-permission-tuples-variant-2.reject.prvb:10 P0224: reported
 perm-record/shared-permission-tuples-variant-3.reject.prvb:10 P0224: reported
 perm-record/shared-permission-tuples-variant-4.reject.prvb:10 P0224: reported
