@@ -1041,7 +1041,7 @@ fn check(
     // validation before future requests can reuse disconnected components.
     let publish = |verified| {
         if let Some(cache) = &loaded.cache {
-            cache.publish_components(options);
+            cache.publish_components();
         }
         verified
     };

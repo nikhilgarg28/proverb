@@ -648,7 +648,7 @@ impl RootSource {
 }
 
 fn read_manifest_sources(
-    mut cache: Option<&mut crate::cache::TargetCache>,
+    mut cache: Option<(&mut crate::cache::TargetCache, &str)>,
     mut live: Option<&mut FrontendSession>,
     options: &Options,
     package: &PackageInput<'_>,
@@ -684,7 +684,7 @@ fn read_manifest_sources(
             .filter(|_| !script)
             .map(|s| &mut s.roots[index]);
         let mut restart = cache
-            .as_deref_mut()
+            .take()
             .filter(|_| {
                 graph.units.len() == 1
                     && selected.library
@@ -695,7 +695,7 @@ fn read_manifest_sources(
                     && !script
                     && root.as_ref().is_none_or(|r| r.metadata.is_none())
             })
-            .and_then(|c| Some((c.component_key(options)?, c)));
+            .and_then(|(c, consumer)| Some((c.component_key(options, consumer)?, c)));
         let mut work = None;
         let mut crate_input = timings
             .measure("load-modules", || {
@@ -732,8 +732,9 @@ fn read_manifest_sources(
                     } else {
                         crate::cache::parse(root, file, text)
                     };
-                    if let Some((_, cache)) = restart {
-                        cache.pending_components = crate::restart::index(&parsed, text);
+                    if let Some((key, cache)) = restart {
+                        cache.pending_components =
+                            crate::restart::index(&parsed, text).map(|record| (key, record));
                     }
                     parse_reused += usize::from(hit);
                     parse_recomputed += usize::from(!hit);
@@ -937,16 +938,9 @@ pub fn load(
     timings: &mut Timings,
     protected: &mut Vec<PathBuf>,
     package: Option<PackageInput<'_>>,
+    consumer: Consumer,
 ) -> Result<Loaded> {
-    load_in(
-        options,
-        timings,
-        protected,
-        package,
-        None,
-        None,
-        Consumer::Complete,
-    )
+    load_in(options, timings, protected, package, None, None, consumer)
 }
 
 #[derive(Default)]
@@ -972,6 +966,7 @@ pub struct FrontendSession {
 
 pub enum Consumer {
     Complete,
+    Check,
     TestRunner,
 }
 
@@ -1037,9 +1032,13 @@ pub fn load_in(
             inputs,
             report_wrappers: wrappers,
         } = read_manifest_sources(
-            cache
-                .as_mut()
-                .filter(|_| matches!(consumer, Consumer::TestRunner)),
+            // Consumers requiring full output (including core dumps)
+            // must not observe a projected program.
+            cache.as_mut().and_then(|c| match consumer {
+                Consumer::Complete => None,
+                Consumer::Check => Some((c, "check")),
+                Consumer::TestRunner => Some((c, "test")),
+            }),
             session.as_mut().map(|(_, s)| &mut **s),
             options,
             &package,

@@ -9026,7 +9026,8 @@ fn chapter13_kv_restart_checks_changed_private_components_and_recovers() {
         if value == "4u32" {
             // Partial syntax is never reused as an ordinary whole-file
             // parent, even when the next edit touches a previously hidden row.
-            write("false", "u32");
+            let full = fs::read_to_string(w.0.join("src/lib.prvb")).unwrap();
+            w.write("src/lib.prvb", full.replace("1u32", "false"));
             let (_, done) = request();
             assert_eq!(done["success"], false);
             write("5u32", "u32");
@@ -9035,4 +9036,39 @@ fn chapter13_kv_restart_checks_changed_private_components_and_recovers() {
         drop(request);
         assert_eq!(child.wait().unwrap().success(), success);
     }
+}
+
+#[cfg(feature = "kv")]
+#[test]
+fn chapter13_kv_library_check_restarts_without_projecting_full_outputs() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"narrow\"\n");
+    let check = |value: &str, flags: &[&str], ok: bool| {
+        w.write(
+            "src/lib.prvb",
+            format!("fn a() -> u32 {{ {value} }} fn b() -> u32 {{ 2u32 }}"),
+        );
+        let output = w
+            .command(&["check", "--timings-json", "report.json"])
+            .args(flags)
+            .env("PROVERB_KV_DIR", w.0.join("db"))
+            .output()
+            .unwrap();
+        assert_eq!(output.status.success(), ok, "{}", text(&output));
+        let report: Value =
+            serde_json::from_slice(&fs::read(w.0.join("report.json")).unwrap()).unwrap();
+        report["stages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["stage"] == "checked-components")
+    };
+    let gravel = std::env::var_os("PROVERB_KV_BACKEND").is_none_or(|v| v == "gravel");
+    assert!(!check("1u32", &[], true));
+    assert_eq!(check("true", &[], false), gravel);
+    assert!(!check("true", &["--verify-incremental"], false));
+    assert_eq!(check("3u32", &[], true), gravel);
+    assert!(!check("4u32", &["--types"], true));
+    assert!(!check("b()", &[], true));
 }

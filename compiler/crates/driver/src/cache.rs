@@ -32,7 +32,7 @@ impl SessionBodies {
 }
 
 pub struct TargetCache {
-    pub(crate) pending_components: Option<Vec<u8>>,
+    pub(crate) pending_components: Option<(Digest, Vec<u8>)>,
     prior: Option<proverb_types::replay::ResidentBodies>,
     #[cfg(feature = "kv")]
     db: Option<&'static crate::kv::Database>,
@@ -110,7 +110,7 @@ pub fn parse(root: &Path, file: &Path, source: &str) -> (Parsed, bool) {
 }
 
 impl TargetCache {
-    pub(crate) fn component_key(&self, options: &Options) -> Option<Digest> {
+    pub(crate) fn component_key(&self, options: &Options, consumer: &str) -> Option<Digest> {
         #[cfg(feature = "kv")]
         {
             self.db?.gravel()?;
@@ -119,13 +119,13 @@ impl TargetCache {
             hash.update(&self.configuration_context);
             encode(
                 &mut hash,
-                &(options.release, format!("{:?}", options.backend)),
+                &(consumer, options.release, options.backend.name()),
             );
             Some(*hash.finalize().as_bytes())
         }
         #[cfg(not(feature = "kv"))]
         {
-            let _ = options;
+            let _ = (options, consumer);
             None
         }
     }
@@ -148,17 +148,14 @@ impl TargetCache {
         }
     }
 
-    pub(crate) fn publish_components(&self, options: &Options) {
+    pub(crate) fn publish_components(&self) {
         #[cfg(feature = "kv")]
-        if let (Some(payload), Some(db)) = (&self.pending_components, self.db)
-            && let Some(key) = self.component_key(options)
-        {
-            let mut record = payload.clone();
-            record.extend(blake3::keyed_hash(&key, payload).as_bytes());
-            db.publish(vec![(key, record.into())]);
+        if let (Some((key, payload)), Some(db)) = (&self.pending_components, self.db) {
+            let mut record = Vec::with_capacity(payload.len() + 32);
+            record.extend(payload);
+            record.extend(blake3::keyed_hash(key, payload).as_bytes());
+            db.publish(vec![(*key, record.into())]);
         }
-        #[cfg(not(feature = "kv"))]
-        let _ = options;
     }
 
     // Archive-backed builds track every read for eviction. Only bypass

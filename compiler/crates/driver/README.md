@@ -599,6 +599,44 @@ prepare the embedded frontend prefix alongside loading the checked
 library. The first timing report records the combined wall time as
 `session-startup`, outside the request clock.
 
+### Checked components on restart
+
+A library check or test runner using Gravel can omit disconnected
+private runtime functions before resolution. Each consumer, production
+or test configuration, compiler, target and package has its own index.
+Publication requires a complete warning-free source check and successful
+downstream validation. The index is a dependency record for that successful
+compilation. It contains source bytes, item extents, component links and
+a sorted lookup table of names. Its checksum covers the cache key and
+payload. As with other local compiler artifacts, use a trusted cache.
+
+The current boundary is one file in one library with ordinary runtime
+functions, structs, enums, inherent implementations and test declarations.
+The driver retains all declarations except unannotated private free
+functions. It joins those functions to every occurrence of their names
+and connects callers of methods and public functions to the retained
+group. The analysis overestimates dependencies when names coincide.
+Logic declarations, trait implementations, nested functions, derives,
+configuration attributes and external declarations prevent publication.
+
+On a restart the driver compares the source with the indexed revision
+and uses the normal single-body reparser to check the changed region.
+It follows the component links for the retained group, the edited item
+and every private function named in its replacement. It parses the
+selected original slices at current byte offsets. All downstream stages
+run on this projection. A new error in an uncalled function still fails
+the build. Partial syntax never serves as a complete module cache entry.
+
+The base remains fixed until another full successful check. Two bodies
+changed relative to that base require the full path. The next request
+within a restarted session also returns to complete live state. Full
+artifact builds, Core exports, type dumps, trust reports and independent
+verification require the entire source. The driver still reads the source
+and index in full. The `checked-components` counters separate index bytes
+from restored and omitted top-level items.
+
+### Typed revision pages
+
 A fresh Gravel session can restore a **typed revision snapshot**.
 Each page covers up to 128 jobs in the current target configuration.
 Its key hashes the ordered file and declaration identities. The value
