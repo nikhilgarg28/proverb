@@ -1974,3 +1974,49 @@ before the final driver changes. Single-worker Chapter 13 check time
 was 98.35 → 89.60 ms, default workers 95.37 → 82.48 ms.
 Default-worker erase rose from 2.82 to 2.97 ms. These wall times are
 separate from the CI instruction gate.
+
+### M12–M13 — selected roots and moved positions
+
+Release with Jitter, two workers, separate warmed sysroots on the same
+machine. Compared #322 at 2f794362e with 4b6136aa5, alternating which
+compiler ran first. Every edit checked the returned value. The table
+shows #322 → candidate. Cold is one observation per session. Warm is
+the median time to the report. Fixed edits have 20 pairs per cell.
+Moving edits have six, so their p95 is the maximum.
+
+| Edit | Functions | Mode | Cold ms | Warm ms | p95 ms | Peak KiB |
+|---|---:|---|---:|---:|---:|---:|
+| Fixed | 100 | AOT | 247 → 305 | 32.76 → 32.28 | 38.92 → 37.38 | 138248 → 127560 |
+| Fixed | 100 | Jitter | 211 → 229 | 17.44 → 17.32 | 21.31 → 26.61 | 139044 → 128556 |
+| Fixed | 1000 | AOT | 758 → 306 | 34.41 → 33.16 | 40.63 → 35.78 | 159784 → 149076 |
+| Fixed | 1000 | Jitter | 327 → 699 | 19.51 → 15.76 | 22.32 → 21.06 | 160812 → 149400 |
+| Fixed | 10000 | AOT | 1972 → 1606 | 61.75 → 46.28 | 78.23 → 70.95 | 379860 → 359504 |
+| Fixed | 10000 | Jitter | 1523 → 1948 | 41.30 → 22.06 | 70.07 → 43.64 | 381368 → 356772 |
+| Moving | 100 | AOT | 216 → 223 | 43.77 → 38.89 | 53.54 → 47.59 | 145576 → 130424 |
+| Moving | 100 | Jitter | 508 → 296 | 33.36 → 29.87 | 39.36 → 48.32 | 146240 → 131220 |
+| Moving | 1000 | AOT | 299 → 334 | 75.00 → 48.51 | 269.29 → 51.12 | 174268 → 154736 |
+| Moving | 1000 | Jitter | 298 → 328 | 65.59 → 32.50 | 75.75 → 37.45 | 179940 → 156260 |
+| Moving | 10000 | AOT | 2695 → 1675 | 768.63 → 243.31 | 915.06 → 321.14 | 469796 → 405924 |
+| Moving | 10000 | Jitter | 2098 → 2709 | 556.54 → 221.26 | 614.04 → 425.72 | 533212 → 409288 |
+
+At 10,000 functions both fixed-width modes won 18/20 pairs. Jitter's
+100 → 10,000 gap fell from 23.86 to 4.74 ms. AOT's gap fell from 28.99
+to 14.00 ms. Jitter cold time grew in this sample. At 10,000 the
+standalone scale run gave 18.92 ms median Jitter and 51.33 ms AOT,
+with p95 of 22.08 and 238.75 ms. Separate stage medians do not sum to
+report time. Jitter's module loading, selected source key and resolution
+took 0.79, 0.73 and 0.51 ms at 10,000. Typing, elaboration and Core
+checking took 0.39, 0.26 and 0.88 ms. AOT linking alone took 18.78 ms.
+
+For moving edits the first function's literal changes width so every
+later position moves. Both modes won 6/6 pairs at 10,000. Jitter still
+spent 98.95 ms in typing, including signature work and validating every
+retained export, 32.86 ms resolving, 8.53 ms loading modules and 22.51 ms
+preparing execution. Elaboration took 0.27 ms. Each target visited one
+typing job. This path is linear in the number of declarations.
+
+The fixed and moving gates passed on all candidate rows and caught
+artificially inflated job counts. Also ran 70 mixed edits per mode with
+and without fresh comparison and six moving edits per mode with fresh
+comparison. Fresh comparison bypasses several reuse paths. The ordinary
+runs exercise reuse against the expected execution result.

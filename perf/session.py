@@ -85,6 +85,22 @@ def check_mixed_replay(row):
             raise RuntimeError(f"sample {i} expected one changed export per target, got {counts}")
 
 
+def check_width_replay(row):
+    """Moving byte offsets permits node reuse but requires fresh position metadata."""
+    if not row["sample"]:
+        return
+    n = row["functions"]
+    bodies = [(s["visited"], s["relocated_exports"], s["declarations_reused"])
+              for s in row["stages"] if s["stage"] == "resident-bodies"]
+    if bodies != [(1, n - 2, False), (1, n, False)]:
+        raise RuntimeError(f"sample {row['sample']} unexpected relocation counts {bodies}")
+    for stage in ("interface-revisions", "typed-export", "elaborated-decl",
+                  "checked-body", "erased-instance"):
+        counts = [s["recomputed"] for s in row["stages"] if s["stage"] == stage]
+        if counts != [1, 1]:
+            raise RuntimeError(f"sample {row['sample']} {stage} expected [1, 1], got {counts}")
+
+
 def check_leaf_replay(row):
     """Check both the library and test target, independently of wall time."""
     if not row["sample"]:
@@ -313,6 +329,9 @@ def compare(args, root, jitter):
                     if log.exists():
                         print(log.read_text()[-2000:], file=sys.stderr)
                     raise
+                if (name == "candidate" and args.edit_width
+                        and not args.verify_incremental and not args.fresh):
+                    check_width_replay(row)
                 if name == "candidate" and args.check_leaf:
                     check_leaf_replay(row)
                 if name == "candidate" and args.edit_mixed and args.verify_incremental and not args.fresh:
