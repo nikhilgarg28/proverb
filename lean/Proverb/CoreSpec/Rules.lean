@@ -451,16 +451,19 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
   the binder is `?Discard`; each logical witness has its binder's type; the
   witnesses hide no open name the type does not mention. The result has a
   fresh content. -/
-  | anyMk {S S1 T binders ls body Cs ts o U u x} :
+  | anyMk {S S1 T binders ls body Cs ts evs o U u x} :
       T = .any binders ls body → D.anyType T → Cs.length = binders.length → ts.length = ls.length →
       OperandOk K D S o U u S1 → K.convTy S.logic [] U (anyAt K Cs ts body) →
-      (∀ e ∈ binders.zip Cs, ∀ b ∈ boundsAt K Cs ts e.1.1, D.implements e.2 b) →
+      -- one piece of evidence for each bound of each binder, proving it
+      evs.length = ((binders.zip Cs).flatMap fun e => (boundsAt K Cs ts e.1.1).map (e.2, ·)).length →
+      (∀ p ∈ ((binders.zip Cs).flatMap fun e => (boundsAt K Cs ts e.1.1).map (e.2, ·)).zip evs,
+        D.proves p.2 p.1.1 p.1.2) →
       (∀ e ∈ binders.zip Cs, e.1.2 = false → D.linear e.2 = false) →
       (∀ e ∈ ls.zip ts,
         K.hasType S.logic e.2 (K.subst { terms := ts.mapIdx fun j t => (anyLogical 0 j, t) } e.1)) →
       (∀ C ∈ Cs, TypeWitnessOk K S T C) → (∀ t ∈ ts, LogicWitnessOk K S t) →
       S1.fresh x →
-      RValOk S (.anyMk T Cs ts o) T (K.var x) (S1.addLogic [(x, K.snap T)])
+      RValOk S (.anyMk T Cs ts evs o) T (K.var x) (S1.addLogic [(x, K.snap T)])
 
 /-! ## Holds -/
 

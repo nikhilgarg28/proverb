@@ -701,7 +701,7 @@ partial def value (P : Kernel.Program) (fr : Frame) : RVal KTm KTy → M (List C
     let old ← read P b
     write P b cs
     pure old
-  | .anyMk _ Cs _ o => do
+  | .anyMk _ Cs _ _ o => do
     -- `core.any.dyn`: the witness cell, then the body; logical witnesses erase.
     return .types (Cs.map (close P fr)) :: (← operand P fr o)
 

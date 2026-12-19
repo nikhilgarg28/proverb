@@ -2409,7 +2409,7 @@ def value (r : RVal KTm KTy) (t : Kernel.Ty) : LM (Option IValue) := do
       pure (some (.use (.read ⟨old, []⟩)))
     | .erased _ => pure none
     | _ => throwE (unsupported "replacing a place that is not whole")
-  | .anyMk _ ws _ o =>
+  | .anyMk _ ws _ _ o =>
     if t.isLogical then return none
     let rt ← liftE (rty P t)
     let .package payloadTy groups := rt | throwE (unsupported "a trait value")

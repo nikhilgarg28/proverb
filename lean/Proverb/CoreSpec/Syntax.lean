@@ -243,9 +243,12 @@ inductive RVal (Tm LT : Type) where
   /-- `replace(&mut p, o)`: the value at `p`, which `o` then replaces
   (`core.check.replace`). -/
   | replace (p : Place Tm LT) (o : Operand Tm LT)
-  /-- `Any<|..| T>[C..; t..](o)`: a trait value of type `ty` with its type
-  witnesses `C..` and logical witnesses `t..` (`core.any.construct`). -/
-  | anyMk (ty : CTy Tm LT) (witnesses : List (CTy Tm LT)) (logical : List Tm) (o : Operand Tm LT)
+  /-- `Any<|..| T>[C..; t..; e..](o)`: a trait value of type `ty` with its
+  type witnesses `C..`, logical witnesses `t..` and the evidence `e..` that
+  each type witness meets each bound of its binder, binder by binder
+  (`core.any.construct`, `core.check.evidence`). -/
+  | anyMk (ty : CTy Tm LT) (witnesses : List (CTy Tm LT)) (logical : List Tm) (evidence : List (Ev Tm LT))
+      (o : Operand Tm LT)
   /-- `o by (t..)` at `ty` (`logic.transport`): `o`, moved, at a type that is
   `o`'s but for its logical indices; each index that differs is equal by
   one of the proofs, in order. -/

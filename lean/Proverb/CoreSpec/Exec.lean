@@ -1147,7 +1147,7 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
     need (O.convTy S1.logic [] U T) (err "core.check.replace" "the value has another type")
     let S2 ← writes K D O S1 rp (.whole t)
     pure (T, t0, S2)
-  | .anyMk T Cs ts o => do
+  | .anyMk T Cs ts evs o => do
     let .any binders ls body := T | throw (err "core.any.construct" "the type built is not a trait value type")
     need (O.anyType T) (err "core.any.type"
       "a binder names a trait twice or out of declaration order, or the body holds a hidden type inline")
@@ -1156,8 +1156,13 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
     let (U, _, S1) ← operand K D O S o
     need (O.convTy S.logic [] U (anyAt K Cs ts body))
       (err "core.any.construct" "the value is not of the body's type at the witnesses")
-    need ((binders.zip Cs).all fun e => (boundsAt K Cs ts e.1.1).all fun b => O.implements e.2 b)
-      (err "core.any.construct" "a witness does not meet its binder's bound")
+    -- one piece of evidence for each bound of each binder, which proves it
+    -- at the binder's witness (`core.check.evidence`)
+    let bs := (binders.zip Cs).flatMap fun e => (boundsAt K Cs ts e.1.1).map (e.2, ·)
+    need (evs.length == bs.length)
+      (err "core.check.evidence" "a trait value gives the wrong number of pieces of evidence")
+    need ((bs.zip evs).all fun (cb, e) => O.proves e cb.1 cb.2)
+      (err "core.check.evidence" "the evidence for a witness's bound does not prove it")
     need ((binders.zip Cs).all fun e => e.1.2 || !O.linear e.2)
       (err "core.any.construct" "a linear witness for a binder whose bound is not ?Discard")
     let σ : Inst Tm LT := { terms := ts.mapIdx fun j t => (anyLogical 0 j, t) }
