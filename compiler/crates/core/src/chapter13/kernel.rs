@@ -2214,6 +2214,124 @@ impl<'p> Impls<'p, '_> {
         Some(b)
     }
 
+    /// Evidence with the type parameters of `sigma` replaced, each
+    /// carrying the evidence `evs` of its bounds, and the indices of `iota`
+    /// (`Kernel.Program.substEv`, `core.check.evidence`): a bound of a
+    /// replaced parameter becomes that parameter's evidence for it,
+    /// followed along the bound's path; a bound of a parameter `sigma`
+    /// leaves alone stays. `None` where a replaced parameter has no
+    /// evidence for the bound.
+    pub fn subst_ev(
+        &self,
+        st: &mut Store,
+        sigma: &[(String, Ty)],
+        iota: &[(String, Tm)],
+        evs: &[(String, Vec<super::Ev>)],
+        e: &super::Ev,
+    ) -> Option<super::Ev> {
+        match e {
+            super::Ev::Impl {
+                name,
+                types,
+                indices,
+                reqs,
+            } => {
+                let reqs = reqs
+                    .iter()
+                    .map(|r| self.subst_ev(st, sigma, iota, evs, r))
+                    .collect::<Option<Vec<_>>>()?;
+                Some(super::Ev::Impl {
+                    name: name.clone(),
+                    types: types.iter().map(|t| t.subst(st, sigma, iota)).collect(),
+                    indices: indices.iter().map(|x| x.subst(st, iota)).collect(),
+                    reqs,
+                })
+            }
+            super::Ev::Bound {
+                recv: Ty::Param { name: a },
+                k,
+                via,
+            } => {
+                if lookup(sigma, a.as_str()).is_none() {
+                    return Some(e.clone());
+                }
+                let mut e = lookup(evs, a.as_str())?.get(*k)?.clone();
+                for &j in via {
+                    e = self.follow_ev(st, &e, j)?;
+                }
+                Some(e)
+            }
+            super::Ev::Bound { recv, k, via } => Some(super::Ev::Bound {
+                recv: recv.subst(st, sigma, iota),
+                k: *k,
+                via: via.clone(),
+            }),
+        }
+    }
+
+    /// Evidence for the supertrait at position `j` of the trait evidence
+    /// `e` proves: a bound's path one step longer, or the supertrait
+    /// evidence the named implementation carries, at the evidence's types,
+    /// indices and requirements (`Kernel.Program.followEv`).
+    pub fn follow_ev(&self, st: &mut Store, e: &super::Ev, j: usize) -> Option<super::Ev> {
+        match e {
+            super::Ev::Bound { recv, k, via } => Some(super::Ev::Bound {
+                recv: recv.clone(),
+                k: *k,
+                via: via.iter().copied().chain([j]).collect(),
+            }),
+            super::Ev::Impl {
+                name,
+                types,
+                indices,
+                reqs,
+            } => {
+                let m = self.impl_named(name)?;
+                let s = m.supers.get(j)?;
+                let sigma: Vec<(String, Ty)> = m
+                    .type_params
+                    .iter()
+                    .map(|q| q.name.clone())
+                    .zip(types.iter().cloned())
+                    .collect();
+                let iota: Vec<(String, Tm)> = m
+                    .indices
+                    .iter()
+                    .map(|(x, _)| x.clone())
+                    .zip(indices.iter().copied())
+                    .collect();
+                let evs = evidence_for(&m.type_params, reqs);
+                self.subst_ev(st, &sigma, &iota, &evs, s)
+            }
+        }
+    }
+
+    /// The positions of supertraits from the trait `i` to the trait `j`,
+    /// one per step, along the first such path breadth first through the
+    /// traits' declarations: no implementation is consulted
+    /// (`Kernel.Program.superPath`). Empty when `i` is `j`.
+    pub fn super_path(&self, i: &str, j: &str) -> Option<Vec<usize>> {
+        let mut todo = std::collections::VecDeque::from([(i.to_string(), vec![])]);
+        let mut seen: Vec<String> = vec![];
+        while let Some((k, p)) = todo.pop_front() {
+            if k == j {
+                return Some(p);
+            }
+            if seen.contains(&k) {
+                continue;
+            }
+            if let Some(t) = self.program.traits.iter().find(|t| t.name == k) {
+                for (n, s) in t.supers.iter().enumerate() {
+                    let mut q = p.clone();
+                    q.push(n);
+                    todo.push_back((s.r#trait.clone(), q));
+                }
+            }
+            seen.push(k);
+        }
+        None
+    }
+
     /// The evidence `e` proves that `t` meets the bound `b`
     /// (`Kernel.checkEvidence`, `core.check.evidence`): an implementation
     /// by name whose head, with its parameters at the evidence's types and
@@ -3004,6 +3122,21 @@ impl<'p> Kernel<'p> {
         models: bool,
     ) -> Vec<(String, Tm)> {
         self.type_terms_ev(st, image, types, params, models, &[])
+    }
+
+    /// The dictionary of the supertrait `s` of the trait `t` an
+    /// implementation `i` gives: its evidence for the first supertrait on
+    /// the way to `s`, followed the rest of the way
+    /// (`core.check.evidence`).
+    pub fn super_dict(&self, st: &mut Store, i: &super::Impl, t: &str, s: &str) -> Option<Tm> {
+        let path = self.impls().super_path(t, s)?;
+        let (j, rest) = path.split_first()?;
+        let mut e = i.supers.get(*j)?.clone();
+        for &n in rest {
+            e = self.impls().follow_ev(st, &e, n)?;
+        }
+        let image = |st: &mut Store, u: &Ty| self.image(st, u);
+        self.ev_dict(st, &image, true, &e)
     }
 
     /// The dictionary evidence gives (`Kernel.evDict`,

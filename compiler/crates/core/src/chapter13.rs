@@ -1476,6 +1476,11 @@ pub struct Impl {
     /// The function it names for each runtime member.
     #[serde(default)]
     pub members: Vec<(String, String)>,
+    /// The evidence that its receiver meets each supertrait of its trait,
+    /// in the trait's order, at its head and under its own parameters and
+    /// bounds (`core.check.evidence`).
+    #[serde(default)]
+    pub supers: Vec<Ev>,
 }
 
 /// The kernel's prelude as the Lean model exports it

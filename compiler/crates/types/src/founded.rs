@@ -1052,11 +1052,13 @@ pub(crate) fn where_evidence(
         .collect()
 }
 
-/// What meets each supertrait with logical members of the trait an
+/// What meets each supertrait, transitively, of the trait an
 /// implementation implements, at its receiver and arguments, under its
-/// bounds: an interface may take those dictionaries (`core.check.trait`),
-/// so the implementation's witness takes them too. Each is the supertrait
-/// and its evidence, `None` where it is not met.
+/// bounds: the implementation carries that evidence
+/// (`core.check.evidence`), and an interface may take the dictionaries of
+/// those with logical members (`core.check.trait`), so the
+/// implementation's witness takes them too. Each is the supertrait and its
+/// evidence, `None` where it is not met.
 pub(crate) fn super_evidence(
     sigs: &Sigs,
     store: &mut crate::ty::Types<'_>,
@@ -1078,18 +1080,6 @@ pub(crate) fn super_evidence(
         assumed: Vec::new(),
     };
     solver.assume(store, &imp.bounds);
-    // a trait whose witness has fields: one with logical members, or a
-    // `where` bound, not on `Self`, of such a trait (`gen.trait.where`)
-    fn logical(sigs: &Sigs, store: &crate::ty::Types<'_>, i: &ItemId, depth: u32) -> bool {
-        sigs.traits.get(i).is_some_and(|t| {
-            t.methods.iter().any(|m| sigs.fns[m.0 as usize].logic)
-                || (depth < 16
-                    && t.bounds.iter().any(|r| {
-                        !matches!(store.kind(r.receiver), Kind::Param(0))
-                            && logical(sigs, store, &r.interface, depth + 1)
-                    }))
-        })
-    }
     // the supertraits, transitively, each at the receiver and the
     // arguments its subtrait gives it
     let mut goals: Vec<TraitApplication> = vec![];
@@ -1118,7 +1108,6 @@ pub(crate) fn super_evidence(
             goals.push(goal);
         }
     }
-    goals.retain(|g| logical(sigs, store, &g.interface, 0));
     goals
         .into_iter()
         .map(|g| (g.interface, solver.evidence(store, &g, 0)))

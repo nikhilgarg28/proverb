@@ -4956,20 +4956,26 @@ fn impls_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> {
                 i.r#trait
             )
         }
-        // Every supertrait is implemented for the type, under the
-        // implementation's own parameters and bounds.
+        // Its evidence proves each supertrait at its head, under its own
+        // parameters and bounds (`core.check.evidence`).
+        need!(
+            i.supers.len() == t.supers.len(),
+            Rule::CheckEvidence,
+            "the implementation of {} gives the wrong number of pieces of supertrait evidence",
+            i.r#trait
+        );
         if !t.supers.is_empty() {
             let under = k.scoped(i.type_params.clone());
             let mut sigma = vec![("Self".to_string(), i.ty.clone())];
             sigma.extend(t.params.iter().cloned().zip(i.args.iter().cloned()));
             let iota = super::kernel::index_names(&t.indices, &i.trait_indices);
-            for s in &t.supers {
+            for (s, e) in t.supers.iter().zip(&i.supers) {
                 let mut s = s.subst(&sigma);
                 s.indices = s.indices.iter().map(|x| x.subst(st, &iota)).collect();
-                if !under.meets(st, &i.ty, &s) {
+                if !under.impls().check_evidence(st, e, &i.ty, &s) {
                     fail!(
-                        Rule::CheckTrait,
-                        "the implementation of {} has no implementation of its supertrait {}",
+                        Rule::CheckEvidence,
+                        "the evidence of the implementation of {} does not prove its supertrait {}",
                         i.r#trait,
                         s.r#trait
                     )
@@ -5018,12 +5024,14 @@ fn impls_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> {
                 .collect();
             let args = i.args.iter().map(|u| under.model_image(st, u)).collect();
             let mut dicts = vec![];
+            // each supertrait dictionary the interface takes is the one its
+            // evidence gives, followed from the trait's own supertraits
             for s in super::kernel::super_dicts_at(t, &i.ty, &i.args) {
-                let image = |st: &mut Store, u: &Ty| under.image(st, u);
-                let Some(w) = under.witness_of(st, &image, true, &i.ty, &s.r#trait, &s.args) else {
+                let w = under.super_dict(st, i, &t.name, &s.r#trait);
+                let Some(w) = w else {
                     fail!(
-                        Rule::CheckTrait,
-                        "the implementation of {} has no implementation of its supertrait {}",
+                        Rule::CheckEvidence,
+                        "the implementation of {} has no evidence for its supertrait {}",
                         i.r#trait,
                         s.r#trait
                     )

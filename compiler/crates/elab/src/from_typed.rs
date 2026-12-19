@@ -2151,9 +2151,22 @@ fn elaborate_with_reads(
             // Its functions take its parameters first, as the typed tree
             // declares them (`core.check.trait`). Its logical members are
             // in its witness.
+            // the evidence that its type meets each supertrait, in the
+            // trait's order (`core.check.evidence`)
+            let mut supers = vec![];
+            for s in env.supertraits.get(path).into_iter().flatten() {
+                let Some((_, r)) = i.super_impls.iter().find(|(p, _)| d.path_of(*p) == s) else {
+                    return unsupported(
+                        d.node,
+                        "an implementation not known to meet its trait's supertraits",
+                    );
+                };
+                supers.push(tys.evidence(st, d.node, r)?);
+            }
             Ok(Elaborated::Impl(c::Impl {
                 // evidence names it by its path (`core.check.evidence`)
                 name: name.clone(),
+                supers,
                 type_params: tys.ty_params(st, d.node, &i.type_params)?,
                 indices: i
                     .indices
