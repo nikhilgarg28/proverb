@@ -1556,6 +1556,7 @@ fn bound_dictionary_uses_fixed_models_in_declaration_order() {
         copy_assocs: vec![],
         assoc_bounds: vec![],
         supers: vec![],
+        super_dicts: vec![],
         members: vec![],
         defaults: vec![],
     };
@@ -1597,6 +1598,6 @@ fn bound_dictionary_uses_fixed_models_in_declaration_order() {
         else {
             panic!("missing dictionary type")
         };
-        assert_eq!(*r#type, dict_ty(st, &tr, me, vec![], expected));
+        assert_eq!(*r#type, dict_ty(st, &tr, me, vec![], expected, vec![]));
     }
 }
