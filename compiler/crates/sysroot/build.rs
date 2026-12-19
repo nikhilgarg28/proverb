@@ -1,6 +1,6 @@
 //! The stamp of the checked standard library: a digest of everything that
 //! can change what `proverb_sysroot::build` makes. That is the standard
-//! library's source (`std/`), every compiler crate whose code runs to make
+//! library's source (`std/` and `foundation/`), every compiler crate whose code runs to make
 //! it, and `Cargo.lock`. A library stored under another stamp is rebuilt,
 //! never used; a change elsewhere (code generation, the driver) keeps it.
 //!
@@ -48,6 +48,7 @@ fn main() {
     let sources = repository.join("std");
     let mut roots = vec![
         sources.clone(),
+        repository.join("foundation"),
         repository.join("litmus-chapter13/prelude.json"),
         compiler.join("Cargo.toml"),
         compiler.join("Cargo.lock"),

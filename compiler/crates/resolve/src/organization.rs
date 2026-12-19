@@ -564,6 +564,7 @@ pub fn read_embedded_script(
 /// Read a standard library from its source texts, given by path relative to
 /// `package`, the directory they are shown under.
 pub(crate) fn read_embedded_standard(
+    name: &str,
     package: PathBuf,
     sources: Vec<(String, String)>,
     cfg: &Configuration,
@@ -575,7 +576,7 @@ pub(crate) fn read_embedded_standard(
     load(
         package,
         Path::new("lib.prvb"),
-        "std",
+        name,
         Some(embedded),
         cfg,
         &mut |_, text| parse_module(text),

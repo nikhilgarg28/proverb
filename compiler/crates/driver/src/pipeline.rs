@@ -416,7 +416,8 @@ fn read_manifest_sources(
 }
 
 /// Add the standard library before the packages: the compiler's own, or
-/// the source directory that `--std` names. Loaded first, its ids are the
+/// the source directory that `--std` names, and before it the compiler's
+/// foundation crate. Loaded first, its ids are the
 /// same in every program (`proverb_resolve::with_std_for_target`).
 fn add_manifest_std(
     options: &Options,
@@ -432,6 +433,11 @@ fn add_manifest_std(
     organization.splice(0..0, standard.modules.into_iter().map(Some));
     parsed.splice(0..0, standard.parsed);
     sources.insert(0, standard.source);
+    // the crate below it, first of all (RFC 0082)
+    let foundation = proverb_resolve::organized_foundation();
+    organization.splice(0..0, foundation.modules.into_iter().map(Some));
+    parsed.splice(0..0, foundation.parsed);
+    sources.insert(0, foundation.source);
     Ok(())
 }
 
@@ -626,7 +632,7 @@ pub fn load_in(
         }
         let inputs = sources
             .iter()
-            .filter(|p| !p.standard || options.standard.is_some())
+            .filter(|p| !p.standard || (options.standard.is_some() && p.name == "std"))
             .flat_map(|p| {
                 p.files
                     .iter()

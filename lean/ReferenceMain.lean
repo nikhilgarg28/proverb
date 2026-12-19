@@ -25,13 +25,23 @@ open Lean Reference
 
 def jstr (s : String) : Json := Json.str s
 
-def resolveCase (kinds : Array String) (tokens : Array Bool) (std : SPackage)
+/-- A case's packages with the libraries every program is resolved with,
+unless it brings its own: `foundation`, then `std` (RFC 0082), before the
+case's own packages, as the compiler's `with_std_for_target` puts them. -/
+def withLibraries (foundation std : SPackage) (pkgs : Array SPackage) : Array SPackage :=
+  let isFoundation (p : SPackage) := p.standard && p.name == "foundation"
+  let isStd (p : SPackage) := p.standard && p.name != "foundation"
+  let all := (if pkgs.any isFoundation then #[] else #[foundation]) ++
+    (if pkgs.any isStd then #[] else #[std]) ++ pkgs
+  all.filter isFoundation ++ all.filter isStd ++ all.filter (!·.standard)
+
+def resolveCase (kinds : Array String) (tokens : Array Bool) (foundation std : SPackage)
     (planned : Array (String × String)) (c : Json) : Except String Json := do
   let name ← c.getObjValAs? String "name"
   let pkgs ← (← c.getObjVal? "packages").getArr?
   let pkgs ← pkgs.mapM (packageOfJson kinds tokens)
   -- the standard library, unless the case is it
-  let all := if pkgs.any (·.standard) then pkgs else #[std] ++ pkgs
+  let all := withLibraries foundation std pkgs
   let (files, unsupported) := Resolve.resolveAll all planned
   let files := files.map fun r => Json.mkObj
     [("package", jstr r.pkg), ("path", jstr r.path),
@@ -52,9 +62,10 @@ def resolve (input : Json) : Except String Json := do
   let planned ← planned.mapM fun p => do
     let p ← p.getArr?
     return (← p[0]!.getStr?, ← p[1]!.getStr?)
+  let foundation ← packageOfJson kinds tokens (← input.getObjVal? "foundation")
   let std ← packageOfJson kinds tokens (← input.getObjVal? "std")
   let cases ← (← input.getObjVal? "cases").getArr?
-  let cases ← cases.mapM (resolveCase kinds tokens std planned)
+  let cases ← cases.mapM (resolveCase kinds tokens foundation std planned)
   return Json.mkObj
     [("codes", Json.arr (Resolve.codes.toArray.map jstr)), ("cases", Json.arr cases)]
 
@@ -73,7 +84,7 @@ def namesIn (files : Array Json) : Except String (Std.HashMap String (Std.HashMa
 def namesOf (c : Json) : Except String (Std.HashMap String (Std.HashMap Nat Types.RDef)) := do
   namesIn (← (← c.getObjVal? "names").getArr?)
 
-def typesCase (kinds : Array String) (tokens : Array Bool) (std : SPackage) (c : Json)
+def typesCase (kinds : Array String) (tokens : Array Bool) (foundation std : SPackage) (c : Json)
     (std32 : Option SPackage := none)
     (stdNames : Std.HashMap String (Std.HashMap Nat Types.RDef) := {}) :
     Except String Json := do
@@ -88,7 +99,7 @@ def typesCase (kinds : Array String) (tokens : Array Bool) (std : SPackage) (c :
   let pkgs ← (← c.getObjVal? "packages").getArr?
   let pkgs ← pkgs.mapM (packageOfJson kinds tokens)
   let selectedStd := if pointerBits == 32 then std32.getD std else std
-  let all := if pkgs.any (·.standard) then pkgs else #[selectedStd] ++ pkgs
+  let all := withLibraries foundation selectedStd pkgs
   let alone ← match c.getObjVal? "alone" with
     | .error _ => pure (pkgs.isEmpty || pkgs.all (·.standard))
     | .ok value => value.getBool?
@@ -120,6 +131,7 @@ def types (input : Json) : Except String Json := do
   let kinds ← kinds.mapM (·.getStr?)
   let tokens ← (← input.getObjVal? "tokens").getArr?
   let tokens ← tokens.mapM (·.getBool?)
+  let foundation ← packageOfJson kinds tokens (← input.getObjVal? "foundation")
   let std ← packageOfJson kinds tokens (← input.getObjVal? "std")
   -- The target-specialized library is shared by cases, rather than
   -- embedding a copy of the whole library in every case's packages.
@@ -131,7 +143,7 @@ def types (input : Json) : Except String Json := do
     | .ok value => namesIn (← value.getArr?)
   let cases ← (← input.getObjVal? "cases").getArr?
   -- each case is checked on its own: in parallel
-  let tasks := cases.map fun c => Task.spawn fun _ => typesCase kinds tokens std c (some std32) stdNames
+  let tasks := cases.map fun c => Task.spawn fun _ => typesCase kinds tokens foundation std c (some std32) stdNames
   let cases ← tasks.mapM Task.get
   return Json.mkObj
     [("codes", Json.arr (Types.codes.toArray.map jstr)), ("cases", Json.arr cases)]
