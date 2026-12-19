@@ -7363,9 +7363,11 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
             let jobs = stage["jobs"].as_u64().unwrap();
             assert!(jobs >= 2);
             if i == 0 {
+                assert_eq!(stage["identity_index_built"], true);
                 assert_eq!(stage["erasure"], 2);
                 assert_eq!(jobs, 8);
             } else if i == 1 {
+                assert_eq!(stage["identity_index_built"], false);
                 assert_eq!(stage["erasure"], 0);
             }
         } else {

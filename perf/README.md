@@ -589,6 +589,12 @@ python3 perf/session.py /path/to/proverb > resident.jsonl
 python3 perf/session.py /path/to/proverb --fresh > fresh.jsonl
 ```
 
+Add `--unchanged` to measure a repeated filtered request without rewriting
+the source file. The first request warms the session. In the remaining
+samples inspect `priority-dispatch.identity_index_built` to see whether
+Core or erasure needed to index declaration names again. Combine with
+`--fresh` to measure the same input across process restarts.
+
 To compare two compilers, keep both sessions open and give them the
 same sequence of edits. Each has a separate package and KV directory.
 Use separate prepared sysroots if the compilers package different

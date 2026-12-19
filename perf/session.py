@@ -176,7 +176,7 @@ def edits(args):
         prefix += f"fn skipped() -> u32 {{ {calls}0u32 }}\n"
         caller = "if leaf() == 0u32 { skipped() } else { leaf() }"
     for i in range(args.samples + 1):
-        value = 10000 + i
+        value = 10000 if args.unchanged else 10000 + i
         if args.edit_many:
             prefix = fillers(value)
         source = (prefix + f"fn leaf() -> u32 {{ {value}u32 }}\n"
@@ -192,7 +192,8 @@ def measure(args, root, jitter, compiler, sysroot=None):
     with contextlib.ExitStack() as stack:
         process = None
         for i, (source, value, pos) in enumerate(edits(args)):
-            (root / "src/lib.prvb").write_text(source)
+            if not args.unchanged or i == 0:
+                (root / "src/lib.prvb").write_text(source)
             start = time.perf_counter_ns()
             if process is None:
                 process = launch(stack, compiler, root, args.jobs, jitter, sysroot, args.verify_incremental)
@@ -207,6 +208,8 @@ def measure(args, root, jitter, compiler, sysroot=None):
                         raise RuntimeError(f"untaken callbacks unexpectedly demanded: {unit}")
             if args.verify_incremental:
                 row["verify_incremental"] = True
+            if args.unchanged:
+                row["unchanged"] = True
             if args.edit_mixed:
                 row["edit_mixed"] = True
             if args.edit_many:
@@ -289,6 +292,8 @@ def main():
     parser.add_argument("--samples", type=int, default=20)
     parser.add_argument("--jobs", type=int, default=2)
     workload = parser.add_mutually_exclusive_group()
+    workload.add_argument("--unchanged", action="store_true",
+                          help="repeat the same filtered request without touching the source")
     workload.add_argument("--edit-mixed", action="store_true",
                           help="cycle literals and bindings, move spans and reverse declarations")
     workload.add_argument("--edit-many", action="store_true",

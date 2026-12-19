@@ -1635,3 +1635,22 @@ with the measured-stage collection filter and `types 1 once`. Counts were
 changed from 29 to 26 errors. Both runs reported the Valgrind brk limit
 warning and completed. These are diagnostic workload measurements, not
 a substitute for the CI Core gate.
+
+### M2-06 · Filtered requests with unchanged input
+
+Compared the release Jitter driver from before the routing change with
+the new driver, alternating which ran first. Both used the same sysroot.
+Use `perf/session.py --unchanged --functions 3000 --samples 40` with
+both paths and two workers. Median time to the report, excluding the
+cold request, went from 76.36 to 76.85 ms for AOT and 83.16 to 85.73 ms
+for Jitter. The candidate was faster in 16 and 20 pairs respectively.
+A preliminary 16-pair run gave 89.69 to 90.52 ms and 83.83 to 86.94 ms.
+There is no demonstrated latency improvement.
+
+The driver built the identity index once per cold filtered test target
+and zero times on repeat requests in both modes. A single-worker
+Callgrind dump for the second AOT request with 1,000 functions went
+from 161,329,285 to 160,748,239 instructions (−0.36%). Both runs
+reported the brk limit warning. The measured change is in session
+orchestration outside the standalone Core benchmark. The differential
+control used 18 functions and four repeat samples in each mode.

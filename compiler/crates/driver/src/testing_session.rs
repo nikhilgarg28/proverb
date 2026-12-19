@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, OnceLock, Weak};
 
 pub(super) fn serve(options: &Options, flags: &HarnessOptions) -> ExitCode {
     let library = match crate::sysroot::load(options.target) {
@@ -175,13 +175,25 @@ impl Target<'_> {
             threads: options.threads,
             requests: source.requests.as_ref(),
         };
-        let mut identities = proverb_core::intern::FxMap::default();
-        if schedule.requests.is_some() {
-            identities.extend(source.origins.iter().flat_map(|o| o.scheduling_keys()));
-        }
+        // Core and erasure may both replay the entire revision. Build the
+        // shared routing index only when a pending job needs its identity.
+        // The borrowed names and adapter mappings belong to this revision.
+        let identities = OnceLock::<proverb_core::intern::FxMap<_, _>>::new();
         let plan = proverb_core::chapter13::check::BodySchedule {
             schedule,
-            identity: &|name| identities.get(name).copied(),
+            identity: &|name| {
+                schedule.requests?;
+                identities
+                    .get_or_init(|| {
+                        source
+                            .origins
+                            .iter()
+                            .flat_map(|o| o.scheduling_keys())
+                            .collect()
+                    })
+                    .get(name)
+                    .copied()
+            },
         };
         let reference = crate::build::proof_reference(source, options, timings, st, program);
         // The first load supplies this target's cache context. A live
@@ -241,7 +253,8 @@ impl Target<'_> {
         if let Some((requests, before)) = source.requests.as_ref().zip(before) {
             let jobs = requests.dispatched();
             timings.stages.push(serde_json::json!({
-                "stage": "priority-dispatch", "ms": 0.0, "jobs": jobs, "erasure": jobs - before
+                "stage": "priority-dispatch", "ms": 0.0, "jobs": jobs, "erasure": jobs - before,
+                "identity_index_built": identities.get().is_some()
             }));
         }
         if let Some(expected) = &reference

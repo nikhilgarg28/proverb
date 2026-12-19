@@ -401,7 +401,10 @@ checking and erasure. The driver uses the current declaration identities
 on each request. The `priority-dispatch` timing entry counts jobs dispatched
 with this priority across the four passes. Its `erasure` field counts
 the subset in erasure, including instances discovered while lowering.
-A reused proof or an unchanged linked image needs no dispatch. The filter
+The `identity_index_built` flag records whether Core or erasure needed
+the shared mapping from body names to declaration identities. Each request
+builds it at most once, on the first lookup. A reused proof or an
+unchanged linked image needs no dispatch. The filter
 cannot remove a checking obligation or change which diagnostic appears first.
 
 With priority requests enabled, elaboration and Core checking index
