@@ -28,93 +28,95 @@ std/cmp/cmp.prvb:
   145:37 r: Ordering
 std/lifetime/lifetime.prvb:
   28:20 s: Snap<Ref<k, T>>
-  51:16 self: Ref<k, T>
-  51:26 value: T
-  104:9 a: State
-  105:9 predicate: State -> Prop
-  106:9 empty: @(..)
-  107:9 live: @(..)
-  108:9 ended: @(..)
-  109:9 conflict: @(..)
-  112:13 arm: @(..)
-  116:13 arm: @(..)
-  120:13 arm: @(..)
-  124:13 arm: @(..)
-  132:25 b: State
-  136:26 a: State
-  139:14 candidate: State
-  159:28 b: State
-  163:29 a: State
-  166:14 candidate: State
-  214:24 b: State
-  217:14 candidate: State
-  250:25 b: State
-  255:14 candidate: State
-  290:9 a: State
-  291:9 b: State
-  292:9 c: State
-  293:9 ab: State
-  294:9 bc: State
-  295:9 result: State
-  296:9 left_inner: @(..)
-  297:9 right_inner: @(..)
-  298:9 left: @(..)
-  299:9 right: @(..)
-  308:30 c: State
-  314:14 candidate: State
-  368:31 c: State
-  374:14 candidate: State
-  428:25 b: State
-  428:35 c: State
-  433:14 candidate: State
-  462:31 c: State
-  468:14 candidate: State
-  522:32 c: State
-  528:14 candidate: State
-  582:26 b: State
-  582:36 c: State
-  588:14 candidate: State
-  618:29 f: State
-  618:39 live: @(..)
-  622:13 arm: @(..)
-  632:13 arm: @(..)
-  642:21 impossible: @(..)
-  645:13 arm: @(..)
-  655:21 impossible: @(..)
-  658:13 arm: @(..)
-  668:21 impossible: @(..)
-  675:17 f: State
-  678:10 f: State
-  678:13 live: @(..)
-  690:19 a: State
-  690:28 b: State
-  706:20 a: State
-  717:19 a: State
-  717:28 b: State
-  720:14 candidate: State
-  740:20 a: State
-  740:29 b: State
-  740:38 c: State
-  745:14 candidate: State
-  771:19 a: State
-  778:25 a: State
-  778:34 b: State
-  778:43 v: @(..)
-  782:13 arm: @(..)
-  789:13 arm: @(..)
-  796:13 arm: @(..)
-  803:13 arm: @(..)
-  813:21 impossible: @(..)
-  835:10 asset: Asset<State>
-  835:17 live: Share<State, asset, State::Live>
-  839:23 s: State
-  839:33 is_live: @(..)
-  840:13 f: State
-  848:5 live: Share<State, asset, s>
-  849:5 is_live: @(..)
-  850:7 e: State
-  850:17 ended: Share<State, asset, a tuple component>
-  851:9 ended: Share<State, asset, State::Ended>
+  48:19 a: Snap<Alive<k>>
+  48:34 b: Snap<Alive<k>>
+  57:16 self: Ref<k, T>
+  57:26 value: T
+  110:9 a: State
+  111:9 predicate: State -> Prop
+  112:9 empty: @(..)
+  113:9 live: @(..)
+  114:9 ended: @(..)
+  115:9 conflict: @(..)
+  118:13 arm: @(..)
+  122:13 arm: @(..)
+  126:13 arm: @(..)
+  130:13 arm: @(..)
+  138:25 b: State
+  142:26 a: State
+  145:14 candidate: State
+  165:28 b: State
+  169:29 a: State
+  172:14 candidate: State
+  220:24 b: State
+  223:14 candidate: State
+  256:25 b: State
+  261:14 candidate: State
+  296:9 a: State
+  297:9 b: State
+  298:9 c: State
+  299:9 ab: State
+  300:9 bc: State
+  301:9 result: State
+  302:9 left_inner: @(..)
+  303:9 right_inner: @(..)
+  304:9 left: @(..)
+  305:9 right: @(..)
+  314:30 c: State
+  320:14 candidate: State
+  374:31 c: State
+  380:14 candidate: State
+  434:25 b: State
+  434:35 c: State
+  439:14 candidate: State
+  468:31 c: State
+  474:14 candidate: State
+  528:32 c: State
+  534:14 candidate: State
+  588:26 b: State
+  588:36 c: State
+  594:14 candidate: State
+  624:29 f: State
+  624:39 live: @(..)
+  628:13 arm: @(..)
+  638:13 arm: @(..)
+  648:21 impossible: @(..)
+  651:13 arm: @(..)
+  661:21 impossible: @(..)
+  664:13 arm: @(..)
+  674:21 impossible: @(..)
+  681:17 f: State
+  684:10 f: State
+  684:13 live: @(..)
+  696:19 a: State
+  696:28 b: State
+  712:20 a: State
+  723:19 a: State
+  723:28 b: State
+  726:14 candidate: State
+  746:20 a: State
+  746:29 b: State
+  746:38 c: State
+  751:14 candidate: State
+  777:19 a: State
+  784:25 a: State
+  784:34 b: State
+  784:43 v: @(..)
+  788:13 arm: @(..)
+  795:13 arm: @(..)
+  802:13 arm: @(..)
+  809:13 arm: @(..)
+  819:21 impossible: @(..)
+  841:10 asset: Asset<State>
+  841:17 live: Share<State, asset, State::Live>
+  845:23 s: State
+  845:33 is_live: @(..)
+  846:13 f: State
+  854:5 live: Share<State, asset, s>
+  855:5 is_live: @(..)
+  856:7 e: State
+  856:17 ended: Share<State, asset, a tuple component>
+  857:9 ended: Share<State, asset, State::Ended>
 std/logical/mod.prvb:
   23:20 a: Nat
   23:28 b: Nat
@@ -465,6 +467,8 @@ std/perm/perm.prvb:
   52:34 b: Snap<Heap>
   58:19 a: Snap<Globals>
   58:34 b: Snap<Globals>
+  100:19 a: Snap<Share<C, asset, stake>>
+  100:34 b: Snap<Share<C, asset, stake>>
 std/prim/i128.prvb:
   338:24 self: i128
   338:30 n: u32

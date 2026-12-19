@@ -35,6 +35,15 @@ gen-assoc/logical-assoc-outputs-variant-3.reject.prvb: P0200
 gen-assoc/logical-assoc-outputs-variant-4.reject.prvb: P0200 P0200
 gen-assoc/permission-head-associated-type.reject.prvb: P0200
 gen-assoc/two-bounds-two-types.reject.prvb: P0200
+gen-equiv-laws/derive-writes-laws.accept.prvb: P0203
+gen-equiv-laws/helper-cycle.reject.prvb: P0225
+gen-equiv-laws/helper-relation.accept.prvb: P0225
+gen-equiv-laws/order-not-symmetric.reject.prvb: P0225
+gen-equiv-laws/parenthesized-relation.accept.prvb: P0225
+gen-equiv-laws/self-proof.reject.prvb: P0225
+gen-exact-equiv/generic-bound.accept.prvb: P0225 P0206 P0225 P0206
+gen-exact-equiv/list.accept.prvb: P0225 P0206
+gen-exact-equiv/rewrite-helper.accept.prvb: P0225 P0206
 gen-impl/concrete-equality-conditional-impls.reject.prvb: P0225
 gen-impl/identity-differs.reject.prvb: P0225
 gen-impl/impl-signature-trait-contract.reject.prvb: P0200
@@ -87,6 +96,7 @@ logic-facts/helper-identity-statement-proofs-variant-4.reject.prvb: P0255 P0200
 logic-fn/create-is-not-a-term.reject.prvb: P0230 P0230
 logic-fn/final-semicolon-no-result-variant-2.reject.prvb: P0270 P0200
 logic-fn/final-semicolon-no-result.reject.prvb: P0200
+logic-fn/higher-order-parameter-domains.reject.prvb: P0200
 logic-fn/logical-body-abstract-type.reject.prvb: P0200
 logic-fn/logical-conditionals-branch-facts-variant-3.reject.prvb: P0200
 logic-fn/logical-conditionals-branch-facts-variant-5.reject.prvb: P0200 P0200
@@ -150,10 +160,11 @@ perm-charter/charter-steps-borrow-records-variant-4.reject.prvb: P0202
 perm-charter/charter-steps-borrow-records-variant-5.reject.prvb: P0230 P0200
 perm-charter/charter-steps-construct-records-variant-2.reject.prvb: P0200
 perm-charter/charter-steps-transfer-records-variant-3.reject.prvb: P0200
-perm-charter/generic-charter-records-variant-3.reject.prvb: P0203
+perm-charter/generic-charter-records-variant-3.reject.prvb: P0225 P0203
 perm-charter/generic-charter-records-variant-4.reject.prvb: P0200
 perm-charter/inherent-charter-contract-variant-4.reject.prvb: P0200 P0200
 perm-charter/inherent-charter-owner-index-variant-3.reject.prvb: P0200
+perm-charter/opaque-keys-asset-variant-3.reject.prvb: P0225
 perm-charter/opaque-keys-asset-variant-4.reject.prvb: P0200
 perm-charter/terminal-conditional-charter-arms-variant-2.reject.prvb: P0200 P0201 P0201
 perm-charter/terminal-conditional-charter-arms.accept.prvb: P0201 P0201
@@ -203,14 +214,16 @@ perm-deed/wrapper-keeps-declared-index-variant-7.reject.prvb: P0200 P0200
 perm-deed/wrapper-keeps-declared-index-variant-8.reject.prvb: P0200 P0200
 perm-fungible/concrete-fungible-law-records-variant-2.reject.prvb: P0200
 perm-fungible/concrete-fungible-law-records.reject.prvb: P0200 P0200
-perm-fungible/opaque-permission-contract-variant-2.reject.prvb: P0200
+perm-fungible/opaque-permission-contract-variant-2.reject.prvb: P0266 P0266 P0266 P0200
 perm-fungible/opaque-permission-contract-variant-3.accept.prvb: P0200
 perm-fungible/opaque-permission-contract-variant-4.reject.prvb: P0200
 perm-fungible/opaque-permission-contract-variant-5.reject.prvb: P0200
 perm-fungible/opaque-permission-contract.accept.prvb: P0200
 perm-fungible/pure-fungible-snapshot-equality-variant-3.reject.prvb: P0202
 perm-fungible/pure-fungible-snapshot-equality-variant-4.reject.prvb: P0202
+perm-fungible/record-requirement-fungible-variant-3.reject.prvb: P0266
 perm-fungible/record-requirement-fungible-variant-4.reject.prvb: P0200
+perm-fungible/record-requirement-law-bounds-variant-2.reject.prvb: P0266
 perm-fungible/unit-fungible-witness-variant-2.reject.prvb: P0200 P0202 P0200 P0202 P0202
 perm-fungible/unit-fungible-witness.accept.prvb: P0202 P0202
 perm-record/charter-bounded-permission.accept.prvb: P0200 P0200
@@ -224,9 +237,12 @@ perm-record/packed-permissions-opaque-index-variant-2.reject.prvb: P0200 P0200
 perm-record/packed-permissions-opaque-index-variant-3.reject.prvb: P0200 P0200
 perm-record/packed-permissions-opaque-index.accept.prvb: P0200 P0200
 perm-record/shared-permission-relays-record-variant-2.reject.prvb: P0202
+perm-record/shared-permission-tuples-variant-3.reject.prvb: P0266
 perm-record/struct-with-indices.reject.prvb: P0201
+perm-struct/entry-runtime-type.reject.prvb: P0266
 perm-struct/erase-runtime-parameter.reject.prvb: P0265
 perm-struct/index-expression.reject.prvb: P0201
+perm-struct/logic-reference-receiver.reject.prvb: P0269
 perm-struct/phantom-runtime-field.reject.prvb: P0264
 perm-struct/remains-linear-dropped.reject.prvb: P0216
 range-loops/range-ends-differ.reject.prvb: P0200
@@ -273,6 +289,8 @@ types-logical/model-observations-visibility-variant-2.reject.prvb: P0204
 types-logical/model-observations-visibility-variant-4.reject.prvb: P0204
 types-logical/model-observations-visibility-variant-7.reject.prvb: P0204
 types-logical/model-observations-visibility-variant-8.reject.prvb: P0204
+types-logical/model-observers-fixed-variant-2.reject.prvb: P0200
+types-logical/model-observers-fixed.reject.prvb: P0200
 types-logical/models-resolved-place-variant-3.reject.prvb: P0204
 types-logical/nested-through-negative.reject.prvb: P0239
 types-logical/opaque-fields-visibility-variant-2.reject.prvb: P0200

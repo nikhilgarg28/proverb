@@ -53,11 +53,13 @@ The optional `demo` feature provides the example compiler.
    pinned revision and publishes one aligned address in that process.
    A promoted object makes the parent load any missing data independently.
    Later children inherit the parent's allocations by copy on write.
-   The parent binds each distinct table target to a lazy gate before
-   prelinking. This keeps recursive lookups out of the ORC generator.
-   Table bytes and relocation lists travel only on first import.
-   Relocations are
-   ordered, disjoint byte offsets and revision-local function names.
+   Table bytes and relocation lists travel only on first import. The worker
+   builds a data-only ELF object whose relocations import lazy call gates.
+   ORC resolves those imports after the generator returns. ORC cannot
+   load a segment aligned beyond a page. For tables aligned above 4096
+   bytes the worker prebinds their gates and patches the allocation on
+   first use. Each relocation names a revision-local function
+   and specifies a byte offset. The offsets are ordered and disjoint.
    The driver checks those names together before starting a worker.
    The image writes lazy gate addresses, so linking a table never
    materializes a function body. Both use one namespace. Objects import
@@ -79,6 +81,22 @@ The optional `demo` feature provides the example compiler.
    Keep transactions short and revalidate inputs before using cached results.
    See the [storage contract](store/README.md). The engine omits LMDB by
    default. Enable its `lmdb` feature to use `jitter::store::Lmdb`.
+
+An embedder that replaces the compiler service on each revision can keep
+one `isolate::ImageFactory` on the same runtime. Its `prepare` method
+forks a fresh image for the supplied pool and snapshot. Only the blank
+worker survives between requests. Changing the executable path, timing
+mode or address-space limit starts a new worker. Keep the executable at
+that path and its environment fixed for the lifetime of the factory.
+
+The scheduler serves queued demand before queued prefetch. When every
+slot on a shard is busy, the next demand can still join an in-flight
+request for the same artifact, including a prefetch. Both callers receive
+the same success or failure. A distinct demand waits at the head of the
+queue until a slot opens. This holds at most one additional job per shard
+outside the bounded channels. If demand joins before a compiler request
+is dispatched, a cache miss goes to the compiler at demand priority.
+An already dispatched compiler request keeps its priority and runs once.
 
 A test that exhausts its budget returns an error carrying
 [`isolate::TestTimeout`](src/isolate/mod.rs). The budget starts after

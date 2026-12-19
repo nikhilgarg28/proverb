@@ -1,0 +1,350 @@
+"""Measure development test sessions and validate the result of each edit."""
+import argparse
+import contextlib
+import json
+import math
+import os
+from pathlib import Path
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+
+
+def launch(stack, compiler, root, jobs, jitter, sysroot, verify):
+    env = dict(os.environ, PROVERB_KV_DIR=str(root / "kv"))
+    if sysroot is not None:
+        env["PROVERB_SYSROOT"] = str(sysroot)
+    log = stack.enter_context((root / "stderr").open("w"))
+    args = [compiler, "test", "--session", "--timings", "-j", str(jobs)]
+    if verify:
+        args.append("--verify-incremental")
+    if jitter:
+        args.append("--jitter")
+    process = stack.enter_context(subprocess.Popen(
+        args + ["report"], cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=log, text=True, env=env,
+    ))
+    return process
+
+
+def request(process, revision, start, expected, jitter):
+    print("run", file=process.stdin, flush=True)
+    report = None
+    for line in process.stdout:
+        now = time.perf_counter_ns()
+        event = json.loads(line)
+        if event.get("event") == "finished":
+            if report is not None or event.get("code") != expected or event.get("name") != "report":
+                raise RuntimeError(event)
+            report = now
+        if event.get("event") == "revision-complete":
+            if report is None or event["revision"] != revision or event["success"]:
+                raise RuntimeError(event)
+            stages = event["stages"]
+            if any(s["stage"] == "jitter-unit" for s in stages) != jitter:
+                raise RuntimeError("unexpected execution path")
+            return dict(result_ms=(report-start)/1e6, complete_ms=(now-start)/1e6,
+                        stages=stages)
+    raise RuntimeError(f"driver stopped with status {process.wait()}")
+
+
+def mixed_edits(args):
+    # The ordinal names a stable function even as its position changes.
+    count = args.functions - 2
+    width = len(str(count))
+    values = [10**width + 2*k for k in range(count)]
+    order = list(range(count))
+    chosen = 0
+    for i in range(args.samples + 1):
+        if i and i % 13 == 0:
+            order.reverse()
+        if i and i % 4 == 0:
+            chosen = (chosen + 1) % count
+        if i:
+            edited = chosen if i % 3 else (chosen + 1) % count
+            values[edited] ^= 1
+        gap = " " * ((i // 7) % 2)
+        functions = "".join(f"fn val{k:0{width}}() -> u32 {{ {values[k]}u32 }}\n"
+                            for k in order)
+        caller = f"fn caller() -> u32 {{ val{chosen:0{width}}() }}\n"
+        report = "#[test] fn report() -> Result<(),u32> { Err(caller()) }\n"
+        yield gap + functions + caller + report, values[chosen], None
+
+
+def check_mixed_replay(row):
+    # On edits that change only a literal, even a Core store reset
+    # should leave the other typed exports reusable in both targets.
+    i = row["sample"]
+    if i % 4 and i % 7 and i % 13:
+        counts = [(s["reused"], s["recomputed"]) for s in row["stages"]
+                  if s["stage"] == "typed-export"]
+        n = row["functions"]
+        if counts != [(n - 2, 1), (n, 1)]:
+            raise RuntimeError(f"sample {i} expected one changed export per target, got {counts}")
+
+
+def edits(args):
+    if args.edit_mixed:
+        yield from mixed_edits(args)
+        return
+    if args.edit_signature:
+        prefix = "".join(f"fn unused_{i}() -> u32 {{ {i}u32 }}\n"
+                         for i in range(args.functions - 2))
+        for i in range(args.samples + 1):
+            ty, arg = ("bool", "true") if i % 2 else ("u32", "42u32")
+            value = 10000 + i
+            source = (prefix + f"fn leaf(_x:{ty}) -> u32 {{ {value}u32 }}\n"
+                      f"#[test] fn report() -> Result<(),u32> {{ Err(leaf({arg})) }}\n")
+            yield source, value, None
+        return
+    if args.edit_predicates:
+        bounds = [10] * (args.functions - 1)
+        last = len(bounds) - 1
+        for i in range(args.samples + 1):
+            pos = (0, last, last, 0)[(i - 1) % 4]
+            bounds[pos] = 11 if bounds[pos] == 10 else 10
+            source = "".join(f"logic fn p{k}(n: Nat) -> Prop {{ n < {n} }}\n"
+                             for k, n in enumerate(bounds))
+            yield source + "#[test] fn report() -> Result<(),u32> { Err(73u32) }\n", 73, pos
+        return
+    if args.edit_generic_body:
+        prefix = ("fn identity<T>(x: T) -> T { x }\n"
+                  + "".join(f"fn unused_{i}<T>(x: T) -> T {{ identity(x) }}\n"
+                            for i in range(args.functions - 3)))
+        for i in range(args.samples + 1):
+            value = 10000 + i
+            source = (prefix + f"fn leaf<T>(_x: T) -> u32 {{ identity({value}u32) }}\n"
+                      "#[test] fn report() -> Result<(),u32> { Err(leaf(true)) }\n")
+            yield source, value, None
+        return
+    if args.call_chain:
+        callers = "".join(f"fn hop_{k}() -> u32 {{ hop_{k-1}() }}\n"
+                          for k in range(1, args.functions - 1))
+        for i in range(args.samples + 1):
+            value = 10000 + i
+            source = (f"fn hop_0() -> u32 {{ {value}u32 }}\n" + callers
+                      + "#[test] fn report() -> Result<(),u32> "
+                      + f"{{ Err(hop_{args.functions-2}()) }}\n")
+            yield source, value, None
+        return
+    extras = args.functions - 3 - int(bool(args.untaken)) - int(args.edit_generic_edge)
+    before, after = "identity(" * args.call_depth, ")" * args.call_depth
+
+    def fillers(literal=None):
+        return "".join(f"fn unused_{i}() -> u32 {{ {before}{i if literal is None else literal}u32{after} }}\n"
+                       for i in range(extras))
+
+    if args.callbacks:
+        prefix = ("fn mask(x:i16) -> i16 { x | 1i16 }\n"
+                  "fn apply(f:fn(i16)->i16, x:i16) -> i16 { f(x) }\n")
+        prefix += "".join(f"fn unused_{i}() -> i16 {{ apply(mask, {i % 32768}i16) }}\n"
+                          for i in range(extras - 2))
+    else:
+        prefix = "" if args.edit_many else fillers()
+    if args.edit_static:
+        for i in range(args.samples + 1):
+            value = 10000 + i
+            source = (prefix + f"static DATA: u32 = {value}u32;\n"
+                      "fn leaf() -> u32 { DATA }\n"
+                      "fn caller() -> u32 { leaf() }\n"
+                      "#[test] fn report() -> Result<(),u32> { Err(caller()) }\n")
+            yield source, value, None
+        return
+    if args.edit_generic_edge:
+        # A previous root already requested this exact specialization.
+        prefix += ("fn identity<T>(x:T) -> T { x }\n"
+                   "fn anchor() -> u32 { identity(1u32) }\n")
+        for i in range(args.samples + 1):
+            value = 10000 + i
+            expr = f"identity({value}u32)" if i % 2 else f"{value}u32"
+            yield (prefix + f"fn leaf() -> u32 {{ {expr} }}\n"
+                   "#[test] fn report() -> Result<(),u32> { Err(leaf()) }\n"), value, None
+        return
+    if args.edit_caller:
+        for i in range(args.samples + 1):
+            value = 10000 + i
+            source = (prefix + "fn identity(n:u32) -> u32 { n }\n"
+                      f"fn leaf() -> u32 {{ identity({value}u32) }}\n"
+                      "#[test] fn report() -> Result<(),u32> { Err(leaf()) }\n")
+            yield source, value, None
+        return
+    caller = "leaf()"
+    if args.untaken:
+        calls = "".join(f"let _ = unused_{i}(); " for i in range(args.untaken))
+        prefix += f"fn skipped() -> u32 {{ {calls}0u32 }}\n"
+        caller = "if leaf() == 0u32 { skipped() } else { leaf() }"
+    for i in range(args.samples + 1):
+        value = 10000 if args.unchanged else 10000 + i
+        if args.edit_many:
+            prefix = fillers(value)
+        source = (prefix + f"fn leaf() -> u32 {{ {value}u32 }}\n"
+                  f"fn caller() -> u32 {{ {caller} }}\n"
+                  "#[test] fn report() -> Result<(),u32> { Err(caller()) }\n")
+        yield source, value, None
+
+
+def measure(args, root, jitter, compiler, sysroot=None):
+    (root / "src").mkdir(parents=True)
+    (root / "Proverb.toml").write_text('[package]\nname = "suite"\n')
+    mode = "jitter" if jitter else "aot"
+    with contextlib.ExitStack() as stack:
+        process = None
+        for i, (source, value, pos) in enumerate(edits(args)):
+            if not args.unchanged or i == 0:
+                (root / "src/lib.prvb").write_text(source)
+            start = time.perf_counter_ns()
+            if process is None:
+                process = launch(stack, compiler, root, args.jobs, jitter, sysroot, args.verify_incremental)
+            row = request(process, 1 if args.fresh else i+1, start, value, jitter)
+            row.update(mode=mode, fresh=args.fresh, functions=args.functions,
+                       jobs=args.jobs, sample=i, expected=value, untaken=args.untaken)
+            if args.callbacks:
+                row["callbacks"] = True
+                if jitter:
+                    unit = next(s for s in row["stages"] if s["stage"] == "jitter-unit")
+                    if unit["eligible"] - unit["resolved"] < args.untaken + 3:
+                        raise RuntimeError(f"untaken callbacks unexpectedly demanded: {unit}")
+            if args.verify_incremental:
+                row["verify_incremental"] = True
+            if args.unchanged:
+                row["unchanged"] = True
+            if args.edit_mixed:
+                row["edit_mixed"] = True
+            if args.edit_many:
+                row["edit_many"] = True
+            if args.call_chain:
+                row["call_chain"] = True
+            if args.edit_static:
+                row["edit_static"] = True
+            if args.edit_signature:
+                row["edit_signature"] = True
+            if args.edit_generic_body:
+                row["edit_generic_body"] = True
+            if args.edit_generic_edge:
+                row["edit_generic_edge"] = True
+            if args.edit_caller:
+                row["edit_caller"] = True
+                row["call_depth"] = args.call_depth
+            if pos is not None:
+                row["predicate_index"] = pos
+            status = Path(f"/proc/{process.pid}/status")
+            if status.is_file():
+                for line in status.read_text().splitlines():
+                    if line.startswith("VmHWM:"):
+                        row["driver_peak_kib"] = int(line.split()[1])
+            if args.fresh or i == args.samples:
+                process.stdin.close()
+                # The guest deliberately returns the edited value via Err.
+                if process.wait() != 1:
+                    raise RuntimeError("driver did not report the expected failing test")
+                stack.close()
+                process = None
+            yield row
+
+
+def compare(args, root, jitter):
+    mode = "jitter" if jitter else "aot"
+    versions = {"candidate": (args.compiler, None)}
+    if args.baseline:
+        versions["baseline"] = (args.baseline, args.baseline_sysroot)
+    times = {name: [] for name in versions}
+    with contextlib.ExitStack() as stack:
+        runs = {}
+        for name, (compiler, sysroot) in versions.items():
+            run = measure(args, root / name, jitter, compiler, sysroot)
+            runs[name] = stack.enter_context(contextlib.closing(run))
+        for sample in range(args.samples + 1):
+            # Alternate the first driver. Never time concurrent requests.
+            for name in (reversed(runs) if sample % 2 else runs):
+                try:
+                    row = next(runs[name])
+                except Exception:
+                    log = root / name / "stderr"
+                    if log.exists():
+                        print(log.read_text()[-2000:], file=sys.stderr)
+                    raise
+                if name == "candidate" and args.edit_mixed and args.verify_incremental and not args.fresh:
+                    check_mixed_replay(row)
+                if args.baseline:
+                    row["version"] = name
+                print(json.dumps(row), flush=True)
+                if sample:
+                    times[name].append(row["result_ms"])
+    for name, values in times.items():
+        p95 = sorted(values)[math.ceil(0.95 * len(values))-1]
+        label = f"{mode} {name}" if args.baseline else mode
+        print(label, f"median {statistics.median(values):.2f} ms",
+              f"p95 {p95:.2f} ms", file=sys.stderr)
+    if args.baseline:
+        deltas = [a - b for a, b in zip(times["candidate"], times["baseline"], strict=True)]
+        print(mode, f"median paired difference {statistics.median(deltas):+.2f} ms",
+              f"candidate faster in {sum(d < 0 for d in deltas)}/{len(deltas)}", file=sys.stderr)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("compiler", type=Path)
+    parser.add_argument("--baseline", type=Path, help="alternate edits with this compiler")
+    parser.add_argument("--baseline-sysroot", type=Path, help="override PROVERB_SYSROOT for the baseline")
+    parser.add_argument("--functions", type=int, default=10000)
+    parser.add_argument("--samples", type=int, default=20)
+    parser.add_argument("--jobs", type=int, default=2)
+    workload = parser.add_mutually_exclusive_group()
+    workload.add_argument("--unchanged", action="store_true",
+                          help="repeat the same filtered request without touching the source")
+    workload.add_argument("--edit-mixed", action="store_true",
+                          help="cycle literals and bindings, move spans and reverse declarations")
+    workload.add_argument("--edit-many", action="store_true",
+                          help="edit the leaf and all uncalled literal functions")
+    workload.add_argument("--edit-predicates", action="store_true",
+                          help="alternate first and last predicate edits with a fixed test")
+    workload.add_argument("--call-chain", action="store_true",
+                          help="execute a chain of unchanged callers above an edited leaf")
+    workload.add_argument("--edit-signature", action="store_true",
+                          help="alternate a leaf parameter and its caller between bool and u32")
+    workload.add_argument("--edit-static", action="store_true",
+                          help="change a static initializer read through an unchanged caller")
+    workload.add_argument("--edit-generic-body", action="store_true",
+                          help="change only a literal inside a generic caller")
+    workload.add_argument("--edit-generic-edge", action="store_true",
+                          help="add and remove a call to an already requested specialization")
+    workload.add_argument("--edit-caller", action="store_true",
+                          help="edit the argument passed to a separate function")
+    workload.add_argument("--untaken", type=int, default=0,
+                          help="call this many functions behind an untaken branch")
+    parser.add_argument("--callbacks", action="store_true",
+                        help="give --untaken bodies a callback address and a signed literal")
+    parser.add_argument("--call-depth", type=int, default=0,
+                        help="nest calls in each unchanged function with --edit-caller")
+    parser.add_argument("--verify-incremental", action="store_true",
+                        help="also check incremental results against fresh compiler work")
+    parser.add_argument("--fresh", action="store_true")
+    args = parser.parse_args()
+    args.compiler = args.compiler.resolve(strict=True)
+    if args.baseline:
+        args.baseline = args.baseline.resolve(strict=True)
+    if args.baseline_sysroot:
+        if not args.baseline:
+            parser.error("--baseline-sysroot requires --baseline")
+        args.baseline_sysroot = args.baseline_sysroot.resolve()
+    if args.functions < 3 or args.samples < 1 or args.jobs < 1:
+        parser.error("need at least three functions, one sample and one job")
+    if args.edit_mixed and args.functions < 4:
+        parser.error("--edit-mixed needs at least four functions")
+    if args.edit_generic_edge and args.functions < 4:
+        parser.error("--edit-generic-edge needs at least four functions")
+    if args.call_depth < 0 or (args.call_depth and not args.edit_caller):
+        parser.error("--call-depth requires --edit-caller and a nonnegative depth")
+    if args.untaken < 0 or (args.untaken and args.untaken + 4 > args.functions):
+        parser.error("the untaken calls plus four functions must fit in --functions")
+    if args.callbacks and (not args.untaken or args.untaken + 6 > args.functions):
+        parser.error("--callbacks needs --untaken and room for two extra helpers")
+    for jitter in [False, True]:
+        with tempfile.TemporaryDirectory() as directory:
+            compare(args, Path(directory), jitter)
+
+
+if __name__ == "__main__":
+    main()

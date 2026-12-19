@@ -570,36 +570,51 @@ impl Kernel<'_> {
 // ---------------------------------------------------------------------------
 // The kernel's constants for the trait value types of a program
 
-/// Every trait value type inside a type, itself included (`anyNodes`).
-fn any_nodes<'t>(t: &'t Ty, out: &mut Vec<&'t Ty>) {
+/// Trait values and tuples with proof positions in written types,
+/// including nested ones (`admissionNodes`).
+fn admission_nodes<'t>(t: &'t Ty, out: &mut Vec<&'t Ty>) {
     match t {
         Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => {
-            any_nodes(t, out)
+            admission_nodes(t, out)
         }
-        Ty::Tuple { elems: ts, .. } | Ty::Named { args: ts, .. } | Ty::Assoc { args: ts, .. } => {
-            ts.iter().for_each(|t| any_nodes(t, out))
+        Ty::Tuple { elems, proofs } => {
+            if !proofs.is_empty() {
+                out.push(t);
+            }
+            elems.iter().for_each(|t| admission_nodes(t, out));
+        }
+        Ty::Named { args: ts, .. } | Ty::Assoc { args: ts, .. } => {
+            ts.iter().for_each(|t| admission_nodes(t, out))
         }
         Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
-            params.iter().for_each(|t| any_nodes(t, out));
-            any_nodes(ret, out)
+            params.iter().for_each(|t| admission_nodes(t, out));
+            admission_nodes(ret, out)
         }
         Ty::Any { binders, body, .. } => {
             out.push(t);
             for b in binders {
                 for e in &b.0 {
-                    e.1.iter().for_each(|t| any_nodes(t, out));
+                    e.1.iter().for_each(|t| admission_nodes(t, out));
                 }
             }
-            any_nodes(body, out)
+            admission_nodes(body, out)
         }
         _ => {}
     }
 }
 
+// Visit in model order and retain only types with work for admission.
+// In particular, a body with many ordinary locals needs no temporary list.
+fn collect<'t>(types: impl IntoIterator<Item = &'t Ty>, out: &mut Vec<&'t Ty>) {
+    for ty in types {
+        admission_nodes(ty, out);
+    }
+}
+
 fn target_tys<'t>(f: &'t Target, out: &mut Vec<&'t Ty>) {
-    out.extend(&f.types);
+    collect(&f.types, out);
     if let super::Callee::Member { args, .. } = &f.callee {
-        out.extend(args);
+        collect(args, out);
     }
 }
 
@@ -607,14 +622,14 @@ fn rval_tys<'t>(r: &'t RVal, out: &mut Vec<&'t Ty>) {
     match r {
         RVal::Use {
             o: Operand::FnAddr { types, .. },
-        } => out.extend(types),
+        } => collect(types, out),
         RVal::Call { f, .. } => target_tys(f, out),
         RVal::Struct { ty, .. } | RVal::Variant { ty, .. } | RVal::Array { elem: ty, .. } => {
-            out.push(ty)
+            admission_nodes(ty, out)
         }
         RVal::AnyMk { ty, witnesses, .. } => {
-            out.push(ty);
-            out.extend(witnesses)
+            admission_nodes(ty, out);
+            collect(witnesses, out)
         }
         _ => {}
     }
@@ -625,7 +640,7 @@ fn stmt_tys<'t>(mut s: &'t Stmt, out: &mut Vec<&'t Ty>) {
     loop {
         s = match s {
             Stmt::Var { ty, rest, .. } => {
-                out.push(ty);
+                admission_nodes(ty, out);
                 rest
             }
             Stmt::Assign { r, rest, .. } => {
@@ -637,6 +652,7 @@ fn stmt_tys<'t>(mut s: &'t Stmt, out: &mut Vec<&'t Ty>) {
             | Stmt::Destruct { rest, .. }
             | Stmt::Pack { rest, .. }
             | Stmt::Select { rest, .. }
+            | Stmt::SelectVal { rest, .. }
             | Stmt::EndE { rest, .. }
             | Stmt::Clear { rest, .. }
             | Stmt::Bind { rest, .. }
@@ -659,19 +675,31 @@ fn stmt_tys<'t>(mut s: &'t Stmt, out: &mut Vec<&'t Ty>) {
                 rest
             }
             Stmt::OpenAny { ty, body, .. } => {
-                out.push(ty);
+                admission_nodes(ty, out);
                 body
             }
-            _ => return,
+            Stmt::Jump { .. }
+            | Stmt::Continue { .. }
+            | Stmt::Break { .. }
+            | Stmt::Ret { .. }
+            | Stmt::RetPlaces { .. }
+            | Stmt::Absurd { .. } => return,
         };
     }
 }
 
-fn sig_tys<'t>(sig: &'t FnSig, out: &mut Vec<&'t Ty>) {
-    out.extend(sig.params.iter().map(|q| &q.1.1));
-    match &sig.ret {
-        FnResult::Owned { ty } => out.push(ty),
-        FnResult::Places { components } => out.extend(components.iter().map(|c| &c.1)),
+impl FnSig {
+    /// Parameter types followed by the owned result or each place result.
+    pub(super) fn signature_types(&self) -> impl Iterator<Item = &Ty> {
+        let (owned, places): (_, &[(bool, Ty)]) = match &self.ret {
+            FnResult::Owned { ty } => (Some(ty), &[]),
+            FnResult::Places { components } => (None, components),
+        };
+        self.params
+            .iter()
+            .map(|q| &q.1.1)
+            .chain(owned)
+            .chain(places.iter().map(|c| &c.1))
     }
 }
 
@@ -679,40 +707,54 @@ fn sig_tys<'t>(sig: &'t FnSig, out: &mut Vec<&'t Ty>) {
 /// writes (`core.any.kernel`), one per skeleton (`Program.withAnyTypes`). A skeleton does not change under
 /// substitution, so the types a program writes give every constant its
 /// checking needs. A program that writes no trait value type is itself.
-pub fn with_any_types<'p>(st: &mut Store, p: &'p Program) -> Cow<'p, Program> {
-    let functions = super::functions::Functions::new(p);
-    with_functions(st, p, &functions)
-}
-
-pub(super) fn with_functions<'p>(
+pub(super) fn prepare_types<'p>(
+    functions: &super::functions::Functions,
     st: &mut Store,
     p: &'p Program,
-    functions: &super::functions::Functions,
-) -> Cow<'p, Program> {
-    let mut tys = vec![];
+) -> super::check::Chk<Cow<'p, Program>> {
+    let mut nodes = vec![];
     for (_, sig) in functions.signatures() {
-        sig_tys(sig, &mut tys);
+        collect(sig.signature_types(), &mut nodes);
     }
     for d in &p.structs {
-        tys.extend(d.fields.iter().map(|f| &f.1));
+        collect(d.fields.iter().map(|f| &f.1), &mut nodes);
     }
     for d in &p.enums {
-        tys.extend(d.variants.iter().flat_map(|v| &v.1));
+        collect(d.variants.iter().flat_map(|v| &v.1), &mut nodes);
     }
     for t in &p.traits {
         for m in &t.members {
-            sig_tys(&m.1, &mut tys);
+            collect(m.1.signature_types(), &mut nodes);
         }
     }
-    tys.extend(p.impls.iter().map(|i| &i.ty));
-    tys.extend(p.statics.iter().map(|d| &d.ty));
+    collect(p.impls.iter().map(|i| &i.ty), &mut nodes);
+    collect(p.statics.iter().map(|d| &d.ty), &mut nodes);
     for body in functions.bodies() {
-        stmt_tys(body, &mut tys);
+        stmt_tys(body, &mut nodes);
     }
-    let mut nodes = vec![];
-    tys.into_iter().for_each(|t| any_nodes(t, &mut nodes));
+    // Check the structural part even when there is no constructor. The
+    // literal checks the propositions after instantiating earlier fields.
+    for t in &nodes {
+        if let Ty::Tuple { elems, proofs } = t
+            && (!proofs.windows(2).all(|w| w[0] < w[1])
+                || !proofs.iter().all(|&i| {
+                    matches!(
+                        elems.get(i),
+                        Some(Ty::Logical {
+                            ty: LogicalTy::Ty { .. }
+                        })
+                    )
+                }))
+        {
+            return Err(super::error::CoreError::new(
+                super::error::Rule::TypesTupleDependent,
+                "proof positions must be increasing indices of logical terms",
+            ));
+        }
+    }
+    nodes.retain(|t| matches!(t, Ty::Any { .. }));
     if nodes.is_empty() {
-        return Cow::Borrowed(p);
+        return Ok(Cow::Borrowed(p));
     }
     let k = Kernel::new(st, p);
     let mut defs: Vec<Definition> = vec![];
@@ -728,7 +770,7 @@ pub(super) fn with_functions<'p>(
     }
     let mut p = p.clone();
     p.definitions.extend(defs);
-    Cow::Owned(p)
+    Ok(Cow::Owned(p))
 }
 
 // ---------------------------------------------------------------------------
@@ -747,6 +789,7 @@ fn opened_scope(st: &mut Store, mut s: &Stmt, out: &mut Vec<TyParam>) {
             | Stmt::Destruct { rest, .. }
             | Stmt::Pack { rest, .. }
             | Stmt::Select { rest, .. }
+            | Stmt::SelectVal { rest, .. }
             | Stmt::EndE { rest, .. }
             | Stmt::Clear { rest, .. }
             | Stmt::Bind { rest, .. }
@@ -790,7 +833,12 @@ fn opened_scope(st: &mut Store, mut s: &Stmt, out: &mut Vec<TyParam>) {
                 }
                 body
             }
-            _ => return,
+            Stmt::Jump { .. }
+            | Stmt::Continue { .. }
+            | Stmt::Break { .. }
+            | Stmt::Ret { .. }
+            | Stmt::RetPlaces { .. }
+            | Stmt::Absurd { .. } => return,
         };
     }
 }

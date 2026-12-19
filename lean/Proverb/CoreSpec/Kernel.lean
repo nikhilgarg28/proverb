@@ -2946,6 +2946,9 @@ def decls (P : Program) : Decls KTm KTy where
   norm := normTy P
 
 def oracle (P : Program) : Oracle KTm KTy where
+  proofType L
+    | .ty A => accepted (check P L A (.ty (.sort 0)))
+    | _ => false
   hasType L t A := accepted (check P L t A)
   conv L _ A B := accepted (convertible P L A B)
   same L a b := accepted (sameIn P L a b)
@@ -3350,14 +3353,28 @@ def Program.fill (P : Program) : Chk (List (String × List (Nat × KTm))) :=
 
 /-! ### The kernel's constants for the trait value types of a program -/
 
-/-- Every trait value type inside a type, itself included. -/
-partial def anyNodes : Ty → List Ty
-  | .ptr t | .slice t | .array t _ => anyNodes t
-  | .tuple ts .. | .named _ ts _ | .assoc _ _ ts _ => ts.flatMap anyNodes
-  | .fnPtr _ ps r | .externFn ps r => ps.flatMap anyNodes ++ anyNodes r
+/-- Collect the trait values and tuples with proof positions in written
+types, including nested ones. -/
+partial def admissionNodes : Ty → List Ty
+  | .ptr t | .slice t | .array t _ => admissionNodes t
+  | T@(.tuple ts ps) =>
+    let rest := ts.flatMap admissionNodes
+    if ps.isEmpty then rest else T :: rest
+  | .named _ ts _ | .assoc _ _ ts _ => ts.flatMap admissionNodes
+  | .fnPtr _ ps r | .externFn ps r => ps.flatMap admissionNodes ++ admissionNodes r
   | T@(.any bs _ body) =>
-    T :: (bs.flatMap fun b => b.1.flatMap fun e => e.2.flatMap anyNodes) ++ anyNodes body
+    T :: (bs.flatMap fun b => b.1.flatMap fun e => e.2.flatMap admissionNodes) ++ admissionNodes body
   | _ => []
+
+/-- The structural part of `types.tuple.dependent`. Construction checks
+the actual propositions after substituting the earlier values. -/
+def proofPositionsOk (ts : List Ty) (ps : List Nat) : Bool := Id.run do
+  let mut next := 0
+  for i in ps do
+    if i < next then return false
+    let some (.logical (.ty _)) := ts[i]? | return false
+    next := i + 1
+  return true
 
 def targetTys (f : Target KTm KTy) : List Ty :=
   f.types ++ match f.callee with
@@ -3394,7 +3411,7 @@ def sigTys (sig : FnSig KTm KTy) : List Ty :=
 writes (`core.any.kernel`), one per skeleton. A skeleton does not change
 under substitution, so the types a program writes give every constant its
 checking needs. -/
-def Program.withAnyTypes (P : Program) : Program :=
+def Program.prepareTypes (P : Program) : Chk Program := do
   let tys := P.sigs.flatMap (fun f => sigTys f.2)
     ++ P.structs.flatMap (fun d => d.fields.map (·.2))
     ++ P.enums.flatMap (fun d => d.variants.flatMap (·.2))
@@ -3402,13 +3419,19 @@ def Program.withAnyTypes (P : Program) : Program :=
     ++ P.impls.map (·.ty) ++ P.statics.map (·.ty)
     ++ P.bodies.flatMap (fun b => stmtTys b.2)
     ++ P.erasedFns.flatMap (fun e => (e.2.2.map stmtTys).getD [])
-  let defs := (tys.flatMap anyNodes).foldl (init := ([] : List ProofKernel.Definition)) fun acc T =>
+  let mut nodes := #[]
+  for t in tys.flatMap admissionNodes do
+    if let .tuple ts ps := t then
+      unless proofPositionsOk ts ps do
+        throw (err "types.tuple.dependent" "proof positions must be increasing indices of logical terms")
+    else nodes := nodes.push t
+  let defs := nodes.foldl (init := ([] : List ProofKernel.Definition)) fun acc T =>
     match anySkeleton (normTy P T) with
     | some (skeleton, holes) =>
       if acc.any (·.name == anyConst skeleton) || P.definitions.any (·.name == anyConst skeleton) then acc
       else acc ++ [anyDefinition skeleton holes.length]
     | none => acc
-  { P with definitions := P.definitions ++ defs }
+  return { P with definitions := P.definitions ++ defs }
 
 /-- Each library declaration bound to a prelude declaration is that
 declaration exactly (`core.check.bound`): an inductive type with the same
@@ -3452,6 +3475,26 @@ private def checkForeign (P : Program) (name : String) (sig : FnSig KTm KTy) : C
       failAt "an extern function gives only propositions"
     L := L ++ [(x, A)]
 
+private partial def dependentTuple : Ty → Bool
+  | .tuple ts _ => ts.any fun t => t.isLogical || dependentTuple t
+  | _ => false
+
+/-- Check the universe of each binder in a represented dependent tuple,
+even when no constructor or projection appears in the program. -/
+def checkTupleSignature (P : Program) (name : String) (sig : FnSig KTm KTy) : Chk Unit := do
+  unless (sigTys sig).any dependentTuple do return
+  let P := { P with scope := sig.typeParams }
+  let K := logic P
+  let L := (CoreSpec.entryState K sig).logic
+  for (t, i) in (sigTys sig).zipIdx do
+    if dependentTuple t then
+      if let .snap s := K.snap t then
+        let ctx := if i < sig.params.length then L.take (sig.generic.length + i)
+                   else L ++ sig.gives.take sig.results
+        unless accepted (Kernel.check P ctx (.shapeTy s) (.ty (.sort 1))) do
+          throw { decl := name, rule := "types.tuple.dependent"
+                  detail := "the dependent tuple's snapshot is ill-typed at its listed proof positions" }
+
 /-- Every erased function has a body unless it is trusted, the erased
 functions call each other with no cycle, and every body checks. -/
 def Program.check (P : Program) : Chk Unit := do
@@ -3468,7 +3511,7 @@ def Program.check (P : Program) : Chk Unit := do
     if bodies.contains name then
       throw { decl := name, rule := "core.syntax.functions", detail := "duplicate function body" }
     bodies := bodies.insert name
-  let P := P.withAnyTypes
+  let P ← P.prepareTypes
   -- Every logical declaration is admitted before anything uses it.
   if let .error (decl, detail) := ProofKernel.admitsAt P.env P.inductives P.definitions P.reserved then
     throw { decl, rule := "core.syntax.decls", detail }
@@ -3558,6 +3601,8 @@ def Program.check (P : Program) : Chk Unit := do
         [KTm.var a.name, .var (modelName a.name), .var (modelFnName a.name)]
       unless accepted (Kernel.check P' [("s", .snap s)] (apps (c o.fn) (args ++ [.var "s"])) (.ty o.ty)) do
         fail "the model definition does not read the struct's snapshot into its model type"
+  for (name, sig) in P.fns ++ (P.erasedFns.map fun e => (e.1, e.2.1)) do
+    checkTupleSignature P name sig
   -- `core.check.logical-results`: the logical results are among the gives
   for (name, sig) in P.fns do
     if sig.cAbi && (P.bodies.lookup name).isSome then checkForeign P name sig

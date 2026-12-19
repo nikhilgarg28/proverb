@@ -211,6 +211,26 @@ mod tests {
     }
 
     #[test]
+    fn dependent_tuple_proofs_participate_in_occurrence_and_binding() {
+        let term = |p| {
+            lam(
+                nat(0),
+                Tm::ShapeTy {
+                    s: Shape::Proof { prop: Box::new(p) },
+                },
+            )
+        };
+        let body = term(var("P"));
+        assert!(occurs(&var("P"), &body));
+        assert_eq!(super::var(body, "P"), Some(term(bound(1))));
+        let captured = term(Tm::Now {
+            id: 0,
+            x: "x".into(),
+        });
+        assert!(super::var(captured, "P").is_none());
+    }
+
+    #[test]
     fn cases_include_payload_shapes_and_arm_binders() {
         let term = |ty, argument, result, arm| Tm::Cases {
             s: Shape::Enum {

@@ -4,7 +4,7 @@
 use super::{Bindings, Elaborated, Env, R, c, elaborate_with_reads, t};
 use proverb_core::intern::FxMap;
 use proverb_store::terms::{Layer, Store};
-use proverb_types::identity::Identities;
+use proverb_types::{identity::Identities, replay::BodyInputs, typed_out::SignatureEnd};
 use std::sync::{Arc, Mutex, OnceLock};
 
 #[derive(Default)]
@@ -12,6 +12,8 @@ pub struct ElaborationCache {
     previous: Option<Snapshot>,
     counts: (usize, usize),
     streamed: usize,
+    early: usize,
+    environment_reused: bool,
 }
 
 impl ElaborationCache {
@@ -25,6 +27,16 @@ impl ElaborationCache {
         self.streamed
     }
 
+    /// Fresh bodies elaborated during typed export and accepted after validation.
+    pub fn early(&self) -> usize {
+        self.early
+    }
+
+    /// The ordered client headers matched the saved environment.
+    pub fn environment_reused(&self) -> bool {
+        self.environment_reused
+    }
+
     /// Compare exported declarations with the last revision on their producing
     /// workers. No provisional result escapes the checked input that supplied it.
     pub fn export(
@@ -36,31 +48,63 @@ impl ElaborationCache {
         target: proverb_target::Target,
         cache: Option<(&dyn proverb_types::replay::SourceCache, bool)>,
     ) -> (Exported, proverb_types::SourceReuse) {
-        let old = self.previous.as_ref();
+        let old = self
+            .previous
+            .as_ref()
+            .filter(|old| old.env.pointer_width == target.pointer_width.bits());
         let slots = OnceLock::new();
         let (checked, reuse) = proverb_types::ExportRequests {
             ready: &|slot, tree| {
-                let outputs = slots.get_or_init(|| {
-                    (0..slot.capacity)
-                        .map(|_| OnceLock::new())
-                        .collect::<Vec<_>>()
-                });
-                let prepared = Prepared::new(old, slot.key, tree);
+                let (capacity, index) = (slot.capacity, slot.index);
+                let output = prepare_export(old, requests, slot, tree);
+                let outputs = slots
+                    .get_or_init(|| (0..capacity).map(|_| OnceLock::new()).collect::<Vec<_>>());
                 assert!(
-                    outputs[slot.index].set(prepared).is_ok(),
+                    outputs[index].set(output).is_ok(),
                     "export job published twice"
                 );
-                (requests.ready)(slot, tree);
             },
             ..requests
         }
         .check(prefix, resolved, threads, target, cache);
-        let staged = slots.into_inner().map(|slots| Staged {
-            snapshot: old.map(|old| old.tag.clone()),
-            slots: slots.into_iter().filter_map(OnceLock::into_inner).collect(),
+        let staged = slots.into_inner().map(|slots| {
+            let mut unchanged = true;
+            let (slots, signatures) = slots
+                .into_iter()
+                .filter_map(OnceLock::into_inner)
+                .enumerate()
+                .map(|(i, ((job, prior), signature))| {
+                    unchanged &= prior == Some(i);
+                    (job, signature)
+                })
+                .unzip();
+            Staged {
+                snapshot: old.map(|old| old.tag.clone()),
+                slots,
+                signatures,
+                unchanged,
+            }
         });
         (Exported { checked, staged }, reuse)
     }
+}
+
+/// Let the scheduler see resolved calls before the producing worker
+/// starts local elaboration or allocates publication slots. This callback
+/// cannot admit a body or read another worker's provisional result.
+fn prepare_export(
+    old: Option<&Snapshot>,
+    requests: proverb_types::ExportRequests<'_>,
+    slot: proverb_types::ExportSlot<'_>,
+    tree: &t::TypedDecl,
+) -> ((Prepared, Option<usize>), Header) {
+    let key = slot.key;
+    let header = Header {
+        end: slot.signature,
+        inputs: slot.inputs.clone(),
+    };
+    (requests.ready)(slot, tree);
+    (Prepared::new(old, key, tree, &header), header)
 }
 
 /// Immutable until consumed by the elaborator. In particular, the trees
@@ -96,6 +140,7 @@ impl Exported {
             cache.map(|cache| Replay {
                 cache,
                 staged: self.staged,
+                client: None,
             }),
         )
     }
@@ -104,6 +149,7 @@ impl Exported {
 pub(crate) struct Replay<'a> {
     cache: &'a mut ElaborationCache,
     staged: Option<Staged>,
+    client: Option<(Box<Env>, Arc<Env>)>,
 }
 
 impl<'a> From<&'a mut ElaborationCache> for Replay<'a> {
@@ -111,7 +157,39 @@ impl<'a> From<&'a mut ElaborationCache> for Replay<'a> {
         Self {
             cache,
             staged: None,
+            client: None,
         }
+    }
+}
+
+impl Replay<'_> {
+    /// Only a complete, ordered export compared against this very snapshot
+    /// can certify the environment. Other callers may supply arbitrary Env
+    /// values to deliver, so their snapshots have no client prefix.
+    pub(crate) fn environment(
+        &mut self,
+        st: &mut Store,
+        base: &Env,
+        decls: &[impl std::borrow::Borrow<t::TypedDecl> + Sync],
+    ) -> Arc<Env> {
+        let (prefix, env) = if let Some(old) = &mut self.cache.previous
+            && let Some(stage) = &self.staged
+            && stage.unchanged
+            && stage.slots.len() == decls.len()
+            && old.items.len() == decls.len()
+            && stage.matches(old)
+            && old.base.as_deref() == Some(base)
+            && old.same_store(st)
+        {
+            (old.base.take().unwrap(), old.env.clone())
+        } else {
+            (
+                Box::new(base.clone()),
+                Arc::new(base.clone().source(decls).with_inputs(st, decls)),
+            )
+        };
+        self.client = Some((prefix, env.clone()));
+        env
     }
 }
 
@@ -120,33 +198,157 @@ impl<'a> From<&'a mut ElaborationCache> for Replay<'a> {
 // Fresh bindings have no dependency on the previous revision.
 enum Prepared {
     Hit(Box<([u8; 32], Elaborated)>),
+    Lowered(Box<([u8; 32], Lowering)>),
     Fresh(Box<Mutex<Option<Bindings>>>),
     Miss,
 }
 
+type Lowering = (Store, Elaborated, Dependencies);
+
+enum Ready {
+    Retained(Box<Entry>, Option<Box<([u8; 32], Elaborated)>>),
+    Lowered(Box<([u8; 32], Lowering)>),
+}
+
+// Both worker paths produce the same local product. Only the reducer may
+// import its terms into the revision's store.
+fn lower(
+    base: &Arc<Store>,
+    env: &Env,
+    tree: &t::TypedDecl,
+    bindings: Option<Bindings>,
+    tracking: bool,
+) -> R<Lowering> {
+    let mut own = Store::over_sealed(base.clone());
+    let reads = Reads::default();
+    let item = elaborate_with_reads(&mut own, env, tree, tracking.then_some(&reads), bindings)
+        .map_err(|e| e.in_file(tree.file))?;
+    Ok((own, item, reads.into_inner()))
+}
+
 impl Prepared {
-    fn new(old: Option<&Snapshot>, key: [u8; 32], tree: &t::TypedDecl) -> Self {
-        if let Some(entry) = old.and_then(|o| o.items.get(&key))
-            && entry.input == *tree
+    fn new(
+        old: Option<&Snapshot>,
+        key: [u8; 32],
+        tree: &t::TypedDecl,
+        header: &Header,
+    ) -> (Self, Option<usize>) {
+        let entry = old.and_then(|o| o.items.get(&key));
+        if let Some(entry) = entry
+            && entry.matches(tree)
         {
-            Self::Hit(Box::new((key, entry.output.clone())))
-        } else if let t::DeclKind::Fn(f) = &tree.kind {
-            Self::Fresh(Box::new(Mutex::new(Some(Bindings::new(tree, f)))))
+            return (
+                Self::Hit(Box::new((key, entry.output.clone()))),
+                Some(entry.position),
+            );
+        }
+        if let t::DeclKind::Fn(f) = &tree.kind {
+            let previous = entry.and_then(|e| old?.signatures.get(e.position));
+            let prior = entry
+                .filter(|e| {
+                    previous.and_then(|h| h.end) == header.end
+                        && same_runtime_header(&e.input, tree, header.end)
+                })
+                .map(|e| e.position);
+            let bindings = Bindings::new(tree, f);
+            // Only speculate across calls already present in the old
+            // namespace with the same recorded type inputs. The reducer
+            // still requires the complete current elaboration environment.
+            let compatible = || {
+                let a = previous?.inputs.as_ref()?;
+                let b = header.inputs.as_ref()?;
+                let input = &entry?.input;
+                Some(a.matches(b) && input.paths == tree.paths && input.tys == tree.tys)
+            };
+            if prior.is_some()
+                && f.body.is_some()
+                && (tree.paths.len() == 1 || compatible() == Some(true))
+                && let Some(old) = old
+                && let Some(base) = &old.terms
+            {
+                return match lower(base, &old.env, tree, Some(bindings), true) {
+                    Ok(product) => (Self::Lowered(Box::new((key, product))), prior),
+                    Err(_) => (Self::Miss, prior),
+                };
+            }
+            (Self::Fresh(Box::new(Mutex::new(Some(bindings)))), prior)
         } else {
-            Self::Miss
+            (Self::Miss, None)
         }
     }
+}
+
+// Env::source and Env::with consume contracts and the explicit unfolding
+// requests even for runtime functions. Compare the tables through the
+// end of signature emission. Language items and openings can name paths
+// added later by the body, so compare those paths too. Unwritten locals
+// are used only for diagnostics produced by the fresh body job.
+fn same_runtime_header(
+    a: &t::TypedDecl,
+    b: &t::TypedDecl,
+    signature: Option<SignatureEnd>,
+) -> bool {
+    fn prefix<T: PartialEq>(a: &[T], b: &[T], n: Option<usize>) -> bool {
+        match n {
+            Some(n) => a.get(..n).is_some_and(|head| Some(head) == b.get(..n)),
+            None => a == b,
+        }
+    }
+    macro_rules! compare {
+        ($($field:ident),+ ; $($param:ident),+ $(,)?) => {{
+            let t::TypedDecl { kind, paths, tys, terms, $($field),+ } = a;
+            let (t::DeclKind::Fn(f), t::DeclKind::Fn(g)) = (kind, &b.kind) else {
+                return false;
+            };
+            let t::FnDecl { body, locals, unwritten: _, $($param),+ } = f;
+            !f.attrs.erased
+                && body.is_some() == g.body.is_some()
+                $(&& $field == &b.$field)+
+                $(&& $param == &g.$param)+
+                && prefix(paths,&b.paths,signature.map(|s|s.paths))
+                && prefix(tys,&b.tys,signature.map(|s|s.tys))
+                && prefix(terms,&b.terms,signature.map(|s|s.terms))
+                && prefix(locals,&g.locals,signature.map(|s|s.locals))
+                && a.opened_bodies.iter().chain(a.langs.iter().map(|(p,_)|p))
+                    .all(|&p| a.path_of(p) == b.path_of(p))
+        }};
+    }
+    compare!(
+        path, file, module, node, lang, langs, opened_bodies;
+        type_params, wheres, generic, params, needs, ret, ret_mode, ret_places,
+        result, result_parts, logical_results, gives, decreases, attrs,
+    )
+}
+
+struct Header {
+    end: Option<SignatureEnd>,
+    inputs: Option<BodyInputs>,
 }
 
 struct Staged {
     snapshot: Option<Arc<()>>,
     slots: Vec<Prepared>,
+    signatures: Vec<Header>,
+    unchanged: bool,
+}
+
+impl Staged {
+    fn matches(&self, old: &Snapshot) -> bool {
+        self.snapshot
+            .as_ref()
+            .is_some_and(|tag| Arc::ptr_eq(tag, &old.tag))
+    }
 }
 
 struct Snapshot {
+    signatures: Vec<Header>,
     tag: Arc<()>,
     lineage: Vec<Layer>,
-    env: Env,
+    // The immutable layer containing every term referenced by this env.
+    // It is already an ancestor of the live store.
+    terms: Option<Arc<Store>>,
+    env: Arc<Env>,
+    base: Option<Box<Env>>,
     // Keep the tree and raw product stationary as the entry moves
     // from snapshot to ordered publication and into the next snapshot.
     items: FxMap<[u8; 32], Box<Entry>>,
@@ -165,35 +367,63 @@ type Dependencies = std::collections::BTreeSet<Read>;
 pub(super) type Reads = std::cell::RefCell<Dependencies>;
 
 struct Entry {
-    input: t::TypedDecl,
+    position: usize,
+    input: Arc<t::TypedDecl>,
     output: Elaborated,
     dependencies: Dependencies,
 }
 
+// The parallel frontend already owns a shared tree. Other clients
+// supply flat slices and need a copy only on insertion into a cache.
+pub(crate) trait Tree: std::borrow::Borrow<t::TypedDecl> + Sync {
+    fn shared(&self) -> Option<&Arc<t::TypedDecl>>;
+}
+
+impl Tree for t::TypedDecl {
+    fn shared(&self) -> Option<&Arc<t::TypedDecl>> {
+        None
+    }
+}
+
+impl Tree for Arc<t::TypedDecl> {
+    fn shared(&self) -> Option<&Arc<t::TypedDecl>> {
+        Some(self)
+    }
+}
+
+impl Entry {
+    fn matches(&self, tree: &t::TypedDecl) -> bool {
+        std::ptr::eq(self.input.as_ref(), tree) || *self.input == *tree
+    }
+}
+
 impl Snapshot {
-    fn validate(mut self, st: &Store, env: &Env) -> Option<Self> {
+    fn same_store(&self, st: &Store) -> bool {
         // Numeric term IDs may repeat in a sibling layer.
-        if !st
-            .lineage()
+        st.lineage()
             .iter()
             .map(|l| l.serial)
             .take(self.lineage.len())
             .eq(self.lineage.iter().map(|l| l.serial))
-        {
+    }
+
+    fn validate(mut self, st: &Store, env: &Env) -> Option<Self> {
+        if !self.same_store(st) {
             return None;
         }
-        if self.env == *env {
+        if std::ptr::eq(self.env.as_ref(), env) || *self.env == *env {
             return Some(self);
         }
 
         // Compare the complete environment after separating the
         // individually tracked inputs. New fields automatically participate
         // in this comparison. The old snapshot is consumed on failure.
-        let defs = std::mem::replace(&mut self.env.logic_fns, env.logic_fns.clone());
-        let source = std::mem::replace(&mut self.env.source_logic, env.source_logic.clone());
-        let gives = std::mem::replace(&mut self.env.gives, env.gives.clone());
-        let proofs = std::mem::replace(&mut self.env.fn_proofs, env.fn_proofs.clone());
-        if self.env != *env {
+        let old = Arc::make_mut(&mut self.env);
+        let defs = std::mem::replace(&mut old.logic_fns, env.logic_fns.clone());
+        let source = std::mem::replace(&mut old.source_logic, env.source_logic.clone());
+        let gives = std::mem::replace(&mut old.gives, env.gives.clone());
+        let proofs = std::mem::replace(&mut old.fn_proofs, env.fn_proofs.clone());
+        if old != env {
             return None;
         }
         // Ordinary calls to built-in logical items can inline an elided
@@ -224,40 +454,46 @@ impl Snapshot {
 pub(super) fn deliver(
     st: &mut Store,
     env: &Env,
-    decls: &[t::TypedDecl],
+    decls: &[impl Tree],
     schedule: proverb_work::Schedule<'_>,
     ids: Option<&Identities>,
     replay: Option<Replay<'_>>,
     mut publish: impl FnMut(usize, Elaborated) -> R<()>,
 ) -> R<()> {
     let resolve = |i: usize| {
-        let d = &decls[i];
+        let d = decls[i].borrow();
         ids.and_then(|ids| ids.of(proverb_resolve::FileId(d.file), d.node.0))
             .unwrap_or_else(|| *blake3::hash(d.path_of(d.path).as_bytes()).as_bytes())
     };
-    let (mut cache, staged) = match replay {
-        Some(replay) => (Some(replay.cache), replay.staged),
-        None => (None, None),
+    let (mut cache, staged, client) = match replay {
+        Some(replay) => (Some(replay.cache), replay.staged, replay.client),
+        None => (None, None, None),
     };
     let mut previous = cache
         .as_deref_mut()
         .and_then(|cache| cache.previous.take())
         .and_then(|old| old.validate(st, env));
     let mut streamed = 0;
+    let mut early = 0;
+    let environment_reused = previous
+        .as_ref()
+        .is_some_and(|old| std::ptr::eq(old.env.as_ref(), env));
+    let mut terms = previous
+        .as_ref()
+        .filter(|_| environment_reused)
+        .and_then(|old| old.terms.clone());
     let mut ready = Vec::with_capacity(if previous.is_some() { decls.len() } else { 0 });
     let mut missing = Vec::new();
     // Cache the forward keys while building the reverse mapping. Only
     // missing jobs receive dispatch positions. The reducer reuses these
     // keys for both retained and fresh entries.
     let mut keys = Vec::new();
-    let mut positions = FxMap::default();
+    let mut positions = proverb_core::intern::JobPositions::default();
     let mut slots = staged.filter(|s| s.slots.len() == decls.len());
     if let Some(old) = &mut previous {
-        let same_snapshot = slots
-            .as_ref()
-            .and_then(|s| s.snapshot.as_ref())
-            .is_some_and(|tag| Arc::ptr_eq(tag, &old.tag));
+        let same_snapshot = slots.as_ref().is_some_and(|s| s.matches(old));
         for (i, d) in decls.iter().enumerate() {
+            let d = d.borrow();
             // The key only locates a candidate. Equality includes all
             // types, paths, evidence, syntax node IDs and file identity.
             let identity = resolve(i);
@@ -265,20 +501,26 @@ pub(super) fn deliver(
                 keys.push(identity);
             }
             let hit = old.items.remove(&identity).and_then(|entry| {
-                if same_snapshot
-                    && let Some(staged) = &mut slots
-                    && let Prepared::Hit(candidate) = &staged.slots[i]
-                    && candidate.0 == identity
-                {
-                    let Prepared::Hit(item) =
-                        std::mem::replace(&mut staged.slots[i], Prepared::Miss)
-                    else {
-                        unreachable!()
-                    };
-                    streamed += 1;
-                    return Some((entry, Some(item)));
+                if same_snapshot && let Some(staged) = &mut slots {
+                    let slot = &mut staged.slots[i];
+                    match std::mem::replace(slot, Prepared::Miss) {
+                        Prepared::Hit(item) if item.0 == identity => {
+                            streamed += 1;
+                            return Some(Ready::Retained(entry, Some(item)));
+                        }
+                        Prepared::Lowered(item)
+                            if item.0 == identity
+                                && environment_reused
+                                && staged.unchanged
+                                && entry.position == i =>
+                        {
+                            early += 1;
+                            return Some(Ready::Lowered(item));
+                        }
+                        other => *slot = other,
+                    }
                 }
-                (entry.input == *d).then_some((entry, None))
+                entry.matches(d).then_some(Ready::Retained(entry, None))
             });
             if hit.is_none() {
                 if schedule.requests.is_some() {
@@ -310,83 +552,109 @@ pub(super) fn deliver(
     }
     let mut cursor = 0;
     let tracking = cache.is_some();
-    let mut advance = |fresh: Option<(Elaborated, Dependencies)>, end: usize| -> R<()> {
-        if let Some((item, dependencies)) = fresh {
-            if cache.is_some() {
+    let mut advance = |st: &mut Store, mut fresh: Option<Lowering>, end: usize| -> R<()> {
+        while cursor < end {
+            let (own, mut item, dependencies) = if let Some(job) = fresh.take() {
+                job
+            } else {
+                match ready[cursor]
+                    .take()
+                    .expect("a ready slot between two misses")
+                {
+                    Ready::Lowered(product) => product.1,
+                    Ready::Retained(mut entry, output) => {
+                        publish(
+                            cursor,
+                            output.map_or_else(|| entry.output.clone(), |item| item.1),
+                        )
+                        .map_err(|e| e.in_file(decls[cursor].borrow().file))?;
+                        // A structurally equal fresh export can become the
+                        // typer’s retained tree for the next revision.
+                        if let Some(current) = decls[cursor].shared()
+                            && !Arc::ptr_eq(&entry.input, current)
+                        {
+                            entry.input = current.clone();
+                        }
+                        entry.position = cursor;
+                        next.insert(key(cursor), entry);
+                        cursor += 1;
+                        continue;
+                    }
+                }
+            };
+            item.ids(&mut c::ids::Moved::new(&own, st));
+            if tracking {
                 next.insert(
                     key(cursor),
                     Box::new(Entry {
-                        input: decls[cursor].clone(),
+                        position: cursor,
+                        input: decls[cursor]
+                            .shared()
+                            .cloned()
+                            .unwrap_or_else(|| Arc::new(decls[cursor].borrow().clone())),
                         output: item.clone(),
                         dependencies,
                     }),
                 );
             }
-            publish(cursor, item).map_err(|e| e.in_file(decls[cursor].file))?;
-            cursor += 1;
-        }
-        while cursor < end {
-            let (entry, output) = ready[cursor]
-                .take()
-                .expect("a retained slot between two misses");
-            publish(
-                cursor,
-                output.map_or_else(|| entry.output.clone(), |item| item.1),
-            )
-            .map_err(|e| e.in_file(decls[cursor].file))?;
-            next.insert(key(cursor), entry);
+            publish(cursor, item).map_err(|e| e.in_file(decls[cursor].borrow().file))?;
             cursor += 1;
         }
         Ok(())
     };
-    advance(None, if count == 0 { decls.len() } else { index(0) })?;
+    advance(st, None, if count == 0 { decls.len() } else { index(0) })?;
     if count != 0 {
-        let shared = Arc::new(std::mem::take(st));
-        *st = Store::over_sealed(shared.clone());
-        // Duplicate identities retain the general multi-job picker.
-        let locate = |identity: &[u8; 32]| positions.get(identity).copied();
+        // Deferred jobs need the same immutable terms as early jobs.
+        // Retained products already published into st are not inputs.
+        let shared = terms.clone().unwrap_or_else(|| {
+            let base = Arc::new(std::mem::take(st));
+            *st = Store::over_sealed(base.clone());
+            base
+        });
+        if client.is_some() {
+            terms = Some(shared.clone());
+        }
+        let locate = |identity: &[u8; 32], offset| positions.get(identity, offset);
         schedule.ordered_indexed(
             count,
             |j| key(index(j)),
-            (positions.len() == count).then_some(&locate),
+            Some(&locate),
             |j| {
-                let mut own = Store::over_sealed(shared.clone());
-                let reads = Reads::default();
-                // Only this job can take its inputs. Never wait on a producer.
                 let bindings = match slots.as_ref().map(|s| &s.slots[index(j)]) {
                     Some(Prepared::Fresh(cell)) => cell.lock().unwrap().take(),
                     _ => None,
                 };
-                elaborate_with_reads(
-                    &mut own,
-                    env,
-                    &decls[index(j)],
-                    tracking.then_some(&reads),
-                    bindings,
-                )
-                .map_err(|e| e.in_file(decls[index(j)].file))
-                .map(|item| (own, item, reads.into_inner()))
+                lower(&shared, env, decls[index(j)].borrow(), bindings, tracking)
             },
             |j, result| {
-                let (own, mut item, dependencies) = result?;
-                item.ids(&mut c::ids::Moved::new(&own, st));
-                drop(own);
                 let end = if j + 1 < count {
                     index(j + 1)
                 } else {
                     decls.len()
                 };
-                advance(Some((item, dependencies)), end)
+                advance(st, Some(result?), end)
             },
         )?;
     }
     if let Some(cache) = cache {
         cache.streamed = streamed;
-        cache.counts = (decls.len() - count, count);
+        cache.early = early;
+        cache.counts = (decls.len() - count - early, count + early);
+        cache.environment_reused = environment_reused;
+        let (base, env) = match client {
+            Some((base, env)) => (Some(base), env),
+            None => (
+                None,
+                previous.map_or_else(|| Arc::new(env.clone()), |old| old.env),
+            ),
+        };
         cache.previous = Some(Snapshot {
+            signatures: slots.map(|s| s.signatures).unwrap_or_default(),
             tag: Arc::new(()),
             lineage: st.lineage(),
-            env: previous.map_or_else(|| env.clone(), |old| old.env),
+            terms,
+            env,
+            base,
             items: next,
         });
     }
@@ -400,6 +668,47 @@ mod tests {
     use crate::from_source::chapter13_program_parallel;
     use proverb_resolve::{PackageSource, StdPrefix, parse_all, resolve_beside};
     use proverb_types::{ExportRequests, TypesPrefix, check_for_export};
+
+    #[test]
+    fn live_entries_follow_the_current_shared_export() {
+        let target = proverb_target::Target::host();
+        let std = StdPrefix::new(target, 1);
+        let prefix = TypesPrefix::new(&std, 1);
+        let sources = PackageSource::from_example("fn leaf() -> u32 { 7u32 }");
+        let parsed = parse_all(&sources, 1);
+        let resolved = resolve_beside(&std, sources, parsed, 1);
+        let (checked, _) = check_for_export(&prefix, &resolved, 1, target, None);
+        let mut trees = proverb_types::typed_out::into_shared(&resolved, checked);
+        assert_eq!(trees.len(), 1);
+        let first = trees.pop().unwrap().1.unwrap();
+        let independent = Arc::new((*first).clone());
+        let mut cache = ElaborationCache::default();
+        let mut st = c::new_store();
+        let env = Env::empty(target.pointer_width.bits());
+        for (tree, hits) in [(&first, 0), (&first, 1), (&independent, 1)] {
+            deliver(
+                &mut st,
+                &env,
+                std::slice::from_ref(tree),
+                1.into(),
+                None,
+                Some((&mut cache).into()),
+                |_, _| Ok(()),
+            )
+            .unwrap();
+            assert_eq!(cache.counts(), (hits, 1 - hits));
+            let item = cache
+                .previous
+                .as_ref()
+                .unwrap()
+                .items
+                .values()
+                .next()
+                .unwrap();
+            assert!(Arc::ptr_eq(tree, &item.input));
+        }
+        assert_eq!(Arc::strong_count(&first), 1);
+    }
 
     #[test]
     fn building_the_environment_does_not_elaborate_runtime_functions() {
@@ -418,6 +727,42 @@ mod tests {
             .into_iter()
             .map(|(_, d)| d.unwrap())
             .collect();
+        let original = &decls[0];
+        assert!(same_runtime_header(original, original, None));
+        let mut changed = original.clone();
+        changed.opened_bodies.push(original.path);
+        assert!(!same_runtime_header(original, &changed, None));
+        // Equal body-local path indices need not denote the same
+        // unfolding request (or the same language item).
+        let t::DeclKind::Fn(f) = &original.kind else {
+            unreachable!()
+        };
+        let end = Some(SignatureEnd {
+            paths: original.paths.len(),
+            tys: original.tys.len(),
+            terms: original.terms.len(),
+            locals: f.locals.len(),
+        });
+        let suffix = t::PathId(original.paths.len() as u32);
+        let mut left = original.clone();
+        left.paths.push("example::one".into());
+        let mut right = original.clone();
+        right.paths.push("example::two".into());
+        assert!(same_runtime_header(&left, &right, end));
+        left.opened_bodies.push(suffix);
+        right.opened_bodies.push(suffix);
+        assert!(!same_runtime_header(&left, &right, end));
+        left.opened_bodies.clear();
+        right.opened_bodies.clear();
+        left.langs.push((suffix, "sample".into()));
+        right.langs.push((suffix, "sample".into()));
+        assert!(!same_runtime_header(&left, &right, end));
+        let mut erased = original.clone();
+        let t::DeclKind::Fn(f) = &mut erased.kind else {
+            unreachable!()
+        };
+        f.attrs.erased = true;
+        assert!(!same_runtime_header(&erased, &erased, None));
         let mut st = c::new_store();
         // The header needs the number of results in the contract. The
         // equation itself only belongs to the function's own elaboration.
@@ -459,7 +804,7 @@ mod tests {
         let prepare = |cache: &ElaborationCache, resolved, expected| {
             let (exported, _) = cache.export(
                 ExportRequests {
-                    priorities: &requests,
+                    priorities: Some(&requests),
                     indexed: None,
                     ready: &|_, _| {},
                 },
@@ -515,8 +860,10 @@ mod tests {
             [Prepared::Miss, Prepared::Fresh(_), Prepared::Fresh(_)]
         ));
         check(&mut cache, &mut st, &original, cold, 64, 0, 0);
+        assert!(!cache.environment_reused());
         let warm = prepare(&cache, &original, 3);
         check(&mut cache, &mut st, &original, warm, 64, 3, 3);
+        assert!(cache.environment_reused());
         // Even a candidate in the correct position needs the right identity.
         let mut mismatched = prepare(&cache, &original, 3);
         let slots = &mut mismatched.staged.as_mut().unwrap().slots;
@@ -525,24 +872,34 @@ mod tests {
         let delayed = prepare(&cache, &original, 3);
         let change = prepare(&cache, &edited, 2);
         let slots = &change.staged.as_ref().unwrap().slots;
-        assert_eq!(
-            slots
-                .iter()
-                .filter(|s| matches!(s, Prepared::Fresh(_)))
-                .count(),
-            1
-        );
-        let Prepared::Fresh(cell) = &slots[2] else {
-            panic!()
-        };
-        assert_eq!(cell.lock().unwrap().as_ref().unwrap().names, ["y", "v3"]);
+        assert!(matches!(slots[2], Prepared::Lowered(_)));
         check(&mut cache, &mut st, &edited, change, 64, 2, 2);
+        assert_eq!(cache.early(), 1);
+        // Renaming a body local requires fresh bindings, not a new environment.
+        assert!(cache.environment_reused());
         // The slots of the two snapshots have the same numbers. Only
         // unchanged declarations are still reusable by comparison.
         check(&mut cache, &mut st, &original, delayed, 64, 2, 0);
-        let retargeted = prepare(&cache, &original, 3);
-        check(&mut cache, &mut st, &original, retargeted, 32, 0, 0);
-        let unrelated = prepare(&cache, &original, 3);
+        assert!(!cache.environment_reused());
+        // Even successful early work is provisional until the caller
+        // supplies its current prefix and store.
+        let mut sibling = c::new_store();
+        let unrelated = prepare(&cache, &edited, 2);
+        assert!(matches!(
+            unrelated.staged.as_ref().unwrap().slots[2],
+            Prepared::Lowered(_)
+        ));
+        check(&mut cache, &mut sibling, &edited, unrelated, 64, 0, 0);
+        assert_eq!(cache.early(), 0);
+        let retargeted = prepare(&cache, &original, 2);
+        assert!(matches!(
+            retargeted.staged.as_ref().unwrap().slots[2],
+            Prepared::Lowered(_)
+        ));
+        check(&mut cache, &mut sibling, &original, retargeted, 32, 0, 0);
+        assert_eq!(cache.early(), 0);
+        assert!(!cache.environment_reused());
+        let unrelated = prepare(&cache, &original, 0);
         check(
             &mut cache,
             &mut c::new_store(),
@@ -552,5 +909,260 @@ mod tests {
             0,
             0,
         );
+        assert!(!cache.environment_reused());
+    }
+
+    #[test]
+    fn edited_caller_pulls_its_callee_and_lowers_before_unrelated_export() {
+        use proverb_types::replay::{ResidentBodies, SourceCache};
+        use proverb_work::{Priority, Requests};
+        #[derive(Default)]
+        struct Resident(ResidentBodies);
+        type Key = [u8; 32];
+        impl SourceCache for Resident {
+            fn resident(&self) -> Option<&ResidentBodies> {
+                Some(&self.0)
+            }
+            fn read(&self, _: &'static str, _: Key, _: Key, _: Key) -> Option<Vec<u8>> {
+                None
+            }
+            fn write(&self, _: &'static str, _: Key, _: Key, _: Key, _: Vec<u8>) {}
+        }
+        let target = proverb_target::Target::host();
+        let std = StdPrefix::new(target, 1);
+        let prefix = TypesPrefix::new(&std, 1);
+        let resolve = |value| {
+            let text = format!(
+                "fn caller() -> u32 {{ callee({value}u32) }}
+                 fn unrelated() -> u32 {{ 0u32 }}
+                 fn callee(n: u32) -> u32 {{ n }}"
+            );
+            let sources = PackageSource::from_example(&text);
+            let parsed = parse_all(&sources, 1);
+            resolve_beside(&std, sources, parsed, 1)
+        };
+        let original = resolve(1);
+        let mut resident = Resident::default();
+        let mut cache = ElaborationCache::default();
+        let mut st = c::new_store();
+        let (exported, reuse) = cache.export(
+            ExportRequests {
+                priorities: None,
+                indexed: None,
+                ready: &|_, _| {},
+            },
+            &prefix,
+            &original,
+            1,
+            target,
+            Some((&resident, false)),
+        );
+        resident.0 = reuse.resident.unwrap();
+        chapter13_program_parallel(
+            &mut st,
+            &original,
+            exported,
+            &Env::empty(target.pointer_width.bits()),
+            c::prelude(),
+            1.into(),
+            Some(&mut cache),
+        )
+        .unwrap();
+
+        // One worker gives a deterministic order. A stage barrier here
+        // would leave caller untouched until after unrelated was ready.
+        let edited = resolve(2);
+        let queue = Requests::default();
+        let events = Mutex::new(Vec::new());
+        let subscriber = ExportRequests {
+            priorities: Some(&queue),
+            indexed: None,
+            ready: &|slot, tree| {
+                let path = tree.path_of(tree.path);
+                events.lock().unwrap().push(path.to_string());
+                if path == "example::caller" {
+                    queue.add(slot.callees().next().unwrap(), Priority::Launch);
+                }
+            },
+        };
+        let (checked, _) = ExportRequests {
+            ready: &|slot, tree| {
+                let ((job, _), _) = prepare_export(cache.previous.as_ref(), subscriber, slot, tree);
+                if tree.path_of(tree.path) == "example::caller" {
+                    assert!(matches!(job, Prepared::Lowered(_)));
+                    events.lock().unwrap().push("lowered".into());
+                }
+            },
+            ..subscriber
+        }
+        .check(&prefix, &edited, 1, target, Some((&resident, false)));
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&edited));
+        assert_eq!(
+            events.into_inner().unwrap(),
+            [
+                "example::caller",
+                "lowered",
+                "example::callee",
+                "example::unrelated"
+            ]
+        );
+    }
+
+    #[test]
+    fn fresh_leaf_jobs_and_deferred_calls_publish_in_source_order() {
+        let target = proverb_target::Target::host();
+        let std = StdPrefix::new(target, 1);
+        let prefix = TypesPrefix::new(&std, 1);
+        let env = Env::empty(target.pointer_width.bits());
+        let mut st = c::new_store();
+        let mut cache = ElaborationCache::default();
+        for (value, callee, workers) in [(1, "a", 1), (2, "b", 1), (3, "a", 4)] {
+            let text = format!(
+                "fn a() -> u32 {{ {value}u32 }}
+                 fn pick() -> u32 {{ let v{value} = {callee}(); v{value} }}
+                 fn b() -> u32 {{ {value}0u32 }}"
+            );
+            let sources = PackageSource::from_example(&text);
+            let parsed = parse_all(&sources, 1);
+            let resolved = resolve_beside(&std, sources, parsed, 1);
+            let (exported, _) = cache.export(
+                ExportRequests {
+                    priorities: None,
+                    indexed: None,
+                    ready: &|_, _| {},
+                },
+                &prefix,
+                &resolved,
+                workers,
+                target,
+                None,
+            );
+            assert_eq!(exported.errors(), 0, "{}", exported.render(&resolved));
+            if value > 1 {
+                let slots = &exported.staged.as_ref().unwrap().slots;
+                let [
+                    Prepared::Lowered(_),
+                    Prepared::Fresh(cell),
+                    Prepared::Lowered(_),
+                ] = slots.as_slice()
+                else {
+                    panic!("the call must wait and both leaves must be ready");
+                };
+                assert_eq!(
+                    cell.lock().unwrap().as_ref().unwrap().names,
+                    [format!("v{value}")]
+                );
+            }
+            let depth = st.lineage().len();
+            let actual = chapter13_program_parallel(
+                &mut st,
+                &resolved,
+                exported,
+                &env,
+                c::prelude(),
+                workers.into(),
+                Some(&mut cache),
+            )
+            .unwrap();
+            assert_eq!(st.lineage().len(), depth + usize::from(value == 1));
+            assert_eq!(cache.early(), if value == 1 { 0 } else { 2 });
+            assert_eq!(cache.counts(), (0, 3));
+            let (fresh, _) = check_for_export(&prefix, &resolved, 1, target, None);
+            let control = chapter13_program_parallel(
+                &mut st,
+                &resolved,
+                fresh,
+                &env,
+                c::prelude(),
+                1.into(),
+                None,
+            )
+            .unwrap();
+            assert_eq!(actual, control);
+        }
+    }
+
+    #[test]
+    fn only_runtime_blocks_can_change_under_a_retained_environment() {
+        let target = proverb_target::Target::host();
+        let std = StdPrefix::new(target, 1);
+        let prefix = TypesPrefix::new(&std, 1);
+        let requests = proverb_work::Requests::default();
+        let mut cache = ElaborationCache::default();
+        let mut st = c::new_store();
+        let env = Env::empty(64);
+        for (value, bound, reverse, extra, reused) in [
+            (1, 3, false, false, false),
+            (2, 3, false, false, true),
+            // The same first body finishes early, but a later contract
+            // changes. Reject the early product and lower under the new env.
+            (3, 4, false, false, false),
+            (4, 4, false, false, true),
+            (2, 4, true, false, false),
+            (2, 4, true, true, false),
+            (2, 4, true, true, true),
+            (2, 4, true, false, false),
+        ] {
+            let a = format!("fn a() -> u32 {{ {value}u32 }}");
+            let b = format!("fn b(x: u32) needs(@(x < {bound})) {{}}");
+            let mut text = if reverse {
+                format!("{b}\n{a}")
+            } else {
+                format!("{a}\n{b}")
+            };
+            if extra {
+                text.push_str("\nfn c() {}");
+            }
+            let sources = PackageSource::from_example(&text);
+            let parsed = parse_all(&sources, 1);
+            let resolved = resolve_beside(&std, sources, parsed, 1);
+            assert_eq!(resolved.errors(), 0);
+            let (exported, _) = cache.export(
+                ExportRequests {
+                    priorities: Some(&requests),
+                    indexed: None,
+                    ready: &|_, _| {},
+                },
+                &prefix,
+                &resolved,
+                3,
+                target,
+                None,
+            );
+            assert_eq!(exported.errors(), 0, "{}", exported.render(&resolved));
+            if !reverse && value != 1 {
+                assert!(matches!(
+                    exported.staged.as_ref().unwrap().slots[0],
+                    Prepared::Lowered(_)
+                ));
+            }
+            let actual = chapter13_program_parallel(
+                &mut st,
+                &resolved,
+                exported,
+                &env,
+                c::prelude(),
+                3.into(),
+                Some(&mut cache),
+            )
+            .unwrap();
+            assert_eq!(cache.environment_reused(), reused, "{text}");
+            assert_eq!(cache.early(), usize::from(reused && !reverse), "{text}");
+            if reused && !extra {
+                assert_eq!(cache.counts(), (1, 1));
+            }
+            let (fresh, _) = check_for_export(&prefix, &resolved, 1, target, None);
+            let expected = chapter13_program_parallel(
+                &mut st,
+                &resolved,
+                fresh,
+                &env,
+                c::prelude(),
+                1.into(),
+                None,
+            )
+            .unwrap();
+            assert_eq!(actual, expected);
+        }
     }
 }

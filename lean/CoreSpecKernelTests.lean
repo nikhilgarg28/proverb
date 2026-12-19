@@ -123,6 +123,35 @@ def main : IO UInt32 := do
         | .ok (.tuple [.erased, .bool]) => true | _ => false)] do
     unless ok do bad := bad + 1
     IO.println s!"{if ok then "ok  " else "FAIL"} erasure, {name}"
+  -- Mutate all uses of the tuple type together so ordinary type equality
+  -- cannot detect an omitted, misclassified, duplicate or out-of-range position.
+  for ps in [[], [0, 2], [1, 2], [2, 2], [2, 3]] do
+    let some t := (depTupleCasesAt ps)[1]? | throw (IO.userError "missing tuple proof case")
+    let ok := match Kernel.checkFn (traitProgram P t) t.sig t.body with
+      | .error e => e.rule == "types.tuple.dependent"
+      | .ok _ => false
+    unless ok do bad := bad + 1
+    IO.println s!"{if ok then "ok  " else "FAIL"} tuple proof positions {ps}"
+  -- The body never inspects p. Its signature alone must be checked.
+  for ps in [[], [0], [1]] do
+    let t : TraitCase := { name := "tuple parameter", expect := if ps.isEmpty then "ok" else "types.tuple.dependent"
+                           sig := { params := [("p", .val, .tuple [.bool] ps)] }
+                           body := .ret (.const .unit) [] }
+    let rule := match (traitProgram P t).check with
+      | .error e => e.rule
+      | .ok _ => "ok"
+    let ok := rule == t.expect
+    unless ok do bad := bad + 1
+    IO.println s!"{if ok then "ok  " else "FAIL"} tuple parameter proof positions {ps}: {rule}"
+  for ps in [[2], [], [0], [0, 2]] do
+    let some t := (depTupleCasesAt ps)[5]? | throw (IO.userError "missing tuple parameter case")
+    let t := { t with body := .ret (.const .unit) [] }
+    let rule := match (traitProgram P t).check with
+      | .error e => e.rule
+      | .ok _ => "ok"
+    let ok := rule == (if ps == [2] then "ok" else "types.tuple.dependent")
+    unless ok do bad := bad + 1
+    IO.println s!"{if ok then "ok  " else "FAIL"} unused dependent tuple {ps}: {rule}"
   for t in traitCases do
     let (got, rule) := match (traitProgram P t).check with
       | .ok _ => ("ok", "ok")

@@ -566,11 +566,11 @@ logic fn moved(r: ModelOf<R>) -> ModelOf<R> { f<R>(r) }
         litmus::report(&wrong).all().any(|e| e.code == "P0312"),
         "{wrong}"
     );
-    // Logical parameters, borrows and receivers stay as written.
+    // A bare logical receiver observes the model.
     for accepted in [
         "logic fn f<T: Logical + Copy>(x: T) -> T { x }",
         "logic fn f<T>(_x: &T) -> Nat { 0 }",
-        "trait Tr { logic fn f(&self) -> Nat; logic fn g(self) -> Nat; }",
+        "trait Tr { logic fn g(self) -> Nat; }",
         "trait Tr: Logical { logic fn f(x: Self) -> Nat; }",
     ] {
         if let Some(error) = litmus::report(accepted).all().next() {
@@ -1156,6 +1156,43 @@ fn a_returned_proof_depends_on_the_actual_data() {
 }
 
 #[test]
+fn parentheses_preserve_written_propositions() {
+    for proof in ["@p", "(@p)", "((@p))"] {
+        let source =
+            format!("logic fn test(p: Prop, h: {proof}) -> {proof} {{ let a: {proof} = h; a }}");
+        if let Some(error) = litmus::report(&source).all().next() {
+            panic!("{}", error.rendered);
+        }
+        expect_source_error(
+            &format!("logic fn test(p: Prop, q: Prop, h: @q) -> @q {{ let a: {proof} = h; a }}"),
+            "P0200",
+        );
+        expect_source_error(
+            &format!("logic fn test(p: Prop, q: Prop, h: {proof}) -> @q {{ h }}"),
+            "P0312",
+        );
+    }
+}
+
+#[test]
+fn grouped_proof_fields_and_requirements_still_need_evidence() {
+    for proof in ["@(x === 0)", "((@(x === 0)))"] {
+        for source in [
+            format!("fn test(x:u32) needs({proof}) {{}} fn main() {{ test(1); }}"),
+            format!(
+                "struct S {{ x: u32, ok: {proof} }} fn main() {{ let _ = S {{ x: 1, ok: _ }}; }}"
+            ),
+        ] {
+            expect_source_error(&source, "P0312");
+            let valid = source.replace("test(1)", "test(0)").replace("x: 1", "x: 0");
+            if let Some(error) = litmus::report(&valid).all().next() {
+                panic!("{}", error.rendered);
+            }
+        }
+    }
+}
+
+#[test]
 fn a_tuple_annotation_cannot_replace_the_returned_proposition() {
     let source = include_str!("../../elab/tests/proof-first-result.prvb");
     let annotated = source.replace(
@@ -1331,6 +1368,123 @@ fn an_erased_call_can_supply_the_owned_return_directly() {
             .replace("flag: bool) -> Alive<k>", "flag: bool) -> Alive<j>"),
         "P0200",
     );
+}
+
+#[test]
+fn binding_a_proof_field_keeps_its_record_identity() {
+    let source = "struct Witness { x: u32, h: @(x === 42) }
+        fn check(w: &Witness, other: &Witness) -> @(w.x === 42) {
+            let fact = w.h;
+            _
+        }";
+    let escaped = source.replace("let fact = w.h;", "{ let fact = w.h; };");
+    expect_source_error(&escaped, "P0312");
+    let annotated = source.replace("let fact =", "let fact: @(w.x === 42) =");
+    expect_accepted(&annotated);
+    let wrong = annotated.replace("= w.h;", "= other.h;");
+    expect_source_error(&wrong, "P0200");
+    let known = wrong.replace("let fact:", "let correct = w.h; let fact:");
+    expect_source_error(&known, "P0200");
+    let hidden = annotated
+        .replace("let fact:", "{ let fact:")
+        .replace("= w.h;", "= w.h; };");
+    expect_source_error(&hidden, "P0312");
+    expect_accepted(source);
+    expect_source_error(&source.replace("fact = w.h", "fact = other.h"), "P0312");
+}
+
+#[test]
+fn shared_deed_validity_uses_explicit_record_equality() {
+    let source = "use std::perm::{Asset, Charter, Share};
+        #[derive(Phantom, !Discard)]
+        struct Right<R: ?Discard + Charter> {
+            asset: Asset<R>,
+            e: R, et: @(e === R::empty()), owned: Share<R, asset, e>,
+        }
+        #[attr(Erase)] fn certify<R: ?Discard + Charter>(right: &Right<R>) -> @(R::valid(R::empty())) {
+            let eq = right.et;
+            rewrite right.e => R::empty() by eq;
+            let valid = Share::validate(&right.owned);
+            _
+        }";
+    let implicit = source.replace("rewrite right.e => R::empty() by eq;", "");
+    expect_source_error(&implicit, "P0312");
+    let missing = source.replace("let valid = Share::validate(&right.owned);", "");
+    expect_source_error(&missing, "P0312");
+    expect_accepted(source);
+}
+
+#[test]
+fn erased_charter_relay_must_reborrow_a_linear_record() {
+    let source = "use std::perm::{Asset, Charter, Share};
+        #[derive(Phantom, !Discard)]
+        struct Right<R: ?Discard + Charter> {
+            asset: Asset<R>,
+            e: R, et: @(e === R::empty()), owned: Share<R, asset, e>,
+        }
+        #[attr(Erase)] fn certify<R: ?Discard + Charter>(right: &Right<R>) {
+            let proof = Share::validate(&right.owned);
+        }
+        #[attr(Erase)] fn relay<R: ?Discard + Charter>(right: &Right<R>) {
+            certify<R>(&right)
+        }";
+    expect_accepted(source);
+    expect_source_error(
+        &source.replace("certify<R>(&right)", "certify<R>(right)"),
+        "P0202",
+    );
+}
+
+#[test]
+fn shared_tuple_groups_preserve_entry_boundaries() {
+    let source = "use std::lifetime::{Alive, Lifetime};
+        fn pair<k: Lifetime, j: Lifetime>() needs(&(Alive<k>, (Alive<j>, ()))) {}
+        fn relay<k: Lifetime, j: Lifetime>() needs(group: &(Alive<k>, (Alive<j>, ()))) {
+            pair<k, j>() #(&group);
+            pair<k, j>();
+        }
+        fn gather<k: Lifetime>() needs(&Alive<k>) { pair<k, k>(); }";
+    expect_accepted(source);
+    expect_accepted(include_str!(
+        "../../../../litmus/perm-record/shared-permission-tuples-erase.accept.prvb"
+    ));
+}
+
+#[test]
+fn shared_tuple_groups_stop_at_generic_parameters() {
+    expect_accepted(
+        "use std::perm::Fungible;
+        impl Fungible for ((), ()) {
+            logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }
+        }
+        fn take_group<T: Fungible>() needs(&(T, ())) {}
+        fn caller() needs(x: &(((), ()), ())) { take_group<((), ())>() #(&x); }",
+    );
+}
+
+#[test]
+fn shared_tuple_entries_borrow_components_without_consuming_them() {
+    let source = "use std::lifetime::{Alive, Lifetime};
+        fn pair<k: Lifetime, j: Lifetime>() needs(&(Alive<k>, (), Alive<j>)) {}
+        fn gather<k: Lifetime, j: Lifetime>() needs(&Alive<k>) {
+            pair<k, k>();
+            pair<k, k>();
+        }";
+    expect_accepted(source);
+    expect_source_error(&source.replace("pair<k, k>();", "pair<k, j>();"), "P0224");
+    expect_source_error(&source.replace("needs(&(", "needs(&mut ("), "P0224");
+}
+
+#[test]
+fn shared_tuple_lookup_compares_each_nested_lifetime_index() {
+    let source = "use std::lifetime::{Alive, Lifetime};
+        fn pair<k: Lifetime, j: Lifetime>() needs(&(Alive<k>, (Alive<j>, ()))) {}
+        fn gather<k: Lifetime, j: Lifetime, h: Lifetime>() needs(&(Alive<k>, (Alive<j>, ()))) {
+            pair<k, j>();
+        }";
+    expect_accepted(source);
+    expect_source_error(&source.replace("pair<k, j>();", "pair<k, h>();"), "P0224");
+    expect_source_error(&source.replace(", ()", ", u32"), "P0266");
 }
 
 #[test]
@@ -2242,6 +2396,15 @@ fn a_rewrite_reads_a_named_weakening_not_a_derived_one() {
 /// proposition it leaves that proposition's proofs unmatched (M1-609).
 #[test]
 fn an_empty_match_needs_a_proof_of_false() {
+    // Another proof in scope must never discharge the written scrutinee.
+    let runtime = |subject: &str| {
+        format!(
+            "use std::logical::False; fn f(p: @(1 === 1), q: @False) -> ! {{ match {subject} {{}} }}"
+        )
+    };
+    expect_accepted(&runtime("q"));
+    expect_source_error(&runtime("p"), "P0200");
+    expect_source_error("fn f(p: @(1 === 1)) -> ! { match p {} }", "P0200");
     let accepted = "use std::logical::False;\n\
         logic fn absurd_value(p: @False) -> Nat { match p {} }\n\
         logic fn absurd_proof(p: @False) -> @(1 === 2) { match p {} }\n\
@@ -2637,4 +2800,50 @@ fn mutual_recursion_across_traits_names_its_chain() {
         "{}",
         error.rendered
     );
+}
+
+#[test]
+fn logic_receivers_cannot_borrow_even_without_a_method_body() {
+    for receiver in ["&self", "&mut self", "self: &Self", "self: &mut Self"] {
+        let source = format!("trait Tr {{ logic fn f({receiver}) -> Nat; }}");
+        let report = litmus::report(&source);
+        let errors: Vec<_> = report.all().collect();
+        assert_eq!(errors.len(), 1, "{source}");
+        assert_eq!(errors[0].code, "P0269", "{}", errors[0].rendered);
+        assert!(errors[0].rendered.contains("Snap<Self>"));
+    }
+    for receiver in ["&self", "&mut self"] {
+        let source = format!("trait Tr {{ fn f({receiver}) -> u32; }}");
+        if let Some(error) = litmus::report(&source).all().next() {
+            panic!("{source}: {}", error.rendered);
+        }
+    }
+}
+
+#[test]
+fn snapshot_bindings_stay_logical_through_copies() {
+    let make = |tail: &str| {
+        format!("fn f(x: bool) -> bool {{ let before = snap!(x); let saved = before; {tail} }}")
+    };
+    expect_accepted(&make("prove(saved === before); x"));
+    expect_source_error(&make("saved"), "P0300");
+    expect_source_error(&make("if saved { true } else { false }"), "P0300");
+}
+
+/// An unrelated definition with a hole moves admission into elaboration.
+/// Both routes must blame the same explicit proof in the second arm.
+#[test]
+fn nested_proof_location_does_not_depend_on_admission_order() {
+    let bad = include_str!("../../driver/tests/elab-ui/nested-proof/example/main.prvb");
+    for extra in ["", "logic fn refl(n: Nat) -> @(n === n) { _ }"] {
+        let source = format!("{bad}\n{extra}");
+        let report = litmus::report(&source);
+        let error = report.all().next().expect("accepted the wrong arm proof");
+        assert_eq!(error.code, "P0200", "{}", error.rendered);
+        assert_eq!(error.line, Some(10), "{}", error.rendered);
+        expect_accepted(&source.replace(
+            "prove(x === Reading::Empty) by h;\n",
+            "prove(x === Reading::Sample(n)) by h;\n",
+        ));
+    }
 }

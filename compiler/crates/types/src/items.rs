@@ -329,8 +329,11 @@ pub fn unit_need(entry: Node<'_>) -> Option<Mode> {
         return None;
     }
     let reference = entry.child(K::RefType);
-    let tuple = reference.unwrap_or(entry).child(K::TupleType)?;
-    if tuple.children().any(|c| !c.is_token()) {
+    let tuple = reference
+        .unwrap_or(entry)
+        .child(K::TupleType)?
+        .unparenthesized_type();
+    if tuple.kind() != K::TupleType || tuple.children().any(|c| !c.is_token()) {
         return None;
     }
     Some(match reference {
@@ -538,6 +541,32 @@ pub struct Sigs {
 }
 
 impl Sigs {
+    /// Save only the columns of a portable file shard. In particular,
+    /// never pin the revision's short-head index or derived lookup tables.
+    pub(crate) fn for_replay(&self) -> Self {
+        Self {
+            self_requiring_traits: self.self_requiring_traits.clone(),
+            target: self.target,
+            interner: self.interner.for_replay(),
+            adts: self.adts.clone(),
+            fns: self.fns.clone(),
+            traits: self.traits.clone(),
+            fn_of_item: self.fn_of_item.clone(),
+            local_fns: self.local_fns.clone(),
+            impls: self.impls.clone(),
+            values: self.values.clone(),
+            props: self.props.clone(),
+            interface_fns: self.interface_fns.clone(),
+            ..Self::default()
+        }
+    }
+
+    /// `unreachable(p)` is the only runtime call with a logical result
+    /// (`logic.unreachable.logic`). Identify it by its language item.
+    pub(crate) fn is_unreachable(&self, fid: FnId) -> bool {
+        self.unreachable.and_then(|id| self.fn_of_item.get(&id)) == Some(&fid)
+    }
+
     /// A type's implementation of std's `Drop`, if it has one.
     pub(crate) fn drop_impl(&self, item: ItemId) -> Option<&ImplSig> {
         let drop = self.drop_trait?;
@@ -937,13 +966,12 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
     }
 
     pub fn ty(&mut self, n: Node<'r>) -> Ty {
+        let n = n.unparenthesized_type();
         let text = self.reader.text(self.file);
         match n.kind() {
             K::NeverType => self.mk(Kind::Never),
             K::PathType => self.path(n),
             K::QualifiedType => self.qualified_type(n),
-            // `(T)` is `T` (`syntax.type.tuple.dependent`)
-            K::TupleType if let Some(inner) = n.paren_type() => self.ty(inner),
             K::TupleType => {
                 // each component's type sees the components before it
                 // (`types.tuple.dependent`)
@@ -2914,7 +2942,8 @@ pub(crate) fn logical_type_node(reader: &Reader<'_>, file: FileId, n: Node<'_>) 
 /// on its own, on `threads` threads, then put together in the order of the
 /// files.
 pub(crate) fn collect(resolved: &Resolved, threads: usize) -> Sigs {
-    collect_with_cache(resolved, threads, None, false, None).0
+    let identities = std::sync::Arc::new(crate::identity::Identities::new(&resolved.world));
+    collect_with_cache(resolved, identities, threads, None, false, None, None).0
 }
 
 /// The signatures of every file, each reused from `cache` where it can be.
@@ -2923,12 +2952,25 @@ pub(crate) fn collect(resolved: &Resolved, threads: usize) -> Sigs {
 /// collected again.
 pub(crate) fn collect_with_cache(
     resolved: &Resolved,
+    identities: std::sync::Arc<crate::identity::Identities>,
     threads: usize,
     cache: Option<(&dyn SourceCache, &Revisions)>,
     verify: bool,
     prefix: Option<&Merged>,
+    resident: Option<&mut crate::replay::ResidentBodies>,
 ) -> (Sigs, Reuse, Vec<FileId>) {
-    let (sigs, reuse, differs) = collect_merged(resolved, threads, cache, verify, prefix);
+    let (mut sigs, reuse, differs) =
+        collect_merged(resolved, threads, cache, verify, prefix, resident);
+    sigs.identities = identities;
+    // Only the merged table knows the final FnIds. Resolution already
+    // associates top-level and foreign declarations with items. Methods
+    // and block locals have no item at their declaration node.
+    let first = prefix.map_or(0, |p| p.sigs.fns.len());
+    for (i, f) in sigs.fns.unrecorded().iter().enumerate().skip(first) {
+        if let Some(item) = sigs.identities.item_at(f.file, f.node) {
+            sigs.fn_of_item.insert(item, FnId(i as u32));
+        }
+    }
     (finish(sigs, resolved), reuse, differs)
 }
 
@@ -2946,6 +2988,8 @@ impl Merged {
     pub(crate) fn done(mut sigs: Sigs, resolved: &Resolved) -> Merged {
         let files = resolved.world.files.len();
         sigs.done_files = files as u32;
+        sigs.fns.freeze();
+        sigs.impls.freeze();
         // what the passes' queries met: a program's are its own
         sigs.checked_programs = Default::default();
         Merged { sigs, files }
@@ -2958,6 +3002,7 @@ fn collect_merged(
     cache: Option<(&dyn SourceCache, &Revisions)>,
     verify: bool,
     prefix: Option<&Merged>,
+    mut resident: Option<&mut crate::replay::ResidentBodies>,
 ) -> (Sigs, Reuse, Vec<FileId>) {
     // the files the prefix has: the runs start after them
     let done = prefix.map_or(0, |p| p.files);
@@ -3010,11 +3055,11 @@ fn collect_merged(
             ..Default::default()
         };
         // with a cache, each run is one file (`per` is 1), filed by the
-        // file's text and what collecting it read (RFC 0056)
+        // file's signature inputs and what collecting it read (RFC 0056)
         if let Some((cache, current)) = cache.zip(current.as_ref()) {
             let file = FileId(start as u32);
-            let shard = crate::replay::Shard::new(resolved, current, file);
-            if let Some(mut previous) = shard.lookup(cache)
+            let shard = crate::replay::Shard::new(current, file);
+            if let Some((mut previous, saved)) = shard.lookup(cache)
                 && previous.interner.standalone()
             {
                 let mut differs = false;
@@ -3028,16 +3073,18 @@ fn collect_merged(
                     }
                 }
                 check_class_arguments(&mut previous, &Reader::new(resolved), file);
-                return (previous, true, differs);
+                return (previous, true, differs, saved);
             }
             let ((), deps) = crate::record::scoped(|| {
                 collect_file(&mut sigs, resolved, &aliases, &items_of[start], file);
             });
-            if sigs.diags.is_empty() {
-                shard.store(cache, &sigs, &deps);
-            }
+            let saved = if sigs.diags.is_empty() {
+                shard.store(cache, &sigs, &deps)
+            } else {
+                None
+            };
             check_class_arguments(&mut sigs, &Reader::new(resolved), file);
-            return (sigs, false, false);
+            return (sigs, false, false, saved);
         }
         for (i, items) in items_of.iter().enumerate().skip(start).take(per) {
             collect_file(&mut sigs, resolved, &aliases, items, FileId(i as u32));
@@ -3045,7 +3092,7 @@ fn collect_merged(
         for index in start..end {
             check_class_arguments(&mut sigs, &Reader::new(resolved), FileId(index as u32));
         }
-        (sigs, false, false)
+        (sigs, false, false, None)
     });
     let mut reuse = Reuse::default();
     let mut differs = Vec::new();
@@ -3054,7 +3101,18 @@ fn collect_merged(
         parts
             .into_iter()
             .enumerate()
-            .map(|(i, (sigs, hit, differ))| {
+            .map(|(i, (sigs, hit, differ, saved))| {
+                if !differ && let (Some(next), Some(shard)) = (resident.as_deref_mut(), saved) {
+                    let file = FileId((done + i) as u32);
+                    if cache
+                        .and_then(|c| c.resident())
+                        .and_then(|r| r.signatures.get(&file))
+                        .is_some_and(|old| std::sync::Arc::ptr_eq(old, &shard))
+                    {
+                        next.signature_hits += 1;
+                    }
+                    next.signatures.insert(file, shard);
+                }
                 reuse.record(hit);
                 if differ {
                     differs.push(FileId((done + i) as u32));
@@ -3080,7 +3138,7 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
     // query or export. A written definition always wins, even if malformed.
     for imp in sigs
         .impls
-        .iter_mut()
+        .clients_mut()
         .filter(|i| i.file.0 >= sigs.done_files)
     {
         let Some((Def::Item(id), _)) = &imp.interface else {
@@ -3147,7 +3205,7 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
         sigs.foreign_aliases.insert(id, target);
     }
     let done = sigs.done_files;
-    for f in sigs.fns.iter_mut().filter(|f| f.file.0 >= done) {
+    for f in sigs.fns.clients_mut().filter(|f| f.file.0 >= done) {
         if !f.logic {
             continue;
         }
@@ -3503,6 +3561,7 @@ fn collect_file(
                         ) else {
                             continue;
                         };
+                        let tnode = tnode.unparenthesized_type();
                         let ty = lower.ty(tnode);
                         let logical = logical_type_node(lower.reader, file, tnode)
                             || logical_param(lower.interner.kind(ty), &generics);
@@ -3533,6 +3592,7 @@ fn collect_file(
                         let Some(tnode) = f.children().find(|x| is_type_node(x.kind())) else {
                             continue;
                         };
+                        let tnode = tnode.unparenthesized_type();
                         let ty = lower.ty(tnode);
                         let logical = logical_type_node(lower.reader, file, tnode)
                             || logical_param(lower.interner.kind(ty), &generics);
@@ -3868,13 +3928,6 @@ fn collect_file(
 
     // functions at the top of a file, those of C headers, and those of
     // `impl` blocks
-    // the items of a file are in the order of the text
-    let item_at = |node: u32| {
-        items
-            .binary_search_by_key(&node, |id| world.item(*id).node)
-            .ok()
-            .map(|i| items[i])
-    };
     let root = reader.tree(file_id).root();
     for top in root.children() {
         let decls: Vec<Node<'_>> = match top.kind() {
@@ -3890,10 +3943,7 @@ fn collect_file(
             _ => continue,
         };
         for decl in decls {
-            let f = function(&reader, sigs, aliases, file_id, decl, &[], None, None, None);
-            if let Some(item) = item_at(decl.index()) {
-                sigs.fn_of_item.insert(item, f);
-            }
+            function(&reader, sigs, aliases, file_id, decl, &[], None, None, None);
         }
     }
     // Resolution already visits block-local declarations. Reuse its index
@@ -4137,11 +4187,6 @@ fn merge(
         local_fns.sort_by_key(|((file, node), _)| (file.0, *node));
         for (local, f) in local_fns {
             out.local_fns.insert(local, FnId(f.0 + fn_base));
-        }
-        let mut fn_of_item: Vec<_> = part.fn_of_item.into_iter().collect();
-        fn_of_item.sort_by_key(|(item, f)| (f.0, item.0));
-        for (item, f) in fn_of_item {
-            out.fn_of_item.insert(item, FnId(f.0 + fn_base));
         }
         let mut interface_fns: Vec<_> = part.interface_fns.into_iter().collect();
         interface_fns.sort_by_key(|(id, _)| (file_of(*id).0, id.0));
@@ -4504,13 +4549,31 @@ fn function(
                     } else {
                         Mode::Val
                     };
-                    if let Some(s) = p.child(K::SelfLower) {
-                        receiver = Some((mode, s.index()));
-                        written_receiver = p
-                            .children()
-                            .find(|n| is_type_node(n.kind()))
-                            .map(|n| lower.ty(n));
+                    let Some(s) = p.child(K::SelfLower) else {
+                        continue;
+                    };
+                    receiver = Some((mode, s.index()));
+                    // Diagnose the receiver once, before a written reference
+                    // could also be rejected as a mode inside a type.
+                    if logic && (mode != Mode::Val || p.child(K::RefType).is_some()) {
+                        lower.diags.push((
+                            file,
+                            Diagnostic::new(
+                                codes::LOGIC_REFERENCE,
+                                "this logic fn takes a reference as its receiver",
+                                p.span(),
+                                "a logical receiver must be a value",
+                            )
+                            .help(
+                                "write `self` for the model or `self: Snap<Self>` for the snapshot",
+                            ),
+                        ));
+                        continue;
                     }
+                    written_receiver = p
+                        .children()
+                        .find(|n| is_type_node(n.kind()))
+                        .map(|n| lower.ty(n));
                 }
                 K::Param => {
                     let (Some(pname), Some(tnode)) = (
@@ -4533,7 +4596,7 @@ fn function(
                         mode,
                         ty,
                         span: tnode.span(),
-                        proof_type: (tnode.kind() == K::ProofType).then_some(tnode.index()),
+                        proof_type: p.proof_annotation().map(Node::index),
                         mutable: p.child(K::Mut).is_some(),
                     });
                 }
@@ -4644,12 +4707,14 @@ fn function(
         .into_iter()
         .flat_map(|clause| contract_entries(n, clause).enumerate())
         .filter_map(|(position, entry)| {
-            if entry.child(K::ProofType).is_some() || entry.child(K::If).is_some() {
+            if entry.proof_annotation().is_some() || entry.child(K::If).is_some() {
                 return None;
             }
-            let annotation = entry
-                .child(K::RefType)
-                .or_else(|| entry.child(K::PathType))?;
+            let annotation = entry.children().find(|n| is_type_node(n.kind()))?;
+            // A unit slot already has its own representation.
+            if annotation.kind() == K::TupleType && unit_need(entry).is_some() {
+                return None;
+            }
             let (mode, path) = mode_of(annotation);
             let path = path?;
             let ty = lower.ty(path);
@@ -4665,7 +4730,7 @@ fn function(
         .map(|entry| NeedSlot {
             label: entry.child(K::Ident).map(|l| l.text(text).to_owned()),
             span: entry.span(),
-            proof: entry.child(K::ProofType).is_some(),
+            proof: entry.proof_annotation().is_some(),
             conditional: entry.child(K::If).is_some(),
             permission: contract_tys.iter().position(|e| e.node == entry.index()),
         })

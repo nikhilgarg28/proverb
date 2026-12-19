@@ -258,7 +258,9 @@ pub enum Cause {
     OverlappingResults,
     BindingType,
     LogicalBinding(usize),
+    NestedBinding(Box<crate::proof_kernel::Term>),
     JoinProof,
+    ReturnGuarantee,
     PermissionType,
     RecordIndices,
     /// An erased function that can reach a cycle, possibly indirectly.
@@ -278,6 +280,7 @@ pub enum Cause {
         size: bool,
     },
     TraitSignature,
+    TraitGuarantee(usize),
 }
 
 /// A rejection. `decl` names the function whose signature or body is

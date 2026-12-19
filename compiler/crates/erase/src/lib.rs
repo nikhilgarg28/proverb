@@ -4,10 +4,9 @@ pub mod chapter13;
 pub mod ir;
 
 pub use ir::*;
+pub use proverb_work::map_items;
 use serde::Serialize;
 use std::fmt;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub enum ErrorKind {
@@ -53,32 +52,3 @@ impl fmt::Display for Error {
 }
 impl std::error::Error for Error {}
 type Result<T> = std::result::Result<T, Error>;
-
-/// Deterministic parallel mapping shared by erasure and code generation.
-/// Each item owns its result. Locks are held only to publish completed work.
-pub fn map_items<T: Send>(count: usize, threads: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
-    let next = AtomicUsize::new(0);
-    let out: Vec<_> = (0..count).map(|_| Mutex::new(None)).collect();
-    let worker = || loop {
-        let i = next.fetch_add(1, Ordering::Relaxed);
-        if i >= count {
-            break;
-        }
-        let value = f(i);
-        *out[i].lock().unwrap() = Some(value);
-    };
-    let n = if threads == 0 {
-        std::thread::available_parallelism().map_or(1, usize::from)
-    } else {
-        threads
-    };
-    std::thread::scope(|s| {
-        for _ in 1..n.min(count) {
-            s.spawn(worker);
-        }
-        worker();
-    });
-    out.into_iter()
-        .map(|x| x.into_inner().unwrap().unwrap())
-        .collect()
-}

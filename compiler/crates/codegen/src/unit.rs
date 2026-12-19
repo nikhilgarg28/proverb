@@ -4,7 +4,7 @@
 use super::{Prepared, VerifiedProgram, native_layout};
 use proverb_erase::*;
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -44,6 +44,12 @@ impl Unit {
 pub struct UnitPlan {
     source: Arc<Program>,
     root: usize,
+    recipe: Arc<Recipe>,
+}
+
+// No reference to the source arena. A verified link patch can hand the
+// header and digest to the next revision without pinning old statements.
+struct Recipe {
     header: Program,
     relocations: Vec<(usize, usize)>,
     digest: OnceLock<[u8; 32]>,
@@ -55,7 +61,15 @@ pub struct UnitPlan {
 type Slot = Arc<OnceLock<Option<UnitPlan>>>;
 
 #[derive(Default)]
-pub(super) struct Plans(Mutex<HashMap<usize, Slot>>);
+pub(super) struct Plans {
+    pub(super) index: super::SelectionIndex,
+    current: Mutex<HashMap<usize, Slot>>,
+    // Selected bodies may never be demanded. Their qualification contains
+    // neither a plan nor references into the previous arena.
+    qualified: Mutex<HashMap<usize, Qualification>>,
+    prior: HashMap<usize, Arc<Recipe>>,
+    directory: Mutex<Option<Directory>>,
+}
 
 struct Resolution {
     slot: Slot,
@@ -63,11 +77,72 @@ struct Resolution {
 }
 
 impl Plans {
+    /// Called only for a verified local patch with identical publication
+    /// overrides. Types, generated symbols and data declarations are fixed.
+    /// Scalar initializers never enter plans. Changed functions must still
+    /// expose the same declarations to every unchanged caller.
+    pub(super) fn after_patch(
+        mut self: Arc<Self>,
+        patch: &chapter13::LinkedPatch,
+        ir: &Program,
+    ) -> Self {
+        // A pinned reader may publish a directory concurrently. Snapshot it
+        // before copying qualifications, which only grow in this revision.
+        let index = self.index.after_patch(patch, ir);
+        let mut directory = self
+            .directory
+            .lock()
+            .expect("unit directory")
+            .clone()
+            .filter(|d| {
+                index
+                    .last
+                    .lock()
+                    .expect("selection")
+                    .as_ref()
+                    .is_some_and(|s| Arc::ptr_eq(s, &d.selection))
+            });
+        // Move the historical index in the usual single-owner case.
+        // Only visit slots demanded in the last image. Pinned readers keep
+        // their own index and their own arena. Skip in-flight work.
+        let (mut prior, mut qualified) = match Arc::get_mut(&mut self) {
+            Some(owner) => (
+                std::mem::take(&mut owner.prior),
+                std::mem::take(owner.qualified.get_mut().expect("qualifications")),
+            ),
+            None => (
+                self.prior.clone(),
+                self.qualified.lock().expect("qualifications").clone(),
+            ),
+        };
+        for (&id, slot) in self.current.lock().expect("plan table").iter() {
+            if let Some(Some(plan)) = slot.get() {
+                prior.insert(id, plan.recipe.clone());
+            }
+        }
+        for id in &patch.functions {
+            if let Some(d) = &mut directory
+                && ir.functions[*id].body.is_some()
+            {
+                d.invalidate(*id, &qualified);
+            }
+            prior.remove(id);
+            qualified.remove(id);
+        }
+        Self {
+            index,
+            directory: Mutex::new(directory),
+            prior,
+            qualified: Mutex::new(qualified),
+            ..Default::default()
+        }
+    }
+
     fn resolve(&self, request: &UnitRequest) -> Resolution {
         // Only register the slot under the lock. Unrelated requests can
         // localize in parallel and a concurrent duplicate shares one result.
         let slot = self
-            .0
+            .current
             .lock()
             .expect("plan table")
             .entry(request.root)
@@ -75,6 +150,13 @@ impl Plans {
             .clone();
         let mut reused = true;
         slot.get_or_init(|| {
+            if let Some(recipe) = self.prior.get(&request.root) {
+                return Some(UnitPlan {
+                    root: request.root,
+                    source: request.source.clone(),
+                    recipe: recipe.clone(),
+                });
+            }
             reused = false;
             UnitPlan::localize(request)
         });
@@ -88,12 +170,18 @@ impl Plans {
 pub struct UnitRequest {
     source: Arc<Program>,
     root: usize,
-    // Integer literals and function addresses can require types absent
-    // from all locals and signatures, e.g. an immediate indirect call.
-    literal_types: Box<[Type]>,
-    uses_slots: bool,
+    qualification: Qualification,
+    reused_qualification: bool,
     plans: Arc<Plans>,
     local: OnceLock<Resolution>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Qualification {
+    // Integer literals and function addresses can require types absent
+    // from all locals and signatures, e.g. an immediate indirect call.
+    has_implicit_types: bool,
+    uses_slots: bool,
 }
 
 /// One qualified definition, pinned to its source and the layouts used
@@ -101,9 +189,73 @@ pub struct UnitRequest {
 pub struct ImageData {
     source: Arc<Program>,
     id: usize,
-    layouts: Arc<Vec<Option<native_layout::Layout>>>,
+    data: Arc<DataPlan>,
 }
+
+// This is the complete data projection of one verified selection. Only
+// unchanged reachable initializers, type layouts and gate symbols can
+// carry this allocation into another revision.
+struct DataPlan {
+    layouts: native_layout::SelectedLayouts,
+    entries: Vec<(String, usize)>,
+}
+
+/// In-process identity of one initializer and its relocation inputs.
+/// A backend can keep it without pinning any program or layouts.
+pub struct ImageDataKey {
+    data: std::sync::Weak<DataPlan>,
+    id: usize,
+}
+
+/// Initializer contents for comparing independently linked selections.
+/// Compare layout and function identities independently of relocation order.
+#[derive(PartialEq, Eq)]
+pub struct ImageDefinition {
+    layout: native_layout::Layout,
+    words: Vec<ImageWord>,
+}
+
+#[derive(PartialEq, Eq)]
+enum ImageWord {
+    Function([u8; 32]),
+    Size(u32),
+    Align(u32),
+    Literal(Operand),
+}
+
 impl ImageData {
+    /// Qualification established layouts for both the item and its operands.
+    pub fn definition(&self) -> ImageDefinition {
+        let layout = |ty| self.layout(ty).expect("qualified initializer layout");
+        ImageDefinition {
+            layout: layout(self.item().ty).clone(),
+            words: self
+                .item()
+                .init
+                .iter()
+                .map(|word| match word {
+                    Operand::Function(id) => {
+                        ImageWord::Function(self.program().function_symbol(*id))
+                    }
+                    Operand::SizeOf(t) => ImageWord::Size(layout(*t).size),
+                    Operand::AlignOf(t) => ImageWord::Align(layout(*t).align),
+                    other => ImageWord::Literal(other.clone()),
+                })
+                .collect(),
+        }
+    }
+
+    pub fn key(&self) -> ImageDataKey {
+        ImageDataKey {
+            data: Arc::downgrade(&self.data),
+            id: self.id,
+        }
+    }
+
+    pub fn matches(&self, key: &ImageDataKey) -> bool {
+        self.id == key.id && std::ptr::eq(key.data.as_ptr(), Arc::as_ptr(&self.data))
+    }
+
     pub fn program(&self) -> &Program {
         &self.source
     }
@@ -111,7 +263,246 @@ impl ImageData {
         &self.source.statics[self.id]
     }
     pub fn layout(&self, ty: TypeId) -> Option<&native_layout::Layout> {
-        self.layouts.get(ty.0)?.as_ref()
+        self.data.layouts.get(&ty)
+    }
+}
+
+fn selected_data(
+    verified: &VerifiedProgram,
+    input: &Prepared<'_>,
+) -> Option<native_layout::SelectedLayouts> {
+    let p = input.program();
+    if !std::ptr::eq(p, verified.program.as_ref()) {
+        return None;
+    }
+    let mut layouts = native_layout::SelectedLayouts::new();
+    // Check each selected initializer once, including tables reached
+    // only through an address or shared argument. Prepared follows
+    // function addresses recursively, even through other tables.
+    for id in input.emitted_statics() {
+        let data = &p.statics[id];
+        eligible_type(data.ty, p, &mut layouts)?;
+        for word in &data.init {
+            match word {
+                Operand::SizeOf(t) | Operand::AlignOf(t) => eligible_type(*t, p, &mut layouts)?,
+                Operand::Function(f) if p.functions[*f].linkage.is_internal() => {}
+                o if literal(o) => {}
+                _ => return None,
+            }
+        }
+    }
+    Some(layouts)
+}
+
+impl DataPlan {
+    fn new(input: &Prepared<'_>, layouts: native_layout::SelectedLayouts) -> Option<Arc<Self>> {
+        let p = input.program();
+        let mut entries = Vec::new();
+        for id in input.emitted_statics() {
+            if layouts.get(&p.statics[id].ty)?.size != 0 {
+                entries.push((image_symbol(p, id), id));
+            }
+        }
+        Some(Arc::new(Self { entries, layouts }))
+    }
+
+    fn provision(
+        self: &Arc<Self>,
+        verified: &VerifiedProgram,
+        mut provision: impl FnMut(String, ImageData) -> Option<()>,
+    ) -> Option<()> {
+        for (name, id) in &self.entries {
+            provision(
+                name.clone(),
+                ImageData {
+                    source: verified.program.clone(),
+                    id: *id,
+                    data: self.clone(),
+                },
+            )?;
+        }
+        Some(())
+    }
+}
+
+fn qualify(
+    verified: &VerifiedProgram,
+    root: usize,
+    layouts: &mut native_layout::SelectedLayouts,
+) -> Option<(Qualification, bool)> {
+    let p = &verified.program;
+    let table = &verified.plans.qualified;
+    let old = table.lock().expect("qualifications").get(&root).copied();
+    let reused_qualification = old.is_some();
+    let qualification = match old {
+        Some(q) => q,
+        None => {
+            // Qualify outside the table lock. All referenced functions
+            // still have to be selected and all data checked above.
+            let source = &p.functions[root];
+            source.body?;
+            for ty in std::iter::once(source.result).chain(source.locals.iter().map(|l| l.ty)) {
+                eligible_type(ty, p, layouts)?;
+            }
+            let q = eligible_body(root, p, layouts)?;
+            table.lock().expect("qualifications").insert(root, q);
+            q
+        }
+    };
+    Some((qualification, reused_qualification))
+}
+
+// Never pin the old program. The selection survives only a verified patch
+// preserving names, generated identities, linkage and reachable edges.
+#[derive(Clone)]
+struct Directory {
+    selection: Arc<super::Selection>,
+    symbols: Arc<Symbols>,
+    data: Arc<DataPlan>,
+    slot_users: usize,
+    pending: BTreeSet<usize>,
+}
+
+impl Directory {
+    // Several patches can land before the next image is requested.
+    // Remove the old contribution only on the first invalidation.
+    fn invalidate(&mut self, id: usize, qualified: &HashMap<usize, Qualification>) {
+        if self
+            .selection
+            .selected
+            .as_ref()
+            .is_some_and(|set| set.contains(&id))
+            && self.pending.insert(id)
+        {
+            self.slot_users -= usize::from(qualified[&id].uses_slots);
+        }
+    }
+
+    fn refresh(mut self, mut slots: impl FnMut(usize) -> Option<usize>) -> Option<Self> {
+        for root in std::mem::take(&mut self.pending) {
+            self.slot_users += slots(root)?;
+        }
+        Some(self)
+    }
+}
+
+#[derive(Default)]
+struct Symbols {
+    functions: HashMap<String, usize>,
+    external: Vec<usize>,
+}
+
+/// All selected bodies have passed eligibility. Bind a handle to this
+/// revision only when the execution engine requests its symbol.
+pub struct UnitCatalog {
+    verified: VerifiedProgram,
+    directory: Directory,
+    fresh: HashSet<usize>,
+    reused: bool,
+}
+
+impl UnitCatalog {
+    pub fn select(
+        verified: &VerifiedProgram,
+        input: &Prepared<'_>,
+        provision: impl FnMut(String, ImageData) -> Option<()>,
+    ) -> Option<Self> {
+        if !std::ptr::eq(input.program(), verified.program.as_ref()) {
+            return None;
+        }
+        let table = &verified.plans.directory;
+        let cached = table
+            .lock()
+            .expect("unit directory")
+            .clone()
+            .filter(|d| Arc::ptr_eq(&d.selection, &input.selection));
+        let reused = cached.is_some();
+        // Recheck edited bodies in scratch space. A retained data plan
+        // already owns every layout needed by the initializer writer.
+        let mut layouts = native_layout::SelectedLayouts::new();
+        let mut fresh = HashSet::new();
+        let mut slots = |root| {
+            let (q, hit) = qualify(verified, root, &mut layouts)?;
+            if !hit {
+                fresh.insert(root);
+            }
+            Some(usize::from(q.uses_slots))
+        };
+        let directory = if let Some(d) = cached {
+            d.refresh(slots)?
+        } else {
+            let p = input.program();
+            // Keep only initializer layouts in the persistent directory.
+            let data = DataPlan::new(input, selected_data(verified, input)?)?;
+            let mut symbols = Symbols::default();
+            let mut slot_users = 0;
+            for root in input.emitted_functions() {
+                slot_users += slots(root)?;
+                if !p.functions[root].linkage.is_internal() {
+                    symbols.external.push(root);
+                }
+                if symbols.functions.insert(symbol(p, root), root).is_some() {
+                    return None;
+                }
+            }
+            Directory {
+                selection: input.selection.clone(),
+                symbols: Arc::new(symbols),
+                data,
+                slot_users,
+                pending: BTreeSet::new(),
+            }
+        };
+        directory.data.provision(verified, provision)?;
+        *table.lock().expect("unit directory") = Some(directory.clone());
+        Some(Self {
+            verified: verified.clone(),
+            directory,
+            fresh,
+            reused,
+        })
+    }
+
+    pub fn externals(&self) -> impl Iterator<Item = (&Linkage, String)> {
+        let p = &self.verified.program;
+        self.directory
+            .symbols
+            .external
+            .iter()
+            .map(move |&i| (&p.functions[i].linkage, symbol(p, i)))
+    }
+
+    pub fn contains(&self, name: &str) -> bool {
+        self.directory.symbols.functions.contains_key(name)
+    }
+
+    pub fn request(&self, name: &str) -> Option<UnitRequest> {
+        let root = *self.directory.symbols.functions.get(name)?;
+        let qualification = self
+            .verified
+            .plans
+            .qualified
+            .lock()
+            .expect("qualifications")[&root];
+        Some(UnitRequest::new(
+            &self.verified,
+            root,
+            qualification,
+            !self.fresh.contains(&root),
+        ))
+    }
+
+    pub fn uses_slot_stack(&self) -> bool {
+        self.directory.slot_users != 0
+    }
+    pub fn reused_directory(&self) -> bool {
+        self.reused
+    }
+    pub fn qualification_counts(&self) -> (usize, usize) {
+        (
+            self.directory.symbols.functions.len() - self.fresh.len(),
+            self.fresh.len(),
+        )
     }
 }
 
@@ -125,71 +516,85 @@ impl UnitRequest {
     pub fn selected_with_data(
         verified: &VerifiedProgram,
         input: &Prepared<'_>,
-        mut provision: impl FnMut(String, ImageData) -> Option<()>,
+        provision: impl FnMut(String, ImageData) -> Option<()>,
     ) -> Option<Vec<Self>> {
-        let p = input.program();
-        if !std::ptr::eq(p, verified.program.as_ref()) {
-            return None;
-        }
-        let mut layouts = vec![None; p.types.len()];
-        // Check each selected initializer once, including tables reached
-        // only through an address or shared argument. Prepared follows
-        // function addresses recursively, even through other tables.
-        for id in input.emitted_statics() {
-            let data = &p.statics[id];
-            eligible_type(data.ty, p, &mut layouts)?;
-            for word in &data.init {
-                match word {
-                    Operand::SizeOf(t) | Operand::AlignOf(t) => eligible_type(*t, p, &mut layouts)?,
-                    Operand::Function(f) if p.functions[*f].linkage.is_internal() => {}
-                    o if literal(o) => {}
-                    _ => return None,
-                }
-            }
-        }
+        let mut layouts = selected_data(verified, input)?;
         let mut requests = Vec::new();
         for root in input.emitted_functions() {
-            let source = &p.functions[root];
-            source.body?;
-            // The closure includes every direct callee. Check each signature
-            // once, even for mutually recursive functions.
-            for ty in std::iter::once(source.result).chain(source.locals.iter().map(|l| l.ty)) {
-                eligible_type(ty, p, &mut layouts)?;
-            }
-            let (literal_types, uses_slots) = eligible_body(root, p, &mut layouts)?;
-            requests.push(Self {
-                source: verified.program.clone(),
-                plans: verified.plans.clone(),
-                root,
-                literal_types,
-                uses_slots,
-                local: OnceLock::new(),
-            });
+            let (qualification, reused) = qualify(verified, root, &mut layouts)?;
+            requests.push(Self::new(verified, root, qualification, reused));
         }
-        let layouts = Arc::new(layouts);
-        for id in input.emitted_statics() {
-            if layouts[p.statics[id].ty.0].as_ref()?.size != 0 {
-                provision(
-                    image_symbol(p, id),
-                    ImageData {
-                        source: verified.program.clone(),
-                        id,
-                        layouts: layouts.clone(),
-                    },
-                )?;
-            }
-        }
+        DataPlan::new(input, layouts)?.provision(verified, provision)?;
         Some(requests)
     }
 
+    fn new(
+        verified: &VerifiedProgram,
+        root: usize,
+        qualification: Qualification,
+        reused_qualification: bool,
+    ) -> Self {
+        Self {
+            source: verified.program.clone(),
+            plans: verified.plans.clone(),
+            root,
+            qualification,
+            reused_qualification,
+            local: OnceLock::new(),
+        }
+    }
     /// Collected during qualification so an image can provision storage
     /// without materializing plans for unexecuted functions.
     pub fn uses_slot_stack(&self) -> bool {
-        self.uses_slots
+        self.qualification.uses_slots
+    }
+
+    /// This selection skipped the instruction walk for an unchanged body.
+    pub fn reused_qualification(&self) -> bool {
+        self.reused_qualification
     }
 
     pub fn function(&self) -> &Function {
         &self.source.functions[self.root]
+    }
+
+    /// A native lookup and a packed hit need only the verified header
+    /// and digest. An unchanged body may inherit them from a verified
+    /// patch or another request in this arena. Release the table lock
+    /// before hashing, decoding or waiting for a localization.
+    fn with_header<T>(&self, use_header: impl FnOnce(&Program, [u8; 32]) -> T) -> Option<T> {
+        if let Some(recipe) = self.plans.prior.get(&self.root)
+            && let Some(digest) = recipe.digest.get()
+        {
+            return Some(use_header(&recipe.header, *digest));
+        }
+        if self.reused_qualification && self.local.get().is_none() {
+            let slot = self
+                .plans
+                .current
+                .lock()
+                .expect("plan table")
+                .get(&self.root)
+                .cloned();
+            if let Some(Some(plan)) = slot.as_ref().and_then(|slot| slot.get())
+                && let Some(digest) = plan.recipe.digest.get()
+            {
+                return Some(use_header(&plan.recipe.header, *digest));
+            }
+        }
+        let plan = self.plan()?;
+        Some(use_header(&plan.recipe.header, plan.fingerprint()))
+    }
+
+    pub fn fingerprint(&self) -> Option<[u8; 32]> {
+        self.with_header(|_, digest| digest)
+    }
+
+    /// Validate a cached record without binding a retained recipe to
+    /// source statements. Only a compiler miss needs those for packing.
+    pub fn unpack(&self, bytes: &[u8]) -> Result<Unit, String> {
+        self.with_header(|header, digest| Unit::decode(bytes, header, digest))
+            .ok_or("qualified unit failed localization")?
     }
 
     pub fn plan(&self) -> Option<&UnitPlan> {
@@ -233,9 +638,9 @@ fn scalar(t: &Type) -> bool {
 fn eligible_type(
     t: TypeId,
     p: &Program,
-    layouts: &mut [Option<native_layout::Layout>],
+    layouts: &mut native_layout::SelectedLayouts,
 ) -> Option<()> {
-    if layouts[t.0].is_some() {
+    if layouts.contains_key(&t) {
         return Some(());
     }
     match p.types[t.0] {
@@ -276,48 +681,21 @@ fn eligible_type(
 fn eligible_body(
     root: usize,
     p: &Program,
-    layouts: &mut [Option<native_layout::Layout>],
-) -> Option<(Box<[Type]>, bool)> {
+    layouts: &mut native_layout::SelectedLayouts,
+) -> Option<Qualification> {
     let mut uses_slots = false;
-    let mut literals = Vec::new();
-    // The selected image
-    // has no foreign calls and its entry exchanges only a scalar report.
-    let mut operand = |o: &Operand| match o {
-        Operand::SizeOf(t) | Operand::AlignOf(t) => {
-            eligible_type(*t, p, layouts)?;
-            let word = p.usize_type();
-            if !literals.contains(&word) {
-                literals.push(word);
-            }
-            Some(())
+    let mut has_implicit_types = false;
+    // All eligibility decisions precede launch, even for untaken calls.
+    // Materializing a callback signature or a literal type can wait.
+    let mut operand = |o: &Operand| {
+        match o {
+            Operand::SizeOf(t) | Operand::AlignOf(t) => eligible_type(*t, p, layouts)?,
+            Operand::Function(id) => p.functions[*id].linkage.is_internal().then_some(())?,
+            Operand::Read(_) => {}
+            _ => literal(o).then_some(())?,
         }
-        Operand::Read(_) => Some(()),
-        Operand::Function(id) => {
-            let target = &p.functions[*id];
-            // Addressed functions are in the selected closure. Their
-            // arguments and result pass the same checks as direct calls.
-            if !target.linkage.is_internal() {
-                return None;
-            }
-            let ty = target.pointer_type();
-            if !literals.contains(&ty) {
-                literals.push(ty);
-            }
-            Some(())
-        }
-        Operand::Integer { bits, signed, .. } if literal(o) => {
-            if *bits != 32 || *signed {
-                let t = Type::Integer {
-                    bits: *bits,
-                    signed: *signed,
-                };
-                if !literals.contains(&t) {
-                    literals.push(t);
-                }
-            }
-            Some(())
-        }
-        _ => literal(o).then_some(()),
+        has_implicit_types |= implicit(o).is_some();
+        Some(())
     };
     let source = &p.functions[root];
     for stmt in &source.statements {
@@ -396,7 +774,34 @@ fn eligible_body(
             | Stmt::Unreachable => {}
         }
     }
-    Some((literals.into_boxed_slice(), uses_slots))
+    Some(Qualification {
+        has_implicit_types,
+        uses_slots,
+    })
+}
+
+// Only these operands can need a type absent from the unit's builtins,
+// locals and signatures. Keep qualification and localization in sync.
+enum Implicit {
+    Word,
+    Callback(usize),
+    Integer(u32, bool),
+}
+
+fn implicit(o: &Operand) -> Option<Implicit> {
+    match *o {
+        Operand::SizeOf(_) | Operand::AlignOf(_) => Some(Implicit::Word),
+        Operand::Function(id) => Some(Implicit::Callback(id)),
+        Operand::Integer { bits, signed, .. } if bits != 32 || signed => {
+            Some(Implicit::Integer(bits, signed))
+        }
+        Operand::Read(_)
+        | Operand::Integer { .. }
+        | Operand::U32(_)
+        | Operand::Char(_)
+        | Operand::Bool(_)
+        | Operand::Unit => None,
+    }
 }
 
 impl UnitPlan {
@@ -425,8 +830,25 @@ impl UnitPlan {
             statics: HashMap::new(),
         };
         cx.relocate_symbol(root, 0);
-        for t in &request.literal_types {
-            cx.intern_literal(t)?;
+        if request.qualification.has_implicit_types {
+            // Preserve first occurrence order before signature relocation.
+            let mut types = Vec::new();
+            for stmt in &source.statements {
+                stmt.for_each_operand(|o| {
+                    let ty = match implicit(o) {
+                        Some(Implicit::Callback(id)) => p.functions[id].pointer_type(),
+                        Some(Implicit::Word) => p.usize_type(),
+                        Some(Implicit::Integer(bits, signed)) => Type::Integer { bits, signed },
+                        None => return,
+                    };
+                    if !types.contains(&ty) {
+                        types.push(ty);
+                    }
+                });
+            }
+            for ty in &types {
+                cx.intern_literal(ty)?;
+            }
         }
         cx.signature(&mut f)?;
         let mut relocations = Vec::new();
@@ -466,14 +888,16 @@ impl UnitPlan {
         Some(Self {
             source: request.source.clone(),
             root,
-            header: cx.output,
-            relocations,
-            digest: OnceLock::new(),
+            recipe: Arc::new(Recipe {
+                header: cx.output,
+                relocations,
+                digest: OnceLock::new(),
+            }),
         })
     }
 
     fn statements(&self) -> impl ExactSizeIterator<Item = Cow<'_, Stmt>> {
-        let mut edits = self.relocations.iter().peekable();
+        let mut edits = self.recipe.relocations.iter().peekable();
         self.source.functions[self.root]
             .statements
             .iter()
@@ -504,8 +928,9 @@ impl UnitPlan {
     /// first demand, without packing the record or visiting any callee body.
     pub fn fingerprint(&self) -> [u8; 32] {
         *self
+            .recipe
             .digest
-            .get_or_init(|| fingerprint(&self.header, self.statements()))
+            .get_or_init(|| fingerprint(&self.recipe.header, self.statements()))
     }
 
     /// One versioned record per instance. The signature table precedes a
@@ -513,7 +938,7 @@ impl UnitPlan {
     /// function's body occur in the record.
     pub fn pack(&self) -> Result<Vec<u8>, String> {
         let mut bytes =
-            postcard::to_extend(&self.header, MAGIC.to_vec()).map_err(|e| e.to_string())?;
+            postcard::to_extend(&self.recipe.header, MAGIC.to_vec()).map_err(|e| e.to_string())?;
         let statements = self.statements();
         bytes = postcard::to_extend(&statements.len(), bytes).map_err(|e| e.to_string())?;
         for s in statements {
@@ -525,14 +950,20 @@ impl UnitPlan {
     /// The native backend needs owned arenas. Decode just the requested
     /// instance and bind every field to the qualified revision before use.
     pub fn unpack(&self, bytes: &[u8]) -> Result<Unit, String> {
+        Unit::decode(bytes, &self.recipe.header, self.fingerprint())
+    }
+}
+
+impl Unit {
+    fn decode(bytes: &[u8], expected: &Program, digest: [u8; 32]) -> Result<Self, String> {
         let wire = bytes
             .strip_prefix(MAGIC)
             .ok_or("unknown packed IR format")?;
         let ((mut header, statements), rest) =
             postcard::take_from_bytes::<(Program, Vec<Stmt>)>(wire).map_err(|e| e.to_string())?;
         if !rest.is_empty()
-            || header != self.header
-            || fingerprint(&header, statements.iter()) != self.fingerprint()
+            || &header != expected
+            || fingerprint(&header, statements.iter()) != digest
         {
             return Err("packed IR does not match the checked instance".into());
         }
@@ -733,7 +1164,7 @@ impl Localize<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Options;
+    use crate::{Options, verify::same_import};
 
     fn plans(shift: bool, literal: u32) -> (UnitRequest, UnitRequest) {
         let leaf = Function {
@@ -789,6 +1220,28 @@ mod tests {
     }
 
     #[test]
+    fn directory_requires_unique_selected_symbols_and_the_exact_revision() {
+        let (caller, leaf) = plans(false, 42);
+        let mut p = (*caller.source).clone();
+        p.generated_symbols
+            .insert(caller.root, p.function_symbol(leaf.root));
+        let other = VerifiedProgram::new(p.clone(), 1).unwrap();
+        let verified = VerifiedProgram::new(p, 1).unwrap();
+        let opts = Options::default();
+        let prepare = |root| Prepared::for_roots(verified.interface(), &opts, &[root]).unwrap();
+        let single = prepare(leaf.root);
+        assert!(UnitCatalog::select(&other, &single, |_, _| Some(())).is_none());
+        let pinned = UnitCatalog::select(&verified, &single, |_, _| Some(())).unwrap();
+        assert!(!pinned.reused_directory());
+        let warm = UnitCatalog::select(&verified, &prepare(leaf.root), |_, _| Some(())).unwrap();
+        assert!(warm.reused_directory());
+        assert_eq!(warm.qualification_counts(), (1, 0));
+        assert!(UnitCatalog::select(&verified, &prepare(caller.root), |_, _| Some(())).is_none());
+        assert!(verified.plans.current.lock().unwrap().is_empty());
+        assert_eq!(pinned.request(&leaf.symbol()).unwrap().root, leaf.root);
+    }
+
+    #[test]
     fn generated_imports_keep_their_identity_across_local_numbering() {
         let pair = |shift, key| {
             let (request, _) = plans(shift, 42);
@@ -824,6 +1277,137 @@ mod tests {
     }
 
     #[test]
+    fn carried_recipes_never_pin_an_old_arena_or_materialize_unrequested_functions() {
+        let (old, callee) = plans(false, 42);
+        let arena = Arc::downgrade(&old.source);
+        let digest = old.fingerprint().unwrap();
+        let bytes = old.plan().unwrap().pack().unwrap();
+        assert!(!callee.is_materialized());
+        let patch = chapter13::LinkedPatch::default();
+        let next = old.plans.clone().after_patch(&patch, &old.source);
+        drop((old, callee));
+        assert!(arena.upgrade().is_none());
+        let (mut request, _) = plans(false, 42);
+        // Another revision can pass without the caller ever being requested.
+        request.plans = Arc::new(Arc::new(next).after_patch(&patch, &request.source));
+        assert_eq!(request.plans.prior.len(), 1);
+        assert_eq!(request.fingerprint(), Some(digest));
+        request.unpack(&bytes).unwrap().verify(1).unwrap();
+        assert!(request.plans.current.lock().unwrap().is_empty());
+        assert!(!request.is_materialized());
+        let plan = request.plan().unwrap();
+        assert!(request.reused_plan());
+        assert!(Arc::ptr_eq(&plan.source, &request.source));
+        assert_eq!(plan.pack().unwrap(), bytes);
+    }
+
+    #[test]
+    fn retained_header_rejects_different_statements_without_binding_a_plan() {
+        let (_, old) = plans(false, 42);
+        let digest = old.fingerprint().unwrap();
+        let valid = old.plan().unwrap().pack().unwrap();
+        let (_, other) = plans(false, 43);
+        let stale = other.plan().unwrap().pack().unwrap();
+        assert_eq!(
+            old.plan().unwrap().recipe.header,
+            other.plan().unwrap().recipe.header
+        );
+        let (_, mut request) = plans(false, 42);
+        request.plans = Arc::new(
+            old.plans
+                .clone()
+                .after_patch(&chapter13::LinkedPatch::default(), &request.source),
+        );
+        drop(old);
+        assert!(request.unpack(&stale).is_err());
+        assert_eq!(request.fingerprint(), Some(digest));
+        request.unpack(&valid).unwrap().verify(1).unwrap();
+        assert!(!request.is_materialized());
+        assert!(request.plans.current.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn digest_lookup_after_a_patch_binds_only_the_edited_body() {
+        let (old_caller, old_leaf) = plans(false, 42);
+        let caller_key = old_caller.fingerprint().unwrap();
+        let leaf_key = old_leaf.fingerprint().unwrap();
+        let mut patch = chapter13::LinkedPatch::default();
+        patch.functions.push(old_leaf.root);
+        let (mut caller, mut leaf) = plans(false, 43);
+        let next = Arc::new(old_caller.plans.clone().after_patch(&patch, &caller.source));
+        caller.plans = next.clone();
+        leaf.plans = next.clone();
+
+        assert_eq!(caller.fingerprint(), Some(caller_key));
+        assert!(!caller.is_materialized());
+        assert_ne!(leaf.fingerprint().unwrap(), leaf_key);
+        assert!(leaf.is_materialized());
+        assert_eq!(next.current.lock().unwrap().len(), 1);
+
+        // A native miss and packed hit need no slot for the caller.
+        let packed = old_caller.plan().unwrap().pack().unwrap();
+        caller.unpack(&packed).unwrap().verify(1).unwrap();
+        assert!(caller.unpack(&packed[..packed.len() - 1]).is_err());
+        let stale = old_leaf.plan().unwrap().pack().unwrap();
+        assert!(caller.unpack(&stale).is_err());
+        assert!(leaf.unpack(&stale).is_err());
+        assert!(!caller.is_materialized());
+        assert_eq!(next.current.lock().unwrap().len(), 1);
+
+        // A compiler fallback must still pack from the current arena.
+        let plan = caller.plan().unwrap();
+        assert_eq!(plan.pack().unwrap(), packed);
+        plan.unpack(&packed).unwrap().verify(1).unwrap();
+        assert!(Arc::ptr_eq(&plan.source, &caller.source));
+        assert_eq!(old_leaf.fingerprint(), Some(leaf_key));
+    }
+
+    #[test]
+    fn qualification_moves_only_for_unchanged_bodies_and_does_not_create_plans() {
+        let (caller, leaf) = plans(false, 42);
+        let mut patch = chapter13::LinkedPatch::default();
+        patch.functions.push(leaf.root);
+        let next = caller.plans.clone().after_patch(&patch, &caller.source);
+        let saved = next.qualified.lock().unwrap();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[&caller.root], caller.qualification);
+        assert!(next.prior.is_empty());
+        assert!(next.current.lock().unwrap().is_empty());
+        assert_eq!(caller.plans.qualified.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn only_an_unchanged_import_can_keep_caller_recipes() {
+        let (_, leaf) = plans(false, 42);
+        let mut old = leaf.function().clone();
+        old.locals.push(Local {
+            name: "x".into(),
+            ty: TypeId(0),
+        });
+        old.params.push(Param {
+            local: LocalId(0),
+            mode: Mode::Value,
+        });
+        let mut new = old.clone();
+        new.locals[0].name = "y".into();
+        new.statements[0] = Stmt::Return(Operand::U32(17));
+        assert!(same_import(&old, &new));
+        new.locals[0].ty = TypeId(1);
+        assert!(!same_import(&old, &new));
+        for edit in [
+            |f: &mut Function| f.name.push('x'),
+            |f: &mut Function| f.linkage = Linkage::Export("export".into()),
+            |f: &mut Function| f.result = TypeId(1),
+            |f: &mut Function| f.params[0].mode = Mode::Shared,
+            |f: &mut Function| f.body = None,
+        ] {
+            let mut changed = old.clone();
+            edit(&mut changed);
+            assert!(!same_import(&old, &changed));
+        }
+    }
+
+    #[test]
     fn concurrent_selections_share_only_demanded_plans_within_one_revision() {
         let (request, _) = plans(false, 42);
         let program = VerifiedProgram::new((*request.source).clone(), 1).unwrap();
@@ -837,7 +1421,10 @@ mod tests {
         };
         let left = select(&program);
         let right = select(&program.clone());
-        assert!(program.plans.0.lock().unwrap().is_empty());
+        assert!(!left.reused_qualification());
+        assert!(right.reused_qualification());
+        assert_eq!(left.qualification, right.qualification);
+        assert!(program.plans.current.lock().unwrap().is_empty());
         let barrier = std::sync::Barrier::new(2);
         std::thread::scope(|scope| {
             let worker = scope.spawn(|| {
@@ -849,8 +1436,12 @@ mod tests {
             assert!(std::ptr::eq(worker.join().unwrap(), b));
         });
         assert_ne!(left.reused_plan(), right.reused_plan());
-        assert_eq!(program.plans.0.lock().unwrap().len(), 1);
+        assert_eq!(program.plans.current.lock().unwrap().len(), 1);
         let warm = select(&program);
+        let digest = left.plan().unwrap().fingerprint();
+        assert_eq!(warm.fingerprint(), Some(digest));
+        let bytes = left.plan().unwrap().pack().unwrap();
+        warm.unpack(&bytes).unwrap().verify(1).unwrap();
         assert!(!warm.is_materialized());
         assert!(std::ptr::eq(left.plan().unwrap(), warm.plan().unwrap()));
         assert!(warm.reused_plan());
@@ -951,12 +1542,22 @@ mod tests {
                 place(2),
                 Value::Slot(Operand::SizeOf(ty), Operand::AlignOf(ty)),
             ),
+            Stmt::SetBytes(
+                read(1),
+                Operand::Integer {
+                    bits: 8,
+                    signed: false,
+                    value: IntegerValue::Unsigned(0),
+                },
+                Operand::SizeOf(ty),
+            ),
             Stmt::Store(LocalId(1), Operand::U32(73)),
             Stmt::CopyBytes(read(2), read(1), Operand::SizeOf(ty)),
+            Stmt::MoveBytes(read(1), read(2), Operand::SizeOf(ty)),
             Stmt::Assign(place(3), Value::Load(LocalId(2))),
             Stmt::SlotRelease(read(0)),
             Stmt::Return(read(3)),
-            Stmt::Block((0..8).map(StmtId).collect()),
+            Stmt::Block((0..10).map(StmtId).collect()),
         ];
         let f = Function {
             name: "slots".into(),
@@ -971,12 +1572,22 @@ mod tests {
                     ty,
                 })
                 .collect(),
-            body: Some(StmtId(8)),
+            body: Some(StmtId(10)),
             statements,
         };
         let program = VerifiedProgram::new(
             Program {
-                types: vec![Type::Bool, Type::Unit, Type::U32, word, Type::Pointer(ty)],
+                types: vec![
+                    Type::Bool,
+                    Type::Unit,
+                    Type::U32,
+                    word,
+                    Type::Pointer(ty),
+                    Type::Integer {
+                        bits: 8,
+                        signed: false,
+                    },
+                ],
                 functions: vec![f],
                 ..Default::default()
             },
@@ -986,6 +1597,21 @@ mod tests {
         let opts = Options::default();
         let input = Prepared::for_roots(program.interface(), &opts, &[0]).unwrap();
         let requests = UnitRequest::selected(&program, &input).unwrap();
+        let catalog = UnitCatalog::select(&program, &input, |_, _| Some(())).unwrap();
+        assert!(catalog.uses_slot_stack());
+        // A second edit before launch has no saved qualification left
+        // to remove. A failed refresh may not consume the pending check.
+        let mut pending = catalog.directory.clone();
+        pending.invalidate(0, &program.plans.qualified.lock().unwrap());
+        pending.invalidate(0, &HashMap::new());
+        assert_eq!(pending.slot_users, 0);
+        assert!(pending.clone().refresh(|_| None).is_none());
+        let without = pending.clone().refresh(|_| Some(0)).unwrap();
+        assert_eq!(without.slot_users, 0);
+        let restored = pending.refresh(|_| Some(1)).unwrap();
+        assert_eq!(restored.slot_users, 1);
+        assert!(restored.pending.is_empty());
+        assert!(catalog.uses_slot_stack());
         assert!(requests[0].uses_slot_stack());
         assert!(!requests[0].is_materialized());
         let plan = requests[0].plan().unwrap();
@@ -1182,12 +1808,81 @@ mod tests {
     }
 
     #[test]
+    fn changed_static_is_checked_even_when_all_functions_are_retained() {
+        let (request, _) = data_plan(true, 22);
+        let mut p = (*request.source).clone();
+        let mut patch = chapter13::LinkedPatch::default();
+        patch.statics.push(2);
+        p.statics[2].init = vec![Operand::Bool(true)];
+        let verified = VerifiedProgram::new((*request.source).clone(), 1).unwrap();
+        let incremental =
+            crate::verify::verify_after(&p, None, Some((&patch, &verified.types.index)), 1)
+                .unwrap_err();
+        assert!(incremental.contains("type mismatch"));
+        assert_eq!(incremental, crate::verify(&p, 2).unwrap_err());
+    }
+
+    #[test]
+    fn selection_depends_on_referenced_data_only() {
+        let (request, _) = data_plan(true, 22);
+        let index = &request.plans.index;
+        let mut patch = chapter13::LinkedPatch::default();
+        patch.statics.push(0); // unused
+        let kept = index.after_patch(&patch, &request.source);
+        assert!(kept.last.lock().unwrap().is_some());
+        patch.statics.push(2); // a referenced table may change its function addresses
+        let dropped = index.after_patch(&patch, &request.source);
+        assert!(dropped.last.lock().unwrap().is_none());
+
+        let (unshifted, _) = data_plan(false, 22);
+        let body = &request.source.functions[0];
+        assert!(!crate::same_references(
+            body,
+            &unshifted.source.functions[0]
+        ));
+    }
+
+    #[test]
+    fn initializer_keys_require_the_same_selected_data_and_slot() {
+        let (request, _) = data_plan(true, 22);
+        let mut program = VerifiedProgram::new((*request.source).clone(), 1).unwrap();
+        let collect = |verified: &VerifiedProgram| {
+            let opts = Options::default();
+            let input = Prepared::for_roots(verified.interface(), &opts, &[0]).unwrap();
+            let mut items = Vec::new();
+            UnitCatalog::select(verified, &input, |_, item| {
+                items.push(item);
+                Some(())
+            })
+            .unwrap();
+            items
+        };
+        let old = collect(&program);
+        let key = old[1].key();
+        assert!(!old[0].matches(&key));
+        assert!(collect(&program)[1].matches(&key));
+        let mut patch = chapter13::LinkedPatch::default();
+        patch.statics.push(0);
+        program.plans = Arc::new(program.plans.after_patch(&patch, &program.program));
+        assert!(collect(&program)[1].matches(&key));
+        patch.statics.push(2);
+        Arc::make_mut(&mut program.program).statics[2].init[0] = Operand::U32(23);
+        program.plans = Arc::new(program.plans.after_patch(&patch, &program.program));
+        let edited = collect(&program);
+        assert!(!edited[1].matches(&key));
+        assert_eq!(edited[1].item().init, [Operand::U32(23)]);
+        assert_eq!(old[1].item().init, [Operand::U32(22)]);
+        drop(old);
+        assert!(key.data.upgrade().is_none());
+    }
+
+    #[test]
     fn image_data_keeps_the_selected_revision_and_layouts() {
         let (_, earlier) = data_plan(false, 22);
         let (_, later) = data_plan(true, 24);
         for (data, value) in [(&earlier, 22), (&later, 24)] {
             assert_eq!(data.len(), 2);
-            assert!(Arc::ptr_eq(&data[0].layouts, &data[1].layouts));
+            assert!(Arc::ptr_eq(&data[0].data, &data[1].data));
             let right = data.iter().find(|d| d.item().name == "right").unwrap();
             assert_eq!(right.item().init, [Operand::U32(value)]);
             assert_eq!(right.layout(right.item().ty).unwrap().size, 4);
@@ -1250,7 +1945,7 @@ mod tests {
         assert!(!caller.is_materialized() && !leaf.is_materialized());
         let caller = caller.plan().unwrap();
         let other = other.plan().unwrap();
-        assert!(caller.digest.get().is_none());
+        assert!(caller.recipe.digest.get().is_none());
         assert_eq!(caller.fingerprint(), other.fingerprint());
         let packed = caller.pack().unwrap();
         assert_eq!(packed, other.pack().unwrap());
@@ -1320,6 +2015,59 @@ mod tests {
         let mut requests = UnitRequest::selected(&program, &input).unwrap();
         assert_eq!(requests.len(), 2);
         requests.pop().unwrap()
+    }
+
+    #[test]
+    fn implicit_types_are_local_to_the_first_requested_body() {
+        let caller = indirect(false, 0);
+        let mut p = (*caller.source).clone();
+        let int = Type::Integer {
+            bits: 16,
+            signed: true,
+        };
+        p.types.push(int.clone());
+        let f = &mut p.functions[caller.root];
+        f.locals.push(Local {
+            name: "flag".into(),
+            ty: TypeId(1),
+        });
+        let literal = Operand::Integer {
+            bits: 16,
+            signed: true,
+            value: IntegerValue::Signed(-1),
+        };
+        f.statements.insert(
+            1,
+            Stmt::Assign(
+                Place::local(LocalId(1)),
+                Value::Prim(Op::Lt, Overflow::Checked, literal.clone(), literal),
+            ),
+        );
+        f.statements[3] = Stmt::Block(vec![StmtId(0), StmtId(1), StmtId(2)]);
+        f.body = Some(StmtId(3));
+
+        let verified = VerifiedProgram::new(p, 1).unwrap();
+        let opts = Options::default();
+        let input = Prepared::for_roots(verified.interface(), &opts, &[caller.root]).unwrap();
+        let catalog = UnitCatalog::select(&verified, &input, |_, _| Some(())).unwrap();
+        assert_eq!(catalog.qualification_counts(), (0, 2));
+        assert!(verified.plans.current.lock().unwrap().is_empty());
+        let request = catalog.request(&caller.symbol()).unwrap();
+        assert!(request.qualification.has_implicit_types);
+        assert!(!request.is_materialized());
+        let plan = request.plan().unwrap();
+        let unit = plan.unpack(&plan.pack().unwrap()).unwrap();
+        unit.verify(1).unwrap();
+        // Address before integer in instruction order. No signature or
+        // local mentions either implicit type. Repeated literals share it.
+        assert_eq!(
+            &unit.program().types[4..],
+            &[Type::FnPtr(vec![], TypeId(2)), int]
+        );
+        assert_eq!(verified.plans.current.lock().unwrap().len(), 1);
+        let leaf = catalog.request(&symbol(&caller.source, 0)).unwrap();
+        assert!(!leaf.qualification.has_implicit_types);
+        assert!(!leaf.is_materialized());
     }
 
     #[test]

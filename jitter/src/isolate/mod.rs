@@ -2,7 +2,7 @@
 //! This confines crashes and mutable state. All inputs must still be trusted.
 mod cache;
 mod factory;
-pub use cache::ImageCache;
+pub use cache::{ImageCache, ImageFactory};
 use factory::{Factory, Process, Template};
 mod promotion;
 use promotion::Promoter;
@@ -187,7 +187,7 @@ impl Pool {
                     (Template::Direct(worker), socket)
                 }
             };
-            // Prebind unique gate names outside ORC callbacks. Table bytes and
+            // Prebind only over-aligned tables. All table bytes and
             // offsets follow the first import, including during promotion.
             wire::write(&mut control, &(program.zeroed(), gates)).await?;
             let (_, linked, timings) = self

@@ -1956,14 +1956,14 @@ appended when `proof`: inside element `i`, `bound j` is element `i-1-j`.
 ty; return move r }` builds one; `fn main<; a: Nat>(p: ty) { destruct p;
 bind k := p.0; t := move p.1 by (refl k) as Moved<; k>; clear t; return
 () }` opens one. -/
-def depTupleCases : List TraitCase :=
+def depTupleCasesAt (positions : List Nat) : List TraitCase :=
   let nat := c "Nat"
   let tag : StructDecl := { name := "Tag", indices := ["i"], fields := [("b", .bool)], plain := true }
   let other : StructDecl := { tag with name := "Other" }
   let tup (proof : Bool) : Ty :=
     .tuple ([.logical (.ty nat), .named "Tag" [] [.bound 0]] ++
       (if proof then [.logical (.ty (eq nat (.bound 1) (.bound 1)))] else []))
-      (if proof then [2] else [])
+      (if proof then positions else [])
   let refl (x : String) : KTm := apps (c "Eq.refl" [1]) [nat, .var x]
   let generic := [("a", KTy.ty nat), ("c", .ty nat)]
   let make (name : String) (proof : Bool) (given : String) (typed : Bool) (expect : String) : TraitCase :=
@@ -1990,6 +1990,8 @@ def depTupleCases : List TraitCase :=
     take "a dependent tuple with a proof opened" true "Tag" "ok",
     -- an opened component keeps its type
     take "an opened component moved to another type" false "Other" "logic.transport" ]
+
+def depTupleCases : List TraitCase := depTupleCasesAt [2]
 
 /-- A `Drop` implementation's `drop` (`core.check.drop-def`):
 `struct Hold<T: Flag> { v: T }` with `impl<T: Flag> Drop for Hold<T>`,

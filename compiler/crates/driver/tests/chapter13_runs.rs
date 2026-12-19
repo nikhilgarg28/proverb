@@ -736,6 +736,26 @@ fn main() -> u32 { let _ = consume<bool>(); consume<()>() }
 }
 
 #[test]
+fn private_types_in_sibling_files_have_distinct_paths() {
+    let files = [
+        (
+            "a.prvb",
+            "struct State { a: u32 }\npub fn a() -> u32 { let s = State { a: 9 }; s.a }\n",
+        ),
+        (
+            "b.prvb",
+            "struct State { b: u32 }\npub fn b() -> u32 { let s = State { b: 9 }; s.b }\n",
+        ),
+        (
+            "main.prvb",
+            "fn main() -> u32 { if a() == b() { 42 } else { 0 } }\n",
+        ),
+    ];
+    let failures = run_files("private_types", &files, 42, &Workspace::new().0);
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+#[test]
 fn named_logical_functions_erase_across_files() {
     let id = "2d04a222d09d634aacf3";
     let defs = include_str!("migrations/logic/definitions.prvb");

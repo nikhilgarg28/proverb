@@ -55,3 +55,6 @@ impl Hasher for FxHasher {
 
 pub type FxMap<K, V> = HashMap<K, V, BuildHasherDefault<FxHasher>>;
 pub type FxSet<K> = std::collections::HashSet<K, BuildHasherDefault<FxHasher>>;
+
+/// Dense pending job numbers for live priority requests.
+pub type JobPositions = proverb_work::Positions<BuildHasherDefault<FxHasher>>;

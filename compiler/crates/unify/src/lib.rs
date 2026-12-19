@@ -3,7 +3,7 @@
 //! source declarations nor Core terms are part of this interface.
 use std::collections::BTreeMap;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Pattern {
     Variable(usize),
     Constructor(String, Vec<Pattern>),
