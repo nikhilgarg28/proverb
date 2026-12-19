@@ -108,15 +108,15 @@ std/lifetime/lifetime.prvb:
   815:13 arm: @(..)
   825:21 impossible: @(..)
   847:10 asset: Asset<State>
-  847:17 live: Deed<State, asset, State::Live>
+  847:17 live: Share<State, asset, State::Live>
   851:23 s: State
   851:33 is_live: @(..)
   852:13 f: State
-  860:5 live: Deed<State, asset, s>
+  860:5 live: Share<State, asset, s>
   861:5 is_live: @(..)
   862:7 e: State
-  862:17 ended: Deed<State, asset, a tuple component>
-  863:9 ended: Deed<State, asset, State::Ended>
+  862:17 ended: Share<State, asset, a tuple component>
+  863:9 ended: Share<State, asset, State::Ended>
 std/logical/mod.prvb:
   23:20 a: Nat
   23:28 b: Nat
@@ -467,8 +467,8 @@ std/perm/perm.prvb:
   52:34 b: Snap<Heap>
   58:19 a: Snap<Globals>
   58:34 b: Snap<Globals>
-  100:19 a: Snap<Deed<C, asset, stake>>
-  100:34 b: Snap<Deed<C, asset, stake>>
+  100:19 a: Snap<Share<C, asset, stake>>
+  100:34 b: Snap<Share<C, asset, stake>>
 std/prim/i128.prvb:
   338:24 self: i128
   338:30 n: u32
@@ -3264,7 +3264,7 @@ std/tuple/tuple.prvb:
   1586:25 c: Ordering
   1588:21 c: Ordering
 app/main.prvb:
-  4:5 input: Deed<R, key, value>
-  10:5 input: Deed<R, key, value>
+  4:5 input: Share<R, key, value>
+  10:5 input: Share<R, key, value>
   12:10 result: u32
-  12:18 retained: Deed<R, key, value>
+  12:18 retained: Share<R, key, value>

@@ -2289,6 +2289,21 @@ def value (r : RVal KTm KTy) (t : Kernel.Ty) : LM (Option IValue) := do
       emit (.assign ⟨old, []⟩ (.use (.read path.ir)))
       if let some v := v then emit (.assign path.ir (.use v))
       pure (some (.use (.read ⟨old, []⟩)))
+    | .split parts pt => do
+      -- a split tuple: the old components gathered, then `o`'s written
+      -- into them one by one, as a write to the split place does
+      let rt ← liftE (rty P pt)
+      -- the unit value has no cells to exchange
+      if rt matches .tuple [] then return some (.use .unit)
+      let ins := parts.filterMap id
+      let old ← liftM (temp rt)
+      emit (.assign ⟨old, []⟩ (.struct rt.show (ins.map fun q => IOperand.read q.ir)))
+      if let some v := v then
+        let tmp ← liftM (temp rt)
+        emit (.assign ⟨tmp, []⟩ (.use v))
+        for (part, i) in ins.zipIdx do
+          emit (.assign part.ir (.use (.read ⟨tmp, [.field i]⟩)))
+      pure (some (.use (.read ⟨old, []⟩)))
     | .erased _ => pure none
     | _ => throwE (unsupported "replacing a place that is not whole")
   | .anyMk _ ws _ o =>

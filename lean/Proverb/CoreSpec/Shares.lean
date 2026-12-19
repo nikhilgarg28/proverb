@@ -5,15 +5,15 @@ import Proverb.GenericLitmus
 /-!
 # The charter vocabulary and the root `Abort`
 
-What every chapter 13 program of the corpus shares about deeds: the
+What every chapter 13 program of the corpus shares about shares: the
 `Asset` family (`perm.asset`), `Charter`'s interface inductive and trait,
 and `std`'s root `Abort` with its primitive `abort` (RFC 0080 D24).
 
-Under RFC 0080 a deed is no longer a Core form: `std` declares `Deed` as a
+Under RFC 0080 a share is no longer a Core form: `std` declares `Share` as a
 sealed Phantom struct and its rules as trusted erased functions over it, so
 Core sees them as it sees any declarations, and nothing here declares them.
 -/
-namespace Proverb.CoreSpec.Kernel.Deeds
+namespace Proverb.CoreSpec.Kernel.Shares
 open Proverb.CoreSpec Proverb.CoreSpec.Kernel
 
 private def closed : Except String KTerm → KTm
@@ -104,7 +104,7 @@ def charterTrait : TraitDecl :=
 def withCharters (P : Program) : Program :=
   { P with
     inductives := assetInductive :: charterInductive :: P.inductives
-    -- nothing but `std`'s deed rules supplies an asset or reads its key
+    -- nothing but `std`'s share rules supplies an asset or reads its key
     reserved := "Asset" :: P.reserved
     traits := charterTrait :: P.traits }
 
@@ -136,4 +136,4 @@ def abortCall (ab : String) : Stmt KTm KTy :=
   .var "stop" .never (.assign (.loc "stop") (.call { callee := .fn "abort" } [.shr (.loc ab)] [] [] [])
     (.case (.move (.loc "stop")) "stopped" []))
 
-end Proverb.CoreSpec.Kernel.Deeds
+end Proverb.CoreSpec.Kernel.Shares

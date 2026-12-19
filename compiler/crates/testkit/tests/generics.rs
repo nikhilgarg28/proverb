@@ -633,7 +633,7 @@ fn an_explicit_asset_cannot_be_inferred_from_a_different_deed() {
     );
     let two = source.replace(
         "let proof =",
-        "let (unrelated, another) = Deed::create(Piece::empty(), Piece::valid_empty());\n    let proof =",
+        "let (unrelated, another) = Share::create(Piece::empty(), Piece::valid_empty());\n    let proof =",
     );
     assert_ne!(two, source);
     for (right, wrong) in [("key", "unrelated"), ("{key}", "{unrelated}")] {
@@ -666,8 +666,8 @@ fn an_explicit_asset_cannot_be_inferred_from_a_different_deed() {
 #[test]
 fn permission_cycles_through_a_trait_member_report_the_source_helper() {
     let composed = include_str!("../../elab/tests/deed-charter-member.prvb").replace(
-        "<bool as CertifyDeed>::observe<Piece, key, e>(&deed)",
-        "certify<bool, Piece, key, e>(&deed)",
+        "<bool as CertifyDeed>::observe<Piece, key, e>(&share)",
+        "certify<bool, Piece, key, e>(&share)",
     ) + include_str!("../../elab/tests/deed-charter-relay.prvb");
     let source = include_str!("../../elab/tests/charter-laws.prvb")
         .replace("fn main() -> u32 { 42 }", &composed);
@@ -677,8 +677,8 @@ fn permission_cycles_through_a_trait_member_report_the_source_helper() {
     );
     accepted(&source);
     let cycle = source.replace(
-        "Deed::validate(&deed)",
-        "certify<bool, R, key, stake>(&deed)",
+        "Share::validate(&share)",
+        "certify<bool, R, key, stake>(&share)",
     );
     assert_ne!(cycle, source);
     let report = proverb_testkit::litmus::report(&cycle);

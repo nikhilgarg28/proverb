@@ -1,7 +1,7 @@
 # A sequential machine model, Corps, and the Heap
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** open (RFC 0082 accepted 2026-12-19; Q4 remains open)
 - **Blocks:** the first memory slice (RFC 0082's phase 1), and through it `Box` and `Vec`
 - **Rules:** `mach.model`, `mach.value`, `corp.trait`, `place.trait`, `ptr.via`, `heap.grant`, `env.birth`, `mem.deeds`, `mem.trusted`, `perm.root`
 

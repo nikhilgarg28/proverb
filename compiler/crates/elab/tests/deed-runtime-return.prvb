@@ -1,12 +1,12 @@
-use std::perm::{Asset, Deed};
-fn send<k: Asset<Piece>, e: Piece>(v: &mut u32, token: Deed<Piece, k, e>) -> Deed<Piece, k, e> {
+use std::perm::{Asset, Share};
+fn send<k: Asset<Piece>, e: Piece>(v: &mut u32, token: Share<Piece, k, e>) -> Share<Piece, k, e> {
     v = 42;
     token
 }
 fn main() -> u32 {
-    let (key, own) = Deed::create(Piece::empty(), Piece::valid_empty());
+    let (key, own) = Share::create(Piece::empty(), Piece::valid_empty());
     let mut answer = 7u32;
     let next = send(&mut answer, own);
-    let ok = Deed::validate(&next);
+    let ok = Share::validate(&next);
     answer
 }

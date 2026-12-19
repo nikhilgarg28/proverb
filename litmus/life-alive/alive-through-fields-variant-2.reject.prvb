@@ -1,4 +1,4 @@
-//~ question: Does `Alive` move through struct fields and aggregate calls, and is it rejected when `envelope` is written as `let again = envelope` and `permission = deed` is written as `permission`?
+//~ question: Does `Alive` move through struct fields and aggregate calls, and is it rejected when `envelope` is written as `let again = envelope` and `permission = share` is written as `permission`?
 //~ spec: life.alive-explicit, perm.fields
 //~ rfc: 0080
 
@@ -15,7 +15,7 @@
             data
         }
         fn refill<k: Lifetime>(envelope: &mut Envelope<k>) {
-            let deed = envelope.permission;
+            let share = envelope.permission;
             let again = envelope.permission; //~ error[P0310]: `envelope.permission` is used after its value is moved out
         }
         fn relay<k: Lifetime>(data: u32) -> u32 needs(Alive<k>) gives(Alive<k>) {

@@ -1361,7 +1361,7 @@ impl<'a> Emit<'a> {
             .child(K::Ret)
             .and_then(|r| r.children().find(|c| crate::items::is_type_node(c.kind())));
         // the result, each named part as written and in scope in the parts
-        // after it (`-> (at: Asset<C>, deed: Deed<C>(at, s))`)
+        // after it (`-> (at: Asset<C>, share: Share<C>(at, s))`)
         let Results {
             logical: logical_results,
             ret,
@@ -2622,7 +2622,7 @@ impl<'a> Emit<'a> {
                 self.locals[local.0 as usize].ty = value.ty;
             }
         }
-        // The compact tuple type omits proof propositions and deed
+        // The compact tuple type omits proof propositions and share
         // indices. Preserve each written constraint on its own binding,
         // leaving the initializer's inferred types untouched.
         if let Some(w) = written.filter(|w| w.kind() == K::TupleType)
@@ -3129,8 +3129,8 @@ impl<'a> Emit<'a> {
 
     /// What resolution found the name at this token to be.
     /// The logical generics of `f`'s `impl` that its signature never
-    /// names, as `prior` and `old` for `Deed::create` in `impl<C, prior,
-    /// old> Deed<C, prior, old>`: no parameter of `f`, since no call could
+    /// names, as `prior` and `old` for `Share::create` in `impl<C, prior,
+    /// old> Share<C, prior, old>`: no parameter of `f`, since no call could
     /// give them (`types.param.index`).
     fn free_generics(&self, f: &FnSig) -> Vec<usize> {
         let inherited = &f.generics[..f.inherited_generics.min(f.generics.len())];
@@ -6115,7 +6115,7 @@ pub fn emit_adt(
                 fields,
                 tuple: adt.tuple,
                 locals,
-                // A record holding a deed needs a place for ownership and
+                // A record holding a share needs a place for ownership and
                 // borrowing even though all its fields erase. A logical
                 // inductive would allow unrestricted projection and copying.
                 logical: adt.logical,
@@ -6313,7 +6313,7 @@ impl Header {
             ItemKind::Interface if sigs.traits.get(&id).is_some() => Self::Trait(id),
             ItemKind::Static if sigs.values.get(&id).is_some() => Self::Static(id),
             ItemKind::Prop => Self::Prop(id),
-            // Only opaque permissions. The prelude supplies std's Deed.
+            // Only opaque permissions. The prelude supplies std's Share.
             ItemKind::Perm if sigs.props.get(&id).is_some() => Self::Perm(id),
             _ => return None,
         })

@@ -41,12 +41,12 @@ logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R:
 logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
     -> @(R::valid(a)) { R::valid_part(a, b, v) }
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
-use std::perm::{Asset, Deed};
+use std::perm::{Asset, Share};
 
 #[derive(Phantom, !Discard)]
 struct CapturedRight<R: ?Discard + Charter, key: Asset<R>> {
     count: Nat,
-    e: R, et: @(e === R::empty()), owned: Deed<R, key, e>,
+    e: R, et: @(e === R::empty()), owned: Share<R, key, e>,
     evidence: @(count === 42),
 }
 
@@ -60,10 +60,10 @@ logic fn count_is_42() -> @(42 === 42) { _ }
 }
 
 fn main() -> u32 {
-    let (key, owned) = Deed::create(Piece::empty(), Piece::valid_empty());
+    let (key, owned) = Share::create(Piece::empty(), Piece::valid_empty());
     let value: CapturedRight<Piece, key> = CapturedRight { e: Piece::empty(), et: _, count: 42, owned, evidence: count_is_42() };
     let captured = inspect<Piece, key, key>(&value, &value);
     let CapturedRight { e, et, count, owned, evidence } = value;
-    let valid = Deed::validate(&owned);
+    let valid = Share::validate(&owned);
     42
 }

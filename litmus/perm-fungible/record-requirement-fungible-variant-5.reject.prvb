@@ -41,12 +41,12 @@ logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R:
 logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
     -> @(R::valid(a)) { R::valid_part(a, b, v) }
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
-use std::perm::{Fungible as Agreement, Asset, Deed};
+use std::perm::{Fungible as Agreement, Asset, Share};
 
 #[derive(Phantom, !Discard)]
 struct CapturedRight<R: ?Discard + Charter, key: Asset<R>> {
     count: Nat,
-    e: R, et: @(e === R::empty()), owned: Deed<R, key, e>,
+    e: R, et: @(e === R::empty()), owned: Share<R, key, e>,
     evidence: @(count === 42),
 }
 
@@ -69,22 +69,22 @@ impl Piece {
 logic fn count_is_42() -> @(42 === 42) { _ }
 
 fn main() -> u32 {
-    let (key, owned) = Deed::create(
+    let (key, owned) = Share::create(
         Piece::join(Piece::empty(), Piece::empty()), Piece::valid_split()
     );
-    let (owned, second) = Deed::split(Piece::empty(), Piece::empty(), owned);
+    let (owned, second) = Share::split(Piece::empty(), Piece::empty(), owned);
     let value: CapturedRight<Piece, key> = CapturedRight { e: Piece::empty(), et: _, count: 42, owned, evidence: count_is_42() };
     let other: CapturedRight<Piece, key> = CapturedRight { e: Piece::empty(), et: _, count: 42, owned: second, evidence: count_is_42() };
     let captured = <CapturedRight<Piece, key> as Agreement>::same(snap!(value), snap!(other));
     let checked = checked_count(Piece::empty()); //~ error[P0224]: the call does not determine logical parameter `key`
-    let (witnessed, recovered) = Deed::create(Piece::empty(), checked);
+    let (witnessed, recovered) = Share::create(Piece::empty(), checked);
     let CapturedRight { e, et, count, owned: returned, evidence } = other;
     let CapturedRight { e, et, count, owned, evidence } = value;
-    let valid = Deed::validate(&owned);
+    let valid = Share::validate(&owned);
     42
 }
 #[attr(Erase)] fn checked_count<R: ?Discard + Charter, key: Asset<R>>(model: R) -> @(R::valid(R::empty()))
     needs(value: &CapturedRight<R, key>)
 {
-    Deed::validate(&value.owned)
+    Share::validate(&value.owned)
 }

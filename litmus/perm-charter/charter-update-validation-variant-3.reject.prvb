@@ -2,7 +2,7 @@
 //~ spec: perm.rules, perm.rules.validate-two
 //~ rfc: 0080
 
-use std::perm::{Charter, Deed};
+use std::perm::{Charter, Share};
 use std::logical::{False, congr};
 
 #[derive(Logical, Copy)]
@@ -111,16 +111,16 @@ logic fn distinct(same: @(Flag::Off === Flag::On)) -> @False {
 }
 logic fn unchanged() -> @(forall |f: Flag| Flag::valid(Flag::join(Flag::On, f)) ==> Flag::valid(Flag::join(Flag::On, f))) { |f, proof| proof }
 fn main() -> u32 {
-    let (at, whole) = Deed::create(
+    let (at, whole) = Share::create(
         Flag::join(Flag::Off, Flag::On), Flag::any_valid(Flag::join(Flag::Off, Flag::On))
     );
-    let (left, right) = Deed::split(Flag::Off, Flag::On, whole);
+    let (left, right) = Share::split(Flag::Off, Flag::On, whole);
     let different = prove(Flag::Off === Flag::Off);
-    let valid = Deed::validate_two(&left, &right, different); //~ error[P0200]: this logical expression does not have the required type
+    let valid = Share::validate_two(&left, &right, different); //~ error[P0200]: this logical expression does not have the required type
     prove(Flag::valid(Flag::join(Flag::Off, Flag::On))) by valid;
-    let (again, new_deed) = Deed::create(Flag::join(Flag::Off, Flag::On), valid);
+    let (again, new_deed) = Share::create(Flag::join(Flag::Off, Flag::On), valid);
     let frame = prove(forall |f: Flag| Flag::valid(Flag::join(Flag::On, f)) ==> Flag::valid(Flag::join(Flag::On, f))) by unchanged();
-    let updated = Deed::update(right, Flag::On, frame);
-    let joined = Deed::join(left, updated);
+    let updated = Share::update(right, Flag::On, frame);
+    let joined = Share::join(left, updated);
     42
 }

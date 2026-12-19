@@ -191,7 +191,7 @@ def constCells : Const → List Cell
   | .str s => s.toUTF8.toList.map fun b => .int b.toNat
 
 /-- A function is run only if it is declared with a body to run; any other
-callee (a deed rule, an erased function, a step of a permission record) is
+callee (a share rule, an erased function, a step of a permission record) is
 erased. -/
 def runtimeSig (P : Kernel.Program) (g : String) : Option (FnSig KTm KTy) :=
   match P.fns.lookup g with

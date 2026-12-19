@@ -1284,6 +1284,32 @@ impl Fx<'_, '_> {
                         }
                         Some(Value::Use(Operand::Read(Place::local(old))))
                     }
+                    // A split tuple: the old components gathered, then
+                    // `o`'s written into them one by one, as a write to the
+                    // split place does.
+                    PlaceL::Split(parts, pt) => {
+                        let rt = self.rty(&pt)?;
+                        // the unit value has no cells to exchange
+                        if matches!(&rt, RTy::Tuple(ts) if ts.is_empty()) {
+                            return Ok(Some(Value::Use(Operand::Unit)));
+                        }
+                        let sid = self.type_id(rt.clone()).0;
+                        let ins: Vec<Place> = parts.iter().flatten().cloned().collect();
+                        let old = self.temp(rt.clone());
+                        let ops = ins.iter().map(|q| Operand::Read(q.clone())).collect();
+                        self.emit(Stmt::Assign(Place::local(old), Value::Struct(sid, ops)));
+                        if let Some(o) = o {
+                            let tmp = self.temp(rt);
+                            self.emit(Stmt::Assign(Place::local(tmp), Value::Use(o)));
+                            for (i, part) in ins.into_iter().enumerate() {
+                                self.emit(Stmt::Assign(
+                                    part,
+                                    Value::Use(Operand::Read(Place::local(tmp).field(i))),
+                                ));
+                            }
+                        }
+                        Some(Value::Use(Operand::Read(Place::local(old))))
+                    }
                     PlaceL::Erased(_) => None,
                     _ => return Err(unsupported("replacing a place that is not whole")),
                 }

@@ -174,7 +174,7 @@ pub struct Env {
     #[serde(default)]
     pub list_get: Option<String>,
     /// The permission class with structural evidence for roots, proofs,
-    /// deeds and tuples (`perm.fungible.builtin`).
+    /// shares and tuples (`perm.fungible.builtin`).
     #[serde(default)]
     pub fungible: Option<String>,
     /// Supertraits without arguments bring their own where-bound witnesses.
@@ -204,7 +204,7 @@ pub struct Env {
     /// arguments for the parameters (`types.tuple.dependent`).
     pub dependent_results: LayeredMap<String, (Vec<String>, c::Ty)>,
     /// The functions whose result begins with logical results
-    /// (`-> (j: C, jt: @(..), deed: Deed<C, prior, j>)`): the whole result
+    /// (`-> (j: C, jt: @(..), share: Share<C, prior, j>)`): the whole result
     /// as one dependent tuple, which a call bound to one name has
     /// (`types.tuple.dependent`).
     #[serde(default)]
@@ -238,8 +238,8 @@ pub struct Env {
     /// name (`gen.assoc.copy`): a value of one is copied, not moved.
     pub copy_assocs: LayeredMap<String, Vec<String>>,
     /// The std declarations bound to the prelude's by language item, by
-    /// path: the prelude's name for each (`Charter`, `Asset`, `Deed`,
-    /// `Deed::split`). Core checks each equals the prelude's
+    /// path: the prelude's name for each (`Charter`, `Asset`, `Share`,
+    /// `Share::split`). Core checks each equals the prelude's
     /// (`core.check.bound`).
     #[serde(default)]
     pub bound: LayeredMap<String, String>,
@@ -685,7 +685,7 @@ impl Env {
                 env.bound.insert(path.to_string(), core);
             }
             // a language item the tree names with no tree of its own
-            // (`Deed`)
+            // (`Share`)
             for (p, lang) in &d.langs {
                 if let Some(core) = bound_name(lang) {
                     env.bound.insert(d.path_of(*p).to_string(), core);
@@ -4004,7 +4004,7 @@ impl Types<'_> {
             t::Ty::Ptr(e) => c::Ty::Ptr {
                 target: Box::new(self.ty_in(st, node, *e, s)?),
             },
-            // A deed's Core type comes from the binding that introduced it:
+            // A share's Core type comes from the binding that introduced it:
             // a rule's `gives`, a `needs` or `gives` entry, an annotated
             // `let`. One the typed tree inferred has no index terms, and
             // lowering it would guess them.
@@ -4013,7 +4013,7 @@ impl Types<'_> {
                     .env
                     .bound
                     .get(self.d.path_of(*path))
-                    .is_some_and(|c| c == "Deed") =>
+                    .is_some_and(|c| c == "Share") =>
             {
                 if indices.is_empty() {
                     return bug(
@@ -7120,6 +7120,42 @@ impl<'a> Body<'a> {
         Ok(())
     }
 
+    /// The parts of an open place's old value that are still in it and have
+    /// something to drop, each moved into a temporary of its own, in field
+    /// order; parts with nothing to drop end here (`mach.assign`: the new
+    /// value is written before any of the old value's drops run, and the
+    /// temporaries end after it).
+    fn take_open(
+        &mut self,
+        p: c::Place,
+        ty: &c::Ty,
+        open: &Opened,
+        out: &mut Vec<String>,
+    ) -> R<()> {
+        for (f, u) in self.fields_of(ty)? {
+            let fp = c::Place::Field {
+                p: Box::new(p.clone()),
+                f: f.clone(),
+            };
+            match open.get(&f) {
+                None if self.plain(&u) => self.drop_value(fp, &u)?,
+                None => {
+                    let t = self.temp(u);
+                    self.write(
+                        c::Place::Loc { x: t.clone() },
+                        c::RVal::Use {
+                            o: c::Operand::Move { p: fp },
+                        },
+                    );
+                    out.push(t);
+                }
+                Some(Part::Moved) => {}
+                Some(Part::Open(inner)) => self.take_open(fp, &u, inner, out)?,
+            }
+        }
+        Ok(())
+    }
+
     /// `p.f.. = v` (`elab.overwrite` on a field): the new value first, then
     /// each whole place on the path is opened with `unpack`, the old field
     /// value ends, the field is written, and each place on the path whose
@@ -7205,15 +7241,30 @@ impl<'a> Body<'a> {
         for q in unpacks {
             self.push(Frame::Unpack { p: q });
         }
-        // The old value ends; a field moved out has none.
+        // `mach.assign`: the new value is installed, then the old one ends;
+        // a field moved out has none, and a plain one is only cleared.
         let ty = self.ty(place)?;
+        let mut olds = Vec::new();
         match old {
-            None if self.plain(&ty) => self.push(Frame::Clear { p: p.clone() }),
-            None => self.drop_value(p.clone(), &ty)?,
-            Some(Part::Moved) => {}
-            Some(Part::Open(fields)) => self.drop_open(p.clone(), &ty, &fields)?,
+            None if self.plain(&ty) => {
+                self.push(Frame::Clear { p: p.clone() });
+                self.write_at(e.node, p, c::RVal::Use { o });
+            }
+            None => {
+                let t = self.temp(ty);
+                self.write_at(
+                    e.node,
+                    c::Place::Loc { x: t.clone() },
+                    c::RVal::Replace { p, o },
+                );
+                olds.push(t);
+            }
+            Some(Part::Moved) => self.write_at(e.node, p, c::RVal::Use { o }),
+            Some(Part::Open(fields)) => {
+                self.take_open(p.clone(), &ty, &fields, &mut olds)?;
+                self.write_at(e.node, p, c::RVal::Use { o });
+            }
         }
-        self.write_at(e.node, p, c::RVal::Use { o });
         // Close each place on the path whose fields are all whole again.
         for (depth, q) in prefixes.iter().enumerate().rev() {
             let mut open = match self.seg.flow.open.get_mut(&x) {
@@ -7243,6 +7294,9 @@ impl<'a> Body<'a> {
                 }
                 parent.remove(&inner[depth - 1]);
             }
+        }
+        for t in olds {
+            self.drop_local(&t)?;
         }
         self.unit_into(dest);
         Ok(())
@@ -8833,14 +8887,17 @@ impl<'a> Body<'a> {
                         };
                     }
                     // A value that moved the old one out (`x = f(x)`)
-                    // leaves nothing to end (`elab.overwrite`).
+                    // leaves nothing to end (`elab.overwrite`). Otherwise
+                    // the new value is installed, then the old one ends
+                    // (`mach.assign`); a plain one is only cleared.
                     let ty = self.ty(place)?;
-                    if matches!(&p, c::Place::Loc { x } if self.seg.flow.whole.contains(x)) {
-                        if self.plain(&ty) {
-                            self.push(Frame::Clear { p: p.clone() });
-                        } else {
-                            self.drop_value(p.clone(), &ty)?;
-                        }
+                    let whole =
+                        matches!(&p, c::Place::Loc { x } if self.seg.flow.whole.contains(x));
+                    if whole && !self.plain(&ty) {
+                        return self.replace_operand(e, place, p, o, dest);
+                    }
+                    if whole {
+                        self.push(Frame::Clear { p: p.clone() });
                     }
                     self.write_at(e.node, p, c::RVal::Use { o });
                 }

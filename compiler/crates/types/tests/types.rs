@@ -454,8 +454,8 @@ fn reviewed_extern_type_examples_fail_for_one_reason() {
 
 #[test]
 fn permissions_remain_non_copyable() {
-    let source = "#[derive(Phantom)] struct Deed { _seal: () }
-                  #[derive(Copy)] struct Bad { deed: Deed }";
+    let source = "#[derive(Phantom)] struct Share { _seal: () }
+                  #[derive(Copy)] struct Bad { share: Share }";
     let resolved = resolve(PackageSource::from_example(source));
     assert_eq!(resolved.errors(), 0, "{}", resolved.render());
     let checked = check(&resolved, 1);
@@ -1903,7 +1903,10 @@ fn associated_permission_bounds_follow_a_renamed_fungible_trait() {
         trait Pred { type Needs: Shareable; fn test(&self) -> bool needs(&Needs); }
     "#;
     let mut packages = proverb_resolve::with_std(PackageSource::from_example(source));
-    let std = packages.iter_mut().find(|p| p.standard).unwrap();
+    let std = packages
+        .iter_mut()
+        .find(|p| p.standard && p.name == "std")
+        .unwrap();
     for (_, text) in &mut std.files {
         *text = text.replace("Fungible", "Shareable");
     }
@@ -2073,10 +2076,10 @@ fn replay_keeps_logical_definitions_separate_from_erased_functions() {
 #[test]
 fn dependent_indices_in_a_fungible_impl_preserve_other_trait_queries() {
     let (resolved, checked) = after_prefix(PackageSource::from_example(
-        "use std::perm::{Asset, Charter, Deed};
+        "use std::perm::{Asset, Charter, Share};
          use std::iter::Iterator;
          fn use_deed<R: ?Discard + Charter, key: Asset<R>, stake: R>()
-             needs(&Deed<R, key, stake>) {}
+             needs(&Share<R, key, stake>) {}
          fn check_item<I: Iterator>(source: I) {
              for value in source { let _wrong: bool = value; }
          }",

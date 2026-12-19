@@ -42,19 +42,19 @@ logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::joi
     -> @(R::valid(a)) { R::valid_part(a, b, v) }
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
 use std::logical::sym;
-use std::perm::{Fungible, Asset as Asset, Deed};
+use std::perm::{Fungible, Asset as Asset, Share};
 #[derive(Logical, Copy)]
 struct Key { at: Asset<Piece> }
 
 #[derive(Phantom, !Discard)]
-struct Right<key: Key> { at: Asset<Piece>, tied: @(at === key.at), e: Piece, et: @(e === Piece::empty()), owned: Deed<Piece, at, e> }
+struct Right<key: Key> { at: Asset<Piece>, tied: @(at === key.at), e: Piece, et: @(e === Piece::empty()), owned: Share<Piece, at, e> }
 
 impl<key: Key> Fungible for Right<key> {
     logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }
 }
 
 #[attr(Erase)] fn issue() -> (key: Key, right: Right<key>) {
-    let (at, owned) = Deed::create(Piece::empty(), Piece::valid_empty());
+    let (at, owned) = Share::create(Piece::empty(), Piece::valid_empty());
     let key = Key { at };
     let projection = prove(key.at === at);
     prove(at === key.at) by sym(projection);
@@ -66,6 +66,6 @@ fn main() -> u32 {
     let (key, right) = issue();
     let equal = Right::same(snap!(right), snap!(right));
     let Right { at, tied, e, et, owned } = right;
-    let valid = Deed::validate(&owned);
+    let valid = Share::validate(&owned);
     42
 }

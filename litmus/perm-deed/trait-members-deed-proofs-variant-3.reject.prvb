@@ -1,4 +1,4 @@
-//~ question: Do runtime trait members transfer checked deed proofs, and is it rejected when `42` is written as `41`?
+//~ question: Do runtime trait members transfer checked share proofs, and is it rejected when `42` is written as `41`?
 //~ spec: perm.deed, gen.trait.perm
 //~ rfc: 0080
 
@@ -41,22 +41,22 @@ logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R:
 logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
     -> @(R::valid(a)) { R::valid_part(a, b, v) }
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
-use std::perm::{Asset, Deed};
+use std::perm::{Asset, Share};
 
 trait ObserveRuntime {
     fn read<R: ?Discard + Charter, key: Asset<R>, e: R>(
-        input: u32, deed: &Deed<R, key, e>
+        input: u32, share: &Share<R, key, e>
     ) -> (output: u32, proof: @(R::valid(R::empty()))) needs(@(e === R::empty()), @(model!(input) === 42)) {
-        let valid = Deed::validate(&deed);
+        let valid = Share::validate(&share);
         (input, valid)
     }
 }
 
 impl ObserveRuntime for bool {
     fn read<R: ?Discard + Charter, key: Asset<R>, e: R>(
-        input: u32, deed: &Deed<R, key, e>
+        input: u32, share: &Share<R, key, e>
     ) -> (output: u32, proof: @(R::valid(R::empty()))) needs(@(e === R::empty()), @(model!(input) === 42)) {
-        let valid = Deed::validate(&deed);
+        let valid = Share::validate(&share);
         (input, valid)
     }
 }
@@ -64,8 +64,8 @@ impl ObserveRuntime for bool {
 impl ObserveRuntime for u32 {}
 
 fn main() -> u32 {
-    let (key, deed) = Deed::create(Piece::empty(), Piece::valid_empty());
-    let (answer, proof) = <bool as ObserveRuntime>::read(41, &deed); //~ error[P0312]: cannot prove the condition required by this call
-    let (other, checked) = Deed::create(Piece::empty(), proof);
+    let (key, share) = Share::create(Piece::empty(), Piece::valid_empty());
+    let (answer, proof) = <bool as ObserveRuntime>::read(41, &share); //~ error[P0312]: cannot prove the condition required by this call
+    let (other, checked) = Share::create(Piece::empty(), proof);
     answer
 }

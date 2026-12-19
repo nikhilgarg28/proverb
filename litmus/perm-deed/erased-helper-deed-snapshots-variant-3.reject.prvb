@@ -1,4 +1,4 @@
-//~ question: Can an erased helper compare snapshots of shared deeds (a program with `spend`)?
+//~ question: Can an erased helper compare snapshots of shared shares (a program with `spend`)?
 //~ spec: perm.deed, types.logical.snapshot.perm
 //~ rfc: 0080
 
@@ -41,30 +41,30 @@ logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R:
 logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
     -> @(R::valid(a)) { R::valid_part(a, b, v) }
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
-use std::perm::{Asset, Deed};
+use std::perm::{Asset, Share};
 
 #[attr(Erase)] fn snapshots_agree<R: ?Discard + Charter, k: Asset<R>, e: R>(
-    a: &Deed<R, k, e>,
-    b: &Deed<R, k, e>
+    a: &Share<R, k, e>,
+    b: &Share<R, k, e>
 ) -> @(snap!(a) === ()) needs(@(e === R::empty())) {
     _
 }
 
 #[attr(Erase)] fn replay<R: ?Discard + Charter, k: Asset<R>, e: R>(
-    a: &Deed<R, k, e>,
-    b: &Deed<R, k, e>,
+    a: &Share<R, k, e>,
+    b: &Share<R, k, e>,
     proof: @(snap!(a) === snap!(b))
 ) -> @(snap!(a) === snap!(b)) needs(@(e === R::empty())) {
     proof
 }
 
-fn main() -> u32 { //~ error[P0200]: this function uses a deed after transferring it
-    let (key, deed) = Deed::create(Piece::empty(), Piece::valid_empty());
-    let spent = spend(0) # (deed);
-    let equality = snapshots_agree(&deed, &deed);
-    let checked = replay(&deed, &deed, equality);
+fn main() -> u32 { //~ error[P0200]: this function uses a share after transferring it
+    let (key, share) = Share::create(Piece::empty(), Piece::valid_empty());
+    let spent = spend(0) # (share);
+    let equality = snapshots_agree(&share, &share);
+    let checked = replay(&share, &share, equality);
     42
 }
 
 
-fn spend<k: Asset<Piece>, e: Piece>(value: u32) -> u32 needs(@(e === Piece::empty()), Deed<Piece, k, e>) { value }
+fn spend<k: Asset<Piece>, e: Piece>(value: u32) -> u32 needs(@(e === Piece::empty()), Share<Piece, k, e>) { value }

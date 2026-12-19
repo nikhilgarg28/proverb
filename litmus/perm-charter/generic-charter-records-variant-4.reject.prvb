@@ -1,4 +1,4 @@
-//~ question: Do generic charter deed records keep the selected witness and asset (a deed field indexed by another charter's asset)?
+//~ question: Do generic charter share records keep the selected witness and asset (a share field indexed by another charter's asset)?
 //~ spec: perm.charter, perm.record
 
 use std::perm::Charter;
@@ -40,7 +40,7 @@ logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R:
 logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
     -> @(R::valid(a)) { R::valid_part(a, b, v) }
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
-use std::perm::{Asset, Deed};
+use std::perm::{Asset, Share};
 
 #[derive(Logical, Copy)]
 enum Alternate { Empty }
@@ -78,7 +78,7 @@ impl Charter for Alternate {
 #[derive(!Discard)]
 struct Wrapped<R: ?Discard + Charter> {
     asset: Asset<R>, other: Asset<Piece>,
-    e: R, et: @(e === R::empty()), owned: Deed<R, other, e>, //~ error[P0200]: expected `Asset<R>`, found `Asset<Piece>`
+    e: R, et: @(e === R::empty()), owned: Share<R, other, e>, //~ error[P0200]: expected `Asset<R>`, found `Asset<Piece>`
     value: u32,
 }
 

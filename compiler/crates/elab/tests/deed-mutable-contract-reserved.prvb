@@ -1,10 +1,10 @@
-use std::perm::{Asset, Deed};
+use std::perm::{Asset, Share};
 
 #[attr(Erase)] fn inspect<key: Asset<Piece>, e: Piece>()
-    needs(read: &Deed<Piece, key, e>, write: &mut Deed<Piece, key, e>)
+    needs(read: &Share<Piece, key, e>, write: &mut Share<Piece, key, e>)
 {
-    let first = Deed::validate(&read);
-    let second = Deed::validate(&write);
+    let first = Share::validate(&read);
+    let second = Share::validate(&write);
 }
 
 impl Piece {
@@ -15,14 +15,14 @@ impl Piece {
 }
 
 fn main() -> u32 {
-    let (key, deed) = Deed::create(
+    let (key, share) = Share::create(
         Piece::join(Piece::empty(), Piece::empty()),
         Piece::any_valid(Piece::join(Piece::empty(), Piece::empty()))
     );
     let e: Piece = Piece::empty();
-    let (older, mut later) = Deed::split(e, e, deed);
+    let (older, mut later) = Share::split(e, e, share);
     inspect<key, e>() # { write: &mut later };
-    let first = Deed::validate(&older);
-    let second = Deed::validate(&later);
+    let first = Share::validate(&older);
+    let second = Share::validate(&later);
     42
 }

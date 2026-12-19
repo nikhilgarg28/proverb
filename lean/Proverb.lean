@@ -9,6 +9,7 @@ import Proverb.Ledger
 import Proverb.LifetimeCharter
 import Proverb.SharedProjection
 import Proverb.MutablePayload
+import Proverb.Machine
 
 import Proverb.Identity
 
@@ -36,7 +37,7 @@ import Proverb.CoreSpec.Run
 import Proverb.CoreSpec.Erase
 import Proverb.CoreSpec.Layout
 import Proverb.CoreSpec.IRRun
-import Proverb.CoreSpec.Deeds
+import Proverb.CoreSpec.Shares
 import Proverb.CoreSpec.Pointers
 import Proverb.CoreSpec.Integers
 import Proverb.CoreSpec.Lists

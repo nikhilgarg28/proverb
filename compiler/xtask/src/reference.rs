@@ -275,6 +275,9 @@ fn input(cases_in: &[Case], resolved: &[Resolved], stage: Stage) -> Value {
     let standard32 = standard_for(32);
     let std = package_json(&standard, &mut kinds, None);
     let std32 = package_json(&standard32, &mut kinds, None);
+    // the crate below it (RFC 0082), the same for every target
+    let shipped_foundation = proverb_resolve::foundation();
+    let foundation = package_json(&shipped_foundation, &mut kinds, None);
     let cases: Vec<Value> = cases
         .iter()
         .zip(resolved)
@@ -286,7 +289,11 @@ fn input(cases_in: &[Case], resolved: &[Resolved], stage: Stage) -> Value {
                     let shared = if c.pointer_bits == 32 { &standard32 } else { &standard };
                     // Deduplicate only the selected shipped library. A fixture's
                     // replacement must remain the input to both implementations.
-                    stage != Stage::Types || !p.standard || p.name != shared.name || p.files != shared.files
+                    let shipped = |s: &proverb_resolve::PackageSource| {
+                        p.standard && p.name == s.name && p.files == s.files
+                    };
+                    // the shipped foundation crate is given once, beside the cases
+                    !shipped(&shipped_foundation) && (stage != Stage::Types || !shipped(shared))
                 })
                 .map(|p| package_json(p, &mut kinds, Some(&r.world)))
                 .collect();
@@ -321,6 +328,7 @@ fn input(cases_in: &[Case], resolved: &[Resolved], stage: Stage) -> Value {
         "kinds": kinds,
         "tokens": tokens,
         "planned": planned,
+        "foundation": foundation,
         "std": std,
         "std32": std32,
         "cases": cases,
@@ -669,11 +677,11 @@ fn covered(v: &Value) -> BTreeSet<String> {
 
 /// A token of a case, for a message: its text and its line.
 fn token_text(case: &Case, key: &(String, String), at: u32) -> String {
-    let std = proverb_resolve::standard();
+    let libraries = [proverb_resolve::foundation(), proverb_resolve::standard()];
     let file = case
         .packages
         .iter()
-        .chain(std::iter::once(&std))
+        .chain(&libraries)
         .filter(|p| p.name == key.0)
         .flat_map(|p| &p.files)
         .find(|(path, _)| *path == key.1);

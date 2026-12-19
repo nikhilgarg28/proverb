@@ -17,7 +17,7 @@ import Proverb.CoreSpec.Run
 import Proverb.CoreSpec.Erase
 import Proverb.CoreSpec.Layout
 import Proverb.CoreSpec.IRRun
-import Proverb.CoreSpec.Deeds
+import Proverb.CoreSpec.Shares
 import Proverb.CoreSpec.Pointers
 import Proverb.CoreSpec.Integers
 import Proverb.CoreSpec.Lists
@@ -77,7 +77,7 @@ private def lengthSig : FnSig KTm KTy :=
 def main : IO UInt32 := do
   Lean.initSearchPath (← Lean.findSysroot)
   let env ← Lean.importModules #[{ module := `Init }] {}
-  let base := Lists.withLists (Integers.withIntegers (Pointers.withPointers (Deeds.withWitnesses (Deeds.withCharters { env }))))
+  let base := Lists.withLists (Integers.withIntegers (Pointers.withPointers (Shares.withWitnesses (Shares.withCharters { env }))))
   let P := withDecls base
   let mut bad := 0
   for target in [32, 64] do
@@ -301,7 +301,7 @@ def main : IO UInt32 := do
     | .error e => s!"reject ({e})"
   -- The JSON form: each program read back from its text is the same
   -- program and gets the same result, message included.
-  let shared := Lists.withLists (Integers.withIntegers (Pointers.withPointers (Deeds.withWitnesses (Deeds.withCharters { env }))))
+  let shared := Lists.withLists (Integers.withIntegers (Pointers.withPointers (Shares.withWitnesses (Shares.withCharters { env }))))
   let all := KernelLitmus.programs shared
   let base := shared.exported
   -- each program independently, in parallel; the results read in order

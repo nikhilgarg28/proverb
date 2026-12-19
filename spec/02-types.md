@@ -244,7 +244,7 @@ written against the type then mean the declared model.
 
 r[types.logical.snapshot.perm]
 The snapshot of a permission is a description, not a permission. For
-`Deed<C>(asset, stake)` it is the unit value, since the type says everything. For
+`Share<C>(asset, stake)` it is the unit value, since the type says everything. For
 a logical struct or enum that contains permissions, it is the same struct
 or enum with each permission replaced by its snapshot; its logical fields
 are kept. A snapshot can be duplicated freely and grants nothing.
@@ -387,4 +387,4 @@ struct NodeId<g: GraphId> { v: u32, ok: @(v < g.n) }
 
 r[types.param.perm]
 A permission type takes value indices in parentheses: `Alive(k)`,
-`Deed<C>(asset, stake)`, `Range<T>(a, lo, hi, frac)`.
+`Share<C>(asset, stake)`, `Range<T>(a, lo, hi, frac)`.

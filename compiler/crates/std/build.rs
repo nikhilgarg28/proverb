@@ -1,5 +1,6 @@
 //! Embed the source of the standard library, `std/` at the top of the
-//! repository, so that the compiler carries the library it was built with.
+//! repository, and of the crate below it, `foundation/`, so that the
+//! compiler carries the libraries it was built with.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -21,18 +22,16 @@ fn visit(dir: &Path, prefix: &str, out: &mut Vec<String>) {
     }
 }
 
-fn main() {
-    // Cargo runs build scripts from the package root. A shared target
-    // directory may have last been built in a different worktree.
-    // Keep the watched directory relative to the current manifest and
-    // let rustc resolve each source path when it compiles the library.
-    let root = Path::new("../../../std");
+// Cargo runs build scripts from the package root. Keep watched paths
+// relative so sharing a target between worktrees cannot pin one checkout.
+fn embed(dir: &str, name: &str, out: &mut String) {
+    let root = Path::new("../../..").join(dir);
     println!("cargo:rerun-if-changed={}", root.display());
     let mut files = Vec::new();
-    visit(root, "", &mut files);
-    let mut out = String::from("pub static FILES: &[(&str, &str)] = &[\n");
+    visit(&root, "", &mut files);
+    writeln!(out, "pub static {name}: &[(&str, &str)] = &[").expect("writing to a string");
     for rel in files {
-        let source = format!("/{}/{rel}", root.display());
+        let source = format!("/../../../{dir}/{rel}");
         writeln!(
             out,
             r#"    ({rel:?}, include_str!(concat!(env!("CARGO_MANIFEST_DIR"), {source:?}))),"#
@@ -40,6 +39,13 @@ fn main() {
         .expect("writing to a string");
     }
     out.push_str("];\n");
+}
+
+fn main() {
+    let mut out = String::new();
+    embed("std", "FILES", &mut out);
+    // `foundation` (RFC 0082), the crate below `std`.
+    embed("foundation", "FOUNDATION_FILES", &mut out);
     let dest = PathBuf::from(std::env::var("OUT_DIR").expect("set by cargo")).join("files.rs");
     std::fs::write(&dest, out).unwrap_or_else(|e| panic!("cannot write {}: {e}", dest.display()));
 }

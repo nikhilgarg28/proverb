@@ -41,27 +41,27 @@ logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R:
 logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
     -> @(R::valid(a)) { R::valid_part(a, b, v) }
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
-use std::perm::{Asset, Deed};
+use std::perm::{Asset, Share};
 
 trait CertifyDeed {
     #[attr(Erase)] fn observe<R: ?Discard + Charter, key: Asset<R>, e: R>(
-        deed: &Deed<R, key, e>
+        share: &Share<R, key, e>
     ) -> @(R::valid(R::empty())) needs(@(e === R::empty()));
 }
 
 impl CertifyDeed for bool {
     #[attr(Erase)] fn observe<R: ?Discard + Charter, key: Asset<R>, e: R>(
-        deed: &Deed<R, key, e>
+        share: &Share<R, key, e>
     ) -> @(R::valid(R::empty())) needs(h: @(e === R::empty())) {
         rewrite e => R::empty() using h;
-        Deed::validate(&deed)
+        Share::validate(&share)
     }
 }
 
 fn main() -> u32 {
-    let (key, deed) = Deed::create(Piece::empty(), Piece::valid_empty());
-    let proof = <bool as CertifyDeed>::observe(&deed);
-    let (other, checked) = Deed::create(Piece::empty(), proof);
+    let (key, share) = Share::create(Piece::empty(), Piece::valid_empty());
+    let proof = <bool as CertifyDeed>::observe(&share);
+    let (other, checked) = Share::create(Piece::empty(), proof);
     42
 }
 

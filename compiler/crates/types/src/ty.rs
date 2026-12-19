@@ -201,7 +201,7 @@ pub enum Kind {
     /// number.
     Numeral(u64),
     /// In a function's signature, its `i`th parameter written as a
-    /// logical type argument (`types.param.index`): `deed: &Deed<C, at,
+    /// logical type argument (`types.param.index`): `share: &Share<C, at,
     /// value>` after `at: Asset<C>, value: C`. A call replaces it by its
     /// argument, a body by the parameter's local.
     ValueParam(u32),
@@ -213,7 +213,7 @@ pub enum Kind {
     /// field replaces it by what that field is there.
     FieldParam(u32),
     /// A tuple type's `i`th component written as a logical type argument
-    /// of a later component (`(at: Asset<C>, deed: Deed<C, at, s>)`,
+    /// of a later component (`(at: Asset<C>, share: Share<C, at, s>)`,
     /// a function's named results included; `types.tuple.dependent`).
     /// `depth` counts the tuple types between the mention and the tuple
     /// it names: 0 for the tuple whose component holds it. Every tuple
@@ -224,12 +224,12 @@ pub enum Kind {
     /// In a body, the logical argument written at this syntax node of a
     /// call, where the callee's signature writes that parameter as a
     /// logical type argument and the argument is no name
-    /// (`Deed::create(R::empty(), ..)` gives a `Deed<R, at, R::empty()>`).
+    /// (`Share::create(R::empty(), ..)` gives a `Share<R, at, R::empty()>`).
     /// Two are the same argument when they are the same node.
     ArgTerm(u32),
     /// In a body, field `field` of the value written at the syntax node
     /// `base`, where another field's type writes it as a logical type
-    /// argument (`types.param.index`): `&record.owned` is a `&Deed<R,
+    /// argument (`types.param.index`): `&record.owned` is a `&Share<R,
     /// record.asset, record.stake>`. `ty` is that field's type there. Core
     /// compares it with the other argument, as an `ArgTerm`.
     FieldOf(u32, u32, Ty),

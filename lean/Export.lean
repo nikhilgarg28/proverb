@@ -27,7 +27,7 @@ import Proverb.CoreSpec.Run
 import Proverb.CoreSpec.Erase
 import Proverb.CoreSpec.Layout
 import Proverb.CoreSpec.IRRun
-import Proverb.CoreSpec.Deeds
+import Proverb.CoreSpec.Shares
 import Proverb.CoreSpec.Pointers
 import Proverb.CoreSpec.Integers
 import Proverb.CoreSpec.Lists
@@ -55,7 +55,7 @@ end Export
 
 /-- The prelude every exported program is checked against. -/
 def Export.base (env : Lean.Environment) : CoreSpec.Kernel.Program :=
-  CoreSpec.Kernel.Lists.withLists (CoreSpec.Kernel.Integers.withIntegers (CoreSpec.Kernel.Pointers.withPointers (CoreSpec.Kernel.Deeds.withWitnesses (CoreSpec.Kernel.Deeds.withCharters {env}))))
+  CoreSpec.Kernel.Lists.withLists (CoreSpec.Kernel.Integers.withIntegers (CoreSpec.Kernel.Pointers.withPointers (CoreSpec.Kernel.Shares.withWitnesses (CoreSpec.Kernel.Shares.withCharters {env}))))
 
 def main (args : List String) : IO UInt32 := do
   match args with

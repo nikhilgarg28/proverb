@@ -41,12 +41,12 @@ logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R:
 logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
     -> @(R::valid(a)) { R::valid_part(a, b, v) }
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
-use std::perm::{Fungible as Agreement, Asset, Deed};
+use std::perm::{Fungible as Agreement, Asset, Share};
 
 #[derive(Phantom, !Discard)]
 struct CapturedRight<R: ?Discard + Charter, key: Asset<R>> {
     count: Nat,
-    e: R, et: @(e === R::empty()), owned: Deed<R, key, e>,
+    e: R, et: @(e === R::empty()), owned: Share<R, key, e>,
     evidence: @(count === 42),
 }
 
@@ -69,10 +69,10 @@ impl Piece {
 logic fn count_is_42() -> @(42 === 42) { _ }
 
 fn main() -> u32 {
-    let (key, owned) = Deed::create(
+    let (key, owned) = Share::create(
         Piece::join(Piece::empty(), Piece::empty()), Piece::valid_split()
     );
-    let (owned, second) = Deed::split(Piece::empty(), Piece::empty(), owned);
+    let (owned, second) = Share::split(Piece::empty(), Piece::empty(), owned);
     let value: CapturedRight<Piece, key> = CapturedRight { e: Piece::empty(), et: _, count: 42, owned, evidence: count_is_42() };
     let other: CapturedRight<Piece, key> = CapturedRight { e: Piece::empty(), et: _, count: 42, owned: second, evidence: count_is_42() };
     let captured = <CapturedRight<Piece, key> as Agreement>::same(snap!(value), snap!(other));
@@ -85,8 +85,8 @@ fn main() -> u32 {
 #[attr(Erase)] fn drain_right<R: ?Discard + Charter, key: Asset<R>>()
     needs(owned: CapturedRight<R, key>)
 {
-    let CapturedRight { e, et, count, owned: deed, evidence } = owned;
-    let valid = Deed::validate(&deed);
+    let CapturedRight { e, et, count, owned: share, evidence } = owned;
+    let valid = Share::validate(&share);
 }
 
 fn drain_in_branches<R: ?Discard + Charter, key: Asset<R>>(
@@ -103,7 +103,7 @@ fn drain_in_branches<R: ?Discard + Charter, key: Asset<R>>(
     answer
 }
 
-fn drain_on_exit<R: ?Discard + Charter, key: Asset<R>>() //~ error[P0200]: a loop iteration must preserve the deeds held at its start
+fn drain_on_exit<R: ?Discard + Charter, key: Asset<R>>() //~ error[P0200]: a loop iteration must preserve the shares held at its start
     needs(owned: CapturedRight<R, key>)
 {
     loop {

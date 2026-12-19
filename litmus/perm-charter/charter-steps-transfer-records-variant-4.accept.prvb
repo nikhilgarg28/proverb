@@ -41,17 +41,17 @@ logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R:
 logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
     -> @(R::valid(a)) { R::valid_part(a, b, v) }
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
-use std::perm::{Asset, Deed};
+use std::perm::{Asset, Share};
 
 #[derive(Phantom, !Discard)]
 struct Right<R: ?Discard + Charter> {
     asset: Asset<R>,
-    e: R, et: @(e === R::empty()), owned: Deed<R, asset, e>,
+    e: R, et: @(e === R::empty()), owned: Share<R, asset, e>,
 }
 
 #[attr(Erase)] fn consume<R: ?Discard + Charter>(right: Right<R>) {
     let Right { e, et, asset, owned } = right;
-    let proof = Deed::validate(&owned);
+    let proof = Share::validate(&owned);
 }
 
 #[attr(Erase)] fn relay<R: ?Discard + Charter>(right: Right<R>) { consume<R>(right) }
@@ -67,7 +67,7 @@ struct Right<R: ?Discard + Charter> {
     -> (returned: Right<R>, valid: @(R::valid(R::empty()))) { keep<R>(right) }
 
 fn main() -> u32 {
-    let (asset, owned) = Deed::create(Piece::empty(), Piece::valid_empty());
+    let (asset, owned) = Share::create(Piece::empty(), Piece::valid_empty());
     let right = Right { e: Piece::empty(), et: _, asset, owned };
     let (returned, valid) = forward<Piece>(right);
     relay<Piece>(returned);

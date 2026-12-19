@@ -41,31 +41,31 @@ logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R:
 logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
     -> @(R::valid(a)) { R::valid_part(a, b, v) }
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
-use std::perm::{Asset, Deed};
+use std::perm::{Asset, Share};
 
 #[attr(Erase)] fn carry<k: Asset<Piece>, e: Piece>()
-    needs(@(e === Piece::empty()), held: Deed<Piece, k, e>)
-    gives(valid: @(Piece::valid(Piece::empty())), returned: Deed<Piece, k, e>)
+    needs(@(e === Piece::empty()), held: Share<Piece, k, e>)
+    gives(valid: @(Piece::valid(Piece::empty())), returned: Share<Piece, k, e>)
 {
-    let checked = Deed::validate(&held);
+    let checked = Share::validate(&held);
 }
 
 #[attr(Erase)] fn replay<k: Asset<Piece>, e: Piece>() -> @(Piece::valid(Piece::empty()))
-    needs(@(e === Piece::empty()), held: &Deed<Piece, k, e>, valid: @(Piece::valid(Piece::empty())))
+    needs(@(e === Piece::empty()), held: &Share<Piece, k, e>, valid: @(Piece::valid(Piece::empty())))
 {
     valid
 }
 
 #[attr(Erase)] fn relay<k: Asset<Piece>, e: Piece>() -> @(Piece::valid(Piece::empty()))
-    needs(@(e === Piece::empty()), held: Deed<Piece, k, e>)
+    needs(@(e === Piece::empty()), held: Share<Piece, k, e>)
 {
     let _ # (_, owned) = carry() # {held: held};
     replay() # {held: &owned}
 }
 
 fn main() -> u32 {
-    let (key, deed) = Deed::create(Piece::empty(), Piece::valid_empty());
-    let checked = relay() # {held: deed};
+    let (key, share) = Share::create(Piece::empty(), Piece::valid_empty());
+    let checked = relay() # {held: share};
     42
 }
 

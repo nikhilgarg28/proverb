@@ -1,25 +1,25 @@
-//~ question: Do deed helpers borrow and forward?
+//~ question: Do share helpers borrow and forward?
 //~ spec: perm.deed, fn.contract.modes
 //~ rfc: 0080
 
 
-        use std::perm::{Asset, Charter, Deed as Permission};
+        use std::perm::{Asset, Charter, Share as Permission};
 
         #[attr(Erase)] fn observe<R: ?Discard + Charter>(asset: Asset<R>, value: R)
-            needs(deed: &Permission<R, asset, value>) {}
+            needs(share: &Permission<R, asset, value>) {}
 
         #[attr(Erase)] fn reflexive<R: ?Discard + Charter>(
-            asset: Asset<R>, value: R, deed: &Permission<R, asset, value>
+            asset: Asset<R>, value: R, share: &Permission<R, asset, value>
         ) -> @(value === value) { _ }
 
-        #[attr(Erase)] fn echo<R: ?Discard + Charter>(asset: Asset<R>, value: R, deed: Permission<R, asset, value>)
-            -> Permission<R, asset, value> { deed }
+        #[attr(Erase)] fn echo<R: ?Discard + Charter>(asset: Asset<R>, value: R, share: Permission<R, asset, value>)
+            -> Permission<R, asset, value> { share }
 
         #[attr(Erase)] fn forward<R: ?Discard + Charter>(
-            asset: Asset<R>, other: Asset<R>, value: R, deed: Permission<R, asset, value>
+            asset: Asset<R>, other: Asset<R>, value: R, share: Permission<R, asset, value>
         ) -> Permission<R, asset, value> {
-            observe<R>(asset, value) # (&deed);
-            echo<R>(asset, value, deed)
+            observe<R>(asset, value) # (&share);
+            echo<R>(asset, value, share)
         }
 
         fn main() -> u32 { 42 }

@@ -37,7 +37,7 @@ fn first_element_of_nonempty_vector(v: &Vec<u32>) -> (r: u32)
 ```
 
 Write proof types as `@(condition)`, witnesses as `value @ proof`, and
-permissions as `let x # deed = read(ptr) # { own: permission };`.
+permissions as `let x # share = read(ptr) # { own: permission };`.
 Quantifiers can break after the binders. Long expressions can break before
 binary operators, `by`, `#` and the parts of a rewrite.
 

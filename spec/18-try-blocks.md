@@ -69,9 +69,9 @@ equations; clients use them without unfolding file-opaque view bodies.
 ## Exits and joins
 
 Under [RFC 0080](../design/rfcs/0080-permissions-as-structs.md), the
-deeds mentioned below are ordinary values. A linear deed must still be
+shares mentioned below are ordinary values. A linear share must still be
 consumed exactly once, even when its type erases. A transfer cannot
-duplicate a deed or let an index escape the scope that binds it.
+duplicate a share or let an index escape the scope that binds it.
 
 r[ops.try.cleanup]
 Propagation evaluates its operand once and calls branch once. A breaking
@@ -79,7 +79,7 @@ payload is moved into the destination constructor before cleanup; the result
 is retained for transfer. Normal completion similarly constructs the carrier
 from its tail before cleanup. Both leave exactly the crossed scopes,
 performing existing drops, Scope::exit calls and hold releases in reverse
-declaration order. Each exit must have its required deed, each released
+declaration order. Each exit must have its required share, each released
 borrowed place must be whole, and no local lifetime key may escape in either
 payload. Scopes surrounding the destination remain active.
 
@@ -89,4 +89,4 @@ rules. Outer linear values may remain live only in a compatible state on
 every reaching path; conditional outer moves acquire no new correlation
 with the result's tag. Branch-specific facts survive only through existing
 join/contract mechanisms. Linear obligations may instead be carried in a
-result payload, without duplicating them or transferring a pinned scope deed.
+result payload, without duplicating them or transferring a pinned scope share.

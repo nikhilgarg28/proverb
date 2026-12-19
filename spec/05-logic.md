@@ -538,11 +538,11 @@ indices that are proved equal ([perm.index-eq](08-permissions.md)).
 
 ```
 let mut cur = head;
-let mut deeds: Chain<T>(cur) = chain;      // the type mentions cur
+let mut shares: Chain<T>(cur) = chain;      // the type mentions cur
 loop {
     ..
     cur = node.next;
-    deeds = rest;                          // checked against Chain<T>(cur) at the new cur
+    shares = rest;                          // checked against Chain<T>(cur) at the new cur
 }
 ```
 

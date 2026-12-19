@@ -41,28 +41,28 @@ logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R:
 logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
     -> @(R::valid(a)) { R::valid_part(a, b, v) }
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
-use std::perm::{Asset, Deed};
+use std::perm::{Asset, Share};
 
 trait ChangeRuntime {
     fn change<R: ?Discard + Charter, key: Asset<R>>(
-        &mut self, input: u32, value: R, deed: &Deed<R, key, value>
+        &mut self, input: u32, value: R, share: &Share<R, key, value>
     ) -> (output: u32, proof: @(R::valid(value)));
 }
 
 impl ChangeRuntime for bool {
     fn change<R: ?Discard + Charter, key: Asset<R>>(
-        &mut self, input: u32, value: R, deed: &Deed<R, key, value>
+        &mut self, input: u32, value: R, share: &Share<R, key, value>
     ) -> (output: u32, proof: @(R::valid(value))) {
         self = false;
-        let valid = Deed::validate(&deed);
+        let valid = Share::validate(&share);
         (input, valid)
     }
 }
 
 fn main() -> u32 {
-    let (key, deed) = Deed::create(Piece::empty(), Piece::valid_empty());
+    let (key, share) = Share::create(Piece::empty(), Piece::valid_empty());
     let mut receiver = true;
-    let (answer, proof) = receiver.change(42, Piece::empty(), &deed);
-    let (other, checked) = Deed::create(Piece::empty(), proof);
+    let (answer, proof) = receiver.change(42, Piece::empty(), &share);
+    let (other, checked) = Share::create(Piece::empty(), proof);
     if receiver { 0 } else { answer }
 }

@@ -39,12 +39,12 @@ other permission step.
 A permission type has the property for one of three reasons. Its type says
 everything, so its snapshot is the unit value and there is nothing to
 compare. Or two values of it cannot exist together, and `same` is proved
-from the contradiction. Or two may exist together and the deed rules show
+from the contradiction. Or two may exist together and the share rules show
 that they agree, as two fractions of one cell agree on the value stored
 ([mem.frac](09-memory.md)).
 
 r[perm.fungible.builtin]
-Every proof type `@P`, `Deed<C>(asset, stake)`, every root permission
+Every proof type `@P`, `Share<C>(asset, stake)`, every root permission
 ([perm.root](#root-permissions)) and every tuple of `Fungible` types is
 `Fungible`, and no implementation is written for any of them. A logical
 struct or enum is `Fungible` only through an implementation.
@@ -135,8 +135,8 @@ rules.
 
 r[perm.root]
 `Abort`, `Heap` and `Globals` are permission types declared by the
-specification, beside `Deed`. They take no parameters and have no fields.
-No deed rule yields one, no literal builds one, and no function returns
+specification, beside `Share`. They take no parameters and have no fields.
+No share rule yields one, no literal builds one, and no function returns
 one that it was not given. In every other way a root permission is an
 ordinary permission: it is never `Copy`, it is `Discard`, it is borrowed by
 `&`, and it may be a field ([perm.fields](08-permissions.md)).
@@ -148,7 +148,7 @@ ordinary permission: it is never `Copy`, it is `Discard`, it is borrowed by
 | `Globals` | Acquiring a `static mut` |
 
 What an operation does inside the host is part of the operation and needs
-no second root. Returning a block needs the block's deed
+no second root. Returning a block needs the block's share
 ([mem.alloc.block](09-memory.md)) and no root.
 
 r[fn.entry.roots]
@@ -192,24 +192,24 @@ r[ops.assurance]
 
 ```
 trait Assurance {
-    type Deed: ?Discard + Fungible;         // what handling a failure needs
+    type Share: ?Discard + Fungible;         // what handling a failure needs
     logic fn exempt() -> Prop;               // whether a false bound is handled at run time
-    fn fail() -> ! needs(&Deed, @(exempt()));
+    fn fail() -> ! needs(&Share, @(exempt()));
 }
 ```
 
-`Proved` implements it with `Deed = ()` and `exempt()` false, so its
-`fail` cannot be reached. `Asserted` implements it with `Deed = Abort`
+`Proved` implements it with `Share = ()` and `exempt()` false, so its
+`fail` cannot be reached. `Asserted` implements it with `Share = Abort`
 and `exempt()` true; its `fail` calls `abort`, and the lemma
 `Asserted::exempted` proves `Asserted::exempt()`. Each operation of
 [ops.no-test](#stopping-arithmetic-and-conversion) has a method on its
-type with an assurance as a type parameter, which needs `&A::Deed` and a
+type with an assurance as a type parameter, which needs `&A::Share` and a
 proof of `A::exempt() || p`, where `p` is the bound, and calls `fail`
 where `p` is false:
 
 ```
 fn add<A: Assurance>(self, b: u32) -> (r: u32)
-    needs(&A::Deed, @(A::exempt() || self + b < pow2(32)))
+    needs(&A::Share, @(A::exempt() || self + b < pow2(32)))
     gives(@(r === self + b))
 ```
 
@@ -227,7 +227,7 @@ r[mem.alloc.heap]
 `Allocator` has an associated permission, `type Needs: ?Discard + Fungible`, which
 its `alloc` borrows. `System` is the system allocator. It has no size and
 anyone may make one; its `Needs` is `Heap`, and memory is obtained from
-the system allocator in no other way. `free` needs the block's deed and
+the system allocator in no other way. `free` needs the block's share and
 no `Needs`. Every container that allocates takes its allocator at each
 call that may allocate or free ([mem.containers](09-memory.md)), and a
 call that may allocate needs the allocator's `Needs`. No container is
@@ -267,11 +267,11 @@ rules named keep their present text in their chapters.
 | `perm.state.choose` | Withdrawn. A permission of which two values may differ in state is not `Fungible` and is an ordinary parameter, so its example becomes `fn spend(pool: &Pool, k: u32, b: &mut Budget(pool.id)) needs(@(b.left >= k))`. For a `Fungible` permission with state, the propositions a contract states about an entry are checked against the permission taken, and no other is tried |
 | `mem.trusted`, `mem.alloc.sys` | `cell_ref`, `range_at`, `range_at_mut`, `range_slice`, `range_slice_mut` and `free` leave `f`, `lo`, `hi` and `n` to the permission found. Their declarations stand. Those parameters are explicit, so a call fixes them, with a generic argument or by passing the permission with `#`, and none is taken from a permission in scope |
 | `ops.using`, `life.lend` | `Scope::exit` has a key that `&self` does not determine, so the key is explicit. Its declaration stands, and `using` fixes the key when it calls `exit` |
-| `gen.trait.perm`, `gen.std.iter`, `fn.closure.move.needs`, and `Scope` | The associated permission types `Needs` and `Deed<k>` are declared `: Fungible` |
+| `gen.trait.perm`, `gen.std.iter`, `fn.closure.move.needs`, and `Scope` | The associated permission types `Needs` and `Share<k>` are declared `: Fungible` |
 | `mem.deeds`, `mem.alloc.block`, `life.types` | The standard library implements `Fungible` for the five memory permissions, for `Block` and for `Alive` |
 | `overview.rule.signatures` | Holds as stated, with `debug` ([text.debug](15-text.md)) named as its one exception |
 | `overview.aborts` | A program stops abnormally in one way, `abort`. A failed `assert`, an `Asserted` operation that fails and an allocation failure that the caller turns into an abort are library functions that call it |
-| `perm.deed`, `perm.define`, `mod.std.builtin` | `Deed` and the three roots are the primitive permission types; every other permission is defined from `Deed`. The specification declares the roots |
+| `perm.deed`, `perm.define`, `mod.std.builtin` | `Share` and the three roots are the primitive permission types; every other permission is defined from `Share`. The specification declares the roots |
 | `types.logical` | Says that `()` is the one type that is both a logical type and a runtime type. It has one value and no size, so no rule tells the two apart |
 | `ops.split` | The checked column is withdrawn and its operations join the proved column ([ops.no-test](#stopping-arithmetic-and-conversion)) |
 | `ops.abort`, `ops.assert` | Need `&Abort` ([ops.abort.authority](#stopping-arithmetic-and-conversion)). The source form `abort!()` is a call of `abort`, so its `&Abort` is found as any `needs` entry is. "There are no checked variants of proved operations" goes: each proved operation has a method taking an assurance ([ops.assurance](#stopping-arithmetic-and-conversion)), and `assert` before the operation remains one way to check |

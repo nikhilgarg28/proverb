@@ -1,4 +1,4 @@
-//~ question: Do deed snapshot types check their indices and erase, and is it rejected when `snap!(a)` is written as `0`?
+//~ question: Do share snapshot types check their indices and erase, and is it rejected when `snap!(a)` is written as `0`?
 //~ spec: types.logical.snapshot.perm, perm.index-eq
 //~ rfc: 0080
 
@@ -41,25 +41,25 @@ logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R:
 logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
     -> @(R::valid(a)) { R::valid_part(a, b, v) }
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
-use std::perm::{Asset, Deed};
+use std::perm::{Asset, Share};
 
-#[attr(Erase)] fn snapshot_value<R: ?Discard + Charter, k: Asset<R>, e: R>(a: &Deed<R, k, e>)
-    -> (view: Snap<Deed<R, k, e>>, certified: @(view === ())) needs(@(e === R::empty()))
+#[attr(Erase)] fn snapshot_value<R: ?Discard + Charter, k: Asset<R>, e: R>(a: &Share<R, k, e>)
+    -> (view: Snap<Share<R, k, e>>, certified: @(view === ())) needs(@(e === R::empty()))
 {
     (0, _) //~ error[P0200]: expected `((), @(..))`, found `({integer}, @(..))`
 }
 
 #[attr(Erase)] fn snapshot_unique<R: ?Discard + Charter, k: Asset<R>, e: R>(
-    a: &Deed<R, k, e>, view: Snap<Deed<R, k, e>>,
+    a: &Share<R, k, e>, view: Snap<Share<R, k, e>>,
     proof: @(view === ())
 ) -> @(view === snap!(a)) needs(@(e === R::empty())) {
     proof
 }
 
 fn main() -> u32 {
-    let (key, deed) = Deed::create(Piece::empty(), Piece::valid_empty());
-    let (view, certified) = snapshot_value(&deed);
-    let equal_view = snapshot_unique(&deed, view, certified);
-    let valid = Deed::validate(&deed);
+    let (key, share) = Share::create(Piece::empty(), Piece::valid_empty());
+    let (view, certified) = snapshot_value(&share);
+    let equal_view = snapshot_unique(&share, view, certified);
+    let valid = Share::validate(&share);
     42
 }

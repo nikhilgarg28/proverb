@@ -178,7 +178,7 @@ fn named(name: &str, path: &Path) -> Result<String> {
         || lexed.toks[0].end as usize != normalized.len()
         || matches!(
             normalized.as_str(),
-            "std" | "crate" | "self" | "super" | "mod"
+            "std" | "foundation" | "crate" | "self" | "super" | "mod"
         )
     {
         return Err(bad(

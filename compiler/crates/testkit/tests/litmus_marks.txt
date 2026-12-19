@@ -488,13 +488,13 @@ logic-unreachable/unreachable-member-calls-variant-2.reject.prvb:4 P0255: report
 logic-unreachable/unreachable-member-calls.reject.prvb:4 P0255: reported
 machine/birth-foreign-grant.reject.prvb:9 P0290: wrong: reports P0100
 machine/birth-wrapped-grant.reject.prvb:11 P0290: wrong: reports P0100
-machine/corp-empty-books.reject.prvb:14 P0312: stopped: P0103 on line 5
-machine/corp-invalid-born.reject.prvb:15 P0312: stopped: P0103 on line 5
+machine/corp-empty-books.reject.prvb:14 P0312: stopped: P0100 on line 5
+machine/corp-invalid-born.reject.prvb:15 P0312: stopped: P0100 on line 5
 machine/free-while-init.reject.prvb:14 P0312: wrong: reports P0100
-machine/place-direct-share-frame.reject.prvb:62 P0312: stopped: P0103 on line 5
-machine/place-set-frame.reject.prvb:34 P0312: stopped: P0103 on line 5
+machine/place-direct-share-frame.reject.prvb:62 P0312: stopped: P0100 on line 5
+machine/place-set-frame.reject.prvb:34 P0312: stopped: P0100 on line 5
 machine/place-snapshot-stake.reject.prvb:17 P0312: wrong: reports P0203
-machine/place-without-proof.reject.prvb:17 P0312: stopped: P0103 on line 5
+machine/place-without-proof.reject.prvb:17 P0312: stopped: P0100 on line 5
 machine/read-after-take.reject.prvb:14 P0312: stopped: P0103 on line 5
 machine/star-on-ptr.reject.prvb:11 P0225: stopped: P0103 on line 5
 machine/via-mut-half.reject.prvb:14 P0225: stopped: P0103 on line 5

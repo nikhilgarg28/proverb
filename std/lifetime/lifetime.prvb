@@ -3,7 +3,7 @@
 use std::marker::{Copy, Logical, Phantom};
 use std::logical::{False, Model, ModelOf, Snap, sym};
 use std::mem::Ptr;
-use std::perm::{Asset, Charter, Deed, Fungible};
+use std::perm::{Asset, Charter, Share, Fungible};
 
 // The key's representation is private. Freshness belongs to the rule New.
 #[attr(Lang { item: "lifetime" })]
@@ -35,7 +35,7 @@ pub struct RefMut<k: Lifetime, T: ?Discard> {
     pointer: Ptr<T>,
 }
 
-// A sealed view of the exclusive Deed stake for this lifetime: a
+// A sealed view of the exclusive Share stake for this lifetime: a
 // zero-sized value only this module makes (`perm.struct`), not dropped
 // but given back when the lifetime ends.
 #[attr(Lang { item: "alive" })]
@@ -839,12 +839,12 @@ impl Charter for State {
     }
 }
 
-// The lifetime's deed through its life: created live, updated to ended,
-// and then the witness of its death. Erased: the deed holds nothing at run
+// The lifetime's share through its life: created live, updated to ended,
+// and then the witness of its death. Erased: the share holds nothing at run
 // time (`fn.erase`).
 #[attr(Erase)]
-fn new_live() -> (asset: Asset<State>, s: State, live: Deed<State, asset, s>) {
-    let (asset, live) = Deed::create(State::Live, State::valid_live());
+fn new_live() -> (asset: Asset<State>, s: State, live: Share<State, asset, s>) {
+    let (asset, live) = Share::create(State::Live, State::valid_live());
     (asset, State::Live, live)
 }
 
@@ -857,10 +857,10 @@ logic fn end_frame_at(s: State, is_live: @(s === State::Live)) -> @(
 
 #[attr(Erase)]
 fn end_live<asset: Asset<State>, s: State>(
-    live: Deed<State, asset, s>,
+    live: Share<State, asset, s>,
     is_live: @(s === State::Live),
-) -> (e: State, ended: Deed<State, asset, e>) {
-    let ended = Deed::update(live, State::Ended, end_frame_at(s, is_live));
+) -> (e: State, ended: Share<State, asset, e>) {
+    let ended = Share::update(live, State::Ended, end_frame_at(s, is_live));
     (State::Ended, ended)
 }
 
@@ -869,6 +869,6 @@ trusted "End certifies death at the lifetime's issued resource location"
 fn certify_death<asset: Asset<State>, e: State>(
     key: Lifetime,
     at: @(key.asset === asset),
-    ended: Deed<State, asset, e>,
+    ended: Share<State, asset, e>,
     is_ended: @(e === State::Ended),
 ) -> @Dead(key);

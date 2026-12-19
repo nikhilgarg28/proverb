@@ -1,4 +1,4 @@
-//~ question: Do primitive contract indices come from the written deeds?
+//~ question: Do primitive contract indices come from the written shares?
 //~ spec: perm.deed, perm.index-eq
 //~ rfc: 0080
 
@@ -41,33 +41,33 @@ logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R:
 logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
     -> @(R::valid(a)) { R::valid_part(a, b, v) }
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
-use std::perm::{Asset, Deed};
+use std::perm::{Asset, Share};
 
 fn retain<k: Asset<Piece>, e: Piece>(data: u32) -> u32
-    needs(@(e === Piece::empty()), read: &Deed<Piece, k, e>, take: Deed<Piece, k, e>)
-    gives(out: Deed<Piece, k, e>)
+    needs(@(e === Piece::empty()), read: &Share<Piece, k, e>, take: Share<Piece, k, e>)
+    gives(out: Share<Piece, k, e>)
 {
-    let proof = Deed::validate(&read);
+    let proof = Share::validate(&read);
     data
 }
 
 fn relay<k: Asset<Piece>, e: Piece>(data: u32) -> u32
-    needs(@(e === Piece::empty()), older: &Deed<Piece, k, e>, newer: Deed<Piece, k, e>)
-    gives(Deed<Piece, k, e>)
+    needs(@(e === Piece::empty()), older: &Share<Piece, k, e>, newer: Share<Piece, k, e>)
+    gives(Share<Piece, k, e>)
 {
     let value # {out: returned} = retain(data) # {take: newer};
-    let a = Deed::validate(&returned);
-    let b = Deed::validate(&older);
+    let a = Share::validate(&returned);
+    let b = Share::validate(&older);
     value
 }
 
 fn pair<k: Asset<Piece>, e: Piece>(data: u32) -> u32
-    needs(@(e === Piece::empty()), left: Deed<Piece, k, e>, right: Deed<Piece, k, e>)
-    gives(first: Deed<Piece, k, e>, second: Deed<Piece, k, e>)
+    needs(@(e === Piece::empty()), left: Share<Piece, k, e>, right: Share<Piece, k, e>)
+    gives(first: Share<Piece, k, e>, second: Share<Piece, k, e>)
 { data }
 
 fn consume<k: Asset<Piece>, e: Piece>(data: u32) -> u32
-    needs(@(e === Piece::empty()), Deed<Piece, k, e>)
+    needs(@(e === Piece::empty()), Share<Piece, k, e>)
 { data }
 
 impl Piece {
@@ -78,15 +78,15 @@ impl Piece {
 }
 
 
-#[attr(Erase)] fn inspect<k: Asset<Piece>, v: Piece>(t: &Deed<Piece, k, v>)
-    -> @(Piece::valid(v)) { Deed::validate(&t) }
+#[attr(Erase)] fn inspect<k: Asset<Piece>, v: Piece>(t: &Share<Piece, k, v>)
+    -> @(Piece::valid(v)) { Share::validate(&t) }
 
 fn main() -> u32 {
-    let (key, deed) = Deed::create(
+    let (key, share) = Share::create(
         Piece::join(Piece::empty(), Piece::empty()),
         Piece::any_valid(Piece::join(Piece::empty(), Piece::empty()))
     );
-    let (older, newer) = Deed::split(Piece::empty(), Piece::empty(), deed);
+    let (older, newer) = Share::split(Piece::empty(), Piece::empty(), share);
     let value # returned = relay(42) # {newer: newer, older: &older};
     let result # {second: kept} = pair(value) # {right: older, left: returned};
     let answer = consume(result);

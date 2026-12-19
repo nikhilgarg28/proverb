@@ -525,24 +525,25 @@ def run : IO Unit := do
   checkPattern "duplicate pattern field" (allFields ++ [fieldPat "value"]) ["P0205"]
   checkPattern "unknown pattern field" (allFields ++ [fieldPat "extra"]) ["P0205"]
   let emptyStd : SPackage := { name := "std", standard := true, files := #[] }
+  let emptyFoundation : SPackage := { name := "foundation", standard := true, files := #[] }
   let base := [("name", Json.str "target"), ("packages", Json.arr #[]), ("names", Json.arr #[])]
   for bits in [Json.num 0, Json.num 16, Json.num 128, Json.str "32", Json.null] do
     assertThat "invalid explicit target was accepted"
-      (!(typesCase #[] #[] emptyStd (Json.mkObj (("pointer_bits", bits) :: base))).isOk)
+      (!(typesCase #[] #[] emptyFoundation emptyStd (Json.mkObj (("pointer_bits", bits) :: base))).isOk)
   for fields in [base, ("pointer_bits", toJson (32 : Nat)) :: base,
       ("pointer_bits", toJson (64 : Nat)) :: base] do
     assertThat "valid or legacy target was rejected"
-      ((typesCase #[] #[] emptyStd (Json.mkObj fields)).isOk)
+      ((typesCase #[] #[] emptyFoundation emptyStd (Json.mkObj fields)).isOk)
   let emptySource := (sourceFile []).src
   let std64 : SPackage := { emptyStd with files := #[{ emptySource with path := "64.prvb" }] }
   let std32 : SPackage := { emptyStd with files := #[{ emptySource with path := "32.prvb" }] }
   for (bits, expected) in [(32, "32.prvb"), (64, "64.prvb")] do
-    let selected := typesCase #[] #[] std64 (Json.mkObj (("pointer_bits", toJson bits) :: base)) (some std32)
+    let selected := typesCase #[] #[] emptyFoundation std64 (Json.mkObj (("pointer_bits", toJson bits) :: base)) (some std32)
     let path := selected >>= fun j => do
       let files ← (← j.getObjVal? "files").getArr?
       files[0]!.getObjValAs? String "path"
     assertThat "shared target-specialized standard library selection" (path.toOption == some expected)
-  let hidden := typesCase #[] #[] std64 (Json.mkObj (("alone", Json.bool false) :: base)) (some std32)
+  let hidden := typesCase #[] #[] emptyFoundation std64 (Json.mkObj (("alone", Json.bool false) :: base)) (some std32)
   assertThat "explicit non-standalone case excludes standard output"
     ((hidden >>= fun j => (j.getObjVal? "files" >>= Json.getArr?).map Array.isEmpty).toOption == some true)
   IO.println "RFC 0005 reference regressions passed"

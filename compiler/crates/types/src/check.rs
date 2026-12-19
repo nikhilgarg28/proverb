@@ -2495,7 +2495,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    /// `Deed<C>(asset, stake)`: `asset` is logical code of type
+    /// `Share<C>(asset, stake)`: `asset` is logical code of type
     /// `Asset<C>` and `stake` of type `C` (`perm.deed`).
     fn value_indices(&mut self, path: Node<'r>) {
         // `@Dead(k)`: a declared proposition's arguments are logical code,

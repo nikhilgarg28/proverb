@@ -688,12 +688,12 @@ def genericLogical (w : World) (fi : Nat) (g : Generic) : Bool :=
 
 /-- What `Snap<t>` is when it is not a type of its own
 (`types.logical.snapshot`): a logical type, `bool` and a snapshot are their
-own snapshots, a deed's is the unit value (`types.logical.snapshot.perm`),
+own snapshots, a share's is the unit value (`types.logical.snapshot.perm`),
 and so is a model. `none`: an opaque snapshot type, or one not known yet. -/
 def snapReduce (w : World) (fi : Nat) (gens : Array Generic) (t : Ty) : Option Ty :=
   match t with
   | .nat | .logicInt | .prop | .proof | .arrow .. | .snap _ | .bool | .unknown | .error => some t
-  | .adt "Deed" [_] => some (.tuple [])
+  | .adt "Share" [_] => some (.tuple [])
   | .adt k _ => match w.adts[k]? with
     | some a => if hasClass w a.file a.node "Logical" then some t else none
     | none => none

@@ -41,21 +41,21 @@ logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R:
 logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
     -> @(R::valid(a)) { R::valid_part(a, b, v) }
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
-use std::perm::{Asset, Deed};
+use std::perm::{Asset, Share};
 
 struct Reader<R: ?Discard> { marker: bool }
 
 impl<R: ?Discard + Charter> Reader<R> {
-    #[attr(Erase)] pub fn inspect<key: Asset<R>, e: R>(held: &Deed<R, key, e>)
+    #[attr(Erase)] pub fn inspect<key: Asset<R>, e: R>(held: &Share<R, key, e>)
         -> @(R::valid(R::empty())) needs(@(e === R::empty()))
     {
-        Deed::validate(&held)
+        Share::validate(&held)
     }
 }
 
 fn main() -> u32 {
-    let (key, held) = Deed::create(Piece::empty(), Piece::valid_empty());
-    let proven = Reader<bool>::inspect(&held); //~ error[P0200]: expected `Deed<bool>`, found `Deed<Piece>`
+    let (key, held) = Share::create(Piece::empty(), Piece::valid_empty());
+    let proven = Reader<bool>::inspect(&held); //~ error[P0200]: expected `Share<bool>`, found `Share<Piece>`
     prove(Piece::valid(Piece::empty())) by proven;
     let written = Reader<bool>::inspect(&held);
     prove(Piece::valid(Piece::empty())) by written;

@@ -741,7 +741,7 @@ fn permission_step_results_bind_the_evidence_for_the_returned_value() {
     for (original, replacement, code) in [
         (returned, "(saved_asset, 8, saved_deed, proof)\n}", "P0312"),
         (returned, "(asset, n, saved_deed, proof)\n}", "P0200"),
-        ("(asset, 7, deed, _)", "(asset, 8, deed, _)", "P0312"),
+        ("(asset, 7, share, _)", "(asset, 8, share, _)", "P0312"),
     ] {
         let stale = source.replace(original, replacement);
         assert_ne!(stale, source);
@@ -808,10 +808,10 @@ fn record_equality_supplies_corresponding_fields() {
 #[test]
 fn runtime_deed_contracts_preserve_asset_and_stake() {
     let source = r#"
-        use std::perm::{Asset, Charter, Deed};
+        use std::perm::{Asset, Charter, Share};
         fn relay<R: ?Discard + Charter, key: Asset<R>, other: Asset<R>, stake: R, different: R>(data: u32) -> u32
-            needs(held: Deed<R, key, stake>)
-            gives(Deed<R, key, stake>)
+            needs(held: Share<R, key, stake>)
+            gives(Share<R, key, stake>)
         { data }
     "#;
     if let Some(error) = litmus::report(source).all().next() {
@@ -819,8 +819,8 @@ fn runtime_deed_contracts_preserve_asset_and_stake() {
     }
     for wrong in ["other, stake", "key, different"] {
         let changed = source.replace(
-            "gives(Deed<R, key, stake>)",
-            &format!("gives(Deed<R, {wrong}>)"),
+            "gives(Share<R, key, stake>)",
+            &format!("gives(Share<R, {wrong}>)"),
         );
         assert_ne!(changed, source);
         let report = litmus::report(&changed);
@@ -835,25 +835,25 @@ fn runtime_deed_contracts_preserve_asset_and_stake() {
 #[test]
 fn runtime_calls_instantiate_the_callees_deed_indices() {
     let source = r#"
-        use std::perm::{Asset, Charter, Deed};
+        use std::perm::{Asset, Charter, Share};
         fn relay<R: ?Discard + Charter, key: Asset<R>, stake: R>(data: u32) -> u32
-            needs(held: Deed<R, key, stake>)
-            gives(Deed<R, key, stake>)
+            needs(held: Share<R, key, stake>)
+            gives(Share<R, key, stake>)
         { data }
 
         fn forward<C: ?Discard + Charter, chosen: Asset<C>, other: Asset<C>, part: C, different: C>(data: u32) -> u32
-            needs(first: Deed<C, chosen, part>, second: Deed<C, other, part>)
-            gives(Deed<C, chosen, part>, Deed<C, other, part>)
+            needs(first: Share<C, chosen, part>, second: Share<C, other, part>)
+            gives(Share<C, chosen, part>, Share<C, other, part>)
         {
             let result # saved = relay<C, chosen, part>(data) # (first);
-            let valid = Deed::validate(&saved);
+            let valid = Share::validate(&saved);
             result
         }
     "#;
     let call = "relay<C, chosen, part>(data) # (first)";
     assert!(source.contains(call));
     // The written generics fix the entry's type, and the lookup takes the
-    // deed of exactly that type (`fn.contract.find`), whichever it is.
+    // share of exactly that type (`fn.contract.find`), whichever it is.
     for valid in [
         source.to_string(),
         source.replace(call, "relay<C, chosen, part>(data)"),
@@ -863,7 +863,7 @@ fn runtime_calls_instantiate_the_callees_deed_indices() {
             panic!("{}", error.rendered);
         }
     }
-    // A passed deed is an ordinary argument of the instantiated type.
+    // A passed share is an ordinary argument of the instantiated type.
     for (wrong, code) in [
         (
             source.replace(call, "relay<C, other, part>(data) # (first)"),
@@ -906,7 +906,7 @@ fn implicit_exclusive_loans_respect_binding_mutability_and_choice_order() {
     let error = report
         .all()
         .next()
-        .expect("borrowed an immutable deed exclusively");
+        .expect("borrowed an immutable share exclusively");
     assert_eq!(error.code, "P0224", "{}", error.rendered);
     for valid in [
         source,
@@ -934,7 +934,7 @@ fn returned_permissions_are_only_implicit_in_their_binding_scope() {
         );
         assert_ne!(nested, source);
         let report = litmus::report(&nested);
-        let error = report.all().next().expect("returned an out-of-scope deed");
+        let error = report.all().next().expect("returned an out-of-scope share");
         assert_eq!(error.code, "P0224", "{}", error.rendered);
     }
 }
@@ -1027,7 +1027,7 @@ fn returned_deeds_check_the_written_binding_on_runtime_and_erased_calls() {
         "fn main() -> u32 { 42 }",
         include_str!("../../elab/tests/deed-runtime-return.prvb"),
     );
-    // The erased twin of `send` (`fn.erase`): a deed is a run-time value
+    // The erased twin of `send` (`fn.erase`): a share is a run-time value
     // now, so a logic fn cannot take one (RFC 0080 D22).
     let erased = runtime
         .replace("fn send<", "#[attr(Erase)] fn send<")
@@ -1038,18 +1038,18 @@ fn returned_deeds_check_the_written_binding_on_runtime_and_erased_calls() {
         // The stake is a logical local, not an expression (RFC 0080 D20).
         let annotated = source.replace(
             "let next =",
-            "let (other, extra) = Deed::create(Piece::empty(), Piece::valid_empty());
+            "let (other, extra) = Share::create(Piece::empty(), Piece::valid_empty());
     let e1: Piece = Piece::empty();
-    let next: Deed<Piece, key, e1> =",
+    let next: Share<Piece, key, e1> =",
         );
         assert_ne!(annotated, source);
         if let Some(error) = litmus::report(&annotated).all().next() {
             panic!("{}", error.rendered);
         }
-        // A deed at another asset is another type; the moved deed is gone.
+        // A share at another asset is another type; the moved share is gone.
         for (bad, code) in [
             (
-                annotated.replace("next: Deed<Piece, key,", "next: Deed<Piece, other,"),
+                annotated.replace("next: Share<Piece, key,", "next: Share<Piece, other,"),
                 "P0200",
             ),
             (source.replace("validate(&next)", "validate(&own)"), "P0310"),
@@ -1218,9 +1218,9 @@ fn shared_deed_fields_keep_their_owners_and_indices() {
     let paired = format!(
         r#"{prefix}
 #[attr(Erase)] fn same<R: ?Discard + Charter, k: Asset<R>, s: R>(
-    first: &Deed<R, k, s>, second: &Deed<R, k, s>
+    first: &Share<R, k, s>, second: &Share<R, k, s>
 ) -> @(R::valid(s)) {{
-    Deed::validate(&first)
+    Share::validate(&first)
 }}
 
 fn inspect<R: ?Discard + Charter>(record: &Wrapped<R>, other: &Wrapped<R>) -> u32 {{
@@ -1241,7 +1241,7 @@ fn inspect<R: ?Discard + Charter>(record: &Wrapped<R>, other: &Wrapped<R>) -> u3
             "P0200",
         ),
         (
-            // moving the deed out of a `&` record
+            // moving the share out of a `&` record
             paired.replace("let held = &record.owned;", "let held = record.owned;"),
             "P0308",
         ),
@@ -1250,12 +1250,12 @@ fn inspect<R: ?Discard + Charter>(record: &Wrapped<R>, other: &Wrapped<R>) -> u3
             "P0210",
         ),
         (
-            // a fresh deed is at another asset than the record's
+            // a fresh share is at another asset than the record's
             paired
                 .replace(
                     "let held = &record.owned;",
                     "let e: R = R::empty();
-    let (other_key, extra) = Deed::create(e, R::valid_empty());
+    let (other_key, extra) = Share::create(e, R::valid_empty());
     let held = &record.owned;",
                 )
                 .replace("same(&held, &record.owned)", "same(&held, &extra)"),
@@ -1269,7 +1269,7 @@ fn inspect<R: ?Discard + Charter>(record: &Wrapped<R>, other: &Wrapped<R>) -> u3
                 )
                 .replace(
                     "if observed == extracted",
-                    "let proof = Deed::validate(&loan); if observed == extracted",
+                    "let proof = Share::validate(&loan); if observed == extracted",
                 ),
             "P0307",
         ),
@@ -1394,35 +1394,35 @@ fn binding_a_proof_field_keeps_its_record_identity() {
 
 #[test]
 fn shared_deed_validity_uses_explicit_record_equality() {
-    let source = "use std::perm::{Asset, Charter, Deed};
+    let source = "use std::perm::{Asset, Charter, Share};
         #[derive(Phantom, !Discard)]
         struct Right<R: ?Discard + Charter> {
             asset: Asset<R>,
-            e: R, et: @(e === R::empty()), owned: Deed<R, asset, e>,
+            e: R, et: @(e === R::empty()), owned: Share<R, asset, e>,
         }
         #[attr(Erase)] fn certify<R: ?Discard + Charter>(right: &Right<R>) -> @(R::valid(R::empty())) {
             let eq = right.et;
             rewrite right.e => R::empty() using eq;
-            let valid = Deed::validate(&right.owned);
+            let valid = Share::validate(&right.owned);
             _
         }";
     let implicit = source.replace("rewrite right.e => R::empty() using eq;", "");
     expect_source_error(&implicit, "P0312");
-    let missing = source.replace("let valid = Deed::validate(&right.owned);", "");
+    let missing = source.replace("let valid = Share::validate(&right.owned);", "");
     expect_source_error(&missing, "P0312");
     expect_accepted(source);
 }
 
 #[test]
 fn erased_charter_relay_must_reborrow_a_linear_record() {
-    let source = "use std::perm::{Asset, Charter, Deed};
+    let source = "use std::perm::{Asset, Charter, Share};
         #[derive(Phantom, !Discard)]
         struct Right<R: ?Discard + Charter> {
             asset: Asset<R>,
-            e: R, et: @(e === R::empty()), owned: Deed<R, asset, e>,
+            e: R, et: @(e === R::empty()), owned: Share<R, asset, e>,
         }
         #[attr(Erase)] fn certify<R: ?Discard + Charter>(right: &Right<R>) {
-            let proof = Deed::validate(&right.owned);
+            let proof = Share::validate(&right.owned);
         }
         #[attr(Erase)] fn relay<R: ?Discard + Charter>(right: &Right<R>) {
             certify<R>(&right)

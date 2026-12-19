@@ -276,7 +276,7 @@ private def readData (w : World) (key : String) : Build Unit := do
       hasClass w a.file a.node "Logical" && (f.child a.node "Extern").isNone &&
       (f.child a.node "WhereClause").isNone && (f.child a.node "Params").isNone &&
       a.generics.all (·.kind == .type) && a.fields.all (·.logical) &&
-      a.fields.any (fun field => match field.ty with | .adt "Deed" [_] => true | _ => false) then
+      a.fields.any (fun field => match field.ty with | .adt "Share" [_] => true | _ => false) then
     let scope : TyScope := {file := a.file, generics := a.generics, selfTy := none}
     let ps ← parameters w a.file a.generics
     let requirements ← genericBounds w scope false

@@ -169,7 +169,7 @@ pub struct TraitApplication {
 
 impl TraitApplication {
     /// A charter witness supplies the pure stake type for its receiver.
-    /// The permission is the deed carrying that stake (perm.deed).
+    /// The permission is the share carrying that stake (perm.deed).
     pub(crate) fn is_charter(&self, resolved: &Resolved) -> bool {
         self.arguments.is_empty() && resolved.world.is_lang(self.interface, "charter")
     }
@@ -248,7 +248,7 @@ pub struct FnSig {
     /// first bound (`p: Prop`), in the same order; `None` for others.
     #[serde(default)]
     pub logical_tys: Vec<Option<Ty>>,
-    /// `self`, `&self` or `&mut self`, and the deed of `self`
+    /// `self`, `&self` or `&mut self`, and the share of `self`
     pub receiver: Option<(Mode, u32)>,
     /// The argument in an explicit `self: T` receiver. The method owner stays `Self`.
     pub written_receiver: Option<Ty>,
@@ -596,7 +596,7 @@ impl Sigs {
         file.0 < self.done_files
     }
 
-    /// The current deed record schema binds only Charter models and witnesses.
+    /// The current share record schema binds only Charter models and witnesses.
     pub fn charter_layout_models(&self, resolved: &Resolved, adt: &AdtSig) -> bool {
         let mut parameters = std::collections::HashSet::new();
         for bound in &adt.bounds {
@@ -2160,7 +2160,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 ));
             }
             // Keep the declaration and ordinary type arguments here. The
-            // deed ledger checks the actual terms at construction and transfer.
+            // share ledger checks the actual terms at construction and transfer.
         }
         let text = self.reader.text(self.file);
         match def {
@@ -4616,7 +4616,7 @@ fn function(
         }
         Some(r) => match r.child(K::NamedRet) {
             Some(named) => {
-                // Retain deed carriers and opaque logical result types for
+                // Retain share carriers and opaque logical result types for
                 // ordinary inference. Charter telescopes check their indices
                 // and stakes.
                 let mut tys = Vec::new();

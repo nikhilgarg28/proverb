@@ -87,59 +87,59 @@ pub struct Asset<C: ?Discard + Charter> {
     key: Nat,
 }
 
-// A deed: the exclusive claim to `stake` at `asset` (`perm.struct`). It
+// A share: the exclusive claim to `stake` at `asset` (`perm.struct`). It
 // holds nothing at run time, and only this module builds one, through the
 // trusted functions below. Dropping one gives up the claim, which is safe
 // (RFC 0080 D25).
 #[derive(Phantom)]
-pub struct Deed<C: ?Discard + Charter, asset: Asset<C>, stake: C> {
+pub struct Share<C: ?Discard + Charter, asset: Asset<C>, stake: C> {
     _seal: (),
 }
 
-impl<C: ?Discard + Charter, asset: Asset<C>, stake: C> Fungible for Deed<C, asset, stake> {
+impl<C: ?Discard + Charter, asset: Asset<C>, stake: C> Fungible for Share<C, asset, stake> {
     logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) {
         _
     }
 }
 
-impl<C: ?Discard + Charter, prior: Asset<C>, old: C> Deed<C, prior, old> {
+impl<C: ?Discard + Charter, prior: Asset<C>, old: C> Share<C, prior, old> {
     #[attr(Erase)]
     pub trusted "Create supplies a fresh asset"
-    fn create(stake: C, valid: @(C::valid(stake))) -> (at: Asset<C>, deed: Deed<C, at, stake>);
+    fn create(stake: C, valid: @(C::valid(stake))) -> (at: Asset<C>, share: Share<C, at, stake>);
 
     #[attr(Erase)]
     pub trusted "Validate proves validity of the borrowed charter stake"
-    fn validate(deed: &Deed<C, prior, old>) -> @(C::valid(old));
+    fn validate(share: &Share<C, prior, old>) -> @(C::valid(old));
 
     #[attr(Erase)]
     pub trusted "Split separates a combined stake"
-    fn split(a: C, b: C, deed: Deed<C, prior, old>) -> (
-        left: Deed<C, prior, a>,
-        right: Deed<C, prior, b>,
+    fn split(a: C, b: C, share: Share<C, prior, old>) -> (
+        left: Share<C, prior, a>,
+        right: Share<C, prior, b>,
     )
         needs(whole: @(old === C::join(a, b)));
 
     #[attr(Erase)]
     pub trusted "Join combines two owned stakes at one asset"
-    fn join<other: C>(first: Deed<C, prior, old>, second: Deed<C, prior, other>) -> (
+    fn join<other: C>(first: Share<C, prior, old>, second: Share<C, prior, other>) -> (
         j: C,
         jt: @(j === C::join(old, other)),
-        deed: Deed<C, prior, j>,
+        share: Share<C, prior, j>,
     );
 
     #[attr(Erase)]
     pub trusted "Update preserves validity for every frame"
     fn update(
-        deed: Deed<C, prior, old>,
+        share: Share<C, prior, old>,
         stake: C,
         frame: @(forall |f: C| C::valid(C::join(old, f)) ==> C::valid(C::join(stake, f))),
-    ) -> Deed<C, prior, stake>;
+    ) -> Share<C, prior, stake>;
 
     #[attr(Erase)]
     pub trusted "Validate-two proves the join of distinct borrowed stakes valid"
     fn validate_two<other: C>(
-        first: &Deed<C, prior, old>,
-        second: &Deed<C, prior, other>,
+        first: &Share<C, prior, old>,
+        second: &Share<C, prior, other>,
         distinct: @(old !== other),
     ) -> @(C::valid(C::join(old, other)));
 }

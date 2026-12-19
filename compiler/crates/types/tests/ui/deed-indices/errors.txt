@@ -1,18 +1,18 @@
 error[P0200]: expected `Asset<R>`, found `R`
   --> app/main.prvb:11:12
    |
-11 |     input: Deed<R, value, key>
-   |            ^^^^^^^^^^^^^^^^^^^ `Deed` declares this argument of type `Asset<R>`
+11 |     input: Share<R, value, key>
+   |            ^^^^^^^^^^^^^^^^^^^^ `Share` declares this argument of type `Asset<R>`
 
 error[P0200]: expected `R`, found `Asset<R>`
   --> app/main.prvb:11:12
    |
-11 |     input: Deed<R, value, key>
-   |            ^^^^^^^^^^^^^^^^^^^ `Deed` declares this argument of type `R`
+11 |     input: Share<R, value, key>
+   |            ^^^^^^^^^^^^^^^^^^^^ `Share` declares this argument of type `R`
 
 error[P0200]: expected `Asset<R>`, found `Nat`
   --> app/main.prvb:17:12
    |
-17 |     input: Deed<R, 0, value>
-   |            ^^^^^^^^^^^^^^^^^ `Deed` declares this argument of type `Asset<R>`
+17 |     input: Share<R, 0, value>
+   |            ^^^^^^^^^^^^^^^^^^ `Share` declares this argument of type `Asset<R>`
 

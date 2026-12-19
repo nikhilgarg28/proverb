@@ -40,11 +40,11 @@ logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R:
 logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
     -> @(R::valid(a)) { R::valid_part(a, b, v) }
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
-use std::perm::{Asset, Deed};
+use std::perm::{Asset, Share};
 
 #[derive(Phantom, !Discard)]
 struct Right<k: Asset<Piece>> {
-    e: Piece, et: @(e === Piece::empty()), owned: Deed<Piece, k, e>,
+    e: Piece, et: @(e === Piece::empty()), owned: Share<Piece, k, e>,
 }
 
 fn forward<k: Asset<Piece>>(right: Right<k>) -> (out: Right<k>) {
@@ -53,12 +53,12 @@ fn forward<k: Asset<Piece>>(right: Right<k>) -> (out: Right<k>) {
 
 fn observe<k: Asset<Piece>>(right: Right<k>) -> u32 {
     let Right { e, et, owned } = right;
-    let validity = Deed::validate(&owned);
+    let validity = Share::validate(&owned);
     42
 }
 
 fn main() -> u32 {
-    let (k, owned) = Deed::create(Piece::empty(), Piece::valid_empty());
+    let (k, owned) = Share::create(Piece::empty(), Piece::valid_empty());
     let right: Right = Right { e: Piece::empty(), et: _, owned }; //~ error[P0201]: `Right` takes 1 generic argument, and 0 are given
     let right = forward<k>(right);
     observe<k>(right)

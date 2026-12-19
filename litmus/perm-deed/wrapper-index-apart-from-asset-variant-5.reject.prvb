@@ -1,4 +1,4 @@
-//~ question: Does a logical wrapper check its index apart from its deed's asset (a program with `Piece`, `unique`, `join`) (variant 5)?
+//~ question: Does a logical wrapper check its index apart from its share's asset (a program with `Piece`, `unique`, `join`) (variant 5)?
 //~ spec: perm.index-eq, perm.deed
 //~ rfc: 0080
 
@@ -41,12 +41,12 @@ logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R:
 logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
     -> @(R::valid(a)) { R::valid_part(a, b, v) }
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
-use std::perm::{Asset, Deed};
+use std::perm::{Asset, Share};
 
 #[derive(Phantom, !Discard)]
 struct Right<key: Nat> {
     asset: Asset<Piece>,
-    e: Piece, et: @(e === Piece::empty()), owned: Deed<Piece, asset, e>,
+    e: Piece, et: @(e === Piece::empty()), owned: Share<Piece, asset, e>,
 }
 
 fn forward<k: Nat>(right: Right<k>) -> Right<k> {
@@ -55,16 +55,16 @@ fn forward<k: Nat>(right: Right<k>) -> Right<k> {
 
 fn observe<k: Nat>(right: Right<k>) -> u32 {
     let Right { e, et, asset, owned } = right;
-    let validity = Deed::validate(&owned);
+    let validity = Share::validate(&owned);
     42
 }
 
 fn check_borrow<k: Nat>(right: &Right<k>) {
-    let valid = Deed::validate(&right.owned);
+    let valid = Share::validate(&right.owned);
 }
 
 fn main() -> u32 {
-    let (asset, owned) = Deed::create(Piece::empty(), Piece::valid_empty());
+    let (asset, owned) = Share::create(Piece::empty(), Piece::valid_empty());
     let right: Right<7> = Right { e: Piece::empty(), et: _, asset, owned };
     let right = forward<7>(right);
     check_borrow<8>(&right); //~ error[P0200]: the logical indices of this record do not match the required type
