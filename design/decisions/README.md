@@ -13,6 +13,7 @@ when it is out of date.
 | [Argument types pick the impl within one generic trait (RFC 0073)](argument-types-pick-impl.md) | 2026-12-13 06:28Z | ch07 | D75 |
 | [Array/slice model = std `List` via RFC 0031, no prelude List](array-model-is-std-list.md) (superseded by [D57](logical-twins-in-core-prelude.md)) | 2026-12-09 | Core | D18 |
 | [Every assignment installs the new value, then drops the old one, for locals, fields, elements and places reached through references alike](assignment-installs-then-drops.md) | 2026-12-18 08:34Z | `mach.assign`, `values.open.assign`, ch14 `p = e`, `values.element.move` | D160 |
+| [Nikhil: an associated type's logical arguments are part of its type, so `S::Inside<{k}>` and `S::Inside<{j}>` are one type only when `k` and `j` are the same term](associated-index-arguments-are-identity.md) | 2026-12-19 15:38Z | ch7 `gen.assoc`; ch6 `ops.using.key`; the type checker's projections | — |
 | [Decision 9: borrowed bindings use place syntax; `*` only for dereference](borrowed-bindings-use-place-syntax.md) | 2026-12-15 | ch31 | D93 |
 | [Bounded omega-style `linear` procedure in search with caps; certificate checked by kernel (RFC 0047)](bounded-linear-arithmetic-in-search.md) | 2026-12-10 | search | D41 |
 | [`copy`, `move` and `write_bytes` count elements of `T`, not bytes](bulk-operations-count-elements.md) | 2026-12-18 19:16Z | `mach.model` | D161 |

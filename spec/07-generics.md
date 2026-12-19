@@ -151,7 +151,10 @@ There is no specialization: no implementation overrides another.
 r[gen.assoc]
 An associated type is sugar for an implicit type parameter of the trait
 that the implementation determines. It may take logical parameters
-(`type Inside<k: Key>`) and takes no type parameters. It is never
+(`type Inside<k: Key>`) and takes no type parameters. Its logical
+arguments are part of the type: `<S as Scope>::Inside<{k}>` and
+`<S as Scope>::Inside<{j}>` are one type only when `k` and `j` are the same
+term, as for the logical arguments of a struct. It is never
 used to select an implementation. It may be constrained equal to an ordinary
 type, or bounded as [gen.trait.assoc-bound](#traits) allows.
 

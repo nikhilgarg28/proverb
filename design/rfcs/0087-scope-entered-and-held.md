@@ -45,6 +45,9 @@ Accepting this RFC authorizes:
   states it for the `&mut` case too;
 - the fields `Lending<T> { value: T }` and `LendingMut<T> { value: T }`,
   and `lend`'s and `lend_mut`'s fact `view.value === self`;
+- an associated type's logical arguments are part of its type
+  (`gen.assoc`, S7): `S::Inside<{k}>` and `S::Inside<{j}>` are one type
+  only when `k` and `j` are the same term;
 - the core text that the build relies on. A `gives` entry may be declared
   over an associated type and settles when the type is known
   (`core.check.trait`, `core.entry.held`). An indexed
@@ -111,6 +114,26 @@ starting model cannot reach a `Ref` that is read. A model that followed
 the current value would need every write to update it, which no trusted
 rule does.
 
+### Index arguments of an associated type
+
+`gen.assoc` already lets an associated type take logical parameters
+(`type Inside<k: Key>`), and the core already keeps their arguments in a
+projection's type. The type checker did not: it read
+`<S as Scope>::Inside<{k}>` as `<S as Scope>::Inside`. Under a bound
+`S: Scope`, a `using` block's pattern then had a type that the core
+rejected, and two values entered under different keys had one type
+(`litmus/gen-assoc/index-arguments-are-identity.reject.prvb`). The owner
+chose (S7) to make the arguments part of the type, as the logical
+arguments of a struct are. A block's key is such an argument whatever its
+type, `<S as Scope>::Key` included: it is a logical variable of the block
+(`ops.using.key`, unchanged).
+
+`std`'s `Scope` declares `type Inside<k: Key>;`, as chapter 6 has it. The
+build had marked it `?Discard`, which no implementation needs: a
+reference holds no value of its referent's type, so `RefMut<k, T>` is
+`Discard` for every `T` (`types.class.discard.param`). Under a bound
+`S: Scope`, the pattern of a `using` block may therefore be left unused.
+
 ### Core
 
 No new core judgement is added beyond RFC 0030's `core.check.enter.tuple`.
@@ -125,6 +148,7 @@ The core text states two things that the build relies on:
 
 | Rule | Examples |
 |---|---|
+| `gen.assoc` | `litmus/gen-assoc/index-arguments-are-identity.accept.prvb`, `litmus/gen-assoc/index-arguments-are-identity.reject.prvb` |
 | `ops.using` | `litmus/ops-using/entered-of-generic-scope.accept.prvb`, `litmus/ops-using/entered-is-all-a-generic-scope-knows.reject.prvb` |
 | `gen.scope.tuple` | `litmus/ops-using/tuple-entered.accept.prvb`, `litmus/ops-using/tuple-of-values-is-no-scope.reject.prvb` |
 | `life.lend` | `litmus/ops-using/tuple-entered.accept.prvb`, `litmus/life-lend/mut-starting-model.accept.prvb`, `litmus/life-lend/mut-lend-fact-after-block.reject.prvb` |
@@ -211,9 +235,13 @@ Decisions S4 to S6 in the issue were the agent's and await the owner's
 review. The build (#307) has these gaps:
 
 - A `using` block over a scope of a type parameter whose `Inside` is left
-  abstract fails in elaboration
-  (`litmus/ops-using/entered-of-generic-scope.accept.prvb`). With
-  `Inside = u32` it runs. A fix is in progress on the build branch.
+  abstract fails in elaboration on #307
+  (`litmus/ops-using/entered-of-generic-scope.accept.prvb`). The build of
+  S7, stacked on #307, checks it.
+- The Lean reference type checker represents no logical arguments in its
+  types, a struct's included, so it cannot model S7; the Lean/Rust
+  comparison of types leaves a projection's index arguments out.
+- A key of a type that is not opaque cannot yet be named by `using<k>`.
 - The built-in tuple scope reaches generic code (`S: Scope` at a tuple)
   only in the type checker. Elaboration has no evidence for built-in
   implementations yet, and the core corpus has no tuple-scope program.

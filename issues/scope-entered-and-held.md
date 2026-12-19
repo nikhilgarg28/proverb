@@ -9,8 +9,9 @@
 
 [RFC 0087](../design/rfcs/0087-scope-entered-and-held.md) moves the
 accepted rules of RFC 0030 into the chapters and adds what the owner
-decided while they were built. The owner decided S1 to S3 on 2026-12-19.
-S4 to S6 were taken by the agent and logged for the owner's review.
+decided while they were built. The owner decided S1 to S3 and S7 on
+2026-12-19. S4 to S6 were taken by the agent and logged for the owner's
+review.
 
 | # | Question | Options | Recommended |
 |---|---|---|---|
@@ -20,6 +21,7 @@ S4 to S6 were taken by the agent and logged for the owner's review.
 | S4 | Which classes does `Held<k>` have? | `?Discard + Fungible`, and `Alive<k>` is `Fungible` | the agent's choice, logged |
 | S5 | What does an indexed associated type of a type parameter range over in the core? | its indices' model types, as the interface takes them | the agent's choice, logged |
 | S6 | How is `lend`'s run time chosen? | by its declaration in `std::lifetime`, never by the caller's syntax | the agent's choice, logged |
+| S7 | Are an associated type's logical arguments part of its type, so that `S::Inside<{k}>` and `S::Inside<{j}>` differ? | (a) Yes, in the type checker as in the core. (b) Ship without it: a generic scope works only with a fixed `Inside`. (c) Fill in the key for a `using` block's own types only | (a), chosen by the owner |
 
 ## Log
 
@@ -31,4 +33,6 @@ thread "Build using blocks and Lend end to end". The decision records are
 `design/decisions/scope-states-what-was-entered.md` and
 `design/decisions/refmut-keeps-its-starting-model.md`; S4 to S6 are
 `scope-held-is-fungible.md`, `indexed-associated-indices-at-models.md`
-and `lend-view-bound-by-declaration.md`.
+and `lend-view-bound-by-declaration.md`. The owner chose S7 (a) later the
+same day; its record is
+`design/decisions/associated-index-arguments-are-identity.md`.
