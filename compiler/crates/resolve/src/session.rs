@@ -33,6 +33,14 @@ impl Displacement {
         self.file
     }
 
+    pub fn old_end(self) -> u32 {
+        self.old.end
+    }
+
+    pub fn moves_bytes(self) -> bool {
+        self.old.end != self.end
+    }
+
     pub fn project(self, span: Span) -> Option<Span> {
         let translate = |p: u32| {
             if p <= self.old.start {
@@ -90,6 +98,7 @@ struct Inputs {
 }
 
 struct Snapshot {
+    items_by_file: Vec<Vec<usize>>,
     prefix: Arc<()>,
     inputs: Inputs,
     resolved: Arc<Resolved>,
@@ -157,15 +166,14 @@ impl ResolutionSession {
                         }
                         edits.truncate(mark);
                     }
-                    // Only a function-only module has all its stored header
-                    // positions covered here. Other layouts use fresh resolution.
+                    // Project only files whose header positions are covered below.
                     if movement.is_some() || !movable(old, id) {
                         return false;
                     }
                     let Some((node, token, end)) =
                         shifted_integer(&file.parsed, &file.text, tree, text)
                     else {
-                        let Some((node, change)) =
+                        let Some((node, owner, change)) =
                             changed_body(id, &file.parsed, &file.text, tree, text)
                         else {
                             return false;
@@ -175,7 +183,7 @@ impl ResolutionSession {
                         let file = &mut old.world.files[start + i];
                         std::mem::swap(&mut file.parsed, tree);
                         std::mem::swap(&mut file.text, text);
-                        let uses = super::resolve::function_uses(&old.world, id, node);
+                        let uses = super::resolve::function_uses(&old.world, id, owner, node);
                         let file = &mut old.world.files[start + i];
                         std::mem::swap(&mut file.parsed, tree);
                         std::mem::swap(&mut file.text, text);
@@ -203,11 +211,16 @@ impl ResolutionSession {
                 prior.splice(lo..hi, uses);
             }
             let movement = movement.map(|change| {
-                for item in &mut old.world.items {
-                    if item.file == change.file {
-                        item.name_span = change
-                            .project(item.name_span)
-                            .expect("function name outside body");
+                if change.moves_bytes() {
+                    let entries = &snapshot.items_by_file[change.file.0 as usize];
+                    let start = entries
+                        .partition_point(|&i| old.world.items[i].name_span.end <= change.old.start);
+                    for &i in &entries[start..] {
+                        let item = &mut old.world.items[i];
+                        item.name_span = change.project(item.name_span).expect("name outside body");
+                        for (_, span) in &mut item.variants {
+                            *span = change.project(*span).expect("variant outside body");
+                        }
                     }
                 }
                 let prior = old.epoch.replace(DeclarationEpoch(Arc::new(()))).unwrap();
@@ -266,6 +279,22 @@ impl ResolutionSession {
         }
         let resolved = Arc::new(resolved);
         self.0 = clean.then(|| Snapshot {
+            items_by_file: {
+                let mut files = vec![vec![]; resolved.world.files.len()];
+                for (i, item) in resolved
+                    .world
+                    .items
+                    .iter()
+                    .enumerate()
+                    .skip(std.resolved().world.items.len())
+                {
+                    files[item.file.0 as usize].push(i);
+                }
+                for entries in &mut files {
+                    entries.sort_by_key(|&i| resolved.world.items[i].name_span.end);
+                }
+                files
+            },
             prefix: std.identity.clone(),
             inputs,
             resolved: resolved.clone(),
@@ -354,14 +383,15 @@ fn movable(resolved: &Resolved, file: super::FileId) -> bool {
             .declared_in
             .values()
             .any(|(parent, _)| *parent == file)
-        && resolved
-            .world
-            .file(file)
-            .parsed
-            .tree
-            .root()
-            .children()
-            .all(|n| n.kind() == Kind::FnItem)
+        && (resolved.world.file(file).parsed.tree.addressed()
+            || resolved
+                .world
+                .file(file)
+                .parsed
+                .tree
+                .root()
+                .children()
+                .all(|n| n.kind() == Kind::FnItem))
 }
 
 /// Compare selected syntax as well as source. Selection can hide nodes
@@ -372,7 +402,7 @@ fn changed_body(
     before: &str,
     new: &Parsed,
     after: &str,
-) -> Option<(u32, Displacement)> {
+) -> Option<(u32, u32, Displacement)> {
     if !old.tree.addressed()
         || !new.tree.addressed()
         || !old.diags.is_empty()
@@ -385,16 +415,11 @@ fn changed_body(
         .bytes()
         .zip(after.bytes())
         .position(|(a, b)| a != b)?;
-    let a = old
-        .tree
-        .root()
-        .children()
-        .find(|n| n.span().end as usize > first)?;
-    let b = new
-        .tree
-        .root()
-        .children()
-        .find(|n| n.span().end as usize > first)?;
+    let (a, parents) = old.tree.function_at(first as u32)?;
+    let (b, new_parents) = new.tree.function_at(first as u32)?;
+    if parents != new_parents {
+        return None;
+    }
     let x = a.child(Kind::Block)?;
     let y = b.child(Kind::Block)?;
     if a.index() != b.index()
@@ -418,7 +443,11 @@ fn changed_body(
     // Require the exact parent. The parser checked the untouched suffix
     // and selection and generated reports propagated this same splice.
     let edit = new.tree.body_since(&old.tree)?.bytes();
-    (edit.old() == x.span() && edit.end() == y.span().end).then_some((a.index(), change))
+    (edit.old() == x.span() && edit.end() == y.span().end).then_some((
+        a.index(),
+        parents.map_or(a.index(), |p| p[0]),
+        change,
+    ))
 }
 
 fn shifted_integer(
@@ -437,14 +466,7 @@ fn shifted_integer(
         .bytes()
         .zip(after.bytes())
         .position(|(a, b)| a != b)?;
-    let item = old
-        .tree
-        .root()
-        .children()
-        .find(|n| n.span().end as usize > first)?;
-    if item.kind() != Kind::FnItem {
-        return None;
-    }
+    let (item, _) = old.tree.function_at(first as u32)?;
     let body = item.child(Kind::Block)?;
     let int = (body.index()..body.end_index()).find_map(|i| {
         let lit = old.tree.node(i);
@@ -460,12 +482,8 @@ fn shifted_integer(
         return None;
     }
     if new.tree.addressed() {
-        let fresh = new
-            .tree
-            .root()
-            .children()
-            .find(|n| n.index() == item.index())?;
-        if int.index() >= fresh.end_index() {
+        let (fresh, _) = new.tree.function_at(first as u32)?;
+        if fresh.index() != item.index() || int.index() >= fresh.end_index() {
             return None;
         }
     }
@@ -533,6 +551,14 @@ fn compatible(
         .tree
         .root()
         .children()
+        .flat_map(|n| {
+            std::iter::once(n).chain(
+                n.child(Kind::ItemList)
+                    .filter(|_| n.kind() == Kind::ImplItem)
+                    .into_iter()
+                    .flat_map(|l| l.children()),
+            )
+        })
         .filter(|n| n.kind() == Kind::FnItem)
     {
         let Some(body) = item.child(Kind::Block) else {

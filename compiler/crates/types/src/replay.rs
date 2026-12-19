@@ -68,6 +68,7 @@ pub struct ResidentBodies {
 /// The numbered inputs shared by resolution, checking and export. Body
 /// contents and dependency answers are deliberately outside this record.
 pub(crate) struct Declarations {
+    pub positions: std::sync::Arc<crate::items::PositionIndex>,
     pub epoch: proverb_resolve::DeclarationEpoch,
     pub prefix: std::sync::Arc<Identities>,
     pub sigs: std::sync::Arc<crate::items::Sigs>,
@@ -251,7 +252,7 @@ impl ResidentBodies {
             self.declarations = Some(saved);
             return;
         };
-        if sigs.project_positions(change).is_none() {
+        if sigs.project_positions(change, &saved.positions).is_none() {
             self.snapshot = None;
             return;
         }
@@ -829,12 +830,14 @@ impl Revisions {
                 }
                 let unit = units.own.len() as u32;
                 let limit = decl.declaration_limit();
-                if let [(block, end, owner)] = skipped.as_mut_slice()
-                    && *owner == decl.index()
-                    && *block < *end
-                    && *end == decl.end_index()
-                {
-                    *end = limit;
+                for (block, end, owner) in &mut skipped {
+                    let function = file.parsed.tree.node(*owner);
+                    if function.kind() == Kind::FnItem
+                        && *block < *end
+                        && *end == function.end_index()
+                    {
+                        *end = function.declaration_limit();
+                    }
                 }
                 at.push((decl.index(), limit, unit));
                 units.bodies.push(skipped);

@@ -324,6 +324,8 @@ struct R<'w> {
     public_impls: Vec<Implementation>,
     signature_uses: Vec<SignatureUse>,
     record_signatures: bool,
+    /// Re-enter an unchanged impl scope for this method only.
+    selected_member: Option<u32>,
     /// whether `Self` means something here
     in_container: bool,
     /// the trait or `impl` block being resolved, whose members `Self::Name`
@@ -565,12 +567,16 @@ pub(crate) fn derive_paths<'w>(w: &'w World, id: FileId, paths: &[Node<'w>]) -> 
 
 /// Reuse the ordinary resolver for one declaration. Only its ordered
 /// name uses can be replaced independently of file-level diagnostics.
-pub(crate) fn function_uses(w: &World, id: FileId, node: u32) -> Option<Vec<Use>> {
+pub(crate) fn function_uses(w: &World, id: FileId, owner: u32, node: u32) -> Option<Vec<Use>> {
     let mut r = R::new(w, id);
-    r.top(
-        w.file(id).parsed.tree.node(node),
-        DeclarationSite::ModuleOrMember,
-    );
+    // Exposure was checked on the identical headers. Recreate the
+    // receiver, generic and associated namespaces before entering a method.
+    r.record_signatures = false;
+    r.selected_member = (owner != node).then_some(node);
+    let tree = &w.file(id).parsed.tree;
+    r.top(tree.node(owner), DeclarationSite::ModuleOrMember);
+    let end = tree.node(node).end_index();
+    r.uses.retain(|u| (node..end).contains(&u.at));
     r.report_missing();
     if !r.diags.is_empty()
         || !r.local_functions.is_empty()
@@ -661,6 +667,7 @@ impl<'w> R<'w> {
             public_impls: Vec::new(),
             signature_uses: Vec::new(),
             record_signatures,
+            selected_member: None,
             in_container: false,
             container: None,
             trusted_body: None,
@@ -3618,7 +3625,11 @@ impl<'w> R<'w> {
                             self.type_namespace = false;
                         }
                     }
-                    for member in c.children().filter(|m| ItemKind::of(m.kind()).is_some()) {
+                    let selected = self.selected_member.take();
+                    for member in c.children().filter(|m| {
+                        ItemKind::of(m.kind()).is_some()
+                            && selected.is_none_or(|at| at == m.index())
+                    }) {
                         if let Some(g) = member.child(Kind::Generics) {
                             if member.kind() == Kind::TypeItem {
                                 self.no_defaults(
