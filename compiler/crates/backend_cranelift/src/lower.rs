@@ -3,6 +3,7 @@ use crate::abi::{self, Abi, Pass};
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, MemFlagsData, StackSlotData, StackSlotKind, types};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Switch};
+use proverb_codegen::view::{Arg, Args, Operand, Place, Stmt, Value as Rvalue};
 use proverb_codegen::{Binding, Result};
 use proverb_erase::*;
 use std::collections::{HashMap, HashSet};
@@ -139,7 +140,7 @@ impl Lower<'_, '_> {
             Root::Static(id) => (self.static_address(id), self.shared.p.statics[id].ty),
             Root::Local(l) => (self.locals[l.0], self.f.locals[l.0].ty),
         };
-        for &proj in &place.path {
+        for proj in place.path.iter() {
             (base, ty) = match proj {
                 Proj::Deref => {
                     let Type::Pointer(t) = self.shared.p.types[ty.0] else {
@@ -191,11 +192,11 @@ impl Lower<'_, '_> {
             Index::Literal(n) => self.b.ins().iconst(types::I64, n as i64),
             Index::Local(l) | Index::Deref(l) => {
                 let place = if matches!(ix, Index::Deref(_)) {
-                    Place::local(l).deref()
+                    proverb_erase::Place::local(l).deref()
                 } else {
-                    Place::local(l)
+                    proverb_erase::Place::local(l)
                 };
-                let (address, ty) = self.place(&place);
+                let (address, ty) = self.place(&Place::from(&place));
                 let v = self.load(address, ty).value;
                 if self.b.func.dfg.value_type(v) == types::I64 {
                     v
@@ -224,7 +225,12 @@ impl Lower<'_, '_> {
         (self.b.ins().iadd(base, offset), t)
     }
     fn place_type(&self, p: &Place) -> TypeId {
-        self.shared.p.place_ty(self.f, p)
+        let program = self.shared.p;
+        p.path
+            .iter()
+            .fold(program.root_ty(self.f, p.root), |ty, proj| {
+                program.project(ty, proj).expect("verified place")
+            })
     }
     fn wide_constant(&mut self, bits: u128) -> ir::Value {
         let lo = self.b.ins().iconst(types::I64, bits as i64);
@@ -844,27 +850,27 @@ impl Lower<'_, '_> {
             })
             .collect()
     }
-    fn call_args(&mut self, args: &[Arg]) -> Vec<Value> {
+    fn call_args(&mut self, args: &Args) -> Vec<Value> {
         args.iter()
             .map(|a| match a {
-                Arg::Value(o) => self.operand(o),
+                Arg::Value(o) => self.operand(&o),
                 Arg::Shared(p) | Arg::Mutable(p) => {
-                    let (value, ty) = self.place(p);
+                    let (value, ty) = self.place(&p);
                     Value { ty, value }
                 }
             })
             .collect()
     }
-    fn value(&mut self, value: &proverb_erase::Value, expected: TypeId) -> Result<Value> {
+    fn value(&mut self, value: &Rvalue, expected: TypeId) -> Result<Value> {
         Ok(match value {
-            proverb_erase::Value::Array(os) => {
+            Rvalue::Array(os) => {
                 let Type::Array(t, _) = self.shared.p.types[expected.0] else {
                     unreachable!()
                 };
                 let ptr = self.stack(expected)?;
                 let stride = self.shared.layouts[t.0].size;
                 for (i, o) in os.iter().enumerate() {
-                    let value = self.operand(o);
+                    let value = self.operand(&o);
                     let dest = self.offset(ptr, (i as u32) * stride);
                     self.store(dest, value);
                 }
@@ -873,7 +879,7 @@ impl Lower<'_, '_> {
                     value: ptr,
                 }
             }
-            proverb_erase::Value::ArrayRepeat(o) => {
+            Rvalue::ArrayRepeat(o) => {
                 let Type::Array(t, count) = self.shared.p.types[expected.0] else {
                     unreachable!()
                 };
@@ -895,7 +901,7 @@ impl Lower<'_, '_> {
                     value: ptr,
                 }
             }
-            proverb_erase::Value::Range(place, lo, hi) => {
+            Rvalue::Range(place, lo, hi) => {
                 let (ptr, ty) = self.place(place);
                 let (base, _) = self.element(ptr, ty, *lo);
                 let a = self.index(*lo);
@@ -910,7 +916,7 @@ impl Lower<'_, '_> {
                     value: ptr,
                 }
             }
-            proverb_erase::Value::Len(p, bits) => {
+            Rvalue::Len(p, bits) => {
                 let (ptr, ty) = self.place(p);
                 let value = match self.shared.p.types[ty.0] {
                     Type::Array(_, n) => self.b.ins().iconst(types::I32, n as i64),
@@ -927,7 +933,7 @@ impl Lower<'_, '_> {
                     value,
                 }
             }
-            proverb_erase::Value::CallPtr(o, args) => {
+            Rvalue::CallPtr(o, args) => {
                 let pointer = self.operand(o);
                 let Type::FnPtr(params, result) = &self.shared.p.types[pointer.ty.0] else {
                     unreachable!()
@@ -963,13 +969,12 @@ impl Lower<'_, '_> {
                     _ => unreachable!(),
                 }
             }
-            proverb_erase::Value::Use(o) => self.operand(o),
-            proverb_erase::Value::CharConversion(o)
-            | proverb_erase::Value::FloatBitConversion(o) => Value {
+            Rvalue::Use(o) => self.operand(o),
+            Rvalue::CharConversion(o) | Rvalue::FloatBitConversion(o) => Value {
                 ty: expected,
                 value: self.operand(o).value,
             },
-            proverb_erase::Value::Prim(op, mode, a, b) => {
+            Rvalue::Prim(op, mode, a, b) => {
                 let left = self.operand(a);
                 let operand_ty = self.shared.p.types[left.ty.0].clone();
                 let a = left.value;
@@ -1051,7 +1056,7 @@ impl Lower<'_, '_> {
                     value,
                 }
             }
-            proverb_erase::Value::Count(op, o) => {
+            Rvalue::Count(op, o) => {
                 let v = self.operand(o);
                 let bits = match self.shared.p.types[v.ty.0] {
                     Type::U32 => 32,
@@ -1074,7 +1079,7 @@ impl Lower<'_, '_> {
                     value,
                 }
             }
-            proverb_erase::Value::Not(o) => {
+            Rvalue::Not(o) => {
                 let v = self.operand(o);
                 let value = if self.shared.p.types[v.ty.0] == Type::Bool {
                     self.b.ins().bxor_imm_u(v.value, 1)
@@ -1083,7 +1088,7 @@ impl Lower<'_, '_> {
                 };
                 Value { ty: v.ty, value }
             }
-            proverb_erase::Value::Neg(mode, o) => {
+            Rvalue::Neg(mode, o) => {
                 let v = self.operand(o);
                 let Type::Integer { bits, .. } = self.shared.p.types[v.ty.0] else {
                     unreachable!("verified negation")
@@ -1106,7 +1111,7 @@ impl Lower<'_, '_> {
                 };
                 Value { ty, value }
             }
-            proverb_erase::Value::Convert(mode, o, to) => {
+            Rvalue::Convert(mode, o, to) => {
                 let v = self.operand(o);
                 let value = self.convert(*mode, v, *to);
                 let ty = if *mode == Overflow::Flag {
@@ -1116,35 +1121,26 @@ impl Lower<'_, '_> {
                 };
                 Value { ty, value }
             }
-            proverb_erase::Value::Call(id, args) => {
-                let values = args
-                    .iter()
-                    .map(|a| match a {
-                        Arg::Value(o) => self.operand(o),
-                        Arg::Shared(p) | Arg::Mutable(p) => {
-                            let (value, ty) = self.place(p);
-                            Value { ty, value }
-                        }
-                    })
-                    .collect::<Vec<_>>();
+            Rvalue::Call(id, args) => {
+                let values = self.call_args(args);
                 self.call(
                     self.shared.functions[*id].as_ref().unwrap(),
                     self.shared.p.functions[*id].result,
                     &values,
                 )?
             }
-            proverb_erase::Value::Struct(s, fields) => {
+            Rvalue::Struct(s, fields) => {
                 let ty = self.type_id(Type::Struct(*s));
                 let ptr = self.stack(ty)?;
                 self.zero(ptr, self.shared.layouts[ty.0].size);
                 for (i, field) in fields.iter().enumerate() {
-                    let value = self.operand(field);
+                    let value = self.operand(&field);
                     let dest = self.offset(ptr, self.shared.layouts[ty.0].fields[i]);
                     self.store(dest, value);
                 }
                 Value { ty, value: ptr }
             }
-            proverb_erase::Value::Enum(e, variant, fields) => {
+            Rvalue::Enum(e, variant, fields) => {
                 let ty = self.type_id(Type::Enum(*e));
                 let ptr = self.stack(ty)?;
                 self.zero(ptr, self.shared.layouts[ty.0].size);
@@ -1154,31 +1150,31 @@ impl Lower<'_, '_> {
                     self.b.ins().store(MemFlagsData::new(), tag, ptr, 0);
                 }
                 for (i, field) in fields.iter().enumerate() {
-                    let value = self.operand(field);
+                    let value = self.operand(&field);
                     let dest = self.offset(ptr, self.shared.layouts[ty.0].variants[*variant][i]);
                     self.store(dest, value);
                 }
                 Value { ty, value: ptr }
             }
-            proverb_erase::Value::Address(p) => {
+            Rvalue::Address(p) => {
                 let (value, t) = self.place(p);
                 Value {
                     ty: self.type_id(Type::Pointer(t)),
                     value,
                 }
             }
-            proverb_erase::Value::Load(l) => {
+            Rvalue::Load(l) => {
                 let ptr = self.load(self.locals[l.0], self.f.locals[l.0].ty);
                 let Type::Pointer(t) = self.shared.p.types[ptr.ty.0] else {
                     unreachable!()
                 };
                 self.load(ptr.value, t)
             }
-            proverb_erase::Value::PointerCast(o, ty) => Value {
+            Rvalue::PointerCast(o, ty) => Value {
                 ty: *ty,
                 value: self.operand(o).value,
             },
-            proverb_erase::Value::Slot(size, align) => {
+            Rvalue::Slot(size, align) => {
                 let size = self.operand(size).value;
                 let align = self.operand(align).value;
                 let (base, top) = self.slot_stack();
@@ -1211,7 +1207,7 @@ impl Lower<'_, '_> {
                     value: self.b.ins().iadd(base, at),
                 }
             }
-            proverb_erase::Value::SlotMark => {
+            Rvalue::SlotMark => {
                 let (_, top) = self.slot_stack();
                 Value {
                     // the host's `usize`: this backend builds for the host
@@ -1219,7 +1215,7 @@ impl Lower<'_, '_> {
                     value: self.b.ins().load(types::I64, MemFlagsData::new(), top, 0),
                 }
             }
-            proverb_erase::Value::Offset(base, bytes) => {
+            Rvalue::Offset(base, bytes) => {
                 let base = self.operand(base).value;
                 let bytes = self.operand(bytes).value;
                 Value {
@@ -1231,7 +1227,11 @@ impl Lower<'_, '_> {
     }
     /// Return whether control can reach the following statement.
     fn stmt(&mut self, id: StmtId) -> Result<bool> {
-        match &self.f.statements[id.0] {
+        let instruction = match self.shared.packed {
+            Some(unit) => unit.statement(id),
+            None => Stmt::from(&self.f.statements[id.0]),
+        };
+        match &instruction {
             Stmt::SlotRelease(mark) => {
                 let mark = self.operand(mark).value;
                 let (_, top) = self.slot_stack();
@@ -1277,7 +1277,7 @@ impl Lower<'_, '_> {
                 self.b.switch_to_block(done);
             }
             Stmt::Block(ss) => {
-                for &s in ss {
+                for s in ss.iter() {
                     if !self.stmt(s)? {
                         return Ok(false);
                     }
@@ -1313,7 +1313,7 @@ impl Lower<'_, '_> {
             | Stmt::CasePlace(_, arms)
             | Stmt::CaseMove(_, arms)
             | Stmt::CaseShared(_, arms) => {
-                let (saved, ty) = match &self.f.statements[id.0] {
+                let (saved, ty) = match &instruction {
                     Stmt::Case(o, _) => {
                         let value = self.operand(o);
                         let slot = self.stack(value.ty)?;
@@ -1342,11 +1342,11 @@ impl Lower<'_, '_> {
                 let mut falls = false;
                 for (arm, block) in arms.iter().zip(blocks) {
                     self.b.switch_to_block(block);
-                    for (i, &l) in arm.binds.iter().enumerate() {
+                    for (i, l) in arm.binds.iter().enumerate() {
                         let ptr =
                             self.offset(saved, self.shared.layouts[ty.0].variants[arm.variant][i]);
                         let field = self.f.locals[l.0].ty;
-                        let value = if matches!(self.f.statements[id.0], Stmt::CaseShared(..)) {
+                        let value = if matches!(instruction, Stmt::CaseShared(..)) {
                             let Type::Pointer(t) = self.shared.p.types[field.0] else {
                                 unreachable!()
                             };
@@ -1507,17 +1507,20 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
         sret: job.decl.abi.sret.then(|| params[0]),
         refs: HashMap::new(),
         loops: HashMap::new(),
-        breaks: f
-            .statements
-            .iter()
-            .filter_map(|s| {
-                if let Stmt::Break(l) = s {
-                    Some(*l)
-                } else {
-                    None
-                }
-            })
-            .collect(),
+        breaks: if let Some(unit) = shared.packed {
+            unit.breaks().collect()
+        } else {
+            f.statements
+                .iter()
+                .filter_map(|s| {
+                    if let proverb_erase::Stmt::Break(l) = s {
+                        Some(*l)
+                    } else {
+                        None
+                    }
+                })
+                .collect()
+        },
     };
     if !matches!(job.kind, Kind::Entry(_) | Kind::Report(_)) {
         for l in &f.locals {

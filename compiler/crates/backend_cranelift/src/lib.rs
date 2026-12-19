@@ -95,6 +95,7 @@ struct Imports {
     external: BTreeMap<usize, Decl>,
 }
 struct Shared<'a> {
+    packed: Option<proverb_codegen::view::PackedUnit<'a>>,
     p: &'a Program,
     type_ids: HashMap<&'a Type, TypeId>,
     layouts: &'a [Layout],
@@ -330,8 +331,25 @@ impl UnitBackend {
     /// declarations refer to lazy call gates. The report adapter alone has
     /// Jitter's host entry ABI. Internal calls retain Proverb's ordinary ABI.
     pub fn emit_unit(&self, unit: &proverb_codegen::Unit, report: bool) -> Result<Output> {
-        let p = unit.program();
-        let symbols = unit.symbols();
+        self.emit_body(unit.program(), unit.symbols(), None, report)
+    }
+
+    /// Lower directly from a revision-checked cache record.
+    pub fn emit_indexed(
+        &self,
+        unit: proverb_codegen::view::PackedUnit<'_>,
+        report: bool,
+    ) -> Result<Output> {
+        self.emit_body(unit.header(), unit.symbols(), Some(unit), report)
+    }
+
+    fn emit_body(
+        &self,
+        p: &Program,
+        symbols: Vec<String>,
+        packed: Option<proverb_codegen::view::PackedUnit<'_>>,
+        report: bool,
+    ) -> Result<Output> {
         let f = &p.functions[0];
         if report {
             let valid = matches!(p.types[f.result.0],Type::Struct(i) if
@@ -341,7 +359,7 @@ impl UnitBackend {
             }
         }
         emit_input(
-            Input::Unit(unit, &symbols, report),
+            Input::Unit(p, &symbols, report, packed),
             self.isa.clone(),
             self.retain_ir,
             None,
@@ -438,7 +456,12 @@ fn write_static<'a>(
 
 enum Input<'a> {
     Aot(&'a Prepared<'a>),
-    Unit(&'a proverb_codegen::Unit, &'a [String], bool),
+    Unit(
+        &'a Program,
+        &'a [String],
+        bool,
+        Option<proverb_codegen::view::PackedUnit<'a>>,
+    ),
 }
 
 fn emit_input(
@@ -457,9 +480,11 @@ fn emit_input(
         threads: 1,
         ..Default::default()
     };
-    let (p, options, prepared, lazy) = match input {
-        Input::Aot(a) => (a.program(), a.options(), Some(a), None),
-        Input::Unit(u, names, report) => (u.program(), &local_options, None, Some((names, report))),
+    let (p, options, prepared, lazy, packed) = match input {
+        Input::Aot(a) => (a.program(), a.options(), Some(a), None, None),
+        Input::Unit(p, names, report, packed) => {
+            (p, &local_options, None, Some((names, report)), packed)
+        }
     };
     if p.target
         .is_some_and(|t| t != proverb_target::Target::host())
@@ -731,7 +756,7 @@ fn emit_input(
     }
     // The slot stack (W5 of issues/witness-table-dictionaries.md): one region
     // for the program until the language has threads, its top an offset.
-    let slot_stack = if p.uses_slot_stack() {
+    let slot_stack = if packed.map_or_else(|| p.uses_slot_stack(), |u| u.uses_slot_stack()) {
         let mut ids = vec![];
         for (name, bytes, align) in SLOT_STORAGE {
             let id = if prepared.is_none() {
@@ -765,6 +790,7 @@ fn emit_input(
         None
     };
     let shared = Shared {
+        packed,
         slot_stack,
         p,
         type_ids: p

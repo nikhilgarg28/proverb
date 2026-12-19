@@ -84,3 +84,11 @@ so that a copy works for overlapping places. This also covers odd sizes
 for which Cranelift's bulk helpers can emit a call to libc. Larger copies
 may use libc. AOT uses the system linker and Jitter resolves the same
 three memory functions in each image.
+
+`UnitBackend::emit_indexed` accepts a checked [packed unit](../codegen/README.md#packed-ir).
+It shares the lowering code with AOT and `emit_unit`. AOT adapts borrowed
+statements from the program, while a packed unit resolves each statement
+from its byte offset. Both supply the same local declaration numbering.
+The packed declaration header has an empty statement arena. Loop exits
+come from the indexed body, and the slot-stack requirement comes from
+the verified selection.
