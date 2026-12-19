@@ -1,0 +1,11 @@
+//~ question: Is a ghost set over a type parameter's models storable with no bound, because every model is plain?
+//~ spec: logic.store
+//~ rfc: 0085
+
+struct Seen<T> { last: T, seen: Snap<Set<ModelOf<T>>> }
+
+fn first<T>(x: T) -> Seen<T> { Seen { last: x, seen: snap!(Set::empty()) } }
+
+fn main() -> u32 { first(7u32).last }
+
+//~ run: main() => 7

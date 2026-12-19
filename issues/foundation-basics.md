@@ -50,9 +50,11 @@ lemma that its encoding is injective at each storable type.
   storable by construction. A runtime type's ghost fields are checked once
   at its declaration, and every runtime type parameter carries an implicit
   `Store(T)`, so generic code over `Box<T>` and `Vec<T>` writes nothing.
-  Only Corp stake types, a generic runtime type with a ghost set or
-  function over its own parameter (`T: Plain`), and `foundation`'s
-  internals see the classes. Alternatives: a written bound, as `T: Copy`
+  Every model is plain, so ghost sets over models need nothing, and the
+  one leftover case, a ghost set of snapshots over a parameter, gets its
+  requirement inferred. Only Corp authors and `foundation`'s internals
+  see the classes (owner, 15:30Z: regular authors should not think about
+  `Plain`). Alternatives: a written bound, as `T: Copy`
   is; or `Store` implied on every type parameter, logical ones included,
   which would force `T: Plain` on logic code over sets. Blocks the build
   of the Heap's signatures.
@@ -102,3 +104,7 @@ Owner, 15:23Z: user code should almost never touch `Store` or `Plain`.
 Q4 now recommends storability by construction (declaration check plus an
 implicit hypothesis on runtime type parameters); Q5 recommends storable
 trait values, to be checked in Lean.
+
+Owner, 15:30Z: regular authors should not think about `Plain` either.
+Every model is plain (`Model::M: Plain`), and a ghost set of snapshots over
+a parameter gets an inferred requirement instead of a written bound.

@@ -203,11 +203,22 @@ logic fn same<T: Logical + Store>(a: T, b: T, h: @(Val::of(a) === Val::of(b))) -
   or `Phantom` part). So a runtime struct or enum is checked once, where
   it is declared: each ghost field's type must be storable, given that
   every type parameter of the declaration is storable. Otherwise the field
-  is rejected (P0291). A ghost set or function over a type parameter
-  therefore needs `T: Plain` on that declaration, and on nothing else.
-  The kernel gives every runtime type parameter an implicit hypothesis
-  `Store(T)`, which the class check discharges at each instantiation, and
-  that always succeeds because of the declaration rule.
+  is rejected (P0291). The kernel gives every runtime type parameter an
+  implicit hypothesis `Store(T)`, which the class check discharges at
+  each instantiation, and that always succeeds because of the declaration
+  rule.
+- **Every model is plain.** A runtime type stands for its model in logic
+  (`logic.fn.model`), so a ghost set over a parameter is written
+  `Set<ModelOf<T>>`, and `Set<Box<u32>>` is a set of the boxes' contents.
+  `Model::M` must be plain, which derived and built-in models are by
+  construction. A hand-written model that mentions a permission's snapshot
+  is rejected at its implementation. So ghost sets and functions over
+  models are storable for every `T`, with nothing written.
+- **The leftover case is inferred.** A ghost set of explicit snapshots
+  over a parameter (`seen: Snap<Set<Snap<T>>>`) needs `T` plain. The
+  compiler infers that requirement from the declaration and checks it
+  where the type is used, as Rust's implied bounds work, so `Kept<u32>` is
+  fine and `Kept<Box<u32>>` is an error naming the field.
 
 Memory's operations, the Heap's `Grant<T, a, f>`, `Box<T>` and `Vec<T>`
 need storable values and so take any runtime `T` with no bound. Code
@@ -279,12 +290,10 @@ keeps the same facts (`ghost`, `copyable` and the holdings).
 
 ### The cost
 
-Users write neither class in ordinary code, generic code included. Three
-places see them:
-- a Corp's stake type, which must be storable;
-- a generic runtime type with a ghost set or function over its own
-  parameter, which writes `T: Plain` there;
-- `foundation`'s memory internals.
+Users write neither class in ordinary code, generic code included. Only
+Corp authors (a stake type must be storable, and a hand-written model
+over a permission is rejected) and `foundation`'s memory internals see
+them.
 
 A runtime type cannot have a ghost field that is a predicate over values
 that hold heap permissions, for example `seen: Snap<Set<Snap<Box<u32>>>>`.
@@ -299,7 +308,7 @@ step-indexing, a different logic.
 |---|---|
 | `mod.foundation.basics` | `litmus/foundation/basics-one-declaration.accept.prvb`, `litmus/foundation/basics-one-declaration-overlap.reject.prvb` |
 | `logic.val` | `litmus/foundation/val-private.reject.prvb`, `litmus/foundation/store-grant.accept.prvb`, `litmus/foundation/store-set-of-grants.reject.prvb` |
-| `logic.store` | `litmus/foundation/store-grant.accept.prvb`, `litmus/foundation/store-set-of-grants.reject.prvb`, `litmus/foundation/store-set-of-option.reject.prvb`, `litmus/foundation/store-higher-order.reject.prvb`, `litmus/foundation/store-plain-domain.accept.prvb`, `litmus/foundation/store-domain-argument.reject.prvb`, `litmus/foundation/store-domain-argument.accept.prvb`, `litmus/foundation/store-generic-domain.reject.prvb`, `litmus/foundation/store-generic-plain.accept.prvb`, `litmus/foundation/store-prop-field.accept.prvb`, `litmus/foundation/store-bound-at-call.reject.prvb`, `litmus/foundation/store-by-hand.reject.prvb`, `litmus/foundation/store-generic-heap.accept.prvb`, `litmus/foundation/store-runtime-ghost-field.reject.prvb`, `litmus/foundation/store-runtime-ghost-generic.reject.prvb`, `litmus/foundation/store-runtime-ghost-plain.accept.prvb` |
+| `logic.store` | `litmus/foundation/store-grant.accept.prvb`, `litmus/foundation/store-set-of-grants.reject.prvb`, `litmus/foundation/store-set-of-option.reject.prvb`, `litmus/foundation/store-higher-order.reject.prvb`, `litmus/foundation/store-plain-domain.accept.prvb`, `litmus/foundation/store-domain-argument.reject.prvb`, `litmus/foundation/store-domain-argument.accept.prvb`, `litmus/foundation/store-generic-domain.reject.prvb`, `litmus/foundation/store-generic-plain.accept.prvb`, `litmus/foundation/store-prop-field.accept.prvb`, `litmus/foundation/store-bound-at-call.reject.prvb`, `litmus/foundation/store-by-hand.reject.prvb`, `litmus/foundation/store-generic-heap.accept.prvb`, `litmus/foundation/store-runtime-ghost-field.reject.prvb`, `litmus/foundation/store-ghost-model-set.accept.prvb`, `litmus/foundation/store-ghost-snap-set.accept.prvb`, `litmus/foundation/store-ghost-snap-set.reject.prvb`, `litmus/foundation/store-model-plain.reject.prvb` |
 
 One new code: P0291 (a type that is not storable where `Store` is needed,
 or `Plain` or `Store` named by an `impl` or a `derive`), planned.
@@ -323,6 +332,7 @@ shown here.
 | `core.sound.trusted` | The trusted rules are those of `foundation` and `std`. `design/TRUST.md` names their new home, `Share` (its `Deed` entry is stale since PR 305) and `trusted.val-encoding` (`Val::of_inj` and the closure facts). `assumed.logic` names the model with the extra inaccessible. |
 | `mach.model`, `mach.value` (RFC 0082) | A ghost record is a `Rec`: the encoding of the value's snapshot, whether it is copyable, and the Shares it holds. Typed memory's operations take `T: Store`. |
 | `corp.trait` (RFC 0082) | `type Stake: Charter + Store`. |
+| `types.logical.model` | `type M: Logical + Plain`: every model is plain. |
 | `heap.grant` (RFC 0082) | `Grant<T, a, f>`'s value type is storable by the implicit `Store(T)` of every runtime type parameter; no bound is written. |
 
 ## Interactions

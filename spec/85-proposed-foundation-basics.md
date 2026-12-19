@@ -97,14 +97,24 @@ plain when `A` is; and, for each inductive declaration the kernel admits,
 the facts the kernel computes from its constructors' argument types by the
 rules above. They are part of `trusted.val-encoding`.
 
+Every model is plain. The type `M` of every `Model` implementation must
+be plain, and an implementation whose `M` is not is rejected there
+(P0291). Derived and built-in models are plain by construction. So
+`ModelOf<T>` is plain for every `T`, and a ghost set or function over
+models (`Set<ModelOf<T>>`) is storable with no bound.
+
 Every runtime type is storable by construction. Where a runtime struct or
 enum is declared, each of its logical, snapshot, proof and `Phantom`
 fields must have a storable type, given that each of the declaration's
-type parameters is storable. Otherwise the field is rejected (P0291). So a
-ghost set or function over a type parameter needs that parameter bounded
-by `Plain` in that declaration. The kernel gives every type parameter of
-a runtime declaration the hypothesis `Store(T)`, and the class check
-discharges it at each instantiation by a runtime type.
+type parameters is storable. A field that fails for every argument is
+rejected there (P0291). A field that needs a parameter to be plain, such
+as `Snap<Set<Snap<T>>>`, gives the declaration an inferred requirement
+that the parameter be plain. Nobody writes it. It is checked wherever the
+type is used with an argument, and a function whose signature names the
+type with a parameter inherits it, as an implied bound. The kernel gives
+every type parameter of a runtime declaration the hypothesis `Store(T)`,
+together with its inferred requirements, and the class check discharges
+them at each instantiation by a runtime type.
 
 Where `Store` is needed and the type is not storable, including at a call
 that instantiates a parameter bounded by `Store`, the program is rejected

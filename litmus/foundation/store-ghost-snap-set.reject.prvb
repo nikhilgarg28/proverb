@@ -1,0 +1,13 @@
+//~ question: Is the requirement that a ghost set of snapshots puts on its parameter inferred, and reported where a permission-holding argument is given?
+//~ spec: logic.store
+//~ rfc: 0085
+
+use std::heap::Grant;
+
+struct Kept<T> { last: T, seen: Snap<Set<Snap<T>>> }
+
+fn hold<a: Loc>(k: Kept<Grant<u32, a, 1>>) -> Kept<Grant<u32, a, 1>> { //~ error[P0291]: `Kept<Grant<u32, a, 1>>` is not storable
+    k
+}
+
+fn main() {}
