@@ -1,0 +1,13 @@
+//~ question: Does the branch fact of a runtime == on a type with an exact model prove sameness?
+//~ spec: logic.hole.laws
+//~ rfc: 0084
+
+use std::logical::{PartialEquiv, Equiv, ExactEquiv};
+#[derive(Model, PartialEq, Eq, Clone, Copy)]
+#[model(derive(PartialEquiv, Equiv, ExactEquiv))]
+struct Point { x: u32, y: u32 }
+
+fn needs_same(a: Point, b: Point) needs(@(a === b)) {}
+fn f(a: Point, b: Point) {
+    if a == b { needs_same(a, b) }
+}

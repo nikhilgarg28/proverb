@@ -1,0 +1,8 @@
+//~ question: Is a parenthesized type `(T)` the type `T`, and `(T,)` a tuple of one?
+//~ spec: syntax.type.tuple.dependent
+
+fn id(x: (u32)) -> u32 { x }
+fn one(x: u32) -> (u32,) { (x,) }
+fn main() -> u32 { let (y,) = one(id(42)); y }
+
+//~ run: main() => 42

@@ -924,10 +924,15 @@ partial def readTy (w : World) (sc : TyScope) (n : Nat) (busy : List String := [
     return .assoc key member (readTy w sc receiver busy :: arguments.map (readTy w sc · busy))
   -- a named component `x: T` is a component of type `T`
   -- (`types.tuple.dependent`)
-  | "TupleType" => .tuple ((f.nodes n).toList.map fun c =>
+  -- `(T)` is a parenthesized type and `(T,)` a tuple of one
+  | "TupleType" =>
+    let part := fun c =>
       if f.kind c == "Param" then
         (((f.nodes c).find? (fun t => isType (f.kind t))).map (readTy w sc · busy)).getD .unknown
-      else readTy w sc c busy)
+      else readTy w sc c busy
+    match (f.nodes n).toList with
+    | [c] => if f.kind c != "Param" && !f.has n "Comma" then readTy w sc c busy else .tuple [part c]
+    | cs => .tuple (cs.map part)
   | "ArrayType" =>
     let parts := f.nodes n
     let elem := readTy w sc parts[0]! busy

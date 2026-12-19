@@ -350,8 +350,16 @@ impl Body<'_> {
             let output = c::LArg::Term {
                 t: self.id(&c::TmTree::Var { x: name }),
             };
-            let o = c::Operand::Move {
-                p: c::Place::Loc { x },
+            // the temporary's value is the return's: nothing left to drop
+            let o = if self.copy(&ty) {
+                c::Operand::Copy {
+                    p: c::Place::Loc { x },
+                }
+            } else {
+                self.seg.flow.whole.remove(&x);
+                c::Operand::Move {
+                    p: c::Place::Loc { x },
+                }
             };
             return self.ret(o, Some(ty), Some(output));
         }
@@ -430,12 +438,20 @@ impl Body<'_> {
             }
             let x = self.temp(c::Ty::unit());
             self.write_at(checked.node, c::Place::Loc { x }, r);
-            c::LArg::Term {
-                t: self.id(&c::TmTree::Var { x: name }),
-            }
+            // compared with the declared result along the rewrites in force
+            // (`logic.rewrite.compare`)
+            let t = if self.rewrites_in_force() {
+                self.returned_hole(&name)
+            } else {
+                self.id(&c::TmTree::Var { x: name })
+            };
+            c::LArg::Term { t }
         } else {
-            c::LArg::Term {
-                t: self.logic_id(checked)?,
+            match self.returned_along(checked)? {
+                Some(t) => c::LArg::Term { t },
+                None => c::LArg::Term {
+                    t: self.logic_id(checked)?,
+                },
             }
         };
         let ty = self.split_type(layout, e.node)?;

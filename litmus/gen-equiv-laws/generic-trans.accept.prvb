@@ -1,0 +1,7 @@
+//~ question: Do facts a == b and c == b under a PartialEquiv bound prove a == c in one step?
+//~ spec: logic.hole.laws
+//~ rfc: 0084
+
+use std::logical::PartialEquiv;
+use std::marker::Copy;
+logic fn step<T: Copy + PartialEquiv>(a: T, b: T, c: T, h: @(a == b), g: @(c == b)) -> @(a == c) { _ }
