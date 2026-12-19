@@ -1339,6 +1339,18 @@ fn binding_a_proof_field_keeps_its_record_identity() {
             let fact = w.h;
             _
         }";
+    let escaped = source.replace("let fact = w.h;", "{ let fact = w.h; };");
+    expect_source_error(&escaped, "P0312");
+    let annotated = source.replace("let fact =", "let fact: @(w.x === 42) =");
+    expect_accepted(&annotated);
+    let wrong = annotated.replace("= w.h;", "= other.h;");
+    expect_source_error(&wrong, "P0200");
+    let known = wrong.replace("let fact:", "let correct = w.h; let fact:");
+    expect_source_error(&known, "P0200");
+    let hidden = annotated
+        .replace("let fact:", "{ let fact:")
+        .replace("= w.h;", "= w.h; };");
+    expect_source_error(&hidden, "P0312");
     expect_accepted(source);
     expect_source_error(&source.replace("fact = w.h", "fact = other.h"), "P0312");
 }

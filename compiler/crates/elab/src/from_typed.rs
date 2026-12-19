@@ -8023,7 +8023,6 @@ impl<'a> Body<'a> {
             } if e.role == t::Role::Runtime
                 && matches!(self.tys.d.ty(e.ty), t::Ty::Proof(_))
                 && let t::Ty::Proof(prop) = self.tys.d.ty(*written)
-                && matches!(self.tys.d.term(*prop).kind, t::ExprKind::Hole)
                 && let place = match &e.kind {
                     t::ExprKind::Use { place, .. } => place.as_ref(),
                     _ => e,
@@ -8032,7 +8031,21 @@ impl<'a> Body<'a> {
             {
                 let x = self.local(*local);
                 let p = self.place(place)?;
-                self.push(Frame::Bind { x: x.clone(), p });
+                if matches!(self.tys.d.term(*prop).kind, t::ExprKind::Hole) {
+                    self.push(Frame::Bind { x: x.clone(), p });
+                } else {
+                    // Check the projected proof itself against the written
+                    // type, even if a different proof is already in scope.
+                    let field = self.fresh("field");
+                    self.push(Frame::Bind {
+                        x: field.clone(),
+                        p,
+                    });
+                    let expected = self.stated_prop(*prop)?;
+                    self.let_fact(x.clone(), &expected, &c::TmTree::Var { x: field.clone() });
+                    self.end_fact(&field);
+                    self.kept.insert(*local, self.loops.len());
+                }
                 if self.level > 0 {
                     self.scoped_facts.push((x, self.level));
                 }
