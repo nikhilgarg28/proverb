@@ -26,6 +26,9 @@ def check_timeline(row):
     required = {"request", "manifest", "production-load", "test-load",
                 "test-check", "children", "runner-finish", "report", "cleanup", "summary"}
     if row["mode"] == "jitter":
+        lookup, = records(row, "runner-lookup", 1)
+        if lookup["toolchain_probed"]:
+            raise RuntimeError("probed host tools without any AOT runner")
         template, = records(row, "jitter-template", 1)
         if template["reused"]:
             required.add("jitter-image-reuse")

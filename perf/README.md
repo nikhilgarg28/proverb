@@ -780,7 +780,9 @@ For older compilers use the original `session.py` client timings alone.
   `test-link` stage narrows this down. `jitter-catalog`, `jitter-service`
   and `jitter-image` split preparation. `children` includes guest work and
   on-demand compilation. `jitter-image-reuse` replaces all three
-  preparation phases on a template hit. `runner-finish` includes the
+  preparation phases on a template hit. The `runner-lookup` stage
+  reports whether a host toolchain probe was needed. Jitter sessions
+  without a linked runner receipt must skip that probe. `runner-finish` includes the
   promotion barrier. An idle runner retires during publication of a
   changed program or at session exit.
 * `session-startup` in the first stage report times the combined library

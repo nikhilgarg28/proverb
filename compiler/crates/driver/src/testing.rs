@@ -1318,6 +1318,9 @@ fn build(
         timings.mark("aot-reuse");
         return Ok(Runner::Aot(cached));
     }
+    timings.stages.push(serde_json::json!({
+        "stage":"runner-lookup", "ms":0.0, "toolchain_probed":artifacts.probed_toolchain(),
+    }));
     timings.mark("runner-lookup");
     let interface = checked.interface();
     let mut bindings = proverb_codegen::Options::model_memory();
