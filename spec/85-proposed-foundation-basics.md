@@ -99,7 +99,10 @@ rules above. They are part of `trusted.val-encoding`.
 
 Every model is plain. The type `M` of every `Model` implementation must
 be plain, and an implementation whose `M` is not is rejected there
-(P0291). Derived and built-in models are plain by construction. So
+(P0291), and a type whose structural model is not plain must implement
+`Model`. A structural model is plain when its fields' models are, so this
+reaches only types with a logical field that mentions `Val`: Corp stakes
+and `foundation`'s own types. `Grant`'s model is its contents'. So
 `ModelOf<T>` is plain for every `T`, and a ghost set or function over
 models (`Set<ModelOf<T>>`) is storable with no bound.
 

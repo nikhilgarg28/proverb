@@ -210,9 +210,12 @@ logic fn same<T: Logical + Store>(a: T, b: T, h: @(Val::of(a) === Val::of(b))) -
 - **Every model is plain.** A runtime type stands for its model in logic
   (`logic.fn.model`), so a ghost set over a parameter is written
   `Set<ModelOf<T>>`, and `Set<Box<u32>>` is a set of the boxes' contents.
-  `Model::M` must be plain, which derived and built-in models are by
-  construction. A hand-written model that mentions a permission's snapshot
-  is rejected at its implementation. So ghost sets and functions over
+  `Model::M` must be plain. A structural model is plain whenever its
+  fields' models are, so the only types that need a hand-written model are
+  those with a logical field that mentions `Val`: Corp stakes and
+  `foundation`'s own types. `std` gives `Grant` a plain model, the cell's
+  contents (`ModelOf<T>`), and leaves out its stake. A hand-written model
+  that is not plain is rejected at its implementation. So ghost sets and functions over
   models are storable for every `T`, with nothing written.
 - **The leftover case is inferred.** A ghost set of explicit snapshots
   over a parameter (`seen: Snap<Set<Snap<T>>>`) needs `T` plain. The
