@@ -65,6 +65,13 @@ def check(row, workload):
             if not (cache["read_batches"] == 0 and cache["hits"] >= pages
                     and cache["reads"] <= pages + 24):
                 raise RuntimeError(f"cold replay lost page or fallback budget {cache}")
+            # The many literal functions share one portable payload per
+            # page, despite distinct source and signature dependencies.
+            # The edited method has a unique old body. No consumer needs it.
+            loaded = production["restart_loaded"]
+            available = production["restart_recipes"]
+            if not (0 < loaded < available <= pages + 5):
+                raise RuntimeError(f"expected demand-driven payloads {production}")
             budget(row, "typed-body", (1, 2))
         return
     if workload in ("unchanged", "edit-method", "edit-body", "check-leaf"):
@@ -178,6 +185,10 @@ def main():
         run(args.compiler, workload, 32)
     for size in (100, 1024):
         run(args.compiler, "edit-method", size, 2, "--fresh")
+    # Exercise both shared payloads and functions with distinct callee
+    # identities under an independent fresh compiler comparison.
+    for workload in ("edit-method", "call-chain"):
+        run(args.compiler, workload, 132, 2, "--fresh", "--verify-incremental")
     run(args.compiler, "untaken", 64, 2, "24", "--callbacks")
     for workload in ("check-leaf", "edit-method", "edit-body", "edit-width"):
         run(args.compiler, workload, 127)

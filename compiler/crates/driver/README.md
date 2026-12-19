@@ -606,6 +606,14 @@ holds portable body bytes, source digests and the dependency keys and
 answers recorded by typing. Each row must match the current identities,
 content and dependency answers before decoding against current declarations.
 A shared offset table lets each worker restore only its requested row.
+The declaration directory points into a page-local table of distinct
+body payloads. Equal bytes may occur under different identities and
+read sets. Only a worker that validates its own directory entry may
+request the body. The first such worker materializes the portable bytes.
+When at most half as many distinct payloads as jobs are present, the
+page also shares a lazily decoded template. Remapping always uses the
+consumer's current type arena, name bindings and syntax positions.
+The driver still reads a complete page from the store.
 Missing pages batch history reads. Stale rows use point lookups.
 The ordinary per-body cache handles misses, including partial publication
 and edits. No page stores proof judgments or process-local term indices.
@@ -613,7 +621,10 @@ Resolution, typed export, elaboration, Core checking and erasure still run.
 
 The `resident-bodies` counters report `restart_pages` examined,
 `restart_matches` passing input checks before decode and `restart_writes`
-queued. The snapshot is a base for subsequent edits. Only a missing page
+queued. `restart_recipes` counts distinct payload slots on disk pages
+and `restart_loaded` counts slots requested by at least one consumer.
+`retained_bytes` counts logical body bytes before sharing. The snapshot is a base
+for subsequent edits. Only a missing page
 or one with fewer than half its eligible inputs matching is repacked.
 Pages above 1 MiB are skipped. A warm target bypasses the page directory.
 LMDB and file caches keep their ordinary replay paths.

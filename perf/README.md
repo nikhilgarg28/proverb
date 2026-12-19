@@ -1027,7 +1027,11 @@ For fresh-process method edits at 100 and 1,024 functions, the suite
 requires Gravel to restore the production target's unchanged typed bodies
 from revision pages and leave the base untouched. Allow one read per
 128-job page and 24 other reads including the changed declaration's
-historical lookup, signatures and native artifacts. Missing pages batch historical reads. A stale row on a present page
+historical lookup, signatures and native artifacts. The unchanged literal
+functions must share a payload per page. The old method's private payload
+must remain unopened. Fresh differential runs cover shared payloads and
+a chain of distinct function references.
+Missing pages batch historical reads. A stale row on a present page
 uses a point lookup without prefetching its neighbors. The sibling test target and
 warm body edits must perform no page traversal.
 A warm unchanged request must avoid these batches. Jitter must reuse its
