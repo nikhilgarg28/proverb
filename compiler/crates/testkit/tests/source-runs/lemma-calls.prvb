@@ -6,7 +6,7 @@ logic fn good(n: Nat) -> Prop { n < 100 }
 
 logic fn good_42() -> @(good(42)) {
     let h = prove!(good(42) === unfold!(good(42)));
-    rewrite good(42) => (42 < 100) using h;
+    rewrite good(42) => (42 < 100) by h;
     _
 }
 

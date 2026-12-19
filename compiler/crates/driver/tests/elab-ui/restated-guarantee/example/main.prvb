@@ -8,7 +8,7 @@ impl Identity for u32 {
     fn identity(x: u32) -> (r: u32)
         gives(@(x === x),
               @(other(x,r))) {
-        rewrite other(x,x) => (x === x) using prove!(other(x,x) === unfold!(other(x,x)));
+        rewrite other(x,x) => (x === x) by prove!(other(x,x) === unfold!(other(x,x)));
         x
     }
 }

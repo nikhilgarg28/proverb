@@ -9,7 +9,7 @@ trait Identity {
 impl Identity for u32 {
     logic fn same(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop { a === b }
     fn identity(renamed: u32) -> (r: u32) gives(@(Self::same(renamed,r))) {
-        rewrite Self::same(renamed,renamed) => (renamed === renamed) using prove!(Self::same(renamed,renamed) === unfold!(Self::same(renamed,renamed)));
+        rewrite Self::same(renamed,renamed) => (renamed === renamed) by prove!(Self::same(renamed,renamed) === unfold!(Self::same(renamed,renamed)));
         renamed
     }
 }

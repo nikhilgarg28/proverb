@@ -11,10 +11,10 @@ logic fn cases(b: bool) -> @(b === true || b === false) {
 logic fn same(n:Nat)->Prop { n === n }
 logic fn carry_proof(b:bool,n:Nat)->@(same(n)) {
     let h=if b {
-        rewrite same(n) => (n === n) using prove!(same(n) === unfold!(same(n)));
+        rewrite same(n) => (n === n) by prove!(same(n) === unfold!(same(n)));
         prove(same(n))
     } else {
-        rewrite same(n) => (n === n) using prove!(same(n) === unfold!(same(n)));
+        rewrite same(n) => (n === n) by prove!(same(n) === unfold!(same(n)));
         prove(same(n))
     };
     h
@@ -24,17 +24,17 @@ logic fn nested<A: Logical + Copy>(a: bool, b: bool, x: A, y: A) -> A {
     selected
 }
 logic fn selected_true<A: Logical + Copy>(x: A, y: A) -> @(select<A>(true,x,y) === x) {
-    rewrite select<A>(true,x,y) => (if true { x } else { y }) using prove!(select<A>(true,x,y) === unfold!(select<A>(true,x,y)));
+    rewrite select<A>(true,x,y) => (if true { x } else { y }) by prove!(select<A>(true,x,y) === unfold!(select<A>(true,x,y)));
     _
 }
 fn choose<T: Copy>(b: bool, x: T, y: T) -> (r: T)
     gives(@(select<ModelOf<T>>(b,x,y) === r)) {
-    rewrite select<ModelOf<T>>(b,x,y) => (if b { x } else { y }) using prove!(select<ModelOf<T>>(b,x,y) === unfold!(select<ModelOf<T>>(b,x,y)));
+    rewrite select<ModelOf<T>>(b,x,y) => (if b { x } else { y }) by prove!(select<ModelOf<T>>(b,x,y) === unfold!(select<ModelOf<T>>(b,x,y)));
     if b {
-        rewrite b => true using prove(b === true);
+        rewrite b => true by prove(b === true);
         x
     } else {
-        rewrite b => false using prove(b === false);
+        rewrite b => false by prove(b === false);
         y
     }
 }

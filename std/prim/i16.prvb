@@ -848,7 +848,7 @@ impl Shr<u32> for i16 {
     {
         rewrite Self::shr_ok(self, rhs)
             => unfold!(Self::shr_ok(self, rhs))
-            using prove!(Self::shr_ok(self, rhs) === unfold!(Self::shr_ok(self, rhs)));
+            by prove!(Self::shr_ok(self, rhs) === unfold!(Self::shr_ok(self, rhs)));
         self >> rhs
     }
 }
@@ -864,9 +864,7 @@ impl ShrAssign<u32> for i16 {
     {
         rewrite Self::shr_assign_ok(self, rhs)
             => unfold!(Self::shr_assign_ok(self, rhs))
-            using prove!(
-                Self::shr_assign_ok(self, rhs) === unfold!(Self::shr_assign_ok(self, rhs))
-            );
+            by prove!(Self::shr_assign_ok(self, rhs) === unfold!(Self::shr_assign_ok(self, rhs)));
         self = self >> rhs;
     }
 }
@@ -884,7 +882,7 @@ impl BitAnd<i16> for i16 {
     {
         rewrite Self::bitand_ok(self, rhs)
             => unfold!(Self::bitand_ok(self, rhs))
-            using prove!(Self::bitand_ok(self, rhs) === unfold!(Self::bitand_ok(self, rhs)));
+            by prove!(Self::bitand_ok(self, rhs) === unfold!(Self::bitand_ok(self, rhs)));
         self & rhs
     }
 }
@@ -900,7 +898,7 @@ impl BitAndAssign<i16> for i16 {
     {
         rewrite Self::bitand_assign_ok(self, rhs)
             => unfold!(Self::bitand_assign_ok(self, rhs))
-            using prove!(
+            by prove!(
                 Self::bitand_assign_ok(self, rhs) === unfold!(Self::bitand_assign_ok(self, rhs))
             );
         self = self & rhs;
@@ -920,7 +918,7 @@ impl BitOr<i16> for i16 {
     {
         rewrite Self::bitor_ok(self, rhs)
             => unfold!(Self::bitor_ok(self, rhs))
-            using prove!(Self::bitor_ok(self, rhs) === unfold!(Self::bitor_ok(self, rhs)));
+            by prove!(Self::bitor_ok(self, rhs) === unfold!(Self::bitor_ok(self, rhs)));
         self | rhs
     }
 }
@@ -936,7 +934,7 @@ impl BitOrAssign<i16> for i16 {
     {
         rewrite Self::bitor_assign_ok(self, rhs)
             => unfold!(Self::bitor_assign_ok(self, rhs))
-            using prove!(
+            by prove!(
                 Self::bitor_assign_ok(self, rhs) === unfold!(Self::bitor_assign_ok(self, rhs))
             );
         self = self | rhs;
@@ -956,7 +954,7 @@ impl BitXor<i16> for i16 {
     {
         rewrite Self::bitxor_ok(self, rhs)
             => unfold!(Self::bitxor_ok(self, rhs))
-            using prove!(Self::bitxor_ok(self, rhs) === unfold!(Self::bitxor_ok(self, rhs)));
+            by prove!(Self::bitxor_ok(self, rhs) === unfold!(Self::bitxor_ok(self, rhs)));
         self ^ rhs
     }
 }
@@ -972,7 +970,7 @@ impl BitXorAssign<i16> for i16 {
     {
         rewrite Self::bitxor_assign_ok(self, rhs)
             => unfold!(Self::bitxor_assign_ok(self, rhs))
-            using prove!(
+            by prove!(
                 Self::bitxor_assign_ok(self, rhs) === unfold!(Self::bitxor_assign_ok(self, rhs))
             );
         self = self ^ rhs;
@@ -1011,7 +1009,7 @@ impl Not for i16 {
     {
         rewrite Self::not_ok(self)
             => unfold!(Self::not_ok(self))
-            using prove!(Self::not_ok(self) === unfold!(Self::not_ok(self)));
+            by prove!(Self::not_ok(self) === unfold!(Self::not_ok(self)));
         let value = prove!(Self::not_value(self) === unfold!(Self::not_value(self)));
         !self
     }

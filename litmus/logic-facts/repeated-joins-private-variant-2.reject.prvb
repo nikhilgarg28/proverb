@@ -1,4 +1,4 @@
 //~ question: Do repeated joins keep private guarantees hidden and proofs on target (`return x` written as `learn(x); } else { learn(x)` and `b === true` written as `known(x)`)?
 //~ spec: elab.join, logic.facts.flow
 
-logic fn known(n:Nat)->Prop{n===n} fn learn(n:u32) gives(@(known(n))) {rewrite known(n)=>(n===n) using prove!(known(n) === unfold!(known(n)));} fn f(n:u32,a:bool,b:bool)->u32{ let proof_mode: @(a===a) = _; let x = if a { 7u32 } else { 9u32 }; if b { learn(x); } else { learn(x); } prove(known(x)); x } //~ error[P0312]: cannot prove `(known(x))`
+logic fn known(n:Nat)->Prop{n===n} fn learn(n:u32) gives(@(known(n))) {rewrite known(n)=>(n===n) by prove!(known(n) === unfold!(known(n)));} fn f(n:u32,a:bool,b:bool)->u32{ let proof_mode: @(a===a) = _; let x = if a { 7u32 } else { 9u32 }; if b { learn(x); } else { learn(x); } prove(known(x)); x } //~ error[P0312]: cannot prove `(known(x))`
