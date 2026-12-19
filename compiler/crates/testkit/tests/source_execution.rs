@@ -163,6 +163,8 @@ fn capture_scalars_and_field_models_before_matching() {
         include_str!("../../elab/tests/indexed-match-holds.prvb"),
         include_str!("../../elab/tests/common-match-return.prvb"),
         include_str!("../../elab/tests/exclusive-field-model.prvb"),
+        // `mach.assign` through a split tuple and a unit place
+        include_str!("../../elab/tests/replace-split-tuple.prvb"),
     ] {
         assert_source_returns_42(text);
     }
