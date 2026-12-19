@@ -1,6 +1,8 @@
 //! Live reuse for checked and freshly elaborated Core. Never deserialize a check verdict or
 //! treat an instance key alone as proof that lowering inputs are unchanged.
-use super::{Checked13, Cx, Erasure, Instance, Specialization, body::Lowered, c, link, rejected};
+use super::{
+    Checked13, Cx, Erasure, Instance, InstanceKey, Specialization, body::Lowered, c, link, rejected,
+};
 use crate::{Program, Result};
 use proverb_core::intern::FxMap;
 use proverb_store::terms::Store;
@@ -26,7 +28,30 @@ pub struct LibraryInstances {
     library: Arc<c::kernel::LibraryKernel>,
     target: Target,
     policy: Specialization,
-    roots: std::sync::OnceLock<FxMap<String, Arc<Entry>>>,
+    instances: std::sync::OnceLock<FxMap<InstanceKey, Arc<Entry>>>,
+}
+
+// A sibling can assign the same term ID to a different logical index.
+// Keep such arguments local even when their erased runtime keys agree.
+// The declaration and its own terms already belong to the frozen prefix.
+fn store_independent(ty: &c::Ty) -> bool {
+    use c::Ty;
+    !super::ty::any_component(ty, &|t| match t {
+        Ty::Named { indices, .. } | Ty::Assoc { indices, .. } => !indices.is_empty(),
+        Ty::Logical { .. } | Ty::Any { .. } | Ty::Param { .. } => true,
+        Ty::Array { len, .. } => matches!(len, c::Len::Param { .. }),
+        Ty::Int { .. }
+        | Ty::Bool
+        | Ty::Char
+        | Ty::Float { .. }
+        | Ty::Ptr { .. }
+        | Ty::Slice { .. }
+        | Ty::Str
+        | Ty::Tuple { .. }
+        | Ty::FnPtr { .. }
+        | Ty::ExternFn { .. }
+        | Ty::Never => false,
+    })
 }
 
 impl LibraryInstances {
@@ -39,7 +64,7 @@ impl LibraryInstances {
             library,
             target,
             policy,
-            roots: Default::default(),
+            instances: Default::default(),
         }
     }
 
@@ -78,10 +103,14 @@ impl LibraryInstances {
                 super::body::Data::Static(name) => base.statics.iter().any(|d| d.name == *name),
                 super::body::Data::Table(_) => true,
             })
-            && Instance::root(&input.name, &base.fns[i].1).as_ref() == Some(input)
+            && matches!(
+                input.key,
+                InstanceKey::Function { .. } | InstanceKey::Shared(_)
+            )
+            && input.types.iter().all(store_independent)
     }
 
-    /// Collect a one-shot target. Share only closed library roots, keeping
+    /// Collect a one-shot target. Share only closed library instances, keeping
     /// client functions and link state out of the cache. Return the number
     /// of local functions reused. All imports are linked in this target.
     pub fn collect(
@@ -101,8 +130,8 @@ impl LibraryInstances {
         let Some(base) = self.prefix(&plan.cx, policy) else {
             return Ok((plan.collect(threads)?, 0));
         };
-        let roots = self.roots.get();
-        plan.cx.track_reads = roots.is_none();
+        let instances = self.instances.get();
+        plan.cx.track_reads = instances.is_none();
         let cx = &plan.cx;
         let mut pending = FxMap::default();
         let mut hits = 0;
@@ -111,13 +140,13 @@ impl LibraryInstances {
             link::Roots::All(None),
             threads.into(),
             |input| {
-                if let Some(old) = roots.and_then(|r| r.get(&input.name))
+                if let Some(old) = instances.and_then(|r| r.get(&input.key))
                     && old.input == input
                 {
                     return Ok((old.body.function.clone(), Source::Hit(&old.body.slots)));
                 }
                 let body = link::lower_one(cx, policy, &input)?;
-                if roots.is_none() && Self::exportable(cx, base, &input, &body) {
+                if instances.is_none() && Self::exportable(cx, base, &input, &body) {
                     Ok((
                         body.function.clone(),
                         Source::Candidate(Arc::new(Entry { input, body })),
@@ -133,13 +162,13 @@ impl LibraryInstances {
             },
             |source, _| match source {
                 Source::Candidate(entry) => {
-                    pending.insert(entry.input.name.clone(), entry);
+                    pending.insert(entry.input.key.clone(), entry);
                 }
                 Source::Hit(_) => hits += 1,
                 Source::Local(_) => {}
             },
         )?;
-        self.roots.get_or_init(|| pending);
+        self.instances.get_or_init(|| pending);
         Ok((ir, hits))
     }
 }
@@ -483,7 +512,7 @@ impl<'p> PendingRevision<'_, 'p> {
         self.erase_with_library(target, policy, schedule, None)
     }
 
-    /// Offer the same immutable library roots to independent client targets.
+    /// Offer the same immutable library instances to independent client targets.
     /// The normal collector still visits and relocates every reachable import.
     pub fn erase_with_library<'a>(
         self,
@@ -582,7 +611,7 @@ impl<'p> PendingRevision<'_, 'p> {
         // case check the full input too: the same runtime key may now
         // carry different logical arguments.
         let shared = library.and_then(|cache| Some((cache, cache.prefix(cx, policy)?)));
-        let roots = shared.and_then(|(cache, _)| cache.roots.get());
+        let instances = shared.and_then(|(cache, _)| cache.instances.get());
         let prior = |input: &Instance| {
             let snapshot = last.as_ref()?;
             let slot = *snapshot.index.functions.get(&input.key)?;
@@ -619,7 +648,7 @@ impl<'p> PendingRevision<'_, 'p> {
                         return Ok((old.body.function.clone(), (old.clone(), hit)));
                     }
                 }
-                if let Some(entry) = roots.and_then(|r| r.get(&input.name))
+                if let Some(entry) = instances.and_then(|r| r.get(&input.key))
                     && entry.input == input
                 {
                     return Ok((entry.body.function.clone(), (entry.clone(), true)));
@@ -640,12 +669,12 @@ impl<'p> PendingRevision<'_, 'p> {
             },
         )?;
         if let Some((cache, base)) = shared {
-            cache.roots.get_or_init(|| {
+            cache.instances.get_or_init(|| {
                 slots
                     .iter()
                     .map(|s| &s.entry)
                     .filter(|e| LibraryInstances::exportable(cx, base, &e.input, &e.body))
-                    .map(|e| (e.input.name.clone(), e.clone()))
+                    .map(|e| (e.input.key.clone(), e.clone()))
                     .collect()
             });
         }
@@ -681,4 +710,25 @@ impl<'p> PendingRevision<'_, 'p> {
             patch: None,
         })
     }
+}
+
+#[test]
+fn sibling_arguments_exclude_nested_store_local_indices() {
+    let mut st = c::new_store();
+    let arg = |indices| c::Ty::FnPtr {
+        modes: vec![],
+        params: vec![],
+        ret: Box::new(c::Ty::Tuple {
+            elems: vec![c::Ty::Named {
+                name: "Family".into(),
+                args: vec![c::Ty::Bool],
+                indices,
+            }],
+            proofs: vec![],
+        }),
+    };
+    assert!(store_independent(&arg(vec![])));
+    assert!(!store_independent(&arg(vec![c::terms::mk::nat(
+        &mut st, 1
+    )])));
 }

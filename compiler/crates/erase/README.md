@@ -145,7 +145,11 @@ Independent filling sessions may pass a common `LibraryInstances` to
 `LibraryInstances::collect` with the same cache. Each link owns its dense
 indices. A failed link leaves the cache unchanged.
 The first successful link publishes
-local bodies for monomorphic roots of the admitted library. A sibling
+local bodies for ordinary functions, specialized instances, adapters and
+shared generic bodies of the admitted library. A lookup uses the full
+instance key and compares the original inputs. Keep logical arguments,
+indexed types, open parameters and existential packages local. Their
+term IDs or binders can depend on the client. A sibling
 can reuse a body only in the same store lineage, with an unchanged library
 prefix, target, specialization policy, runtime type and implementation
 tables and library static storage. A target may append its own statics.

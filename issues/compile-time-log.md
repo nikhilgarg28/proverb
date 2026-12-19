@@ -1430,3 +1430,28 @@ tail increase. Part of the AOT control overlapped the end of a separate
 six-edit differential run. That run used the same options on the new
 driver with `--verify-incremental` and no baseline. Both execution modes
 passed the replay checks and reported 100, 101, 100, 100, 102, 103, 103.
+
+### M5-14 · Generic library calls across production and test targets
+
+Compare the b03c2bc54 release driver with the same driver after switching
+the library instance map to full instance keys. In a library package use
+the following source and send one run line to `proverb test --session
+--timings --verify-incremental -j 2`. Repeat with `--release`.
+
+```proverb
+fn present() -> bool { Some(42u32).is_some() }
+#[test] fn report() -> Result<(), u32> {
+    if present() { Err(42u32) } else { Err(1u32) }
+}
+```
+
+| Profile | Production lowered | Test reused before → after | Test lowered before → after |
+| --- | ---: | ---: | ---: |
+| Development | 562 | 558 → 560 | 10 → 8 |
+| Release | 560 | 558 → 559 | 5 → 4 |
+
+The same counts held under Jitter with an object timing record for the
+generic call. All reports carried 42. Replacing the body with `true`
+left the AOT controls at eight and four test lowerings respectively.
+These counts measure avoided work at the second target only. Both
+targets still link and verify the full program.

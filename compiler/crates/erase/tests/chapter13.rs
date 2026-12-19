@@ -1994,3 +1994,55 @@ fn a_dropped_call_gives_the_one_value_of_its_result() {
         proverb_codegen::verify(&ir, 1).unwrap_or_else(|e| panic!("{policy:?}: {e}"));
     }
 }
+
+#[test]
+fn sibling_targets_reuse_the_library_generic_and_its_adapter() {
+    use proverb_erase::chapter13::{
+        Erasure, LibraryInstances, LiveSession, Specialization::*, erase_with,
+    };
+    use proverb_target::Target;
+    use std::sync::Arc;
+
+    let mut st = c::new_store();
+    let fixture: Fixture = read(
+        &mut st,
+        &corpus().join("generic-runs-a-generic-enum-with-no-payload-gives-the-default.accept.json"),
+    );
+    let mut base = fixture.whole(&mut st, c::prelude());
+    base.freeze();
+    Checked13::new(&mut st, &base).unwrap();
+    let kernel = Arc::new(c::kernel::LibraryKernel::admit(&mut st, &base).unwrap());
+    let sealed = Arc::new(st);
+    let target = Target::LITTLE_64;
+    for (policy, extra) in [(AlwaysSpecialize, 1), (AlwaysShare, 2)] {
+        let cache = LibraryInstances::new(kernel.clone(), target, policy);
+        let mut st = Store::over_sealed(sealed.clone());
+        let checked = Checked13::new(&mut st, &base).unwrap();
+        let plan = Erasure::new(&checked, target, policy).unwrap();
+        let roots = base
+            .fns
+            .iter()
+            .filter(|(n, _)| plan.root(n).is_some())
+            .count();
+        let (cold, hits) = cache.collect(&checked, target, policy, 2).unwrap();
+        assert_eq!(hits, 0);
+        assert_eq!(cold, erase_with(&checked, target, policy, 1).unwrap());
+        let mut sibling = Store::over_sealed(sealed.clone());
+        let mut session = LiveSession::with_search(NoFacts, None);
+        let mut program = base.clone();
+        let rev = session
+            .check_and_fill(&mut sibling, &mut program, 2)
+            .unwrap()
+            .erase_with_library(target, policy, 2, Some(&cache))
+            .unwrap();
+        assert_eq!(**rev.ir(), cold);
+        assert!(
+            rev.retained_instances >= roots + extra,
+            "{policy:?} retained {} for {roots} roots",
+            rev.retained_instances
+        );
+        let (warm, hits) = cache.collect(rev.checked(), target, policy, 2).unwrap();
+        assert_eq!(warm, cold);
+        assert_eq!(hits, rev.retained_instances);
+    }
+}
