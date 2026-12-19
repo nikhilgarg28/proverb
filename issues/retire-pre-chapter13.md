@@ -1,7 +1,8 @@
 # Retire the pre-Chapter 13 compiler
 
 - **Kind:** task
-- **Status:** open
+- **Status:** closed
+- **Closed by:** PR #273, [M1 acceptance evidence](pipeline-exit.md#log) at 9d2a98758
 - **Blocks:** a single source compiler for check, build, run and test
 - **Rules:** `core.syntax.decls`, `elab.hole`, `fn.entry.roots`, `trust.import.roots`, `logic.facts.loop-exit`
 
@@ -12,7 +13,13 @@ erasure implementation. Keep the command line, model comparisons and
 regression suite usable as each old consumer is removed. New execution
 policies, storage engines and scheduling experiments are out of scope.
 
-## Required behavior
+## Original retirement checklist
+
+The [post-removal audit](#2026-12-18-pr-273-audit-after-c0036c21c)
+maps the owner decisions to their replacement tests. The original boxes
+below record the earlier plan, including features superseded by RFC 0080.
+The [pipeline gates](pipeline-exit.md) define completion for supported
+rules. A demonstrated loss on a supported program reopens M1.
 
 - [ ] Apply the [twelve owner decisions](m1-owner-decisions.md) and test
   both sides of each changed boundary. Record any use of the loop fallback.
