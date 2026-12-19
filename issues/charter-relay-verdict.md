@@ -1,0 +1,38 @@
+# Opposite verdicts for the same Charter relay
+
+- **Kind:** decision
+- **Status:** open
+- **Blocks:** closing the Charter relay acceptance gap and the corresponding P0202 mark
+- **Rules:** `perm.charter`, `perm.record`, `fn.erase`
+
+## Question
+
+Should the two variants exercise a shared borrow in an erased function,
+or a by-value snapshot in a logic function?
+
+In `litmus/perm-charter/`, `charter-steps-borrow-records-variant-2.accept.prvb`
+and `charter-steps-borrow-records-variant-4.reject.prvb` have identical
+programs after stripping litmus comments. Both declare `certify` with a
+by-value `Snap<Right<R>>`. The rejection expects a shared parameter on
+line 57. Both actually pass a reference to the by-value `relay` on line
+62 and get P0202 there. Changing only line 62 to pass by value then
+reveals P0230 at the call to the runtime function `Deed::validate` in
+logic code.
+
+I recommend testing erased borrowing. Use a Phantom, non-Discard record
+and two erased functions taking `&Right<R>`. Have the helper validate
+the deed locally. Vary only the reborrow at line 57. Keep a separate
+test for exporting the proof of validity at the empty state. That
+obligation needs the equality field and currently gets P0312 even
+with correct borrows. Alternatively, keep both snapshot signatures and
+test the passing mode of a purely logical helper without calling
+`Deed::validate` in logic. That would no longer test an erased borrow.
+
+## Log
+
+### 2026-12-19, PR #273
+
+An audit of single-file decided programs ignoring test comments and blank
+lines found this conflicting pair. The compiler regression
+`erased_charter_relay_must_reborrow_a_linear_record` isolates the
+borrowing question. Neither decided file has changed.

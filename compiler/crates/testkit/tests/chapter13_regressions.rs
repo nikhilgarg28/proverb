@@ -1333,6 +1333,27 @@ fn an_erased_call_can_supply_the_owned_return_directly() {
 }
 
 #[test]
+fn erased_charter_relay_must_reborrow_a_linear_record() {
+    let source = "use std::perm::{Asset, Charter, Deed};
+        #[derive(Phantom, !Discard)]
+        struct Right<R: ?Discard + Charter> {
+            asset: Asset<R>,
+            e: R, et: @(e === R::empty()), owned: Deed<R, asset, e>,
+        }
+        #[attr(Erase)] fn certify<R: ?Discard + Charter>(right: &Right<R>) {
+            let proof = Deed::validate(&right.owned);
+        }
+        #[attr(Erase)] fn relay<R: ?Discard + Charter>(right: &Right<R>) {
+            certify<R>(&right)
+        }";
+    expect_accepted(source);
+    expect_source_error(
+        &source.replace("certify<R>(&right)", "certify<R>(right)"),
+        "P0202",
+    );
+}
+
+#[test]
 fn shared_tuple_entries_borrow_components_without_consuming_them() {
     let source = "use std::lifetime::{Alive, Lifetime};
         fn pair<k: Lifetime, j: Lifetime>() needs(&(Alive<k>, (), Alive<j>)) {}
