@@ -29,7 +29,7 @@ error[P0225]: `Plain` does not satisfy `PartialEq` required by `eq`
    |          ^^^^^^^^^ missing `Plain: PartialEq`
   ::: std/cmp/cmp.prvb:17:8
    |
-17 |     fn eq(&self, other: &Self) -> (r: bool)
+17 |     fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other));
    |        -- the signature requires `Plain: PartialEq`
    |
    = this is in the `PartialEq` implementation derived for `Holder`
