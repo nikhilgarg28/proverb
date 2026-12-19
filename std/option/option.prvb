@@ -168,10 +168,13 @@ impl<T: ?Discard + PartialEq> PartialEq for Option<T> {
 impl<T: ?Discard + Eq> Equiv for ModelOf<Option<T>> {
     logic fn refl(a: Self) -> @(a == a) {
         match a {
-            None => _,
-            Some(x) => {
-                let e = <ModelOf<T> as Equiv>::refl(x);
+            None => {
+                rewrite (a == a) => unfold!(<Self as PartialEquiv>::equiv(a, a));
                 _
+            }
+            Some(x) => {
+                rewrite (a == a) => unfold!(<Self as PartialEquiv>::equiv(a, a));
+                <ModelOf<T> as Equiv>::refl(x)
             }
         }
     }

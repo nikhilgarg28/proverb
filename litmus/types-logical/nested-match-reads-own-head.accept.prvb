@@ -1,0 +1,28 @@
+//~ question: Does a recursive call under a match on a second parameter read the first parameter's tail with its own head?
+//~ spec: logic.fn.total.nested, logic.unfold.application
+//~ rfc: 0031
+
+#[derive(Logical)]
+enum L { Nil, Cons(Nat, L) }
+
+// the sum of `a`'s elements, as far as `b` is long
+logic fn f(a: L, b: L) -> Nat {
+    match a {
+        L::Nil => 0,
+        L::Cons(x, xs) => match b {
+            L::Nil => 0,
+            L::Cons(_, ys) => x + f(xs, ys),
+        },
+    }
+}
+
+// one layer at a time: 1 + (2 + 0)
+logic fn three() -> @(f(L::Cons(1, L::Cons(2, L::Nil)), L::Cons(0, L::Cons(0, L::Nil))) === 3) {
+    rewrite f(L::Cons(1, L::Cons(2, L::Nil)), L::Cons(0, L::Cons(0, L::Nil)))
+        => unfold!(f(L::Cons(1, L::Cons(2, L::Nil)), L::Cons(0, L::Cons(0, L::Nil))));
+    rewrite f(L::Cons(2, L::Nil), L::Cons(0, L::Nil)) => unfold!(f(L::Cons(2, L::Nil), L::Cons(0, L::Nil)));
+    rewrite f(L::Nil, L::Nil) => unfold!(f(L::Nil, L::Nil));
+    _
+}
+
+fn main() {}

@@ -147,6 +147,19 @@ gen-assoc/logical-assoc-outputs-variant-3.reject.prvb:42 P0200: reported
 gen-assoc/logical-assoc-outputs-variant-4.reject.prvb:42 P0200: reported
 gen-assoc/permission-head-associated-type.reject.prvb:66 P0200: reported
 gen-assoc/two-bounds-two-types.reject.prvb:15 P0200: reported
+gen-equiv-laws/catch-all-guard.reject.prvb:8 P0312: not yet: a guard in logic
+gen-equiv-laws/helper-cycle.reject.prvb:13 P0312: wrong: reports P0326
+gen-equiv-laws/order-not-symmetric.reject.prvb:13 P0312: reported
+gen-equiv-laws/self-proof.reject.prvb:10 P0312: reported
+gen-equiv-laws/symm-missing.reject.prvb:8 P0225: reported
+gen-equiv-laws/two-steps.reject.prvb:8 P0312: reported
+gen-exact-equiv/derive-inexact-field.reject.prvb:26 P0225: wrong: reports P0203
+gen-exact-equiv/float-not-exact.reject.prvb:7 P0225: not yet: a call whose implementations the compiler could not find
+gen-exact-equiv/generic-equiv-only.reject.prvb:6 P0312: not yet: a pure logic function needs Copy evidence for this logical type parameter
+gen-exact-equiv/helper-needs-exact.reject.prvb:7 P0225: not yet: a pure logic function needs Copy evidence for this logical type parameter
+gen-exact-equiv/key-only.reject.prvb:28 P0312: reported
+gen-exact-equiv/refl-missing.reject.prvb:22 P0225: reported
+gen-exact-equiv/rewrite-equiv.reject.prvb:7 P0312: not yet: a pure logic function needs Copy evidence for this logical type parameter
 gen-impl/concrete-equality-conditional-impls.reject.prvb:5 P0103: reported
 gen-impl/identity-differs.reject.prvb:16 P0225: reported
 gen-impl/impl-cannot-change-contract-variant-2.reject.prvb:27 P0200: reported
@@ -271,8 +284,8 @@ logic-eq/equivalence-builtin-scalars-variant-8.reject.prvb:6 P0312: reported
 logic-eq/equivalence-builtin-scalars-variant-9.reject.prvb:4 P0206: reported
 logic-eq/equivalence-not-sameness-variant-2.reject.prvb:4 P0206: reported
 logic-eq/equivalence-partial-eq-model-variant-2.reject.prvb:6 P0206: reported
-logic-eq/equivalence-selected-relation-variant-2.reject.prvb:11 P0312: reported
-logic-eq/exact-disequality-variant-2.reject.prvb:6 P0200: stopped: P0907 on line 6
+logic-eq/equivalence-selected-relation-variant-2.reject.prvb:19 P0312: reported
+logic-eq/exact-disequality-variant-2.reject.prvb:6 P0200: wrong: reports P0312
 logic-eq/exact-disequality-variant-3.reject.prvb:10 P0312: reported
 logic-eq/exact-disequality-variant-4.reject.prvb:4 P0200: reported
 logic-facts/anonymous-facts-end-at-block-variant-2.reject.prvb:9 P0312: reported
@@ -368,7 +381,7 @@ logic-fn/pure-logic-shared-inputs-variant-4.reject.prvb:18 P0202: reported
 logic-fn/pure-logic-shared-inputs-variant-5.reject.prvb:18 P0220: reported
 logic-fn/runtime-predicate-unused-body.reject.prvb:8 P0312: reported
 logic-fn/value-arguments-binders-variant-2.reject.prvb:14 P0200: stopped: P0907 on line 11
-logic-fn/value-arguments-binders-variant-3.reject.prvb:14 P0200: stopped: P0907 on line 11
+logic-fn/value-arguments-binders-variant-3.reject.prvb:14 P0200: stopped: P0312 on line 11
 logic-fn-model/bare-runtime-parameter.reject.prvb:5 P0225: reported
 logic-hole/explicit-prove-typed-variant-6.reject.prvb:4 P0312: reported
 logic-hole/hole-does-not-instantiate.reject.prvb:9 P0312: wrong: reported on line 7
@@ -814,6 +827,7 @@ static-mut/static-mut-initial-value.reject.prvb:10 P0312: not yet: the compiler 
 static-mut/static-mut-no-permission.reject.prvb:6 P0224: not yet: the compiler cannot yet emit this initializer
 static-mut/static-mut-not-released.reject.prvb:8 P0311: not yet: the compiler cannot yet emit this initializer
 static-read/static-written.reject.prvb:7 P0228: not yet: the compiler cannot yet emit this initializer
+text-char/as-u32-is-not-the-next-scalar.reject.prvb:8 P0312: reported
 text-lit/literal-without-from-static.reject.prvb:8 P0200: reported
 trust-abi/extern-fn-call-untrusted.reject.prvb:4 P0231: reported
 trust-assume/trust-marker-keeps-obligations-variant-2.reject.prvb:19 P0312: reported
@@ -916,6 +930,8 @@ types-logical/model-observers-fixed-variant-4.reject.prvb:34 P0200: reported
 types-logical/model-observers-fixed.reject.prvb:4 P0200: core rejects
 types-logical/models-resolved-place-variant-3.reject.prvb:7 P0204: reported
 types-logical/models-resolved-place-variant-4.reject.prvb:22 P0200: reported
+types-logical/nested-match-changes-refined.reject.prvb:15 P0312: not yet: a recursive call that is not structural
+types-logical/nested-match-reads-own-head.reject.prvb:24 P0312: reported
 types-logical/nested-through-negative.reject.prvb:9 P0239: reported
 types-logical/nested-without-measure.reject.prvb:14 P0312: not yet: a nested pattern in a proof by `match`
 types-logical/opaque-fields-visibility-variant-2.reject.prvb:19 P0200: reported

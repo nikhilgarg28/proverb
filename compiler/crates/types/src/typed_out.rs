@@ -407,7 +407,10 @@ pub fn emit_impl(
     let mut super_impls = Vec::new();
     for (interface, found) in &supers {
         let Some(found) = found else {
-            return unsupported(decl, "an implementation whose trait's supertraits are not met");
+            return unsupported(
+                decl,
+                "an implementation whose trait's supertraits are not met",
+            );
         };
         let at = e.path(item_path(resolved, *interface));
         super_impls.push((at, e.impl_ref(decl, found)?));
@@ -2669,7 +2672,7 @@ impl<'a> Emit<'a> {
                     if self.sigs.adts.get(&id).is_some_and(|a| a.tuple)) =>
             {
                 // `Name(p, ..)`: a struct pattern by position
-                let Kind::Adt(id, _) = self.view.kind(ty) else {
+                let Kind::Adt(id, _) = self.view.kind(self.carrier(ty)) else {
                     return unsupported(p, "a struct pattern of a value that is not a struct");
                 };
                 let arity = self.sigs.adts[&id].fields.len();
@@ -2696,7 +2699,7 @@ impl<'a> Emit<'a> {
                 }
             }
             K::StructPat => {
-                if !matches!(self.view.kind(ty), Kind::Adt(..)) {
+                if !matches!(self.view.kind(self.carrier(ty)), Kind::Adt(..)) {
                     return unsupported(p, "a struct pattern of a value that is not a struct");
                 }
                 let mut fields = Vec::new();
@@ -2990,16 +2993,21 @@ impl<'a> Emit<'a> {
     }
 
     /// The variant a variant pattern names, and how many values it holds.
-    fn variant_of(&mut self, p: Node<'a>, ty: Ty) -> R<(String, usize)> {
-        // Structural models and snapshots have the variants of their
-        // runtime enum (`types.logical.snapshot`).
-        let carrier = match self.view.kind(ty) {
+    /// The type whose constructors a pattern of a `ty` value names:
+    /// structural models and snapshots have the variants and fields of
+    /// their runtime type (`types.logical.snapshot`).
+    fn carrier(&self, ty: Ty) -> Ty {
+        match self.view.kind(ty) {
             Kind::Associated(tr, _, args) if Some(tr) == self.sigs.model_trait => {
                 self.view.list(args)[0]
             }
             Kind::Std(Std::Snap, args) => self.view.list(args)[0],
             _ => ty,
-        };
+        }
+    }
+
+    fn variant_of(&mut self, p: Node<'a>, ty: Ty) -> R<(String, usize)> {
+        let carrier = self.carrier(ty);
         let (Some(Def::Variant(id, v)), Kind::Adt(of, _)) =
             (self.variant_def(p), self.view.kind(carrier))
         else {
