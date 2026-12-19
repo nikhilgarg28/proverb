@@ -1,6 +1,6 @@
 # RFC 0088: Logic-call parameters found from proof arguments
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/proof-argument-inference.md
 - **Supersedes:** none
 

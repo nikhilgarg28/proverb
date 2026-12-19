@@ -1,8 +1,8 @@
 # 88. Proposed: logic-call parameters found from proof arguments (RFC 0088)
 
 **Every rule in this chapter is from
-[RFC 0088](../design/rfcs/0088-proof-argument-inference.md), which is a
-draft.** If the RFC is accepted, these rules join chapter 5 after `logic.fn.lemma`.
+[RFC 0088](../design/rfcs/0088-proof-argument-inference.md), which is
+proposed.** If the RFC is accepted, these rules join chapter 5 after `logic.fn.lemma`.
 
 r[logic.call.infer]
 A call of a logic fn may leave out type and logical generic arguments that
