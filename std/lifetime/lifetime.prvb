@@ -1,9 +1,9 @@
 // Lifetimes (chapter 10 of the specification).
 //
 use std::marker::{Copy, Logical, Phantom};
-use std::logical::{False, Model, ModelOf, sym};
+use std::logical::{False, Model, ModelOf, Snap, sym};
 use std::mem::Ptr;
-use std::perm::{Asset, Charter, Share};
+use std::perm::{Asset, Charter, Share, Fungible};
 
 // The key's representation is private. Freshness belongs to the rule New.
 #[attr(Lang { item: "lifetime" })]
@@ -42,6 +42,12 @@ pub struct RefMut<k: Lifetime, T: ?Discard> {
 #[derive(Phantom, !Discard)]
 pub struct Alive<k: Lifetime> {
     _seal: (),
+}
+
+impl<k: Lifetime> Fungible for Alive<k> {
+    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) {
+        _
+    }
 }
 
 trusted "Read copies the referent while its lifetime is alive"

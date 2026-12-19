@@ -7,8 +7,11 @@ mod unit;
 mod verify;
 use proverb_erase::*;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
-pub use unit::{ImageData, Unit, UnitPlan, UnitRequest, image_symbol};
+use std::sync::{Arc, Mutex, OnceLock};
+pub use unit::{
+    ImageData, ImageDataKey, ImageDefinition, Unit, UnitCatalog, UnitPlan, UnitRequest,
+    image_symbol,
+};
 pub use verify::verify;
 
 #[derive(Clone, Debug)]
@@ -55,12 +58,16 @@ pub type Result<T> = std::result::Result<T, String>;
 #[derive(Clone, Copy)]
 pub struct Interface<'p> {
     program: &'p Program,
+    index: Option<&'p SelectionIndex>,
 }
 impl<'p> Interface<'p> {
     pub fn new(program: &'p Program, threads: usize) -> Result<Self> {
         verify(program, threads)?;
         foreign::validate_interface(program)?;
-        Ok(Self { program })
+        Ok(Self {
+            program,
+            index: None,
+        })
     }
     pub fn program(&self) -> &'p Program {
         self.program
@@ -95,13 +102,29 @@ impl Exports {
     }
 }
 
+/// A type table validated against the linker's original image. Publication
+/// overrides change names only. Keep the exact predecessor identity without
+/// extending the lifetime of an arena that the linker can update in place.
+#[derive(Clone)]
+struct CheckedTypes {
+    source: std::sync::Weak<Program>,
+    index: Arc<verify::TypeIndex>,
+}
+
+impl CheckedTypes {
+    fn patch<'a>(
+        &self,
+        revision: &'a chapter13::Revision<'_>,
+    ) -> Option<(&'a chapter13::LinkedPatch, &Arc<verify::TypeIndex>)> {
+        Some((revision.patch_since(&self.source)?, &self.index))
+    }
+}
+
 /// An immutable runtime program whose interface has passed validation.
 /// A test target owns this between discovery and selection of its roots.
 #[derive(Clone)]
 pub struct VerifiedProgram {
-    // Before any linkage overrides. Never derived from a caller-supplied
-    // change list or from the contents of the artifact store.
-    source: std::sync::Weak<Program>,
+    types: CheckedTypes,
     exports: Option<Arc<Exports>>,
     program: Arc<Program>,
     plans: Arc<unit::Plans>,
@@ -109,16 +132,20 @@ pub struct VerifiedProgram {
 pub struct Publication {
     pub verified: VerifiedProgram,
     pub retained_checks: usize,
+    /// The verified type namespace survived publication unchanged.
+    pub reused_types: bool,
+    /// Exact publication names, data types and callable interfaces matched.
+    pub reused_foreign: bool,
     /// Functions copied to apply linkage overrides, independent of checks.
     pub copied_functions: usize,
 }
 
 /// Verification for a sequence of links published without overrides.
-/// Keep only the identity of the last successful arena. Readers hold
+/// Keep its type index and a weak source identity. Readers hold
 /// the strong references for exactly as long as they need the image.
 #[derive(Default)]
 pub struct DirectPublication {
-    previous: std::sync::Weak<Program>,
+    previous: Option<CheckedTypes>,
 }
 
 impl DirectPublication {
@@ -129,25 +156,38 @@ impl DirectPublication {
     ) -> Result<(Publication, bool)> {
         let ir = revision.ir();
         let source = Arc::downgrade(ir);
-        let hit = self.previous.ptr_eq(&source);
-        let retained_checks = if hit {
-            ir.functions.len()
+        let prior = self.previous.as_ref();
+        let hit = prior.filter(|old| old.source.ptr_eq(&source));
+        let (types, retained_checks, reused_types, reused_foreign) = if let Some(old) = hit {
+            (old.clone(), ir.functions.len(), true, true)
         } else {
-            let patch = revision.patch_since(&self.previous);
-            let retained = verify::verify_after(ir, None, patch, threads)?;
-            foreign::validate_interface(ir)?;
-            self.previous = source.clone();
-            retained
+            let patch = prior.and_then(|old| old.patch(revision));
+            let previous = prior.and_then(|old| revision.relinked_since(&old.source));
+            let (retained, index) = verify::verify_after(ir, previous, patch, threads)?;
+            let stable = patch.is_some_and(|(delta, _)| verify::stable_imports(delta, ir));
+            if !stable {
+                foreign::validate_interface(ir)?;
+            }
+            (
+                CheckedTypes { source, index },
+                retained,
+                patch.is_some(),
+                stable,
+            )
         };
+        let hit = hit.is_some();
+        self.previous = Some(types.clone());
         Ok((
             Publication {
                 verified: VerifiedProgram {
-                    source,
+                    types,
                     exports: None,
                     program: ir.clone(),
                     plans: Default::default(),
                 },
                 retained_checks,
+                reused_types,
+                reused_foreign,
                 copied_functions: 0,
             },
             hit,
@@ -161,13 +201,13 @@ impl VerifiedProgram {
     }
 
     /// Validate an immutable candidate and count retained function checks.
-    /// A new arena always gets fresh native plans and publication checks.
+    /// Without evidence from the linker a new arena gets fresh native plans.
     pub fn publish(
         program: Arc<Program>,
         previous: Option<&Self>,
         threads: usize,
     ) -> Result<(Self, usize)> {
-        Self::validate(program, previous, None, threads)
+        Self::validate(program, previous, None, threads).map(|p| (p.verified, p.retained_checks))
     }
 
     /// Consume the last publication so its storage can be reused after
@@ -180,49 +220,64 @@ impl VerifiedProgram {
     ) -> Result<Publication> {
         let ir = revision.ir();
         if exports.functions.is_empty() && exports.structs.is_empty() {
-            let (verified, retained_checks) =
-                Self::validate(ir.clone(), previous.as_ref(), Some(revision), threads)?;
-            return Ok(Publication {
-                verified,
-                retained_checks,
-                copied_functions: 0,
-            });
+            return Self::validate(ir.clone(), previous.as_ref(), Some(revision), threads);
         }
         // The verifier reads no publication names. Preserve the old
         // signatures until the new bodies pass, then release cached plans
         // before testing whether any outstanding request pins the image.
-        let patch = previous
-            .as_ref()
-            .and_then(|old| revision.patch_since(&old.source));
-        let retained_checks = verify::verify_after(ir, previous.as_ref(), patch, threads)?;
-        let reuse = previous.and_then(|old| {
-            let patch = patch?;
-            if old.exports.as_deref() != Some(&exports) {
-                return None;
+        let patch = previous.as_ref().and_then(|old| old.types.patch(revision));
+        let (retained_checks, index) = verify::verify_after(
+            ir,
+            previous.as_ref().map(|v| v.program.as_ref()),
+            patch,
+            threads,
+        )?;
+        let patch = patch.map(|(delta, _)| delta);
+        let (reuse, plans, reused_foreign) = match (previous, patch) {
+            (Some(old), Some(delta)) if old.exports.as_deref() == Some(&exports) => {
+                let stable = verify::stable_imports(delta, ir);
+                let plans = if stable {
+                    old.plans.after_patch(delta, ir)
+                } else {
+                    drop(old.plans);
+                    unit::Plans::default()
+                };
+                let reuse = Arc::try_unwrap(old.program).ok().map(|mut program| {
+                    for &i in &delta.functions {
+                        program.functions[i].clone_from(&ir.functions[i]);
+                    }
+                    for &i in &delta.statics {
+                        program.statics[i].clone_from(&ir.statics[i]);
+                    }
+                    (program, delta.functions.len())
+                });
+                (reuse, plans, stable)
             }
-            drop(old.plans);
-            let mut program = Arc::try_unwrap(old.program).ok()?;
-            for &i in &patch.functions {
-                program.functions[i].clone_from(&ir.functions[i]);
-            }
-            for &i in &patch.statics {
-                program.statics[i].clone_from(&ir.statics[i]);
-            }
-            Some((program, patch.functions.len()))
-        });
+            _ => (None, unit::Plans::default(), false),
+        };
         let (mut program, copied_functions) =
             reuse.unwrap_or_else(|| (ir.as_ref().clone(), ir.functions.len()));
         // A changed bridge body may have restored internal linkage.
         exports.apply(&mut program)?;
-        foreign::validate_interface(&program)?;
+        // A new export mapping can change C eligibility or collide with
+        // another name even if no body changed. Only matching overrides
+        // and an unchanged import projection preserve the entire check.
+        if !reused_foreign {
+            foreign::validate_interface(&program)?;
+        }
         Ok(Publication {
+            reused_foreign,
             verified: Self {
-                source: Arc::downgrade(ir),
+                types: CheckedTypes {
+                    source: Arc::downgrade(ir),
+                    index,
+                },
                 exports: Some(Arc::new(exports)),
                 program: Arc::new(program),
-                plans: Default::default(),
+                plans: Arc::new(plans),
             },
             retained_checks,
+            reused_types: patch.is_some(),
             copied_functions,
         })
     }
@@ -232,23 +287,48 @@ impl VerifiedProgram {
         previous: Option<&Self>,
         revision: Option<&proverb_erase::chapter13::Revision<'_>>,
         threads: usize,
-    ) -> Result<(Self, usize)> {
+    ) -> Result<Publication> {
         if let Some(old) = previous.filter(|p| Arc::ptr_eq(&program, &p.program)) {
-            return Ok((old.clone(), program.functions.len()));
+            return Ok(Publication {
+                verified: old.clone(),
+                retained_checks: program.functions.len(),
+                reused_types: true,
+                reused_foreign: true,
+                copied_functions: 0,
+            });
         }
         let source = Arc::downgrade(revision.map_or(&program, |r| r.ir()));
-        let patch = previous.and_then(|old| revision?.patch_since(&old.source));
-        let retained = verify::verify_after(&program, previous, patch, threads)?;
-        foreign::validate_interface(&program)?;
-        Ok((
-            Self {
-                source,
+        let patch = previous.and_then(|old| old.types.patch(revision?));
+        let (retained, index) = verify::verify_after(
+            &program,
+            previous.map(|v| v.program.as_ref()),
+            patch,
+            threads,
+        )?;
+        let patch = patch.map(|(delta, _)| delta);
+        let (plans, reused_foreign) = match (previous, patch) {
+            (Some(old), Some(delta))
+                if old.exports.is_none() && verify::stable_imports(delta, &program) =>
+            {
+                (old.plans.clone().after_patch(delta, &program), true)
+            }
+            _ => (unit::Plans::default(), false),
+        };
+        if !reused_foreign {
+            foreign::validate_interface(&program)?;
+        }
+        Ok(Publication {
+            reused_foreign,
+            verified: Self {
+                types: CheckedTypes { source, index },
                 exports: None,
                 program,
-                plans: Default::default(),
+                plans: Arc::new(plans),
             },
-            retained,
-        ))
+            retained_checks: retained,
+            reused_types: patch.is_some(),
+            copied_functions: 0,
+        })
     }
 
     pub fn for_revision(
@@ -256,13 +336,31 @@ impl VerifiedProgram {
         previous: Option<&Self>,
         threads: usize,
     ) -> Result<Self> {
-        Self::validate(revision.ir().clone(), previous, Some(revision), threads)
-            .map(|(verified, _)| verified)
+        Self::validate(revision.ir().clone(), previous, Some(revision), threads).map(|p| p.verified)
+    }
+
+    /// Exported function slots in program order, shared across selections.
+    pub fn exported_functions(&self) -> impl Iterator<Item = (usize, &str)> {
+        let functions = &self.program.functions;
+        let exports = self.plans.index.exports.get_or_init(|| {
+            functions
+                .iter()
+                .enumerate()
+                .filter_map(|(i, f)| matches!(f.linkage, Linkage::Export(_)).then_some(i))
+                .collect()
+        });
+        exports.iter().map(|&i| {
+            let Linkage::Export(name) = &functions[i].linkage else {
+                unreachable!("verified export index")
+            };
+            (i, name.as_str())
+        })
     }
 
     pub fn interface(&self) -> Interface<'_> {
         Interface {
             program: &self.program,
+            index: Some(&self.plans.index),
         }
     }
 }
@@ -288,46 +386,70 @@ impl std::fmt::Display for PreparationError {
 }
 impl std::error::Error for PreparationError {}
 
-/// Immutable, verified IR and signature-checked runtime bindings. The borrow
-/// prevents either from changing between preparation and code generation.
-pub struct Prepared<'p> {
-    program: &'p Program,
-    options: &'p Options,
+/// One recent focused selection per verified image. Never retain bindings
+/// or an arena here. A different root list replaces only the cached handle.
+#[derive(Default)]
+struct SelectionIndex {
+    exports: OnceLock<Arc<[usize]>>,
+    last: Mutex<Option<Arc<Selection>>>,
+}
+
+impl SelectionIndex {
+    // Called only after checking the publication overrides and all edited
+    // import signatures. A patch leaves dense function and data IDs fixed.
+    fn after_patch(&self, patch: &chapter13::LinkedPatch, ir: &Program) -> Self {
+        if patch.replaced().count() != patch.functions.len() {
+            return Self::default();
+        }
+        let last = self
+            .last
+            .lock()
+            .expect("selection")
+            .clone()
+            .filter(|selection| {
+                let (Some(selected), Some(statics)) = (&selection.selected, &selection.statics)
+                else {
+                    return false;
+                };
+                if patch.statics.iter().any(|i| statics.contains(i)) {
+                    return false;
+                }
+                // The previous closure remains exact by induction on its paths
+                // if each reachable edited body still has the same outgoing edges.
+                patch.replaced().all(|(i, old)| {
+                    !selected.contains(&i) || same_references(old, &ir.functions[i])
+                })
+            });
+        Self {
+            exports: self.exports.clone(),
+            last: Mutex::new(last),
+        }
+    }
+}
+
+fn same_references(old: &Function, new: &Function) -> bool {
+    let mut prior = Vec::new();
+    references(old, |r| prior.push(r));
+    let mut prior = prior.into_iter();
+    let mut same = true;
+    references(new, |r| same &= prior.next() == Some(r));
+    same && prior.next().is_none()
+}
+
+struct Selection {
+    roots: Option<Box<[usize]>>,
     called: BTreeSet<usize>,
+    // same_import preserves whether each function has a body.
+    declarations: Box<[usize]>,
     selected: Option<BTreeSet<usize>>,
     statics: Option<BTreeSet<usize>>,
 }
-impl<'p> Prepared<'p> {
-    pub fn new(program: &'p Program, options: &'p Options) -> Result<Self> {
-        Self::whole_program(program, options).map_err(|e| e.to_string())
-    }
 
-    /// Preserve missing binding identities for source diagnostics.
-    pub fn whole_program(
-        program: &'p Program,
-        options: &'p Options,
-    ) -> std::result::Result<Self, PreparationError> {
-        let interface =
-            Interface::new(program, options.threads).map_err(PreparationError::Invalid)?;
-        Self::prepare(interface, options, None)
-    }
-
-    /// Verify the runtime program before selecting executable roots. Keep
-    /// original IDs so different selections can share backend artifacts.
-    pub fn for_roots(
-        interface: Interface<'p>,
-        options: &'p Options,
-        roots: &[usize],
-    ) -> std::result::Result<Self, PreparationError> {
-        Self::prepare(interface, options, Some(roots))
-    }
-
-    fn prepare(
-        interface: Interface<'p>,
-        options: &'p Options,
+impl Selection {
+    fn build(
+        program: &Program,
         roots: Option<&[usize]>,
     ) -> std::result::Result<Self, PreparationError> {
-        let program = interface.program();
         let mut called = BTreeSet::new();
         let mut statics = roots.map(|_| BTreeSet::new());
         let selected = if let Some(roots) = roots {
@@ -377,76 +499,154 @@ impl<'p> Prepared<'p> {
             }
             None
         };
+        Ok(Self {
+            roots: roots.map(Into::into),
+            declarations: called
+                .iter()
+                .copied()
+                .filter(|&id| program.functions[id].body.is_none())
+                .collect(),
+            called,
+            selected,
+            statics,
+        })
+    }
+}
+
+/// Immutable, verified IR and signature-checked runtime bindings. The borrow
+/// prevents either from changing between preparation and code generation.
+pub struct Prepared<'p> {
+    interface: Interface<'p>,
+    options: &'p Options,
+    selection: Arc<Selection>,
+    reused: bool,
+}
+impl<'p> Prepared<'p> {
+    pub fn new(program: &'p Program, options: &'p Options) -> Result<Self> {
+        Self::whole_program(program, options).map_err(|e| e.to_string())
+    }
+
+    /// Preserve missing binding identities for source diagnostics.
+    pub fn whole_program(
+        program: &'p Program,
+        options: &'p Options,
+    ) -> std::result::Result<Self, PreparationError> {
+        let interface =
+            Interface::new(program, options.threads).map_err(PreparationError::Invalid)?;
+        Self::prepare(interface, options, None)
+    }
+
+    /// Verify the runtime program before selecting executable roots. Keep
+    /// original IDs so different selections can share backend artifacts.
+    pub fn for_roots(
+        interface: Interface<'p>,
+        options: &'p Options,
+        roots: &[usize],
+    ) -> std::result::Result<Self, PreparationError> {
+        Self::prepare(interface, options, Some(roots))
+    }
+
+    fn prepare(
+        interface: Interface<'p>,
+        options: &'p Options,
+        roots: Option<&[usize]>,
+    ) -> std::result::Result<Self, PreparationError> {
+        let program = interface.program();
+        let cache = interface.index.filter(|_| roots.is_some());
+        let prior = cache
+            .and_then(|index| index.last.lock().expect("selection").clone())
+            .filter(|s| s.roots.as_deref() == roots);
+        let reused = prior.is_some();
+        let selection = match prior {
+            Some(hit) => hit,
+            None => {
+                let fresh = Arc::new(Selection::build(program, roots)?);
+                if let Some(index) = cache {
+                    *index.last.lock().expect("selection") = Some(fresh.clone());
+                }
+                fresh
+            }
+        };
         // A missing body must not mask a supplied binding with the wrong ABI.
         let mut missing = None;
-        for &id in &called {
+        for &id in &selection.declarations {
             let f = &program.functions[id];
-            if f.body.is_none() {
-                if let Some(binding) = options.bindings.get(&f.name) {
-                    validate_binding(program, f, binding).map_err(PreparationError::Invalid)?;
-                } else {
-                    missing.get_or_insert(&f.name);
-                }
+            if let Some(binding) = options.bindings.get(&f.name) {
+                validate_binding(program, f, binding).map_err(PreparationError::Invalid)?;
+            } else {
+                missing.get_or_insert(&f.name);
             }
         }
         if let Some(name) = missing {
             return Err(PreparationError::MissingBinding(name.clone()));
         }
         Ok(Self {
-            program,
+            interface,
             options,
-            called,
-            selected,
-            statics,
+            selection,
+            reused,
         })
     }
+    /// True when this request skipped the runtime reference traversal.
+    pub fn reused_selection(&self) -> bool {
+        self.reused
+    }
     pub fn program(&self) -> &'p Program {
-        self.program
+        self.interface.program
     }
     pub fn options(&self) -> &'p Options {
         self.options
     }
     pub fn interface(&self) -> Interface<'p> {
-        Interface {
-            program: self.program,
-        }
+        self.interface
     }
     pub fn called(&self) -> &BTreeSet<usize> {
-        &self.called
+        &self.selection.called
     }
 
     /// Walk a selected closure directly, without scanning unrelated functions.
     pub fn emitted_functions(&self) -> impl Iterator<Item = usize> + '_ {
-        let all = if self.selected.is_none() {
-            self.program.functions.len()
+        let all = if self.selection.selected.is_none() {
+            self.interface.program.functions.len()
         } else {
             0
         };
         (0..all)
-            .chain(self.selected.iter().flatten().copied())
-            .filter(|&i| self.program.functions[i].body.is_some() || self.called.contains(&i))
+            .chain(self.selection.selected.iter().flatten().copied())
+            .filter(|&i| {
+                self.interface.program.functions[i].body.is_some()
+                    || self.selection.called.contains(&i)
+            })
     }
 
     pub fn emits(&self, id: usize) -> bool {
-        self.selected.as_ref().is_none_or(|ids| ids.contains(&id))
-            && (self.program.functions[id].body.is_some() || self.called.contains(&id))
+        self.selection
+            .selected
+            .as_ref()
+            .is_none_or(|ids| ids.contains(&id))
+            && (self.interface.program.functions[id].body.is_some()
+                || self.selection.called.contains(&id))
     }
 
     /// Like emitted_functions, walk only the selected closure for a focused run.
     fn emitted_statics(&self) -> impl Iterator<Item = usize> + '_ {
-        let all = if self.statics.is_none() {
-            self.program.statics.len()
+        let all = if self.selection.statics.is_none() {
+            self.interface.program.statics.len()
         } else {
             0
         };
-        (0..all).chain(self.statics.iter().flatten().copied())
+        (0..all).chain(self.selection.statics.iter().flatten().copied())
     }
 
     pub fn emits_static(&self, id: usize) -> bool {
-        self.statics.as_ref().is_none_or(|ids| ids.contains(&id))
+        self.selection
+            .statics
+            .as_ref()
+            .is_none_or(|ids| ids.contains(&id))
     }
 }
 
+#[derive(PartialEq, Eq)]
 pub enum Reference {
     Function(usize),
     Static(usize),

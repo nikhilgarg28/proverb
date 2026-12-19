@@ -1,0 +1,10 @@
+struct All<T = u32> { t: T }
+impl Drop for All { fn drop(&mut self) { } }
+
+struct Tail<T, U = u32> { t: T, u: U }
+impl<X> Drop for Tail<X> { fn drop(&mut self) { } }
+
+struct General<T = u32> { t: T }
+impl<X> Drop for General<X> { fn drop(&mut self) { } }
+
+fn main() { }

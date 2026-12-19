@@ -328,6 +328,16 @@ pub struct Interner {
 }
 
 impl Interner {
+    /// Read-only inputs to signature merging, as after portable decoding.
+    pub(crate) fn for_replay(&self) -> Self {
+        Self {
+            kinds: self.kinds.clone(),
+            lists: self.lists.clone(),
+            written: self.written.clone(),
+            ..Self::default()
+        }
+    }
+
     fn get(&self, kind: &Kind) -> Option<Ty> {
         self.map.get(kind).map(|&i| Ty(i))
     }

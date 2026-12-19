@@ -1,0 +1,15 @@
+use std::logical::ModelOf;
+
+struct Pair { n: u32 }
+struct Other { n: u32 }
+
+logic fn same(p: ModelOf<Pair>) -> ModelOf<Pair> { p }
+logic fn wrong(p: ModelOf<Pair>) -> ModelOf<Other> { p }
+logic fn observer(p: ModelOf<Pair>) -> Nat {
+    let q: ModelOf<Other> = p;
+    q.n
+}
+
+logic fn apply<A: Logical + Copy, B: Logical + Copy>(f: A -> B, x: A) -> B { f(x) }
+logic fn bad<A: Logical + Copy, B: Logical + Copy>(f: A -> B, x: B) -> B { f(x) }
+fn main() {}

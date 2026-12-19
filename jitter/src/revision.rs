@@ -17,6 +17,10 @@ pub struct Zeroed {
     pub align: usize,
 }
 
+// The x86-64 Linux ORC object linker rejects segment alignment above
+// one page. Keep those tables in individually aligned allocations.
+pub(crate) const MAX_SECTION_ALIGN: usize = 4096;
+
 /// Validate the padded allocation even for unused deferred definitions.
 pub(crate) fn allocation_size(size: usize, align: usize) -> Result<usize> {
     ensure!(
@@ -207,6 +211,7 @@ impl Snapshot {
     /// corresponding branch. Check their pinned declarations in one batch.
     pub(crate) async fn check_initializers(&self) -> Result<Vec<&str>> {
         let mut names = BTreeSet::new();
+        let mut prebound = BTreeSet::new();
         for region in self.zeroed() {
             ensure!(
                 !self.initialized().contains_key(&region.name),
@@ -226,11 +231,14 @@ impl Snapshot {
                 end = at + 8;
                 ensure!(valid_name(name), "invalid image function name");
                 names.insert(name.as_str());
+                if init.align > MAX_SECTION_ALIGN {
+                    prebound.insert(name.as_str());
+                }
             }
         }
         let gates = names.into_iter().collect::<Vec<_>>();
         self.check_functions(&gates).await?;
-        Ok(gates)
+        Ok(prebound.into_iter().collect())
     }
 
     async fn check_functions(&self, names: &[&str]) -> Result<()> {
@@ -263,6 +271,9 @@ mod tests {
             panic!("checking relocations must not resolve a body")
         }
         async fn declared(&self, names: &[&str]) -> Result<Vec<bool>> {
+            if names == ["first", "second"] {
+                return Ok(vec![true; 2]);
+            }
             assert_eq!(names, ["first", "missing"]);
             Ok(vec![true, false])
         }
@@ -317,6 +328,20 @@ mod tests {
             let error = snapshot.check_initializers().await.unwrap_err();
             assert!(error.to_string().contains("invalid image relocation"));
         }
+    }
+
+    #[tokio::test]
+    async fn only_overaligned_tables_prebind_gates() {
+        let table = |align, target: &str| {
+            let mut init = Initializer::deferred(8, align, || panic!("unused table loaded"));
+            init.functions.push((0, target.into()));
+            init
+        };
+        let snapshot = Snapshot::from(Tables(BTreeMap::from([
+            ("small".into(), table(4096, "first")),
+            ("large".into(), table(8192, "second")),
+        ])));
+        assert_eq!(snapshot.check_initializers().await.unwrap(), ["second"]);
     }
 
     #[tokio::test]

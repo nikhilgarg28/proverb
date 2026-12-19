@@ -1,0 +1,13 @@
+exit: 1
+error[P0231]: cannot call `reset_cache` without a trusted declaration
+ --> app/main.prvb:2:8
+  |
+2 |     fn reset_cache();
+  |        ^^^^^^^^^^^ this import has no trust reason
+...
+7 |     reset_cache();
+  |     ------------- called here
+8 |     reset_cache();
+  |     ------------- called here
+help: explain in `trusted` why the C function upholds its contract
+

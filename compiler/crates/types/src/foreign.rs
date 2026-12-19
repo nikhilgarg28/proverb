@@ -123,7 +123,7 @@ fn contract_has_entries(n: Node<'_>) -> bool {
 fn proof_gives(n: Node<'_>) -> bool {
     n.children()
         .filter(|x| x.kind() == K::ContractItem)
-        .all(|x| x.child(K::ProofType).is_some())
+        .all(|x| x.proof_annotation().is_some())
 }
 pub(crate) fn function(reader: &Reader<'_>, values: &Values<'_>, f: &FnSig) -> Option<Diagnostic> {
     let sigs = values.sigs;

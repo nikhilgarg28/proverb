@@ -866,17 +866,21 @@ impl World {
     /// Whether a file is of the standard library, loaded beside the
     /// packages being compiled: what is printed of them leaves it out.
     pub fn beside_std(&self, file: FileId) -> bool {
-        self.in_std(self.file(file).module)
-            && (0..self.packages.len() as u32).any(|p| !self.is_library(PackageId(p)))
+        self.in_std(self.file(file).module) && self.client_package().is_some()
     }
 
     /// The package being compiled: the first that is not the standard
     /// library, which is loaded first; the library when it is alone.
     pub fn root_package(&self) -> PackageId {
+        self.client_package().unwrap_or(PackageId(0))
+    }
+
+    /// None when checking just the built-in libraries, even when the
+    /// prefix contains both foundation and std.
+    pub fn client_package(&self) -> Option<PackageId> {
         (0..self.packages.len() as u32)
             .map(PackageId)
             .find(|p| !self.is_library(*p))
-            .unwrap_or(PackageId(0))
     }
 
     /// Whether a module is of the standard library: of `std`, or of the
