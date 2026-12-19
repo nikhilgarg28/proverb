@@ -451,7 +451,7 @@ passes without requests allocate neither index.
 
 The session shares raw module parses across targets by path and exact
 text, before configuration or wrapper generation. A single edit inside
-a top-level function may reparse that declaration alone and shift the
+a top-level function or an impl method may reparse it alone and shift the
 remaining syntax. Other edits use the file parser. For an integer
 expression edit that keeps all tokens, spans and nesting in place,
 the parser shares the immutable element array. A target may then reuse
@@ -487,16 +487,25 @@ names that could collide with its generated names. The loader can keep
 the raw layout of a leaf module even when it rediscovers its parents.
 
 After selection and report generation, cacheable live targets can give
-each top-level function a range of 4,096 node addresses. The tree still
-stores exactly the nodes present. Use `subtree()` to visit a tree with
-gaps between functions. Within one function the addresses are contiguous.
-If any top-level item is another kind, a function would overflow its range
-or the ranges would exhaust the address space, the file keeps dense
-numbering. These addresses are local to the selected syntax. Stable
-declaration identities still come from the identity index.
+each top-level function, struct, enum and impl header a range of 4,096
+node addresses. Each direct impl member and the closing brace have
+independent ranges. An edit to a method moves packed indices but leaves
+sibling addresses stable. Use `subtree()` to visit allocated nodes across
+ranges. Each function is contiguous. Other top-level items, oversized
+regions and files exceeding the address budget keep dense numbering.
+Generated comparison declarations can append a dense suffix. Expansion
+prevents live resolution reuse. Stable declaration identities still come
+from the identity index.
 
-For a module consisting of functions, resolution can project name spans
-and the typer can move the spans in a private, clean signature table.
+The resolver re-enters the enclosing impl scope, including generics and
+associated names, and replaces just the changed method's uses. The typer
+retains data and impl header jobs alongside body jobs. Elaboration maps
+export positions to runtime slots by identity and validates body names
+before allowing replacements. A header consumes no runtime slot.
+Resolver and signature position indexes group owners by file. With a byte
+displacement, only the affected file's name and function suffixes, data
+headers and default argument sites need translation. Equal-length changes
+skip translation. The signature table must be private and clean.
 The header dependency graph stays shared. Absolute shard keys and the
 portable export namespace are invalidated. The direct parent must match,
 each edited function must still pass checking, and its interface must
@@ -510,8 +519,8 @@ or fresh checking. After fresh
 resolution, exports can still be validated individually. In both cases
 `relocated_exports` counts retained exports across the displacement.
 The `resident-signature-positions` timing includes taking the private
-session table and translating its absolute spans. This can still visit
-every client function, even when one body is checked.
+session table and translating its absolute spans. A change at the start
+of a large file can still move every following signature in that file.
 Core maps retained proofs to unchanged body slots only after checking
 the directory and the environment. It replaces or drops the edited
 body’s solutions after a successful check. A rejected revision leaves
@@ -583,10 +592,10 @@ A live manifest target can retain one resolved environment and its
 numbered declaration tables. `resolved-environment` reports a hit only
 with the same library prefix, package graph and module inputs. The driver
 still reads and selects the current source. The resolver compares tree
-shape, positions, comments, ordinals and text. The only text it can omit
-is literal expressions inside direct top-level function bodies. Changes
-to names, operators or headers take ordinary resolution. The width
-exception above requires one validated displacement. Local
+shape, positions, comments, ordinals and text. Literal replacements in
+functions and methods can retain bindings. A structural splice requires
+the parent and resolver checks above. Header changes require fresh
+resolution. Local
 functions, expansions, resolver diagnostics or a still-borrowed snapshot
 also disable this path.
 

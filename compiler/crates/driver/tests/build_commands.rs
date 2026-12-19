@@ -7021,6 +7021,176 @@ fn chapter13_live_exports_require_current_positions_and_headers() {
 }
 
 #[cfg(feature = "kv")]
+fn assert_single_body_per_target(stages: &[Value]) {
+    for (name, count) in [
+        ("resident-bodies", "visited"),
+        ("elaboration-ready", "visited"),
+        ("admission-work", "body_jobs"),
+    ] {
+        let records: Vec<_> = stages.iter().filter(|s| s["stage"] == name).collect();
+        assert_eq!(records.len(), 2, "{name}");
+        for s in records {
+            assert_eq!(s["sparse"], true, "{s}");
+            assert_eq!(s[count], 1, "{s}");
+        }
+    }
+}
+
+#[cfg(feature = "kv")]
+#[test]
+fn chapter13_live_generic_method_reenters_its_impl_scope() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"generic\"\n");
+    let mut cmd = w.command(&["test", "--session", "--timings", "report"]);
+    cmd.env("PROVERB_KV_DIR", w.0.join("db"));
+    let (mut child, mut request) = live_session(cmd, w.0.join("stderr"));
+    for (i, body) in ["x", "Self::own(x)", "let y: T = x; y", "Self::bad(x)", "x"]
+        .into_iter()
+        .enumerate()
+    {
+        w.write(
+            "src/lib.prvb",
+            format!(
+                "struct Wrap<T> {{ value: T }}
+             impl<T> Wrap<T> {{
+                 fn own(x: T) -> T {{ x }}
+                 fn again(x: T) -> T {{ {body} }}
+             }}
+             #[test] fn report() -> Result<(),u32> {{ Err(Wrap::again(3u32)) }}"
+            ),
+        );
+        let (events, done) = request();
+        if i == 3 {
+            assert!(events.iter().any(|e| e["code"] == "P0203"), "{events:?}");
+            assert!(events.iter().all(|e| e["event"] != "finished"));
+        } else {
+            assert!(
+                events
+                    .iter()
+                    .any(|e| e["event"] == "finished" && e["code"] == 3),
+                "{events:?}"
+            );
+        }
+        if matches!(i, 1 | 2) {
+            let stages = done["stages"].as_array().unwrap();
+            assert_eq!(revision_counts(stages, "typed-export"), [(1, 1), (3, 1)]);
+            assert_eq!(revision_counts(stages, "checked-body"), [(1, 1), (3, 1)]);
+        }
+    }
+    drop(request);
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+}
+
+#[cfg(feature = "kv")]
+#[test]
+fn chapter13_live_methods_and_functions_share_mixed_module_revisions() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"mixed\"\n");
+    w.write(
+        "src/lib.prvb",
+        "mod math;\n#[test] fn report() -> Result<(),u32> { Err(self::math::answer()) }",
+    );
+    let mut cmd = w.command(&["test", "--session", "--timings", "report"]);
+    cmd.env("PROVERB_KV_DIR", w.0.join("db"));
+    let (mut child, mut request) = live_session(cmd, w.0.join("stderr"));
+    let source = |read: &str, other: &str, id: &str| {
+        format!(
+            "#[derive(Copy)] struct Number {{ value: u32 }}
+         impl Number {{
+             fn read(&self) -> u32 {{ {read} }}
+             fn other(&self) -> u32 {{ {other} }}
+         }}
+         fn id(x: u32) -> u32 {{ {id} }}
+         enum Shade {{ Light, Dark }}
+         pub fn answer() -> u32 {{ let n = Number {{ value: 3u32 }}; n.other() }}"
+        )
+    };
+    let branch = "if true { 123u32 } else { x }";
+    for (i, (read, other, id, expected)) in [
+        ("self.value", "self.read()", "x", 3),
+        ("let y = self.value; id(y)", "self.read()", "x", 3),
+        ("let y = self.value; id(y)", "self.read()", branch, 123),
+        ("let y = self.value; id(y)", "9u32", branch, 9),
+        ("let y = self.value; id(y)", "self.read()", branch, 123),
+        ("5u32", "self.read()", branch, 5),
+        ("55u32", "self.read()", branch, 55),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        w.write("src/math.prvb", source(read, other, id));
+        let (events, done) = request();
+        assert!(
+            events
+                .iter()
+                .any(|e| e["event"] == "finished" && e["code"] == expected),
+            "{events:?}"
+        );
+        if i > 0 {
+            let stages = done["stages"].as_array().unwrap();
+            assert_eq!(revision_counts(stages, "resolved-environment"), [(1, 0); 2]);
+            assert_eq!(revision_counts(stages, "typed-export"), [(3, 1), (5, 1)]);
+            assert_eq!(revision_counts(stages, "elaborated-decl"), [(6, 1), (8, 1)]);
+            assert_eq!(revision_counts(stages, "checked-body"), [(3, 1), (5, 1)]);
+            assert_single_body_per_target(stages);
+        }
+    }
+    let bad = source("55u32", "self.missing", branch);
+    w.write("src/math.prvb", &bad);
+    let (events, done) = request();
+    assert_eq!(done["success"], false);
+    assert!(
+        events
+            .iter()
+            .any(|e| e["code"] == "P0203" && e["primary"]["start"] == bad.find("missing").unwrap()),
+        "{events:?}"
+    );
+    w.write(
+        "src/math.prvb",
+        source("id(self.value)", "self.read()", "x"),
+    );
+    let (events, _) = request();
+    assert!(
+        events
+            .iter()
+            .any(|e| e["event"] == "finished" && e["code"] == 3),
+        "{events:?}"
+    );
+    // A warning in the moved free function must be reported at its new parameter.
+    let warning = source("id(self.value)", "self.read()", "7u32");
+    w.write("src/math.prvb", &warning);
+    let (events, _) = request();
+    assert!(
+        events
+            .iter()
+            .any(|e| e["code"] == "W0002"
+                && e["primary"]["start"] == warning.find("x: u32").unwrap()),
+        "{events:?}"
+    );
+    assert!(
+        events
+            .iter()
+            .any(|e| e["event"] == "finished" && e["code"] == 7),
+        "{events:?}"
+    );
+    // A field rename invalidates the enclosing environment.
+    w.write(
+        "src/math.prvb",
+        source("self.value", "self.read()", "x").replace("value:", "renamed:"),
+    );
+    let (events, done) = request();
+    assert!(events.iter().any(|e| e["code"] == "P0203"), "{events:?}");
+    assert_eq!(
+        revision_counts(done["stages"].as_array().unwrap(), "resolved-environment")[0],
+        (0, 1)
+    );
+    drop(request);
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+}
+
+#[cfg(feature = "kv")]
 #[test]
 fn chapter13_live_body_splices_survive_module_discovery() {
     let w = Workspace::new();
@@ -7056,22 +7226,7 @@ fn chapter13_live_body_splices_survive_module_discovery() {
             let stages = done["stages"].as_array().unwrap();
             assert_eq!(revision_counts(stages, "resolved-environment"), [(1, 0); 2]);
             assert_eq!(revision_counts(stages, "typed-export"), [(1, 1), (3, 1)]);
-            for name in ["resident-bodies", "elaboration-ready", "admission-work"] {
-                let records: Vec<_> = stages.iter().filter(|s| s["stage"] == name).collect();
-                assert_eq!(records.len(), 2);
-                for s in records {
-                    assert_eq!(s["sparse"], true, "{s}");
-                    assert_eq!(
-                        s[if name == "admission-work" {
-                            "body_jobs"
-                        } else {
-                            "visited"
-                        }],
-                        1,
-                        "{s}"
-                    );
-                }
-            }
+            assert_single_body_per_target(stages);
         }
     }
     drop(request);

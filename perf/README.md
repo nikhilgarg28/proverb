@@ -928,3 +928,11 @@ and work gates as `--edit-width` apply in both directions. Each request
 must produce the expected runtime value. Use `--ranges` to replace the
 body in memory. Use `--verify-incremental` for a separate comparison
 against fresh results, which bypasses some reuse and disables the gate.
+
+To exercise a receiver method in a mixed file use
+`python3 perf/session.py /path/to/proverb --edit-method --functions 10000 --samples 10 --jobs 2`.
+The changed method precedes another method in its impl, an enum and free
+functions. The test calls through the second method. The gate accounts
+separately for header exports, bodies and top-level selection groups.
+Every warm edit must revisit one body per target in typing, elaboration and
+Core. Use at least six functions. By default the compiler reads the file from disk. Use `--ranges` to send the changed method body in memory.
