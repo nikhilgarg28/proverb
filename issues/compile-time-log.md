@@ -1455,3 +1455,25 @@ generic call. All reports carried 42. Replacing the body with `true`
 left the AOT controls at eight and four test lowerings respectively.
 These counts measure avoided work at the second target only. Both
 targets still link and verify the full program.
+
+### M5-15 · Size of selected test closures
+
+Use a release Jitter-enabled driver with a populated sysroot. Run
+`python3 perf/session.py DRIVER --jobs 2 --verify-incremental` with
+each set of options below. The initial revision counts as a request.
+The function counts refer to the test target. The production target
+is checked separately.
+
+| Options | Requests per mode | Full link | Selected closure | Resolved by Jitter |
+| --- | ---: | ---: | ---: | ---: |
+| `--functions 18 --samples 5 --edit-mixed` | 6 | 582 | 12 | 9 |
+| `--functions 128 --samples 2 --untaken 30 --callbacks` | 3 | 692 | 45 | 9 |
+
+All 18 requests across AOT and Jitter matched the expected reports.
+For every request the independent projection produced the same packed
+units and relocated initializer definitions as selection from the full
+link. The projected closure includes calls on untaken branches. Jitter
+only resolved nine units even with those extra callbacks. These counts
+measure possible reductions in work. Verification still performs full
+erasure plus an additional projection, and adds no artifact hits to
+the live tables.

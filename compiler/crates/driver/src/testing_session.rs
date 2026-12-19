@@ -162,6 +162,7 @@ impl Target<'_> {
         loaded: &Metadata,
         options: &Options,
         timings: &mut Timings,
+        flags: &HarnessOptions,
         validate: impl FnOnce(&proverb_core::chapter13::Program) -> Result<()>,
     ) -> Result<VerifiedProgram> {
         // Return the store even when admission rejects the revision.
@@ -314,6 +315,14 @@ impl Target<'_> {
                 }
                 Ok(())
             })?;
+            super::verify_projection(
+                revision.checked(),
+                &fresh,
+                &loaded.tests,
+                flags,
+                options,
+                timings,
+            )?;
         }
         Ok(verified)
     }

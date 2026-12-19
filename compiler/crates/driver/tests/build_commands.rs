@@ -8122,3 +8122,67 @@ fn chapter13_jitter_verification_exercises_demand_with_a_cached_aot_suite() {
     let (again, _) = failing_reports(&w, &[]);
     assert_reuse(&again, "test-executable", 1, 0);
 }
+
+#[cfg(feature = "jitter")]
+#[test]
+fn chapter13_live_projection_checks_shared_selected_roots_and_rejects_bad_unselected_code() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"projection\"\n");
+    let source = |other: &str| {
+        format!(
+            r#"
+        fn shared<T>(x: T) -> T {{ x }}
+        #[test] fn pick_a() -> Result<(), u32> {{ Err(shared(42u32)) }}
+        #[test] fn pick_b() -> Result<(), u32> {{ Err(shared(43u32)) }}
+        #[test(ignore)] fn pick_ignored() {{}}
+        #[test] fn unrelated() {{ {other} }}
+    "#
+        )
+    };
+    w.write("src/lib.prvb", source(""));
+    let (mut child, mut request) = live_session(
+        w.command(&[
+            "test",
+            "--session",
+            "--jitter",
+            "--verify-incremental",
+            "--timings",
+            "pick",
+        ]),
+        w.0.join("stderr"),
+    );
+    let (events, done) = request();
+    let stages = done["stages"].as_array().unwrap();
+    let sizes: Vec<_> = stages
+        .iter()
+        .filter(|s| s["stage"] == "projection-size")
+        .collect();
+    assert_eq!(sizes.len(), 1, "{done} {events:?}");
+    let size = sizes[0];
+    assert_eq!(size["roots"], 2);
+    assert_eq!(size["native"], true);
+    assert!(size["projected"].as_u64().unwrap() < size["batch"].as_u64().unwrap());
+    assert!(stages.iter().any(|s| s["stage"] == "jitter-object"));
+    let mut codes: Vec<_> = events
+        .iter()
+        .filter(|e| e["event"] == "finished")
+        .filter_map(|e| e["code"].as_u64())
+        .collect();
+    codes.sort_unstable();
+    assert_eq!(codes, [42, 43]);
+    w.write("src/lib.prvb", source("let a = [1u32]; let n = a[5usize];"));
+    let (events, done) = request();
+    assert_eq!(done["success"], false);
+    assert!(!events.iter().any(|e| e["event"] == "finished"));
+    assert!(
+        !done["stages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["stage"] == "verify-projection")
+    );
+    assert!(events.iter().any(|e| e["code"] == "P0312"), "{events:?}");
+    drop(request);
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+}

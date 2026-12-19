@@ -20,13 +20,16 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 #[path = "testing_artifacts.rs"]
 mod artifacts;
+#[path = "testing_projection.rs"]
+mod projection;
 #[path = "testing_session.rs"]
 mod session;
+use projection::verify_projection;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use std::{fmt::Write, fs, thread};
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Test {
     pub name: String,
     bridge: String,
@@ -367,6 +370,10 @@ impl HarnessOptions {
         (!self.ignored || test.ignored) && self.matches_name(&test.name)
     }
 
+    fn skip_ignored(&self, test: &Test) -> bool {
+        test.ignored && !self.ignored && !self.include_ignored && !self.no_run
+    }
+
     fn matches_name(&self, name: &str) -> bool {
         let matches_name = |filter: &String| {
             if self.exact {
@@ -695,6 +702,7 @@ fn run(
                 timings,
                 live.as_deref_mut(),
                 library.as_ref(),
+                flags,
             )?;
         }
     }
@@ -727,6 +735,7 @@ fn run(
             timings,
             live.as_deref_mut(),
             library.as_ref(),
+            flags,
         )?;
         plans.push((&loaded.metadata, &*config, &*directory, checked));
     }
@@ -785,7 +794,7 @@ fn run(
         let mut ignored = 0;
         for id in selected {
             let test = &loaded.tests[id];
-            if test.ignored && !flags.ignored && !flags.include_ignored && !flags.no_run {
+            if flags.skip_ignored(test) {
                 ignored += 1;
                 if flags.json {
                     flags.event(
@@ -968,6 +977,7 @@ fn check(
     timings: &mut Timings,
     live: Option<&mut session::Session<'_>>,
     batch: Option<&std::cell::OnceCell<LibraryInstances>>,
+    flags: &HarnessOptions,
 ) -> Result<proverb_codegen::VerifiedProgram> {
     // Diagnose invalid declarations before the generated call can
     // fail (e.g. trying to forward the same root twice). The bridge
@@ -993,7 +1003,7 @@ fn check(
     if let Some(session) = live {
         return session
             .target(options)
-            .check(input, loaded, options, timings, validate);
+            .check(input, loaded, options, timings, flags, validate);
     }
     let checked = crate::build::check_chapter13(
         &input.source,
@@ -1024,6 +1034,9 @@ fn check(
     let (mut ir, hits) = erased.map_err(|e| backend_error(e.to_string()))?;
     timings.reuse("erased-instance", hits, ir.functions.len() - hits);
     publish_reports(&mut ir, &loaded.tests)?;
+    if options.verify_incremental {
+        verify_projection(&checked, &ir, &loaded.tests, flags, options, timings)?;
+    }
     timings
         .measure("test-verify-interface", || {
             proverb_codegen::VerifiedProgram::new(ir, options.threads)

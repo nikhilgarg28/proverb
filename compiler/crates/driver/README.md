@@ -458,6 +458,18 @@ that request before launch. The extra timings are `verify-elaboration`,
 `verify-admission`, `verify-erasure` and `verify-publication`. The two
 paths share the term interner. The guest runs only once.
 
+In both one-shot and live test builds, `--verify-incremental` also runs
+`verify-projection` for selected tests. It collects the selected report
+bridges together from checked Core and verifies the resulting interface.
+For closures eligible for native units, it compares packed bodies by
+symbol and compares initializer layouts, values and function references
+against the selection from the full link. Both sides use private plan
+tables. For other closures it compares the preparation error or AOT
+eligibility only. The `projection-size` record gives the distinct report
+count, projected and full function counts, and whether the native unit
+comparison ran. The full build still checks unselected declarations.
+These counts include functions behind an untaken branch.
+
 With `--timings`, the completion event includes the ordered stage records.
 `module-signatures` counts files reused from either memory or storage.
 The `signature_hits` field of `resident-bodies` counts the subset that
