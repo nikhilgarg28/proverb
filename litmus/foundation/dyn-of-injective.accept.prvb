@@ -4,7 +4,7 @@
 
 use foundation::logical::Dyn;
 
-logic fn same<T>(a: T, b: T, h: @(Dyn::of(a) === Dyn::of(b))) -> @(a === b) {
+logic fn same<T: Logical + Copy>(a: T, b: T, h: @(Dyn::of(a) === Dyn::of(b))) -> @(a === b) {
     Dyn::of_inj(a, b, h)
 }
 

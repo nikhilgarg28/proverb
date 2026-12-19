@@ -1,14 +1,12 @@
-//~ question: Is a value whose type holds a `Dyn` kept out of memory, because storing is generic over its type?
-//~ spec: logic.large.generic
+//~ question: Is a runtime type kept from holding a `Dyn`, so that no large value reaches memory?
+//~ spec: logic.large, logic.large.generic
 //~ rfc: 0085
 
 use foundation::logical::Dyn;
-use std::heap::{alloc, Heap, New};
-use std::perm::Abort;
 
-struct Tagged { n: u32, rec: Dyn }
-
-fn main() -> u32 needs(Heap, Abort) {
-    let New { a, ptr: p, at, grant: g, block: b, empty } = alloc<Tagged>(); //~ error[P0291]: `Tagged` is a large type
-    0
+struct Tagged {
+    n: u32,
+    rec: Dyn, //~ error[P0291]: `Dyn` is a large type
 }
+
+fn main() {}
