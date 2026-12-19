@@ -1364,3 +1364,21 @@ The check stage improved, with no consistent end-to-end gain.
 All 72 differential requests on 128 functions with mixed edits passed.
 The parent subsequently removed trusted and record signatures, so
 these measurements describe the earlier four-source namespace only.
+
+### M1-937 · Cold tuple comparison search
+
+Compared 2db3b6789 and 7c4ae8d66 with the release Jitter-enabled driver
+on the same checkout. Use a separate empty PROVERB_SYSROOT directory per
+binary and run `proverb check --loose --threads 1 --timings main.prvb`
+on `fn main() -> u32 {42}`. A cold check took 90.24 s before and 34.28 s
+after. The std-load portion accounted for 90.11 s and 34.07 s. This is
+one pair on a shared four-core host during other builds. On seven more
+runs per binary, alternating order with the same populated directories,
+median total time was 158 and 113 ms. Warm samples ranged from 92 to
+296 ms and 97 to 172 ms respectively. Treat warm results as inconclusive.
+
+The small Core control in perf/log.jsonl checks 8,913 statements in
+14,133,412 bytes on both revisions. Single-thread instructions stayed
+effectively flat (630,617,822 to 630,616,635), as expected for a change
+in proof construction. Reported RSS went from 61,276 to 61,572 KiB.
+This control excludes elaboration and cannot establish package speed.
