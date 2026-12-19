@@ -18,6 +18,12 @@ fn divergent_forks_match_a_dense_diff_and_require_the_same_prefix() {
         let mut b = a.clone();
         let mut c = a.clone();
         assert_eq!(a.client_changes(&client(&prefix())), None);
+        if n == 0 {
+            // Empty tails stay dense and take the ordinary comparison path.
+            assert!(!a.shared_clients());
+            assert_eq!(b.client_changes(&c), None);
+            continue;
+        }
         for i in (3..n + 3).step_by(31) {
             b[i] = i;
         }
