@@ -1141,13 +1141,13 @@ pub struct UsingHead {
     /// What entering the scope binds inside: `<S as Scope>::Inside<k>`
     /// at its key (`ops.using.head`).
     pub inside: TyId,
-    /// What is held while inside: `<S as Scope>::Deed<k>` at its key
+    /// What is held while inside: `<S as Scope>::Held<k>` at its key
     /// (`ops.using.deed`).
-    pub deed: TyId,
+    pub held: TyId,
     /// The local that is the scope's key: named by `using<k>`, or by a
     /// type that mentions it (`ops.using.key`).
     pub key: LocalId,
-    /// The local that is the deed while inside, which calls in the body
+    /// The local that is what is held while inside, which calls in the body
     /// that need it are passed (`ops.using.deed`).
     pub pin: LocalId,
 }

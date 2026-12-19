@@ -3979,7 +3979,7 @@ impl<'a> Emit<'a> {
             };
             let inside = self.ty(*c, inside)?;
             let deed = self.ty(*c, deed)?;
-            let pin = self.declare(*c, "deed", deed, false);
+            let pin = self.declare(*c, "held", deed, false);
             scopes.push((key, inside, deed, pin));
         }
         let pat = match n.children().find(|c| is_pattern(c.kind())) {
@@ -3993,7 +3993,7 @@ impl<'a> Emit<'a> {
             .map(|(place, (key, inside, deed, pin))| t::UsingHead {
                 place,
                 inside,
-                deed,
+                held: deed,
                 key,
                 pin,
             })

@@ -101,10 +101,10 @@ pub trait Scope {
     // What the pattern of `using` is bound to.
     type Inside<k: Self::Key>: ?Discard;
     // The permission held while inside (`ops.using.deed`).
-    type Deed<k: Self::Key>: ?Discard + Fungible;
+    type Held<k: Self::Key>: ?Discard + Fungible;
 
-    fn enter(&self) -> (k: Self::Key, x: Self::Inside<{k}>) gives(Self::Deed<{k}>);
-    fn exit<k: Self::Key>(&self) needs(Self::Deed<{k}>);
+    fn enter(&self) -> (k: Self::Key, x: Self::Inside<{k}>) gives(Self::Held<{k}>);
+    fn exit<k: Self::Key>(&self) needs(Self::Held<{k}>);
 }
 
 // A place seen as something to lend shared (`life.lend`): the same place,
@@ -118,7 +118,7 @@ pub struct LendingMut<T: ?Discard> { value: T }
 impl<T: ?Discard> Scope for Lending<T> {
     type Key = Lifetime;
     type Inside<k: Lifetime> = Ref<k, T>;
-    type Deed<k: Lifetime> = Alive<k>;
+    type Held<k: Lifetime> = Alive<k>;
 
     fn enter(&self) -> (k: Lifetime, x: Ref<k, T>) gives(Alive<k>) {
         begin_shared(&self.value)
@@ -132,7 +132,7 @@ impl<T: ?Discard> Scope for Lending<T> {
 impl<T: ?Discard> Scope for LendingMut<T> {
     type Key = Lifetime;
     type Inside<k: Lifetime> = RefMut<k, T>;
-    type Deed<k: Lifetime> = Alive<k>;
+    type Held<k: Lifetime> = Alive<k>;
 
     fn enter(&self) -> (k: Lifetime, x: RefMut<k, T>) gives(Alive<k>) {
         begin_mutable(&self.value)
