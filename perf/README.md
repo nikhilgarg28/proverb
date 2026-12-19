@@ -572,3 +572,51 @@ builds. Repeating `bench-one` on the same file in five alternating pairs
 gave medians of 241.23 → 266.02 ms and 161.45 → 167.24 ms respectively.
 Pinning the single worker to the same CPU for ten more pairs gave
 255.89 → 245.91 ms. This control exercises no certificate generation.
+
+## Proof graphs
+
+[Samples, inputs and Core hashes](proof-graphs.json) compare #288
+(`a64d88d`) with `3564b35`. Both binaries use the release compiler without
+instrumentation. Each starts from its own elaboration of the same source.
+The table shows median wall times in ms across four batches of five runs
+per build. Build order alternated by batch. The benchmark used one worker
+pinned to a single logical CPU. Other checks ran concurrently on separate
+CPUs of the same host.
+
+Each run uses a fresh store over the sealed input and a clone of the
+unfilled program. Fill times `check_and_fill` with `FactSearch`. Recheck
+times `check_program_over` on its result with search disabled. These
+measurements exclude reading the input, elaboration, store setup, prelude
+admission and serialization. Growth counts new store nodes during fill.
+
+| Input | Fill before | Fill after | Recheck before | Recheck after | Growth before | Growth after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Mixed package | 49.95 | 21.85 | 19.92 | 7.07 | 23,352 | 5,586 |
+| 19 strict comparisons | 15.01 | 4.93 | 9.44 | 3.03 | 15,177 | 794 |
+| Automatic postcondition | 10.95 | 6.14 | 6.82 | 3.03 | 9,340 | 717 |
+| Sum of two bounds | 5.64 | 4.83 | 4.69 | 4.41 | 4,665 | 4,665 |
+| Equality premise | 5.01 | 5.92 | 4.20 | 4.86 | 4,209 | 4,209 |
+| Order | 3.29 | 3.56 | 2.78 | 2.90 | 336 | 336 |
+| Empty | 2.42 | 2.40 | 2.35 | 2.35 | 1 | 1 |
+
+The package repeats eight proof patterns twice. Shorter transitivity
+proofs account for the reduction in store growth. The sum needs a
+weighted certificate and has identical serialized Core in both builds.
+The other controls are noisy. On a different logical CPU, six batches of
+ten runs gave 5.27 → 5.18 ms for equality, 3.39 → 3.28 ms for order and
+2.40 → 2.58 ms for empty. Sum measured 5.39 → 5.06 ms and the package
+49.99 → 21.04 ms.
+
+For the same package from source through Core checking,
+`proverb_testkit::litmus::report` measured 346.76 → 290.52 ms with
+a warm standard library. This includes parsing, resolution and type
+checking and excludes code generation. The new compiler was faster in
+five of eight alternating pairs. Shared-host variation was substantial.
+The proof mix is deliberate and the result does not predict a typical build.
+
+The two `bench --record --only small` entries for pre-generated Core give
+237.41 → 174.01 ms with one worker and 129.33 → 117.89 ms with all workers.
+Ten alternating one-worker `bench-one` pairs pinned to the same CPU gave
+282.14 → 196.65 ms with other checks on separate CPUs. The samples include
+an earlier series that shared its CPU with an integration test and ran
+much slower in both builds. This control measures checking without search.
