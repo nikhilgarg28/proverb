@@ -69,12 +69,12 @@ fn api() -> Result<&'static Api> {
     static API: OnceLock<Result<Api>> = OnceLock::new();
     API.get_or_init(|| {
         let path = std::env::var_os("PROVERB_LLVM_LIBRARY")
-            .unwrap_or_else(|| "libLLVM-19.so".into());
+            .unwrap_or_else(|| "libLLVM-23.so".into());
         // SAFETY: explicit toolchain dependency, never selected from source input.
         // Check the version before loading the rest of the C API.
         unsafe {
             let library = Library::new(&path).map_err(|e| {
-                format!("cannot load LLVM 19 or 23 ({path:?}): {e}; install libLLVM 19 or set PROVERB_LLVM_LIBRARY to its shared library")
+                format!("cannot load LLVM 23 or 19 ({path:?}): {e}; install libLLVM 23 or set PROVERB_LLVM_LIBRARY to its shared library")
             })?;
             let version = library
                 .get::<unsafe extern "C" fn(*mut u32, *mut u32, *mut u32)>(b"LLVMGetVersion\0")

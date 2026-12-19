@@ -65,6 +65,7 @@ struct Decl {
     id: FuncId,
     abi: Abi,
     local: bool,
+    wrapping: Option<proverb_erase::Op>,
 }
 #[derive(Clone, Copy)]
 enum Kind {
@@ -481,6 +482,7 @@ fn emit_input(
                 id,
                 abi,
                 local: linkage == NativeLinkage::Local,
+                wrapping: None,
             })
         };
     let mut functions = Vec::new();
@@ -530,8 +532,13 @@ fn emit_input(
             Some((names, false)) => (format!("jitter_body_{}", names[id]), NativeLinkage::Export),
             _ => (format!("pv_f{id}"), linkage),
         };
-        let decl = declare(&mut module, &name, Abi::internal(p, f), linkage)?;
+        let mut decl = declare(&mut module, &name, Abi::internal(p, f), linkage)?;
         if defined {
+            // Only this object's definitions participate in its cache key.
+            // Imports must keep the call even when their bodies are visible.
+            if lazy.is_none() {
+                decl.wrapping = lower::wrapping_op(f);
+            }
             jobs.push(Job {
                 decl: decl.clone(),
                 kind: if f.body.is_some() {

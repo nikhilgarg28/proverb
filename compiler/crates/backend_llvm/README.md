@@ -1,10 +1,12 @@
 # LLVM backend
 
 This backend lowers verified runtime IR directly to LLVM IR and emits PIC
-ELF objects for Linux x86-64. It does not translate through C. Install the
-LLVM 19 shared library (`libllvm19` on Debian/Ubuntu); compilation loads
-`libLLVM-19.so` lazily. `PROVERB_LLVM_LIBRARY` can select an absolute path to
-a compatible LLVM 19 or 23 shared library. LLVM 23 is opt-in. The
+ELF objects for Linux x86-64. It does not translate through C. The default is `libLLVM-23.so`. Set
+`PROVERB_LLVM_LIBRARY` to the absolute path of an LLVM 23 or 19 shared
+library to override it. An unavailable library fails the build. The
+[installation instructions](../../../README.md#llvm-setup) show how to use Rust's
+LLVM 23 on Linux. Choose the ELF file, since Rust's similarly named
+`libLLVM-23-rust-*.so` can be a linker script. The
 selected library must export the LLVM C API and the x86 target.
 Other backends and `check` do not load LLVM. The version is checked before
 initializing the target. Rust builds need neither LLVM development headers
@@ -30,15 +32,33 @@ and feature overrides. Those binaries can require instructions unavailable
 on other machines. Both the target machine and retained IR use the selection.
 Objects retain frame pointers. Core target assumptions must match the host.
 
-Signed/unsigned overflow intrinsics preserve checked addition, subtraction
-and multiplication at every supported width. Division/remainder use signed
-or unsigned instructions; signed MIN / -1 is guarded. Shifts use `shl`,
-`lshr` or `ashr` without no-overflow flags; bitwise operations retain operand
-width. u32 counts are converted to the instruction width after core proves
-they are below the operand width. Core also proves nonzero divisors. Assertions, explicit aborts and allocation failures print a
-message and call libc `abort`, including at O3. Division retains a nonzero
-guard before LLVM `udiv`; checked core already requires that fact. No lowering
-adds `nsw`, `nuw`, `inbounds` or alias promises to object accesses. Aggregate
+### Proofs and integer lowering
+
+Core's `prim_bound` checks the obligation on a primitive. Chapter 13 erasure
+carries its mode to the same operation in runtime IR. [facts.rs](src/facts.rs)
+maps that operation's proof to a local LLVM instruction. The backend relies
+on the existing Core contract. The runtime IR verifier checks structure and
+types and cannot reconstruct an erased proof. Producers supplying runtime IR
+directly must uphold every `Proved` mode.
+
+| Proved operation | Consequence for LLVM |
+|---|---|
+| Add, subtract, multiply, signed negation | `nuw` for unsigned arithmetic or `nsw` for signed arithmetic |
+| Narrow to unsigned | `trunc nuw` because all discarded bits are zero |
+| Narrow signed to signed | `trunc nsw` because the discarded bits repeat the retained sign bit |
+| Narrow unsigned to signed | `trunc nuw nsw` because the retained sign bit and discarded bits are zero |
+| Signed division or remainder | Direct `sdiv` or `srem` because Core excludes zero and MIN with −1. The result may have a remainder |
+
+Checked, wrapping and overflow-flag operations gain no assumptions. Signed
+division and remainder protect LLVM from MIN with −1 outside proved mode.
+Shifts handle large counts separately. Assertions, explicit aborts and
+allocation failures still call libc `abort` at O3. New facts must identify
+the exact Core obligation, preserve it through erasure, test the corresponding
+LLVM condition and its negative controls, and measure optimized code.
+
+### Memory
+
+No lowering adds `nsw`, `nuw`, `inbounds` or alias promises to object accesses. Aggregate
 copies use `memmove`, including overlapping storage. Literal integer zero
 repeats use one `memset` of the array temporary's entire layout. Repeats
 of nonzero and runtime values retain the element-store and copy path. Temporaries are allocated

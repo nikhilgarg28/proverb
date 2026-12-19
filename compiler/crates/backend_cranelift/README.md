@@ -33,6 +33,13 @@ extern structs retain C field order and padding. Ordinary layout remains an
 internal implementation choice. New core types must extend this classifier;
 there is no fallback that guesses another ABI.
 
+A direct call to an internal two-value wrapper can lower to wrapping add,
+subtract or multiply when its entire body applies that operation to its
+parameters in order and returns the result. A declaration records this only
+for a definition in the same ahead-of-time object. Imports retain calls so
+a cached caller remains valid after another module changes. Lazy compilation
+also retains calls.
+
 Per-function lowering and machine-code compilation run in parallel against
 immutable declarations; objects and relocations are assembled in declaration
 order. Output is deterministic across thread counts. `Output` reports

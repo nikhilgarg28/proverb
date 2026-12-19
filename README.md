@@ -61,7 +61,7 @@ Only `pub extern` definitions publish foreign names; type qualification is
 validated before erasure. These library outputs have no host launcher. See
 `compiler/crates/backend_c/README.md` for bindings and representation.
 `cargo xtask diff-run` compares chapter 13 erasure and C, Cranelift and LLVM O0/O3 execution of the `litmus-chapter13` mains with Lean's run
-(requires `cd lean && lake build core-run` and a C compiler with sanitizers; LLVM 19 is also required; native memory operations are not sanitizer-instrumented).
+(requires `cd lean && lake build core-run` and a C compiler with sanitizers; the LLVM backend also needs its shared library; native memory operations are not sanitizer-instrumented).
 `cargo xtask diff-run --fuzz 200` does the same for 200 random chapter 13 programs from the Lean generator (`lean/Proverb/CoreSpec/Fuzz.lean`; requires `lake build export core-run`).
 `cargo xtask bench-backends --record` measures erasure, shared verification,
 all three code generators, external C compilation and linking. See
@@ -120,16 +120,25 @@ package source selection. See
 [`reproduce_linux_c.py`](.github/scripts/reproduce_linux_c.py) for an
 executable two-checkout example.
 
+## LLVM setup
+
+The LLVM backend defaults to LLVM 23. With a Linux x86-64 Rust toolchain
+that ships LLVM 23, select its shared library in Bash.
+
+```bash
+libs=("$(rustc --print sysroot)"/lib/libLLVM.so.23.*-rust-*)
+export PROVERB_LLVM_LIBRARY="${libs[0]}"
+```
+
+See [its README](compiler/crates/backend_llvm/README.md) for installation,
+optimization policy, ABI support and limitations.
+
 ## Name
 
 A proverb is a short saying that is true. A checked contract is the same
 thing. The word also has "prove" inside it.
 
 Source files end in `.prvb`. Packages and handles use `proverb-lang`.
-
-The LLVM backend needs the LLVM 19 shared library (`libllvm19` on Debian/Ubuntu).
-See [its README](compiler/crates/backend_llvm/README.md) for installation,
-optimization policy, ABI support and limitations.
 
 ## License
 
