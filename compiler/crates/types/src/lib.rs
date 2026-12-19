@@ -1233,30 +1233,47 @@ fn run(
         let row = batches
             .as_ref()
             .and_then(|(cache, revisions, current, groups)| {
-                if !matches!(jobs[index], Job::Function(_)) {
+                let Job::Function(i) = jobs[index] else {
                     return None;
-                }
+                };
+                let member = |i: usize| {
+                    let f = &sigs.fns[i];
+                    let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
+                    decl.child(proverb_syntax::Kind::Block)?;
+                    Some((
+                        revisions.identities.file(f.file),
+                        revisions.identities.of(f.file, f.node)?,
+                    ))
+                };
+                let content = |i: usize| {
+                    let f = &sigs.fns[i];
+                    revisions.content(
+                        resolved,
+                        f.file,
+                        resolved.world.file(f.file).parsed.tree.node(f.node),
+                    )
+                };
                 let group = groups[index / WIDTH].get_or_init(|| {
                     let start = index / WIDTH * WIDTH;
-                    let mut keys = jobs[start..jobs.len().min(start + WIDTH)]
+                    let jobs = &jobs[start..jobs.len().min(start + WIDTH)];
+                    let members = jobs
                         .iter()
-                        .map(|job| {
-                            let Job::Function(i) = *job else {
-                                return None;
-                            };
-                            let f = &sigs.fns[i];
-                            let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
-                            decl.child(proverb_syntax::Kind::Block)?;
-                            Some((
-                                revisions.identities.file(f.file),
-                                revisions.identities.of(f.file, f.node)?,
-                                revisions.content(resolved, f.file, decl),
-                            ))
+                        .map(|job| match *job {
+                            Job::Function(i) => member(i),
+                            _ => None,
                         })
                         .collect::<Vec<_>>();
-                    replay::page::Page::open(*cache, current, &mut keys)
+                    replay::page::Page::open(*cache, current, &members, |at| {
+                        let Job::Function(i) = jobs[at] else {
+                            unreachable!()
+                        };
+                        content(i)
+                    })
                 });
-                group.take(index % WIDTH)
+                group.take(index % WIDTH, current, || {
+                    let (a, s) = member(i)?;
+                    Some((a, s, content(i)))
+                })
             });
         compute(index, true, row)
     };
@@ -1393,7 +1410,7 @@ fn run(
                 continue;
             };
             memo.restart_pages += 1;
-            memo.restart_matches += page.matched;
+            memo.restart_matches += page.matches();
             memo.restart_writes += page.publish(
                 cache,
                 jobs.iter().map(|job| match *job {

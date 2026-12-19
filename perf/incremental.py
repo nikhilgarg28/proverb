@@ -56,11 +56,13 @@ def check(row, workload):
         if production["hits"] or tests["hits"] != n - 1 or tests["restart_pages"]:
             raise RuntimeError(f"unexpected sibling replay {production} {tests} {cache}")
         if cache["backend"] == "gravel":
+            # A present page requires no batch prefetch. A changed row
+            # alone can consult the historical store by point lookup.
             pages = (n + 2 + 127) // 128
             if (production["restart_matches"] != n - 2 or production["restart_writes"]
                     or production["restart_pages"] != pages):
                 raise RuntimeError(f"unexpected restart coverage {production}")
-            if not (1 <= cache["read_batches"] <= 2 and cache["hits"] >= pages
+            if not (cache["read_batches"] == 0 and cache["hits"] >= pages
                     and cache["reads"] <= pages + 24):
                 raise RuntimeError(f"cold replay lost page or fallback budget {cache}")
             budget(row, "typed-body", (1, 2))

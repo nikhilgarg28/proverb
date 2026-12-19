@@ -605,6 +605,8 @@ Its key hashes the ordered file and declaration identities. The value
 holds portable body bytes, source digests and the dependency keys and
 answers recorded by typing. Each row must match the current identities,
 content and dependency answers before decoding against current declarations.
+A shared offset table lets each worker restore only its requested row.
+Missing pages batch history reads. Stale rows use point lookups.
 The ordinary per-body cache handles misses, including partial publication
 and edits. No page stores proof judgments or process-local term indices.
 Resolution, typed export, elaboration, Core checking and erasure still run.

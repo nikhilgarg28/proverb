@@ -1027,8 +1027,8 @@ For fresh-process method edits at 100 and 1,024 functions, the suite
 requires Gravel to restore the production target's unchanged typed bodies
 from revision pages and leave the base untouched. Allow one read per
 128-job page and 24 other reads including the changed declaration's
-historical lookup, signatures and native artifacts. Only the unresolved
-subset can issue directory and body batches. The sibling test target and
+historical lookup, signatures and native artifacts. Missing pages batch historical reads. A stale row on a present page
+uses a point lookup without prefetching its neighbors. The sibling test target and
 warm body edits must perform no page traversal.
 A warm unchanged request must avoid these batches. Jitter must reuse its
 template without object or plan lookups on unchanged requests and must
@@ -1044,3 +1044,12 @@ promotion and store lifetimes with the same LLVM library path as above.
 (cd jitter && cargo test --release --locked --lib -p jitter)
 (cd jitter && cargo test --release --locked -p jitter-store --features gravel)
 ```
+
+
+### Fresh process CPU control
+
+On Unix, `session.py --fresh` records `process_cpu_ms` using the change in
+child CPU time from process launch through exit. It includes waited
+descendants and shutdown. Clock ticks limit its precision. Use paired
+samples to distinguish CPU work from scheduling noise. Client latency
+still measures wall time through the first result.

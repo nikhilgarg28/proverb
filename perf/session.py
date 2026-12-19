@@ -306,6 +306,8 @@ def measure(args, root, jitter, compiler, sysroot, backend):
                 (root / "src/lib.prvb").write_text(source)
             if args.ranges:
                 previous = replacement
+            if args.fresh:
+                before = os.times()
             start = time.perf_counter_ns()
             if process is None:
                 process = launch(stack, compiler, root, args.jobs, jitter, sysroot, args.verify_incremental, backend)
@@ -362,6 +364,14 @@ def measure(args, root, jitter, compiler, sysroot, backend):
                 if process.wait() != 1:
                     raise RuntimeError("driver did not report the expected failing test")
                 row["process_exit_ms"] = (time.perf_counter_ns()-exiting)/1e6
+                if args.fresh:
+                    # Exactly one process tree per request. Include waited
+                    # children, linker and shutdown. Never subtract across
+                    # live sessions or compare this with first-result time.
+                    after = os.times()
+                    row["process_cpu_ms"] = round(1000 * (
+                        after.children_user - before.children_user +
+                        after.children_system - before.children_system), 3)
                 stack.close()
                 process = None
             yield row
