@@ -13,6 +13,7 @@ use crate::ty::{IntTy, Kind, Std, Store, Ty};
 use environment::{Environment, Evidence, Scope};
 use proverb_resolve::{Def, FileId, ItemId, ItemKind};
 use proverb_syntax::Kind as K;
+use std::sync::Arc;
 
 type Result<T> = std::result::Result<T, String>;
 trait ReadTypes {
@@ -131,6 +132,9 @@ pub(crate) struct CheckedPrograms(
 /// The verdicts [`CheckedPrograms`] keeps by name.
 #[derive(Clone, Default)]
 pub(crate) struct CheckedParts {
+    /// The same complete candidate set can be needed by many different
+    /// callers. Only declaration metadata belongs here, never their evidence.
+    large: std::collections::HashMap<ItemId, Arc<CheckedTrait>>,
     /// each implementation's own check, by its name
     impls: std::collections::HashMap<String, std::result::Result<(), String>>,
     /// the traits whose implementations, these names, do not overlap
@@ -158,12 +162,29 @@ fn impls_by_trait(impls: &[model::ImplDecl]) -> Vec<(String, Vec<String>)> {
     out
 }
 
+/// A trait, every implementation and their transitive declarations. The
+/// enclosing Sigs owns this cache and drops it when extending a package.
+/// An unsupported declaration is a property of that same input too.
+struct CheckedTrait {
+    result: Result<Arc<Shared>>,
+    reads: Vec<crate::record::Dep>,
+}
+
+struct Shared {
+    program: model::Declarations,
+    closure: std::collections::HashSet<Dependency>,
+    structs: std::collections::HashMap<String, usize>,
+    by_receiver: std::collections::HashMap<String, Vec<usize>>,
+}
+
+// Amortize recording and indexing only for high fan-out queries.
+const SHARE_AT: usize = 8;
+
 struct Builder<'a, 'r, S> {
     reader: &'a Reader<'r>,
     sigs: &'a Sigs,
     store: &'a S,
     program: model::Declarations,
-    impl_sources: Vec<ImplId>,
     pending: Vec<Dependency>,
     seen: Vec<Dependency>,
 }
@@ -205,7 +226,6 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             sigs,
             store,
             program: model::Declarations::default(),
-            impl_sources: vec![],
             pending: vec![],
             seen: vec![],
         }
@@ -735,8 +755,8 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                     value: self.encode(*value, false)?,
                 });
             }
-            self.impl_sources.push(*selected);
             self.program.impls.push(model::ImplDecl {
+                source: *selected,
                 name: numbered("source implementation ", selected.0),
                 parameters: ps,
                 indices,
@@ -834,10 +854,52 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         });
         Ok(())
     }
-    fn assemble(&mut self) -> Result<()> {
+    fn large(&self, id: ItemId) -> bool {
+        Some(id) != self.sigs.model_trait
+            && self
+                .sigs
+                .impls_of_trait
+                .get(&id)
+                .is_some_and(|v| v.len() >= SHARE_AT)
+    }
+    fn assemble(&mut self, share: bool) -> Result<()> {
+        let mut visited = std::collections::HashSet::new();
         while let Some(d) = self.pending.pop() {
-            if self.seen.contains(&d) {
+            if self
+                .program
+                .base
+                .as_ref()
+                .is_some_and(|base| base.closure.contains(&d))
+            {
                 continue;
+            }
+            // A declaration can itself introduce a large prerequisite.
+            // Reuse its validation, including unsupported metadata, even
+            // if earlier declarations prevent sharing its storage.
+            if share
+                && let Dependency::Trait(id) = d
+                && self.large(id)
+            {
+                let base = self.shared(id)?;
+                if self.program.base.is_none()
+                    && self.seen.iter().all(|d| !base.closure.contains(d))
+                {
+                    self.program.base = Some(base);
+                    self.seen.push(d);
+                    continue;
+                }
+            }
+            if self.seen.len() < 32 {
+                if self.seen.contains(&d) {
+                    continue;
+                }
+            } else {
+                if visited.is_empty() {
+                    visited.extend(self.seen.iter().cloned());
+                }
+                if !visited.insert(d.clone()) {
+                    continue;
+                }
             }
             self.seen.push(d.clone());
             self.declaration(d)?;
@@ -888,7 +950,72 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         Ok(())
     }
     fn finish(&mut self) -> Result<()> {
-        self.assemble()?;
+        // Start with at most one closed program. All remaining names are
+        // disjoint, and no local declaration can add candidates to a trait
+        // in the base. Its root therefore identifies the entire base in
+        // the validation key. A later finish (iteration) extends that view.
+        if self.seen.is_empty()
+            && let Some(id) = self.pending.iter().find_map(|d| match *d {
+                Dependency::Trait(id) if self.large(id) => Some(id),
+                _ => None,
+            })
+        {
+            self.program.base = Some(self.shared(id)?);
+            self.seen.push(Dependency::Trait(id));
+        }
+        self.validate(true)
+    }
+    fn shared(&self, id: ItemId) -> Result<Arc<Shared>> {
+        let cache = &self.sigs.checked_programs.1;
+        let hit = cache.lock().ok().and_then(|c| c.large.get(&id).cloned());
+        if let Some(hit) = hit {
+            crate::record::replay(&hit.reads);
+            return hit.result.clone();
+        }
+        let (result, reads) = crate::record::scoped(|| self.build_shared(id));
+        if let Ok(mut c) = cache.lock() {
+            c.large.entry(id).or_insert_with(|| {
+                Arc::new(CheckedTrait {
+                    result: result.clone(),
+                    reads,
+                })
+            });
+        }
+        result
+    }
+    fn build_shared(&self, id: ItemId) -> Result<Arc<Shared>> {
+        let mut b = Builder::new(self.reader, self.sigs, self.store);
+        b.require(Dependency::Trait(id));
+        // Do not recursively populate the cache when traits depend on
+        // one another. Validate this entire closure as an ordinary query.
+        b.validate(false)?;
+        let structs = b
+            .program
+            .structs
+            .iter()
+            .enumerate()
+            .map(|(i, d)| (d.definition.name.clone(), i))
+            .collect();
+        // Only nominal heads admit this index. If even one candidate
+        // has another shape, keep the full selection path.
+        let mut by_receiver = std::collections::HashMap::<_, Vec<usize>>::new();
+        for (i, d) in b.program.impls.iter().enumerate() {
+            let model::Ty::Apply(name, ..) = &d.application.receiver else {
+                by_receiver.clear();
+                break;
+            };
+            by_receiver.entry(name.clone()).or_default().push(i);
+        }
+        let shared = Arc::new(Shared {
+            program: b.program,
+            closure: b.seen.into_iter().collect(),
+            structs,
+            by_receiver,
+        });
+        Ok(shared)
+    }
+    fn validate(&mut self, share: bool) -> Result<()> {
+        self.assemble(share)?;
         let mut key = self.seen.clone();
         key.sort_by(|a, b| a.rank().cmp(&b.rank()));
         let checked = &self.sigs.checked_programs.0;
@@ -1651,12 +1778,12 @@ pub(crate) fn parameter_requirements(
                 Err(_) => return Ok(CallEvidence::Missing(RequirementFailure::Bound(i))),
                 Ok(Evidence::Bound) => picked.push(Picked::Bound),
                 Ok(Evidence::Implementation(selected, _)) => {
-                    picked.push(Picked::Impl(source_implementation(&b, selected)))
+                    picked.push(Picked::Impl(selected.source))
                 }
             }
         }
         Ok(CallEvidence::Satisfied(
-            source_implementations(&b, &env),
+            source_implementations(&env),
             picked,
         ))
     };
@@ -1786,20 +1913,10 @@ pub(crate) fn default_requirements(
     Ok(None)
 }
 
-fn source_implementation<S>(builder: &Builder<'_, '_, S>, selected: &model::ImplDecl) -> ImplId {
-    let index = builder
-        .program
-        .impls
-        .iter()
-        .position(|candidate| std::ptr::eq(candidate, selected))
-        .expect("selected implementation belongs to this query");
-    builder.impl_sources[index]
-}
-
-fn source_implementations<S>(builder: &Builder<'_, '_, S>, env: &Environment<'_>) -> Vec<ImplId> {
+fn source_implementations(env: &Environment<'_>) -> Vec<ImplId> {
     let mut implementations = Vec::new();
     for selected in env.selected_implementations() {
-        let source = source_implementation(builder, selected);
+        let source = selected.source;
         if !implementations.contains(&source) {
             implementations.push(source);
         }
@@ -1814,6 +1931,9 @@ mod tests {
     use proverb_resolve::{PackageSource, resolve};
 
     fn query(text: &str) -> Result<Kind> {
+        queries(text, &["query"], false).remove(0)
+    }
+    fn queries(text: &str, names: &[&str], verify_shared: bool) -> Vec<Result<Kind>> {
         let resolved = resolve(vec![PackageSource {
             name: "query".into(),
             standard: false,
@@ -1826,11 +1946,74 @@ mod tests {
         let founded = crate::founded::check(&Reader::new(&resolved), &sigs);
         sigs.invalid_associated_traits = founded.rejected;
         sigs.self_requiring_traits = founded.self_requiring;
-        let scope = sigs.fns.iter().find(|f| f.name == "query").unwrap();
-        let mut types = Types::new(&sigs.interner);
-        let normalized = normalize(&Reader::new(&resolved), &sigs, &mut types, scope, scope.ret)?;
-        Ok(types.kind(normalized))
+        names
+            .iter()
+            .map(|&name| {
+                let scope = sigs.fns.iter().find(|f| f.name == name).unwrap();
+                let ask = || {
+                    let mut types = Types::new(&sigs.interner);
+                    let normalized =
+                        normalize(&Reader::new(&resolved), &sigs, &mut types, scope, scope.ret)?;
+                    Ok(types.kind(normalized))
+                };
+                let first = crate::record::scoped(ask);
+                if verify_shared {
+                    assert_eq!(first, crate::record::scoped(ask));
+                    assert_eq!(sigs.checked_programs.1.lock().unwrap().large.len(), 1);
+                }
+                first.0
+            })
+            .collect()
     }
+
+    #[test]
+    fn shared_trait_replays_reads_and_selects_each_receiver_independently() {
+        let mut source = String::from("trait Family { type Out; } ");
+        for i in 0..SHARE_AT {
+            source.push_str(&format!(
+                "struct R{i} {{}} impl Family for R{i} {{ type Out=bool; }} "
+            ));
+        }
+        source.push_str(
+            "struct Other {} impl Family for Other { type Out=u32; }
+            struct Missing {} struct Boxed<T> { value:T }
+            fn first() -> <R0 as Family>::Out;
+            fn second() -> <Other as Family>::Out;
+            fn absent() -> <Missing as Family>::Out;
+            fn local() -> Boxed<<Other as Family>::Out>;",
+        );
+        let results = queries(&source, &["first", "second", "absent", "local"], true);
+        assert_eq!(results[0], Ok(Kind::Bool));
+        assert_eq!(results[1], Ok(Kind::Int(IntTy::U32)));
+        assert!(results[2].is_err());
+        assert!(matches!(results[3], Ok(Kind::Adt(..))));
+        source.push_str("impl Family for Other { type Out=u64; }");
+        let invalid = queries(&source, &["first", "second"], true);
+        assert!(
+            invalid
+                .iter()
+                .all(|v| matches!(v,Err(e) if e.contains("overlap")))
+        );
+    }
+    #[test]
+    fn indirect_trait_validation_preserves_mixed_receiver_heads() {
+        let mut source = String::from("trait Family { type Out; } ");
+        for i in 0..SHARE_AT {
+            source.push_str(&format!(
+                "struct R{i} {{}} impl Family for R{i} {{ type Out=bool; }} "
+            ));
+        }
+        source.push_str(
+            "impl Family for u32 { type Out=char; }
+            struct Wrapper<T: Family> { inner:T }
+            fn indirect() -> Wrapper<R0>;
+            fn scalar() -> <u32 as Family>::Out;",
+        );
+        let results = queries(&source, &["indirect", "scalar"], true);
+        assert!(matches!(results[0], Ok(Kind::Adt(..))));
+        assert_eq!(results[1], Ok(Kind::Char));
+    }
+
     #[test]
     fn selection_requires_a_logical_receiver_for_every_candidate() {
         let source = "trait Family: Logical { type Out; } impl Family for () { type Out = bool; }";

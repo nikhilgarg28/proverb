@@ -116,6 +116,16 @@ pub fn wide_reads() -> Vec<(String, usize)> {
     all
 }
 
+/// A body using cached metadata depends on the same reads as a cold
+/// check. In batch mode there is no scope, so skip even visiting them.
+pub(crate) fn replay(deps: &[Dep]) {
+    SCOPE.with(|scope| {
+        if let Some(out) = scope.borrow_mut().as_mut() {
+            out.extend_from_slice(deps);
+        }
+    })
+}
+
 /// Run `f` in a fresh scope, and return what it recorded, sorted and
 /// without repeats. A scope already open around this one is restored, and
 /// receives what `f` recorded too: a memo that runs inside a body is a

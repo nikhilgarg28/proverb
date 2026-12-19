@@ -1861,3 +1861,28 @@ Stage medians do not add up to the median total. There is a small AOT
 cost across runs, with the 5% threshold exceeded only in the 50-edit
 repeat. This comparison includes upstream changes to the compiler
 and library. It cannot attribute the difference to a single patch.
+
+### PR 273 integration with d86e2f62c
+
+The expanded logical receiver checks made a call repeatedly rebuild the
+declarations of every implementation of a trait. One copy of the gate
+package took about 7.8 s at 86b941cab. A single copy reached Charter
+directly over 15,000 times and expanded Fungible indirectly over 2,000
+times in profiling runs. Sharing only the directly requested traits
+left the indirect cost in place.
+
+Keep a checked declaration closure per high fan-out trait in the
+package's existing query cache. Replay its declaration reads for each
+body. Each call still checks its arguments, scope, indices and selected
+evidence. The coherence check still sees every candidate. A candidate
+index is used only when all heads have nominal receivers.
+
+Release xtask, one thread, same generated input, base then branch.
+A single pass of the full 20-copy types workload took 13,988 ms and
+7,407 ms, with peak RSS 1,252,468 and 1,265,544 KiB. Other local checks
+ran concurrently. On just c0, Callgrind counted 2,715,328,342 and
+2,030,967,980 instructions (−25.2%). The mixed corpus includes negative
+programs. The branch reported 869 errors on c0 before and after this
+optimization, compared with 856 on main. The full runs reported 17,460
+on the branch and 17,200 on main. These timings do not measure leaf edits.
+The small Core check is recorded separately in perf/log.jsonl.
