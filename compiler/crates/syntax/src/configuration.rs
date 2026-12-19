@@ -347,7 +347,7 @@ impl Selector<'_> {
                         .ok_or("expected a derive attribute")?;
                     let base = self.elems.len() as u32;
                     for e in
-                        &parsed.tree.elems[derive.index() as usize..derive.end_index() as usize]
+                        &parsed.tree.flat()[derive.index() as usize..derive.end_index() as usize]
                     {
                         self.elems.push(Elem {
                             kind: e.kind,
@@ -766,6 +766,7 @@ pub fn select(parsed: Parsed, text: &str, configuration: &Configuration) -> Pars
     selector.diags.sort_by_key(|d| d.primary.span.start);
     Parsed {
         tree: Tree {
+            offsets: None,
             elems: selector.elems.into(),
         },
         diags: selector.diags,

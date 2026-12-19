@@ -556,6 +556,7 @@ impl<'a> P<'a> {
         debug_assert!(stack.is_empty());
         (
             Tree {
+                offsets: None,
                 elems: elems.into(),
             },
             self.diags,
