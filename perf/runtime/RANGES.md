@@ -56,6 +56,9 @@ is no new suite-wide speedup or Rust/C ranking here.
 
 ## Twelve opportunities, in priority order
 
+The [inlining and loop unrolling milestone](INLINING.md) tracks how these
+facts change the work inside hot loops compared with Rust.
+
 [Raw sites](records/range-sites.csv) count static patterns in unoptimized
 LLVM IR for the 25 suite entry points. [The script](proofs/census.py)
 follows direct calls from `bench`, counting each function once per kernel.
