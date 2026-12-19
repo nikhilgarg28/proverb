@@ -26,6 +26,26 @@ fn drop_compares_bindings_by_type_and_uses_the_language_item() {
 }
 
 #[test]
+fn drop_requires_explicit_parameters_even_when_the_type_has_defaults() {
+    let source = "struct W<T, U = u32> { x: T, y: U }";
+    for (head, expected) in [
+        ("impl<X, Y> Drop for W<X, Y>", ""),
+        ("impl<X> Drop for W<X>", "P0259"),
+        ("impl<X, Y> Drop for W<X>", "P0259"),
+        ("impl Drop for W", "P0201"),
+        ("impl Drop for W<u8, u8, u8>", "P0201"),
+    ] {
+        let report = errors(&format!("{source} {head} {{ fn drop(&mut self) {{}} }}"));
+        if expected.is_empty() {
+            assert!(report.is_empty(), "{report}");
+        } else {
+            assert!(report.contains(expected), "{report}");
+            assert_eq!(report.matches("error[").count(), 1, "{report}");
+        }
+    }
+}
+
+#[test]
 fn unused_overlap_and_distinct_arguments() {
     assert!(
         errors("trait Tag {} struct W<T> { x:T } impl<T> Tag for W<T> {} impl Tag for W<u32> {}")

@@ -1887,8 +1887,8 @@ fn same_set<T: PartialEq>(a: &[T], b: &[T]) -> bool {
 /// A `Drop` implementation is for its type at the type's own parameters,
 /// in order, each with exactly the bounds the type declares
 /// (`core.check.drop-def`): every value of the type is dropped by the same
-/// `drop`. An argument count that differs from the type's is reported
-/// where the type is used.
+/// `drop`. Omitting a default selects a particular argument. Leave only
+/// actual arity errors to the diagnostic at the type use.
 fn drop_heads(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut out = Vec::new();
     for imp in sigs.impls.iter() {
@@ -1931,10 +1931,14 @@ fn drop_heads(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
                     .filter(|c| !c.is_token()),
             )
             .collect();
-        if written.len() != adt.generics.len() {
+        let Some(omitted) = adt.generics.get(written.len()..) else {
+            continue;
+        };
+        if omitted.iter().any(|g| g.default.is_none()) {
             continue;
         }
-        let own = imp.generics.len() == adt.generics.len()
+        let own = omitted.is_empty()
+            && imp.generics.len() == adt.generics.len()
             && imp
                 .generics
                 .iter()

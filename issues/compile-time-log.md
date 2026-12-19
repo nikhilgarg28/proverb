@@ -1697,3 +1697,17 @@ The two small generated Core controls recorded 102.33 to 95.81 ms on
 one worker and 74.12 to 72.72 ms with automatic parallelism. These
 controls do not exercise Jitter. The evidence for this change is the
 number of bound slots, with no claim about elapsed time.
+
+### M1-955, default arguments in destructor heads
+
+Compared the release typer at 34bf593e2 with the omission check. A
+single-threaded probe resolved and checked 200 declarations of the form
+`struct W0<T = u32> { x:T } impl<X> Drop for W0<X> { fn drop(&mut self){} }`
+with distinct names. Callgrind counted 1,602,282,144 and 1,601,426,888
+instructions across the complete probe (−0.05%). Output was identical.
+
+The recorded small Core controls ran alongside a release rebuild and
+the Lean comparison. Serial time moved from 379.93 to 98.02 ms and
+automatic from 130.03 to 227.62 ms. The controls bypass the typer and
+the competing processes make these times unsuitable for measuring this
+change.
