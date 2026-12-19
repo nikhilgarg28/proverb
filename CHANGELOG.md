@@ -115,6 +115,8 @@ only the current rules; the history lives here.
   parameters of its own (`Scope::Inside<k>`) is a family over its indices,
   each typed at its type's model, as the trait's interface takes it. Before,
   the text did not say how such a member is seen in logic.
+- `Scope`'s associated permission type is `Held<k>`, renamed from `Deed<k>`
+  now that RFC 0080's build renamed `Deed` to `Share` (owner, 2026-12-19).
 
 ### Arguments choose among the implementations of one trait (RFC 0073)
 

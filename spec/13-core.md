@@ -227,8 +227,8 @@ permission `Abort`, and with `N = ()` the unit value.
 
 A `gives` entry may be declared over a runtime type in the same way, and
 settles the same way once the type parameters are replaced: `Scope::enter`
-gives `Self::Deed<k>`, which is `Alive(k)` for `Lending<T>` and a tuple of
-the components' deeds for a tuple of scopes
+gives `Self::Held<k>`, which is `Alive(k)` for `Lending<T>` and a tuple of
+what the components hold for a tuple of scopes
 ([perm.tuple](08-permissions.md)). An opaque `gives` entry is a new
 `held T` in `L`, consumed as an opaque `needs` entry is.
 

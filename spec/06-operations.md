@@ -421,10 +421,10 @@ has a body: there is no statement form, and `using e as x;` and
 trait Scope {
     type Key: Logical;                 // names one entry
     type Inside<k: Key>;               // what the pattern is bound to
-    type Deed<k: Key>;                 // the permission held while inside
+    type Held<k: Key>;                 // the permission held while inside
 
-    fn enter(&self) -> (k: Key, x: Inside<k>) gives(Share<k>);
-    fn exit<k: Key>(&self) needs(Share<k>);
+    fn enter(&self) -> (k: Key, x: Inside<k>) gives(Held<k>);
+    fn exit<k: Key>(&self) needs(Held<k>);
 }
 ```
 
@@ -461,7 +461,7 @@ pushed to an outer place, or captured by a closure that outlives it.
 Without `<K>` the key has no name in the source.
 
 r[ops.using.deed]
-The permission `enter` gives is an ordinary permission in the block's
+The permission `enter` gives, `Held<k>`, is an ordinary permission in the block's
 context and may be lent to calls. Every inserted `exit` consumes it. A
 block in which it, or for a tuple scope any component of it, has been
 moved away or consumed at any exit is rejected.
