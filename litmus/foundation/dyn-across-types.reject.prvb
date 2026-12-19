@@ -1,0 +1,11 @@
+//~ question: Is a `Dyn` equality between two types never read as an equality of their values?
+//~ spec: logic.dyn
+//~ rfc: 0085
+
+use foundation::logical::Dyn;
+
+logic fn cross(a: u8, b: u16, h: @(Dyn::of(a) === Dyn::of(b))) -> @(a === b) { //~ error[P0200]: expected `u8`, found `u16`
+    Dyn::of_inj(a, b, h)
+}
+
+fn main() {}

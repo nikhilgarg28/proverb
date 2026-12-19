@@ -1,0 +1,14 @@
+//~ question: May a logical struct hold a `Dyn`, and a logic fn take and return it, outside any generic argument?
+//~ spec: logic.large
+//~ rfc: 0085
+
+use foundation::logical::Dyn;
+
+#[derive(Logical)]
+struct Record { at: Nat, held: Dyn }
+
+logic fn record(at: Nat, held: Dyn) -> Record { Record { at, held } }
+
+logic fn kept(at: Nat, held: Dyn) -> @(record(at, held).held === held) { _ }
+
+fn main() {}
