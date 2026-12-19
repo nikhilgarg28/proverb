@@ -487,6 +487,9 @@ agree before sparse publication. Local positions, incompatible layouts
 and shared snapshots use ordinary replay or fresh checking. After fresh
 resolution, exports can still be validated individually. In both cases
 `relocated_exports` counts retained exports across the displacement.
+The `resident-signature-positions` timing includes taking the private
+session table and translating its absolute spans. This can still visit
+every client function, even when one body is checked.
 Diagnostics resolve identifier nodes in the current tree. Header probes
 continue to use current directories.
 

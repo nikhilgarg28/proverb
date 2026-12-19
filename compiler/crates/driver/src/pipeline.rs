@@ -1107,7 +1107,9 @@ pub fn load_in(
     });
     let requests = (!roots.is_empty() && prefix.is_some()).then(proverb_work::Requests::default);
     if let (Some(cache), Some((_, state))) = (cache.as_mut(), session.as_mut()) {
-        cache.begin_session(&mut state.bodies, &resolved);
+        timings.measure("resident-signature-positions", || {
+            cache.begin_session(&mut state.bodies, &resolved);
+        });
     }
     let export = |prefix: &proverb_types::TypesPrefix, cache| {
         // A one-shot build has no future revision to consume these results.
