@@ -3281,7 +3281,16 @@ impl<'p> Kernel<'p> {
                         .iter()
                         .zip(&assocs)
                         .map(|(n, x)| match lookup(&b.bindings, n) {
-                            Some(u) => self.model_image(st, u),
+                            // an indexed one's is a function of its
+                            // indices, constant at the bound's type
+                            Some(u) => {
+                                let body = self.model_image(st, u);
+                                let as_: Vec<Tm> = assoc_index_tys(t, n, &me)
+                                    .iter()
+                                    .map(|i| self.model_image(st, i))
+                                    .collect();
+                                as_.iter().rev().fold(body, |b, a| mk::lam(st, *a, b))
+                            }
                             None => mk::var(st, &model_name(x)),
                         })
                         .collect();
