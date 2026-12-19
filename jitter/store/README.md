@@ -35,40 +35,54 @@ callback never writes a second copy. An eager build can call
 directly without a JIT service. Use the same compiler identity and inputs
 as the lazy path. A native backend change leaves this slot reusable.
 
-## Gravel adapter plan
+## Gravel artifact probe
 
-[Gravel at 0212ef3](https://github.com/nikhilgarg28/gravel/tree/0212ef397b4df089eb30f32a160aea2c11d5eaa0)
-can address a record by byte key and ordinal. Use the full 32-byte
-artifact key at ordinal zero. Keep compiler revisions, dependency lists
-and instance identities in their existing versioned records. This lets
-the compiler and Jitter share the engine without depending on table
-layout or compaction order.
+[Gravel main ad085f4](https://github.com/nikhilgarg28/gravel/tree/ad085f4e71347a69d48d43f34c0a4c4f14d03e054b5275cde538e70b52719688)
+has the same source tree as PR 2 at 4fab684. The standalone
+[adapter probe](probes/gravel.rs) exercises `Store` and `IrSlot` with four
+callers, eight shards and 256 synthetic 4 KiB payloads. It checks cold
+misses, writes and reads at ordinal zero with two owners, then closes
+and reads every slot after reopening with one owner.
 
-Start with disposable copies of immutable artifacts through `Store`.
-Verify the record checksum and size before exposing bytes. Exercise
-flush, restart, and interrupted writes against a second, cold compile.
-This Gravel revision documents incompatible flush and recovery formats.
-Keep LMDB as the persistent default while that gap remains.
+Cargo 1.100.1 cannot fetch this SHA-256 Git repository using either
+libgit2 or the Git CLI. Even an optional dependency affects resolution.
+The crates.io package named gravel is unrelated. Keep the probe outside
+the workspace dependency graph until a Cargo-compatible distribution
+is available. LMDB remains the persistent backend.
 
-For mutable compiler metadata, implement `Kv` only when one read view
-covers the entire key list and a guard plus all writes can commit
-atomically across processes. A separate get followed by a batch write
-can overwrite another compiler's newer head. If a single service owns
-the database, route every client through that service and test competing
-processes through it. Run the same conformance suite with a forced flush
-before reopening and after compaction. The host owns database handles
-throughout. Forked tests continue to ask the host for artifacts.
+Run from the repository root with a local checkout of that revision
+at `../gravel`. The probe builds in a separate temporary package.
 
-### Shard routing and readiness
+```sh
+probe=$(mktemp -d)
+cp jitter/store/probes/gravel.rs "$probe/main.rs"
+cat > "$probe/Cargo.toml" <<EOF
+[package]
+name = "gravel-probe"
+version = "0.0.0"
+edition = "2024"
+[[bin]]
+name = "probe"
+path = "main.rs"
+[dependencies]
+gravel = { path = "$PWD/../gravel" }
+jitter-store = { path = "$PWD/jitter/store", default-features = false }
+anyhow = "1"
+async-trait = "0.1"
+bytes = "1.10"
+tempfile = "3"
+tokio = { version = "1", features = ["rt", "macros"] }
+EOF
+cargo run --manifest-path "$probe/Cargo.toml"
+```
 
-[Gravel PR 2](https://github.com/nikhilgarg28/gravel/pull/2) at
-`4fab684` exposes a borrowed `ShardClient`. A local checkout passed
-a direct-channel smoke test with four callers, eight shards and 256
-32-byte keys carrying 4 KiB values. All keys survived close and reopen
-with the owner count reduced from two to one. This checks clean reopen
-only. The branch is ahead of Gravel main. Cargo 1.100.1 failed to fetch
-its SHA-256 Git repository with both libgit2 and the Git CLI. A published
-package or a Cargo-compatible source is needed for a portable dependency.
+This establishes clean reopen only. Before using real artifacts, apply
+the record checksum and size checks, exercise interrupted writes and
+compaction, and compare against a cold compile. Forked tests must keep
+requesting artifacts from the host. Concurrent compiler processes need
+an owner or an explicit fallback when the directory is busy.
+
+### Shard routing
 
 Share one host-owned `ShardedDB` across scoped workers. Its point lookup
 hashes the full key once and sends directly to the owner. For a pipeline
@@ -82,3 +96,10 @@ The sharded API permits one shard per write batch. Partition independent
 artifact writes by shard and treat missing records as misses. Its
 `get_many` can mix versions, so it cannot provide the snapshot promised
 by `Kv`. Drain requests and close the database before releasing the host.
+
+
+The current driver uses single reads and unguarded batches. Audit each
+publication for independent recovery before splitting those batches.
+Reserve `Kv` for engines that can compare a guard and publish all writes
+atomically, including across processes. A get followed by an update
+cannot implement that contract.
