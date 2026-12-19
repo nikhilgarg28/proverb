@@ -125,7 +125,7 @@ pub(super) struct Scope<'s> {
     unnamed: Vec<(usize, c::TmTree)>,
 }
 
-/// `rewrite t => u using h` in force: the binder depth it stands at, and
+/// `rewrite t => u by h` in force: the binder depth it stands at, and
 /// `t`, `u`, their type and `h : t = u`, all at that depth.
 struct Rewrite {
     depth: usize,
@@ -5385,7 +5385,7 @@ impl Types<'_> {
         value
     }
 
-    /// `rewrite t => u using h; rest` where `G` is due (`logic.rewrite`):
+    /// `rewrite t => u by h; rest` where `G` is due (`logic.rewrite`):
     /// `rest` proves `G` with `t` replaced by `u`, and that proof is moved
     /// back to `G` along `h : t = u` (`Eq.rec`). Core knows no rewrite.
     #[allow(clippy::too_many_arguments)]

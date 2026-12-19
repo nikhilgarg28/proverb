@@ -1129,7 +1129,7 @@ pub enum Stmt {
         name: Option<LocalId>,
     },
     Expr(Expr),
-    /// `rewrite from => to using proof;` (`logic.rewrite`): `from` and `to`
+    /// `rewrite from => to by proof;` (`logic.rewrite`): `from` and `to`
     /// are terms of one type, or two propositions; `proof` proves
     /// `from === to`, or `from <==> to` for propositions, and `None` is a
     /// hole. It holds from here to the end of the enclosing block.

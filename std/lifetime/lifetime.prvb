@@ -110,19 +110,19 @@ impl State {
     ) -> @(predicate(a)) {
         match a {
             arm: State::Empty => {
-                rewrite a => State::Empty using arm;
+                rewrite a => State::Empty by arm;
                 empty
             },
             arm: State::Live => {
-                rewrite a => State::Live using arm;
+                rewrite a => State::Live by arm;
                 live
             },
             arm: State::Ended => {
-                rewrite a => State::Ended using arm;
+                rewrite a => State::Ended by arm;
                 ended
             },
             arm: State::Conflict => {
-                rewrite a => State::Conflict using arm;
+                rewrite a => State::Conflict by arm;
                 conflict
             },
         }
@@ -219,29 +219,29 @@ impl State {
             {
                 rewrite State::join(State::Empty, State::Live)
                     => State::Live
-                    using State::empty_left(State::Live);
+                    by State::empty_left(State::Live);
                 rewrite State::join(State::Live, State::Empty)
                     => State::Live
-                    using State::empty_right(State::Live);
+                    by State::empty_right(State::Live);
                 _
             },
             _,
             {
                 rewrite State::join(State::Live, State::Ended)
                     => State::Conflict
-                    using State::live_ended();
+                    by State::live_ended();
                 rewrite State::join(State::Ended, State::Live)
                     => State::Conflict
-                    using State::ended_live();
+                    by State::ended_live();
                 _
             },
             {
                 rewrite State::join(State::Conflict, State::Live)
                     => State::Conflict
-                    using State::conflict_left(State::Live);
+                    by State::conflict_left(State::Live);
                 rewrite State::join(State::Live, State::Conflict)
                     => State::Conflict
-                    using State::conflict_right(State::Live);
+                    by State::conflict_right(State::Live);
                 _
             },
         )
@@ -257,29 +257,29 @@ impl State {
             {
                 rewrite State::join(State::Empty, State::Ended)
                     => State::Ended
-                    using State::empty_left(State::Ended);
+                    by State::empty_left(State::Ended);
                 rewrite State::join(State::Ended, State::Empty)
                     => State::Ended
-                    using State::empty_right(State::Ended);
+                    by State::empty_right(State::Ended);
                 _
             },
             {
                 rewrite State::join(State::Ended, State::Live)
                     => State::Conflict
-                    using State::ended_live();
+                    by State::ended_live();
                 rewrite State::join(State::Live, State::Ended)
                     => State::Conflict
-                    using State::live_ended();
+                    by State::live_ended();
                 _
             },
             _,
             {
                 rewrite State::join(State::Conflict, State::Ended)
                     => State::Conflict
-                    using State::conflict_left(State::Ended);
+                    by State::conflict_left(State::Ended);
                 rewrite State::join(State::Ended, State::Conflict)
                     => State::Conflict
-                    using State::conflict_right(State::Ended);
+                    by State::conflict_right(State::Ended);
                 _
             },
         )
@@ -298,10 +298,10 @@ impl State {
         left: @(State::join(ab, c) === result),
         right: @(State::join(a, bc) === result),
     ) -> @(State::join(State::join(a, b), c) === State::join(a, State::join(b, c))) {
-        rewrite State::join(a, b) => ab using left_inner;
-        rewrite State::join(b, c) => bc using right_inner;
-        rewrite State::join(ab, c) => result using left;
-        rewrite State::join(a, bc) => result using right;
+        rewrite State::join(a, b) => ab by left_inner;
+        rewrite State::join(b, c) => bc by right_inner;
+        rewrite State::join(ab, c) => result by left;
+        rewrite State::join(a, bc) => result by right;
         _
     }
 
@@ -316,10 +316,10 @@ impl State {
             {
                 rewrite State::join(State::join(State::Live, State::Live), State::Empty)
                     => State::join(State::Live, State::Live)
-                    using State::empty_right(State::join(State::Live, State::Live));
+                    by State::empty_right(State::join(State::Live, State::Live));
                 rewrite State::join(State::Live, State::Empty)
                     => State::Live
-                    using State::empty_right(State::Live);
+                    by State::empty_right(State::Live);
                 _
             },
             {
@@ -353,13 +353,13 @@ impl State {
             {
                 rewrite State::join(State::join(State::Live, State::Live), State::Conflict)
                     => State::Conflict
-                    using State::conflict_right(State::join(State::Live, State::Live));
+                    by State::conflict_right(State::join(State::Live, State::Live));
                 rewrite State::join(State::Live, State::Conflict)
                     => State::Conflict
-                    using State::conflict_right(State::Live);
+                    by State::conflict_right(State::Live);
                 rewrite State::join(State::Live, State::Conflict)
                     => State::Conflict
-                    using State::conflict_right(State::Live);
+                    by State::conflict_right(State::Live);
                 _
             },
         )
@@ -376,10 +376,10 @@ impl State {
             {
                 rewrite State::join(State::join(State::Live, State::Ended), State::Empty)
                     => State::join(State::Live, State::Ended)
-                    using State::empty_right(State::join(State::Live, State::Ended));
+                    by State::empty_right(State::join(State::Live, State::Ended));
                 rewrite State::join(State::Ended, State::Empty)
                     => State::Ended
-                    using State::empty_right(State::Ended);
+                    by State::empty_right(State::Ended);
                 _
             },
             {
@@ -413,13 +413,13 @@ impl State {
             {
                 rewrite State::join(State::join(State::Live, State::Ended), State::Conflict)
                     => State::Conflict
-                    using State::conflict_right(State::join(State::Live, State::Ended));
+                    by State::conflict_right(State::join(State::Live, State::Ended));
                 rewrite State::join(State::Ended, State::Conflict)
                     => State::Conflict
-                    using State::conflict_right(State::Ended);
+                    by State::conflict_right(State::Ended);
                 rewrite State::join(State::Live, State::Conflict)
                     => State::Conflict
-                    using State::conflict_right(State::Live);
+                    by State::conflict_right(State::Live);
                 _
             },
         )
@@ -435,8 +435,8 @@ impl State {
             {
                 rewrite State::join(State::Live, State::Empty)
                     => State::Live
-                    using State::empty_right(State::Live);
-                rewrite State::join(State::Empty, c) => c using State::empty_left(c);
+                    by State::empty_right(State::Live);
+                rewrite State::join(State::Empty, c) => c by State::empty_left(c);
                 _
             },
             State::assoc_live_live(c),
@@ -444,16 +444,16 @@ impl State {
             {
                 rewrite State::join(State::Live, State::Conflict)
                     => State::Conflict
-                    using State::conflict_right(State::Live);
+                    by State::conflict_right(State::Live);
                 rewrite State::join(State::Conflict, c)
                     => State::Conflict
-                    using State::conflict_left(c);
+                    by State::conflict_left(c);
                 rewrite State::join(State::Conflict, c)
                     => State::Conflict
-                    using State::conflict_left(c);
+                    by State::conflict_left(c);
                 rewrite State::join(State::Live, State::Conflict)
                     => State::Conflict
-                    using State::conflict_right(State::Live);
+                    by State::conflict_right(State::Live);
                 _
             },
         )
@@ -470,10 +470,10 @@ impl State {
             {
                 rewrite State::join(State::join(State::Ended, State::Live), State::Empty)
                     => State::join(State::Ended, State::Live)
-                    using State::empty_right(State::join(State::Ended, State::Live));
+                    by State::empty_right(State::join(State::Ended, State::Live));
                 rewrite State::join(State::Live, State::Empty)
                     => State::Live
-                    using State::empty_right(State::Live);
+                    by State::empty_right(State::Live);
                 _
             },
             {
@@ -507,13 +507,13 @@ impl State {
             {
                 rewrite State::join(State::join(State::Ended, State::Live), State::Conflict)
                     => State::Conflict
-                    using State::conflict_right(State::join(State::Ended, State::Live));
+                    by State::conflict_right(State::join(State::Ended, State::Live));
                 rewrite State::join(State::Live, State::Conflict)
                     => State::Conflict
-                    using State::conflict_right(State::Live);
+                    by State::conflict_right(State::Live);
                 rewrite State::join(State::Ended, State::Conflict)
                     => State::Conflict
-                    using State::conflict_right(State::Ended);
+                    by State::conflict_right(State::Ended);
                 _
             },
         )
@@ -530,10 +530,10 @@ impl State {
             {
                 rewrite State::join(State::join(State::Ended, State::Ended), State::Empty)
                     => State::join(State::Ended, State::Ended)
-                    using State::empty_right(State::join(State::Ended, State::Ended));
+                    by State::empty_right(State::join(State::Ended, State::Ended));
                 rewrite State::join(State::Ended, State::Empty)
                     => State::Ended
-                    using State::empty_right(State::Ended);
+                    by State::empty_right(State::Ended);
                 _
             },
             {
@@ -567,13 +567,13 @@ impl State {
             {
                 rewrite State::join(State::join(State::Ended, State::Ended), State::Conflict)
                     => State::Conflict
-                    using State::conflict_right(State::join(State::Ended, State::Ended));
+                    by State::conflict_right(State::join(State::Ended, State::Ended));
                 rewrite State::join(State::Ended, State::Conflict)
                     => State::Conflict
-                    using State::conflict_right(State::Ended);
+                    by State::conflict_right(State::Ended);
                 rewrite State::join(State::Ended, State::Conflict)
                     => State::Conflict
-                    using State::conflict_right(State::Ended);
+                    by State::conflict_right(State::Ended);
                 _
             },
         )
@@ -590,8 +590,8 @@ impl State {
             {
                 rewrite State::join(State::Ended, State::Empty)
                     => State::Ended
-                    using State::empty_right(State::Ended);
-                rewrite State::join(State::Empty, c) => c using State::empty_left(c);
+                    by State::empty_right(State::Ended);
+                rewrite State::join(State::Empty, c) => c by State::empty_left(c);
                 _
             },
             State::assoc_ended_live(c),
@@ -599,16 +599,16 @@ impl State {
             {
                 rewrite State::join(State::Ended, State::Conflict)
                     => State::Conflict
-                    using State::conflict_right(State::Ended);
+                    by State::conflict_right(State::Ended);
                 rewrite State::join(State::Conflict, c)
                     => State::Conflict
-                    using State::conflict_left(c);
+                    by State::conflict_left(c);
                 rewrite State::join(State::Conflict, c)
                     => State::Conflict
-                    using State::conflict_left(c);
+                    by State::conflict_left(c);
                 rewrite State::join(State::Ended, State::Conflict)
                     => State::Conflict
-                    using State::conflict_right(State::Ended);
+                    by State::conflict_right(State::Ended);
                 _
             },
         )
@@ -620,51 +620,49 @@ impl State {
     ) {
         match f {
             arm: State::Empty => {
-                rewrite f => State::Empty using arm;
+                rewrite f => State::Empty by arm;
                 rewrite State::join(State::Ended, State::Empty)
                     => State::Ended
-                    using State::empty_right(State::Ended);
+                    by State::empty_right(State::Ended);
                 rewrite State::valid(State::Ended)
                     => (0 === 0)
-                    using prove!(
-                        State::valid(State::Ended) === unfold!(State::valid(State::Ended))
-                    );
+                    by prove!(State::valid(State::Ended) === unfold!(State::valid(State::Ended)));
                 _
             },
             arm: State::Live => {
-                rewrite f => State::Live using arm;
+                rewrite f => State::Live by arm;
                 rewrite State::join(State::Live, State::Live)
                     => State::Conflict
-                    using State::live_live();
+                    by State::live_live();
                 rewrite State::valid(State::Conflict)
                     => False
-                    using prove!(
+                    by prove!(
                         State::valid(State::Conflict) === unfold!(State::valid(State::Conflict))
                     );
                 let impossible: @False = live;
                 match impossible {}
             },
             arm: State::Ended => {
-                rewrite f => State::Ended using arm;
+                rewrite f => State::Ended by arm;
                 rewrite State::join(State::Live, State::Ended)
                     => State::Conflict
-                    using State::live_ended();
+                    by State::live_ended();
                 rewrite State::valid(State::Conflict)
                     => False
-                    using prove!(
+                    by prove!(
                         State::valid(State::Conflict) === unfold!(State::valid(State::Conflict))
                     );
                 let impossible: @False = live;
                 match impossible {}
             },
             arm: State::Conflict => {
-                rewrite f => State::Conflict using arm;
+                rewrite f => State::Conflict by arm;
                 rewrite State::join(State::Live, State::Conflict)
                     => State::Conflict
-                    using State::conflict_right(State::Live);
+                    by State::conflict_right(State::Live);
                 rewrite State::valid(State::Conflict)
                     => False
-                    using prove!(
+                    by prove!(
                         State::valid(State::Conflict) === unfold!(State::valid(State::Conflict))
                     );
                 let impossible: @False = live;
@@ -683,7 +681,7 @@ impl State {
     logic fn valid_live() -> @(State::valid(State::Live)) {
         rewrite State::valid(State::Live)
             => (0 === 0)
-            using prove!(State::valid(State::Live) === unfold!(State::valid(State::Live)));
+            by prove!(State::valid(State::Live) === unfold!(State::valid(State::Live)));
         _
     }
 }
@@ -721,8 +719,8 @@ impl Charter for State {
             a,
             |candidate: State| State::join(candidate, b) === State::join(b, candidate),
             {
-                rewrite State::join(State::Empty, b) => b using State::empty_left(b);
-                rewrite State::join(b, State::Empty) => b using State::empty_right(b);
+                rewrite State::join(State::Empty, b) => b by State::empty_left(b);
+                rewrite State::join(b, State::Empty) => b by State::empty_right(b);
                 _
             },
             State::comm_live(b),
@@ -730,10 +728,10 @@ impl Charter for State {
             {
                 rewrite State::join(State::Conflict, b)
                     => State::Conflict
-                    using State::conflict_left(b);
+                    by State::conflict_left(b);
                 rewrite State::join(b, State::Conflict)
                     => State::Conflict
-                    using State::conflict_right(b);
+                    by State::conflict_right(b);
                 _
             },
         )
@@ -747,10 +745,10 @@ impl Charter for State {
             |candidate: State| State::join(State::join(candidate, b), c)
                 === State::join(candidate, State::join(b, c)),
             {
-                rewrite State::join(State::Empty, b) => b using State::empty_left(b);
+                rewrite State::join(State::Empty, b) => b by State::empty_left(b);
                 rewrite State::join(State::Empty, State::join(b, c))
                     => State::join(b, c)
-                    using State::empty_left(State::join(b, c));
+                    by State::empty_left(State::join(b, c));
                 _
             },
             State::assoc_live(b, c),
@@ -758,13 +756,13 @@ impl Charter for State {
             {
                 rewrite State::join(State::Conflict, b)
                     => State::Conflict
-                    using State::conflict_left(b);
+                    by State::conflict_left(b);
                 rewrite State::join(State::Conflict, c)
                     => State::Conflict
-                    using State::conflict_left(c);
+                    by State::conflict_left(c);
                 rewrite State::join(State::Conflict, State::join(b, c))
                     => State::Conflict
-                    using State::conflict_left(State::join(b, c));
+                    by State::conflict_left(State::join(b, c));
                 _
             },
         )
@@ -773,7 +771,7 @@ impl Charter for State {
     logic fn unit(a: Self) -> @(Self::join(a, Self::empty()) === a) {
         rewrite State::empty()
             => State::Empty
-            using prove!(State::empty() === unfold!(State::empty()));
+            by prove!(State::empty() === unfold!(State::empty()));
         State::empty_right(a)
     }
 
@@ -782,38 +780,34 @@ impl Charter for State {
     ) {
         match a {
             arm: State::Empty => {
-                rewrite a => State::Empty using arm;
+                rewrite a => State::Empty by arm;
                 rewrite State::valid(State::Empty)
                     => (0 === 0)
-                    using prove!(
-                        State::valid(State::Empty) === unfold!(State::valid(State::Empty))
-                    );
+                    by prove!(State::valid(State::Empty) === unfold!(State::valid(State::Empty)));
                 _
             },
             arm: State::Live => {
-                rewrite a => State::Live using arm;
+                rewrite a => State::Live by arm;
                 rewrite State::valid(State::Live)
                     => (0 === 0)
-                    using prove!(State::valid(State::Live) === unfold!(State::valid(State::Live)));
+                    by prove!(State::valid(State::Live) === unfold!(State::valid(State::Live)));
                 _
             },
             arm: State::Ended => {
-                rewrite a => State::Ended using arm;
+                rewrite a => State::Ended by arm;
                 rewrite State::valid(State::Ended)
                     => (0 === 0)
-                    using prove!(
-                        State::valid(State::Ended) === unfold!(State::valid(State::Ended))
-                    );
+                    by prove!(State::valid(State::Ended) === unfold!(State::valid(State::Ended)));
                 _
             },
             arm: State::Conflict => {
-                rewrite a => State::Conflict using arm;
+                rewrite a => State::Conflict by arm;
                 rewrite State::join(State::Conflict, b)
                     => State::Conflict
-                    using State::conflict_left(b);
+                    by State::conflict_left(b);
                 rewrite State::valid(State::Conflict)
                     => False
-                    using prove!(
+                    by prove!(
                         State::valid(State::Conflict) === unfold!(State::valid(State::Conflict))
                     );
                 let impossible: @False = v;
@@ -825,10 +819,10 @@ impl Charter for State {
     logic fn valid_empty() -> @(Self::valid(Self::empty())) {
         rewrite State::empty()
             => State::Empty
-            using prove!(State::empty() === unfold!(State::empty()));
+            by prove!(State::empty() === unfold!(State::empty()));
         rewrite State::valid(State::Empty)
             => (0 === 0)
-            using prove!(State::valid(State::Empty) === unfold!(State::valid(State::Empty)));
+            by prove!(State::valid(State::Empty) === unfold!(State::valid(State::Empty)));
         _
     }
 }
@@ -845,7 +839,7 @@ fn new_live() -> (asset: Asset<State>, s: State, live: Share<State, asset, s>) {
 logic fn end_frame_at(s: State, is_live: @(s === State::Live)) -> @(
     forall |f: State| State::valid(State::join(s, f)) ==> State::valid(State::join(State::Ended, f))
 ) {
-    rewrite s => State::Live using is_live;
+    rewrite s => State::Live by is_live;
     State::end_frame()
 }
 
