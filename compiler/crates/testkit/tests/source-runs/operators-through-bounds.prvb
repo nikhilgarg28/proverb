@@ -3,7 +3,8 @@
 // member through the bound in scope (`ops.trait`); the bound of the
 // member is proved from the facts in scope. Each is checked here as
 // generic code: std's integer members do not have bodies yet.
-use std::ops::{Add, AddAssign, Neg, Not, Shl};
+use std::logical::ModelOf;
+use std::ops::{Add, AddAssign, Assurance, Neg, Not, Shl};
 
 fn twice<T: Add<T, Output = T> + Copy>(x: T) -> T
     needs(h: @(<T as Add<T>>::add_ok(x, x)))
@@ -35,4 +36,38 @@ fn named<T: Add<T, Output = T> + Copy>(x: T, h: @(<T as Add<T>>::add_ok(x, x))) 
     x.add(x) # {bound: h}
 }
 
-fn main() -> u32 { 42 }
+// Execute a real operator body whose output differs from its receiver.
+// Forward its second postcondition by name.
+pub struct Flag { n: u32 }
+impl Not for Flag {
+    type Output = u32;
+    logic fn not_ok(a: ModelOf<Flag>) -> Prop { a.n === a.n }
+    logic fn not_value(a: ModelOf<Flag>) -> Nat { a.n }
+    fn not<A: Assurance>(self) -> (r: u32)
+        needs(&A::Token, bound: @(A::bound(Self::not_ok(self))))
+        gives(@(Self::not_ok(self)), @(r === Self::not_value(self)))
+    {
+        rewrite Self::not_ok(self) => (self.n === self.n) using prove!(Self::not_ok(self) === unfold!(Self::not_ok(self)));
+        rewrite Self::not_value(self) => self.n using prove!(Self::not_value(self) === unfold!(Self::not_value(self)));
+        self.n
+    }
+}
+fn read<T: Not<Output = u32>>(x: T) -> (answer: u32)
+    needs(h: @(<T as Not>::not_ok(x)))
+    gives(@(answer === <T as Not>::not_value(x)))
+{
+    let r # (_, value) = !x;
+    r # (value)
+}
+
+impl Flag {
+    fn execute() -> u32 {
+        let f = Flag { n: 42 };
+        rewrite <Flag as Not>::not_ok(f) => (f.n === f.n)
+            using prove!(<Flag as Not>::not_ok(f) === unfold!(<Flag as Not>::not_ok(f)));
+        let evidence = prove!(<Flag as Not>::not_ok(f));
+        read(f) # {h: evidence}
+    }
+}
+
+fn main() -> u32 { Flag::execute() }

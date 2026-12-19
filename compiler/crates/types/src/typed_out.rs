@@ -2017,6 +2017,24 @@ impl<'a> Emit<'a> {
                 },
             ));
         }
+        // A named proof takes its proposition from the instantiated
+        // signature in Core. Do not evaluate the operands a second time.
+        for &(position, token) in &call.output_names {
+            if outputs.iter().any(|(slot, _)| *slot == position) {
+                continue;
+            }
+            let name = self.node(token);
+            let ty = self.proof_from_callee(name);
+            let local = self.declare(name, name.text(self.text), ty, false);
+            outputs.push((
+                position,
+                t::Give {
+                    local,
+                    ty,
+                    at_release: false,
+                },
+            ));
+        }
         Ok((
             sig,
             t::Callee {
