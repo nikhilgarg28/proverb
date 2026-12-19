@@ -12,8 +12,10 @@ import tempfile
 import time
 
 
-def launch(stack, compiler, root, jobs, jitter, sysroot, verify):
+def launch(stack, compiler, root, jobs, jitter, sysroot, verify, backend):
     env = dict(os.environ, PROVERB_KV_DIR=str(root / "kv"))
+    if backend:
+        env["PROVERB_KV_BACKEND"] = backend
     if sysroot is not None:
         env["PROVERB_SYSROOT"] = str(sysroot)
     log = stack.enter_context((root / "stderr").open("w"))
@@ -45,8 +47,24 @@ def request(process, revision, start, expected, jitter, command="run"):
             stages = event["stages"]
             if any(s["stage"] == "jitter-unit" for s in stages) != jitter:
                 raise RuntimeError("unexpected execution path")
-            return dict(result_ms=(report-start)/1e6, complete_ms=(now-start)/1e6,
-                        stages=stages)
+            row = dict(result_ms=(report-start)/1e6, complete_ms=(now-start)/1e6,
+                       stages=stages)
+            # Older baselines do not emit coordinator boundaries. Never
+            # sum nested stage timers or worker times to estimate elapsed time.
+            if "wall_ns" in event:
+                phases = {}
+                previous = 0
+                for phase, end in event["wall_ns"]:
+                    if end < previous or phase in phases:
+                        raise RuntimeError(f"invalid single-report timeline {event['wall_ns']}")
+                    phases[phase] = (end-previous)/1e6
+                    if phase == "report":
+                        row["driver_result_ms"] = end/1e6
+                    previous = end
+                row["phases_ms"] = phases
+                row["outside_ms"] = row["complete_ms"] - previous/1e6
+                row["cache"] = event.get("cache")
+            return row
     raise RuntimeError(f"driver stopped with status {process.wait()}")
 
 
@@ -269,7 +287,7 @@ def edits(args):
         yield source, value, None
 
 
-def measure(args, root, jitter, compiler, sysroot=None):
+def measure(args, root, jitter, compiler, sysroot, backend):
     (root / "src").mkdir(parents=True)
     (root / "Proverb.toml").write_text('[package]\nname = "suite"\n')
     mode = "jitter" if jitter else "aot"
@@ -290,7 +308,7 @@ def measure(args, root, jitter, compiler, sysroot=None):
                 previous = replacement
             start = time.perf_counter_ns()
             if process is None:
-                process = launch(stack, compiler, root, args.jobs, jitter, sysroot, args.verify_incremental)
+                process = launch(stack, compiler, root, args.jobs, jitter, sysroot, args.verify_incremental, backend)
             row = request(process, 1 if args.fresh else i+1, start, value, jitter, command)
             row.update(mode=mode, fresh=args.fresh, functions=args.functions,
                        jobs=args.jobs, sample=i, expected=value, untaken=args.untaken)
@@ -338,10 +356,12 @@ def measure(args, root, jitter, compiler, sysroot=None):
                     if line.startswith("VmHWM:"):
                         row["driver_peak_kib"] = int(line.split()[1])
             if args.fresh or i == args.samples:
+                exiting = time.perf_counter_ns()
                 process.stdin.close()
                 # The guest deliberately returns the edited value via Err.
                 if process.wait() != 1:
                     raise RuntimeError("driver did not report the expected failing test")
+                row["process_exit_ms"] = (time.perf_counter_ns()-exiting)/1e6
                 stack.close()
                 process = None
             yield row
@@ -356,7 +376,8 @@ def compare(args, root, jitter):
     with contextlib.ExitStack() as stack:
         runs = {}
         for name, (compiler, sysroot) in versions.items():
-            run = measure(args, root / name, jitter, compiler, sysroot)
+            run = measure(args, root / name, jitter, compiler, sysroot,
+                          args.baseline_backend if name == "baseline" else None)
             runs[name] = stack.enter_context(contextlib.closing(run))
         for sample in range(args.samples + 1):
             # Alternate the first driver. Never time concurrent requests.
@@ -395,6 +416,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("compiler", type=Path)
     parser.add_argument("--baseline", type=Path, help="alternate edits with this compiler")
+    parser.add_argument("--baseline-backend", choices=["gravel", "lmdb"],
+                        help="select a different KV engine for the baseline process")
     parser.add_argument("--baseline-sysroot", type=Path, help="override PROVERB_SYSROOT for the baseline")
     parser.add_argument("--functions", type=int, default=10000)
     parser.add_argument("--samples", type=int, default=20)
@@ -443,6 +466,8 @@ def main():
     args.compiler = args.compiler.resolve(strict=True)
     if args.baseline:
         args.baseline = args.baseline.resolve(strict=True)
+    if args.baseline_backend and not args.baseline:
+        parser.error("--baseline-backend needs --baseline")
     if args.baseline_sysroot:
         if not args.baseline:
             parser.error("--baseline-sysroot requires --baseline")

@@ -1,6 +1,7 @@
 """Exercise the live compiler's work budgets, independent of machine speed."""
 import argparse
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -18,6 +19,22 @@ def budget(row, name, limits, field="recomputed"):
     if any(not isinstance(v, int) or v < 0 or v > limit
            for v, limit in zip(actual, limits, strict=True)):
         raise RuntimeError(f"{name}.{field} budget {limits}, observed {actual}")
+
+
+def check_timeline(row):
+    phases = row["phases_ms"]
+    required = {"request", "manifest", "production-load", "test-load",
+                "test-check", "children", "runner-finish", "report", "cleanup", "summary"}
+    if row["mode"] == "jitter":
+        required.update(("jitter-service", "jitter-image", "jitter-catalog"))
+    elif "aot-reuse" not in phases:
+        required.update(("aot-objects", "aot-link"))
+    if required - phases.keys() or row["outside_ms"] < 0:
+        raise RuntimeError(f"incomplete timing coverage {phases}")
+    cache = row["cache"]
+    if (cache["backend"] != os.getenv("PROVERB_KV_BACKEND", "gravel") or
+            cache.get("errors", 0) or cache.get("hits", 0) > cache.get("reads", 0)):
+        raise RuntimeError(f"unexpected persistence path {cache}")
 
 
 def check(row, workload):
@@ -86,6 +103,8 @@ def run(compiler, workload, size, samples=2, *extra):
         actual = [row["sample"] for row in rows if row["mode"] == mode]
         if actual != list(range(samples+1)):
             raise RuntimeError(f"{mode} incomplete sample sequence {actual}")
+    for row in rows:
+        check_timeline(row)
     if "--verify-incremental" not in extra:
         for row in rows:
             try:
