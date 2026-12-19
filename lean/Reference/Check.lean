@@ -1707,6 +1707,14 @@ def functionAddress (n : Nat) : B Unit := do
       report "P0254" a
       return
 
+/-- Whether `t` has no parameter, projection or unknown in it, so that the
+implementations of a trait for it are all known. -/
+partial def knownExactly : Ty → Bool
+  | .int _ | .float _ | .bool | .char | .str | .nat | .logicInt | .never => true
+  | .tuple l | .adt _ l => l.all knownExactly
+  | .array e _ | .slice e => knownExactly e
+  | _ => false
+
 mutual
 
 /-- An expression against what it is expected to be. -/
@@ -3553,6 +3561,13 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
     let inherited := !explicit && candidates.size != 1 &&
       (candidates.size > 1 || !(← bounds).isEmpty) &&
       Queries.qualifiedEvidence w sc (← bounds) app (candidates.size > 1)
+    -- a member of a trait the receiver, known exactly, does not implement:
+    -- the missing implementation is the error (as `check.rs` does)
+    if members.size == 1 && !explicit && !inherited && candidates.isEmpty &&
+        knownExactly receiver then
+      report "P0225" ts[0]!
+      unknownArgs n
+      return .error
     if members.size != 1 || (!explicit && !inherited && candidates.size != 1) then
       report (if candidates.size > 1 then "P0219" else "P0203") tok
       unknownArgs n
