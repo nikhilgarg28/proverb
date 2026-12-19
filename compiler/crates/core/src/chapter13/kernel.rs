@@ -1746,7 +1746,9 @@ impl<'p> Impls<'p, '_> {
                 _ => {
                     // `gen.scope.tuple`: a tuple of two or more scopes is a scope
                     let builtin = match t {
-                        Ty::Tuple { elems, proofs } if proofs.is_empty() && self.tuple_scope(i, elems, args) => {
+                        Ty::Tuple { elems, proofs }
+                            if proofs.is_empty() && self.tuple_scope(i, elems, args) =>
+                        {
                             idx.is_none_or(|js| js.is_empty())
                                 && elems
                                     .iter()
@@ -2183,8 +2185,7 @@ impl<'p> Impls<'p, '_> {
                                         .zip(indices.iter().copied()),
                                 );
                                 u.subst(st, &s, &iota)
-                            })
-                        {
+                            }) {
                             Some(u) => self.norm_in(st, &u, seen),
                             None => kept(),
                         }
@@ -4546,9 +4547,11 @@ impl<'p> Kernel<'p> {
                 indices: indices.clone(),
             },
             Callee::Fn { g } => {
-                let d = self.program.impls.iter().find(|d| {
-                    &d.r#trait == i && lookup(&d.members, "enter") == Some(g)
-                })?;
+                let d = self
+                    .program
+                    .impls
+                    .iter()
+                    .find(|d| &d.r#trait == i && lookup(&d.members, "enter") == Some(g))?;
                 Callee::Fn {
                     g: lookup(&d.members, "exit")?.clone(),
                 }

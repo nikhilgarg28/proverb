@@ -191,6 +191,11 @@ pub struct Env {
     /// Each implementation's members, by its path: member name to the
     /// path of the item that implements it.
     pub impl_members: LayeredMap<String, BTreeMap<String, String>>,
+    /// The implementation of a trait for a struct or enum `S<P..>` whose
+    /// arguments are its own type parameters, in order, by the trait's path
+    /// and `S`'s: at `S<A..>` it is the one that applies, at `P.. := A..`
+    /// (`gen.trait.contract.restate`).
+    pub impl_heads: LayeredMap<(String, String), String>,
     /// The index parameters of an implementation that its self type fixes
     /// (`impl<key: Asset<R>> Tr for Right<R>(key)`), by the path of each
     /// logic fn the implementation names. Its witness is over the model
@@ -301,6 +306,7 @@ impl Env {
         self.simple_supers.freeze();
         self.logic_decls.freeze();
         self.impl_members.freeze();
+        self.impl_heads.freeze();
         self.member_indices.freeze();
         self.param_indices.freeze();
         self.dependent_results.freeze();
@@ -405,16 +411,22 @@ pub fn where_assoc(k: usize, n: &str) -> String {
 impl Interface {
     /// The interface as Core's family of types: a function of its
     /// parameters, each in `Type`, to the structure at them.
-    fn family(&self) -> c::TmTree {
+    /// The interface as a function of its parameters, each of the type
+    /// `domains` gives: a type, or for an associated type with its own
+    /// logical parameters a family over them (`gen.assoc`).
+    fn family(&self, domains: &[c::TmTree]) -> c::TmTree {
         let n = self.params.len() as u32;
         let whole = c::tree::apps(
             c::tree::c(&self.name, &[]),
             (0..n).map(|j| c::TmTree::Bound { i: n - 1 - j }),
         );
-        (0..n).fold(whole, |body, _| c::TmTree::Lam {
-            domain: Box::new(c::TmTree::Sort { u: 1 }),
-            body: Box::new(body),
-        })
+        domains
+            .iter()
+            .rev()
+            .fold(whole, |body, domain| c::TmTree::Lam {
+                domain: Box::new(domain.clone()),
+                body: Box::new(body),
+            })
     }
 }
 
@@ -630,6 +642,7 @@ impl Env {
             bound: LayeredMap::new(),
             logic_decls: LayeredSet::new(),
             impl_members: LayeredMap::new(),
+            impl_heads: LayeredMap::new(),
             member_indices: LayeredMap::new(),
             param_indices: LayeredMap::new(),
             dependent_results: LayeredMap::new(),
@@ -758,6 +771,19 @@ impl Env {
                         for f in members.values() {
                             env.member_indices.insert(f.clone(), fixed.clone());
                         }
+                    }
+                    if let Some(tr) = &i.r#trait
+                        && let t::Ty::Adt { path: s, args, .. } = d.ty(i.self_ty)
+                        && args.len() == i.type_params.len()
+                        && args
+                            .iter()
+                            .zip(&i.type_params)
+                            .all(|(a, q)| matches!(d.ty(*a), t::Ty::Param(n) if *n == q.name))
+                    {
+                        env.impl_heads.insert(
+                            (d.path_of(tr.r#trait).to_string(), d.path_of(*s).to_string()),
+                            path.clone(),
+                        );
                     }
                     env.impl_members.insert(path, members);
                 }
@@ -1902,59 +1928,71 @@ fn elaborate_with_reads(
                 .filter(|b| tys.path(b.r#trait) != MODEL)
                 .map(|b| tys.bound(st, d.node, b))
                 .collect::<R<Vec<_>>>()?;
+            // `Self`'s and the parameters' models are types; an
+            // associated type with its own logical parameters is a
+            // family over them (`gen.assoc`), an index of the type
+            // `Self::N` read as `N`'s binder
+            let first = 1 + tr.type_params.len();
+            let mut domains = vec![c::TmTree::Sort { u: 1 }; first];
+            for (j, a) in tr.assocs.iter().enumerate() {
+                let q = first + j;
+                let indices = tr
+                    .assoc_decls
+                    .iter()
+                    .find(|x| x.name == *a)
+                    .map(|x| x.indices.clone())
+                    .unwrap_or_default();
+                let mut over = Vec::with_capacity(indices.len());
+                for (m, (_, ty)) in indices.iter().enumerate() {
+                    let own = match tys.d.ty(*ty) {
+                        t::Ty::Assoc { name, args, .. }
+                            if matches!(
+                                args.first().map(|a| tys.d.ty(*a)),
+                                Some(t::Ty::Param(x)) if x == "Self"
+                            ) =>
+                        {
+                            tr.assocs.iter().position(|b| b == name)
+                        }
+                        _ => None,
+                    };
+                    over.push(match own {
+                        Some(p) if p + first < q => c::TmTree::Bound {
+                            i: (q - 1 - (p + first) + m) as u32,
+                        },
+                        _ => tys.logical_type(d.node, *ty)?,
+                    });
+                }
+                domains.push(
+                    over.into_iter()
+                        .rev()
+                        .fold(c::TmTree::Sort { u: 1 }, |body, dom| c::tree::pi(dom, body)),
+                );
+            }
             let iface = env.interfaces.get(&name);
             let inductive = match iface {
                 Some(i) => {
                     let fields = i.members.clone();
-                    Some(tys.inductive_from(&i.name, &i.params, vec![("mk".into(), fields)])?)
+                    // the interface's own parameters past the trait's
+                    // (`where` bounds' hidden types, the receiver's
+                    // snapshot) are types
+                    let mut over = domains.clone();
+                    over.resize(i.params.len(), c::TmTree::Sort { u: 1 });
+                    Some(tys.inductive_over(
+                        &i.name,
+                        &i.params,
+                        &over,
+                        vec![("mk".into(), fields)],
+                    )?)
                 }
                 None => None,
             };
             let interface = match iface {
-                Some(i) => i.family(),
-                None => {
-                    // `Self`'s and the parameters' models are types; an
-                    // associated type with its own logical parameters is a
-                    // family over them (`gen.assoc`), an index of the type
-                    // `Self::N` read as `N`'s binder
-                    let first = 1 + tr.type_params.len();
-                    let mut domains = vec![c::TmTree::Sort { u: 1 }; first];
-                    for (j, a) in tr.assocs.iter().enumerate() {
-                        let q = first + j;
-                        let indices = tr
-                            .assoc_decls
-                            .iter()
-                            .find(|x| x.name == *a)
-                            .map(|x| x.indices.clone())
-                            .unwrap_or_default();
-                        let mut over = Vec::with_capacity(indices.len());
-                        for (m, (_, ty)) in indices.iter().enumerate() {
-                            let own = match tys.d.ty(*ty) {
-                                t::Ty::Assoc { name, args, .. }
-                                    if matches!(
-                                        args.first().map(|a| tys.d.ty(*a)),
-                                        Some(t::Ty::Param(x)) if x == "Self"
-                                    ) =>
-                                {
-                                    tr.assocs.iter().position(|b| b == name)
-                                }
-                                _ => None,
-                            };
-                            over.push(match own {
-                                Some(p) if p + first < q => c::TmTree::Bound {
-                                    i: (q - 1 - (p + first) + m) as u32,
-                                },
-                                _ => tys.logical_type(d.node, *ty)?,
-                            });
-                        }
-                        domains.push(
-                            over.into_iter()
-                                .rev()
-                                .fold(c::TmTree::Sort { u: 1 }, |body, dom| c::tree::pi(dom, body)),
-                        );
-                    }
-                    trivial_interface(domains)
+                Some(i) => {
+                    let mut over = domains;
+                    over.resize(i.params.len(), c::TmTree::Sort { u: 1 });
+                    i.family(&over)
                 }
+                None => trivial_interface(domains),
             };
             let interface = c::tree::id(st, &interface);
             let mut assoc_bounds = Vec::new();
@@ -5596,7 +5634,6 @@ enum Exit {
     Continue(usize),
 }
 
-
 #[derive(Clone)]
 struct ScopeExit {
     target: c::Target,
@@ -6633,7 +6670,8 @@ impl<'a> Body<'a> {
                     ..
                 }
                 | Frame::HoldCall { binds, .. }
-                | Frame::Release { binds, .. } => {
+                | Frame::Release { binds, .. }
+                | Frame::Enter { facts: binds, .. } => {
                     let level = self.level;
                     self.scoped_facts
                         .extend(binds.iter().map(|x| (x.clone(), level)));
@@ -7880,7 +7918,14 @@ impl<'a> Body<'a> {
                     }
                     let ty = self.tys.ty(self.st, pat.node, pat.ty)?;
                     let x = self.temp(ty);
-                    self.write(c::Place::Loc { x: x.clone() }, c::RVal::Tuple { elems, ty: None, logical: vec![] });
+                    self.write(
+                        c::Place::Loc { x: x.clone() },
+                        c::RVal::Tuple {
+                            elems,
+                            ty: None,
+                            logical: vec![],
+                        },
+                    );
                     c::Place::Loc { x }
                 };
                 self.bind_pattern(pat, place, true, pat.ty, None, None)?;
@@ -7934,32 +7979,62 @@ impl<'a> Body<'a> {
         // the key is a logical local of the body from here on
         let key = self.local(head.key);
         self.contract.push(head.key);
-        let member = |m: &str| c::Callee::Member {
-            r#trait: scope_trait.to_string(),
-            args: vec![scope.clone()],
-            m: m.into(),
-            indices: vec![],
+        // At a struct or enum with an implementation that applies, its own
+        // `enter` and `exit`, whose contract is the one it states
+        // (`gen.trait.contract.restate`); otherwise the trait's members.
+        let own = match &scope {
+            c::Ty::Named { name, args, .. } => self
+                .tys
+                .env
+                .impl_heads
+                .get(&(scope_trait.to_string(), name.clone()))
+                .and_then(|i| self.tys.env.impl_members.get(i))
+                .map(|ms| (ms.clone(), args.clone())),
+            _ => None,
+        };
+        let member = |m: &str| match own.as_ref().and_then(|(ms, args)| Some((ms.get(m)?, args))) {
+            Some((f, args)) => (c::Callee::Fn { g: f.clone() }, args.clone()),
+            None => (
+                c::Callee::Member {
+                    r#trait: scope_trait.to_string(),
+                    args: vec![scope.clone()],
+                    m: m.into(),
+                    indices: vec![],
+                },
+                vec![],
+            ),
         };
         let v = self.fresh("entered");
         let pin = c::Place::Field {
             p: Box::new(c::Place::Loc { x: v.clone() }),
             f: "1".into(),
         };
+        // what entering states of what is inside (`Scope::entered`): a
+        // fact of the body, after the held permission
+        let (enter, types) = member("enter");
+        let gives = match &enter {
+            c::Callee::Fn { g } => self.tys.gives_count(g),
+            _ => self.tys.gives_count(&format!("{scope_trait}::enter")),
+        };
+        let facts = (1..gives.immediate)
+            .map(|_| self.fresh("entered"))
+            .collect();
         self.push(Frame::Enter {
             v: v.clone(),
             f: c::Target {
-                callee: member("enter"),
-                types: vec![],
+                callee: enter,
+                types,
                 indices: vec![],
             },
             x: x.clone(),
             key: key.clone(),
             pin: pin.clone(),
-            facts: vec![],
+            facts,
         });
         let inside = self.tys.ty(self.st, head.place.node, head.inside)?;
         let deed = self.tys.ty(self.st, head.place.node, head.held)?;
-        self.owned.insert(v.clone(), c::Ty::tuple(vec![inside, deed]));
+        self.owned
+            .insert(v.clone(), c::Ty::tuple(vec![inside, deed]));
         self.seg.flow.scope.push(v.clone());
         self.tuples.insert(v.clone());
         self.seg.flow.open.insert(v.clone(), Opened::new());
@@ -7968,12 +8043,13 @@ impl<'a> Body<'a> {
         self.aliases.insert(head.pin, pin.clone());
         self.alias_holds.push((level, x.clone()));
         let key_id = self.id(&c::TmTree::Var { x: key });
+        let (exit, types) = member("exit");
         self.exits.insert(
             x,
             ScopeExit {
                 target: c::Target {
-                    callee: member("exit"),
-                    types: vec![],
+                    callee: exit,
+                    types,
                     indices: vec![key_id],
                 },
                 pin,

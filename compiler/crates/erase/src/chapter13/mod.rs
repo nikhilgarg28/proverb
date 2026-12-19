@@ -276,7 +276,12 @@ pub(crate) fn tuple_scope_fn(p: &c::Program, g: &str) -> Option<(c::FnSig, c::St
     let t = p.traits.iter().find(|t| t.name == i)?;
     let msig = c::kernel::lookup(&t.members, m)?;
     let names: Vec<String> = (0..n).map(|j| format!("A{j}")).collect();
-    let tuple = Ty::tuple(names.iter().map(|a| Ty::Param { name: a.clone() }).collect());
+    let tuple = Ty::tuple(
+        names
+            .iter()
+            .map(|a| Ty::Param { name: a.clone() })
+            .collect(),
+    );
     let enter = m == "enter";
     // the component of `Inside` at each part, its index erased
     let part_ty = |j: usize| {

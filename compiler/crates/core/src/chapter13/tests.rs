@@ -1167,7 +1167,7 @@ fn logical_result_program(st: &mut Store, given: &str) -> Program {
             "params": [], "needs": [],
             "ret": {"owned": {"ty": tag("k")}},
             "result": "result", "gives": [["k", {"ty": {"type": nat_json()}}]], "results": 1,
-           
+
             "cAbi": false, "dropDef": false, "erased": false,
         }]],
         "bodies": [["make", {"var": {"x": "r", "ty": tag("a"), "rest": {"assign": {

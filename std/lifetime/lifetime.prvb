@@ -30,9 +30,23 @@ impl<k: Lifetime, T: ?Discard> Model for Ref<k, T> {
     }
 }
 
+// An exclusive reference: its address, and the referent's model when it
+// was made, a logical field that holds nothing. Writes through it do not
+// change that model.
 #[attr(Lang { item: "ref_mut" })]
 pub struct RefMut<k: Lifetime, T: ?Discard> {
     pointer: Ptr<T>,
+    captured: ModelOf<T>,
+}
+
+// The model of an exclusive reference is its referent's model when it was
+// made.
+impl<k: Lifetime, T: ?Discard> Model for RefMut<k, T> {
+    type M = ModelOf<T>;
+
+    logic fn model(s: Snap<Self>) -> ModelOf<T> {
+        s.captured
+    }
 }
 
 // A sealed view of the exclusive Share stake for this lifetime: a
@@ -46,7 +60,9 @@ pub struct Alive<k: Lifetime> {
 
 // Its snapshot says nothing its type does not (`perm.fungible`).
 impl<k: Lifetime> Fungible for Alive<k> {
-    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }
+    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) {
+        _
+    }
 }
 
 trusted "Read copies the referent while its lifetime is alive"
@@ -83,7 +99,7 @@ impl<k: Lifetime, T: ?Discard> RefMut<k, T> {
 // The shared parameter is the private entry view of an exclusive parent hold.
 trusted "Lend held supplies an exclusive reference and a fresh lifetime"
 fn begin_mutable<T: ?Discard>(place: &T) -> (key: Lifetime, reference: RefMut<key, T>)
-    gives(alive: Alive<key>);
+    gives(alive: Alive<key>, @(reference === place));
 
 trusted "End consumes the capability before the exclusive place is restored"
 fn end_mutable<k: Lifetime, T: ?Discard>(place: &T) needs(alive: Alive<k>) gives(@Dead(k));
@@ -98,29 +114,85 @@ pub prop Dead(k: Lifetime);
 pub trait Scope {
     // Names one entry.
     type Key: Logical;
+
     // What the pattern of `using` is bound to.
     type Inside<k: Self::Key>: ?Discard;
+
     // The permission held while inside (`ops.using.deed`).
     type Held<k: Self::Key>: ?Discard + Fungible;
 
-    fn enter(&self) -> (k: Self::Key, x: Self::Inside<{k}>) gives(Self::Held<{k}>);
-    fn exit<k: Self::Key>(&self) needs(Self::Held<{k}>);
+    // What entering the scope `s` says of what is inside, `x`.
+    logic fn entered<k: Self::Key>(
+        s: ModelOf<Self>,
+        x: ModelOf<
+            Self::Inside<
+                {
+                    k
+                },
+            >,
+        >,
+    ) -> Prop;
+
+    fn enter(&self) -> (
+        k: Self::Key,
+        x: Self::Inside<
+            {
+                k
+            },
+        >,
+    )
+        gives(
+            Self::Held<
+                {
+                    k
+                },
+            >,
+            @(
+                Self::entered<
+                    {
+                        k
+                    },
+                >(self, x)
+            ),
+        );
+
+    fn exit<k: Self::Key>(&self)
+        needs(
+            Self::Held<
+                {
+                    k
+                },
+            >,
+        );
 }
 
 // A place seen as something to lend shared (`life.lend`): the same place,
 // at the same address, as the value it wraps.
-pub struct Lending<T: ?Discard> { value: T }
+pub struct Lending<T: ?Discard> {
+    value: T,
+}
 
 // A place seen as something to lend exclusively (`life.lend`).
-pub struct LendingMut<T: ?Discard> { value: T }
+pub struct LendingMut<T: ?Discard> {
+    value: T,
+}
 
 // Lending a held place for a fresh lifetime: the rule Lend held.
 impl<T: ?Discard> Scope for Lending<T> {
     type Key = Lifetime;
+
     type Inside<k: Lifetime> = Ref<k, T>;
+
     type Held<k: Lifetime> = Alive<k>;
 
-    fn enter(&self) -> (k: Lifetime, x: Ref<k, T>) gives(Alive<k>) {
+    // the reference reads the lent place
+    logic fn entered<k: Lifetime>(s: ModelOf<Self>, x: ModelOf<Ref<k, T>>) -> Prop {
+        x === s.value
+    }
+
+    // the trait's contract with `entered` unfolded, which a caller at
+    // this type sees
+    fn enter(&self) -> (k: Lifetime, x: Ref<k, T>) gives(Alive<k>, @(x === self.value)) {
         begin_shared(&self.value)
     }
 
@@ -131,10 +203,17 @@ impl<T: ?Discard> Scope for Lending<T> {
 
 impl<T: ?Discard> Scope for LendingMut<T> {
     type Key = Lifetime;
+
     type Inside<k: Lifetime> = RefMut<k, T>;
+
     type Held<k: Lifetime> = Alive<k>;
 
-    fn enter(&self) -> (k: Lifetime, x: RefMut<k, T>) gives(Alive<k>) {
+    // the reference began with the lent place's model
+    logic fn entered<k: Lifetime>(s: ModelOf<Self>, x: ModelOf<RefMut<k, T>>) -> Prop {
+        x === s.value
+    }
+
+    fn enter(&self) -> (k: Lifetime, x: RefMut<k, T>) gives(Alive<k>, @(x === self.value)) {
         begin_mutable(&self.value)
     }
 
@@ -144,19 +223,23 @@ impl<T: ?Discard> Scope for LendingMut<T> {
 }
 
 // Every type lends shared, one way (`gen.impl.no-blanket`: a derived trait).
-pub trait Lend { fn lend(&self) -> &Lending<Self>; }
+pub trait Lend {
+    fn lend(&self) -> (view: &Lending<Self>) gives(@(view.value === self));
+}
 
 derive impl<T: ?Discard> Lend for T {
     trusted "Lend views the held place as a Lending of itself, at the same address"
-    fn lend(&self) -> &Lending<T>;
+    fn lend(&self) -> (view: &Lending<T>) gives(@(view.value === self));
 }
 
 // Every type lends exclusively, one way (a derived trait).
-pub trait LendMut { fn lend_mut(&mut self) -> &mut LendingMut<Self>; }
+pub trait LendMut {
+    fn lend_mut(&mut self) -> (view: &mut LendingMut<Self>) gives(@(view.value === self));
+}
 
 derive impl<T: ?Discard> LendMut for T {
     trusted "Lend views the held place as a LendingMut of itself, at the same address"
-    fn lend_mut(&mut self) -> &mut LendingMut<T>;
+    fn lend_mut(&mut self) -> (view: &mut LendingMut<T>) gives(@(view.value === self));
 }
 
 // Remaining declarations: Lent and the remaining rules of life.rules.

@@ -156,6 +156,7 @@ when it is out of date.
 | [Quality first; no hacks; general patterns, never per-case patches](quality-first-no-hacks.md) | 2026-12-08 | all | D4 |
 | [Built-in integer range `for` retired; always std `Range` iterator (RFC 0041)](range-for-via-std-range.md) | 2026-12-09 18:44Z | ch41 | D30 |
 | [PROVISIONAL (agent): `&R` logic parameter = snapshot only (coordinator, under delegation)](ref-logic-parameter-is-snapshot.md) | 2026-12-16 02:11Z | ch05 | D104 |
+| [Nikhil: `RefMut<k, T>` has a model: the model of its referent when it was made (a logical field, like `Ref`'s `captured`), so `LendingMut`'s `entered` says the reference began as the lent place](refmut-keeps-its-starting-model.md) | 2026-12-19 06:33Z | ch10 `life.lend`, `life.shared-model`; `std::lifetime::RefMut`, `begin_mutable`, `LendingMut::entered` |  |
 | [Decision 7: reject unreachable statements everywhere (P0255, `ops.reachable`)](reject-unreachable-statements.md) | 2026-12-15 19:05Z | ch06 | D87 |
 | [A rewrite's terms are evaluated like the propositions it compares before `t` is matched (M1-316)](rewrite-terms-evaluated-before-matching.md) | 2026-12-16 17:06Z | ch05 `logic.rewrite.compare` | D119 |
 | [RFC 0003 accepted (fungible contracts, roots, proved arithmetic); allocation F16: one container family, allocator at each call](rfc-0003-accepted-allocator-at-each-call.md) | 2026-12-08 | ch18, mem | D6 |
@@ -180,6 +181,7 @@ when it is out of date.
 | [The root permission `Heap` and the Heap Corp are one type: the root's meaning (may obtain blocks from the system allocator) is the Corp's](root-heap-is-the-heap-corp.md) | 2026-12-18 21:26Z | `heap.grant` | D169 |
 | [Character snapshots preserve the full Unicode scalar invariant](scalar-validity.md) | 2026-12-19 06:05Z | text.char, types.logical.snapshot, types.logical.model, core.syntax.types, core.check.prim | — |
 | [Scope: `lend` via trusted bodyless accessors; Core finds `Scope` by language item; smallest Core, then fewest trusted fns](scope-lend-via-trusted-accessors.md) | 2026-12-13 | ch32, Core | D77 |
+| [Nikhil: `Scope` states what entering gives: a logical member `entered`, which `enter` gives as a fact; `Lending`'s says the reference reads the lent place, and the built-in tuple scope's is the conjunction of its parts'](scope-states-what-was-entered.md) | 2026-12-19 05:11Z | RFC 0030 `ops.using`, `gen.scope.tuple`; ch10 `life.lend`, `life.shared-model`; `std::lifetime::Scope`; Core `core.check.enter.tuple` |  |
 | [Search splits cases on enum/struct values (outermost, ≤3 deep); dependent Core `cases` (RFC 0076)](search-splits-cases-on-values.md) | 2026-12-13 06:03Z, 09:20Z | search, Core | D74 |
 | [`union Slot<T> { Uninit, Init(T) }`; one cell permission `Grant<T, a, f>` with `slot: Snap<Slot<T>>`; the memset operation is `write_bytes`](slot-union-and-grant.md) | 2026-12-18 04:58Z-06:08Z | `heap.grant`, `mach.model` | D157 |
 | [Decision 10: source prelude unchanged; `use std::logical::pow2;`](source-prelude-unchanged-pow2.md) | 2026-12-15 | ch16 | D94 |

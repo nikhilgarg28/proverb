@@ -1579,7 +1579,9 @@ impl Program {
             bound: self.bound.into_suffix(base.bound.len()).collect(),
             reserved: self.reserved.into_suffix(base.reserved.len()).collect(),
             // the `scope` item is declared once, in the library or the program
-            scope_trait: self.scope_trait.filter(|i| base.scope_trait.as_ref() != Some(i)),
+            scope_trait: self
+                .scope_trait
+                .filter(|i| base.scope_trait.as_ref() != Some(i)),
         })
     }
 

@@ -798,9 +798,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 own,
             )
         };
-        let part = |j: usize| {
-model::Term::Part(j, Box::new(model::Term::Var("k".into())))
-        };
+        let part = |j: usize| model::Term::Part(j, Box::new(model::Term::Var("k".into())));
         let componentwise = |name: &str, indexed: bool| model::AssociatedDefinition {
             name: name.into(),
             indices: if indexed { vec!["k".into()] } else { vec![] },
