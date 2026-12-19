@@ -4,6 +4,7 @@ mod cache;
 mod core_io;
 mod dependency_trust;
 mod feature_report;
+mod fmt;
 #[cfg(feature = "jitter")]
 mod jit;
 #[cfg(feature = "kv")]
@@ -28,6 +29,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 const USAGE: &str = "\
 usage: proverb <command>
 
+  fmt [--check | --diff] [<path>..]  format Proverb sources; use --help
   parse [--tree] [--json] <file>..   check the syntax of source files
                                      --tree prints each file's syntax tree
                                      --json prints each error as one line of JSON
@@ -78,6 +80,7 @@ fn main() -> ExitCode {
         Some("features") => feature_report::command(&args[1..]),
         Some("test") => testing::command(&args[1..]),
         Some("std") => sysroot::command(&args[1..]),
+        Some("fmt") => fmt::run(&args[1..]),
         Some("parse") => parse_files(&args[1..]),
         Some("resolve") => source_command(SourceStage::Resolve, &args[1..]),
         Some("check" | "c") => build::command(build_options::Mode::Check, &args[1..]),

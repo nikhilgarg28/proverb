@@ -1109,3 +1109,23 @@ fn unsupported_target_fields(entry: &Table, path: &Path) -> Result<()> {
     }
     Ok(())
 }
+
+/// Select source roots for formatting without resolving or fetching dependencies.
+pub fn format_roots(path: &Path, all: bool) -> Result<Vec<PathBuf>> {
+    let (path, parsed) = read(path)?;
+    let package = table(&parsed, "package", &path)?;
+    if all || package.is_none() {
+        let workspace = match package {
+            Some(pkg) => Workspace::load(&path, &parsed, pkg, None)?,
+            None => Some(Workspace::read_workspace(&path)?.0),
+        };
+        if let Some(ws) = workspace {
+            let members = ws.listed_members(read(&ws.manifest)?.1.contains_key("package"))?;
+            return Ok(members
+                .into_iter()
+                .map(|p| p.parent().unwrap().to_owned())
+                .collect());
+        }
+    }
+    Ok(vec![path.parent().unwrap().to_owned()])
+}
