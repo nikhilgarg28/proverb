@@ -1,0 +1,1 @@
+fn invalid() -> char { char::from(0xD800u32) }

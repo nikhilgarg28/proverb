@@ -15,7 +15,7 @@ fn to_json<T: serde::Serialize>(st: &mut Store, t: &T) -> serde_json::Value {
 
 /// Independently pin the number of programs exported by the Lean model
 /// so that deleting a fixture cannot make the comparisons pass.
-const CORPUS_SIZE: usize = 764;
+const CORPUS_SIZE: usize = 790;
 
 fn corpus() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13")
@@ -140,6 +140,12 @@ fn check_corpus(parallel: bool) {
                     Err(_) => whole.clone(),
                 };
                 assert_eq!(direct, expected, "{}", fixture.name);
+                if status.is_ok() {
+                    // A successful search must produce independently checkable
+                    // Core, even for current-value and index substitutions.
+                    super::check::check_program(&mut st, &direct)
+                        .unwrap_or_else(|e| panic!("{}: {e}", fixture.name));
+                }
                 let mut session = super::check::FillingSession::new(NewestFact, None);
                 for threads in [2, 1] {
                     let mut live = whole.clone();

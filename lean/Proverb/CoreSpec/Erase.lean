@@ -300,6 +300,12 @@ inductive IStmt where
   /-- Copy a number of bytes (a `u64`) from the second pointer to the
   first; the ranges do not overlap. -/
   | copyBytes (dst src n : IOperand)
+  /-- Copy a number of bytes (a `u64`) from the second pointer to the
+  first; the ranges may overlap (memmove, RFC 0082 `move`). -/
+  | moveBytes (dst src n : IOperand)
+  /-- Set a number of bytes (a `u64`) from the pointer to the byte (a `u8`)
+  (memset, RFC 0082 `write_bytes`). -/
+  | setBytes (dst b n : IOperand)
   /-- Free every slot made since the mark was taken. -/
   | slotRelease (mark : IOperand)
   deriving Inhabited
@@ -1806,6 +1812,39 @@ def bitsValue (i : Intrinsic) (ins : List Kernel.Ty) (ret : Kernel.Ty) (os : Lis
       ofBits (← fromBytes (if op == .fromBe then bs.reverse else bs))
   | _ => throwE (unsupported "a primitive operation with the wrong operands")
 
+/-- The place a pointer operand points to. -/
+def pointee : IOperand → LM IPlace
+  | .read p => pure ⟨p.root, p.path ++ [.deref]⟩
+  | _ => throwE (unsupported "a memory operation on a pointer that is not read from a place")
+
+/-- A memory operation (RFC 0082 `mach.model`) at a concrete `T`: a load or
+store through the pointer, or a byte copy, move or set of `n` values'
+bytes. A `T` with no runtime part moves no data. -/
+def memOp (op : MemOp) (ins : List Kernel.Ty) (os : List IOperand) : LM IValue := do
+  let some (.ptr T) := ins.head? | throwE (unsupported "a memory operation without a pointer")
+  let rt ← liftE (rty P T)
+  if !rt.isRuntime then return (.use .unit)
+  let t ← liftM (typeOf P rt)
+  let bytes (n : IOperand) : LM IOperand := do
+    let b ← liftM (temp (← liftM wordR))
+    emit (.assign ⟨b, []⟩ (.prim .mul .wrapping n (.sizeOf t)))
+    pure (.read ⟨b, []⟩)
+  match op, os with
+  | .load, [p] | .take, [p] => pure (.use (.read (← pointee p)))
+  | .store, [p, v] => do
+    emit (.assign (← pointee p) (.use v))
+    pure (.use .unit)
+  | .copy, [s, d, n] => do
+    emit (.copyBytes d s (← bytes n))
+    pure (.use .unit)
+  | .move, [s, d, n] => do
+    emit (.moveBytes d s (← bytes n))
+    pure (.use .unit)
+  | .writeBytes, [d, b, n] => do
+    emit (.setBytes d b (← bytes n))
+    pure (.use .unit)
+  | _, _ => throwE (unsupported "a memory operation with the wrong operands")
+
 /-- A primitive operation: its runtime arguments are its operands, and its
 proofs, if any, are erased already (`core.check.prim`). An overflowing
 operation gives the pair of its wrapped result and whether the exact one
@@ -1820,6 +1859,7 @@ def intrinsic (i : Intrinsic) (ins : List Kernel.Ty) (ret : Result KTm KTy) (as 
   let os ← as.mapM fun
     | .value o => pure o
     | _ => throwE (unsupported "a primitive operation on a borrowed place")
+  if let .mem op := i then return ← memOp P op ins os
   if i matches .bits _ | .bytes _ then
     let .owned r := ret | throwE (unsupported "a primitive operation that returns places")
     return ← bitsValue i ins r os
@@ -1877,6 +1917,65 @@ def dynSource : Operand KTm KTy → LM Nat
     | _ => throwE (unsupported "a value of a generic type that is not a place")
   | _ => throwE (unsupported "a constant of a generic type")
 
+/-- A runtime argument of a concrete type, as one operand. -/
+def oneArg (t : Kernel.Ty) (a : Arg KTm KTy) : LM IOperand := do
+  match ← arg P .val t a with
+  | [.value o] => pure o
+  | _ => throwE (unsupported "an argument with no runtime value")
+
+/-- A pointer of type `*rt` made from the byte pointer in `l`. -/
+def typedPointer (l : Nat) (rt : RTy) : LM Nat := do
+  let it ← liftM (typeOf P (.ptr rt))
+  let tmp ← liftM (temp (.ptr rt))
+  emit (.assign ⟨tmp, []⟩ (.pointerCast (.read ⟨l, []⟩) it))
+  pure tmp
+
+/-- A `Ptr<T>` argument at a type parameter `T`, as a byte pointer. In a
+shared body a `Ptr<T>` is a value of a generic type like any other, so it
+lives behind the address of its bytes: this reads the pointer out. -/
+def ptrArg (T : Kernel.Ty) (a : Arg KTm KTy) : LM IOperand := do
+  let src ← match a with
+    | .val (.copy p) | .val (.move p) => do
+      match ← place P p with
+      | .dyn l _ => pure (some l)
+      | _ => pure none
+    | _ => pure none
+  let some l := src | oneArg P (.ptr T) a
+  let at_ ← typedPointer P l bytePtr
+  let v ← liftM (temp bytePtr)
+  emit (.assign ⟨v, []⟩ (.use (.read ⟨at_, [.deref]⟩)))
+  pure (.read ⟨v, []⟩)
+
+/-- A memory operation (RFC 0082 `mach.model`) at a type parameter `T` in a
+shared body: byte copies of `T`'s size from its record. A loaded value goes
+to the dynamic place `dest`; a stored one comes from its dynamic place. -/
+def memDyn (op : MemOp) (types : List Kernel.Ty) (as : List (Arg KTm KTy)) (dest : Option IOperand) :
+    LM IValue := do
+  let [T] := types | throwE (unsupported "a memory operation without its type")
+  let (size, align) ← liftM (witness P T)
+  -- A layout query's result is a concrete `usize`, read from the record.
+  if op matches .sizeOf | .alignOf then
+    if dest.isSome then throwE (unsupported "a layout query into a generic place")
+    return .use (if op == .sizeOf then size else align)
+  let usize : Kernel.Ty := .int (← getThe Fx).word false true
+  let bytes (n : Arg KTm KTy) : LM IOperand := do
+    let b ← liftM (temp (← liftM (wordR)))
+    emit (.assign ⟨b, []⟩ (.prim .mul .wrapping (← oneArg P usize n) size))
+    pure (.read ⟨b, []⟩)
+  let ptr := ptrArg P T
+  match op, as with
+  | .load, [p] | .take, [p] => do
+    let some d := dest | throwE (unsupported "a generic result with nowhere to go")
+    emit (.copyBytes d (← ptr p) size)
+  | .store, [p, .val v] => do
+    let src ← dynSource P v
+    emit (.copyBytes (← ptr p) (.read ⟨src, []⟩) size)
+  | .copy, [s, d, n] => emit (.copyBytes (← ptr d) (← ptr s) (← bytes n))
+  | .move, [s, d, n] => emit (.moveBytes (← ptr d) (← ptr s) (← bytes n))
+  | .writeBytes, [d, b, n] => emit (.setBytes (← ptr d) (← oneArg P (.int 8 false false) b) (← bytes n))
+  | _, _ => throwE (unsupported "a memory operation with the wrong operands")
+  pure (.use .unit)
+
 /-- `&p` for a concrete place, as a typed pointer. -/
 def addressOf (p : IPlace) (rt : RTy) : LM IPlace := do
   let tmp ← liftM (temp (.ptr rt))
@@ -1896,13 +1995,6 @@ def noBytes : LM IOperand := do
   let b ← liftM (temp (.int 8 false))
   let p ← addressOf ⟨b, []⟩ (.int 8 false)
   byteAddress P p
-
-/-- A pointer of type `*rt` made from the byte pointer in `l`. -/
-def typedPointer (l : Nat) (rt : RTy) : LM Nat := do
-  let it ← liftM (typeOf P (.ptr rt))
-  let tmp ← liftM (temp (.ptr rt))
-  emit (.assign ⟨tmp, []⟩ (.pointerCast (.read ⟨l, []⟩) it))
-  pure tmp
 
 /-- An argument for a parameter of the shared ABI. -/
 def sharedArg (mode : Mode) (t : Kernel.Ty) (a : Arg KTm KTy) : LM (List IArg) := do
@@ -2184,6 +2276,8 @@ def callShared (f : Target KTm KTy) (as : List (Arg KTm KTy)) (dest : Option IOp
       let ([t], [.val o]) := (types, as) | throwE (unsupported "a drop of other than one value")
       let l ← dynSource P o
       return some (← dropDyn P l t)
+    if let some (.mem op) := sig.intrinsic then
+      return some (← memDyn P op types as dest)
     if sig.intrinsic.isSome then throwE (unsupported "a primitive operation at a type parameter")
     let (ret, out) ← sharedFnArgs P sig types as
     let id ← liftM (sharedCallee g)
@@ -2200,6 +2294,15 @@ def call (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM (Option IValue) := 
     if !(← liftM (cleanup P t)) then return some (.use .unit)
     let .whole path _ ← place P p | throwE (unsupported "a drop of a place that is not whole")
     return some (.call (← liftM (glue P t)) [.mutable path.ir])
+  -- `size_of<T>()`, `align_of<T>()` (`mach.value`): constants of `T`'s
+  -- layout; a type with no runtime part has size 0 and alignment 1.
+  if let some (.mem op) := i then
+    if op matches .sizeOf | .alignOf then
+      let [t] := types | throwE (unsupported "a layout query without its type")
+      let rt ← liftE (rty P t)
+      if !rt.isRuntime then return some (.use (← liftM (wordC (if op == .sizeOf then 0 else 1))))
+      let it ← liftM (typeOf P rt)
+      return some (.use (if op == .sizeOf then .sizeOf it else .alignOf it))
   let as ← args P params as
   if let some i := i then return some (← intrinsic P i (params.map (·.2.2)) ret as)
   pure (some (.call (← liftM (callee P g types)) as))
@@ -2482,6 +2585,13 @@ def holdShared (x : String) (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM 
     | .fn g => if types.any mentionsParam then pure g else return false
   let some sig := sharedSig P g
     | throwE (unsupported "a call of a function the program does not declare")
+  -- `via`, `via_mut` at a type parameter: the dynamic place at the pointer.
+  if sig.intrinsic matches some (.mem .via) | some (.mem .viaMut) then
+    let (T :: _, p :: _) := (types, as) | throwE (unsupported "via without its pointer")
+    let r ← liftM (temp bytePtr)
+    emit (.assign ⟨r, []⟩ (.use (← ptrArg P T p)))
+    setName x (.dyn r T)
+    return true
   let .places decl := sig.ret | throwE (unsupported "a hold of a call that yields no place")
   let (ret, callArgs) ← sharedFnArgs P sig types as
   let .places comps := ret | throwE (unsupported "a hold of a call that yields no place")
@@ -2505,12 +2615,20 @@ def holdShared (x : String) (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM 
 
 def holdCall (x : String) (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM Unit := do
   if ← holdShared P x f as then return
-  let some (g, params, ret) ← resolve P f | throwE (unsupported "an erased accessor")
+  let some (g, _, params, ret, i) ← target P f | throwE (unsupported "an erased accessor")
   let .places comps := ret | throwE (unsupported "a hold of a call that yields no place")
   let as ← args P params as
   let rt ← liftE (resultRty P ret)
   let tmp ← liftM (temp rt)
-  emit (.assign ⟨tmp, []⟩ (.call g as))
+  -- `via`, `via_mut` (RFC 0082 `place.via`): the place is at the pointer.
+  let v ← if i matches some (.mem .via) | some (.mem .viaMut) then
+      match as with
+      | .value p :: _ => pure (IValue.use p)
+      | _ => throwE (unsupported "via without its pointer")
+    else
+      let some (g, _, _) ← resolve P f | throwE (unsupported "an erased accessor")
+      pure (.call g as)
+  emit (.assign ⟨tmp, []⟩ v)
   match comps with
   | [(_, t)] => setName x (.place ⟨tmp, [.deref]⟩ t)
   | _ => do
@@ -3488,6 +3606,8 @@ partial def IStmt.json : IStmt → Json
   | .abort => "abort"
   | .endE l => tagged "end" (toJson l)
   | .copyBytes a b n => tagged "copyBytes" (arr [a.json, b.json, n.json])
+  | .moveBytes a b n => tagged "moveBytes" (arr [a.json, b.json, n.json])
+  | .setBytes a b n => tagged "setBytes" (arr [a.json, b.json, n.json])
   | .slotRelease o => tagged "slotRelease" o.json
 
 def IProgram.json (p : IProgram) : Json :=

@@ -839,8 +839,7 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
   /-- `core.check.destruct`: a whole owned struct is opened and its
   enclosing obligation consumed. -/
   | destruct {J S S1 p rp T t fs s} :
-      PlaceOk K D S p rp T (.whole t) → D.fieldsOf T = some fs → ¬ D.sealedFrom T S.module →
-      D.destructible T →
+      PlaceOk K D S p rp T (.whole t) → D.fieldsOf T = some fs → D.destructible T S.module →
       S.owned rp → S.canWrite K rp →
       Writes K D S rp
         (.opened (fs.map fun e =>
@@ -1114,6 +1113,6 @@ logical parameters and no `needs`. -/
 def ForeignEntryOk : Prop :=
   sig.typeParams = [] ∧ sig.generic = [] ∧ sig.needs = [] ∧
   (∀ q ∈ sig.params, q.2.1 = .val ∧ D.complete q.2.2) ∧
-  (∃ R, sig.ret = .owned R ∧ D.complete R)
+  (∃ R, sig.ret = .owned R ∧ (R = .tuple [] ∨ D.complete R))
 
 end Proverb.CoreSpec

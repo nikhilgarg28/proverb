@@ -1009,6 +1009,19 @@ fn intrinsic(i: Intrinsic) -> String {
             BytesOp::FromBe => "from_be_bytes",
         }
         .into(),
+        Intrinsic::Mem { op } => match op {
+            MemOp::Load => "load",
+            MemOp::Take => "take",
+            MemOp::Store => "store",
+            MemOp::Copy => "copy",
+            MemOp::Move => "move",
+            MemOp::WriteBytes => "write_bytes",
+            MemOp::Via => "via",
+            MemOp::ViaMut => "via_mut",
+            MemOp::SizeOf => "size_of",
+            MemOp::AlignOf => "align_of",
+        }
+        .into(),
     }
 }
 
@@ -1226,13 +1239,11 @@ fn static_decl(st: &Store, s: &StaticDecl) -> String {
     )
 }
 
-/// The program's declarations, one after another with a blank line
-/// between: definitions, permission types, records, roots, structs, enums,
-/// traits, implementations, statics, trusted declarations, erased
-/// functions, then functions, each with its body when it has one and the
-/// bodies with no signature after them.
+/// Print signatures in declaration order within each group. Orphan
+/// bodies are printed last, even when the input fails admission.
 pub fn program(st: &Store, p: &Program) -> String {
-    let lookup = |n: &str| p.bodies.iter().find(|(m, _)| m == n).map(|(_, b)| b);
+    let functions = super::Functions::new(p);
+    let lookup = |n: &str| Some(functions.ordinary_by_name(n)?.body?.1);
     let mut decls: Vec<String> = Vec::new();
     decls.extend(p.definitions.iter().map(definition));
     decls.extend(p.structs.iter().map(|x| struct_decl(st, x)));
@@ -1241,19 +1252,19 @@ pub fn program(st: &Store, p: &Program) -> String {
     decls.extend(p.impls.iter().map(|x| impl_decl(st, x)));
     decls.extend(p.statics.iter().map(|x| static_decl(st, x)));
     decls.extend(
-        p.erased_fns
-            .iter()
-            .map(|(n, (s, b))| signature(st, "erased fn", n, s) + &body(st, b.as_ref())),
+        functions
+            .erased()
+            .map(|(n, s, b)| signature(st, "erased fn", n, s) + &body(st, b)),
     );
     decls.extend(
-        p.fns
-            .iter()
-            .map(|(n, s)| signature(st, "fn", n, s) + &body(st, lookup(n))),
+        functions
+            .ordinary()
+            .map(|(n, s, _)| signature(st, "fn", n, s) + &body(st, lookup(n))),
     );
     decls.extend(
         p.bodies
             .iter()
-            .filter(|(n, _)| !p.fns.iter().any(|(m, _)| m == n))
+            .filter(|(n, _)| functions.ordinary_by_name(n).is_none())
             .map(|(n, b)| format!("body {n}{}", body(st, Some(b)))),
     );
     hashed(&decls.join("\n"))

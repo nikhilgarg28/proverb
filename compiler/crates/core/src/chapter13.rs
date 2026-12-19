@@ -1120,6 +1120,38 @@ pub enum OpMode {
     Overflowing,
 }
 
+/// A memory operation of RFC 0082's machine model (`mach.model`) at a type
+/// `T`, the first type parameter:
+///
+/// - `load<T>(p: Ptr<T>) -> T` copies the value at `p`;
+/// - `take<T>(p: Ptr<T>) -> T` moves it out;
+/// - `store<T>(p: Ptr<T>, v: T)` moves `v` in;
+/// - `copy<T>(src: Ptr<T>, dst: Ptr<T>, n: usize)`, ranges apart;
+/// - `move<T>(src: Ptr<T>, dst: Ptr<T>, n: usize)`, ranges may overlap;
+/// - `write_bytes<T>(dst: Ptr<T>, b: u8, n: usize)` sets every byte of `n`
+///   `T`s to `b`;
+/// - `via<T, P>(p: Ptr<T>, c: &P) -> &T` and `via_mut<T, P>(p: Ptr<T>,
+///   c: &mut P) -> &mut T` yield the place at `p` (`ptr.via`).
+///
+/// The core checks the runtime shape only; the contract is `foundation`'s
+/// declaration's, which the Lean machine model justifies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MemOp {
+    Load,
+    Take,
+    Store,
+    Copy,
+    Move,
+    WriteBytes,
+    Via,
+    ViaMut,
+    /// `size_of<T>()` and `align_of<T>()` (RFC 0082 `mach.value`):
+    /// constants of the target, opaque to proofs (D167).
+    SizeOf,
+    AlignOf,
+}
+
 /// The primitive operation a bodyless function is (`core.check.prim`).
 /// Elaboration sets it from the standard library item's language
 /// attribute, and erasure maps it to the machine operation; nothing reads a
@@ -1161,6 +1193,10 @@ pub enum Intrinsic {
     /// parameter, the authority, is lent; Core does not name its type,
     /// which only `std` can build (RFC 0080 D7).
     Abort,
+    /// A memory operation (`mach.model`).
+    Mem {
+        op: MemOp,
+    },
 }
 
 /// The operations on an integer's `W`-bit representation
@@ -1292,8 +1328,8 @@ pub struct StructDecl {
     /// representation. Every field is Phantom (`core.check.phantom`).
     #[serde(default, skip_serializing_if = "terms::omit_false")]
     pub phantom: bool,
-    /// The module whose code sees every field (`mod.vis.default`), when
-    /// some field is not visible everywhere: only a body of that module or
+    /// The module whose code sees the type and every field (`mod.vis.default`), when
+    /// the type or a field is not visible everywhere: only a body of that module or
     /// of one of its descendants builds, unpacks or destructs the struct
     /// (`core.check.sealed`).
     #[serde(default, skip_serializing_if = "terms::omit_none")]
@@ -1482,12 +1518,19 @@ impl Program {
     /// The program with the holes and current values of each body written
     /// in as `fills` resolves them (`elab.hole`).
     pub fn filled(mut self, st: &mut proverb_store::terms::Store, fills: &Fills) -> Program {
-        for (name, fs) in fills {
-            if let Some(b) = self.bodies.find_mut(|b| b.0 == *name) {
-                b.1.fill(st, fs);
-            } else if let Some((_, (_, Some(body)))) = self.erased_fns.find_mut(|b| b.0 == *name) {
-                body.fill(st, fs);
-            }
+        if fills.is_empty() {
+            return self;
+        }
+        // Resolve before mutation so a library prefix stays shared when
+        // every requested body belongs to the client.
+        let functions = functions::Functions::new(&self);
+        let writes: Vec<_> = fills
+            .iter()
+            .filter_map(|(n, fs)| Some((functions.get(n)?.body?.0, fs)))
+            .collect();
+        drop(functions);
+        for (slot, fs) in writes {
+            slot.body_mut(&mut self).fill(st, fs);
         }
         self
     }
@@ -1508,13 +1551,8 @@ impl Program {
             }
         }
         let mut m = Erased(terms::mk::c(st, "$erased", &[]));
-        for (_, b) in &mut self.bodies {
+        for (_, b) in self.function_bodies_mut() {
             b.map(&mut m);
-        }
-        for (_, (_, b)) in &mut self.erased_fns {
-            if let Some(b) = b {
-                b.map(&mut m);
-            }
         }
         self
     }
@@ -1802,6 +1840,8 @@ pub mod erase;
 pub mod error;
 pub mod fill;
 pub mod founded;
+mod functions;
+pub use functions::Functions;
 pub mod ids;
 pub mod kernel;
 pub mod lower;

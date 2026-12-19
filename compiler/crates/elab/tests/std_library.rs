@@ -100,3 +100,50 @@ fn an_unsolved_library_proof_identifies_its_source() {
         "{error}"
     );
 }
+
+/// Replay the whole filled library once, then validate only extensions of
+/// that exact prefix. No search results or checker sessions cross stores.
+#[test]
+fn filled_library_and_source_clients_replay_without_search() {
+    let resolved = resolve(PackageSource::from_example("fn main() {}"));
+    let checked = check_with_locals(&resolved, 1);
+    let mut source = c::new_store();
+    let (library, view) = std_library(&mut source, &resolved, &checked).unwrap();
+    let kernel = c::kernel::LibraryKernel::admit(&mut source, &library).unwrap();
+
+    let mut fresh = c::new_store();
+    let mut replay = library.clone();
+    replay.ids(&mut c::ids::Moved::new(&source, &mut fresh));
+    c::check::check_program(&mut fresh, &replay).expect("filled std without search");
+    let prefix = c::kernel::LibraryKernel::admit(&mut fresh, &replay).unwrap();
+
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../testkit/tests/source-runs/");
+    for name in [
+        "branch-facts.prvb",
+        "contract-holes.prvb",
+        "logic-holes.prvb",
+        "loop-exits.prvb",
+        "matches-facts.prvb",
+        "proof-application.prvb",
+        "where-bound-call.prvb",
+        "size-int-impls.prvb",
+    ] {
+        let text = std::fs::read_to_string(format!("{dir}{name}")).unwrap();
+        let resolved = resolve(PackageSource::from_example(&text));
+        assert_eq!(resolved.errors(), 0, "{name}: {}", resolved.render());
+        let checked = check_with_locals(&resolved, 1);
+        assert_eq!(checked.errors(), 0, "{name}: {}", checked.render(&resolved));
+        let (mut client, _) =
+            chapter13_program_after(&mut source, &resolved, &checked, &view, &library)
+                .unwrap_or_else(|s| panic!("{name}: {}", s.why));
+        if name == "branch-facts.prvb" {
+            // Guard against a vacuous replay if search is enabled by default.
+            assert!(c::check::check_program_over(&mut source, &client, None, &kernel).is_err());
+        }
+        c::check::check_and_fill(&mut source, &mut client, &FactSearch, Some(&kernel), 2)
+            .unwrap_or_else(|e| panic!("{name} filling: {e}"));
+        client.ids(&mut c::ids::Moved::new(&source, &mut fresh));
+        c::check::check_program_over(&mut fresh, &client, None, &prefix)
+            .unwrap_or_else(|e| panic!("{name} replay: {e}"));
+    }
+}

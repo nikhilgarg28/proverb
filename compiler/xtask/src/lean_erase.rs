@@ -253,6 +253,14 @@ impl Canon<'_> {
                 "copyBytes",
                 json!([self.operand(a)?, self.operand(b)?, self.operand(n)?]),
             ),
+            Stmt::MoveBytes(a, b, n) => tagged(
+                "moveBytes",
+                json!([self.operand(a)?, self.operand(b)?, self.operand(n)?]),
+            ),
+            Stmt::SetBytes(a, b, n) => tagged(
+                "setBytes",
+                json!([self.operand(a)?, self.operand(b)?, self.operand(n)?]),
+            ),
             other => return Err(format!("{other:?} has no canonical form")),
         })
     }

@@ -113,6 +113,8 @@ pub struct Loaded {
 /// Source locations, test registration and artifact context remain
 /// available while checking mutates the program and its term store.
 pub struct Metadata {
+    /// Source declarations with a pending body, keyed by Core path.
+    pub pending_std: std::collections::HashMap<String, (usize, Span)>,
     pub files: Vec<SourceFile>,
     pub locations: Vec<Location>,
     pub tests: Vec<crate::testing::Test>,
@@ -543,6 +545,7 @@ pub fn load_in(
         return Ok(Loaded {
             core,
             metadata: Metadata {
+                pending_std: Default::default(),
                 files: vec![],
                 locations: vec![],
                 tests: vec![],
@@ -863,6 +866,29 @@ pub fn load_in(
             .as_ref()
             .map_or_else(proverb_core::chapter13::new_store, |l| l.new_store())
     });
+    // Keep pending declarations separate from trusted bindings. Only
+    // executable preparation knows which instances need a runtime body.
+    let mut pending_std = std::collections::HashMap::new();
+    if options.mode != crate::build_options::Mode::Check || options.test_build {
+        for (i, f) in checked.sigs.fns.iter().enumerate() {
+            let file = resolved.world.file(f.file);
+            if resolved.world.in_std(file.module)
+                && file
+                    .parsed
+                    .tree
+                    .node(f.node)
+                    .child(proverb_syntax::Kind::Block)
+                    .is_some_and(proverb_resolve::to_come)
+            {
+                let name = proverb_types::typed_out::fn_path(
+                    &resolved,
+                    &checked.sigs,
+                    proverb_types::FnId(i as u32),
+                );
+                pending_std.insert(name, (f.file.0 as usize, f.name_span));
+            }
+        }
+    }
     let mut trust_origins = std::collections::HashMap::new();
     if options.trust_report.is_some() && library.is_some() {
         for (i, f) in checked.sigs.fns.iter().enumerate() {
@@ -1004,6 +1030,7 @@ pub fn load_in(
             },
         },
         metadata: Metadata {
+            pending_std,
             files: source_files(resolved),
             locations,
             tests,

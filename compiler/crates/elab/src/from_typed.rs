@@ -2453,13 +2453,6 @@ fn elaborate_program_over(
                     sig_holes,
                     unwritten,
                 } = *f;
-                if !sig_holes.is_empty() {
-                    sigs.push(PendingSig {
-                        slot: p.fns.len(),
-                        file: d.file,
-                        holes: sig_holes,
-                    });
-                }
                 prims.extend(ps);
                 for (name, value) in strings {
                     p.statics.push(c::StaticDecl {
@@ -2486,6 +2479,14 @@ fn elaborate_program_over(
                     let (signature, body) = *pair;
                     p.fns.push((restate::name(&name), signature));
                     p.bodies.push((restate::name(&name), body));
+                }
+                // A restatement adapter occupies the preceding slot.
+                if !sig_holes.is_empty() {
+                    sigs.push(PendingSig {
+                        slot: p.fns.len(),
+                        file: d.file,
+                        holes: sig_holes,
+                    });
                 }
                 p.fns.push((name, sig));
             }
@@ -11189,6 +11190,17 @@ impl<'a> Body<'a> {
                     if self.tys.value_entry(g.ty) {
                         values.push(g);
                         value_slots.push(first + *slot);
+                    } else if matches!(self.tys.d.ty(g.ty), t::Ty::Proof(_)) {
+                        // Bind before removing value slots, while positions
+                        // still match the source contract.
+                        let Some(name) = binds.get_mut(first + *slot) else {
+                            return unsupported(
+                                e.node,
+                                "a proof outside the immediate call outputs",
+                            );
+                        };
+                        *name = self.local(g.local);
+                        self.contract.push(g.local);
                     }
                 }
                 value_slots.sort_unstable();

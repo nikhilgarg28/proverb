@@ -1,0 +1,8 @@
+exit: 1
+error[P0312]: no fact in scope proves what this needs
+ --> app/main.prvb:2:53
+  |
+2 | fn twice<T: Add<T, Output = T> + Copy>(x: T) -> T { x + x }
+  |                                                     ^^^^^ here
+help: Establish the fact before this point with `needs` or an `assert`, or pass its proof.
+

@@ -1251,6 +1251,31 @@ impl Lower<'_, '_> {
                 self.b.ins().jump(done, &[]);
                 self.b.switch_to_block(done);
             }
+            Stmt::MoveBytes(dst, src, n) => {
+                let dst = self.operand(dst).value;
+                let src = self.operand(src).value;
+                let n = self.operand(n).value;
+                // As for `CopyBytes`: libc requires valid pointers at length zero.
+                let copy = self.b.create_block();
+                let done = self.b.create_block();
+                self.b.ins().brif(n, copy, &[], done, &[]);
+                self.b.switch_to_block(copy);
+                self.b.call_memmove(self.shared.target, dst, src, n);
+                self.b.ins().jump(done, &[]);
+                self.b.switch_to_block(done);
+            }
+            Stmt::SetBytes(dst, b, n) => {
+                let dst = self.operand(dst).value;
+                let b = self.operand(b).value;
+                let n = self.operand(n).value;
+                let set = self.b.create_block();
+                let done = self.b.create_block();
+                self.b.ins().brif(n, set, &[], done, &[]);
+                self.b.switch_to_block(set);
+                self.b.call_memset(self.shared.target, dst, b, n);
+                self.b.ins().jump(done, &[]);
+                self.b.switch_to_block(done);
+            }
             Stmt::Block(ss) => {
                 for &s in ss {
                     if !self.stmt(s)? {
@@ -1418,7 +1443,31 @@ impl Lower<'_, '_> {
                 self.operand(&Operand::Unit)
             }
             Binding::ReadU32 | Binding::TakeU32 => self.load(args[0].value, self.f.result),
-            Binding::FreeU32 => {
+            Binding::AlignedAlloc => {
+                // C11 takes only a nonzero multiple of the alignment as the
+                // size; any block of at least the size asked for meets the
+                // contract.
+                let one = self.b.ins().iconst(types::I64, 1);
+                let zero = self.b.ins().icmp_imm_u(IntCC::Equal, args[1].value, 0);
+                let n = self.b.ins().select(zero, one, args[1].value);
+                let mask = self.b.ins().iadd_imm_s(args[0].value, -1);
+                let (sum, over) = self.b.ins().uadd_overflow(n, mask);
+                let fits = self.b.ins().icmp_imm_u(IntCC::Equal, over, 0);
+                self.require(fits, 5);
+                let keep = self.b.ins().bnot(mask);
+                let size = self.b.ins().band(sum, keep);
+                let ptr = self.raw_call(
+                    &self.shared.imports.expect("AOT runtime").aligned_alloc,
+                    &[args[0].value, size],
+                )[0];
+                let present = self.b.ins().icmp_imm_s(IntCC::NotEqual, ptr, 0);
+                self.require(present, 5);
+                Value {
+                    ty: self.f.result,
+                    value: ptr,
+                }
+            }
+            Binding::Free => {
                 self.raw_call(
                     &self.shared.imports.expect("AOT runtime").free,
                     &[args[0].value],

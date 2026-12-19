@@ -154,9 +154,7 @@ pub(crate) struct Cx<'p> {
     pub(crate) st: &'p proverb_store::terms::Store,
     pub(crate) structs: FxMap<&'p str, &'p c::StructDecl>,
     pub(crate) enums: FxMap<&'p str, &'p c::EnumDecl>,
-    /// The runtime functions: those of `fns` not marked erased.
-    pub(crate) fns: FxMap<&'p str, &'p c::FnSig>,
-    pub(crate) bodies: FxMap<&'p str, &'p c::Stmt>,
+    functions: c::Functions<'p>,
     /// The runtime statics, in declaration order: an IR static's index is
     /// its position here.
     pub(crate) statics: Vec<RuntimeStatic<'p>>,
@@ -176,6 +174,13 @@ pub(crate) struct RuntimeStatic<'p> {
 }
 
 impl<'p> Cx<'p> {
+    fn signature(&self, name: &str) -> Option<&'p c::FnSig> {
+        Some(self.functions.runtime(name)?.0)
+    }
+    fn body(&self, name: &str) -> Option<&'p c::Stmt> {
+        self.functions.runtime(name)?.1
+    }
+
     /// `usize` of the target: the type of sizes, offsets and indexes.
     pub(crate) fn usize_rty(&self) -> ty::RTy {
         ty::RTy::Size {
@@ -208,13 +213,7 @@ impl<'p> Cx<'p> {
             target,
             structs: p.structs.iter().map(|d| (d.name.as_str(), d)).collect(),
             enums: p.enums.iter().map(|d| (d.name.as_str(), d)).collect(),
-            fns: p
-                .fns
-                .iter()
-                .filter(|(_, s)| !s.erased)
-                .map(|(n, s)| (n.as_str(), s))
-                .collect(),
-            bodies: p.bodies.iter().map(|(n, b)| (n.as_str(), b)).collect(),
+            functions: c::Functions::new(p),
             statics: vec![],
             static_ids: FxMap::default(),
             constraints: Default::default(),
@@ -441,7 +440,7 @@ impl Specialization {
         match self {
             Specialization::AlwaysSpecialize => Compile::Specialized,
             Specialization::AlwaysShare => Compile::Shared,
-            Specialization::Threshold(n) => match cx.bodies.get(name) {
+            Specialization::Threshold(n) => match cx.body(name) {
                 Some(body) if statement_count(body) > n => Compile::Shared,
                 _ => Compile::Specialized,
             },

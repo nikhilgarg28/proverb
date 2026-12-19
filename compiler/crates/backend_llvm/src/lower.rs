@@ -775,6 +775,22 @@ impl Lower<'_> {
                     "call void @llvm.memmove.p0.p0.i64(ptr {dst}, ptr {src}, i64 {n}, i1 false)"
                 ));
             }
+            Stmt::MoveBytes(dst, src, n) => {
+                let dst = self.operand(&dst).v;
+                let src = self.operand(&src).v;
+                let n = self.operand(&n).v;
+                self.ins(format!(
+                    "call void @llvm.memmove.p0.p0.i64(ptr {dst}, ptr {src}, i64 {n}, i1 false)"
+                ));
+            }
+            Stmt::SetBytes(dst, b, n) => {
+                let dst = self.operand(&dst).v;
+                let b = self.operand(&b).v;
+                let n = self.operand(&n).v;
+                self.ins(format!(
+                    "call void @llvm.memset.p0.i64(ptr {dst}, i8 {b}, i64 {n}, i1 false)"
+                ));
+            }
             Stmt::Block(ss) => {
                 for s in ss {
                     if !self.stmt(s) {
@@ -1049,7 +1065,34 @@ pub(crate) fn function(
                 }
             }
             Binding::ReadU32 | Binding::TakeU32 => l.load(&args[0].v, f.result),
-            Binding::FreeU32 => {
+            Binding::AlignedAlloc => {
+                // C11 takes only a nonzero multiple of the alignment as the
+                // size; any block of at least the size asked for meets the
+                // contract.
+                let zero = l.expr(format!("icmp eq i64 {}, 0", args[1].v));
+                let n = l.expr(format!("select i1 {zero}, i64 1, i64 {}", args[1].v));
+                let mask = l.expr(format!("sub i64 {}, 1", args[0].v));
+                let pair = l.expr(format!(
+                    "call {{ i64, i1 }} @llvm.uadd.with.overflow.i64(i64 {n}, i64 {mask})"
+                ));
+                let over = l.expr(format!("extractvalue {{ i64, i1 }} {pair}, 1"));
+                let fits = l.expr(format!("xor i1 {over}, true"));
+                l.require(&fits, 5);
+                let sum = l.expr(format!("extractvalue {{ i64, i1 }} {pair}, 0"));
+                let keep = l.expr(format!("xor i64 {mask}, -1"));
+                let size = l.expr(format!("and i64 {sum}, {keep}"));
+                let ptr = l.expr(format!(
+                    "call ptr @aligned_alloc(i64 {}, i64 {size})",
+                    args[0].v
+                ));
+                let ok = l.expr(format!("icmp ne ptr {ptr}, null"));
+                l.require(&ok, 5);
+                Val {
+                    ty: f.result,
+                    v: ptr,
+                }
+            }
+            Binding::Free => {
                 l.ins(format!("call void @free(ptr {})", args[0].v));
                 Val {
                     ty: f.result,
