@@ -1,6 +1,6 @@
 # RFC 0085: The basics in `foundation`, and one value type for memory
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/foundation-basics.md
 - **Supersedes:** none
 
