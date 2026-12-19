@@ -1245,6 +1245,7 @@ pub fn load_in(
         if let (Some(next), Some((_, state))) = (reuse.resident, session.as_mut()) {
             timings.stages.push(serde_json::json!({
                 "stage": "resident-bodies", "ms": 0.0, "hits": next.hits,
+                "restart_recipes":next.restart_recipes,"restart_loaded":next.restart_loaded,
                 "restart_pages":next.restart_pages,"restart_matches":next.restart_matches,"restart_writes":next.restart_writes,
                 "retained_bytes": next.bytes, "source_bytes": next.source_bytes(),
                 "signature_hits": next.signature_hits,

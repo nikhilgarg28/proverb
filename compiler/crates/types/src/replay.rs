@@ -120,6 +120,8 @@ pub struct ResidentBodies {
     pub(crate) snapshot: Option<crate::Snapshot>,
     pub visited: usize,
     pub restart_matches: usize,
+    pub restart_recipes: usize,
+    pub restart_loaded: usize,
     pub restart_writes: usize,
     pub restart_pages: usize,
     pub relocated_exports: usize,
@@ -285,14 +287,36 @@ impl BodyInputs {
     }
 }
 
-#[derive(Serialize, Deserialize)]
 pub(crate) struct Candidate {
     pub archive: Identity,
     pub slot: Identity,
     pub content: Revision,
     pub keys: Vec<crate::keys::Key>,
     pub revision: Revision,
-    pub wire: Vec<u8>,
+    pub wire: std::sync::Arc<Payload>,
+}
+
+/// Only the unnumbered body is shared. Every user supplies its own
+/// read set, target-specific remapping and declaration-relative origin.
+pub(crate) struct Payload {
+    pub bytes: Vec<u8>,
+    template: Option<Box<std::sync::OnceLock<Option<CheckedBody>>>>,
+}
+
+impl Payload {
+    pub fn new(bytes: Vec<u8>, shared: bool) -> Self {
+        Self {
+            bytes,
+            template: shared.then(Box::default),
+        }
+    }
+    pub fn read(&self) -> Option<CheckedBody> {
+        let parse = || postcard::from_bytes(&self.bytes).ok();
+        match &self.template {
+            Some(cell) => cell.get_or_init(parse).clone(),
+            None => parse(),
+        }
+    }
 }
 
 impl Candidate {
@@ -1239,8 +1263,8 @@ impl Naming {
     }
 }
 
-#[derive(Serialize, Deserialize)]
-struct CheckedBody {
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct CheckedBody {
     exposure: Vec<crate::exposure::Use>,
     /// the declarations named, by identity
     names: Vec<Identity>,
@@ -1512,7 +1536,7 @@ pub(crate) fn decode_body(
     current: &crate::keys::Current<'_>,
     file: FileId,
     decl: Node<'_>,
-    wire: &[u8],
+    portable: CheckedBody,
 ) -> Option<FnResult> {
     let CheckedBody {
         exposure,
@@ -1533,7 +1557,7 @@ pub(crate) fn decode_body(
         implementations,
         warnings,
         logical,
-    } = postcard::from_bytes(wire).ok()?;
+    } = portable;
     if !arena.standalone() {
         return None;
     }
@@ -2029,7 +2053,7 @@ fn scheduling_matches_questions_and_answers_only_while_resident() {
             content: [content; 32],
             keys: vec![crate::keys::Key::ImplsOfTrait([key; 32])],
             revision: [answer; 32],
-            wire: vec![],
+            wire: Arc::new(Payload::new(vec![], false)),
         })
     };
     let hint = |c: &Arc<Candidate>| BodyInputs(Arc::downgrade(c));
