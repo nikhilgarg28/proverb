@@ -2290,7 +2290,8 @@ def scopeCases : List TraitCase :=
         (.enter "tag" { callee := .fn "begin" } "held" "key" pin facts rest), expect }
   [ case_ "enter binds key before result and exits" endCall "ok",
     case_ "release without exit" release "core.check.enter.pinned",
-    case_ "another exit with the same signature" (finish "other_exit" (v "key")) "core.check.enter.pinned",
+    case_ "a function with the exit's signature that the implementation does not name"
+      (finish "other_exit" (v "key")) "core.check.hold",
     case_ "exit at another index" (finish "begin_exit" (.nat 0)) "core.check.enter.pinned",
     case_ "an ordinary call moves the pinned place" (finish "consume" (v "key")) "core.check.hold",
     case_ "an exit whose signature is not the trait's" endCall "core.check.trait"
