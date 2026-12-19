@@ -715,10 +715,14 @@ impl Body<'_> {
     /// the rest is the returned value (`core.check.logical-results`).
     pub(super) fn return_results(&mut self, e: &t::Expr) -> R<()> {
         let k = self.leading_results;
-        // a call with the same result: it binds its logical results to this
-        // function's own names, which the types of its value and its
-        // permissions then name as the signature does
-        if let t::ExprKind::Call { .. } = &e.kind {
+        // a call with the same result: its logical results are this
+        // function's, as the call binds them
+        if let t::ExprKind::Call { .. } = &e.kind
+            && let Some(ret) = self.ret_ty.clone()
+        {
+            // the call binds its logical results to this function's own
+            // names, so the permissions it gives are the ones this
+            // function's `gives` names
             self.call_results = self.logical_results.clone();
             let r = self.rval(e)?;
             if self.ended() {
@@ -734,7 +738,16 @@ impl Body<'_> {
                     t: self.id(&c::TmTree::Var { x }),
                 })
                 .collect();
-            let ty = self.ty(e)?;
+            // the call's value: the result's first part when the values
+            // `gives` returns are parts beside it (`fn.contract.entries`)
+            let ty = match self.at_given_results(ret) {
+                c::Ty::Tuple { mut elems, .. }
+                    if self.gives.iter().any(|g| self.tys.value_entry(g.ty)) =>
+                {
+                    elems.swap_remove(0)
+                }
+                ty => ty,
+            };
             let x = self.temp(ty.clone());
             self.write_at(e.node, c::Place::Loc { x: x.clone() }, r);
             let o = if self.copy(&ty) {
