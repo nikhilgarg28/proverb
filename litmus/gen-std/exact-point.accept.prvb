@@ -1,0 +1,9 @@
+//~ question: Can a structural relation on exact logical fields derive exactness?
+//~ spec: gen.std.exact-equiv
+//~ rfc: 0075
+
+use std::logical::{PartialEquiv, Equiv, ExactEquiv};
+#[derive(Logical, Copy, PartialEquiv, Equiv, ExactEquiv)]
+struct Point { x: Nat, y: Nat }
+
+logic fn same(a: Point, b: Point) -> Prop { a == b }
