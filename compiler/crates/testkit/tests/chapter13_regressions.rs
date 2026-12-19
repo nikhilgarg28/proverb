@@ -1333,6 +1333,19 @@ fn an_erased_call_can_supply_the_owned_return_directly() {
 }
 
 #[test]
+fn shared_tuple_entries_borrow_components_without_consuming_them() {
+    let source = "use std::lifetime::{Alive, Lifetime};
+        fn pair<k: Lifetime, j: Lifetime>() needs(&(Alive<k>, (), Alive<j>)) {}
+        fn gather<k: Lifetime, j: Lifetime>() needs(&Alive<k>) {
+            pair<k, k>();
+            pair<k, k>();
+        }";
+    expect_accepted(source);
+    expect_source_error(&source.replace("pair<k, k>();", "pair<k, j>();"), "P0224");
+    expect_source_error(&source.replace("needs(&(", "needs(&mut ("), "P0224");
+}
+
+#[test]
 fn shared_tuple_lookup_compares_each_nested_lifetime_index() {
     let source = "use std::lifetime::{Alive, Lifetime};
         fn pair<k: Lifetime, j: Lifetime>() needs(&(Alive<k>, (Alive<j>, ()))) {}

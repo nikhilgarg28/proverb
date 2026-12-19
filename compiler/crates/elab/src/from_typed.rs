@@ -10343,6 +10343,29 @@ impl<'a> Body<'a> {
                 Some(x) => written[slot].then_some(*x),
                 None => self.find_entry(node, *ty, *m, &used)?,
             };
+            // Prefer a whole place. Only an omitted shared entry may
+            // borrow separate components, including the same place twice.
+            if local.is_none()
+                && explicit.is_none()
+                && *m == t::Mode::Shr
+                && let t::Ty::Tuple(parts) = self.tys.d.ty(*ty)
+                && !parts.is_empty()
+            {
+                let mut ps = Vec::with_capacity(parts.len());
+                for part in parts.clone() {
+                    if self.tys.unit_entry(part) {
+                        ps.push(self.unit_place());
+                    } else {
+                        let Some(x) = self.find_entry(node, part, t::Mode::Shr, &used)? else {
+                            return Err(self.tys.missing_entry(node, *ty));
+                        };
+                        used.push((x, t::Mode::Shr));
+                        ps.push(self.entry_place(x));
+                    }
+                }
+                out[slot] = Some(c::Arg::Shrs { ps });
+                continue;
+            }
             // an omitted unit entry: `()` by value, or a fresh unit
             // temporary of its own for a borrow (`fn.contract.unit`)
             if local.is_none() && self.tys.unit_entry(*ty) {
@@ -10350,9 +10373,7 @@ impl<'a> Body<'a> {
                 out[slot] = Some(match m {
                     t::Mode::Val => c::Arg::Val { o: unit },
                     t::Mode::Shr | t::Mode::Mut => {
-                        let u = self.temp(c::Ty::unit());
-                        let p = c::Place::Loc { x: u };
-                        self.write(p.clone(), c::RVal::Use { o: unit });
+                        let p = self.unit_place();
                         if *m == t::Mode::Shr {
                             c::Arg::Shr { p }
                         } else {
@@ -10366,12 +10387,7 @@ impl<'a> Body<'a> {
                 return Err(self.tys.missing_entry(node, *ty));
             };
             used.push((local, *m));
-            let p = match self.aliases.get(&local) {
-                Some(p) => p.clone(),
-                None => c::Place::Loc {
-                    x: self.local(local),
-                },
-            };
+            let p = self.entry_place(local);
             let copied = *m == t::Mode::Val && {
                 let cty = self.tys.ty(self.st, node, *ty)?;
                 self.copy(&cty)
@@ -10396,6 +10412,28 @@ impl<'a> Body<'a> {
         }
         self.lent = used.split_off(held);
         Ok(out.into_iter().flatten().collect())
+    }
+
+    fn entry_place(&self, local: t::LocalId) -> c::Place {
+        self.aliases
+            .get(&local)
+            .cloned()
+            .unwrap_or_else(|| c::Place::Loc {
+                x: self.local(local),
+            })
+    }
+
+    fn unit_place(&mut self) -> c::Place {
+        let p = c::Place::Loc {
+            x: self.temp(c::Ty::unit()),
+        };
+        self.write(
+            p.clone(),
+            c::RVal::Use {
+                o: c::Operand::Const { c: c::Const::Unit },
+            },
+        );
+        p
     }
 
     /// The local in scope, not moved out, of exactly the type `ty`, that
