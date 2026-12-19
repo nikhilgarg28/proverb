@@ -239,6 +239,27 @@ def modelTraitMember (w : World) (name : String) : Option Nat := do
   let key ← w.lang.get? "model"
   ((w.traitMembers[key]?).getD #[]).find? (fun i => w.fns[i]!.name == name)
 
+/-- `actual` is `pattern` with its parameters replaced, the replacements
+recorded. -/
+partial def matchTy (p a : Ty) (sub : Array (Option Ty)) : Option (Array (Option Ty)) :=
+  let lists (ps as : List Ty) : Option (Array (Option Ty)) :=
+    if ps.length != as.length then none
+    else (ps.zip as).foldlM (fun sub (p, a) => matchTy p a sub) sub
+  match p, a with
+  | .param i, _ =>
+    match sub[i]? with
+    | some none => some (sub.set! i (some a))
+    | some (some t) => if t == a then some sub else none
+    | none => none
+  | .tuple ps, .tuple as => lists ps as
+  | .adt x ps, .adt y as => if x == y then lists ps as else none
+  | .assoc x m ps, .assoc y n as => if x == y && m == n then lists ps as else none
+  | .ptr p, .ptr a | .snap p, .snap a | .slice p, .slice a => matchTy p a sub
+  | .array p n, .array a m => if n == m then matchTy p a sub else none
+  | .lent p x, .lent a y => if x == y then matchTy p a sub else none
+  | .fnPtr ps r x, .fnPtr as q y => if x == y then (lists ps as).bind (matchTy r q ·) else none
+  | _, _ => if p == a then some sub else none
+
 mutual
 /-- Each projection in a type whose implementation is a single
 non-generic one, or the one the function is in, replaced by the value
@@ -260,6 +281,19 @@ partial def directProjection (w : World) (s : FnSig) : Nat → Ty → Ty
         let heads := w.instances.filter fun i => (i.generics.isEmpty || own i) && i.application == goal
         let value := match heads.toList with
           | [i] => implAssociatedValue w i member
+          | _ => none
+        -- a type's model through the one generic `Model` implementation
+        -- whose head it matches (`types.logical.model.replace`), as the
+        -- trait solver selects it: `ModelOf<Ref<k, T>>` is `ModelOf<T>`
+        let value := value.orElse fun _ =>
+          if w.lang.get? "model" != some key || !rest.isEmpty then none else
+          let matched := w.instances.toList.filterMap fun i =>
+            if i.application.key != key || i.generics.isEmpty then none else
+            (matchTy i.application.receiver receiver
+              (Array.replicate i.generics.size none)).map (i, ·)
+          match matched with
+          | [(i, sub)] => (implAssociatedValue w i member).map
+              (·.subst (sub.map (·.getD .unknown)))
           | _ => none
         -- a type no `Model` implementation replaces has its structural model
         let value := value.orElse fun _ =>
@@ -4732,27 +4766,6 @@ def unfoldAccess (w : World) (s : FnSig) (c : Nat) (callee : FnSig) : B Unit := 
   let mine := if s.traitOwner.isNone then s.owner.bind unfoldHead else none
   if !(head.isSome && mine == head) then report "P0250" c
   else if !inModuleOf w file here then report "P0250" c
-
-/-- `actual` is `pattern` with its parameters replaced, the replacements
-recorded. -/
-partial def matchTy (p a : Ty) (sub : Array (Option Ty)) : Option (Array (Option Ty)) :=
-  let lists (ps as : List Ty) : Option (Array (Option Ty)) :=
-    if ps.length != as.length then none
-    else (ps.zip as).foldlM (fun sub (p, a) => matchTy p a sub) sub
-  match p, a with
-  | .param i, _ =>
-    match sub[i]? with
-    | some none => some (sub.set! i (some a))
-    | some (some t) => if t == a then some sub else none
-    | none => none
-  | .tuple ps, .tuple as => lists ps as
-  | .adt x ps, .adt y as => if x == y then lists ps as else none
-  | .assoc x m ps, .assoc y n as => if x == y && m == n then lists ps as else none
-  | .ptr p, .ptr a | .snap p, .snap a | .slice p, .slice a => matchTy p a sub
-  | .array p n, .array a m => if n == m then matchTy p a sub else none
-  | .lent p x, .lent a y => if x == y then matchTy p a sub else none
-  | .fnPtr ps r x, .fnPtr as q y => if x == y then (lists ps as).bind (matchTy r q ·) else none
-  | _, _ => if p == a then some sub else none
 
 /-- What the bounds of each implementation a requirement is met by fix,
 `impl<I: Tr<N = U>> ..`, holds at the arguments it is used at. -/

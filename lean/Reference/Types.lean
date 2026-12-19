@@ -736,6 +736,17 @@ def logicalBound (w : World) (d : RDef) (fuel : Nat) : Bool :=
         | some target => logicalBound w target fuel
   | _, _ => false
 
+/-- Whether `name` is an associated type that the trait enclosing node `n`
+declares `Logical` (`type Key: Logical;`), so `Self::Key` names a logical
+type there. -/
+def logicalMember (w : World) (fi : Nat) (n : Nat) (name : String) : Bool :=
+  let f := w.files[fi]!.src
+  (Array.range n).any fun t =>
+    f.kind t == "TraitItem" && n < f.elems[t]!.next &&
+    ((f.child t "ItemList").map fun l => (f.nodes l).any fun c =>
+      f.kind c == "TypeItem" && (f.child c "Ident").map f.text == some name &&
+        hasClass w fi c "Logical").getD false
+
 def genericsOf (w : World) (fi : Nat) (n : Nat) : Array Generic :=
   let tf := w.files[fi]!
   let f := tf.src
@@ -744,10 +755,16 @@ def genericsOf (w : World) (fi : Nat) (n : Nat) : Array Generic :=
   | none => old
   | some g => old.map fun generic =>
     let parameter := (f.nodes g).find? (fun p => f.child p "Ident" == some generic.decl)
+    -- a parameter of a logical type: one that is, or an associated type
+    -- the enclosing trait declares `Logical` (`k: Self::Key`)
+    let logicalAssoc := logicalMember w fi n
     let logical := parameter.any fun p => ((f.child p "Bounds").map fun bs =>
       (f.nodes bs).any fun b => (f.nodes b).any fun p =>
-        ((segments f p).1.back?.bind (fun t => tf.names[t]?)).any
-          (fun d => logicalBound w d (w.kinds.size + 1))).getD false
+        let last := (segments f p).1.back?
+        (last.bind (fun t => tf.names[t]?)).any fun d =>
+          match d with
+          | .member => last.any fun t => logicalAssoc (f.text t)
+          | d => logicalBound w d (w.kinds.size + 1)).getD false
     -- bounded `Closed`: each argument names nothing of its context
     -- (`gen.any.closed`)
     let closed := parameter.any fun p => ((f.child p "Bounds").map fun bs =>
@@ -1631,8 +1648,16 @@ def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : 
     | none => (Mode.val, unit, [])
     | some r => match f.child r "NamedRet" with
       | some nr =>
+        -- a named result of a logical associated type of the enclosing
+        -- trait (`k: Self::Key`) is a logical result of a run-time
+        -- function (`fn.result.logical`): it is no part of the value
+        let memberResult (t : Nat) : Bool :=
+          !f.has n "Logic" && f.kind t == "PathType" &&
+          (let last := (segments f t).1.back?
+           (last.bind (tf.names[·]?)) == some .member &&
+             last.any fun tok => logicalMember w fi n (f.text tok))
         let parts := (f.nodes nr).filterMap fun p =>
-          (f.nodes p).find? (fun c => isType (f.kind c))
+          ((f.nodes p).find? (fun c => isType (f.kind c))).filter (!memberResult ·)
         let values := parts.toList.map fun t =>
           let (mode, ty) := modeTy w sc t
           (mode, ty)
