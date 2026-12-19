@@ -1,0 +1,19 @@
+//~ exit 4
+// A scope of a type parameter whose `Inside` is left abstract: the
+// pattern's type is `S::Inside` at the block's key (`gen.assoc`,
+// `ops.using`), and the block holds what entering states.
+use std::lifetime::Scope;
+
+fn inside<S: Scope>(s: &S) -> u32 {
+    using s as x {
+        prove!(S::entered(s, x));
+        4u32
+    }
+}
+
+// A projection at one index argument is that type there.
+fn keep<S: Scope, k: S::Key>(x: S::Inside<{k}>) -> S::Inside<{k}> {
+    x
+}
+
+fn main() -> u32 { 4u32 }
