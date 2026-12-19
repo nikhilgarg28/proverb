@@ -1,0 +1,21 @@
+// Seven-tap symmetric image filter.
+pub extern fn bench(n: u32) -> u32 {
+    let mut data = [0u32; 6144];
+    let mut i = 0usize;
+    while i < 6144 {
+        let x = (i as u32).wrapping_mul(n);
+        data[i] = (x ^ (x >> 13)) >> 24;
+        i = i + 1;
+    }
+    let mut sum = 0u32;
+    i = 0;
+    while i < 6138 {
+        let a = data[i].wrapping_add(data[i + 6]);
+        let b = data[i + 1].wrapping_add(data[i + 5]);
+        let c = data[i + 2].wrapping_add(data[i + 4]);
+        let y = a.wrapping_add(b.wrapping_mul(2)).wrapping_add(c.wrapping_mul(3));
+        sum = sum.wrapping_add(y.wrapping_add(data[i + 3].wrapping_mul(4)) >> 4);
+        i = i + 1;
+    }
+    sum
+}

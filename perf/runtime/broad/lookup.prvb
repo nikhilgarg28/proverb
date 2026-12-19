@@ -1,0 +1,35 @@
+// Lower bound with random, ascending or repeated queries.
+pub extern fn bench(n: u32) -> u32 {
+    let mut table = [0u32; 4096];
+    let mut i = 0usize;
+    let stride = (n % 3) + 2;
+    while i < 4096 {
+        table[i] = (i as u32).wrapping_mul(stride);
+        i = i + 1;
+    }
+    let mut total = 0u32;
+    let mut seed = n;
+    let mode = n >> 24;
+    i = 0;
+    while i < 8192 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let mut key = seed >> 18;
+        if mode == 1 { key = (i as u32).wrapping_mul(2); }
+        if mode == 2 { key = n % 8192; }
+        let mut left = 0usize;
+        let mut right = 4096usize;
+        while left < right {
+            let mid = left.wrapping_add(right) >> 1;
+            if mid < 4096 {
+                if table[mid] < key {
+                    left = mid + 1;
+                } else {
+                    right = mid;
+                }
+            }
+        }
+        total = total.wrapping_add(u32::truncate(left));
+        i = i + 1;
+    }
+    total
+}
