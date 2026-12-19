@@ -1829,12 +1829,34 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     let pat := parts.find? (fun c => isPatternKind (f.kind c))
     let values := parts.filter (fun c => some c != pat && f.kind c != "UsingKey")
     let some head := values[0]? | return .unknown
-    if f.kind head == "MethodCall" then
-      unsupported "using with a method head requires the lending or scope protocol"
-      return .unknown
-    let t ← expr head none
-    let _ ← unify t .unknown
-    if let some p := pat then pattern p .unknown .val
+    -- each place the head names must be one (`ops.using`, `P0220`); a
+    -- parenthesized list of two or more is a tuple of places
+    -- (`ops.using.head`). Whether each is a scope is the trait solver's
+    -- question, which this reference does not ask.
+    let comps := if f.kind head == "TupleExpr" && (f.nodes head).size >= 2 then f.nodes head else #[head]
+    let mut placed := true
+    -- what each component binds: an error where it names no place
+    let mut inside : List Ty := []
+    for c in comps do
+      let t ← expr c none
+      let _ ← unify t .unknown
+      if f.kind c == "RefExpr" || f.kind c == "CallExpr" || f.kind c == "MethodCall" then
+        -- a reference names the place it refers to, by its type
+        unsupported "using with a reference head requires the scope protocol"
+        placed := false
+        inside := inside ++ [.unknown]
+      else if !(← isPlaceExpr c) then
+        report "P0220" c
+        placed := false
+        inside := inside ++ [.error]
+      else
+        inside := inside ++ [.unknown]
+    if placed then
+      unsupported "using with a place head requires the scope protocol"
+    let bound : Ty := match inside with
+      | [t] => t
+      | ts => .tuple ts
+    if let some p := pat then pattern p bound .val
     let some body := values[1]? | return .error
     exprR body exp res
   | "ForExpr" => forExpr n exp

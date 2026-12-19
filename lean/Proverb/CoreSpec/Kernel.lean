@@ -2075,7 +2075,9 @@ def scopeContext (P : Program) : List (String × KTy) :=
         (t.assocs.flatMap fun N =>
           match t.assocIndexTys N (.param a.name) with
           | [] => typeVarContext (assocName a.name b.trait N)
-          | As => indexedVarContext (assocName a.name b.trait N) (As.map (image P))) ++
+          -- its indices are logical values, of their types' models, as
+          -- the trait's interface takes them
+          | As => indexedVarContext (assocName a.name b.trait N) (As.map (modelImage P))) ++
           [(dictName a.name b.trait,
             .ty (t.dictTy (.var (modelName a.name)) (b.args.map (modelImage P)) models))]
       | none => []
@@ -3437,7 +3439,7 @@ def Program.implsOk (P : Program) : Chk Unit := do
       -- an associated type with logical parameters is a function of them
       let assocModel (N : String) : KTm :=
         let T := (i.assocTys.lookup N).getD .never
-        let As := (t.assocIndexTys N i.ty).map (image P)
+        let As := (t.assocIndexTys N i.ty).map (modelImage P)
         let bs := (i.assocBinders.lookup N).getD []
         let σ := bs.zipIdx.map fun (b, j) => (b, KTm.bound (bs.length - 1 - j))
         As.foldr (fun A body => .lam A body) (modelImage P (T.subst [] (KTm.subst σ) (KTy.subst σ)))

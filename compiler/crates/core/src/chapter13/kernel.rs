@@ -3265,7 +3265,11 @@ impl<'p> Kernel<'p> {
                         if as_.is_empty() {
                             out.extend(type_var_context(st, v));
                         } else {
-                            let as_: Vec<Tm> = as_.iter().map(|u| self.image(st, u)).collect();
+                            // its indices are logical values, of their
+                            // types' models, as the trait's interface
+                            // takes them
+                            let as_: Vec<Tm> =
+                                as_.iter().map(|u| self.model_image(st, u)).collect();
                             out.extend(indexed_var_context(st, v, &as_));
                         }
                     }
