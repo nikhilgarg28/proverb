@@ -81,8 +81,11 @@ assigns program-wide numbers only at link time. It also expands witness
 tables and checks the whole erasure. For a linked subset, `Request::collect`
 places the requested instance at function slot zero and follows calls,
 table entries and named data imports. It gives reachable statics dense
-slots in discovery order. Neither this subset nor a single local body
-authorizes execution. The driver still requires whole-target validation.
+slots in discovery order. `Erasure::collect_roots` starts the same walk
+from a list of concrete function names. Each distinct root takes one
+slot in first-request order, before any imports. Unknown names and open
+generics fail the request. The empty list produces an empty selection.
+The driver still requires whole-target validation before execution.
 
 Chapter 13 uses the same lowering for a single checked request and eager
 collection. The [scheduler](../work/src/lib.rs) publishes results in input

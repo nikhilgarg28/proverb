@@ -8,7 +8,10 @@ mod verify;
 use proverb_erase::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, OnceLock};
-pub use unit::{ImageData, ImageDataKey, Unit, UnitCatalog, UnitPlan, UnitRequest, image_symbol};
+pub use unit::{
+    ImageData, ImageDataKey, ImageDefinition, Unit, UnitCatalog, UnitPlan, UnitRequest,
+    image_symbol,
+};
 pub use verify::verify;
 
 #[derive(Clone, Debug)]

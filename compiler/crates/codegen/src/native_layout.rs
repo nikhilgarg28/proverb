@@ -1,7 +1,7 @@
 use crate::Result;
 use proverb_erase::{Program, Type, TypeId};
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Layout {
     pub size: u32,
     pub align: u32,

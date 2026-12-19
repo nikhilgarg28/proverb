@@ -44,24 +44,6 @@ struct Coverage {
     units: usize,
 }
 
-// Packed units intentionally omit initializer bytes. Compare those
-// separately, resolving local slots before comparing the two link orders.
-#[derive(PartialEq)]
-enum Word {
-    Function([u8; 32]),
-    Size(u32),
-    Align(u32),
-    Literal(proverb_erase::Operand),
-}
-
-#[derive(PartialEq)]
-struct Definition {
-    size: u32,
-    align: u32,
-    fields: Vec<u32>,
-    words: Vec<Word>,
-}
-
 #[derive(PartialEq)]
 enum Selection {
     NoEntry,
@@ -69,7 +51,7 @@ enum Selection {
     Aot,
     Native {
         packed: Vec<Vec<u8>>,
-        data: std::collections::BTreeMap<String, Definition>,
+        data: std::collections::BTreeMap<String, proverb_codegen::ImageDefinition>,
     },
 }
 
@@ -99,26 +81,7 @@ fn verify_units(ir: proverb_erase::Program, totals: &mut Coverage) -> Result<Sel
     };
     let mut data = std::collections::BTreeMap::new();
     let selected = UnitRequest::selected_with_data(&verified, &input, |name, d| {
-        use proverb_erase::Operand;
-        let layout = d.layout(d.item().ty).expect("qualified layout");
-        let words = d
-            .item()
-            .init
-            .iter()
-            .map(|word| match word {
-                Operand::Function(id) => Word::Function(d.program().function_symbol(*id)),
-                Operand::SizeOf(t) => Word::Size(d.layout(*t).unwrap().size),
-                Operand::AlignOf(t) => Word::Align(d.layout(*t).unwrap().align),
-                other => Word::Literal(other.clone()),
-            })
-            .collect();
-        let def = Definition {
-            size: layout.size,
-            align: layout.align,
-            fields: layout.fields.clone(),
-            words,
-        };
-        assert!(data.insert(name, def).is_none());
+        assert!(data.insert(name, d.definition()).is_none());
         Some(())
     });
     let catalog = proverb_codegen::UnitCatalog::select(&verified, &input, |symbol, _| {
@@ -2044,5 +2007,46 @@ fn sibling_targets_reuse_the_library_generic_and_its_adapter() {
         let (warm, hits) = cache.collect(rev.checked(), target, policy, 2).unwrap();
         assert_eq!(warm, cold);
         assert_eq!(hits, rev.retained_instances);
+    }
+}
+
+#[test]
+fn requested_roots_share_transitive_imports_in_first_request_order() {
+    use proverb_erase::chapter13::{Erasure, Specialization::*};
+    use proverb_target::Target;
+    let mut st = c::new_store();
+    let fixture: Fixture = read(
+        &mut st,
+        &corpus().join("generic-runs-a-generic-enum-with-no-payload-gives-the-default.accept.json"),
+    );
+    let mut p = fixture.whole(&mut st, c::prelude());
+    let sig = p.fns.iter().find(|(n, _)| n == "main").unwrap().1.clone();
+    let body = p
+        .bodies
+        .iter()
+        .find(|(n, _)| n == "main")
+        .unwrap()
+        .1
+        .clone();
+    p.fns.push(("another".into(), sig));
+    p.bodies.push(("another".into(), body));
+    let checked = Checked13::new(&mut st, &p).unwrap();
+    for policy in [AlwaysShare, AlwaysSpecialize] {
+        let plan = Erasure::new(&checked, Target::LITTLE_64, policy).unwrap();
+        let one = plan.root("main").unwrap().collect(1).unwrap();
+        let many = plan
+            .collect_roots(&["another", "main", "another"], 4)
+            .unwrap();
+        assert_eq!(many, plan.collect_roots(&["another", "main"], 1).unwrap());
+        assert_eq!(many.functions[0].name, "another");
+        assert_eq!(many.functions[1].name, "main");
+        assert_eq!(many.functions.len(), one.functions.len() + 1);
+        assert_eq!(many.statics.len(), one.statics.len());
+        proverb_codegen::VerifiedProgram::new(many, 1).unwrap();
+        assert!(plan.collect_roots(&[], 1).unwrap().functions.is_empty());
+        for invalid in ["missing", "get_or"] {
+            let err = plan.collect_roots(&["main", invalid], 2).unwrap_err();
+            assert_eq!(err.function.as_deref(), Some(invalid));
+        }
     }
 }

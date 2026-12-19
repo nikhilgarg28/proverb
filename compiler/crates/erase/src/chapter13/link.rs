@@ -65,7 +65,7 @@ pub(crate) fn link(
 #[derive(Clone, Copy)]
 pub(super) enum Roots<'a> {
     All(Option<&'a super::Foreign>),
-    One(&'a Instance),
+    Selected(&'a [Instance]),
 }
 
 enum DataSlot {
@@ -86,9 +86,13 @@ pub(super) fn link_with<M: Send>(
 ) -> Result<(Program, Discovery)> {
     let mut instances: Vec<Instance> = vec![];
     let mut ids: FxMap<InstanceKey, usize> = FxMap::default();
-    if let Roots::One(root) = roots {
-        ids.insert(root.key.clone(), 0);
-        instances.push(root.clone());
+    if let Roots::Selected(selected) = roots {
+        for root in selected {
+            if let std::collections::hash_map::Entry::Vacant(slot) = ids.entry(root.key.clone()) {
+                slot.insert(instances.len());
+                instances.push(root.clone());
+            }
+        }
     } else {
         for (name, sig) in &cx.p.fns {
             let Some(instance) = Instance::root(name, sig) else {
@@ -109,7 +113,7 @@ pub(super) fn link_with<M: Send>(
     // including tables, without gaps for unreferenced source statics.
     let mut data = match roots {
         Roots::All(_) => (0..cx.statics.len()).map(DataSlot::Source).collect(),
-        Roots::One(_) => Vec::new(),
+        Roots::Selected(_) => Vec::new(),
     };
     let mut sources = FxMap::default();
     // Compare complete bounds within a receiver/trait bucket. Printed names
@@ -174,7 +178,7 @@ pub(super) fn link_with<M: Send>(
                 }
                 let source_slot = |id| match roots {
                     Roots::All(_) => id,
-                    Roots::One(_) => *sources.entry(id).or_insert_with(|| {
+                    Roots::Selected(_) => *sources.entry(id).or_insert_with(|| {
                         let slot = data.len();
                         data.push(DataSlot::Source(id));
                         slot

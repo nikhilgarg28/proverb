@@ -207,7 +207,44 @@ pub struct ImageDataKey {
     id: usize,
 }
 
+/// Initializer contents for comparing independently linked selections.
+/// Compare layout and function identities independently of relocation order.
+#[derive(PartialEq, Eq)]
+pub struct ImageDefinition {
+    layout: native_layout::Layout,
+    words: Vec<ImageWord>,
+}
+
+#[derive(PartialEq, Eq)]
+enum ImageWord {
+    Function([u8; 32]),
+    Size(u32),
+    Align(u32),
+    Literal(Operand),
+}
+
 impl ImageData {
+    /// Qualification established layouts for both the item and its operands.
+    pub fn definition(&self) -> ImageDefinition {
+        let layout = |ty| self.layout(ty).expect("qualified initializer layout");
+        ImageDefinition {
+            layout: layout(self.item().ty).clone(),
+            words: self
+                .item()
+                .init
+                .iter()
+                .map(|word| match word {
+                    Operand::Function(id) => {
+                        ImageWord::Function(self.program().function_symbol(*id))
+                    }
+                    Operand::SizeOf(t) => ImageWord::Size(layout(*t).size),
+                    Operand::AlignOf(t) => ImageWord::Align(layout(*t).align),
+                    other => ImageWord::Literal(other.clone()),
+                })
+                .collect(),
+        }
+    }
+
     pub fn key(&self) -> ImageDataKey {
         ImageDataKey {
             data: Arc::downgrade(&self.data),
