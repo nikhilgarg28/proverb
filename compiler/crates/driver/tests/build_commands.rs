@@ -6805,6 +6805,8 @@ fn chapter13_live_exports_track_alternating_edits_in_one_file() {
             (11, 22, "two", 22, None, 0),
             (11, 21, "two", 21, Some(1), 1),
             (11, 21, "two", 21, Some(0), 1),
+            (15, 23, "two", 23, Some(2), 1),
+            (11, 21, "two", 21, Some(2), 1),
         ] {
             w.write(
                 "src/lib.prvb",
@@ -6819,6 +6821,12 @@ fn chapter13_live_exports_track_alternating_edits_in_one_file() {
             let reports: Vec<_> = events.iter().filter(|e| e["event"] == "finished").collect();
             assert_eq!(reports.len(), 1, "{events:?}");
             assert_eq!(reports[0]["code"], expected);
+            if misses == Some(1) {
+                assert_eq!(
+                    revision_counts(done["stages"].as_array().unwrap(), "module-revisions"),
+                    [(0, 1), (1, 0)]
+                );
+            }
             let bytes: Vec<_> = done["stages"]
                 .as_array()
                 .unwrap()

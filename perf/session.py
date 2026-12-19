@@ -96,11 +96,16 @@ def check_leaf_replay(row):
         ("elaborated-decl", [(n - 2, 1), (n, 1)]),
         ("checked-body", [(n - 2, 1), (n, 1)]),
         ("erased-instance", [1, 1]),
-        ("resident-bodies", [True, True]),
+        ("resident-bodies", [(True, True, 1)] * 2),
+        ("elaboration-ready", [(True, 1)] * 2),
+        ("admission-work", [(True, 1)] * 2),
     ]:
         rows = [s for s in row["stages"] if s["stage"] == stage]
         if stage == "resident-bodies":
-            actual = [s.get("declarations_reused") for s in rows]
+            actual = [(s["declarations_reused"], s["sparse"], s["visited"]) for s in rows]
+        elif stage in ("elaboration-ready", "admission-work"):
+            count = "visited" if stage == "elaboration-ready" else "body_jobs"
+            actual = [(s["sparse"], s[count]) for s in rows]
         elif stage == "erased-instance":
             actual = [s["recomputed"] for s in rows]
         else:

@@ -32,6 +32,7 @@ pub(super) fn serve(options: &Options, flags: &HarnessOptions) -> ExitCode {
             ))
         }),
         targets: BTreeMap::new(),
+        modules: Default::default(),
     };
     let mut last = ExitCode::SUCCESS;
     for (i, line) in io::stdin().lines().enumerate() {
@@ -49,7 +50,9 @@ pub(super) fn serve(options: &Options, flags: &HarnessOptions) -> ExitCode {
         let mut timings = Timings::new();
         let result = super::run(options, flags, &mut timings, Some(&mut live));
         // Never carry a suspect session forward after a failed comparison.
-        if result.as_ref().is_err_and(|failure| failure.code == 906) {
+        let discard = result.as_ref().is_err_and(|failure| failure.code == 906);
+        live.modules.finish(discard);
+        if discard {
             live.targets.clear();
         }
         let success = matches!(result, Ok(true));
@@ -93,6 +96,7 @@ pub(super) struct Session<'lib> {
     pub(super) flags: &'lib HarnessOptions,
     library: &'lib Library,
     instances: Option<Arc<LibraryInstances>>,
+    modules: crate::pipeline::ModuleParses,
     targets: BTreeMap<Key, Target<'lib>>,
 }
 
@@ -125,6 +129,7 @@ impl<'lib> Session<'lib> {
             fresh.frontend.bodies = std::mem::take(&mut state.frontend.bodies);
             *state = fresh;
         }
+        state.frontend.modules = self.modules.clone();
         state
     }
 }
