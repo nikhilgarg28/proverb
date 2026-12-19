@@ -1,4 +1,4 @@
-# RFC 0084: Read integer obligations and permission selection at the use
+# RFC 0084: Consolidate integer, permission and match amendments
 
 - **Status:** draft
 - **Issue:** issues/shift-fit-obligation.md
@@ -40,6 +40,15 @@ the compiler reserves explicit places first. The
 shows why the order matters. Failure of a later state proof does not
 trigger a different choice.
 
+RFC 0034 distinguishes a bare Core tag from an empty binder list.
+Apply that distinction in chapters 13 and 14. The owner’s subsequent
+decision on moves in [chapter 3](../../spec/03-values-and-places.md)
+makes the generic match in [chapter 35](../../spec/35-proposed-consuming-arms.md)
+valid. The older P0305 expectation in
+[generic-enum-matched](../../litmus/core-case-consume/generic-enum-matched.reject.prvb)
+predates that decision. Leave the historical fixture unchanged pending
+owner review.
+
 ## Rules
 
 No new rules. The following edits incorporate existing amendments.
@@ -63,6 +72,9 @@ The region of `ops.precedence.chain` includes the following heading.
 | `fn.contract.return` |
 | `perm.state.choose` |
 | `elab.perm-search` |
+| `core.syntax.statements` |
+| `core.check.case` |
+| `elab.table` |
 
 ## Interactions
 
