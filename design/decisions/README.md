@@ -86,6 +86,7 @@ when it is out of date.
 | [Fractions stay in the Heap's cell permission, with `Ref`/`RefMut` on top](fractions-in-heap-cell-permission.md) | 2026-12-18 03:04Z | `heap.grant` | D156 |
 | [Generated impls in the same file's tree, own text buffer and origin table](generated-impls-in-same-file-tree.md) | 2026-12-15 19:06Z | diagnostics | D84 |
 | [Decision 2: generic defaults — infer first, then defaults, resolved in the frontend](generic-defaults-infer-first.md) | 2026-12-15 | ch07 | D88 |
+| [Typed memory's ghost records hold values of any type as Core's logical `Dyn`, a type paired with a logical value of it: a record is `Dyn::of<T>(v)`, `Dyn::of` is proved injective in Lean, and a value is read back through a permission that names its type, so no type is ever compared. While layout is opaque a record holds the whole value](ghost-records-hold-dyn.md) | 2026-12-19 02:27Z | `mach.model`, Core logic | — |
 | [When a hold is live at a tail `if`/`match`, each arm ends its holds and returns](holds-end-in-tail-arms.md) | 2026-12-16 02:04Z | elab | D102 |
 | [Nikhil: a `_` value that inference does not make a proof (or the expected proposition) is a user error, P0270: `let r = Some((0, _));` with no stated type asks for the type, since nothing is inferred at a join](hole-that-is-no-proof-is-p0270.md) | 2026-12-18 19:02Z | types.tuple.dependent | — |
 | [Impls on structural models (`ModelOf<Option<T>>`); `Maybe<T>` a separate logical type (RFC 0072)](impls-on-structural-models.md) | 2026-12-13 03:58Z | ch07 | D72 |
