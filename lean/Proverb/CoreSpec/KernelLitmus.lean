@@ -1759,10 +1759,12 @@ def dropCases : List TraitCase :=
       structs := [{ name := "Ticket", fields := [("id", u8)], linear := true }]
       impls := [flagImpl, { ty := pair, trait := "Family", witness := star, assocTys := [("Out", .named "Ticket" [] [])] }] }
   let bounded := { family false with assocBounds := [("Out", "Flag")] }
-  let supply (name : String) (value : Ty) (expect : String) : TraitCase :=
+  let supply (name : String) (value : Ty) (expect : String)
+      (evs : List (String × List Ev) := [("Out", [flagEv value])]) : TraitCase :=
     { name, traits := [bounded], sig := concreteSig, body := getOf pair "p", expect
       fns := [("pair_get", pairGetSig)], bodies := [("pair_get", pairGetBody)]
-      impls := [flagImpl, { ty := .bool, trait := "Family", witness := star, assocTys := [("Out", value)] }] }
+      impls := [flagImpl, { ty := .bool, trait := "Family", witness := star, assocTys := [("Out", value)]
+                            assocEvidence := evs }] }
   let useOut (name : String) (familyDecl : TraitDecl) (expect : String) : TraitCase :=
     { name, traits := [familyDecl], impls := [], expect
       sig := { boundSig ["Family"] with params := [("x", .val, .bool)] }
@@ -1791,7 +1793,10 @@ def dropCases : List TraitCase :=
     callOut "a member called at a projected type carrying its bound" bounded "ok",
     callOut "a member called at a projected type with no declared bound" (family false) "core.check.evidence",
     supply "an associated value meeting its bound" pair "ok",
-    supply "an associated value missing its bound" u8 "core.check.trait",
+    supply "an associated value missing its bound" u8 "core.check.evidence",
+    supply "an associated value with no evidence for its bound" pair "core.check.evidence" [],
+    supply "an associated value whose evidence proves another trait" pair "core.check.evidence"
+      [("Out", [.impl "strict_pair" [] [] []])],
     useOut "a projected type carrying its bound" bounded "ok",
     useOut "a projected type with no declared bound" (family false) "core.check.evidence",
     projection "a default Discard projection dropped" false "ok",

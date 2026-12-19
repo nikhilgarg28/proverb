@@ -1348,6 +1348,10 @@ structure Impl where
   (`core.check.evidence`): what `bound a I .. via p` follows where a
   caller's evidence for `a` names this implementation. -/
   supers : List Ev := []
+  /-- For each associated type it gives, the evidence that its definition
+  meets each bound the trait declares on it, in the trait's order
+  (`core.check.evidence`). -/
+  assocEvidence : List (String × List Ev) := []
 
 /-- The type of a witness of the trait `t` (`core.check.trait`): its
 interface applied to the receiver's model type `self`, then the model
@@ -3579,9 +3583,13 @@ def Program.implsOk (P : Program) : Chk Unit := do
         unless !t.copyAssocs.contains N || isCopyF { P with scope := i.typeParams } 64 value do
           throw (err "core.check.trait" s!"the associated type {i.trait}::{N} requires Copy")
         let under := { P with scope := i.typeParams }
-        for b in assocRequirements under t N i.ty i.args i.traitIndices do
-          unless meets under (normTy under value) b do
-            throw (err "core.check.trait" s!"the associated type {i.trait}::{N} requires {b.trait}")
+        let reqs := assocRequirements under t N i.ty i.args i.traitIndices
+        let evs := (i.assocEvidence.lookup N).getD []
+        if evs.length != reqs.length then
+          throw (err "core.check.evidence" s!"the implementation of {i.trait} gives the wrong number of pieces of evidence for {N}")
+        for (b, e) in reqs.zip evs do
+          unless checkEvidence under e value b do
+            throw (err "core.check.evidence" s!"the associated type {i.trait}::{N} requires {b.trait}, which its evidence does not prove")
       -- The witness has the trait's interface type at the implementation's
       -- receiver, arguments and associated types, under its parameters.
       let under := { P with scope := i.typeParams }
