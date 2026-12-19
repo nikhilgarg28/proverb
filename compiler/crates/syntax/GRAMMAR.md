@@ -92,7 +92,7 @@ where       = `where` type1 `:` bounds (`,` type1 `:` bounds)* `,`?
 struct      = `struct` name generics? where?
               ( `{` list(field) `}` | `;` )
             | `struct` name generics? `(` list(attr* vis? type) `)` where? `;`   -- a tuple struct
-            -- `struct Name(index: T)`, an old permission record, gets a suggestion to use `struct Name<index: T>`
+            -- `struct Name(index: T)`, an old permission record, is one error: indices are generic parameters
 enum        = (`enum` | `union`) name generics? where?
               `{` list( attr* name (`(` list(type) `)`)? ) `}`
 trait       = `trait` name generics? (`:` bounds)? where? `{` (item | `..`)* `}`
@@ -102,6 +102,7 @@ const       = `const` name `:` type `=` expr `;`
 static      = `static` `mut`? name `:` type `=` expr `;`
 prop        = `prop` name generics? (`(` list(param) `)`)?
               ( `{` ( name (`(` list(param) `)`)? `=>` block `,`? )* `}` | `;` )
+            -- a `perm` declaration, the old spelling of a permission struct, is one error
 field       = `..` | attr* vis? name `:` type
 ```
 
@@ -113,7 +114,8 @@ type1       = path-type | `!`
             | `&` `mut`? type1
             | `@` ( `(` expr `)` | path-type )         -- proofs of a proposition
             | `[` type `]` | `[` type `;` expr `]`
-            | `(` list(type) `)`
+            | `(` list((name `:`)? type) `)`            -- later parts may name earlier ones
+            | `const` path-type                         -- a C pointer to constant data
             | `extern`? `fn` `(` list(type) `)` (`->` type)?
             | `|` list((name `:`)? type) `|` (`->` type)?   -- of a closure
             | `<` type `as` type `>` (`::` name generic-args?)*
@@ -271,7 +273,7 @@ parenthesized proof such as `by (compute)` are ordinary expressions.
    nor `!==` chains.
 5. **Precedence** is the table above. It is C's and Rust's where they
    agree, with `==>` below `||`, and `<==>` below `==>`.
-6. **Contextual words** (`needs`, `gives`, `by`, `take`, `derive`,
+6. **Contextual words** (`needs`, `gives`, `by`, `take`, `derive`, `perm`,
    `mod`, `pkg`) are not reserved.
 7. **`'a`** is not a token: a lifetime is an ordinary logical parameter.
 8. **A string does not span lines.**
@@ -339,6 +341,8 @@ impl mod api {
 
 use "math.h" {
     extern fn abs(x: i32) -> i32;
+
+    extern fn strlen(s: const Ptr<u8>) -> usize;
 }
 ```
 
@@ -401,8 +405,13 @@ struct Own<p: Ptr> {
     _seal: (),
 }
 
+#[derive(Phantom)]
 struct Access<p: Ptr> {
     own: Own<p>,
+}
+
+fn split(x: u32) -> (n: u32, @(n === x)) {
+    (x, _)
 }
 
 prop Ready(x: u32) {
@@ -411,13 +420,11 @@ prop Ready(x: u32) {
     }
 }
 
-fn check_ready(x: u32, h: @Ready(x)) {}
-
 logic fn valid(x: u32) -> Prop {
     x > 0
 }
 
-fn read<T>(x: T) -> (r: u32) where T: Read<Item = u32> needs(mut own: Own<x>) gives(@(r >= 0)) {
+fn read<T>(x: T) -> (r: u32) where T: Read<Item = u32> needs(mut own: Own(x)) gives(@(r >= 0)) {
     let v # { own: next } = fetch(x) # { own: own };
     v
 }

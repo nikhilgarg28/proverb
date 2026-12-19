@@ -1,6 +1,5 @@
 //~ question: Does a packed permission record check and run (a proof field about another count)?
 //~ spec: perm.record, perm.fields
-//~ rfc: 0080
 
 use std::perm::Charter;
 

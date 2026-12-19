@@ -167,6 +167,9 @@ impl ProofSearch {
         l: &[(String, c::LogicalTy)],
         a: &c::LogicalTy,
     ) -> Option<c::TmTree> {
+        if super::holes::is_written(id) {
+            return written(id, k, st, l, a);
+        }
         let plans = match self {
             Self::FactSearch => None,
             Self::WithPlans(plans) => Some(plans.as_ref()),
@@ -182,6 +185,35 @@ impl ProofSearch {
 }
 
 pub(super) const END_FACT: &str = "$end.";
+
+/// The marker fact `{WRITTEN_FACT}{n}.{x}` (a `True`, erased) names the
+/// written proof `x` that the hole `n` of [`super::holes::written_proof`] stands
+/// for.
+pub(super) const WRITTEN_FACT: &str = "$written.";
+
+/// The written proof a marker names, met at `a` along the rewrites in
+/// force and nothing else: a proof that does not use it is no proof of
+/// what was written.
+fn written(
+    id: u32,
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    a: &c::LogicalTy,
+) -> Option<c::TmTree> {
+    let marker = format!("{WRITTEN_FACT}{}.", id % super::holes::LIMIT);
+    let x = l
+        .iter()
+        .find_map(|(y, _)| y.strip_prefix(&marker))?
+        .to_string();
+    let only: Vec<(String, c::LogicalTy)> = l
+        .iter()
+        .filter(|(y, _)| *y == x || y.starts_with("$rewrite"))
+        .cloned()
+        .collect();
+    let p = solve(k, st, &only, a)?;
+    occurs(&c::TmTree::Var { x }, &p).then_some(p)
+}
 
 /// Core retains the entire telescope for checking. Only the elaborator
 /// restricts automatic search at a hole. A block exit is a generated True

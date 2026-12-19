@@ -1481,9 +1481,9 @@ in place of the historical deletion checklist.
 - [x] Restore anonymous nested shared loans. Run the recovered litmus
   under C and Cranelift and check nested borrowing through AOT and Jitter
   with independent expected results. See M1-944.
-- [ ] Reconcile the [Charter relay examples](charter-relay-verdict.md)
-  with their intended rule. Keep the independent erased reborrow test
-  regardless of the chosen spelling. Review the mark differences in
+- [x] Reconcile the [Charter relay examples](charter-relay-verdict.md)
+  with their intended rule in c51548a73. Keep the independent erased reborrow test.
+- [ ] Review the mark differences in
   M1-936 and M1-944 separately from compiler acceptance.
 - [ ] For any remaining suspected regression, identify the old positive
   and the applicable decision. The generic tuple witness in M1-945 has
@@ -1493,3 +1493,17 @@ in place of the historical deletion checklist.
 Track reuse of typed declarations and checked results under M3 and M4.
 An unchanged executable result alone cannot establish that the driver
 skipped a stage. Use the [driver counters and differential checks](../compiler/crates/driver/README.md#repeated-test-requests).
+
+### 2026-12-19, PR #273 with #270 through 914582f81
+
+The driver checks now record 202 single-file and two package positive
+gaps. The single-file difference from the parent is
+`shared-permission-tuples-erase.accept.prvb`, covered by M1-944. The
+11-entry change since the prior checkpoint includes changes to the corpus.
+It cannot be counted as 11 compiler fixes.
+
+The two Charter relay verdicts now differ at the intended call. All
+litmus files match this parent. Keep its written-proof handling alongside
+automatic search plans, preserve M1-932 in std and report failed return
+guarantees in context. See M1-947 through M1-949. Variants 3 and 5 still
+report argument errors before the runtime-call diagnostic.

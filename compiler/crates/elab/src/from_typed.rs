@@ -39,6 +39,12 @@ fn listed_core(ls: Vec<(String, String)>) -> Vec<c::Listed> {
 }
 mod fuel;
 mod holes;
+
+/// Whether the hole `id` stands for a written proof met along the rewrites
+/// in force (the diagnostic reports it as that proof's mismatch).
+pub(crate) fn written_proof_hole(id: u32) -> bool {
+    holes::is_written(id)
+}
 mod linear;
 mod live;
 mod restate;
@@ -197,6 +203,12 @@ pub struct Env {
     /// and their result's Core type, which a call's result has with the
     /// arguments for the parameters (`types.tuple.dependent`).
     pub dependent_results: LayeredMap<String, (Vec<String>, c::Ty)>,
+    /// The functions whose result begins with logical results
+    /// (`-> (j: C, jt: @(..), deed: Deed<C, prior, j>)`): the whole result
+    /// as one dependent tuple, which a call bound to one name has
+    /// (`types.tuple.dependent`).
+    #[serde(default)]
+    pub result_tuples: LayeredMap<String, results::ResultTuple>,
     /// Ordinary client definitions. The flag requests a checked equation
     /// alongside the opaque body when a client explicitly opens it.
     #[serde(skip)]
@@ -289,6 +301,7 @@ impl Env {
         self.member_indices.freeze();
         self.param_indices.freeze();
         self.dependent_results.freeze();
+        self.result_tuples.freeze();
         self.witnesses.freeze();
         self.fn_proofs.freeze();
         self.logic_generics.freeze();
@@ -305,6 +318,10 @@ impl Env {
     pub fn ids(&mut self, m: &mut dyn c::ids::Ids) {
         self.adts.0.iter_mut().for_each(|d| d.ids(m));
         self.adts.1.iter_mut().for_each(|d| d.ids(m));
+        self.dependent_results
+            .values_mut()
+            .for_each(|(_, ty)| ty.ids(m));
+        self.result_tuples.values_mut().for_each(|r| r.whole.ids(m));
     }
 }
 
@@ -618,6 +635,7 @@ impl Env {
             member_indices: LayeredMap::new(),
             param_indices: LayeredMap::new(),
             dependent_results: LayeredMap::new(),
+            result_tuples: LayeredMap::new(),
             source_logic: BTreeMap::new(),
             restated: BTreeSet::new(),
             law_calls: BTreeMap::new(),
@@ -652,6 +670,7 @@ impl Env {
         let mut env = self;
         let mut inputs = DeclarationIndex::default();
         let mut dependent: Vec<(&str, &t::TypedDecl, &t::FnDecl)> = vec![];
+        let mut with_results: Vec<(&str, &t::TypedDecl, &t::FnDecl)> = vec![];
         // Preserve declaration order within each dependent pass. Ordinary
         // runtime functions without proof parameters leave no work here
         // after their header has been recorded.
@@ -687,6 +706,9 @@ impl Env {
                     if f.ret_mode == t::Mode::Val && f.body.is_some() && result_has_proof(d, f.ret)
                     {
                         dependent.push((path, d, f));
+                    }
+                    if f.ret_mode == t::Mode::Val && !f.logical_results.is_empty() {
+                        with_results.push((path, d, f));
                     }
                     if f.ret_mode != t::Mode::Val {
                         env.accessors.insert(path.to_string());
@@ -961,6 +983,13 @@ impl Env {
             }
         };
         collect_witnesses(&mut env);
+        for &(path, d, f) in &with_results {
+            let b = Bindings::new(d, f);
+            let tys = Types::new(&env, d);
+            if let Ok(r) = tys.result_tuple(st, f, &b.names, &b.contract) {
+                env.result_tuples.insert(path.to_string(), r);
+            }
+        }
         for &(path, d, f) in &dependent {
             let names = local_names(f);
             let (_, runtime) = proof_params(d, f);
@@ -6090,6 +6119,17 @@ impl<'a> Body<'a> {
         Ok(self.id(&t))
     }
 
+    /// A logical part's term, as the body's types name it: a logical
+    /// local the body defines stands for its value (see `let_values`).
+    fn logic_part(&mut self, e: &t::Expr) -> R<c::Tm> {
+        let t = self.logic_id(e)?;
+        Ok(if self.let_values.is_empty() {
+            t
+        } else {
+            t.subst(self.st, &self.let_values)
+        })
+    }
+
     /// The body of `f`, whose Core signature is `sig`.
     fn new(
         st: &'a mut Store,
@@ -7968,8 +8008,27 @@ impl<'a> Body<'a> {
                 init: Some(e),
                 els: None,
                 name: None,
-            } if self.tys.call_results(e) > 0 => {
+            } if self.tys.call_results(e) > 0 && matches!(pat.kind, t::PatKind::Tuple(_)) => {
                 self.bind_results(pat, e)?;
+            }
+            // the whole result as one dependent tuple
+            t::Stmt::Let {
+                pat:
+                    t::Pat {
+                        kind:
+                            t::PatKind::Bind {
+                                local,
+                                mode: t::BindMode::ByValue,
+                                sub: None,
+                            },
+                        node,
+                        ty,
+                    },
+                init: Some(e),
+                els: None,
+                name: None,
+            } if self.tys.call_results(e) > 0 => {
+                self.bind_whole_results(*local, *node, *ty, e)?;
             }
             t::Stmt::Let {
                 pat,
@@ -8231,6 +8290,13 @@ impl<'a> Body<'a> {
             self.end_to(depth)?;
         }
         Ok(())
+    }
+
+    /// Whether a `rewrite` is in force here (see [`Self::rewrite`]).
+    fn rewrites_in_force(&self) -> bool {
+        self.scoped_facts
+            .iter()
+            .any(|(x, _)| x.starts_with("$rewrite"))
     }
 
     /// `rewrite t => u using h;` in a run-time body (`logic.rewrite`):
@@ -11054,7 +11120,7 @@ impl<'a> Body<'a> {
         let mut logical = vec![];
         for (i, (v, u)) in es.iter().zip(tys).enumerate() {
             if matches!(u, c::Ty::Logical { .. }) {
-                logical.push(self.logic_id(v)?);
+                logical.push(self.logic_part(v)?);
             } else {
                 elems.push(self.operand_before(v, i < last)?);
             }
@@ -11121,7 +11187,7 @@ impl<'a> Body<'a> {
                         return unsupported(e.node, "an unknown field");
                     };
                     if *is_logical {
-                        logical.push((index, (f.clone(), self.logic_id(v)?)));
+                        logical.push((index, (f.clone(), self.logic_part(v)?)));
                     } else {
                         runtime.push((index, (f.clone(), self.operand_before(v, i < last)?)));
                     }
@@ -11172,6 +11238,46 @@ impl<'a> Body<'a> {
                 let mut early: Vec<(usize, String, c::TmTree, c::TmTree)> = vec![];
                 let target = self.tys.path(callee.item);
                 for (i, a) in proofs.into_iter().enumerate() {
+                    // a written proof meets its parameter as compared along
+                    // the rewrites in force (`logic.rewrite.compare`): it is
+                    // a fact here, and the parameter's proof is found from
+                    // it along them, as for a `_`
+                    if self.rewrites_in_force()
+                        && !matches!(a.kind, t::ExprKind::Hole)
+                        && let t::Ty::Proof(p) = self.tys.d.ty(a.ty)
+                    {
+                        let value = self.logic_term(a)?;
+                        let stated = !matches!(self.tys.d.term(*p).kind, t::ExprKind::Hole);
+                        // a proof binding is a fact in scope already; another
+                        // proof becomes one at the proposition it states
+                        let fact = match value {
+                            c::TmTree::Var { ref x } => Some(x.clone()),
+                            _ if stated => {
+                                let prop = self.logic_term(self.tys.d.term(*p))?;
+                                let x = self.fresh("given");
+                                self.let_fact(x.clone(), &prop, &value);
+                                self.scoped_facts.push((x.clone(), self.level));
+                                Some(x)
+                            }
+                            _ => None,
+                        };
+                        if let Some(x) = fact {
+                            let n = self.next_id;
+                            self.next_id += 1;
+                            let marker = format!("{}{n}.{x}", search::WRITTEN_FACT);
+                            self.let_fact(
+                                marker,
+                                &c::tree::c("True", &[]),
+                                &c::tree::c("True.intro", &[]),
+                            );
+                            largs.push(c::LArg::Term {
+                                t: self.id(&c::TmTree::Hole {
+                                    id: holes::written_proof(n),
+                                }),
+                            });
+                            continue;
+                        }
+                    }
                     let (value, openings) = self.logic_with_openings(a)?;
                     let value = self
                         .tys

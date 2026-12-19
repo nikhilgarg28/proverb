@@ -652,16 +652,18 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let mut e = CoreError::new(
                     Rule::ElabHole,
                     "no fact in scope proves what the hole needs",
-                );
+                )
+                .because(Cause::Hole(id));
                 e.why = why.map(Box::new);
                 return Err(e);
             }
         };
         if let Err(e) = self.k.check(self.st, &s.logic, &p, a) {
-            fail!(
+            return Err(CoreError::new(
                 Rule::ElabHole,
-                "the proof found for the hole does not prove it: {e}"
-            );
+                format!("the proof found for the hole does not prove it: {e}"),
+            )
+            .because(Cause::Hole(id)));
         }
         self.fills.push((id, p));
         Ok(p)
@@ -3453,7 +3455,9 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             &sig.gives,
         )
         .map_err(|e| {
-            if e.rule == Rule::ElabHole && e.cause.is_none() {
+            // A raw hole ID identifies the failed search. At a return the
+            // guarantee gives the diagnostic its more specific context.
+            if e.rule == Rule::ElabHole && matches!(e.cause, None | Some(Cause::Hole(_))) {
                 e.because(Cause::ReturnGuarantee)
             } else {
                 e

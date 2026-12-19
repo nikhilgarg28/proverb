@@ -268,6 +268,9 @@ pub enum Cause {
     FieldIndex(Box<FieldIndex>),
     /// A whole bounds obligation left to search, identified within its body.
     MissingBounds(u32),
+    /// A hole left to search, identified within its body, that no proof
+    /// was found for.
+    Hole(u32),
     IndexProof,
     RangeProof,
     ArithmeticProof {

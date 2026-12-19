@@ -1,6 +1,5 @@
 //~ question: Is a record with indices declared with `perm` rejected, now that a permission is a struct?
 //~ spec: perm.struct
-//~ rfc: 0080
 use std::perm::{Asset, Charter, Deed};
 
 #[derive(Logical)]

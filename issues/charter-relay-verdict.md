@@ -1,11 +1,11 @@
 # Opposite verdicts for the same Charter relay
 
 - **Kind:** decision
-- **Status:** open
-- **Blocks:** closing the Charter relay acceptance gap and the corresponding P0202 mark
+- **Status:** closed
+- **Closed by:** c51548a73 in #270, integrated through 914582f81 in #273
 - **Rules:** `perm.charter`, `perm.record`, `fn.erase`
 
-## Question
+## Original question before c51548a73
 
 Should the two variants exercise a shared borrow in an erased function,
 or a by-value snapshot in a logic function?
@@ -53,3 +53,16 @@ Removing the rewrite gives P0312 as required by `logic.eq.use`. Removing
 validation also gives P0312. The regression now covers both. This resolves
 the independent proof question. The two conflicting verdicts remain for
 owner review.
+
+### 2026-12-19, parent refresh in PR #273
+
+PR #270 changed both examples in c51548a73. Both helpers are now erased
+functions taking shared references. Variant 2 explicitly reborrows with
+`certify<R>(&right)`. Variant 4 passes `right` and expects P0202 at
+that call. This resolves the contradiction without a new language rule.
+The litmus files here are identical to 914582f81.
+
+The stronger proof-return test above still exercises the rewrite and
+local validation separately. Variants 3 and 5 are different diagnostic
+questions. Each attempts a runtime call in logic and also has argument
+errors. Check their P0230 marks separately from the borrow pair.

@@ -1,6 +1,5 @@
 //~ question: Do erased charter steps supply checked proof results (written evidence of another proposition)?
 //~ spec: perm.charter, fn.contract.return
-//~ rfc: 0080
 
 use std::perm::Charter;
 

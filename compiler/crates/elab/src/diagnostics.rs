@@ -339,6 +339,18 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
             "Check that the permission and all its indices match the required permission.",
         ),
         Some(Cause::NestedBinding(_)) => compiler_bug(e),
+        // a written proof met along the rewrites in force that does not
+        // prove what is due is the same mismatch as without them
+        Some(Cause::Hole(id)) if crate::from_typed::written_proof_hole(id) => Failure::new(
+            200,
+            "the term does not have the expected logical type",
+            "Check the proposition and its arguments. A callee's signature cannot open a logical body for the caller.",
+        ),
+        Some(Cause::Hole(_)) => Failure::new(
+            312,
+            "no fact in scope proves what this needs",
+            "Establish the fact before this point with `needs` or an `assert`, or pass its proof.",
+        ),
         Some(Cause::BindingType | Cause::LogicalBinding(_)) => Failure::new(
             200,
             "the term does not have the expected logical type",
