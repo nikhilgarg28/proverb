@@ -32,53 +32,6 @@ struct Value {
     ty: TypeId,
     value: ir::Value,
 }
-/// Recognize only a complete, effect-free wrapper. Match the verified body
-/// rather than a library name. Any additional statement (including a check),
-/// projection, reference parameter or change of operand order keeps the call.
-pub(super) fn wrapping_op(f: &Function) -> Option<Op> {
-    if !f.linkage.is_internal() {
-        return None;
-    }
-    let [
-        Param {
-            local: x,
-            mode: Mode::Value,
-        },
-        Param {
-            local: y,
-            mode: Mode::Value,
-        },
-    ] = f.params.as_slice()
-    else {
-        return None;
-    };
-    let Stmt::Block(block) = &f.statements[f.body?.0] else {
-        return None;
-    };
-    let [assign, ret] = block.as_slice() else {
-        return None;
-    };
-    let Stmt::Assign(
-        dst,
-        proverb_erase::Value::Prim(
-            op @ (Op::Add | Op::Sub | Op::Mul),
-            Overflow::Wrapping,
-            Operand::Read(a),
-            Operand::Read(b),
-        ),
-    ) = &f.statements[assign.0]
-    else {
-        return None;
-    };
-    let Stmt::Return(Operand::Read(result)) = &f.statements[ret.0] else {
-        return None;
-    };
-    (dst.as_local().is_some()
-        && dst == result
-        && a.as_local() == Some(*x)
-        && b.as_local() == Some(*y))
-    .then_some(*op)
-}
 
 struct Lower<'a, 'b> {
     b: FunctionBuilder<'b>,
@@ -1716,18 +1669,18 @@ mod tests {
                 Stmt::Block(vec![StmtId(0), StmtId(1)]),
             ],
         };
-        assert_eq!(wrapping_op(&f), Some(Op::Sub));
+        assert_eq!(proverb_codegen::wrapping_op(&f), Some(Op::Sub));
         f.params.swap(0, 1);
-        assert_eq!(wrapping_op(&f), None);
+        assert_eq!(proverb_codegen::wrapping_op(&f), None);
         f.params.swap(0, 1);
         f.statements.push(Stmt::Assert(Operand::Bool(false)));
         f.statements[2] = Stmt::Block(vec![StmtId(3), StmtId(0), StmtId(1)]);
-        assert_eq!(wrapping_op(&f), None);
+        assert_eq!(proverb_codegen::wrapping_op(&f), None);
         f.statements[2] = Stmt::Block(vec![StmtId(0), StmtId(1)]);
         f.statements[0] = Stmt::Assign(
             Place::local(LocalId(2)),
             proverb_erase::Value::Prim(Op::Sub, Overflow::Checked, read(0), read(1)),
         );
-        assert_eq!(wrapping_op(&f), None);
+        assert_eq!(proverb_codegen::wrapping_op(&f), None);
     }
 }

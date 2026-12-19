@@ -9861,3 +9861,27 @@ fn llvm_projection_and_conversion_facts_apply_to_the_loaded_value() {
         text(&out)
     );
 }
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn llvm_recursive_expansion_preserves_base_cases_and_overflow() {
+    let w = Workspace::new();
+    w.write(
+        "paths.prvb",
+        r#"
+        fn paths(n: u32) -> u32 {
+            if n < 3 { return 1000000000; }
+            let (sum, over) = paths(n - 1).overflowing_add(paths(n - 3));
+            if over { 4294967295 } else { sum }
+        }
+        pub extern fn bench(n: u32) -> u32 { paths(n) }
+        fn main() -> u32 {
+            if paths(1) == 1000000000 && paths(3) == 2000000000
+                && paths(5) == 4000000000 && paths(6) == 4294967295 { 0 } else { 1 }
+        }
+    "#,
+    );
+    for profile in ["dev", "release"] {
+        success(w.run(&["run", "paths.prvb", "--backend=llvm", "--profile", profile]));
+    }
+}

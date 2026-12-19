@@ -3,6 +3,7 @@ mod abi;
 mod facts;
 mod llvm;
 mod lower;
+mod tuning;
 use proverb_codegen::{Options, Prepared, Result, native_layout::layouts};
 use proverb_erase::*;
 use std::fmt::Write as _;
@@ -266,8 +267,24 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
         .enumerate()
         .map(|(i, t)| (t, TypeId(i)))
         .collect::<HashMap<_, _>>();
+    #[cfg(target_arch = "x86_64")]
+    let avoid_scatter = native.optimize
+        && (cpu == TargetCpu::V4
+            || (cpu == TargetCpu::Native && std::is_x86_feature_detected!("avx512f")));
+    #[cfg(not(target_arch = "x86_64"))]
+    let avoid_scatter = false;
+    if avoid_scatter {
+        ir.push_str("!0 = distinct !{!0, !1}\n!1 = !{!\"llvm.loop.vectorize.enable\", i1 false}\n");
+    }
     let results = map_items(p.functions.len(), prepared.options().threads, |id| {
-        lower::function(prepared, &layouts, &type_ids, id)
+        lower::function(
+            prepared,
+            &layouts,
+            &type_ids,
+            id,
+            native.optimize,
+            avoid_scatter,
+        )
     });
     for result in results {
         ir.push_str(&result?);

@@ -537,7 +537,7 @@ fn emit_input(
             // Only this object's definitions participate in its cache key.
             // Imports must keep the call even when their bodies are visible.
             if lazy.is_none() {
-                decl.wrapping = lower::wrapping_op(f);
+                decl.wrapping = proverb_codegen::wrapping_op(f);
             }
             jobs.push(Job {
                 decl: decl.clone(),

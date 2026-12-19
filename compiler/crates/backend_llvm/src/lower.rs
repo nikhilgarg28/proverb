@@ -27,6 +27,8 @@ struct Lower<'a> {
     body: String,
     next: usize,
     locals: Vec<String>,
+    expand: Option<usize>,
+    avoid_scatter: bool,
     loops: HashMap<usize, (String, String)>,
 }
 impl Lower<'_> {
@@ -474,8 +476,13 @@ impl Lower<'_> {
             Value::Call(id, args) => {
                 let values = self.args(args);
                 let abi = Abi::function(self.p, self.layouts, *id, false);
+                let suffix = if self.expand == Some(*id) {
+                    ".step"
+                } else {
+                    ""
+                };
                 self.call(
-                    &format!("@pv_f{id}"),
+                    &format!("@pv_f{id}{suffix}"),
                     &abi,
                     self.p.functions[*id].result,
                     &values,
@@ -890,7 +897,15 @@ impl Lower<'_> {
                 ));
             }
             Stmt::Block(ss) => {
+                let scalar = self.avoid_scatter
+                    && super::tuning::strided_fill(self.p, self.f, &ss, |id| {
+                        self.loops.contains_key(&id)
+                    });
                 for s in ss {
+                    if scalar && let Stmt::Continue(l) = self.f.statements[s.0] {
+                        self.ins(format!("br label %{}, !llvm.loop !0", self.loops[&l].0));
+                        return false;
+                    }
                     if !self.stmt(s) {
                         return false;
                     }
@@ -1138,6 +1153,8 @@ pub(crate) fn function(
     layouts: &[Layout],
     type_ids: &HashMap<&Type, TypeId>,
     id: usize,
+    optimize: bool,
+    avoid_scatter: bool,
 ) -> Result<String> {
     let p = prepared.program();
     let f = &p.functions[id];
@@ -1154,11 +1171,25 @@ pub(crate) fn function(
         body: String::new(),
         next: 0,
         locals: vec![],
+        expand: None,
+        avoid_scatter,
         loops: HashMap::new(),
     };
     let mut l = make(false);
     l.setup();
+    let mut expansion = None;
     if let Some(body) = f.body {
+        if optimize && super::tuning::expand_siblings(p, layouts, id) {
+            // Only direct self calls in the original use the copy. Its
+            // own calls and all function addresses keep the original symbol.
+            let mut step = make(false);
+            step.setup();
+            if step.stmt(body) {
+                step.abort(7);
+            }
+            expansion = Some(step.finish(&format!("@pv_f{id}.step"), "internal"));
+            l.expand = Some(id);
+        }
         if l.stmt(body) {
             l.abort(7);
         }
@@ -1226,6 +1257,9 @@ pub(crate) fn function(
         l.return_(v);
     }
     let mut text = l.finish(&format!("@pv_f{id}"), "internal");
+    if let Some(step) = expansion {
+        text.push_str(&step);
+    }
     if f.body.is_some() && !f.linkage.is_internal() {
         let mut l = make(true);
         l.setup();
