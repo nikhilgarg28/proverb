@@ -1364,12 +1364,15 @@ impl<'a> Emit<'a> {
         field: u32,
         ty: crate::ty::Ty,
     ) -> R<t::Expr> {
-        let name = match self
-            .body
-            .exprs
-            .get(&base.index())
-            .map(|&b| self.view.kind(b))
-        {
+        // a snapshot's field is the field of the value it snapshots
+        let base_kind = self.body.exprs.get(&base.index()).map(|&b| match self.view.kind(b) {
+            Kind::Std(crate::ty::Std::Snap, l) => match self.view.list(l) {
+                [inner] => self.view.kind(*inner),
+                _ => Kind::Unknown,
+            },
+            kind => kind,
+        });
+        let name = match base_kind {
             Some(Kind::Adt(item, _)) => self
                 .sigs
                 .adts
@@ -1537,6 +1540,13 @@ impl<'a> Emit<'a> {
             written.push(recv);
             params.push(self_ty);
             modes.push(sig.receiver.map_or(Mode::Val, |(m, _)| m));
+        } else if let (Some((mode, _)), Some(self_ty)) =
+            (sig.receiver, sig.written_receiver.or(sig.self_ty))
+        {
+            // a method called by its path, `Self::ready(self)`: the
+            // receiver is the first argument written
+            params.push(self_ty);
+            modes.push(mode);
         }
         written.extend(
             n.child(K::Args)

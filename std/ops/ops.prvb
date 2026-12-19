@@ -1,7 +1,6 @@
 // Operations the library provides.
 
 use std::logical::{
-    False,
     ModelOf,
     Widen,
     widen,

@@ -32,6 +32,13 @@ pub struct List {
 
 const LOCAL: u32 = 1 << 31;
 
+impl List {
+    /// Stands for any arguments of a standard type in a key: the methods
+    /// of `Ptr` are found by `Kind::Std(Std::Ptr, List::ANY)`, whatever
+    /// `Ptr` they are called on.
+    pub(crate) const ANY: List = List { start: 0, len: 0 };
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub enum IntTy {
     I8,
@@ -488,6 +495,11 @@ impl<'g> Types<'g> {
     }
 
     /// The body's own types, to be read later with `View`.
+    /// Types over `global`, adding to the local types of a body.
+    pub fn with_local(global: &'g Interner, local: Interner) -> Types<'g> {
+        Types { global, local }
+    }
+
     pub fn into_local(self) -> Interner {
         self.local
     }

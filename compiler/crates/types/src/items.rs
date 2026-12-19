@@ -1562,11 +1562,12 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             return self.unknown();
         }
         // `types.param.index` (RFC 0080): any other variable (an earlier
-        // parameter, field or named result) or a named constant may stand
-        // for an opaque index too, known as written as for any logical
-        // index (`logical_argument`). A generic parameter of another type
-        // is still not one.
-        if binding.is_some_and(|decl| self.generics.iter().all(|p| p.decl != decl))
+        // parameter, field or named result), a named constant or a written
+        // term (`{e}`) may stand for an opaque index too, known as written
+        // as for any logical index (`logical_argument`). A generic
+        // parameter of another type is still not one.
+        if arg.kind() != K::PathType
+            || binding.is_some_and(|decl| self.generics.iter().all(|p| p.decl != decl))
             || last_segment(arg)
                 .and_then(|name| self.reader.def(self.file, name.index()))
                 .is_some_and(|d| {
@@ -4240,8 +4241,12 @@ fn index_impls_from(out: &mut Sigs, from: usize) {
         }
     }
     for (i, imp) in out.impls.iter().enumerate().skip(from) {
-        let head = out.interner.global_kind(imp.self_ty);
-        let primitive = matches!(
+        let head = match out.interner.global_kind(imp.self_ty) {
+            // an impl of `Ptr<T>` or `Snap<T>`, found whatever the argument
+            Kind::Std(s, _) => Kind::Std(s, crate::ty::List::ANY),
+            head => head,
+        };
+        let primitive = matches!(head, Kind::Std(..)) || matches!(
             head,
             Kind::Int(_) | Kind::Bool | Kind::Char | Kind::Float(_) | Kind::Str | Kind::Never
         ) || matches!(head,Kind::Tuple(l) if out.interner.global_list(l).is_empty());

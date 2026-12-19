@@ -523,10 +523,16 @@ fn comparison_macro_follows_a_renamed_language_item() {
             name: "std".into(),
             standard: true,
             shown_under: String::new(),
-            files: vec![(
-                "cmp/cmp.prvb".into(),
-                "pub use foundation::cmp::Same;".into(),
-            )],
+            files: vec![
+                (
+                    "lib.prvb".into(),
+                    r#"#[path = "cmp/cmp.prvb"] pub mod cmp;"#.into(),
+                ),
+                (
+                    "cmp/cmp.prvb".into(),
+                    "pub use foundation::cmp::Same;".into(),
+                ),
+            ],
         },
     );
     sources.insert(
@@ -535,12 +541,15 @@ fn comparison_macro_follows_a_renamed_language_item() {
             name: "foundation".into(),
             standard: true,
             shown_under: String::new(),
-            files: vec![(
-                "cmp/mod.prvb".into(),
-                r#"#[attr(Lang { item: "cmp.partial_eq" })]
+            files: vec![
+                ("lib.prvb".into(), "pub mod cmp;".into()),
+                (
+                    "cmp/mod.prvb".into(),
+                    r#"#[attr(Lang { item: "cmp.partial_eq" })]
                pub trait Same { fn eq(&self, other: &Self) -> bool; }"#
-                    .into(),
-            )],
+                        .into(),
+                ),
+            ],
         },
     );
     let resolved = resolve(sources);

@@ -7,7 +7,7 @@
 
 use std::alloc::Raw;
 use std::heap::{Bytes, Grant, Slot, Spent, init, take, nothing, forget_nothing};
-use foundation::mem::{FULL, Loc};
+use foundation::mem::{full, Loc, layout_size};
 use std::ops::{abort, unreachable};
 
 struct Box<T: ?Discard, A: Allocator = Global> {
@@ -15,11 +15,11 @@ struct Box<T: ?Discard, A: Allocator = Global> {
     ptr: Ptr<T>,
     a: Loc,
     at: @(ptr.loc() === a),
-    grant: Grant<T, a, FULL>,
+    grant: Grant<T, a, {full()}>,
     full: @(matches!(grant.slot, Slot::Init(_))),
     // the block it was made from, and the allocator that takes it back
     n: Nat,
-    sized: @(n === size_of<T>()),
+    sized: @(n === layout_size<T>()),
     rest: Spent<a, n>,
     raw: Ptr<u8>,
     raw_at: @(raw.loc() === a),

@@ -1,10 +1,27 @@
 // Memory, in `foundation` (RFC 0085 `mod.foundation.basics`).
 //
-// `Ptr`, `size_of` and `align_of` are declared by `mod.std.builtin` and
-// have no source; they are found here, and at `std::mem`, by rule. The
-// machine model's typed memory (RFC 0082 layer 1) will be written here.
+// `Ptr` is declared by `mod.std.builtin` and has no source; it is found
+// here, and at `std::mem`, by rule. The machine model's typed memory (RFC
+// 0082 layer 1) will be written here.
 
 use foundation::logical::Nat;
+
+// A type's layout as proofs see it (RFC 0082 `mach.value`): the kernel's
+// opaque `Layout.size` and `Layout.align` of `T`'s snapshot type. All that
+// is known is that the alignment is a power of two and divides the size.
+#[attr(Lang { item: "layout.size" })]
+pub logic fn layout_size<T: ?Discard>() -> Nat;
+
+#[attr(Lang { item: "layout.align" })]
+pub logic fn layout_align<T: ?Discard>() -> Nat;
+
+// The size and alignment of `T` on the target, in bytes: constants of the
+// target (`mach.value`), the machine's `size_of` and `align_of`.
+#[attr(Lang { item: "mem.size_of" })]
+pub fn size_of<T: ?Discard>() -> (s: usize) gives(@(s === layout_size<T>()));
+
+#[attr(Lang { item: "mem.align_of" })]
+pub fn align_of<T: ?Discard>() -> (s: usize) gives(@(s === layout_align<T>()));
 
 // ---------------------------------------------------------------------
 // PENDING (RFC 0082 layer 1, RFC 0090). Stubs that `std::heap`,
@@ -91,8 +108,11 @@ impl<T: ?Discard> Ptr<T> {
 }
 
 // The whole of a cell. The design writes it as the literal `1`; until
-// `Frac` has numerals it is this constant.
-pub const FULL: Frac = Frac { num: 1, den: 1 };
+// `Frac` has numerals it is this function (a constant of a logical struct
+// type is not elaborated yet).
+pub logic fn full() -> Frac {
+    Frac { num: 1, den: 1 }
+}
 
 // `a` is aligned to `al` (RFC 0082 `mach.model`).
 pub logic fn aligned(a: Loc, al: Nat) -> Prop { .. }

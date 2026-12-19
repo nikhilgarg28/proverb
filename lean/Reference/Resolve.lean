@@ -30,7 +30,7 @@ def primitives : List String :=
 /-- `mod.std.builtin`: a name, and its module of `std`. -/
 def builtin : List (String × String) :=
   primitives.map (·, "prim") ++
-  [("Ptr", "mem"), ("size_of", "mem"), ("align_of", "mem"),
+  [("Ptr", "mem"),
    ("Copy", "marker"), ("Discard", "marker"), ("Logical", "marker"),
    ("Phantom", "marker"),
    ("Nat", "logical"), ("Int", "logical"), ("Set", "logical"),

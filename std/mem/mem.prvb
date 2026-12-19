@@ -1,8 +1,10 @@
 // Memory (`mem.trusted`).
 //
-// `Ptr`, `size_of` and `align_of` are declared by `mod.std.builtin` and
-// have no source; they are found here and at `foundation::mem` by rule, as
-// the same declarations (RFC 0085).
+// `Ptr` is declared by `mod.std.builtin` and has no source; it is found
+// here and at `foundation::mem` by rule, as the same declaration (RFC
+// 0085). The layout functions are `foundation`'s.
+
+pub use foundation::mem::{size_of, align_of, layout_size, layout_align};
 //
 // Still to be written here: the primitives of `mem.trusted`, `PointsTo`,
 // `Uninit`, `UninitRange`, `Range`, `Cell`, `init`, `take`, `cell_ref`,

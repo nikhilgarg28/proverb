@@ -42,28 +42,32 @@ logic-call-infer/written-and-found-differ.reject.prvb: std::logical x y
 logic-call-infer/written-argument-wins.accept.prvb: std::logical x y
 logic-prop/std-propositions.reject.prvb: P0103 Fact
 logic-prop/visible-proposition-arms-variant-2.reject.prvb: P0102
-machine/assign-replace-then-drop.accept.prvb: P0103 New alloc init take free
+machine/assign-replace-then-drop.accept.prvb: std::heap std::heap std::heap std::heap
 machine/birth-corp-binding.accept.prvb: foundation foundation foundation foundation foundation Addr Asset a c s
-machine/birth-foreign-grant.reject.prvb: P0103 Loc Grant a
+machine/birth-foreign-grant.reject.prvb: Loc
 machine/birth-own-permission.accept.prvb: Addr a
-machine/birth-wrapped-grant.reject.prvb: P0103 Loc Grant a
+machine/birth-wrapped-grant.reject.prvb: Loc a
 machine/corp-empty-books.reject.prvb: foundation foundation foundation Addr
 machine/corp-invalid-born.reject.prvb: foundation foundation foundation Addr
-machine/free-while-init.reject.prvb: P0103 New alloc init free
-machine/halves-read.accept.prvb: P0103 New alloc init halves take whole free
-machine/heap-cycle.accept.prvb: P0103 New alloc init take free
-machine/nested-grant-halves.accept.prvb: P0103 New alloc init Grant b halves take whole free
+machine/free-while-init.reject.prvb: std::heap std::heap std::heap std::heap
+machine/halves-read.accept.prvb: std::heap std::heap std::heap std::heap std::heap std::heap
+machine/heap-cycle.accept.prvb: std::heap std::heap std::heap std::heap
+machine/nested-grant-halves.accept.prvb: std::heap std::heap std::heap std::heap std::heap std::heap
 machine/place-direct-share-frame.reject.prvb: foundation foundation foundation foundation foundation foundation foundation foundation foundation foundation foundation Addr Loc Asset a c s
-machine/place-own-wrapper.accept.prvb: foundation foundation foundation P0103 Loc Grant a New alloc init take free
-machine/place-set-frame.reject.prvb: foundation foundation foundation foundation foundation foundation P0103 Loc Grant a
-machine/place-snapshot-stake.reject.prvb: foundation foundation foundation foundation foundation P0103 Loc Grant a
-machine/place-without-proof.reject.prvb: foundation foundation foundation P0103 Loc a
-machine/read-after-take.reject.prvb: P0103 New alloc init take free
-machine/star-on-ptr.reject.prvb: P0103 New alloc init take free
-machine/struct-roundtrip.accept.prvb: P0103 New alloc init take free
-machine/via-mut-half.reject.prvb: P0103 New alloc init halves take whole free
-machine/via-read-write.accept.prvb: P0103 New alloc init take free
-mem-cell/nested-ownership.accept.prvb: halves whole
+machine/place-own-wrapper.accept.prvb: foundation foundation foundation std::heap std::heap std::heap std::heap Loc a
+machine/place-set-frame.reject.prvb: foundation foundation foundation foundation foundation foundation std::heap Loc a
+machine/place-snapshot-stake.reject.prvb: foundation foundation foundation foundation foundation std::heap Loc a
+machine/place-without-proof.reject.prvb: foundation foundation foundation std::heap Loc a
+machine/read-after-take.reject.prvb: std::heap std::heap std::heap std::heap
+machine/star-on-ptr.reject.prvb: std::heap std::heap std::heap std::heap
+machine/struct-roundtrip.accept.prvb: std::heap std::heap std::heap std::heap
+machine/via-mut-half.reject.prvb: std::heap std::heap std::heap std::heap std::heap std::heap
+machine/via-read-write.accept.prvb: std::heap std::heap std::heap std::heap
+mem-alloc/free-with-wrong-allocator.reject.prvb: a b
+mem-cell/cell-freed-with-value-inside.reject.prvb: a
+mem-cell/nested-ownership.accept.prvb: a halves whole
+mem-containers/container-not-released.reject.prvb: a
+mem-containers/deinit-nonempty.reject.prvb: a
 mod-method/method-clash.reject.prvb: P0103 P0103 geo
 mod-method/method-outside-not-imported.reject.prvb: geo P0103
 mod-prelude/memory-primitive-needs-import.reject.prvb: PointsTo
@@ -133,8 +137,10 @@ types-class/structural-enum.accept.prvb: Literal Structural
 types-class/structural-written-eq.accept.prvb: Literal Structural P0105
 types-class/structural-written-model.reject.prvb: Structural P0105
 types-class/use-handle-after-remove.reject.prvb: ArenaId Arena
+types-logical/model-of-opaque-element.accept.prvb: a
 types-logical/recursive-through-logic-fn.reject.prvb: P0111
 types-logical/runtime-backing-returned-index.reject.prvb: std::lifetime
+types-param/linear-elements-consumed.accept.prvb: a
 types-param/logical-generic-modifiers-variant-2.reject.prvb: P0010
 types-param/logical-generic-modifiers-variant-3.reject.prvb: P0010
 types-static/address-for-c.accept.prvb: Static

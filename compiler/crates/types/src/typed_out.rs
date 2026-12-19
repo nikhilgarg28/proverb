@@ -343,11 +343,13 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
 
 /// The typed tree of an `impl` block: inherent or of a trait.
 ///
-/// `associated` holds, for each associated type of the implementation,
-/// what checking found in the logical code of its value.
+/// `header` holds what checking found in the logical code of its header,
+/// and `associated`, for each associated type of the implementation, what
+/// it found in the logical code of its value.
 pub fn emit_impl(
     resolved: &Resolved,
     sigs: &Sigs,
+    header: Option<&Body>,
     associated: &[Option<Body>],
     id: crate::items::ImplId,
 ) -> R<t::TypedDecl> {
@@ -355,11 +357,13 @@ pub fn emit_impl(
     let decl = resolved.world.file(imp.file).parsed.tree.node(imp.node);
     // what meets each `where` bound of the implemented trait, its types
     // read through the view
-    let mut store = crate::ty::Types::new(&sigs.interner);
+    let mut header = header.cloned().unwrap_or_default();
+    let mut store =
+        crate::ty::Types::with_local(&sigs.interner, std::mem::take(&mut header.local));
     let evidence = crate::founded::where_evidence(sigs, &mut store, id);
     let empty = Body {
         local: store.into_local(),
-        ..Body::default()
+        ..header
     };
     let mut e = Emit::new(resolved, sigs, &empty, &imp.generics, imp.file);
     e.owner = Some(id);
@@ -396,7 +400,12 @@ pub fn emit_impl(
     };
     let self_ty = match e.impl_self_ty(decl, imp.self_ty)? {
         Some(indexed) => indexed,
-        None => e.ty(decl, imp.self_ty)?,
+        // as written, so that a logical argument written as a term is read
+        // from the header (`for Grant<T, a, {full()}>`)
+        None => match decl.children().filter(|c| c.kind().is_type_node()).last() {
+            Some(written) => e.written_ty(written, imp.self_ty)?,
+            None => e.ty(decl, imp.self_ty)?,
+        },
     };
     let mut assoc_tys = Vec::new();
     for (name, value) in &imp.inherited {
@@ -841,15 +850,17 @@ impl<'a> Emit<'a> {
         i: usize,
         full: &[t::TyId],
     ) -> R<t::TermId> {
-        let lty = self
-            .sigs
-            .adts
-            .get(&item)
-            .and_then(|a| a.logical_tys.get(i).copied().flatten());
-        let Some(lty) = lty else {
-            return unsupported(at, "a result part of an index without a type");
+        let adt = self.sigs.adts.get(&item);
+        let lty = adt.and_then(|a| a.logical_tys.get(i).copied().flatten());
+        // an opaque index (`a: Loc`) has its type by its declaration
+        let opaque = adt.and_then(|a| a.generics.get(i)).and_then(|g| g.opaque_index);
+        let ty = match (lty, opaque) {
+            (Some(lty), _) => self.ty_in(at, lty, Some(full))?,
+            (None, Some(opaque)) => self.opaque_ty(at, opaque)?,
+            (None, None) => {
+                return unsupported(at, "a result part of an index without a type");
+            }
         };
-        let ty = self.ty_in(at, lty, Some(full))?;
         let id = t::TermId(self.terms.len() as u32);
         self.terms.push(t::Expr {
             node: t::NodeId(at.index()),
@@ -966,6 +977,15 @@ impl<'a> Emit<'a> {
                     if let Kind::Component(d, r) = self.view.kind(part)
                         && self.component(d, r).is_none()
                     {
+                        indices.push(self.result_part_hole(at, item, i, &full)?);
+                        continue;
+                    }
+                    // an index the typer keeps no term for, written as one
+                    // where the type was declared (`Grant<T, a, {full()}>`)
+                    // or met only such a one: a hole of its type, which
+                    // elaboration fills from the declaration the value's
+                    // type comes from
+                    if matches!(self.view.kind(part), Kind::Unknown | Kind::Var(_)) {
                         indices.push(self.result_part_hole(at, item, i, &full)?);
                         continue;
                     }
@@ -6428,7 +6448,9 @@ impl Header {
             Self::Adt(id) => emit_adt(resolved, sigs, fields, id),
             Self::Static(id) => emit_static(resolved, sigs, id),
             Self::Trait(id) => emit_trait(resolved, sigs, id),
-            Self::Impl(i) => emit_impl(resolved, sigs, associated, crate::items::ImplId(i as u32)),
+            Self::Impl(i) => {
+                emit_impl(resolved, sigs, fields, associated, crate::items::ImplId(i as u32))
+            }
             Self::Prop(id) => emit_prop(resolved, sigs, id),
             Self::Perm(id) => emit_perm(resolved, sigs, id),
         }
@@ -6472,6 +6494,7 @@ fn non_functions(
         .map(|header| {
             let fields = match header {
                 Header::Adt(id) => checked.structs.get(&id),
+                Header::Impl(i) => checked.impl_headers.get(&i),
                 _ => None,
             };
             let associated = match header {

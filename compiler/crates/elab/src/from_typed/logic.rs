@@ -6330,6 +6330,9 @@ fn logic_lang_item(item: &str) -> Option<&'static str> {
         "shr" => "shr",
         "int.to_nat" => "Int.toNat",
         "int.to_bits" => "Int.toBits",
+        // the opaque layout of a snapshot type (`mach.value`)
+        "layout.size" => "Layout.size",
+        "layout.align" => "Layout.align",
         _ => return None,
     })
 }

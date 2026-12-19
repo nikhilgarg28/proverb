@@ -100,8 +100,6 @@ pub const BUILTIN: &[(&str, &str, Standing)] = &[
     ("char", "prim", Standing::Type),
     ("str", "prim", Standing::Type),
     ("Ptr", "mem", Standing::Type),
-    ("size_of", "mem", Standing::Function),
-    ("align_of", "mem", Standing::Function),
     ("Copy", "marker", Standing::Trait),
     ("Discard", "marker", Standing::Trait),
     ("Logical", "marker", Standing::Trait),

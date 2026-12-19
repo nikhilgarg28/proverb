@@ -291,12 +291,8 @@ fn incomplete_declarations(
                 continue;
             };
             if !matches!(
-                crate::items::std_name(reader.def(item.file, name.index())),
-                Some((
-                    "size_of" | "align_of",
-                    proverb_resolve::names::Standing::Function,
-                    _
-                ))
+                reader.def(item.file, name.index()),
+                Some(Def::Item(id)) if crate::check::is_layout_fn(world, id)
             ) {
                 continue;
             }

@@ -318,7 +318,7 @@ pub enum BuiltinOp {
 /// The types found in one body, for the stages after this one: of each
 /// expression, by its node in the file's tree, and of each local, by the
 /// token that declares it. A type made for the body alone is in `local`.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Body {
     pub local: Interner,
     pub exprs: FastMap<u32, Ty>,
@@ -490,7 +490,7 @@ pub struct Lending {
     pub mode: Mode,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct BodyCall {
     pub function: FnId,
     pub arguments: Vec<Ty>,
@@ -1088,12 +1088,28 @@ pub(crate) fn check_associated(cx: &Cx<'_>, id: ImplId, k: usize) -> FnResult {
     }
     // the implementation's scope; the member yields its value
     let token = cx.reader.node(imp.file, a.token);
-    let scope = FnSig {
+    let scope = impl_scope(cx, id, a.name.clone(), a.node, token.span(), ret);
+    let mut fcx = Fcx::new(cx, &scope);
+    fcx.bind_indices(&a.indices);
+    for p in found {
+        fcx.proposition(p);
+    }
+    let mut result = fcx.finish();
+    result.logical = result.body.take();
+    result.locals.clear();
+    result
+}
+
+/// The scope of logical code written in an implementation outside its
+/// functions: its generics and bounds, with `ret` standing for the result.
+fn impl_scope(cx: &Cx<'_>, id: ImplId, name: String, node: u32, name_span: Span, ret: Ty) -> FnSig {
+    let imp = &cx.sigs.impls[id.0 as usize];
+    FnSig {
         inherited_generics: 0,
-        name: a.name.clone(),
+        name,
         file: imp.file,
-        node: a.node,
-        name_span: token.span(),
+        node,
+        name_span,
         vis: Vis::File,
         visibility_file: imp.file,
         generics: imp.generics.clone(),
@@ -1119,9 +1135,25 @@ pub(crate) fn check_associated(cx: &Cx<'_>, id: ImplId, k: usize) -> FnResult {
         filled: Vec::new(),
         restated_by: None,
         restates: None,
-    };
+    }
+}
+
+/// The logical code written in an implementation's header: the terms
+/// given as logical arguments of its types, `impl PlaceMut<T, a> for
+/// Grant<T, a, {full()}>` (`types.param.index`).
+pub(crate) fn check_impl_header(cx: &Cx<'_>, id: ImplId) -> FnResult {
+    let imp = &cx.sigs.impls[id.0 as usize];
+    let decl = cx.reader.node(imp.file, imp.node);
+    let names = |tok: u32| cx.reader.def(imp.file, tok);
+    let mut found = Vec::new();
+    for ty in decl.children().filter(|c| is_type_node(c.kind())) {
+        proposition_at(ty, &names, &mut found);
+    }
+    if found.is_empty() {
+        return FnResult::default();
+    }
+    let scope = impl_scope(cx, id, String::new(), imp.node, decl.span(), imp.self_ty);
     let mut fcx = Fcx::new(cx, &scope);
-    fcx.bind_indices(&a.indices);
     for p in found {
         fcx.proposition(p);
     }
@@ -1286,7 +1318,13 @@ pub(crate) type Names<'n> = &'n dyn Fn(u32) -> Option<Def>;
 /// (`A::Bound<{P}>`).
 fn propositions_in<'t>(n: Node<'t>, names: Names<'_>, out: &mut Vec<Node<'t>>) {
     for c in n.children().filter(|c| !c.is_token()) {
-        proposition_at(c, names, out);
+        if n.kind() == K::GenericArgs && c.kind() == K::Block {
+            // a logical argument written as a term, `Grant<T, a, {full()}>`
+            // (`types.param.index`)
+            out.push(c);
+        } else {
+            proposition_at(c, names, out);
+        }
     }
 }
 
@@ -2461,6 +2499,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// An associated type written with index terms, `A::Bound<{e}>`: each
     /// term is logical code, of its parameter's type.
     fn proposition(&mut self, n: Node<'r>) {
+        if n.kind() == K::Block {
+            // a logical argument written as a term: logical code, of the
+            // type the argument's declaration gives it, which lowering checks
+            self.logical(|s| s.check(n, None));
+            return;
+        }
         let (reader, file) = (&self.cx.reader, self.file);
         if let Some(terms) = index_terms(n, &|tok| reader.def(file, tok)) {
             self.index_terms(n, &terms);
@@ -6528,40 +6572,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
             {
                 self.mk(Kind::Prop)
             }
-            // the layout of an open struct whose module has no
-            // implementation is not known (`mod.spec.complete`)
-            Some(Def::Builtin(_))
-                if matches!(
-                    std_name(self.cx.reader.def(self.file, last.index())),
-                    Some(("size_of" | "align_of", Standing::Function, _))
-                ) =>
-            {
-                let args: Vec<Node<'r>> = n
-                    .children()
-                    .filter(|c| c.kind() == K::PathSeg)
-                    .last()
-                    .and_then(|seg| seg.child(K::GenericArgs))
-                    .into_iter()
-                    .flat_map(|g| g.children())
-                    .filter(|c| is_type_node(c.kind()))
-                    .collect();
-                for arg in args {
-                    let ty = self.lower(arg);
-                    let world = &self.cx.reader.unrecorded().world;
-                    if let Some(id) =
-                        crate::specs::hidden_inline(world, &self.cx.sigs.adts, &mut self.tys, ty)
-                    {
-                        let d = crate::specs::incomplete_use(
-                            world,
-                            id,
-                            &format!("the layout of `{}`", arg.text(self.text)),
-                            arg.span(),
-                        );
-                        self.report(d);
-                    }
-                }
-                self.unknown()
-            }
             Some(Def::Builtin(_)) | Some(Def::Planned(_))
                 if !matches!(
                     std_name(self.cx.reader.def(self.file, last.index())),
@@ -6873,6 +6883,36 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.builtins.insert(call.index(), (op, operand.index()));
     }
 
+    /// The layout of an open struct whose module has no implementation is
+    /// not known (`mod.spec.complete`): a call of `size_of`, `align_of`,
+    /// `layout_size` or `layout_align` at one, at `path`, is an error.
+    fn layout_known(&mut self, path: Node<'r>) {
+        let args: Vec<Node<'r>> = path
+            .children()
+            .filter(|c| c.kind() == K::PathSeg)
+            .last()
+            .and_then(|seg| seg.child(K::GenericArgs))
+            .into_iter()
+            .flat_map(|g| g.children())
+            .filter(|c| is_type_node(c.kind()))
+            .collect();
+        for arg in args {
+            let ty = self.lower(arg);
+            let world = &self.cx.reader.unrecorded().world;
+            if let Some(id) =
+                crate::specs::hidden_inline(world, &self.cx.sigs.adts, &mut self.tys, ty)
+            {
+                let d = crate::specs::incomplete_use(
+                    world,
+                    id,
+                    &format!("the layout of `{}`", arg.text(self.text)),
+                    arg.span(),
+                );
+                self.report(d);
+            }
+        }
+    }
+
     fn call(&mut self, n: Node<'r>) -> Ty {
         let expected = self.model_expected.take();
         let any_expected = self.any_expected.take();
@@ -6903,7 +6943,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Some(Def::Item(id)) => {
                 let item = self.cx.reader.item(id);
                 match (item.kind, self.cx.sigs.fn_of_item.get(&id)) {
-                    (ItemKind::Fn, Some(&fid)) => self.call_fn(n, fid, last, &args, None),
+                    (ItemKind::Fn, Some(&fid)) => {
+                        if is_layout_fn(&self.cx.reader.unrecorded().world, id) {
+                            self.layout_known(callee);
+                        }
+                        self.call_fn(n, fid, last, &args, None)
+                    }
                     (ItemKind::Fn, None) => self.unchecked_args(&args),
                     (ItemKind::Struct, _)
                         if self.cx.sigs.adts.get(&id).is_some_and(|a| a.tuple) =>
@@ -8510,7 +8555,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 codes::NO_MEMBER,
                 format!("`{}` has no method `{name}`", shown),
                 at.span(),
-                "no such integer method",
+                "no such method",
             ));
             return Method::Missing;
         };
@@ -8822,6 +8867,36 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.call_selected(n, fid, owner, name_tok, &args, Some((rty, recv)))
             }
 
+            Kind::Std(s, _) => {
+                let shown = self.show(rty);
+                let key = Kind::Std(s, crate::ty::List::ANY);
+                match self.find_primitive_method(key, &shown, &name, name_tok) {
+                    Method::Fn(fid, _) if self.cx.sigs.fns[fid.0 as usize].receiver.is_none() => {
+                        self.report(
+                            Diagnostic::new(
+                                codes::NO_MEMBER,
+                                format!("`{name}` takes no `self`, so it is not called on a value"),
+                                name_tok.span(),
+                                "an associated function",
+                            )
+                            .help(format!("call it as `{}::{name}(..)`", s.name())),
+                        );
+                        self.unchecked_args(&args);
+                        self.error_ty()
+                    }
+                    Method::Fn(fid, owner) => {
+                        self.call_selected(n, fid, owner, name_tok, &args, Some((rty, recv)))
+                    }
+                    Method::Member(fid) if self.cx.sigs.fns[fid.0 as usize].receiver.is_some() => {
+                        self.call_member_of(n, name_tok, fid, &args, rty, Some(recv))
+                    }
+                    Method::Unknown | Method::Member(_) => self.unchecked_args(&args),
+                    Method::Missing => {
+                        self.unchecked_args(&args);
+                        self.error_ty()
+                    }
+                }
+            }
             Kind::Adt(id, _) => match self.find_method(id, &name, name_tok, false, Some(rty)) {
                 Method::Fn(fid, owner) => {
                     let f = &self.cx.sigs.fns[fid.0 as usize];
@@ -12514,4 +12589,12 @@ fn split_logical(sigs: &Sigs, b: &TraitApplication) -> (Vec<Ty>, Vec<Ty>) {
         }
     }
     (types, indices)
+}
+
+/// Whether a function is one of the layout queries of `foundation::mem`
+/// (`mach.value`), by its language item.
+pub(crate) fn is_layout_fn(world: &proverb_resolve::World, id: ItemId) -> bool {
+    ["mem.size_of", "mem.align_of", "layout.size", "layout.align"]
+        .into_iter()
+        .any(|item| world.is_lang(id, item))
 }

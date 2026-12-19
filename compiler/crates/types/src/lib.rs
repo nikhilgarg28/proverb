@@ -81,6 +81,9 @@ pub struct Checked {
     /// for each struct whose field types hold logical code, the types found
     /// in it (`small: @(n < 100)`), if they were kept
     pub structs: FastMap<ItemId, Body>,
+    /// for each implementation whose header holds logical code, the types
+    /// found in it (`for Grant<T, a, {full()}>`), if they were kept
+    pub impl_headers: FastMap<usize, Body>,
     /// Present for bodies checked with source artifact reuse.
     pub revisions: Vec<Option<replay::Revision>>,
     /// The identities stored results are filed under, when checked with
@@ -513,6 +516,7 @@ fn run(
         Function(usize),
         Associated(usize, usize),
         Struct(ItemId),
+        ImplHeader(usize),
     }
     let start = prefix
         .filter(|_| !matches!(plan, Bodies::All) && resolved.world.client_package().is_some())
@@ -536,6 +540,7 @@ fn run(
         for (i, bound) in sigs.impls.iter().enumerate().skip(start.impls) {
             if !skipped(bound.file) {
                 jobs.extend((0..bound.associated.len()).map(|k| Job::Associated(i, k)));
+                jobs.push(Job::ImplHeader(i));
             }
         }
         let mut struct_items: Vec<ItemId> = sigs
@@ -551,7 +556,7 @@ fn run(
         let (file, node) = match jobs[index] {
             Job::Function(i) => (sigs.fns[i].file, sigs.fns[i].node),
             Job::Header(h) => h.source(resolved, &sigs),
-            Job::Associated(i, _) => (sigs.impls[i].file, sigs.impls[i].node),
+            Job::Associated(i, _) | Job::ImplHeader(i) => (sigs.impls[i].file, sigs.impls[i].node),
             Job::Struct(id) => {
                 return identities
                     .item_identity(id)
@@ -656,6 +661,7 @@ fn run(
                 match header {
                     typed_out::Header::Adt(id) => result = check::check_struct(&cx, id),
                     typed_out::Header::Impl(i) => {
+                        result = check::check_impl_header(&cx, ImplId(i as u32));
                         for k in 0..sigs.impls[i].associated.len() {
                             let r = check::check_associated(&cx, ImplId(i as u32), k);
                             result.diags.extend(r.diags);
@@ -686,6 +692,16 @@ fn run(
                 );
             }
             Job::Struct(id) => return (check::check_struct(&cx, id), None, None, None, None, None),
+            Job::ImplHeader(i) => {
+                return (
+                    check::check_impl_header(&cx, ImplId(i as u32)),
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                );
+            }
         };
         // the keys of the stored entry this body was reused from or added
         // as, for the stages after it (RFC 0056)
@@ -929,6 +945,7 @@ fn run(
             .collect()
     };
     let mut structs = FastMap::default();
+    let mut impl_headers = FastMap::default();
     let mut exported = export.then(|| Vec::with_capacity(jobs.len()));
     let mut exported_functions = 0;
     let mut reused_exports = 0;
@@ -990,6 +1007,11 @@ fn run(
                     Job::Struct(item) => {
                         if let Some(body) = r.logical {
                             structs.insert(item, body);
+                        }
+                    }
+                    Job::ImplHeader(i) => {
+                        if let Some(body) = r.logical {
+                            impl_headers.insert(i, body);
                         }
                     }
                     Job::Function(i) => {
@@ -1058,6 +1080,7 @@ fn run(
             logical,
             associated,
             structs,
+            impl_headers,
             revisions,
             identities: table.as_ref().map(|table| table.identities.clone()),
             incremental: table.map(|revisions| Incremental {

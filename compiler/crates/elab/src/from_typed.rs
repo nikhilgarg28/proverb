@@ -4330,6 +4330,10 @@ impl Types<'_> {
             // std's grant of the roots to the entry is a trusted erased fn
             Some(item) if item == START && f.attrs.trusted && f.body.is_none() => None,
             Some(item) if item == "ref.deref" && f.attrs.trusted && f.body.is_none() => None,
+            // the target's layout constants (`mach.value`)
+            Some(item) if f.body.is_none() && mem_intrinsic(item).is_some() => {
+                mem_intrinsic(item).map(|op| c::Intrinsic::Mem { op })
+            }
             Some(item) => match intrinsic_of_lang_item(item, self.d.ty(f.ret)) {
                 Some((i, ty))
                     if f.body.is_none()
@@ -4667,6 +4671,16 @@ fn intrinsic_body(
 /// The primitive a language item `intrinsic.<op>.<mode>.<type>` names
 /// (`mod.std.lang`, RFC 0018), with the integer type it is at; an
 /// operation with no mode leaves `<mode>` out.
+/// The machine operation a bodyless function of `foundation::mem` is, by
+/// its language item.
+fn mem_intrinsic(item: &str) -> Option<c::MemOp> {
+    Some(match item {
+        "mem.size_of" => c::MemOp::SizeOf,
+        "mem.align_of" => c::MemOp::AlignOf,
+        _ => return None,
+    })
+}
+
 fn intrinsic_of_lang_item(item: &str, ret: &t::Ty) -> Option<(c::Intrinsic, t::IntTy)> {
     use c::{ArithOp as A, CmpOp as C, Intrinsic as I, OpMode as M};
     let parts: Vec<&str> = item.strip_prefix("intrinsic.")?.split('.').collect();

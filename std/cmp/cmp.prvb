@@ -2,8 +2,6 @@
 // so that library code relies on it by proof (`gen.std.logical`). In a
 // contract, `a == b` is the model's equivalence (`logic.eq.equiv`).
 
-use std::logical::ModelOf;
-
 // `PartialEq` and `Eq` are declared in `foundation` (RFC 0085
 // `mod.foundation.basics`); the orders are declared here.
 pub use foundation::cmp::{PartialEq, Eq};

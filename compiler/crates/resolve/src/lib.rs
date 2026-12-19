@@ -127,81 +127,94 @@ pub fn in_parallel<T: Send>(n: usize, threads: usize, work: impl Fn(usize) -> T 
         .collect()
 }
 
-/// Parse every file of the packages, in the order of the sources. The
-/// standard library the compiler was built with is parsed once in a
+/// Parse every file of the packages, in the order of the sources. A
+/// standard crate the compiler was built with is parsed once in a
 /// process, and copied after that.
 pub fn parse_all(sources: &[PackageSource], threads: usize) -> Vec<Parsed> {
-    let same = |p: &PackageSource, files: &[(&str, &str)]| {
-        p.files.len() == files.len()
-            && p.files
-                .iter()
-                .zip(files)
-                .all(|((a, x), (b, y))| a == b && x == y)
-    };
-    let built_in = |p: &PackageSource| {
-        p.standard
-            && if p.name == "foundation" {
-                same(p, legacy_foundation_files())
-            } else {
-                p.files.len() == legacy_std_files().count()
-                    && p.files
-                        .iter()
-                        .zip(legacy_std_files())
-                        .all(|((a, x), (b, y))| a == b && x == y)
-            }
-    };
-    // a standard crate's files may re-export (RFC 0085)
-    let texts: Vec<(&str, bool)> = sources
+    let texts: Vec<&str> = sources
         .iter()
-        .filter(|p| !built_in(p))
-        .flat_map(|p| p.files.iter().map(|(_, text)| (text.as_str(), p.standard)))
+        .filter(|p| embedded_crate(p, |_| ()).is_none())
+        .flat_map(|p| p.files.iter().map(|(_, text)| text.as_str()))
         .collect();
-    let mut parsed = in_parallel(texts.len(), threads, |i| match texts[i] {
-        (text, true) => proverb_syntax::parse_library(text),
-        (text, false) => proverb_syntax::parse(text),
+    let mut parsed = in_parallel(texts.len(), threads, |i| {
+        proverb_syntax::parse(texts[i])
     })
     .into_iter();
     let mut out = Vec::new();
     for p in sources {
-        if built_in(p) && p.name == "foundation" {
-            out.extend(foundation_parsed().iter().cloned());
-        } else if built_in(p) {
-            out.extend(std_parsed().iter().cloned());
-        } else {
-            out.extend(parsed.by_ref().take(p.files.len()));
+        match embedded_crate(p, |c| c.parsed.clone()) {
+            Some(organized) => out.extend(organized),
+            None => out.extend(parsed.by_ref().take(p.files.len())),
         }
     }
     out
 }
 
-/// The parse of the standard library the compiler was built with.
-fn std_parsed() -> &'static [Parsed] {
-    static PARSED: std::sync::OnceLock<Vec<Parsed>> = std::sync::OnceLock::new();
-    PARSED.get_or_init(|| {
-        legacy_std_files()
-            .map(|(_, text)| proverb_syntax::parse_library(text))
-            .collect()
-    })
+/// What `read` finds of the standard crate the compiler was built with
+/// whose files `p` has, organized from its module roots, if it is one.
+fn embedded_crate<R>(
+    p: &PackageSource,
+    read: impl FnOnce(&organization::OrganizedCrate) -> R,
+) -> Option<R> {
+    let same = |c: &organization::OrganizedCrate| {
+        c.source.name == p.name
+            && c.source.files.len() == p.files.len()
+            && c.source.files.iter().zip(&p.files).all(|(a, b)| a == b)
+    };
+    if !p.standard {
+        return None;
+    }
+    if p.name == "foundation" {
+        return Some(foundation_crate()).filter(|c| same(c)).map(read);
+    }
+    // a library supplied for a target was taken from `organized_standard`
+    let built = standard_variants().lock().expect("no build of the library panics");
+    built.iter().map(|(_, c)| c).find(|c| same(c)).map(read)
 }
 
-/// The parse of the foundation crate the compiler was built with.
-fn foundation_parsed() -> &'static [Parsed] {
-    static PARSED: std::sync::OnceLock<Vec<Parsed>> = std::sync::OnceLock::new();
-    PARSED.get_or_init(|| {
-        legacy_foundation_files()
-            .iter()
-            .map(|(_, text)| proverb_syntax::parse_library(text))
-            .collect()
-    })
-}
-
-/// Resolve packages whose files `parse_all` has parsed.
+/// Resolve packages whose files `parse_all` has parsed. A standard crate
+/// is always loaded from its module roots (`lib.prvb`), whether or not
+/// the packages beside it have manifests.
 pub fn resolve_parsed(
     sources: Vec<PackageSource>,
     parsed: Vec<Parsed>,
     threads: usize,
 ) -> Resolved {
-    resolve_world(World::new(sources, parsed), threads, None)
+    let mut parsed = parsed.into_iter();
+    let mut out = (Vec::new(), Vec::new(), Vec::new());
+    for source in sources {
+        let given: Vec<Parsed> = parsed.by_ref().take(source.files.len()).collect();
+        if !source.standard {
+            out.2.extend((0..source.files.len()).map(|_| None));
+            out.0.push(source);
+            out.1.extend(given);
+            continue;
+        }
+        let organized = embedded_crate(&source, Clone::clone).unwrap_or_else(|| organize_standard(source));
+        out.0.push(organized.source);
+        out.1.extend(organized.parsed);
+        out.2.extend(organized.modules.into_iter().map(Some));
+    }
+    let (sources, parsed, organization) = out;
+    resolve_world(
+        World::with_organizations(sources, parsed, organization),
+        threads,
+        None,
+    )
+}
+
+/// A standard crate supplied in place of the shipped one, organized from
+/// its module roots. A crate without them cannot be loaded, and loads as
+/// its root alone, whose missing file is reported.
+fn organize_standard(source: PackageSource) -> organization::OrganizedCrate {
+    let PackageSource {
+        name,
+        shown_under,
+        files,
+        ..
+    } = source;
+    organization::read_embedded_standard(&name, shown_under.into(), files, &Default::default())
+        .unwrap_or_else(|e| panic!("the standard crate `{name}` has no module roots: {e}"))
 }
 
 /// The standard library resolved alone, to start each program from: its
@@ -213,16 +226,14 @@ pub struct StdPrefix {
 }
 
 impl StdPrefix {
-    /// The shipped library for `target`, resolved, as packages without
-    /// manifests load it (`with_std_for_target`).
+    /// The shipped library for `target`, resolved from its module roots,
+    /// as every package loads it.
     pub fn new(target: proverb_target::Target, threads: usize) -> StdPrefix {
-        let sources = with_std_for_target(Vec::new(), target);
-        let parsed = parse_all(&sources, threads);
-        StdPrefix::alone(resolve_parsed(sources, parsed, threads), target)
+        StdPrefix::organized(target, threads)
     }
 
-    /// The shipped library for `target`, resolved, as packages with
-    /// manifests load it (`organized_standard`).
+    /// The shipped library for `target`, resolved from its module roots
+    /// (`organized_standard`).
     pub fn organized(target: proverb_target::Target, threads: usize) -> StdPrefix {
         let foundation = organized_foundation();
         let standard = organized_standard(target);
@@ -340,7 +351,8 @@ fn resolve_world(mut world: World, threads: usize, prefix: Option<&Resolved>) ->
         Some(p) if i < done_files => p.files[i].clone(),
         _ => resolve::file(&world, FileId(i as u32)),
     });
-    for (output, imports) in files.iter_mut().zip(import_files) {
+    // the prefix's files have their imports already
+    for (output, imports) in files.iter_mut().zip(import_files).skip(done_files) {
         output.uses.extend(imports.uses);
         output.uses.sort_by_key(|use_| use_.at);
         output.diags.extend(imports.diags);
@@ -397,63 +409,54 @@ fn resolve_world(mut world: World, threads: usize, prefix: Option<&Resolved>) ->
     }
 }
 
-fn legacy_std_files() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
-    proverb_std::FILES
-        .iter()
-        .filter(|(path, _)| !proverb_std::explicit_layout_file(path))
+/// The foundation crate (RFC 0082), organized from its module roots.
+pub fn organized_foundation() -> organization::OrganizedCrate {
+    foundation_crate().clone()
 }
 
-/// The foundation crate's files without its module roots, as packages
-/// without manifests load it (each file its own module, as for `std`).
-fn legacy_foundation_files() -> &'static [(&'static str, &'static str)] {
-    static FILES: std::sync::OnceLock<Vec<(&'static str, &'static str)>> =
-        std::sync::OnceLock::new();
-    FILES.get_or_init(|| {
-        proverb_std::FOUNDATION_FILES
+fn foundation_crate() -> &'static organization::OrganizedCrate {
+    static CRATE: std::sync::OnceLock<organization::OrganizedCrate> = std::sync::OnceLock::new();
+    CRATE.get_or_init(|| {
+        let files = proverb_std::FOUNDATION_FILES
             .iter()
-            .filter(|(path, _)| *path != "lib.prvb")
-            .copied()
-            .collect()
+            .map(|(path, text)| (path.to_string(), text.to_string()))
+            .collect();
+        organization::read_embedded_standard(
+            "foundation",
+            "foundation".into(),
+            files,
+            &Default::default(),
+        )
+        .expect("the compiler embeds a complete foundation module tree")
     })
 }
 
-/// The foundation crate (RFC 0082) as packages with manifests load it.
-pub fn organized_foundation() -> organization::OrganizedCrate {
-    static CRATE: std::sync::OnceLock<organization::OrganizedCrate> = std::sync::OnceLock::new();
-    CRATE
-        .get_or_init(|| {
-            let files = proverb_std::FOUNDATION_FILES
-                .iter()
-                .map(|(path, text)| (path.to_string(), text.to_string()))
-                .collect();
-            organization::read_embedded_standard(
-                "foundation",
-                "foundation".into(),
-                files,
-                &Default::default(),
-            )
-            .expect("the compiler embeds a complete foundation module tree")
-        })
-        .clone()
+/// The standard library the compiler was built with, specialized for
+/// `target` and organized from its module roots; built once per target in
+/// a process.
+pub fn organized_standard(target: proverb_target::Target) -> organization::OrganizedCrate {
+    let mut built = standard_variants().lock().expect("no build of the library panics");
+    if let Some((_, c)) = built.iter().find(|(t, _)| *t == target) {
+        return c.clone();
+    }
+    let mut files: Vec<_> = proverb_std::FILES
+        .iter()
+        .map(|(path, text)| (path.to_string(), text.to_string()))
+        .collect();
+    proverb_std::specialize(&mut files, target);
+    let organized =
+        organization::read_embedded_standard("std", "std".into(), files, &Default::default())
+            .expect("the compiler embeds a complete standard module tree");
+    built.push((target, organized.clone()));
+    organized
 }
 
-pub fn organized_standard(target: proverb_target::Target) -> organization::OrganizedCrate {
-    use proverb_target::{Endian, PointerWidth};
-    static VARIANTS: [std::sync::OnceLock<organization::OrganizedCrate>; 4] =
-        [const { std::sync::OnceLock::new() }; 4];
-    let index = usize::from(target.pointer_width == PointerWidth::W64)
-        + 2 * usize::from(target.endian == Endian::Big);
-    VARIANTS[index]
-        .get_or_init(|| {
-            let mut files: Vec<_> = proverb_std::FILES
-                .iter()
-                .map(|(path, text)| (path.to_string(), text.to_string()))
-                .collect();
-            proverb_std::specialize(&mut files, target);
-            organization::read_embedded_standard("std", "std".into(), files, &Default::default())
-                .expect("the compiler embeds a complete standard module tree")
-        })
-        .clone()
+/// The specializations of the shipped library built so far, by target.
+fn standard_variants(
+) -> &'static std::sync::Mutex<Vec<(proverb_target::Target, organization::OrganizedCrate)>> {
+    static BUILT: std::sync::Mutex<Vec<(proverb_target::Target, organization::OrganizedCrate)>> =
+        std::sync::Mutex::new(Vec::new());
+    &BUILT
 }
 
 /// The standard library read from the source directory `directory`, in
@@ -491,30 +494,16 @@ pub fn organized_standard_at(
     organization::read_embedded_standard("std", directory, files, &Default::default())
 }
 
-/// The standard library the compiler was built with (`mod.std`).
+/// The standard library the compiler was built with (`mod.std`), for the
+/// host: the files its module roots reach, in the order they are loaded.
 pub fn standard() -> PackageSource {
-    PackageSource {
-        name: "std".to_string(),
-        standard: true,
-        shown_under: "std".to_string(),
-        files: legacy_std_files()
-            .map(|(path, text)| (path.to_string(), text.to_string()))
-            .collect(),
-    }
+    organized_standard(proverb_target::Target::host()).source
 }
 
-/// The foundation crate the compiler was built with (RFC 0082), as
-/// packages without manifests load it.
+/// The foundation crate the compiler was built with (RFC 0082): the files
+/// its module roots reach, in the order they are loaded.
 pub fn foundation() -> PackageSource {
-    PackageSource {
-        name: "foundation".to_string(),
-        standard: true,
-        shown_under: "foundation".to_string(),
-        files: legacy_foundation_files()
-            .iter()
-            .map(|(path, text)| (path.to_string(), text.to_string()))
-            .collect(),
-    }
+    organized_foundation().source
 }
 
 /// Packages, with the standard library after them unless one of them is
@@ -546,21 +535,18 @@ pub fn with_std_for_target(
     // The standard library first: its packages, modules, files and items
     // then have the same ids in every program, whatever is loaded beside
     // it, so what is found of it can be reused.
-    if !sources.iter().any(|s| s.standard && s.name != "foundation") {
-        sources.insert(0, standard());
+    let given = sources.iter().any(|s| s.standard && s.name != "foundation");
+    if !given {
+        sources.insert(0, organized_standard(target).source);
     }
     let mut sources = with_foundation(sources);
-    for p in sources
-        .iter_mut()
-        .filter(|p| p.standard && p.name != "foundation")
-    {
-        if p.files.iter().any(|(path, text)| {
-            path == "lib.prvb" && text.starts_with("// Module roots of the standard crate.")
-        }) {
-            p.files
-                .retain(|(path, _)| !proverb_std::explicit_layout_file(path));
+    if given {
+        for p in sources
+            .iter_mut()
+            .filter(|p| p.standard && p.name != "foundation")
+        {
+            proverb_std::specialize(&mut p.files, target);
         }
-        proverb_std::specialize(&mut p.files, target);
     }
     sources
 }
