@@ -909,9 +909,12 @@ fit follows from the source's bound, decided against the target's; a
 proved narrowing conversion from unsigned, or from signed to signed, does
 too, its fit following from its proof parameter. Any other wrapping
 conversion keeps the low `W` bits of the source's two's complement, read
-in the target's signedness: to an unsigned type, the source's bits at the
-wider of the two widths (the prelude's `Int.toBits` for a signed source)
-modulo `2^W`, which fits by `Nat.mod_lt`; to a signed type, the source's
+in the target's signedness: to an unsigned type from an unsigned one,
+`x` modulo `2^W`, which fits by `Nat.mod_lt`; from a signed one, the
+`Nat` (`Int.toNat`) of the residue `((x % 2^W) + 2^W) % 2^W`, which is not
+negative by `Int.wrap_nonneg` and fits by `Int.wrap_lt`; to a signed type
+from an unsigned one, `(x + 2^(W-1)) % 2^W - 2^(W-1)` with `Nat`'s `%` and
+`-` (`Int.subNatNat`), which fits by `Int.wrap_nat_fits`; from a signed one, the source's
 `Int` value wrapped as a wrapping signed `+` is, which fits by
 `Int.wrap_fits`.
 A primitive operation's declaration has no `gives`: what it gives is this
