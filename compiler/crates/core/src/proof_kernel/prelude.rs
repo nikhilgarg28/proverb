@@ -14,6 +14,7 @@ pub(super) fn arity(name: &str) -> Option<usize> {
         | "Nat.beq" | "Nat.ble" | "Bool" | "Bool.false" | "Bool.true" | "True" | "True.intro"
         | "False" | "And" | "And.intro" | "And.left" | "And.right" | "Or" | "Or.inl" | "Or.inr"
         | "Or.elim" => 0,
+        n if memory(n) => 0,
         _ => return None,
     })
 }
@@ -88,6 +89,98 @@ fn close(t: &T, ctx: &mut Vec<&'static str>) -> Term {
                 Term::Pi { domain, body }
             }
         }
+    }
+}
+
+/// The memory prelude (RFC 0085 `logic.val`, `logic.store`), as in the Lean
+/// model's `memoryPrelude`: `Val` is one small type, `Plain` and `Store`
+/// predicates on the first universe, `Val.of` encodes a value of a storable
+/// type and `Val.of_inj` says the encoding is injective at each type. The
+/// closure facts are the only way to prove `Plain` or `Store`, with the
+/// per-inductive facts `Plain[T]` and `Store[T]` added at admission.
+/// `design/TRUST.md` lists them as `trusted.val-encoding`.
+pub(super) const MEMORY: &[&str] = &[
+    "Val",
+    "Plain",
+    "Store",
+    "Val.of",
+    "Val.of_inj",
+    "Store.val",
+    "Plain.store",
+    "Plain.prop",
+    "Plain.nat",
+    "Plain.int",
+    "Plain.bool",
+    "Plain.unit",
+    "Plain.pi",
+    "Store.pi",
+    "Plain.sigma",
+    "Store.sigma",
+];
+
+fn memory(name: &str) -> bool {
+    MEMORY.contains(&name)
+}
+
+/// The memory prelude's type of `name`.
+fn memory_signature(name: &str) -> T {
+    let ty = T::Sort(1);
+    let plain: fn(T) -> T = |t| app(c("Plain"), t);
+    let store: fn(T) -> T = |t| app(c("Store"), t);
+    let val = c("Val");
+    let of = |x: T| apps(c("Val.of"), [v("T"), v("s"), x]);
+    let eq = |ty: T, a: T, b: T| apps(cu("Eq", 1), [ty, a, b]);
+    // `class A -> (forall x : A, class' (B x)) -> res (former A B)`, over
+    // `A : Type` and `B : A -> Type`
+    let former = |ha: fn(T) -> T, hb: fn(T) -> T, res: fn(T) -> T, build: T| {
+        pi(
+            "A",
+            ty.clone(),
+            pi(
+                "B",
+                arrow(v("A"), ty.clone()),
+                arrow(
+                    ha(v("A")),
+                    arrow(pi("x", v("A"), hb(app(v("B"), v("x")))), res(build)),
+                ),
+            ),
+        )
+    };
+    let function = || pi("x", v("A"), app(v("B"), v("x")));
+    let sigma = || apps(T::C("PSigma", vec![1, 1]), [v("A"), v("B")]);
+    match name {
+        "Val" => ty,
+        "Plain" | "Store" => arrow(ty, T::Sort(0)),
+        "Val.of" => pi("T", ty, pi("s", store(v("T")), arrow(v("T"), val))),
+        "Val.of_inj" => pi(
+            "T",
+            ty,
+            pi(
+                "s",
+                store(v("T")),
+                pi(
+                    "a",
+                    v("T"),
+                    pi(
+                        "b",
+                        v("T"),
+                        arrow(eq(val, of(v("a")), of(v("b"))), eq(v("T"), v("a"), v("b"))),
+                    ),
+                ),
+            ),
+        ),
+        "Store.val" => store(val),
+        "Plain.store" => pi("T", ty, arrow(plain(v("T")), store(v("T")))),
+        "Plain.prop" => plain(T::Sort(0)),
+        "Plain.nat" => plain(c("Nat")),
+        "Plain.int" => plain(c("Int")),
+        "Plain.bool" => plain(c("Bool")),
+        "Plain.unit" => plain(cu("PUnit", 1)),
+        "Plain.pi" => former(plain, plain, plain, function()),
+        "Store.pi" => former(plain, store, store, function()),
+        "Plain.sigma" => former(plain, plain, plain, sigma()),
+        "Store.sigma" => former(store, store, store, sigma()),
+        _ => unreachable!("not in the memory prelude"),
     }
 }
 
@@ -292,6 +385,7 @@ pub(super) fn signature(name: &str, levels: &[u32]) -> Result<Term> {
                 ),
             ),
         ),
+        n if memory(n) => memory_signature(n),
         _ => return Err(format!("unknown primitive {name}")),
     };
     Ok(close(&t, &mut vec![]))
