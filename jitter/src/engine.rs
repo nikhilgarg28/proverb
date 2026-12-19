@@ -252,6 +252,10 @@ async fn shard(
     let mut tasks = JoinSet::<Answer>::new();
     let mut keys = HashMap::new();
     let mut pending = HashMap::<Key, Vec<Reply>>::new();
+    // Inspect the head demand even at capacity. Joining an existing
+    // artifact needs no worker. Hold at most one distinct demand here
+    // so a full shard still applies backpressure in FIFO order.
+    let mut held = None;
     let mut draining = false;
     loop {
         let room = tasks.len() < workers.cfg.concurrent_per_shard;
@@ -269,16 +273,21 @@ async fn shard(
                 for waiter in pending.remove(&key).unwrap(){let _=waiter.send(result.clone());}
                 continue;
             }
-            Some(job)=demand.recv(),if room=>job,
+            _=std::future::ready(()),if room && held.is_some()=>held.take().unwrap(),
+            Some(job)=demand.recv(),if held.is_none()=>job,
             Some(job)=prefetch.recv(),if room=>job,
             else=>break,
         };
-        if let Some(probe) = &job.trace {
-            probe.dequeue();
-        }
         let (ir, key) = job
             .function
             .keys(workers.compiler.identity(), workers.backend.identity());
+        if !room && !pending.contains_key(&key) {
+            held = Some(job);
+            continue;
+        }
+        if let Some(probe) = &job.trace {
+            probe.dequeue();
+        }
         if let Some(waiters) = pending.get_mut(&key) {
             if let Some(probe) = &job.trace {
                 probe.source(Source::Joined);

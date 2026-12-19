@@ -82,6 +82,13 @@ The optional `demo` feature provides the example compiler.
    See the [storage contract](store/README.md). The engine omits LMDB by
    default. Enable its `lmdb` feature to use `jitter::store::Lmdb`.
 
+The scheduler serves queued demand before queued prefetch. When every
+slot on a shard is busy, the next demand can still join an in-flight
+request for the same artifact, including a prefetch. Both callers receive
+the same success or failure. A distinct demand waits at the head of the
+queue until a slot opens. This holds at most one additional job per shard
+outside the bounded channels. Running work keeps its original priority.
+
 A test that exhausts its budget returns an error carrying
 [`isolate::TestTimeout`](src/isolate/mod.rs). The budget starts after
 the pool admits the request and includes work on demand. A timeout

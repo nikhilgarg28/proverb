@@ -56,6 +56,48 @@ async fn coalesce_and_cancel_one_waiter_without_cancelling_shared_work() {
 }
 
 #[tokio::test]
+async fn demand_joins_a_full_shard_and_shares_prefetch_failure() {
+    let cfg = Config {
+        shards: 1,
+        concurrent_per_shard: 1,
+        ..Default::default()
+    };
+    let (compiler, mut queue) = ChannelCompiler::channel("controlled".into(), 4);
+    let service = Service::start(
+        cfg,
+        Arc::new(Memory::default()),
+        Arc::new(compiler),
+        Arc::new(demo::Llvm),
+    )
+    .unwrap();
+    let c = service.client();
+    let prefetch = c.request(one(), Prefetch);
+    let demand = async {
+        let job = queue.recv().await.unwrap();
+        assert_eq!(job.priority, Prefetch);
+        let release = async {
+            while c.stats().joined.load(Relaxed) == 0 {
+                tokio::task::yield_now().await;
+            }
+            job.reply
+                .send(Err(anyhow::anyhow!("shared failure")))
+                .unwrap();
+        };
+        tokio::join!(c.request(one(), Demand), release).0
+    };
+    timeout(Duration::from_secs(3), async {
+        let (first, second) = tokio::join!(prefetch, demand);
+        for result in [first, second] {
+            assert!(result.unwrap_err().to_string().contains("shared failure"));
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(c.stats().compiles.load(Relaxed), 1);
+    service.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn demand_beats_already_queued_prefetch() {
     let cfg = Config {
         shards: 1,
