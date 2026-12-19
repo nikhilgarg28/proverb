@@ -122,6 +122,16 @@ def check_leaf_replay(row):
 
 
 def edits(args):
+    if args.edit_width:
+        # Put the edit first so every subsequent absolute position moves.
+        rest = "".join(f"fn unused_{i}() -> u32 {{ {i}u32 }}\n"
+                       for i in range(args.functions - 3))
+        rest += ("fn caller() -> u32 { leaf() }\n"
+                 "#[test] fn report() -> Result<(),u32> { Err(caller()) }\n")
+        for i in range(args.samples + 1):
+            value = (10000 if i % 2 else 1000000) + i
+            yield f"fn leaf() -> u32 {{ {value}u32 }}\n" + rest, value, None
+        return
     if args.edit_mixed:
         yield from mixed_edits(args)
         return
@@ -248,6 +258,8 @@ def measure(args, root, jitter, compiler, sysroot=None):
                 row["unchanged"] = True
             if args.edit_mixed:
                 row["edit_mixed"] = True
+            if args.edit_width:
+                row["edit_width"] = True
             if args.edit_many:
                 row["edit_many"] = True
             if args.call_chain:
@@ -330,6 +342,8 @@ def main():
     parser.add_argument("--samples", type=int, default=20)
     parser.add_argument("--jobs", type=int, default=2)
     workload = parser.add_mutually_exclusive_group()
+    workload.add_argument("--edit-width", action="store_true",
+                          help="grow and shrink a leaf before all other functions")
     workload.add_argument("--check-leaf", action="store_true",
                           help="require warm declaration reuse and one changed body per target")
     workload.add_argument("--unchanged", action="store_true",
