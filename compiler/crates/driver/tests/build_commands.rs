@@ -6745,6 +6745,50 @@ fn chapter13_live_second_generic_caller_relocates_only_itself() {
 
 #[cfg(feature = "kv")]
 #[test]
+fn chapter13_live_sibling_replay_rechecks_test_only_equations() {
+    for verify in [false, true] {
+        let w = Workspace::new();
+        fs::create_dir(w.0.join("src")).unwrap();
+        w.write("Proverb.toml", "[package]\nname = \"sibling\"\n");
+        let mut command = w.command(&["test", "--session", "--timings"]);
+        if verify {
+            command.arg("--verify-incremental");
+        }
+        command.env("PROVERB_KV_DIR", w.0.join("db"));
+        let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+        for value in [1, 0] {
+            w.write(
+                "src/lib.prvb",
+                format!(
+                    "#[cfg(not(test))] logic fn zero() -> Nat {{ 0 }}
+                 #[cfg(test)] logic fn zero() -> Nat {{ {value} }}
+                 logic fn law() -> @(zero() === 0) {{ prove!(zero() === unfold!(zero())) }}
+                 fn shared() -> u32 {{ 23u32 }}
+                 #[test] fn report() {{}}"
+                ),
+            );
+            let (events, done) = request();
+            assert_eq!(done["success"], value == 0, "{events:?}");
+            if value == 1 {
+                assert!(events.iter().any(|e| e["code"] == "P0312"), "{events:?}");
+                let memory = done["stages"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|s| s["stage"] == "resident-bodies")
+                    .collect::<Vec<_>>();
+                assert_eq!(memory.len(), 2);
+                assert_eq!(memory[0]["hits"], 0);
+                assert!(memory[1]["hits"].as_u64().unwrap() > 0);
+            }
+        }
+        drop(request);
+        assert!(child.wait().unwrap().success());
+    }
+}
+
+#[cfg(feature = "kv")]
+#[test]
 fn chapter13_live_logical_exports_still_require_current_proofs() {
     for verify in [false, true] {
         let w = Workspace::new();
@@ -8100,7 +8144,13 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
                     "retained template must avoid unit resolution"
                 ),
                 7 => assert!(plans[0].0 > 0 && plans[0].1 == 0, "{i} {plans:?}"),
-                2 | 5 => assert_eq!(plans, [(objects - 1, 1)], "{i}"),
+                2 => assert_eq!(plans, [(objects - 1, 1)], "{i}"),
+                5 => {
+                    // Only the entry and changed leaf are resolved. The
+                    // return to the earlier leaf reuses its native object.
+                    assert_eq!(counts("jitter-base"), [(objects - 1, 0)]);
+                    assert_eq!(plans, [(1, 1)]);
+                }
                 // The new report also reaches the success path for the
                 // first time. Both its new plans require native objects.
                 6 => {
@@ -8120,7 +8170,7 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
                     [(0, 0)],
                     "retained template must avoid object reads"
                 ),
-                5 => assert_eq!(native, [(objects, 0)]),
+                5 => assert_eq!(native, [(1, 0)]),
                 2 => assert_eq!(native, [(objects - 1, 1)]),
                 _ => {}
             }
