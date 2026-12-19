@@ -1,6 +1,5 @@
 //~ question: Is a recursive call under a match on a second parameter read with the first parameter's outer head?
 //~ spec: logic.fn.total.nested, logic.unfold.application
-//~ rfc: 0031
 
 #[derive(Logical)]
 enum L { Nil, Cons(Nat, L) }

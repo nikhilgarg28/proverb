@@ -1,6 +1,5 @@
 //~ question: Is a recursive call through an inner match's field structural when it passes the parameter an enclosing match refined unchanged?
 //~ spec: logic.fn.total.nested
-//~ rfc: 0031
 
 #[derive(Logical)]
 enum L { Nil, Cons(Nat, L) }

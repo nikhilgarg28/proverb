@@ -1,6 +1,5 @@
 //~ question: Is a recursive call that changes a parameter an enclosing match refined, through an inner match's field, structural?
 //~ spec: logic.fn.total.nested
-//~ rfc: 0031
 
 #[derive(Logical)]
 enum Flag { On, Off }

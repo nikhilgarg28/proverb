@@ -1,6 +1,5 @@
 //~ question: Does a runtime `eq` over a two-field variant prove its contract from the fields' comparisons?
 //~ spec: logic.hole.fact
-//~ rfc: 0084
 
 use std::logical::PartialEquiv;
 use std::cmp::PartialEq;
