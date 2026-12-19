@@ -92,6 +92,10 @@ def check_leaf_replay(row):
     n = row["functions"]
     for stage, expected in [
         ("module-revisions", [(0, 1), (1, 0)]),
+        ("root-projections", [(1, 0), (1, 0)]),
+        ("interface-revisions", [(1, 0), (1, 0)]),
+        ("source-bridge-index", [(1, 0), (1, 0)]),
+        ("priority-dispatch", [(False, True)]),
         ("resolved-environment", [(1, 0), (1, 0)]),
         ("typed-export", [(n - 2, 1), (n, 1)]),
         ("elaborated-decl", [(n - 2, 1), (n, 1)]),
@@ -102,7 +106,9 @@ def check_leaf_replay(row):
         ("admission-work", [(True, 1)] * 2),
     ]:
         rows = [s for s in row["stages"] if s["stage"] == stage]
-        if stage == "resident-bodies":
+        if stage == "priority-dispatch":
+            actual = [(s["identity_index_built"], s["identity_index_retained"]) for s in rows]
+        elif stage == "resident-bodies":
             actual = [(s["declarations_reused"], s["sparse"], s["visited"]) for s in rows]
         elif stage in ("elaboration-ready", "admission-work"):
             count = "visited" if stage == "elaboration-ready" else "body_jobs"

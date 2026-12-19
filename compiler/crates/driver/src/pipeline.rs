@@ -85,6 +85,15 @@ pub struct Location {
     pub file: usize,
     pub span: Span,
 }
+/// All fields depend on declaration names, source positions and the
+/// generated adapter mapping. Statement origins and warnings stay local
+/// to the current revision.
+#[derive(Default)]
+pub struct DeclarationIndex {
+    pub locations: Vec<Location>,
+    pub scheduling:
+        std::sync::OnceLock<proverb_core::intern::FxMap<String, proverb_types::identity::Identity>>,
+}
 pub struct Chapter13 {
     pub target: proverb_target::Target,
     /// The program's private layer over the sealed library.
@@ -129,7 +138,7 @@ pub struct Metadata {
     /// Source declarations with a pending body, keyed by Core path.
     pub pending_std: std::collections::HashMap<String, (usize, Span)>,
     pub files: Vec<SourceFile>,
-    pub locations: std::sync::Arc<Vec<Location>>,
+    pub declarations: std::sync::Arc<DeclarationIndex>,
     pub tests: Vec<crate::testing::Test>,
     pub inputs: Vec<PathBuf>,
     pub cache: Option<crate::cache::TargetCache>,
@@ -789,7 +798,10 @@ pub struct FrontendSession {
     roots: Vec<RootSource>,
     interface: Option<InterfaceRevision>,
     discovery: Option<(proverb_resolve::DeclarationEpoch, Vec<crate::testing::Test>)>,
-    locations: Option<(proverb_types::ExportVersion, std::sync::Arc<Vec<Location>>)>,
+    declarations: Option<(
+        proverb_types::ExportVersion,
+        std::sync::Arc<DeclarationIndex>,
+    )>,
     resolution: proverb_resolve::ResolutionSession,
     growth: proverb_core::generics::chapter13::GrowthSession,
     // TypedDecl owns its local terms. The cache rechecks the target
@@ -822,7 +834,7 @@ pub fn load_in(
             metadata: Metadata {
                 pending_std: Default::default(),
                 files: vec![],
-                locations: Default::default(),
+                declarations: Default::default(),
                 tests: vec![],
                 inputs: vec![path.clone()],
                 cache: None,
@@ -1265,7 +1277,7 @@ pub fn load_in(
             &mut s.terms,
             Some(&mut s.elaboration),
             Some(&mut s.growth),
-            Some(&mut s.locations),
+            Some(&mut s.declarations),
         ),
         None => (&mut fresh, None, None, None),
     };
@@ -1420,11 +1432,12 @@ pub fn load_in(
     // diagnostics. Generated functions without origins stay together.
     // Only a position-preserving edit of this exact parent keeps
     // declaration names, file numbers and identifier offsets unchanged.
-    let locations = if let Some((_, locations)) = previous.filter(|_| sparse) {
+    let declarations = if let Some((_, locations)) = previous.filter(|_| sparse) {
         locations.clone()
     } else {
-        std::sync::Arc::new(
-            origins
+        std::sync::Arc::new(DeclarationIndex {
+            scheduling: Default::default(),
+            locations: origins
                 .iter()
                 .filter_map(|origin| {
                     let file = origin.file as usize;
@@ -1437,10 +1450,10 @@ pub fn load_in(
                     })
                 })
                 .collect(),
-        )
+        })
     };
     if let Some(slot) = location_cache {
-        *slot = Some((version, locations.clone()));
+        *slot = Some((version, declarations.clone()));
     }
     Ok(Loaded {
         core: Chapter13 {
@@ -1464,7 +1477,7 @@ pub fn load_in(
         metadata: Metadata {
             pending_std,
             files: source_files(resolved),
-            locations,
+            declarations,
             tests,
             inputs,
             cache,
@@ -1597,12 +1610,18 @@ impl Metadata {
             return;
         }
         let location = self
+            .declarations
             .locations
             .iter()
             .find(|l| failure.message.contains(&format!("{}:", l.name)))
             .or_else(|| {
                 (failure.code == 902)
-                    .then(|| self.locations.iter().find(|l| l.name == "main"))
+                    .then(|| {
+                        self.declarations
+                            .locations
+                            .iter()
+                            .find(|l| l.name == "main")
+                    })
                     .flatten()
             });
         if let Some(l) = location {
