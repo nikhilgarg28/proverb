@@ -2764,3 +2764,49 @@ The separate small Core control recorded 100.98 → 114.59 → 107.91 ms
 on one thread and 86.45 → 82.00 → 79.62 ms with automatic parallelism
 for the prior, first component and final builds. This benchmark bypasses
 the driver changes. Core checker code did not change in this comparison.
+
+### M23 · cross-module interfaces and paged revisions
+
+Compared e758086bc with the cross-module restart on Linux x86-64, release
+compiler, Gravel, two jobs on CPUs 0–3. Used perf/session.py --edit-method
+--modules --fresh, alternating three pairs after the initial build. Each
+new process changes a method to select a public helper in another file.
+Median milliseconds to the guest result follow. The last column is a
+separate five-sample candidate run with --ranges against a saved base.
+
+| Functions | Runner | Disk before | Disk after | Pinned edit |
+| ---: | --- | ---: | ---: | ---: |
+| 100 | AOT | 397.90 | 378.30 | 429.38 |
+| 100 | Jitter | 307.67 | 186.77 | 499.54 |
+| 10,000 | AOT | 1446.67 | 191.85 | 293.51 |
+| 10,000 | Jitter | 1726.87 | 201.24 | 182.42 |
+
+The large disk case improved in all three pairs per runner. Startup noise
+dominates the small cases. The pinned runs measure work avoided, with no
+reliable latency advantage over disk yet. At 10,000 functions each target
+restored seven declarations, skipped 9,995 and made 35 interface lookups.
+The pinned request read 164,361 bytes including metadata from a 638,177
+byte record and flattened zero files. The directory scales with modules
+and page count and lookup can touch more pages as the index grows.
+Ordinary disk requests read current inputs to detect unannounced edits.
+The independent small Core check control bypasses this driver path.
+It recorded 97.65 → 99.58 ms single threaded and 80.78 → 86.01 ms
+automatic. No checker code changed.
+
+Separately on e758086bc, ran fresh dev builds with --threads 2 and each
+--backend in alternating order, separate persistent Gravel stores. A chain
+of N helpers and main returned a new u32 leaf literal each time. Checked
+every executable's exit status. Nine edits after one warmup gave these
+medians in milliseconds. LLVM sums lowering, verification, optimization and
+object generation. Cranelift reports codegen with native reuse, excluding
+store I/O. Wall includes process startup and linking.
+
+| Helpers | LLVM stages | Cranelift stage | LLVM wall | Cranelift wall |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 57.8 | 1.1 | 303.3 | 278.7 |
+| 100 | 66.3 | 1.8 | 309.2 | 217.7 |
+
+This measures today's compiler integration. LLVM emits a module and
+Cranelift reuses individual native objects. The test runner comparison
+above uses the ordinary C runner and optional Jitter independently of
+the build backend switch.
