@@ -118,6 +118,12 @@ pub struct GiveCounts {
     results: usize,
 }
 
+/// The key of [`Env::impl_heads`]: a trait's path and a struct's or
+/// enum's, as one string (the store is JSON, whose keys are strings).
+pub(crate) fn impl_head(r#trait: &str, s: &str) -> String {
+    format!("{s} as {}", r#trait)
+}
+
 /// What elaborating one declaration may know of the others: built once
 /// from their headers before any body is elaborated, and frozen.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -194,8 +200,8 @@ pub struct Env {
     /// The implementation of a trait for a struct or enum `S<P..>` whose
     /// arguments are its own type parameters, in order, by the trait's path
     /// and `S`'s: at `S<A..>` it is the one that applies, at `P.. := A..`
-    /// (`gen.trait.contract.restate`).
-    pub impl_heads: LayeredMap<(String, String), String>,
+    /// (`gen.trait.contract.restate`). The key is [`impl_head`]'s.
+    pub impl_heads: LayeredMap<String, String>,
     /// The index parameters of an implementation that its self type fixes
     /// (`impl<key: Asset<R>> Tr for Right<R>(key)`), by the path of each
     /// logic fn the implementation names. Its witness is over the model
@@ -781,7 +787,7 @@ impl Env {
                             .all(|(a, q)| matches!(d.ty(*a), t::Ty::Param(n) if *n == q.name))
                     {
                         env.impl_heads.insert(
-                            (d.path_of(tr.r#trait).to_string(), d.path_of(*s).to_string()),
+                            impl_head(d.path_of(tr.r#trait), d.path_of(*s)),
                             path.clone(),
                         );
                     }
@@ -7987,7 +7993,7 @@ impl<'a> Body<'a> {
                 .tys
                 .env
                 .impl_heads
-                .get(&(scope_trait.to_string(), name.clone()))
+                .get(&impl_head(scope_trait, name))
                 .and_then(|i| self.tys.env.impl_members.get(i))
                 .map(|ms| (ms.clone(), args.clone())),
             _ => None,
