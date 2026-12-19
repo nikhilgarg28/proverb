@@ -608,10 +608,66 @@ P0290 (a trusted declaration that gives or changes another module's sealed
 permission), planned. `*` on a `Ptr` uses the existing error for a type
 without `Deref` (P0225); an unprovable `Place` or `Corp` law uses P0312.
 
+## Reworded rules
+
+Their text names the permission struct `Share`, formerly `Deed`; their meaning is unchanged.
+
+| Rule |
+|---|
+| `overview.partial` |
+| `types.logical.snapshot.perm` |
+| `types.param.perm` |
+| `fn.contract.explicit` |
+| `logic.kept.deed` |
+| `ops.using` |
+| `perm.charter.empty` |
+| `perm.deed` |
+| `perm.define` |
+| `perm.invariant` |
+| `perm.rules` |
+| `perm.rules.validate-two` |
+| `perm.rules.validate-two.borrowed` |
+| `perm.state` |
+| `perm.state.choose` |
+| `perm.state.why` |
+| `mem.frac` |
+| `mem.inline` |
+| `mem.lend.slice` |
+| `mem.no-local-ptr` |
+| `life.lend` |
+| `trust.base` |
+| `core.check.bound` |
+| `core.check.enter` |
+| `core.check.enter.pinned` |
+| `core.check.pack` |
+| `core.check.reserved` |
+| `core.ctx.own.cell` |
+| `core.ghost` |
+| `core.ghost.homes` |
+| `core.sound.kernel` |
+| `core.sound.trusted` |
+| `core.syntax.steps` |
+| `elab.drop-order` |
+| `elab.hold` |
+| `elab.table` |
+| `mod.std.builtin` |
+| `mod.std.trusted` |
+| `mem.alloc.heap` |
+| `ops.assurance` |
+| `perm.fungible.builtin` |
+| `perm.fungible.same.kind` |
+| `perm.root` |
+| `trust.import.roots.give` |
+| `ops.try.cleanup` |
+| `ops.try.join` |
+| `ops.try.standard` |
+| `ops.loop.gives` |
+
 ## Interactions
 
 | Area | Effect |
 |---|---|
+| Names | `std::perm::Deed` is renamed `Share`, with its named results (`deed` becomes `share`), as the owner decided (decision L2, recorded in `spikes/storage-protocols/MIGRATION.md`). Rule ids that contain `deed` (`perm.deed`, `ops.using.deed`, `mem.deeds`, `logic.kept.deed`) keep their names so that references to them stay valid. |
 | Types and interfaces | `Slot<T>`'s variants become `Uninit` and `Init(T)` (the example in `types.union`, `mem.inline`, `examples/array_vec.prvb`). `Ptr<T>` gains `via`/`via_mut` and has no `*`. |
 | Contracts, logic and proofs | `stakes<C>` and `frame<C>` are new compiler-computed logic fns, like `Held<T>`. `reads`/`writes`/`corp_asset` are logic fns of `foundation`. `decode` takes a value's ghost part. |
 | Ownership and permissions | `Grant<T, a, f>` replaces `PointsTo` and `Uninit`, including RFC 0080's `PointsTo<T, p: Ptr<T>, frac>`, whose runtime index the owner has since ruled out. `Share::update` is refused at a Corp's asset (replaced there by `exchange`). The root `Heap` becomes the Heap Corp. `Range`, `UninitRange` and `UninitCells` wait for the range permission (Q4). `Block` keeps its meaning, with its size as a field. |

@@ -47,7 +47,7 @@ There is no address-of operator on a local. A local is lent as a pointer
 and a permission only through `with_cell`
 ([mem.lend](#lending-places-as-pointers)).
 
-## Deeds for memory
+## Shares for memory
 
 r[mem.deeds]
 The memory module defines these permissions over one heap charter. The
@@ -69,10 +69,10 @@ permissions do not apply to a pointer retaining a different view.
 | `UninitCells<T>(a, s)` | The cells from base `a` whose indices are in the set `s`, uninitialized | none |
 
 r[mem.frac]
-A fraction of 1 allows writing. Any fraction allows reading. A deed splits
+A fraction of 1 allows writing. Any fraction allows reading. A share splits
 into fractions that sum to it, and fractions for the same logical cell
 rejoin. Two fractions for that cell agree on its value. Equal physical
-addresses alone never permit rejoining or exchanging fractions. `halves` splits a deed in two
+addresses alone never permit rejoining or exchanging fractions. `halves` splits a share in two
 and `whole` rejoins two halves; both are library steps over Split and
 Join.
 
@@ -332,12 +332,12 @@ fn with_cell<T: ?Discard, R: ?Discard>(x: &mut T, f: |p: Ptr<T>, c: Cell<T>(p.ad
 ```
 
 r[mem.lend.slice]
-A corresponding `with_raw` lends a slice as a pointer and a range deed.
+A corresponding `with_raw` lends a slice as a pointer and a range share.
 
 ## Inline storage
 
 r[mem.inline]
-Memory deeds retain a cell's identity and address and cannot describe storage that moves
+Memory shares retain a cell's identity and address and cannot describe storage that moves
 with its struct. Storage that is sometimes uninitialized and lives inside a
 struct is a union ([types.union](02-types.md)): `union Slot<T> { Empty,
 Full(T) }`. Its fill state is the logical tag, which moves with the value.
