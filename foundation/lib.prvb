@@ -24,6 +24,10 @@ pub mod mem;
 
 pub mod ops;
 
+// Typed memory, layer 1 of the machine model (RFC 0082).
+#[path = "typed/typed.prvb"]
+pub mod typed;
+
 #[path = "option/option.prvb"]
 pub mod option;
 
