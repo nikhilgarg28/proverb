@@ -44,11 +44,14 @@ pub trait SourceCache: Sync {
 pub struct ResidentBodies {
     pub(crate) declarations: Option<Declarations>,
     pub declarations_reused: bool,
-    pub(crate) entries: FastMap<Identity, std::sync::Arc<Candidate>>,
+    // FnId is only a hint for a portable candidate. On renumbering build
+    // the identity index once, off the unchanged dispatch path.
+    pub(crate) entries: Vec<Option<std::sync::Arc<Candidate>>>,
+    relocated: std::sync::OnceLock<FastMap<Identity, usize>>,
     // Separate from the portable entries. These use current node and call
     // numbers and can only be consumed after validating the entire index.
     pub(crate) namespace: Option<Revision>,
-    pub(crate) exports: FastMap<Identity, std::sync::Arc<Export>>,
+    pub(crate) exports: Vec<Option<std::sync::Arc<Export>>>,
     // One snapshot per exporting file in this revision. Never attach a
     // whole file to an export: survivors could pin every prior revision.
     sources: FastMap<FileId, std::sync::Arc<str>>,
@@ -208,6 +211,7 @@ impl ResidentBodies {
         &mut self,
         resolved: &Resolved,
         prior: Option<&Self>,
+        index: usize,
         export: std::sync::Arc<Export>,
     ) {
         let id = export.at.0;
@@ -224,7 +228,7 @@ impl ResidentBodies {
                 .cloned()
                 .unwrap_or_else(|| text.into())
         });
-        self.exports.insert(export.entry.slot, export);
+        self.exports[index] = Some(export);
     }
 
     /// The caller established export_namespace equality. Its file-wide
@@ -234,13 +238,14 @@ impl ResidentBodies {
     pub(crate) fn live_export(
         &self,
         resolved: &Resolved,
+        index: usize,
         signature: &crate::items::FnSig,
         current: &crate::keys::Current<'_>,
     ) -> Option<&std::sync::Arc<Export>> {
         let at = (signature.file, signature.node);
         let ids = current.identities();
-        let old = self.exports.get(&ids.of(at.0, at.1)?)?;
-        if old.at != at {
+        let old = self.exports.get(index)?.as_ref()?;
+        if old.at != at || old.entry.slot != ids.of(at.0, at.1)? {
             return None;
         }
         let file = resolved.world.file(at.0);
@@ -255,12 +260,25 @@ impl ResidentBodies {
 
     pub(crate) fn lookup(
         &self,
+        index: usize,
         archive: Identity,
         slot: Identity,
         content: Revision,
         current: &crate::keys::Current<'_>,
     ) -> Option<&std::sync::Arc<Candidate>> {
-        let entry = self.entries.get(&slot)?;
+        let entry = match self.entries.get(index).and_then(Option::as_ref) {
+            Some(entry) if entry.slot == slot => entry,
+            _ => {
+                let locations = self.relocated.get_or_init(|| {
+                    self.entries
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, e)| Some((e.as_ref()?.slot, i)))
+                        .collect()
+                });
+                self.entries[*locations.get(&slot)?].as_ref()?
+            }
+        };
         (entry.content == content && entry.valid(archive, current)).then_some(entry)
     }
 }

@@ -668,7 +668,8 @@ fn run(
     let previous = prior.filter(|p| namespace.is_some() && p.namespace == namespace);
     // Only a fully validated live export avoids the worker. Portable
     // decoding, storage and differential checks stay off the dispatcher.
-    let live_export = |i: usize| previous?.live_export(resolved, &sigs.fns[i], current.as_ref()?);
+    let live_export =
+        |i: usize| previous?.live_export(resolved, i, &sigs.fns[i], current.as_ref()?);
     let replay_export = |index: usize| {
         let Job::Function(i) = jobs[index] else {
             return None;
@@ -799,7 +800,7 @@ fn run(
             // remapping, under the complete numbered namespace.
             let mut lists: Vec<Vec<keys::Key>> = Vec::new();
             let hit = prior
-                .and_then(|p| p.lookup(archive, slot, content, current))
+                .and_then(|p| p.lookup(i, archive, slot, content, current))
                 .and_then(|entry| {
                     let body = decode(&entry.wire)?;
                     Some((body, BodyKeys::Resident(entry.clone(), true)))
@@ -951,10 +952,10 @@ fn run(
     let mut exposures = exposure::Index::default();
     let mut callees = vec![vec![]; count];
     let mut body_reuse = replay::Reuse::default();
-    if let (Some(old), Some(next)) = (prior, resident.as_mut()) {
-        next.entries.reserve(old.entries.len().min(count));
+    if let Some(next) = resident.as_mut() {
+        next.entries.resize_with(count, || None);
         next.namespace = namespace;
-        next.exports.reserve(old.exports.len().min(count));
+        next.exports.resize_with(count, || None);
     }
     let mut revisions = if incremental.is_some() {
         vec![None; count]
@@ -1011,15 +1012,6 @@ fn run(
             replay_export,
             || || &work,
             |index, (r, status, used, text, tree, output)| {
-                if let (Some(memo), Some(BodyKeys::Resident(entry, hit))) = (&mut resident, &used) {
-                    memo.hits += usize::from(*hit);
-                    memo.bytes += entry.wire.len();
-                    memo.entries.insert(entry.slot, entry.clone());
-                    if let Some((tree, reused)) = output {
-                        memo.retain_export(resolved, prior, tree);
-                        reused_exports += usize::from(reused);
-                    }
-                }
                 for (file, d) in r.diags {
                     files[file.0 as usize].diags.push(d);
                 }
@@ -1037,6 +1029,17 @@ fn run(
                         }
                     }
                     Job::Function(i) => {
+                        if let (Some(memo), Some(BodyKeys::Resident(entry, hit))) =
+                            (&mut resident, &used)
+                        {
+                            memo.hits += usize::from(*hit);
+                            memo.bytes += entry.wire.len();
+                            memo.entries[i] = Some(entry.clone());
+                            if let Some((tree, reused)) = output {
+                                memo.retain_export(resolved, prior, i, tree);
+                                reused_exports += usize::from(reused);
+                            }
+                        }
                         if let (Some(trees), Some(tree)) = (&mut exported, tree) {
                             trees.push((sigs.fns[i].file.0, tree));
                             exported_functions += 1;
