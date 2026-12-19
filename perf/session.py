@@ -447,8 +447,8 @@ def main():
         if not args.baseline:
             parser.error("--baseline-sysroot requires --baseline")
         args.baseline_sysroot = args.baseline_sysroot.resolve()
-    if args.ranges and (args.fresh or not (args.edit_width or args.edit_body or args.edit_method) or args.baseline):
-        parser.error("--ranges needs --edit-width, --edit-body or --edit-method with one live compiler")
+    if args.ranges and (args.fresh or not (args.edit_width or args.edit_body or args.edit_method)):
+        parser.error("--ranges needs --edit-width, --edit-body or --edit-method with live compilers")
     if args.functions < 3 or args.samples < 1 or args.jobs < 1:
         parser.error("need at least three functions, one sample and one job")
     if args.check_leaf and (args.fresh or args.verify_incremental or args.samples >= 90000):

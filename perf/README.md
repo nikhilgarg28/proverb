@@ -915,7 +915,8 @@ updates, source hashing or linking time.
 The linked runner key uses groups of 128 selected declarations per file.
 `selected-source-groups` reports retained and rehashed groups for the
 test target. A stable layout permits comparing each covered range with
-the previous source. Groups containing a displaced token are always
+the previous source. A direct range edit certifies the unchanged bytes outside
+the replacement. Groups containing a displaced token are always
 rehashed. The digest includes every group in order for both one-shot
 and live builds. The leaf gates require one rehashed group.
 
@@ -965,7 +966,11 @@ Callbacks in untaken branches must stay lazy. The position checks bound
 translated rows, reject a bulk copy and require one replacement region
 for repeated edits to one function. Sizes 127 and 2,048 exercise selection
 boundaries and multiple pages. File-backed and revision-relative updates
-are both covered.
+are both covered. For direct range edits the suite also requires
+the replacement to fit in 512 bytes and at most three pieces for these
+fixtures. A whole-string materialization fails the check. The separate
+fresh comparison intentionally materializes source. Use `--ranges` with
+`--baseline` to compare two live drivers on identical in-memory edits.
 
 Use `session.py` directly with the failing workload and inspect its JSON
 records. Compare measurements on an idle machine with alternating baseline
