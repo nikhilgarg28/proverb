@@ -9,15 +9,15 @@ RFC 0083 proposes the equivalence laws as checked members and
 `std::logical::ExactEquiv`. On 2026-12-19 the owner asked for a single RFC,
 so the RFC 0084 draft (PR #296, thread "Kernel-check equivalence relation
 laws", whose issue was issues/equivalence-laws.md on that branch) is
-folded in here. The owner decided E0 and D1-D7; E1-E3 are open and the
+folded in here. The owner decided E0-E2 and D1-D7; E3 is open and the
 text follows their recommendations. Acceptance of the RFC as a whole is
 still open.
 
 | # | Question | Options | Recommendation |
 |---|---|---|---|
 | E0 | How the laws are established | laws as kernel-checked members (Lean's split); form check that emits proofs; keep today's check | **Decided 2026-12-19 02:07Z: members** ([record](../design/decisions/equivalence-laws-as-members.md)) |
-| E1 | `PartialEquiv` member signatures | `symm(a, b, h: @(a == b)) -> @(b == a)` and `trans(a, b, c, h1: @(a == b), h2: @(b == c)) -> @(a == c)` (Lean's `PartialEquivBEq`); one member stating both | Lean's two members |
-| E2 | Default bodies for the members | none, every impl writes them; trait defaults `{ _ }` | none |
+| E1 | `PartialEquiv` member signatures | `symm(a, b, h: @(a == b)) -> @(b == a)` and `trans(a, b, c, h1: @(a == b), h2: @(b == c)) -> @(a == c)` (Lean's `PartialEquivBEq`); one member stating both | **Decided 2026-12-19: Lean's two members** ([record](../design/decisions/equivalence-laws-lean-signatures.md)) |
+| E2 | Default bodies for the members | none, every impl writes them; trait defaults `{ _ }` | **Decided 2026-12-19: none** (same card and record as E1) |
 | E3 | What search does with `symm`/`trans` | goal `b == a` from fact `a == b` (S), and goal `a == c` from facts relating `a`-`b` and `b`-`c` in either direction, one step (T); S only; nothing | S and T, goal-directed, one step |
 | D1 | Supertrait | `Equiv`; `PartialEquiv` | **Decided 2026-12-19: `Equiv`** ([record](../design/decisions/exact-equiv-requires-equiv.md)), as Lean's `LawfulBEq` extends `ReflBEq` |
 | D2 | Form of the law | Lean's split: `ExactEquiv::exact(a, b, h: @(a == b)) -> @(a === b)` plus a new `Equiv::refl(a) -> @(a == a)`; one `<==>` member; marker checked by the relation's shape (PR #253) | **Decided 2026-12-19: Lean's split** ([record](../design/decisions/exact-equiv-law-lean-split.md)) |
@@ -77,3 +77,7 @@ the helper, the migration list is complete, there is no Lean model of
 elaboration's search. History from that thread: the form check came from
 PR #254 (12-14), was widened by M1-404 and mirrored in Lean by M1-411; no
 unsound program was found. RFC back to draft until E1-E3 are decided.
+
+### 2026-12-19, E1 and E2
+
+Owner chose Lean's `symm` + `trans` with no defaults (one card covering both).
