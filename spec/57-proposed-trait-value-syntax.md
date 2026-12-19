@@ -2,7 +2,7 @@
 
 **Every rule in this chapter is from
 [RFC 0057](../design/rfcs/0057-trait-value-syntax.md), which the owner
-accepted on 2026-12-10. None is implemented yet.** When it is built,
+accepted on 2026-12-10.** When it is built,
 `syntax.any.type` joins `syntax.type` in chapter 30 and
 `syntax.any.pattern` joins `syntax.pattern` there. The closure type's
 production in chapter 30 and the spellings in chapters 7, 23 and 25

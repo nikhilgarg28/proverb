@@ -1,8 +1,8 @@
-# 51. Proposed: module specs (RFC 0051)
+# 51. Module specs (RFC 0051)
 
 **Every rule in this chapter comes from
 [RFC 0051](../design/rfcs/0051-module-specs.md), which the owner accepted
-on 2026-12-10. None is implemented.** The build moves these rules to
+on 2026-12-10.** The build moves these rules to
 chapter 16 and revises the existing rules listed at the end of this
 chapter as it says.
 

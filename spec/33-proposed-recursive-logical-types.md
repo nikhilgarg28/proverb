@@ -1,4 +1,4 @@
-# 33. Proposed: recursive and nested logical types (RFC 0031)
+# 33. Recursive and nested logical types (RFC 0031)
 
 **Every rule in this chapter is accepted by
 [RFC 0031](../design/rfcs/0031-recursive-logical-types.md) and none is

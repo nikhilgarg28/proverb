@@ -154,8 +154,8 @@ may change through a `&mut` borrow of the permission. A write changes
 r[perm.state.choose]
 Two permissions of one type may differ in state. A function says which it
 needs by naming the entry and stating propositions about its state. At a
-call, the permission is first found by type, and exactly one must match;
-then the propositions are checked against that one. The checker does not
+call, [fn.contract.find.choice](18-proposed-fungible-contracts.md) selects
+an eligible permission by type before the checker tests its state. The checker does not
 try another candidate if they fail.
 
 ```

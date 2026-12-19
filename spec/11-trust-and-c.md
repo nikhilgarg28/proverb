@@ -279,4 +279,6 @@ Proof checking is separate from code generation. A found proof may be
 stored and rechecked without search.
 
 r[compile.overflow]
-Integer overflow is checked in every build mode.
+Withdrawn by [RFC 0003](../design/rfcs/0003-fungible-contracts.md).
+The proof obligations of [ops.split](06-operations.md#proof-obligations)
+apply in every build mode.

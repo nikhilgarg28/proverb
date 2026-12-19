@@ -62,8 +62,9 @@ returns.
 r[fn.contract.discharge]
 At a call, each proof in `needs` is discharged as a hole
 ([logic.hole](05-logic.md)). Each permission is found among the permissions
-in scope by exact type. If none or more than one matches, the call is
-rejected and the permission must be passed explicitly.
+in scope by exact type. No eligible match rejects the call. Multiple
+matches follow [fn.contract.find.choice](18-proposed-fungible-contracts.md).
+An explicit `#` argument selects a particular permission.
 
 r[fn.contract.explicit]
 `f(x) # (h, deed)` passes `needs` entries explicitly, in order.
@@ -77,7 +78,8 @@ available for later calls to find.
 
 r[fn.contract.return]
 When a function returns, each proof in `gives` is discharged as a hole and
-each permission is found by exact type. An explicit proof is attached to the
+each permission is found by exact type under
+[fn.contract.find.choice](18-proposed-fungible-contracts.md). An explicit proof is attached to the
 returned expression with `#`.
 
 r[fn.contract.final]

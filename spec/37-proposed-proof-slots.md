@@ -1,8 +1,7 @@
-# 37. Proposed: a proof slot on every primitive operation (RFC 0036)
+# 37. A proof slot on every primitive operation (RFC 0036)
 
 **Every rule in this chapter is accepted by
-[RFC 0036](../design/rfcs/0036-proof-slots.md) and none is implemented
-yet.** When the build lands, these rules move to
+[RFC 0036](../design/rfcs/0036-proof-slots.md).** When the build lands, these rules move to
 chapter 6 after `ops.no-test`
 ([18-proposed-fungible-contracts](18-proposed-fungible-contracts.md)).
 They amend three accepted rules, as given at the end of this chapter:

@@ -1,7 +1,7 @@
-# 81. Proposed: dependent tuples (RFC 0081)
+# 81. Dependent tuples (RFC 0081)
 
 **This chapter is from [RFC 0081](../design/rfcs/0081-dependent-tuples.md),
-accepted 2026-12-18 and not yet built.**
+accepted 2026-12-18.**
 
 r[types.tuple.dependent]
 A tuple type may name its components, `(r: T, @(P(r)))`, and a component's

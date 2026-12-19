@@ -115,7 +115,11 @@ r[elab.perm-search]
 A permission entry not given explicitly is resolved by comparing its
 required type, with parameters replaced by arguments, against the type of
 each permission variable in scope. Types are compared syntactically after
-evaluation. Exactly one must match.
+evaluation. Reserve places used by explicit arguments first. For each
+omitted entry in declaration order, take the newest eligible unnamed
+match, or the newest eligible named match if all matches have names.
+Reject a missing match without revisiting earlier choices
+([fn.contract.find.choice](18-proposed-fungible-contracts.md)).
 
 r[elab.index-eq]
 Where a named permission of type `K(t1, ..)` is used at type `K(u1, ..)`,

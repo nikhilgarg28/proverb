@@ -39,24 +39,26 @@ A comparison is not an operand of another comparison without parentheses:
 `a < b < c` is an error, and `a < b && b < c` says what it means. A range
 is not an operand of a range.
 
-## Proved and checked operations
+## Proof obligations
 
 r[ops.split]
-A built-in operation that can fail is either *proved*, requiring its
-precondition at the use as a hole with no runtime check, or *checked*,
-testing at runtime and aborting on failure. The table assigns each case;
-the extra signed-remainder precondition is proved even though the
-mathematical remainder would fit.
+A built-in operation that can fail requires a proof at the use. The
+compiler searches for an omitted proof. An unmet obligation rejects the
+program (P0312). The operation inserts no runtime test, even when the
+caller holds `Abort`. See [ops.no-test](18-proposed-fungible-contracts.md)
+and [ops.by.prop](37-proposed-proof-slots.md) for the exact bounds.
 
-| Proved | Checked |
+| Operation | What the caller proves |
 |---|---|
-| Index `v[i]` and slice `v[a..b]` | `+`, `-`, `*`, `<<`, negation |
-| Division and remainder: divisor is not zero; signed remainder also excludes `MIN % -1` | Narrowing integer conversion |
-| | Signed `MIN / -1`, as an overflow |
-| `unwrap` and `expect` on `Option` and `Result` | |
-| `split_at`, `swap(i, j)`, `first`, `last` | |
-| A `str` slice `s[a..b]`: bounds, and both ends on character boundaries | |
-| `unreachable`: needs `False` | |
+| Integer `+`, `-`, `*`, negation and `<<` | The mathematical result fits the result type |
+| Integer `/` and `%` | The divisor is nonzero and signed operands exclude the pair `MIN`, `-1` |
+| Integer `as` where the target cannot hold every source value | The operand fits the target type |
+| Compound assignment | The obligation of the underlying operation |
+| Index and slice | The index or range is in bounds |
+
+Library calls carry obligations in their contracts. These include character
+boundaries for `str` slices, the preconditions of `unwrap`, `expect`,
+`split_at`, `swap`, `first` and `last`, and `False` for `unreachable`.
 
 r[ops.proved.flow]
 A proved obligation is usually met by a test nearby, because a hole uses
@@ -64,24 +66,24 @@ facts from control flow.
 
 ```
 if i < v.len() { use(v[i]) }                      // accept
-while i < v.len() { sum += v[i]; i += 1; }        // accept
+while i < v.len() { use(v[i]); i += 1; }        // accept
 fn get(v: &[u8], i: usize) -> u8 { v[i] }      // reject: ops.split (no fact gives i < v.len())
 ```
 
 r[ops.assert]
 `fn assert(c: bool) gives(@c)` is a library function that aborts when `c` is
-false. It turns a run-time test into a fact. There are no checked variants
-of proved operations; `assert` before the operation is the checked form.
+false. It needs `&Abort` and turns an explicit runtime test into a fact.
 Its body is ordinary checked code that branches on `c` and calls `abort!()`,
 so it adds nothing to what is trusted.
 
 r[ops.checked.option]
 The library provides `Option`-returning arithmetic (`checked_add` and so on)
-for input that may overflow. The plain operators abort.
+for input that may overflow. For example, `x.checked_add(y)` returns
+`None` on overflow. Plain `x + y` requires proof that the sum fits.
 
 r[ops.checked.elide]
-The compiler may omit an overflow check that `linear` proves cannot fail.
-The meaning of the program does not change.
+Withdrawn by [RFC 0003](../design/rfcs/0003-fungible-contracts.md).
+There is no implicit overflow test to elide.
 
 r[ops.result-facts]
 Built-in operators give the obvious facts about their results: for unsigned
@@ -158,8 +160,8 @@ zero or has the dividend's sign. Their results agree with unbounded
 logical `Int` division and remainder. Both require a nonzero divisor;
 signed `%` additionally requires `!(a == T::MIN && b == -1)`, including
 constant operands and `%=`. That extra condition is proved at the use,
-not tested at runtime. Signed `MIN / -1` retains its overflow rule in
-[ops.split](#proved-and-checked-operations). Unsigned division is unchanged.
+not tested at runtime. Signed division also requires proof that the
+operands exclude `MIN / -1` ([ops.split](#proof-obligations)). Unsigned division is unchanged.
 
 In the mathematical descriptions below, `U_W(x)` is the unique integer in
 `[0, 2^W)` congruent to `x` modulo `2^W`. `D_W(u)` is `u` for unsigned
@@ -198,8 +200,9 @@ r[ops.int.bits]
 operands, interpreted by `D_W` afterwards, and on `bool`, where `&` and
 `|` evaluate both operands. `<<` and `>>` take a count `n` of any
 unsigned integer type and any value, and have their mathematical meaning. `x << n` is `x * 2^n`, an
-arithmetic operation like `*`: checked, aborting when the result does not
-fit the type, and proved where facts show it fits (`ops.checked.elide`).
+arithmetic operation like `*`. The caller proves the exact product fits
+([ops.by.ops](37-proposed-proof-slots.md)). A bound on the count alone
+does not establish this. For example, `128u8 << 1u32` would produce 256.
 `x >> n` is `floor(x / 2^n)`, which always fits: unsigned right shift
 inserts zeros and signed right shift copies the sign, giving floor
 division, not truncating signed division. A count of `W` or more is not an
@@ -242,9 +245,8 @@ r[ops.int.convert]
 and the `char`-to-`u32` case of [text.char](15-text.md). It admits no other
 float, Boolean, character or pointer conversion. Between integers it
 preserves the mathematical value, always succeeding when every source
-value fits the destination, and otherwise is checked
-([ops.split](#proved-and-checked-operations)). Three conversions do not
-abort:
+value fits the destination, and otherwise requires a proof that the value fits
+([ops.split](#proof-obligations)). Three alternatives have their own contracts.
 
 | Written | Result |
 |---|---|
