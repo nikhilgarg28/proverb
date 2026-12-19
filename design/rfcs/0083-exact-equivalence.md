@@ -291,9 +291,17 @@ with the relation in `Prop`.
 
 ## Unresolved questions
 
-Decisions D1-D7 in [the issue](../../issues/exact-equivalence.md); the
-text follows each recommendation. Implementation sequence after
-acceptance: trait and std impls (with their proofs) first; then the
-search rule in the Lean search model with differential tests; then the
-compiler's search; then the derive macro. Verified by the examples in
-the Rules table and the existing `logic-hole` and `gen-std` suites.
+None. The owner decided D1-D7 on 2026-12-19 (see
+[the issue](../../issues/exact-equivalence.md) and the linked decision
+records); the text follows each decision. Acceptance of the RFC as a
+whole is the owner's.
+
+A companion RFC (equivalence-laws thread) proposes `symm` and `trans`
+members for `PartialEquiv` and reuses `Equiv::refl` exactly as defined
+here; together they would retire the shape check of relations.
+
+Implementation sequence after acceptance: `Equiv::refl` and
+`ExactEquiv` with every std impl and its proof; then the search rules
+in the Lean search model with differential tests; then the compiler's
+search; then the derive macro. Verified by the examples in the Rules
+table and the existing `logic-hole` and `gen-std` suites.
