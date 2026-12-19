@@ -1483,9 +1483,9 @@ in place of the historical deletion checklist.
   with independent expected results. See M1-944.
 - [x] Reconcile the [Charter relay examples](charter-relay-verdict.md)
   with their intended rule in c51548a73. Keep the independent erased reborrow test.
-- [ ] Review the mark differences in
+- [x] Review the mark differences in
   M1-936 and M1-944 separately from compiler acceptance.
-- [ ] For any remaining suspected regression, identify the old positive
+- [x] For any remaining suspected regression, identify the old positive
   and the applicable decision. The generic tuple witness in M1-945 has
   no recorded legacy success. Treat it as separate language work unless
   such evidence turns up.
@@ -1507,3 +1507,31 @@ litmus files match this parent. Keep its written-proof handling alongside
 automatic search plans, preserve M1-932 in std and report failed return
 guarantees in context. See M1-947 through M1-949. Variants 3 and 5 still
 report argument errors before the runtime-call diagnostic.
+
+### 2026-12-19, diagnostic and retirement audit after 914582f81
+
+The previous checkpoint's two Charter call errors now report P0230.
+For the six other marks reviewed in M1-936 and M1-944, the driver's
+`permission_diagnostics_identify_the_invalid_declaration_or_call` checks
+exactly one error at each offending site. Keep the original litmus marks
+visible until the examples are revised.
+
+| Example | Expected driver result and reason |
+|---|---|
+| record-requirement-fungible variant 3 and record-requirement-law-bounds variant 2 | P0266 at the requirement. The record lacks the required Fungible law. |
+| opaque-keys-asset variant 3 | P0225 at Asset<Missing>. Missing does not implement Charter. |
+| shared-permission-tuples variant 3 | P0266 at the declaration. A u32 in the group violates the contract law before the call. |
+| shared-permission-tuples and variant 4 | Reborrowing the same key twice succeeds. The original lacks the other lifetime at pair (P0224). Variant 4 fails the proof at identity(41) (P0312). |
+
+M1-945 has no legacy parity requirement. At 5105150c3, immediately before
+legacy harness deletion, std/perm supplied the unit witness. The legacy
+implementation check in compiler/crates/elab/src/logic/traits.rs at
+1091–1103 admitted unit or qualifying named logical Copy data. The two
+generic positive litmus examples exercised unit and a named type. Neither
+establishes an implicit witness for a tuple of units. Keep
+`shared_tuple_groups_stop_at_generic_parameters` with an explicit witness.
+A future structural law would have to supply a checked proof of same.
+
+This closes the listed retirement checks for this parent. The gap lists
+remain active regression guards. Revisit any gap with a demonstrated
+earlier success on a still-supported rule.

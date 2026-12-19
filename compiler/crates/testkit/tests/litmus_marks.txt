@@ -616,9 +616,9 @@ perm-charter/charter-results-scope-variant-3.reject.prvb:56 P0312: reported
 perm-charter/charter-results-scope-variant-4.reject.prvb:25 P0200: core rejects
 perm-charter/charter-results-scope-variant-5.reject.prvb:36 P0312: reported
 perm-charter/charter-results-scope-variant-6.reject.prvb:30 P0312: reported
-perm-charter/charter-steps-borrow-records-variant-3.reject.prvb:57 P0230: wrong: reports P0200, P0202
+perm-charter/charter-steps-borrow-records-variant-3.reject.prvb:57 P0230: reported
 perm-charter/charter-steps-borrow-records-variant-4.reject.prvb:57 P0202: reported
-perm-charter/charter-steps-borrow-records-variant-5.reject.prvb:62 P0230: wrong: reports P0200, P0202
+perm-charter/charter-steps-borrow-records-variant-5.reject.prvb:62 P0230: reported
 perm-charter/charter-steps-construct-records-variant-2.reject.prvb:51 P0200: wrong: reported on line 54
 perm-charter/charter-steps-proof-requirements-variant-2.reject.prvb:62 P0312: reported
 perm-charter/charter-steps-proof-requirements-variant-3.reject.prvb:62 P0200: reported

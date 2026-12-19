@@ -1511,10 +1511,11 @@ impl<'a> Emit<'a> {
         }
         // `unreachable(p)` is the one run-time function logical code calls
         // (`logic.unreachable.logic`): its type is the expected one
-        let unreachable = self.body.calls.get(&n.index()).is_some_and(|c| {
-            let lang = self.sigs.unreachable;
-            lang.and_then(|id| self.sigs.fn_of_item.get(&id)) == Some(&c.function)
-        });
+        let unreachable = self
+            .body
+            .calls
+            .get(&n.index())
+            .is_some_and(|c| self.sigs.is_unreachable(c.function));
         if !sig.logic && !unreachable {
             let mut error =
                 super::Unsupported::new(n.index(), "a call of a runtime function in logical code");

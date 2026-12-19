@@ -123,25 +123,46 @@ fn chapter13_rejects_negative_inputs() {
     );
 }
 
-/// The migrated examples mark the valid repeated loan in gather.
-/// Check the actual failing call in each without editing decided sources.
+/// The decided examples predate checking Fungible at the declaration
+/// and allowing repeated shared loans. Pin the actual failure separately
+/// until the examples are revised (M1-936 and M1-944).
 #[test]
-fn shared_groups_reach_the_missing_lifetime_and_the_failed_proof() {
-    for (file, call, code) in [
+fn permission_diagnostics_identify_the_invalid_declaration_or_call() {
+    for (file, site, code) in [
         (
-            "shared-permission-tuples.reject.prvb",
+            "perm-fungible/record-requirement-fungible-variant-3.reject.prvb",
+            "needs(value: &CapturedRight<R, key>)",
+            "P0266",
+        ),
+        (
+            "perm-fungible/record-requirement-law-bounds-variant-2.reject.prvb",
+            "needs(value: &CapturedRight<R, key>)",
+            "P0266",
+        ),
+        (
+            "perm-charter/opaque-keys-asset-variant-3.reject.prvb",
+            "Asset<Missing>",
+            "P0225",
+        ),
+        (
+            "perm-record/shared-permission-tuples-variant-3.reject.prvb",
+            "(Alive<j>, u32)",
+            "P0266",
+        ),
+        (
+            "perm-record/shared-permission-tuples.reject.prvb",
             "pair<k, j>();",
             "P0224",
         ),
         (
-            "shared-permission-tuples-variant-4.reject.prvb",
+            "perm-record/shared-permission-tuples-variant-4.reject.prvb",
             "identity(41)",
             "P0312",
         ),
     ] {
-        let path = litmus::root().join("perm-record").join(file);
+        let path = litmus::root().join(file);
         let source = std::fs::read_to_string(&path).unwrap();
-        let line = source.lines().position(|s| s.contains(call)).unwrap() + 1;
+        let line = source.lines().position(|s| s.contains(site)).unwrap() + 1;
         let out = check(&path, &["--json"]);
         assert!(!out.status.success());
         let text = String::from_utf8_lossy(&out.stdout);

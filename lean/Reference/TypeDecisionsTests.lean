@@ -59,7 +59,7 @@ def sourceFile (items : List Tree) : TFile := Id.run do
   let mut declarations : Std.HashMap String String := {}
   let mut bindings : Std.HashMap String Nat := {}
   for n in f.nodes 0 do
-    if f.kind n == "StructItem" || f.kind n == "TraitItem" then
+    if ["StructItem", "TraitItem", "FnItem"].contains (f.kind n) then
       if let some ident := f.child n "Ident" then
         declarations := declarations.insert (f.text ident) s!"app/main.prvb#{n}"
   for n in [:f.elems.size] do
@@ -427,6 +427,13 @@ def run : IO Unit := do
       [fnTree (some (ty "bool")) [letTree "h" site, stmt (lit "42u32")]] ["P0200"]
   check "a proof expression cannot supply runtime data"
     [fnTree (some (ty "bool")) [stmt (node "ProveExpr" [path "P"])]] ["P0200"]
+  let runtime := fnTree (some (ty "u32")) [stmt (lit "1u32")]
+  let call := node "CallExpr" [path "test", node "Args" []]
+  let caller := fun e => node "FnItem" [tok "Logic" "logic", tok "Fn" "fn", tok "Ident" "caller",
+    node "Params" [], node "Ret" [ty "Nat"], block [stmt e]]
+  check "runtime function called from logic" [runtime, caller call] ["P0230"]
+  check "runtime declaration has no logical body"
+    [runtime, caller (node "UnfoldExpr" [call])] ["P0249"]
   -- `unfold!` is a logical term, never run-time code (RFC 0046)
   check "unfold! in run-time code"
     [fnTree (some (ty "bool")) [stmt (node "UnfoldExpr" [path "P"])]] ["P0213"]

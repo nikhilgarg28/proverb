@@ -40,6 +40,8 @@ structure Local where
   deriving Inhabited
 
 structure BCx where
+  /-- Only the immediate target of unfold! gets the opening diagnostic. -/
+  opening : Option Nat := none
   /-- The call immediately under a written contract and its wrapper. -/
   contractCall : Option (Nat × Nat) := none
   w : World
@@ -2049,21 +2051,21 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
       report "P0213" n
       logical (discard <| expr c none)
       return .error
-    let t ← logical (expr c exp)
+    let t ← withReader (fun cx : BCx => { cx with opening := some c }) (logical (expr c exp))
     if f.kind c != "CallExpr" && f.kind c != "MethodCall" then
       report "P0249" c
       return .error
     if let some (m, sig) := (← get).lastCall then
       if m == c then
-        modify fun st => { st with unfolds := st.unfolds.push (c, sig) }
         -- a trait member's body is its implementation's, chosen by the
         -- access rules (`logic.unfold.lookup`)
         let w := (← read).w
-        let hasBody := sig.traitOwner.isSome ||
-          (sig.logic && (w.files[sig.file]!.src.child sig.node "Block").isSome)
+        let hasBody := sig.logic &&
+          (sig.traitOwner.isSome || (w.files[sig.file]!.src.child sig.node "Block").isSome)
         if !hasBody then
           report "P0249" c
           return .error
+        modify fun st => { st with unfolds := st.unfolds.push (c, sig) }
     return t
   | "DecideExpr" =>
     -- `decide!(p)` (`logic.decide`): the `bool` deciding a proposition
@@ -3359,10 +3361,20 @@ partial def unknownArgs (n : Nat) : B Unit := do
     let inner := if f.kind g == "RefExpr" then (f.nodes g)[0]! else g
     let _ ← expr inner (some .unknown)
 
+/-- A logical call must select a logical declaration. Check the arguments
+independently on failure, without applying runtime passing modes. -/
+partial def illegalRuntimeCall (n : Nat) (s : FnSig) : B Bool := do
+  if s.logic || !(← get).logic || (← read).opening == some n then return false
+  if ← callsUnreachable n then return false
+  report "P0230" n
+  uncheckedArgs n
+  return true
+
 partial def callSig (n : Nat) (s : FnSig) (receiver : Bool) (exp : Option Ty)
     (application : Array Ty := #[]) : B Ty := do
   rememberCallMode n s.retMode
   modify fun st => { st with lastCall := some (n, s) }
+  if ← illegalRuntimeCall n s then return .unknown
   let vs ← callTypes n s
   for (v,t) in vs.toList.zip application.toList do let _ ← unify v t
   let ps := s.params.map fun p => (p.mode, p.ty.subst vs)
@@ -3883,6 +3895,7 @@ partial def concreteCall (n recv : Nat) (rt : Ty) (choice : Nat × Option Nat)
     unknownArgs n
     report "P0203" tok
     return .error
+  if ← illegalRuntimeCall n sig then return .unknown
   let vs ← callTypes n sig
   if let some j := choice.2 then
     let inst := w.instances[j]!
@@ -3943,6 +3956,7 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
       unknownArgs n
       report "P0203" tok
       return .error
+    if ← illegalRuntimeCall n sig then return .unknown
     let vs ← callTypes n sig
     for (v,t) in vs.toList.zip (bound.receiver :: bound.arguments.toList) do
       let _ ← unify v t
@@ -5244,7 +5258,7 @@ def checkStruct (w : World) (tb : Founded.Tables) (a : Adt) : Option (Except Str
 
 def codes : List String :=
   ["P0200", "P0201", "P0202", "P0203", "P0204", "P0205", "P0206", "P0207", "P0209", "P0210", "P0211", "P0212", "P0213", "P0214",
-   "P0219", "P0220", "P0221", "P0222", "P0226", "P0231", "P0235", "P0236", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0266", "P0269", "P0270", "W0002", "W0003", "W0005"]
+   "P0219", "P0220", "P0221", "P0222", "P0226", "P0230", "P0231", "P0235", "P0236", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0266", "P0269", "P0270", "W0002", "W0003", "W0005"]
 
 /-- Whether a type mentions a parameter. -/
 partial def mentions (i : Nat) : Ty → Bool

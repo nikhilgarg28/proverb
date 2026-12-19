@@ -66,3 +66,10 @@ The stronger proof-return test above still exercises the rewrite and
 local validation separately. Variants 3 and 5 are different diagnostic
 questions. Each attempts a runtime call in logic and also has argument
 errors. Check their P0230 marks separately from the borrow pair.
+
+### 2026-12-19, M1-950
+
+The typer now reports P0230 on selecting a runtime function in logic.
+Variants 3 and 5 reach their marks at lines 57 and 62. Variant 5 also
+has an independent type error at the later call. The two borrow verdicts
+are unchanged.

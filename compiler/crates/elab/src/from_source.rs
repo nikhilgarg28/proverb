@@ -188,7 +188,7 @@ fn collect_trees<T>(trees: Vec<(u32, Result<T, typed_out::Unsupported>)>) -> Res
                     "Write the lifetime as a generic argument to the call.",
                 ),
                 Some(SourceProblem::RuntimeCallInLogic) => (
-                    crate::codes::RUNTIME_CALL_IN_LOGIC.0,
+                    proverb_types::codes::RUNTIME_CALL_IN_LOGIC.0,
                     SourceMessage::Plain("logical code cannot call a runtime function"),
                     "Call a logic fn here, or compute the value in runtime code and pass it in.",
                 ),

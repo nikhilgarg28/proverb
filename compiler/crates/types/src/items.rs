@@ -535,6 +535,12 @@ pub struct Sigs {
 }
 
 impl Sigs {
+    /// `unreachable(p)` is the only runtime call with a logical result
+    /// (`logic.unreachable.logic`). Identify it by its language item.
+    pub(crate) fn is_unreachable(&self, fid: FnId) -> bool {
+        self.unreachable.and_then(|id| self.fn_of_item.get(&id)) == Some(&fid)
+    }
+
     /// A type's implementation of std's `Drop`, if it has one.
     pub(crate) fn drop_impl(&self, item: ItemId) -> Option<&ImplSig> {
         let drop = self.drop_trait?;

@@ -1529,6 +1529,36 @@ fn inherited_associated_types_still_require_the_declared_classes() {
 }
 
 #[test]
+fn logic_rejects_runtime_calls_before_checking_argument_modes() {
+    for attr in ["", "#[attr(Erase)]"] {
+        let source = format!(
+            "#[derive(Phantom)] struct Token {{}}
+             {attr} fn observe(_x: &Token) {{}}
+             logic fn bad(t: Snap<Token>) -> @(observe(t) === ()) {{ _ }}"
+        );
+        let resolved = resolve(PackageSource::from_example(&source));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let checked = check(&resolved, 1);
+        let diagnostics = checked.render(&resolved);
+        assert_eq!(checked.errors(), 1, "{diagnostics}");
+        assert!(diagnostics.contains("P0230"), "{diagnostics}");
+    }
+}
+
+#[test]
+fn opening_a_logic_function_does_not_open_its_arguments() {
+    let source = "fn value() -> u32 { 0 }
+        logic fn same(n: Nat) -> Nat { n }
+        logic fn bad() -> Nat { unfold!(same(value())) }";
+    let resolved = resolve(PackageSource::from_example(source));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = check(&resolved, 1);
+    let diagnostics = checked.render(&resolved);
+    assert_eq!(checked.errors(), 1, "{diagnostics}");
+    assert!(diagnostics.contains("P0230"), "{diagnostics}");
+}
+
+#[test]
 fn logical_arguments_are_not_silently_discarded_on_non_functions() {
     for ty in [
         "Nat<Prop>",

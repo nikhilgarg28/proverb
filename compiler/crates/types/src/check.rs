@@ -2644,8 +2644,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.logical(|s| s.check(c, None));
             return self.error_ty();
         }
+        // Register the exact target before checking its call. Nested
+        // arguments are ordinary logical expressions, even in an opening.
+        let call = matches!(c.kind(), K::CallExpr | K::MethodCall);
+        let opening = self.unfolds.len();
+        if call {
+            self.unfolds.push((c.index(), c.span()));
+        }
         let t = self.logical(|s| s.check(c, exp));
-        if !matches!(c.kind(), K::CallExpr | K::MethodCall) {
+        if !call {
             self.report(
                 Diagnostic::new(
                     codes::UNFOLD_NOT_OPENABLE,
@@ -2663,20 +2670,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .rev()
             .find(|(i, ..)| *i == c.index())
             .map(|c| c.1);
-        self.unfolds.push((c.index(), c.span()));
         if let Some(fid) = callee {
             let sig = &self.cx.sigs.fns[fid.0 as usize];
             // a trait member's body is its implementation's, chosen by the
             // access rules (`logic.unfold.lookup`)
-            let has_body = sig.trait_owner.is_some()
-                || sig.logic
-                    && self
+            let has_body = sig.logic
+                && (sig.trait_owner.is_some()
+                    || self
                         .cx
                         .reader
                         .node(sig.file, sig.node)
                         .child(K::Block)
-                        .is_some();
+                        .is_some());
             if !has_body {
+                // No body means no later access check. Any openings
+                // inside the arguments are independent of this one.
+                self.unfolds.remove(opening);
                 let name = sig.name.clone();
                 let why = if sig.logic {
                     "a logic function with no body has nothing to open"
@@ -7747,6 +7756,25 @@ impl<'c, 'r> Fcx<'c, 'r> {
     ) -> Ty {
         let sigs = self.cx.sigs;
         let f = &sigs.fns[fid.0 as usize];
+        // Once the callee is known, no argument or inferred type can
+        // make a runtime call legal here. Avoid misleading mode errors.
+        if self.logic
+            && !f.logic
+            && !sigs.is_unreachable(fid)
+            // The target of unfold! has a more specific error (P0249).
+            && !self.unfolds.iter().any(|(site, _)| *site == n.index())
+        {
+            self.report(
+                Diagnostic::new(
+                    codes::RUNTIME_CALL_IN_LOGIC,
+                    "logical code cannot call a runtime function",
+                    n.span(),
+                    "this call requires runtime code",
+                )
+                .help("Call a logic fn here, or compute the value in runtime code and pass it in."),
+            );
+            return self.unchecked_args(args);
+        }
         let targs = self.call_types(n, f);
         if let Some(application) = application {
             for (v, t) in targs.iter().zip(application) {
