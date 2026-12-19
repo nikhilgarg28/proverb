@@ -100,6 +100,7 @@ declare void @llvm.assume(i1)\n\
 declare ptr @malloc(i64)\n\
 declare void @free(ptr)\n\
 declare ptr @aligned_alloc(i64, i64)\n\
+declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)\n\
 declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)\n\
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)\n\
 declare { i32, i1 } @llvm.uadd.with.overflow.i32(i32, i32)\n\
@@ -317,7 +318,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_zero_repeats_become_zero_fills() {
+    fn uniform_integer_repeats_fill_and_other_repeats_copy_disjoint_prefixes() {
         let ir = |count, element, value| {
             let mut types = vec![Type::U32, Type::Bool, Type::Unit];
             let element_id = if element == Type::U32 {
@@ -380,8 +381,13 @@ mod tests {
             },
         );
         assert!(signed.contains("i8 0, i64 14, i1 false"));
+        let ones = ir(1024, Type::U32, Operand::U32(u32::MAX));
+        assert!(ones.contains("i8 -1, i64 4096, i1 false"));
+        let repeated = ir(3, Type::U32, Operand::U32(0x27272727));
+        assert!(repeated.contains("i8 39, i64 12, i1 false"));
         let other = ir(1024, Type::U32, Operand::U32(0x01020304));
         assert!(!other.contains("call void @llvm.memset"));
-        assert!(other.matches("call void @llvm.memmove").count() > 1);
+        assert_eq!(other.matches("call void @llvm.memcpy").count(), 10);
+        assert_eq!(other.matches("call void @llvm.memmove").count(), 1);
     }
 }

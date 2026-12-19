@@ -106,6 +106,29 @@ pub(super) fn direct_shift(op: Op, mode: Overflow, bits: u32, count: &Operand) -
     (n < bits).then_some(n)
 }
 
+/// For a same-width change of signedness, either the unsigned source
+/// fits the signed target or the signed source is nonnegative. Both
+/// exclude the high bit. A wider unsigned source can have that bit set
+/// even if its conversion to a still wider signed type is lossless.
+pub(super) fn sign_bit_clear(mode: Overflow, from: (u32, bool), to: (u32, bool)) -> bool {
+    mode == Overflow::Proved && from.1 != to.1 && (from.0 == to.0 || (from.1 && from.0 < to.0))
+}
+
+/// Literal integers have no padding. Inspect only the stored bytes,
+/// excluding any sign extension in the host's u128 representation.
+pub(super) fn repeat_byte(o: &Operand) -> Option<u8> {
+    let (bits, size) = match o {
+        Operand::U32(n) => (u128::from(*n), 4),
+        Operand::Integer { bits, value, .. } => (value.bits(), (*bits / 8) as usize),
+        _ => return None,
+    };
+    let bytes = bits.to_le_bytes();
+    bytes[..size]
+        .iter()
+        .all(|b| *b == bytes[0])
+        .then_some(bytes[0])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -148,6 +171,41 @@ mod tests {
                 value,
             };
             assert_eq!(direct_shift(Op::Shr, Overflow::Wrapping, 64, &n), None);
+        }
+    }
+
+    #[test]
+    fn only_proved_conversions_that_exclude_the_high_bit() {
+        for mode in [
+            Overflow::Checked,
+            Overflow::Flag,
+            Overflow::Wrapping,
+            Overflow::Proved,
+        ] {
+            for signed in [false, true] {
+                for target_signed in [false, true] {
+                    for width in [8, 16, 32] {
+                        let can_have_high_bit = (32768..=65535).any(|bits| {
+                            let value = if signed {
+                                i64::from(bits as i16)
+                            } else {
+                                i64::from(bits)
+                            };
+                            let neg = if target_signed {
+                                1_i64 << (width - 1)
+                            } else {
+                                0
+                            };
+                            (-neg..(1_i64 << width) - neg).contains(&value)
+                        });
+                        let clear = sign_bit_clear(mode, (16, signed), (width, target_signed));
+                        assert_eq!(
+                            clear,
+                            mode == Overflow::Proved && width >= 16 && !can_have_high_bit
+                        );
+                    }
+                }
+            }
         }
     }
 
