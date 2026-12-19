@@ -15,7 +15,7 @@ recommendation below.
 | D3 | What search does | four rules (exact: fact `a == b` gives `a === b`, fact `!(a === b)` gives `!(a == b)`; Equiv: goal `a == b` from `a === b`, fact `!(a == b)` gives `!(a === b)`); exact fact rules only; nothing | **Decided 2026-12-19: all four** ([record](../design/decisions/exact-equiv-search-rules.md)), each once, no chaining |
 | D4 | Rewriting | `rewrite` unchanged plus std helper `exact(h)`; `rewrite` accepts `==` proofs at exact types | **Decided 2026-12-19: unchanged plus helper** ([record](../design/decisions/exact-equiv-rewrite-unchanged.md)) |
 | D5 | std implementations | Nat, Int, bool, (), tuples, List, Option/Result models, integer and char models; floats never; `Total<F>` once built | **Decided 2026-12-19: full list in the first build** ([record](../design/decisions/exact-equiv-std-impls.md)) |
-| D6 | Derive | macro derive on structural relations, proof emitted and checked; no derive | macro derive, requires every compared component exact |
+| D6 | Derive | macro derive on structural relations, proof emitted and checked; no derive | **Decided 2026-12-19: macro derive** ([record](../design/decisions/exact-equiv-macro-derive.md)) |
 | D7 | Runtime trait | none, bound `where ModelOf<T>: ExactEquiv`; a runtime `ExactEq: Eq` | none |
 
 Not decided here, flagged: the laws of `PartialEquiv` and `Equiv`
@@ -55,3 +55,7 @@ Owner chose to keep `rewrite` unchanged and add the `exact(h)` helper (card).
 ### 2026-12-19, D5
 
 Owner chose the full std list in the first build (card).
+
+### 2026-12-19, D6
+
+Owner chose the macro derive (card).
