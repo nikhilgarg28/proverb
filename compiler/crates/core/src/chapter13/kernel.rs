@@ -3334,8 +3334,11 @@ impl<'p> Kernel<'p> {
             for (key, b) in self.impls().bound_slots(st, a) {
                 let i = &b.r#trait;
                 if let Some(t) = self.program.traits.iter().find(|t| &t.name == i) {
-                    let assocs: Vec<String> =
-                        t.assocs.iter().map(|n| assoc_name(&a.name, &key, n)).collect();
+                    let assocs: Vec<String> = t
+                        .assocs
+                        .iter()
+                        .map(|n| assoc_name(&a.name, &key, n))
+                        .collect();
                     for (n, v) in t.assocs.iter().zip(&assocs) {
                         let as_ = assoc_index_tys(t, n, &param);
                         if as_.is_empty() {

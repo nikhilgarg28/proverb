@@ -774,7 +774,13 @@ impl Types<'_> {
                             .assoc_binding(a, self.d.path_of(*r#trait), &args[1..], name)
                             .is_some() =>
                     {
-                        return self.assoc_term(node, a, self.d.path_of(*r#trait), &args[1..], name);
+                        return self.assoc_term(
+                            node,
+                            a,
+                            self.d.path_of(*r#trait),
+                            &args[1..],
+                            name,
+                        );
                     }
                     Some(t::Ty::Param(a)) => {
                         self.assoc_term(node, a, self.d.path_of(*r#trait), &args[1..], name)?

@@ -644,6 +644,10 @@ def comparisonPrerequisites (w : World) (scope : TyScope) (candidate : TraitInst
 private def applicationRequirements (w : World) (scope : TyScope) (declared : Array TraitApplication)
     (calleeScope : TyScope) (traitScope : Bool) (requirements : Array TraitApplication)
     (actual : Array Ty) : Except String (Option RequirementFailure) := do
+  -- a logical argument (`k` of `Alive<k>`) is not a type whose classes
+  -- this check reads, at a call or in a written type
+  if calleeScope.generics.any (·.kind == .logical) then
+    throw "logical parameters are not represented in this source query"
   let validate : Build Unit := do discard <| genericBounds w calleeScope traitScope
   discard <| validate.run {}
   let ps ← parameters w calleeScope.file calleeScope.generics
