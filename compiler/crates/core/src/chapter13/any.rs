@@ -636,6 +636,16 @@ fn rval_tys<'t>(r: &'t RVal, out: &mut Vec<&'t Ty>) {
 }
 
 /// The types a body writes (`stmtTys`).
+/// Use exactly the same type projection as prepare_types. A change
+/// could introduce tuple obligations or new trait-value declarations.
+pub(super) fn same_admission_inputs(a: &Stmt, b: &Stmt) -> bool {
+    let mut before = vec![];
+    let mut after = vec![];
+    stmt_tys(a, &mut before);
+    stmt_tys(b, &mut after);
+    before == after
+}
+
 fn stmt_tys<'t>(mut s: &'t Stmt, out: &mut Vec<&'t Ty>) {
     loop {
         s = match s {

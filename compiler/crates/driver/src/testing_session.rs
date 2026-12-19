@@ -218,6 +218,10 @@ impl Target<'_> {
         if self.library.kernel.is_some() {
             bodies -= self.library.program.bodies.len() + self.library.program.erased_fns.len();
         }
+        timings.stages.push(serde_json::json!({
+            "stage":"admission-work","ms":0.0,"sparse":admitted.sparse,
+            "body_jobs":if admitted.sparse {bodies-admitted.retained_checks}else{bodies}
+        }));
         let reused = usize::from(admitted.admission_reused);
         timings.reuse("admitted-logic", reused, 1 - reused);
         let (kept, checked) = admitted.definition_reuse;

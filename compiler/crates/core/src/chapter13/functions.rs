@@ -14,123 +14,157 @@ pub(super) struct Function<'p> {
     pub body: Option<(Slot, &'p Stmt)>,
 }
 
-/// Rows are in signature order. Body order is independent and determines
-/// the first diagnostic. Secondary indexes contain only row numbers.
-/// A read-only view of a program. Building the view does not validate it.
-pub struct Functions<'p> {
-    names: FxMap<&'p str, usize>,
-    rows: Vec<Function<'p>>,
-    ordinary_end: usize,
+/// The index owns positions, never references into a particular program.
+/// It can be used again after the checker proves the same name, signature
+/// and body positions. Ordinary construction still validates duplicates.
+pub(super) struct Directory {
+    names: FxMap<String, usize>,
+    slots: Vec<Option<Slot>>,
     order: Vec<usize>,
+}
+
+pub struct Functions<'p> {
+    p: &'p Program,
+    pub(super) directory: std::sync::Arc<Directory>,
     pub(super) duplicate: Option<String>,
     pub(super) body_error: Option<(&'p str, &'static str)>,
 }
 
 impl<'p> Functions<'p> {
     pub fn new(p: &'p Program) -> Self {
-        let mut rows = Vec::with_capacity(p.fns.len() + p.erased_fns.len());
-        rows.extend(p.fns.iter().enumerate().map(|(i, (name, sig))| Function {
-            name,
-            sig,
-            signature: Some(i),
-            body: None,
-        }));
-        let ordinary_end = rows.len();
-        rows.extend(
-            p.erased_fns
-                .iter()
-                .enumerate()
-                .map(|(i, (name, (sig, b)))| Function {
-                    name,
-                    sig,
-                    signature: None,
-                    body: b.as_ref().map(|b| (Slot::Erased(i), b)),
-                }),
-        );
         let mut names = FxMap::default();
-        names.reserve(rows.len());
+        names.reserve(p.fns.len() + p.erased_fns.len());
         let mut duplicate = None;
-        for (i, row) in rows.iter().enumerate() {
-            // Keep the first match for provisional search. Final checking
-            // reports the first collision before any body error.
-            match names.entry(row.name) {
+        for (i, n) in p
+            .fns
+            .iter()
+            .map(|r| &r.0)
+            .chain(p.erased_fns.iter().map(|r| &r.0))
+            .enumerate()
+        {
+            match names.entry(n.clone()) {
                 Entry::Vacant(e) => {
                     e.insert(i);
                 }
                 Entry::Occupied(e) => {
-                    duplicate.get_or_insert_with(|| e.key().to_string());
+                    duplicate.get_or_insert_with(|| e.key().clone());
                 }
             }
         }
+        let mut slots = vec![None; p.fns.len()];
         let mut order = Vec::with_capacity(p.bodies.len());
         let mut body_error = None;
-        for (i, (n, b)) in p.bodies.iter().enumerate() {
-            let Some(&id) = names.get(n.as_str()).filter(|&&id| id < ordinary_end) else {
+        for (i, (n, _)) in p.bodies.iter().enumerate() {
+            let Some(&id) = names.get(n).filter(|&&id| id < p.fns.len()) else {
                 body_error.get_or_insert((n.as_str(), "a body with no signature"));
                 continue;
             };
-            let slot = &mut rows[id].body;
-            if slot.is_some() {
+            if slots[id].is_some() {
                 body_error.get_or_insert((n.as_str(), "duplicate function body"));
                 continue;
             }
-            *slot = Some((Slot::Ordinary(i), b));
+            slots[id] = Some(Slot::Ordinary(i));
             order.push(id);
         }
         Self {
-            names,
-            rows,
-            ordinary_end,
-            order,
+            p,
+            directory: std::sync::Arc::new(Directory {
+                names,
+                slots,
+                order,
+            }),
             duplicate,
             body_error,
         }
     }
-    /// Erasure sees only ordinary declarations with runtime signatures.
-    pub fn runtime(&self, name: &str) -> Option<(&'p FnSig, Option<&'p Stmt>)> {
-        let row = self.get(name)?;
-        (row.signature.is_some() && !row.sig.erased).then(|| (row.sig, row.body.map(|(_, b)| b)))
+
+    pub(super) fn retained(p: &'p Program, directory: std::sync::Arc<Directory>) -> Self {
+        Self {
+            p,
+            directory,
+            duplicate: None,
+            body_error: None,
+        }
     }
 
+    fn row(&self, id: usize) -> Function<'p> {
+        if let Some((name, sig)) = self.p.fns.get(id) {
+            let body = self.directory.slots[id].map(|slot| {
+                let Slot::Ordinary(i) = slot else {
+                    unreachable!()
+                };
+                (slot, &self.p.bodies[i].1)
+            });
+            Function {
+                name,
+                sig,
+                signature: Some(id),
+                body,
+            }
+        } else {
+            let i = id - self.p.fns.len();
+            let (name, (sig, body)) = &self.p.erased_fns[i];
+            Function {
+                name,
+                sig,
+                signature: None,
+                body: body.as_ref().map(|b| (Slot::Erased(i), b)),
+            }
+        }
+    }
+
+    pub fn runtime(&self, name: &str) -> Option<(&'p FnSig, Option<&'p Stmt>)> {
+        let row = self.ordinary_by_name(name)?;
+        (!row.sig.erased).then(|| (row.sig, row.body.map(|(_, b)| b)))
+    }
     pub fn runtime_names(&self) -> impl Iterator<Item = &'p str> + '_ {
         self.ordinary()
             .filter_map(|(n, s, _)| (!s.erased).then_some(n))
     }
-
-    pub(super) fn ordinary_by_name(&self, name: &str) -> Option<&Function<'p>> {
+    pub(super) fn ordinary_by_name(&self, name: &str) -> Option<Function<'p>> {
         self.get(name).filter(|r| r.signature.is_some())
     }
-
-    pub(super) fn get(&self, name: &str) -> Option<&Function<'p>> {
-        self.names.get(name).map(|&id| &self.rows[id])
+    pub(super) fn get(&self, name: &str) -> Option<Function<'p>> {
+        self.directory.names.get(name).map(|&id| self.row(id))
     }
-
     pub(super) fn ordinary(&self) -> impl Iterator<Item = (&'p str, &'p FnSig, bool)> + '_ {
-        self.rows[..self.ordinary_end]
+        self.p
+            .fns
             .iter()
-            .map(|r| (r.name, r.sig, r.body.is_some()))
+            .enumerate()
+            .map(|(i, (name, sig))| (name.as_str(), sig, self.directory.slots[i].is_some()))
     }
-
     pub(super) fn signatures(&self) -> impl Iterator<Item = (&str, &FnSig)> {
-        self.rows.iter().map(|r| (r.name, r.sig))
+        self.ordinary()
+            .map(|(n, s, _)| (n, s))
+            .chain(self.erased().map(|(n, s, _)| (n, s)))
     }
-
     pub(super) fn erased(
         &self,
     ) -> impl Iterator<Item = (&'p str, &'p FnSig, Option<&'p Stmt>)> + '_ {
-        self.rows[self.ordinary_end..]
+        self.p
+            .erased_fns
             .iter()
-            .map(|r| (r.name, r.sig, r.body.map(|(_, b)| b)))
+            .map(|(n, (s, b))| (n.as_str(), s, b.as_ref()))
     }
-
-    fn ordinary_bodies(&self) -> impl Iterator<Item = &Function<'p>> {
-        self.order.iter().map(|&id| &self.rows[id])
+    fn ordinary_bodies(&self) -> impl Iterator<Item = Function<'p>> + '_ {
+        self.directory.order.iter().map(|&id| self.row(id))
     }
-
-    fn inline_bodies(&self) -> impl Iterator<Item = &Function<'p>> {
-        self.rows[self.ordinary_end..].iter()
+    fn inline_bodies(&self) -> impl Iterator<Item = Function<'p>> + '_ {
+        (0..self.p.erased_fns.len()).map(|i| self.row(self.p.fns.len() + i))
     }
-
+    pub(super) fn ordinary_job(&self, i: usize) -> Body<'p> {
+        let r = self.row(self.directory.order[i]);
+        let (slot, body) = r.body.unwrap();
+        Body {
+            signature: r.signature,
+            slot,
+            name: r.name,
+            sig: r.sig,
+            body,
+            checked: false,
+        }
+    }
     /// Preserve the model's order of trait value constants.
     pub(super) fn bodies(&self) -> impl Iterator<Item = &'p Stmt> + '_ {
         self.ordinary_bodies()

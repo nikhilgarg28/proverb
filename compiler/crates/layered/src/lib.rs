@@ -451,6 +451,27 @@ impl<T: Clone> LayeredVec<T> {
         }
     }
 
+    /// Exact changes in current numbering. Return None unless both
+    /// suffixes are shared tables with the same frozen prefix and shape.
+    pub fn client_changes(&self, other: &Self) -> Option<Vec<usize>>
+    where
+        T: Eq,
+    {
+        if !Arc::ptr_eq(&self.base, &other.base) || self.len() != other.len() {
+            return None;
+        }
+        let (Tail::Shared(a), Tail::Shared(b)) = (&self.own, &other.own) else {
+            return None;
+        };
+        let mut result = vec![];
+        a.differences(b, self.base.len(), &mut result);
+        Some(result)
+    }
+
+    pub fn shared_clients(&self) -> bool {
+        matches!(self.own, Tail::Shared(_))
+    }
+
     /// Make forks of the client suffix constant time without changing
     /// the identity or boundary of the library prefix.
     pub fn share_clients(&mut self) {
@@ -825,6 +846,8 @@ mod tests {
         let mut b = a.clone();
         b[1051] = 7;
         assert_eq!(b.shared_prefix_len(&a), 2);
+        assert_eq!(a.client_changes(&b), Some(vec![1051]));
+        assert_eq!(b.client_changes(&b), Some(vec![]));
         assert_eq!(a[1051], 1051);
         assert_eq!(b.layers().1.nth(1049), Some(&7));
         assert_eq!(b.iter().next_back(), Some(&1099));

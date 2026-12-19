@@ -120,3 +120,38 @@ fn fork_copies_only_touched_pages() {
         assert_eq!(Arc::strong_count(&sentinel), len + 1);
     }
 }
+
+impl<T: Eq> Pages<T> {
+    /// Compare values only on paths that diverged. Allocation identity
+    /// is sufficient only for Eq rows in an immutable snapshot.
+    pub(crate) fn differences(&self, other: &Self, offset: usize, out: &mut Vec<usize>) {
+        fn visit<T: Eq>(a: &Arc<Node<T>>, b: &Arc<Node<T>>, offset: usize, out: &mut Vec<usize>) {
+            if Arc::ptr_eq(a, b) {
+                return;
+            }
+            match (a.as_ref(), b.as_ref()) {
+                (Node::Page(x), Node::Page(y)) => {
+                    for (i, (u, v)) in x.iter().zip(y).enumerate() {
+                        if u != v {
+                            out.push(offset + i)
+                        }
+                    }
+                }
+                (
+                    Node::Branch {
+                        stride,
+                        children: x,
+                    },
+                    Node::Branch { children: y, .. },
+                ) => {
+                    for (i, (u, v)) in x.iter().zip(y).enumerate() {
+                        visit(u, v, offset + i * stride, out)
+                    }
+                }
+                _ => unreachable!("fixed length determines page layout"),
+            }
+        }
+        assert_eq!(self.len, other.len);
+        visit(&self.root, &other.root, offset, out)
+    }
+}
