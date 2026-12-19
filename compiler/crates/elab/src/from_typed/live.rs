@@ -55,21 +55,14 @@ impl ElaborationCache {
         let slots = OnceLock::new();
         let (checked, reuse) = proverb_types::ExportRequests {
             ready: &|slot, tree| {
-                let outputs = slots.get_or_init(|| {
-                    (0..slot.capacity)
-                        .map(|_| OnceLock::new())
-                        .collect::<Vec<_>>()
-                });
-                let header = Header {
-                    end: slot.signature,
-                    inputs: slot.inputs.clone(),
-                };
-                let prepared = Prepared::new(old, slot.key, tree, &header);
+                let (capacity, index) = (slot.capacity, slot.index);
+                let output = prepare_export(old, requests, slot, tree);
+                let outputs = slots
+                    .get_or_init(|| (0..capacity).map(|_| OnceLock::new()).collect::<Vec<_>>());
                 assert!(
-                    outputs[slot.index].set((prepared, header)).is_ok(),
+                    outputs[index].set(output).is_ok(),
                     "export job published twice"
                 );
-                (requests.ready)(slot, tree);
             },
             ..requests
         }
@@ -94,6 +87,24 @@ impl ElaborationCache {
         });
         (Exported { checked, staged }, reuse)
     }
+}
+
+/// Let the scheduler see resolved calls before the producing worker
+/// starts local elaboration or allocates publication slots. This callback
+/// cannot admit a body or read another worker's provisional result.
+fn prepare_export(
+    old: Option<&Snapshot>,
+    requests: proverb_types::ExportRequests<'_>,
+    slot: proverb_types::ExportSlot<'_>,
+    tree: &t::TypedDecl,
+) -> ((Prepared, Option<usize>), Header) {
+    let key = slot.key;
+    let header = Header {
+        end: slot.signature,
+        inputs: slot.inputs.clone(),
+    };
+    (requests.ready)(slot, tree);
+    (Prepared::new(old, key, tree, &header), header)
 }
 
 /// Immutable until consumed by the elaborator. In particular, the trees
@@ -899,6 +910,102 @@ mod tests {
             0,
         );
         assert!(!cache.environment_reused());
+    }
+
+    #[test]
+    fn edited_caller_pulls_its_callee_and_lowers_before_unrelated_export() {
+        use proverb_types::replay::{ResidentBodies, SourceCache};
+        use proverb_work::{Priority, Requests};
+        #[derive(Default)]
+        struct Resident(ResidentBodies);
+        type Key = [u8; 32];
+        impl SourceCache for Resident {
+            fn resident(&self) -> Option<&ResidentBodies> {
+                Some(&self.0)
+            }
+            fn read(&self, _: &'static str, _: Key, _: Key, _: Key) -> Option<Vec<u8>> {
+                None
+            }
+            fn write(&self, _: &'static str, _: Key, _: Key, _: Key, _: Vec<u8>) {}
+        }
+        let target = proverb_target::Target::host();
+        let std = StdPrefix::new(target, 1);
+        let prefix = TypesPrefix::new(&std, 1);
+        let resolve = |value| {
+            let text = format!(
+                "fn caller() -> u32 {{ callee({value}u32) }}
+                 fn unrelated() -> u32 {{ 0u32 }}
+                 fn callee(n: u32) -> u32 {{ n }}"
+            );
+            let sources = PackageSource::from_example(&text);
+            let parsed = parse_all(&sources, 1);
+            resolve_beside(&std, sources, parsed, 1)
+        };
+        let original = resolve(1);
+        let mut resident = Resident::default();
+        let mut cache = ElaborationCache::default();
+        let mut st = c::new_store();
+        let (exported, reuse) = cache.export(
+            ExportRequests {
+                priorities: None,
+                indexed: None,
+                ready: &|_, _| {},
+            },
+            &prefix,
+            &original,
+            1,
+            target,
+            Some((&resident, false)),
+        );
+        resident.0 = reuse.resident.unwrap();
+        chapter13_program_parallel(
+            &mut st,
+            &original,
+            exported,
+            &Env::empty(target.pointer_width.bits()),
+            c::prelude(),
+            1.into(),
+            Some(&mut cache),
+        )
+        .unwrap();
+
+        // One worker gives a deterministic order. A stage barrier here
+        // would leave caller untouched until after unrelated was ready.
+        let edited = resolve(2);
+        let queue = Requests::default();
+        let events = Mutex::new(Vec::new());
+        let subscriber = ExportRequests {
+            priorities: Some(&queue),
+            indexed: None,
+            ready: &|slot, tree| {
+                let path = tree.path_of(tree.path);
+                events.lock().unwrap().push(path.to_string());
+                if path == "example::caller" {
+                    queue.add(slot.callees().next().unwrap(), Priority::Launch);
+                }
+            },
+        };
+        let (checked, _) = ExportRequests {
+            ready: &|slot, tree| {
+                let ((job, _), _) = prepare_export(cache.previous.as_ref(), subscriber, slot, tree);
+                if tree.path_of(tree.path) == "example::caller" {
+                    assert!(matches!(job, Prepared::Lowered(_)));
+                    events.lock().unwrap().push("lowered".into());
+                }
+            },
+            ..subscriber
+        }
+        .check(&prefix, &edited, 1, target, Some((&resident, false)));
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&edited));
+        assert_eq!(
+            events.into_inner().unwrap(),
+            [
+                "example::caller",
+                "lowered",
+                "example::callee",
+                "example::unrelated"
+            ]
+        );
     }
 
     #[test]

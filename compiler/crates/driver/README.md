@@ -401,7 +401,7 @@ A name filter such as `proverb test --session --timings parse` gives
 matching tests and their generated report bridges priority during typing, elaboration, Core
 checking and erasure. When a root finishes typing or replays a validated
 body, the driver also requests its direct client callees by current
-declaration identity. These requests can promote pending jobs in the same
+declaration identity before local elaboration starts. These requests can promote pending jobs in the same
 pass and carry into later passes. Calls to the library are excluded.
 Only the original roots trigger requests, so an early completion cannot
 turn a single pull into a transitive walk. The call sites are scheduling
