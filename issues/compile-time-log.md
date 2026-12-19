@@ -2271,7 +2271,7 @@ and default times were 111.69 and 93.50 ms before, 105.59 and 87.78 ms
 at the intermediate measurement and 92.96 and 79.78 ms after. This control
 bypasses the changed frontend.
 
-## M19 — Gravel and wall time from edit to result
+### M19 — Gravel and wall time from edit to result
 
 Release driver with Jitter, two jobs, one method edit per request. For p100,
 p1000 and p10000 run the following with N set to the function count. Use
