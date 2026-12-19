@@ -14370,10 +14370,11 @@ fn map_now(t: &c::TmTree, f: &mut dyn FnMut(u32, &str) -> Option<c::TmTree>) -> 
             t: go(t),
             value: *value,
         },
-        c::TmTree::Cases { s, t, r, arms } => {
+        c::TmTree::Cases { s, t, r, u, arms } => {
             let s = shape(s, f);
             let (t, r) = (Box::new(map_now(t, f)), Box::new(map_now(r, f)));
             c::TmTree::Cases {
+                u: *u,
                 s,
                 t,
                 r,
