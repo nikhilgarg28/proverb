@@ -45,7 +45,11 @@ the one built-in large type; large types are never generic arguments.
   come in one charter per value type (`CellStake<T>`), so every charter and
   `Grant` stay small, and a retype is an exchange between two charters.
   This is spiked in the Lean model first, then RFC 0082's `corp.trait` is
-  amended. Alternatives: a trusted injective encoding into one small value
+  amended. Its cost beyond the Lean spike: associated types take no type
+  parameters (`gen.assoc`), so the stake family is spelled as a trait
+  generic over the value type (`impl<T> CorpAt<T> for Heap { type Stake =
+  CellStake<T>; }`), and a Corp's books quantify over every value type, a
+  proposition over types that the logic must allow. Alternatives: a trusted injective encoding into one small value
   type, which needs no universe work but trusts one lemma; or rethinking
   whether ghost records hold permissions at all, as Iris keeps them out of
   the heap. Blocks RFC 0082's Heap and every step after it. Asked on a card
