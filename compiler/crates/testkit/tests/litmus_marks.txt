@@ -631,12 +631,12 @@ perm-charter/charter-steps-shared-state-variant-2.reject.prvb:61 P0312: not yet:
 perm-charter/charter-steps-shared-state-variant-4.reject.prvb:73 P0312: not yet: returning a standalone logical value from a runtime function is not supported yet
 perm-charter/charter-steps-transfer-records-variant-2.reject.prvb:75 P0310: stopped: P0230 on line 54
 perm-charter/charter-steps-transfer-records-variant-3.reject.prvb:52 P0200: reported
-perm-charter/charter-update-validation-variant-2.reject.prvb:123 P0200: not yet: a dependent result bound as one value
-perm-charter/charter-update-validation-variant-3.reject.prvb:119 P0200: not yet: a dependent result bound as one value
+perm-charter/charter-update-validation-variant-2.reject.prvb:123 P0200: reported
+perm-charter/charter-update-validation-variant-3.reject.prvb:119 P0200: reported
 perm-charter/charter-validation-snapshot-variant-2.reject.prvb:57 P0200: reported
 perm-charter/combined-validation-proof-variant-2.reject.prvb:118 P0200: not yet: this name as a value
 perm-charter/erased-charter-snapshots-variant-2.reject.prvb:60 P0230: wrong: reports P0200
-perm-charter/generic-charter-records-variant-2.reject.prvb:89 P0312: not yet: `_` where no proof is expected
+perm-charter/generic-charter-records-variant-2.reject.prvb:89 P0312: reported
 perm-charter/generic-charter-records-variant-3.reject.prvb:82 P0203: reported
 perm-charter/generic-charter-records-variant-4.reject.prvb:82 P0200: reported
 perm-charter/inherent-charter-contract-variant-2.reject.prvb:67 P0312: wrong: reported on line 52
@@ -659,9 +659,9 @@ perm-deed/deed-alongside-data-variant-2.reject.prvb:55 P0224: wrong: reports P02
 perm-deed/deed-alongside-data-variant-3.reject.prvb:55 P0224: wrong: reports P0310
 perm-deed/deed-bindings-equal-indices-variant-2.reject.prvb:53 P0312: wrong: reports P0200
 perm-deed/deed-bindings-equal-indices-variant-3.reject.prvb:55 P0224: stopped: P0200 on line 53
-perm-deed/deed-call-named-proof-argument-variant-2.reject.prvb:88 P0200: not yet: `_` where no proof is expected
-perm-deed/deed-call-returns-named-evidence-variant-2.reject.prvb:88 P0200: not yet: `_` where no proof is expected
-perm-deed/deed-call-shares-logical-value-variant-2.reject.prvb:88 P0200: not yet: `_` where no proof is expected
+perm-deed/deed-call-named-proof-argument-variant-2.reject.prvb:88 P0200: reported
+perm-deed/deed-call-returns-named-evidence-variant-2.reject.prvb:88 P0200: reported
+perm-deed/deed-call-shares-logical-value-variant-2.reject.prvb:88 P0200: not yet: a result part a later one names, after a part it does not
 perm-deed/deed-call-with-data-variant-2.reject.prvb:55 P0224: wrong: reports P0310
 perm-deed/deed-calls-data-effects-variant-2.reject.prvb:62 P0312: reported
 perm-deed/deed-calls-dependent-results-variant-2.reject.prvb:50 P0200: core rejects
@@ -678,7 +678,7 @@ perm-deed/deed-contracts-loops-variant-3.reject.prvb:56 P0310: stopped: P0201 on
 perm-deed/deed-create-fresh-asset-variant-2.reject.prvb:12 P0200: wrong: reported on line 17
 perm-deed/deed-create-fresh-asset-variant-4.reject.prvb:7 P0200: wrong: reported on line 9
 perm-deed/deed-create-fresh-asset-variant-5.reject.prvb:14 P0225: reported
-perm-deed/deed-function-own-proof-variant-2.reject.prvb:93 P0200: not yet: `_` where no proof is expected
+perm-deed/deed-function-own-proof-variant-2.reject.prvb:93 P0200: reported
 perm-deed/deed-helper-input-bound-variant-2.reject.prvb:76 P0200: wrong: reported on line 59
 perm-deed/deed-helper-logical-index-variant-2.reject.prvb:72 P0224: reported
 perm-deed/deed-helper-logical-index-variant-3.reject.prvb:75 P0200: reported
@@ -687,20 +687,20 @@ perm-deed/deed-helper-logical-index-variant-5.reject.prvb:71 P0310: reported
 perm-deed/deed-helpers-borrow-forward-variant-2.reject.prvb:21 P0300: core rejects
 perm-deed/deed-helpers-borrow-forward-variant-3.reject.prvb:21 P0224: wrong: reports P0200
 perm-deed/deed-helpers-borrow-forward-variant-4.reject.prvb:18 P0200: core rejects
-perm-deed/deed-helpers-data-variant-2.reject.prvb:87 P0312: not yet: `_` where no proof is expected
-perm-deed/deed-helpers-data-variant-3.reject.prvb:75 P0312: not yet: `_` where no proof is expected
+perm-deed/deed-helpers-data-variant-2.reject.prvb:87 P0312: reported
+perm-deed/deed-helpers-data-variant-3.reject.prvb:75 P0312: wrong: reported on line 81
 perm-deed/deed-methods-receiver-modes-variant-2.reject.prvb:65 P0210: reported
 perm-deed/deed-methods-receiver-modes-variant-3.reject.prvb:70 P0312: wrong: reported on line 51
 perm-deed/deed-operands-scalar-snapshots-variant-2.reject.prvb:19 P0312: reported
-perm-deed/deed-primitives-stake-variant-10.reject.prvb:40 P0312: stopped: P0200 on line 37
-perm-deed/deed-primitives-stake-variant-2.reject.prvb:50 P0200: wrong: reported on line 37
-perm-deed/deed-primitives-stake-variant-3.reject.prvb:36 P0224: stopped: P0200 on line 37
-perm-deed/deed-primitives-stake-variant-4.reject.prvb:50 P0200: wrong: reported on line 37
-perm-deed/deed-primitives-stake-variant-5.reject.prvb:39 P0224: wrong: reports P0200
-perm-deed/deed-primitives-stake-variant-6.reject.prvb:27 P0200: wrong: reported on line 37
-perm-deed/deed-primitives-stake-variant-7.reject.prvb:27 P0200: wrong: reported on line 37
-perm-deed/deed-primitives-stake-variant-8.reject.prvb:50 P0200: wrong: reported on line 37
-perm-deed/deed-primitives-stake-variant-9.reject.prvb:27 P0200: wrong: reported on line 37
+perm-deed/deed-primitives-stake-variant-10.reject.prvb:41 P0312: reported
+perm-deed/deed-primitives-stake-variant-2.reject.prvb:54 P0312: reported
+perm-deed/deed-primitives-stake-variant-3.reject.prvb:36 P0310: reported
+perm-deed/deed-primitives-stake-variant-4.reject.prvb:54 P0200: reported
+perm-deed/deed-primitives-stake-variant-5.reject.prvb:40 P0310: reported
+perm-deed/deed-primitives-stake-variant-6.reject.prvb:38 P0200: reported
+perm-deed/deed-primitives-stake-variant-7.reject.prvb:39 P0200: reported
+perm-deed/deed-primitives-stake-variant-8.reject.prvb:54 P0200: reported
+perm-deed/deed-primitives-stake-variant-9.reject.prvb:33 P0200: reported
 perm-deed/deed-snapshot-indices-variant-2.reject.prvb:47 P0200: reported
 perm-deed/deed-snapshot-indices-variant-3.reject.prvb:49 P0200: reported
 perm-deed/deed-validation-proof-variant-2.reject.prvb:53 P0200: reported
@@ -759,19 +759,19 @@ perm-record/exclusive-record-reborrow-variant-2.reject.prvb:80 P0224: not yet: a
 perm-record/generic-payload-records-variant-2.reject.prvb:85 P0311: reported
 perm-record/generic-payload-records-variant-3.reject.prvb:60 P0312: reported
 perm-record/indexed-permission-live-key.reject.prvb:77 P0312: wrong: reports P0200
-perm-record/local-records-pack-indices-variant-2.reject.prvb:57 P0312: not yet: `_` where no proof is expected
-perm-record/local-records-pack-indices-variant-3.reject.prvb:58 P0224: not yet: `_` where no proof is expected
+perm-record/local-records-pack-indices-variant-2.reject.prvb:57 P0312: reported
+perm-record/local-records-pack-indices-variant-3.reject.prvb:58 P0224: core rejects
 perm-record/match-arms-outer-permissions-variant-2.reject.prvb:14 P0311: reported
-perm-record/mixed-results-transfer-variant-2.reject.prvb:76 P0200: not yet: `_` where no proof is expected
+perm-record/mixed-results-transfer-variant-2.reject.prvb:76 P0200: not yet: a proof in this position
 perm-record/nominal-permission-carrier-bound.reject.prvb:59 P0200: reported
 perm-record/omitted-record-requirements-variant-2.reject.prvb:83 P0224: not yet: a permission argument other than a local
 perm-record/omitted-record-requirements-variant-3.reject.prvb:87 P0224: not yet: a permission argument other than a local
 perm-record/owned-permissions-loop-backedges-variant-2.reject.prvb:11 P0310: wrong: reports P0311
 perm-record/owned-permissions-loop-backedges-variant-3.reject.prvb:7 P0224: reported
 perm-record/owned-permissions-reaching-arms-variant-2.reject.prvb:15 P0310: wrong: reports P0311
-perm-record/owned-record-storage-variant-2.reject.prvb:66 P0312: not yet: `_` where no proof is expected
+perm-record/owned-record-storage-variant-2.reject.prvb:66 P0312: reported
 perm-record/owned-record-transfer-variant-5.reject.prvb:82 P0224: not yet: a logical member at a type without a model
-perm-record/owned-records-move-fields-variant-2.reject.prvb:63 P0311: not yet: `_` where no proof is expected
+perm-record/owned-records-move-fields-variant-2.reject.prvb:63 P0311: reported
 perm-record/owned-wrapper-identity-variant-2.reject.prvb:65 P0311: not yet: a logical value of this type
 perm-record/owned-wrapper-identity-variant-3.reject.prvb:66 P0311: not yet: a logical value of this type
 perm-record/owned-wrapper-identity-variant-4.reject.prvb:72 P0200: reported
@@ -788,9 +788,9 @@ perm-record/shared-permission-tuples-variant-3.reject.prvb:10 P0224: reported
 perm-record/shared-permission-tuples-variant-4.reject.prvb:10 P0224: reported
 perm-record/shared-permission-tuples.reject.prvb:10 P0224: reported
 perm-record/shared-permissions-in-bodies-variant-2.reject.prvb:80 P0312: not yet: a logical member at a type without a model
-perm-record/shared-record-owned-fields-variant-2.reject.prvb:87 P0224: not yet: `_` where no proof is expected
-perm-record/shared-record-owned-fields-variant-3.reject.prvb:87 P0224: not yet: `_` where no proof is expected
-perm-record/shared-record-owned-fields-variant-4.reject.prvb:85 P0224: not yet: `_` where no proof is expected
+perm-record/shared-record-owned-fields-variant-2.reject.prvb:87 P0224: reported
+perm-record/shared-record-owned-fields-variant-3.reject.prvb:87 P0224: reported
+perm-record/shared-record-owned-fields-variant-4.reject.prvb:85 P0224: reported
 perm-record/short-circuit-permission-change.reject.prvb:9 P0310: wrong: reports P0311
 perm-record/struct-with-indices.reject.prvb:12 P0017: reported
 perm-record/whole-record-transfers-variant-2.reject.prvb:92 P0200: not yet: a logical member at a type without a model
