@@ -77,7 +77,11 @@ private def parameters (w : World) (fi : Nat) (gs : Array Generic) : Except Stri
   let tf := w.files[fi]!
   let f := tf.src
   gs.toList.zipIdx |>.mapM fun (g,i) => do
-    if g.kind != .type then throw "logical or constant parameters are not represented in this source query"
+    if g.kind == .const then throw "logical or constant parameters are not represented in this source query"
+    -- a logical parameter (`k: Lifetime`) stands where a type argument
+    -- does in this reference's types; its values are copied and dropped
+    -- freely
+    if g.kind == .logical then return {name := parameter false i,copy := true,discard := true}
     let mut copy := false
     let mut discard := true
     for b in g.boundNodes do
@@ -119,6 +123,8 @@ private def bounds (w : World) (sc : TyScope) (receiver : Ty) (nodes : Array Nat
 private def genericBounds (w : World) (sc : TyScope) (traitScope : Bool) : Build (List Proverb.TraitApplication) := do
   let mut result := []
   for i in [:sc.generics.size] do
+    -- a logical parameter's type (`k: Lifetime`) is no requirement
+    if sc.generics[i]!.kind == .logical then continue
     result := result ++ (← bounds w sc (.param i) sc.generics[i]!.boundNodes traitScope)
   return result
 
