@@ -456,6 +456,7 @@ pub(super) struct SourceEdit {
 }
 
 struct RawModule {
+    partial: bool,
     text: proverb_syntax::SourceText,
     parsed: proverb_syntax::Parsed,
     used: bool,
@@ -503,7 +504,7 @@ impl ModuleParses {
     ) -> (proverb_syntax::Parsed, bool) {
         let mut state = self.0.borrow_mut();
         let modules = &mut state.modules;
-        let mut old = modules.get_mut(file);
+        let mut old = modules.get_mut(file).filter(|m| !m.partial);
         if let Some(previous) = &mut old
             && (previous.text.same(text)
                 || (text.change_since(&previous.text).is_none() && previous.text == *text))
@@ -528,6 +529,7 @@ impl ModuleParses {
             modules.insert(
                 file.to_owned(),
                 RawModule {
+                    partial: false,
                     text: text.to_owned(),
                     parsed: parsed.clone(),
                     used: true,
@@ -646,6 +648,7 @@ impl RootSource {
 }
 
 fn read_manifest_sources(
+    mut cache: Option<&mut crate::cache::TargetCache>,
     mut live: Option<&mut FrontendSession>,
     options: &Options,
     package: &PackageInput<'_>,
@@ -680,10 +683,45 @@ fn read_manifest_sources(
             .as_deref_mut()
             .filter(|_| !script)
             .map(|s| &mut s.roots[index]);
+        let mut restart = cache
+            .as_deref_mut()
+            .filter(|_| {
+                graph.units.len() == 1
+                    && selected.library
+                    && !options.verify_incremental
+                    && !options.types
+                    && !options.core
+                    && options.trust_report.is_none()
+                    && !script
+                    && root.as_ref().is_none_or(|r| r.metadata.is_none())
+            })
+            .and_then(|c| Some((c.component_key(options)?, c)));
+        let mut work = None;
         let mut crate_input = timings
             .measure("load-modules", || {
                 let parse = |file: &Path, text: &proverb_syntax::SourceText| {
                     let root = &package.resolution.cache_root;
+                    // Only the root callback may consume the index. A
+                    // projected tree must never seed a full module parse.
+                    let restart = restart.take();
+                    if let Some((key, cache)) = &restart
+                        && let Some(record) = cache.components(*key)
+                        && let Some(slice) = crate::restart::restore(&record, text)
+                    {
+                        work = Some((slice.omitted, slice.restored, record.len()));
+                        if let Some(raw) = &raw {
+                            raw.0.borrow_mut().modules.insert(
+                                file.to_owned(),
+                                RawModule {
+                                    partial: true,
+                                    used: true,
+                                    text: text.clone(),
+                                    parsed: slice.parsed.clone(),
+                                },
+                            );
+                        }
+                        return slice.parsed;
+                    }
                     let (parsed, hit) = if let Some(raw) = &raw {
                         let pair = raw.read(root, file, text, &mut splices);
                         if options.verify_incremental && pair.0.diags.is_empty() {
@@ -694,6 +732,9 @@ fn read_manifest_sources(
                     } else {
                         crate::cache::parse(root, file, text)
                     };
+                    if let Some((_, cache)) = restart {
+                        cache.pending_components = crate::restart::index(&parsed, text);
+                    }
                     parse_reused += usize::from(hit);
                     parse_recomputed += usize::from(!hit);
                     parsed
@@ -731,6 +772,12 @@ fn read_manifest_sources(
                 }
             })
             .map_err(|e| Failure::io(&dir.join(&selected.root), e))?;
+        if let Some((omitted, restored, bytes)) = work {
+            timings
+                .stages
+                .push(serde_json::json!({"stage":"checked-components","ms":0.0,
+                "omitted":omitted,"restored":restored,"record_bytes":bytes}));
+        }
         let tests = index == 0 && options.test_build;
         if let Some(state) = root.filter(|_| !options.verify_incremental) {
             projections += usize::from(state.projection.reused());
@@ -867,6 +914,7 @@ pub fn resolve_manifest(
         ..
     } = read_manifest_sources(
         None,
+        None,
         options,
         &package,
         &graph,
@@ -890,7 +938,15 @@ pub fn load(
     protected: &mut Vec<PathBuf>,
     package: Option<PackageInput<'_>>,
 ) -> Result<Loaded> {
-    load_in(options, timings, protected, package, None, None)
+    load_in(
+        options,
+        timings,
+        protected,
+        package,
+        None,
+        None,
+        Consumer::Complete,
+    )
 }
 
 #[derive(Default)]
@@ -914,6 +970,11 @@ pub struct FrontendSession {
     elaboration: proverb_elab::from_typed::ElaborationCache,
 }
 
+pub enum Consumer {
+    Complete,
+    TestRunner,
+}
+
 /// Retain the target's store across elaborations. Transfer it with the
 /// resulting program only after the complete frontend succeeds. If a
 /// later target fails while this one is pending, the empty slot forces
@@ -925,6 +986,7 @@ pub fn load_in(
     package: Option<PackageInput<'_>>,
     mut session: Option<(&crate::testing::HarnessOptions, &mut FrontendSession)>,
     sibling: Option<&mut proverb_core::generics::chapter13::GrowthSession>,
+    consumer: Consumer,
 ) -> Result<Loaded> {
     if options.core {
         let path = &options.paths[0];
@@ -975,6 +1037,9 @@ pub fn load_in(
             inputs,
             report_wrappers: wrappers,
         } = read_manifest_sources(
+            cache
+                .as_mut()
+                .filter(|_| matches!(consumer, Consumer::TestRunner)),
             session.as_mut().map(|(_, s)| &mut **s),
             options,
             &package,
@@ -1293,6 +1358,11 @@ pub fn load_in(
         .filter(|(_, d)| d.is_warning())
         .map(|(i, d)| (i, d.clone()))
         .collect();
+    if !warnings.is_empty()
+        && let Some(c) = &mut cache
+    {
+        c.pending_components = None;
+    }
     if !warnings.is_empty() && !options.json {
         eprintln!("{}", crate::warning_count(warnings.len()));
     }

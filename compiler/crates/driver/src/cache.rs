@@ -32,6 +32,7 @@ impl SessionBodies {
 }
 
 pub struct TargetCache {
+    pub(crate) pending_components: Option<Vec<u8>>,
     prior: Option<proverb_types::replay::ResidentBodies>,
     #[cfg(feature = "kv")]
     db: Option<&'static crate::kv::Database>,
@@ -109,6 +110,57 @@ pub fn parse(root: &Path, file: &Path, source: &str) -> (Parsed, bool) {
 }
 
 impl TargetCache {
+    pub(crate) fn component_key(&self, options: &Options) -> Option<Digest> {
+        #[cfg(feature = "kv")]
+        {
+            self.db?.gravel()?;
+            let mut hash = blake3::Hasher::new();
+            hash.update(b"checked-components-v1");
+            hash.update(&self.configuration_context);
+            encode(
+                &mut hash,
+                &(options.release, format!("{:?}", options.backend)),
+            );
+            Some(*hash.finalize().as_bytes())
+        }
+        #[cfg(not(feature = "kv"))]
+        {
+            let _ = options;
+            None
+        }
+    }
+
+    pub(crate) fn components(&self, key: Digest) -> Option<Vec<u8>> {
+        #[cfg(feature = "kv")]
+        {
+            let mut bytes = self.db?.read(key)?;
+            let end = bytes.len().checked_sub(32)?;
+            if blake3::keyed_hash(&key, &bytes[..end]).as_bytes() != &bytes[end..] {
+                return None;
+            }
+            bytes.truncate(end);
+            Some(bytes)
+        }
+        #[cfg(not(feature = "kv"))]
+        {
+            let _ = key;
+            None
+        }
+    }
+
+    pub(crate) fn publish_components(&self, options: &Options) {
+        #[cfg(feature = "kv")]
+        if let (Some(payload), Some(db)) = (&self.pending_components, self.db)
+            && let Some(key) = self.component_key(options)
+        {
+            let mut record = payload.clone();
+            record.extend(blake3::keyed_hash(&key, payload).as_bytes());
+            db.publish(vec![(key, record.into())]);
+        }
+        #[cfg(not(feature = "kv"))]
+        let _ = options;
+    }
+
     // Archive-backed builds track every read for eviction. Only bypass
     // storage in the KV namespace, and never across a target change.
     pub(crate) fn begin_session(
@@ -205,6 +257,7 @@ impl TargetCache {
         };
         Some(Self {
             prior: None,
+            pending_components: None,
             #[cfg(feature = "kv")]
             db: crate::kv::database(),
             #[cfg(feature = "kv")]

@@ -8977,3 +8977,62 @@ fn chapter13_live_projection_checks_shared_selected_roots_and_rejects_bad_unsele
     drop(request);
     assert_eq!(child.wait().unwrap().code(), Some(1));
 }
+#[cfg(feature = "kv")]
+#[test]
+fn chapter13_kv_restart_checks_changed_private_components_and_recovers() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"islands\"\n");
+    let write = |value: &str, ty: &str| {
+        w.write(
+            "src/lib.prvb",
+            format!(
+                "fn unrelated() -> u32 {{ 1u32 }}
+             fn inner() -> u32 {{ 2u32 }}
+             fn outer() -> u32 {{ inner() }}
+             fn hidden() -> {ty} {{ {value} }}
+             #[test] fn report() {{}}"
+            ),
+        );
+    };
+    let gravel = std::env::var_os("PROVERB_KV_BACKEND").is_none_or(|v| v == "gravel");
+    for (value, ty, success, omitted) in [
+        ("true", "u32", false, None), // failed checks leave no index
+        ("3u32", "u32", true, None),
+        ("false", "u32", false, Some(3)),
+        ("outer()", "u32", true, Some(1)),
+        ("3u32", "bool", false, None), // signature change
+        ("4u32", "u32", true, Some(3)),
+    ] {
+        write(value, ty);
+        let mut command = w.command(&["test", "--session", "--timings"]);
+        command.env("PROVERB_KV_DIR", w.0.join("db"));
+        let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+        let (events, done) = request();
+        assert_eq!(done["success"], success, "{events:?}");
+        let slices = done["stages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|s| s["stage"] == "checked-components")
+            .map(|s| s["omitted"].as_u64().unwrap())
+            .collect::<Vec<_>>();
+        let expected = if gravel { omitted } else { None };
+        assert_eq!(
+            slices,
+            expected.map_or_else(Vec::new, |n| vec![n; if success { 2 } else { 1 }]),
+            "{value}"
+        );
+        if value == "4u32" {
+            // Partial syntax is never reused as an ordinary whole-file
+            // parent, even when the next edit touches a previously hidden row.
+            write("false", "u32");
+            let (_, done) = request();
+            assert_eq!(done["success"], false);
+            write("5u32", "u32");
+            assert_eq!(request().1["success"], true);
+        }
+        drop(request);
+        assert_eq!(child.wait().unwrap().success(), success);
+    }
+}

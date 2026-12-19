@@ -950,6 +950,7 @@ fn load(
         Some(package),
         live.map(|session| (session.flags, &mut session.target(options).frontend)),
         growth,
+        pipeline::Consumer::TestRunner,
     )
 }
 
@@ -1036,8 +1037,18 @@ fn check(
         }
         Ok(())
     };
+    // Both consumers must finish checking, erasure and interface
+    // validation before future requests can reuse disconnected components.
+    let publish = |verified| {
+        if let Some(cache) = &loaded.cache {
+            cache.publish_components(options);
+        }
+        verified
+    };
     if let Some(state) = target {
-        return state.check(input, loaded, options, timings, flags, validate);
+        return state
+            .check(input, loaded, options, timings, flags, validate)
+            .map(publish);
     }
     let checked = crate::build::check_chapter13(
         &input.source,
@@ -1076,6 +1087,7 @@ fn check(
             proverb_codegen::VerifiedProgram::new(ir, options.threads)
         })
         .map_err(backend_error)
+        .map(publish)
 }
 
 fn run_target(
