@@ -917,4 +917,14 @@ The linked runner key uses groups of 128 selected declarations per file.
 test target. A stable layout permits comparing each covered range with
 the previous source. Groups containing a displaced token are always
 rehashed. The digest includes every group in order for both one-shot
-and live builds. Both leaf gates require one rehashed group.
+and live builds. The leaf gates require one rehashed group.
+
+To change the syntax and bindings of a function before a long suffix run
+`python3 perf/session.py /path/to/proverb --edit-body --functions 10000 --samples 10 --jobs 2`.
+The first function alternates between a direct call and a local binding
+followed by a branch calling a different function. This changes both
+the number of nodes and the proof obligations. The same relocation
+and work gates as `--edit-width` apply in both directions. Each request
+must produce the expected runtime value. Use `--ranges` to replace the
+body in memory. Use `--verify-incremental` for a separate comparison
+against fresh results, which bypasses some reuse and disables the gate.
