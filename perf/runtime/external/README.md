@@ -1,7 +1,7 @@
 # Fusing producers and narrowing reductions
 
 These measurements compare against [7c6df1402](https://github.com/nikhilgarg28/proverb/commit/7c6df1402f9675c973c67eb788669323d31ff33a).
-The [matcher](../../../compiler/crates/backend_llvm/src/reduce.rs) consumes
+The [matcher](../../../compiler/crates/codegen/src/optimize/reduce.rs) consumes
 erased runtime IR. [Eligibility and arithmetic](../../../compiler/crates/backend_llvm/README.md#closed-reductions)
 describe why each rewrite preserves the result. The checks run only in
 release lowering on supported CPUs. They use no solver or new proof terms.

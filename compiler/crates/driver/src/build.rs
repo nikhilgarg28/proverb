@@ -653,6 +653,9 @@ fn emit(
                         backend_error(error)
                     })?;
                     timings.add("codegen-llvm", result.lower_ms);
+                    if result.analysis_ms > 0.0 {
+                        timings.work("runtime-ir-optimize", result.analysis_ms);
+                    }
                     timings.add("llvm-verify", result.verify_ms);
                     timings.add("llvm-optimize", result.optimize_ms);
                     timings.add("llvm-object", result.object_ms);

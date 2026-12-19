@@ -1,25 +1,29 @@
 //! Closed reductions. Accept only a complete, side-effect-free function.
 //! Erased facts are inputs. This pass never constructs or searches for proofs.
+use super::{
+    Plan,
+    facts::{Facts, Projection, element, word, wrapping},
+};
 use Operand::{Read, U32};
-use Stmt::{Assign, Block, Loop};
+use Stmt::{Assign, Loop};
 use Value::{Prim, Use};
 use proverb_erase::*;
 
 #[derive(Clone, Copy)]
-pub(super) enum Input {
+pub enum Input {
     Bytes(LocalId),
     Words(LocalId),
     Ramp(LocalId),
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct Sample {
+pub struct Sample {
     pub input: Input,
     // Either a byte load or a projection whose result fits in one byte.
-    pub projection: Option<(Op, u32)>,
+    pub projection: Option<Projection>,
 }
 
-pub(super) struct Sad {
+pub struct Sad {
     pub left: Sample,
     pub right: Option<Sample>, // None compares successive samples.
     pub count: u64,
@@ -27,39 +31,11 @@ pub(super) struct Sad {
 
 struct Match<'a> {
     p: &'a Program,
+    facts: &'a Facts<'a>,
+    plan: &'a Plan,
     f: &'a Function,
     // The only reassignments allowed are explicit counter and sum updates.
     used: Vec<LocalId>,
-}
-
-fn word(x: &Operand) -> Option<u64> {
-    match x {
-        Operand::Integer {
-            bits: 64,
-            signed: false,
-            value: IntegerValue::Unsigned(n),
-        } => (*n).try_into().ok(),
-        _ => None,
-    }
-}
-fn element(place: &Place, index: LocalId) -> Option<LocalId> {
-    match (place.root, place.path.as_slice()) {
-        (Root::Local(a), [Proj::Element(Index::Local(i))]) if *i == index => Some(a),
-        _ => None,
-    }
-}
-
-fn wrapping<'a>(p: &Program, value: &'a Value, op: Op) -> Option<(&'a Operand, &'a Operand)> {
-    match value {
-        Prim(actual, Overflow::Wrapping, x, y) if *actual == op => Some((x, y)),
-        Value::Call(id, args) if proverb_codegen::wrapping_op(&p.functions[*id]) == Some(op) => {
-            let [Arg::Value(x), Arg::Value(y)] = args.as_slice() else {
-                return None;
-            };
-            Some((x, y))
-        }
-        _ => None,
-    }
 }
 
 impl<'a> Match<'a> {
@@ -74,61 +50,14 @@ impl<'a> Match<'a> {
     fn ty(&self, id: LocalId) -> &Type {
         &self.p.types[self.f.locals[id.0].ty.0]
     }
-    fn stmt(&self, id: StmtId) -> &'a Stmt {
-        &self.f.statements[id.0]
-    }
-    // Erasure splits continuations into nested blocks. Bound traversal even
-    // on a shared statement DAG and ignore only runtime no-ops.
-    fn flat(&self, id: StmtId) -> Option<Vec<&'a Stmt>> {
-        let mut work = vec![id];
-        let mut result = Vec::new();
-        let mut budget = 96usize;
-        while let Some(id) = work.pop() {
-            match self.stmt(id) {
-                Block(children) => {
-                    budget = budget.checked_sub(children.len())?;
-                    work.extend(children.iter().rev().copied());
-                }
-                Stmt::End(_) => (),
-                s => result.push(s),
-            }
-        }
-        Some(result)
-    }
-    fn counted(&mut self, stmt: &Stmt, i: LocalId) -> Option<(u64, Vec<&'a Stmt>)> {
-        let Loop(label, body) = stmt else { return None };
-        let head = self.flat(*body)?;
-        let [
-            Assign(flag, Prim(Op::Lt, _, Read(index), limit)),
-            Stmt::If(Read(cond), yes, no),
-        ] = head.as_slice()
-        else {
-            return None;
-        };
-        let n = word(limit)?;
-        if index.as_local() != Some(i)
-            || cond != flag
-            || !matches!(self.flat(*no)?.as_slice(), [Stmt::Break(l)] if l == label)
-        {
+    fn counted(&mut self, stmt: &Stmt, i: LocalId) -> Option<(u64, &'a [&'a Stmt])> {
+        let info = self.facts.counted(stmt)?;
+        if info.index != i {
             return None;
         }
-        self.fresh(flag)?;
-        let mut ops = self.flat(*yes)?;
-        let [
-            ..,
-            Assign(inc, Prim(Op::Add, Overflow::Proved, Read(src), one)),
-            Assign(dst, Use(Read(next))),
-            Stmt::Continue(l),
-        ] = ops.as_slice()
-        else {
-            return None;
-        };
-        if l != label || src != index || dst != index || next != inc || word(one) != Some(1) {
-            return None;
-        }
-        self.fresh(inc)?;
-        ops.truncate(ops.len() - 3);
-        Some((n, ops))
+        self.fresh(&Place::local(info.flag))?;
+        self.fresh(&Place::local(info.increment))?;
+        Some((info.limit, &info.ops))
     }
     fn array(&self, a: LocalId, n: u64) -> Option<&Type> {
         let Type::Array(t, len) = self.ty(a) else {
@@ -150,13 +79,10 @@ impl<'a> Match<'a> {
             {
                 (src, None)
             }
-            Prim(Op::Shr, Overflow::Wrapping, Read(src), U32(k @ 24..=31)) => {
-                (src, Some((Op::Shr, *k)))
+            _ => {
+                let (src, op) = Projection::byte(v)?;
+                (src, Some(op))
             }
-            Prim(Op::BitAnd, Overflow::Checked, Read(src), U32(k @ 0..=255)) => {
-                (src, Some((Op::BitAnd, *k)))
-            }
-            _ => return None,
         };
         let id = element(src, i)?;
         self.parameter(id, Mode::Shared)?;
@@ -222,7 +148,7 @@ impl<'a> Match<'a> {
         }
         self.fresh(ix)?;
         self.fresh(x)?;
-        let Prim(Op::Shr, Overflow::Wrapping, Read(base), U32(k @ 24..=31)) = projection else {
+        let (base, op @ Projection::ShiftRight(_)) = Projection::byte(projection)? else {
             return None;
         };
         match rest {
@@ -240,7 +166,7 @@ impl<'a> Match<'a> {
         }
         Some(Sample {
             input: Input::Ramp(stride),
-            projection: Some((Op::Shr, *k)),
+            projection: Some(op),
         })
     }
     fn difference(&mut self, ops: &[&Stmt], sum: &Place) -> Option<()> {
@@ -255,7 +181,7 @@ impl<'a> Match<'a> {
         };
         self.fresh(test)?;
         self.fresh(tmp)?;
-        let branches = self.flat(*body)?;
+        let branches = self.facts.flat(*body)?;
         let [Stmt::If(Read(cond), yes, no)] = branches.as_slice() else {
             return None;
         };
@@ -267,7 +193,7 @@ impl<'a> Match<'a> {
         }
         self.fresh(d)?;
         for (arm, x, y) in [(*yes, a, b), (*no, b, a)] {
-            let branch = self.flat(arm)?;
+            let branch = self.facts.flat(arm)?;
             let [Assign(out, sub), Stmt::Break(exit)] = branch.as_slice() else {
                 return None;
             };
@@ -291,7 +217,7 @@ impl<'a> Match<'a> {
             Assign(b, Value::ArrayRepeat(U32(_))),
             Assign(state, Use(Read(seed))),
             Assign(index, Use(start)),
-            Loop(label, body),
+            producer @ Loop(..),
             Assign(sum, Use(U32(0))),
             Assign(reset, Use(zero)),
             consumer,
@@ -305,7 +231,8 @@ impl<'a> Match<'a> {
         }
         let seed = seed.as_local()?;
         self.parameter(seed, Mode::Value)?;
-        let fill = super::affine::recognize(self.p, self.f, *label, *body)?;
+        let producer = self.facts.counted(producer)?.id;
+        let fill = self.plan.fill(producer)?;
         let [(x, _), (y, _)] = fill.outputs.as_slice() else {
             return None;
         };
@@ -313,7 +240,6 @@ impl<'a> Match<'a> {
             || *y != self.fresh(b)?
             || self.fresh(state)? != fill.state
             || self.fresh(index)? != fill.index
-            || !fill.limit.is_multiple_of(super::affine::WIDTH as u64)
         {
             return None;
         }
@@ -322,7 +248,7 @@ impl<'a> Match<'a> {
         if n != fill.limit {
             return None;
         }
-        let [product @ .., Assign(t, add), Assign(dst, Use(Read(src)))] = ops.as_slice() else {
+        let [product @ .., Assign(t, add), Assign(dst, Use(Read(src)))] = ops else {
             return None;
         };
         let (Read(acc), Read(term)) = wrapping(self.p, add, Op::Add)? else {
@@ -371,7 +297,7 @@ impl<'a> Match<'a> {
             }
             _ => return None,
         }
-        Some(Dot { fill, seed })
+        Some(Dot { producer, seed })
     }
     fn bytes(mut self, top: &[&Stmt]) -> Option<Reduction> {
         let [
@@ -399,7 +325,7 @@ impl<'a> Match<'a> {
                 Assign(temp, add),
                 Assign(dst, Use(Read(src))),
             ],
-        ) = (init, body.as_slice())
+        ) = (init, body)
         {
             let (Read(a), Read(b)) = wrapping(self.p, mul, Op::Mul)? else {
                 return None;
@@ -407,15 +333,7 @@ impl<'a> Match<'a> {
             let (Read(acc), Read(v)) = wrapping(self.p, add, Op::Add)? else {
                 return None;
             };
-            if a != x
-                || b != y
-                || v != term
-                || temp != src
-                || acc != sum
-                || dst != sum
-                || limit < 256
-                || !limit.is_multiple_of(128)
-            {
+            if a != x || b != y || v != term || temp != src || acc != sum || dst != sum {
                 return None;
             }
             for slot in [x, y, term, temp] {
@@ -435,7 +353,7 @@ impl<'a> Match<'a> {
             branch,
             add,
             store,
-        ] = body.as_slice()
+        ] = body
         else {
             return None;
         };
@@ -479,13 +397,11 @@ impl<'a> Match<'a> {
                 {
                     return None;
                 }
-                (self.producer(&ops, array, i, n)?, None, n)
+                (self.producer(ops, array, i, n)?, None, n)
             }
             _ => return None,
         };
-        if count < 256
-            || !count.is_multiple_of(64)
-            || count > u32::MAX as u64
+        if count > u32::MAX as u64
             || right.is_some_and(|r| r.projection.is_none() != left.projection.is_none())
         {
             return None;
@@ -494,38 +410,36 @@ impl<'a> Match<'a> {
     }
 }
 
-pub(super) struct Dot {
-    pub fill: super::affine::Fill,
+pub struct Dot {
+    pub producer: StmtId,
     pub seed: LocalId,
 }
 
-pub(super) enum Reduction {
+pub enum Reduction {
     Dot(Dot),
     Sad(Sad),
     ByteProduct { x: LocalId, y: LocalId, count: u64 },
 }
 
-pub(super) fn recognize(p: &Program, f: &Function, bytes: bool) -> Option<Reduction> {
-    if f.statements.len() > 128
-        || f.params.len() > 3
-        || p.types[f.result.0] != Type::U32
-        || !f.statements.iter().any(|s| matches!(s, Loop(..)))
-    {
+pub(super) fn recognize(p: &Program, facts: &Facts, plan: &Plan) -> Option<Reduction> {
+    let f = facts.f;
+    if f.statements.len() > 128 || f.params.len() > 3 || p.types[f.result.0] != Type::U32 {
         return None;
     }
     let m = Match {
         p,
+        facts,
+        plan,
         f,
         used: f.params.iter().map(|a| a.local).collect(),
     };
-    let top = m.flat(f.body?)?;
+    let top = facts.flat(f.body?)?;
     match top.as_slice() {
         [
             Assign(_, Value::ArrayRepeat(_)),
             Assign(_, Value::ArrayRepeat(_)),
             ..,
         ] => m.dot(&top).map(Reduction::Dot),
-        _ if bytes => m.bytes(&top),
-        _ => None,
+        _ => m.bytes(&top),
     }
 }

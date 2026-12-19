@@ -64,7 +64,7 @@ and lane i begin at T^(m·i+j+1)(seed). Applying T^(64·m) independently
 to each lane advances the entire block. Dot uses two streams so it
 multiplies the high halves of successive pairs, in the original order.
 
-The [LLVM backend matcher](../../../compiler/crates/backend_llvm/src/affine.rs)
+The [shared matcher](../../../compiler/crates/codegen/src/optimize/affine.rs)
 requires the complete loop, including its condition, backedge and exit.
 It checks distinct private storage, wrapping multiply and add by constants,
 one or two shifts below 32, matching array indices, sufficient static

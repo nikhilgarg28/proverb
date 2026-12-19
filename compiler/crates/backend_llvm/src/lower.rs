@@ -39,7 +39,7 @@ struct Lower<'a> {
     ranks: &'a BTreeMap<usize, Rank>,
     level: Option<u32>,
     expand: bool,
-    policy: LoopPolicy,
+    strategy: &'a super::tuning::Strategy<'a>,
     loops: HashMap<usize, (String, String)>,
 }
 impl Lower<'_> {
@@ -887,8 +887,8 @@ impl Lower<'_> {
     }
     // Issue target-independent vector arithmetic. A nonzero starting
     // counter takes the unmodified loop, including the zero-trip case.
-    fn affine(&mut self, fill: &super::affine::Fill, dot: Option<LocalId>) {
-        use super::affine::WIDTH;
+    fn affine(&mut self, fill: &proverb_codegen::optimize::Fill, dot: Option<LocalId>) {
+        use super::tuning::WIDTH;
         let vector = |words: &[u32]| {
             format!(
                 "<{}>",
@@ -924,7 +924,7 @@ impl Lower<'_> {
         let broadcast = self.expr(format!(
             "shufflevector {ty} {first}, {ty} poison, <{WIDTH} x i32> zeroinitializer"
         ));
-        let (coeffs, jump) = fill.coefficients();
+        let (coeffs, jump) = fill.coefficients(WIDTH);
         let init = coeffs
             .iter()
             .map(|c| {
@@ -1071,12 +1071,12 @@ impl Lower<'_> {
     }
     fn sample(
         &mut self,
-        sample: super::reduce::Sample,
+        sample: proverb_codegen::optimize::Sample,
         i: &str,
         width: usize,
         ramp: Option<String>,
     ) -> String {
-        use super::reduce::Input;
+        use proverb_codegen::optimize::Input;
         let splat = |k| format!("<{}>", vec![format!("i32 {k}"); width].join(", "));
         let ty = format!("<{width} x i32>");
         let src = match sample.input {
@@ -1094,8 +1094,12 @@ impl Lower<'_> {
             }
             Input::Ramp(_) => ramp.expect("strided producer"),
         };
-        if let Some((op, k)) = sample.projection {
-            let op = if op == Op::Shr { "lshr" } else { "and" };
+        if let Some(projection) = sample.projection {
+            use proverb_codegen::optimize::Projection;
+            let (op, k) = match projection {
+                Projection::ShiftRight(k) => ("lshr", k),
+                Projection::Mask(k) => ("and", k),
+            };
             self.expr(format!("{op} {ty} {src}, {}", splat(k)))
         } else {
             src
@@ -1103,7 +1107,7 @@ impl Lower<'_> {
     }
     // Byte-valued words have three zero bytes, so the extra differences
     // contribute zero. Sum in i64 then project back to the wrapping u32.
-    fn sad(&mut self, plan: super::reduce::Sad) {
+    fn sad(&mut self, plan: &proverb_codegen::optimize::Sad) {
         let width = if plan.left.projection.is_none() {
             64
         } else {
@@ -1120,7 +1124,7 @@ impl Lower<'_> {
         self.jump(&pre);
         self.label(&pre);
         // T(i + width) = T(i) + width * stride modulo 2^32.
-        let ramp = if let super::reduce::Input::Ramp(a) = plan.left.input {
+        let ramp = if let proverb_codegen::optimize::Input::Ramp(a) = plan.left.input {
             let n = self.expr(format!("load i32, ptr {}, align 1", self.locals[a.0]));
             let lane = self.expr(format!("insertelement {ty} poison, i32 {n}, i32 0"));
             let stride = self.expr(format!(
@@ -1204,8 +1208,8 @@ impl Lower<'_> {
         self.ins(format!("ret i32 {word}"));
     }
     /// Whether control can reach the statement after this subtree.
-    fn stmt(&mut self, id: StmtId) -> bool {
-        match self.f.statements[id.0].clone() {
+    fn stmt(&mut self, site: StmtId) -> bool {
+        match self.f.statements[site.0].clone() {
             Stmt::SlotRelease(mark) => {
                 let mark = self.operand(&mark).v;
                 self.ins(format!("store i64 {mark}, ptr @pv_slot_top, align 8"));
@@ -1237,7 +1241,7 @@ impl Lower<'_> {
                 ));
             }
             Stmt::Block(ss) => {
-                let hint = match self.policy {
+                let hint = match self.strategy.policy {
                     LoopPolicy::Avx512 { .. }
                         if super::tuning::strided_fill(self.p, self.f, &ss, |id| {
                             self.loops.contains_key(&id)
@@ -1299,7 +1303,7 @@ impl Lower<'_> {
             | Stmt::CasePlace(_, arms)
             | Stmt::CaseMove(_, arms)
             | Stmt::CaseShared(_, arms) => {
-                let (saved, ty) = match &self.f.statements[id.0] {
+                let (saved, ty) = match &self.f.statements[site.0] {
                     Stmt::Case(o, _) => {
                         let value = self.operand(o);
                         let slot = self.stack(value.ty);
@@ -1347,7 +1351,7 @@ impl Lower<'_> {
                     for (i, l) in a.binds.iter().enumerate() {
                         let p = self.offset(&saved, self.layouts[ty.0].variants[a.variant][i]);
                         let field = self.f.locals[l.0].ty;
-                        let v = if matches!(self.f.statements[id.0], Stmt::CaseShared(..)) {
+                        let v = if matches!(self.f.statements[site.0], Stmt::CaseShared(..)) {
                             let Type::Pointer(t) = self.p.types[field.0] else {
                                 unreachable!()
                             };
@@ -1375,10 +1379,8 @@ impl Lower<'_> {
                 self.label(&join);
             }
             Stmt::Loop(id, body) => {
-                if matches!(self.policy, LoopPolicy::Avx512 { .. })
-                    && let Some(fill) = super::affine::recognize(self.p, self.f, id, body)
-                {
-                    self.affine(&fill, None);
+                if let Some(fill) = self.strategy.prefix(site) {
+                    self.affine(fill, None);
                 }
                 let head = self.id();
                 let exit = self.id();
@@ -1514,7 +1516,7 @@ pub(crate) fn function(
     id: usize,
     ranks: &BTreeMap<usize, Rank>,
     optimize: bool,
-    policy: LoopPolicy,
+    strategy: super::tuning::Strategy<'_>,
 ) -> Result<String> {
     let p = prepared.program();
     let f = &p.functions[id];
@@ -1535,7 +1537,7 @@ pub(crate) fn function(
         ranks,
         level: None,
         expand: false,
-        policy,
+        strategy: &strategy,
         loops: HashMap::new(),
     };
     let mut l = make(false);
@@ -1564,15 +1566,12 @@ pub(crate) fn function(
             copy(".step", None, false);
             l.expand = true;
         }
-        if let LoopPolicy::Avx512 { bytes, vnni } = policy
-            && let Some(plan) = super::reduce::recognize(p, f, bytes)
-        {
-            match plan {
-                super::reduce::Reduction::ByteProduct { x, y, count } => {
-                    l.byte_product(x, y, count, vnni)
-                }
-                super::reduce::Reduction::Sad(plan) => l.sad(plan),
-                super::reduce::Reduction::Dot(plan) => l.affine(&plan.fill, Some(plan.seed)),
+        if let Some(chosen) = strategy.reduction {
+            use super::tuning::Chosen;
+            match chosen {
+                Chosen::ByteProduct { x, y, count, vnni } => l.byte_product(x, y, count, vnni),
+                Chosen::Sad(plan) => l.sad(plan),
+                Chosen::Dot { fill, seed } => l.affine(fill, Some(seed)),
             }
         } else if l.stmt(body) {
             l.abort(7);

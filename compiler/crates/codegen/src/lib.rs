@@ -2,6 +2,7 @@
 mod entry;
 mod foreign;
 pub mod native_layout;
+pub mod optimize;
 pub use entry::{Entry, EntrySource13, Executable, validate_entry_roots};
 mod unit;
 mod verify;
@@ -438,6 +439,7 @@ impl std::error::Error for PreparationError {}
 /// or an arena here. A different root list replaces only the cached handle.
 #[derive(Default)]
 struct SelectionIndex {
+    optimizations: OnceLock<optimize::Cache>,
     exports: OnceLock<Arc<[usize]>>,
     last: Mutex<Option<Arc<Selection>>>,
 }
@@ -469,6 +471,11 @@ impl SelectionIndex {
                 })
             });
         Self {
+            optimizations: self
+                .optimizations
+                .get()
+                .map(|c| OnceLock::from(c.after_patch(&patch.functions)))
+                .unwrap_or_default(),
             exports: self.exports.clone(),
             last: Mutex::new(last),
         }

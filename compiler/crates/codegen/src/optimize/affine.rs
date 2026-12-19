@@ -3,10 +3,8 @@
 //! old-value reads generated for element replacement.
 use proverb_erase::*;
 
-pub(super) const WIDTH: usize = 64;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Step {
+pub struct Step {
     pub mul: u32,
     pub add: u32,
 }
@@ -20,7 +18,7 @@ impl Step {
     }
 }
 
-pub(super) struct Fill {
+pub struct Fill {
     pub index: LocalId,
     pub state: LocalId,
     pub limit: u64,
@@ -31,10 +29,10 @@ pub(super) struct Fill {
 impl Fill {
     // For output j, lane i starts at T^(m*i+j+1)(seed), where m is the
     // number of outputs. Each new block advances all lanes by T^(m*WIDTH).
-    pub fn coefficients(&self) -> (Vec<Vec<Step>>, Step) {
-        let mut lanes = vec![Vec::with_capacity(WIDTH); self.outputs.len()];
+    pub fn coefficients(&self, width: usize) -> (Vec<Vec<Step>>, Step) {
+        let mut lanes = vec![Vec::with_capacity(width); self.outputs.len()];
         let mut current = Step { mul: 1, add: 0 };
-        for _ in 0..WIDTH {
+        for _ in 0..width {
             for output in &mut lanes {
                 current = current.then(self.step);
                 output.push(current);
@@ -44,111 +42,30 @@ impl Fill {
     }
 }
 
-pub(super) fn constant(p: &Program, v: &Value, op: Op, source: &Place) -> Option<u32> {
-    match v {
-        Value::Prim(actual, Overflow::Wrapping, Operand::Read(src), Operand::U32(k))
-            if *actual == op && src == source =>
-        {
-            Some(*k)
-        }
-        Value::Call(callee, args)
-            if proverb_codegen::wrapping_op(&p.functions[*callee]) == Some(op) =>
-        {
-            let [Arg::Value(Operand::Read(src)), Arg::Value(Operand::U32(k))] = args.as_slice()
-            else {
-                return None;
-            };
-            (src == source).then_some(*k)
-        }
-        _ => None,
-    }
-}
-
-pub(super) fn recognize(p: &Program, f: &Function, id: usize, body: StmtId) -> Option<Fill> {
+pub(super) fn recognize(
+    p: &Program,
+    f: &Function,
+    info: &super::facts::Counted<'_>,
+) -> Option<Fill> {
+    use super::facts::wrapping_constant;
     use Operand::Read;
-    use Stmt::{Assign, Block};
+    use Stmt::Assign;
     use Value::{Prim, Use};
-    let get = |s: &StmtId| &f.statements[s.0];
-    let Block(head) = get(&body) else { return None };
-    let [test, branch] = head.as_slice() else {
-        return None;
-    };
-    let Assign(
-        flag,
-        Prim(
-            Op::Lt,
-            _,
-            Read(counter),
-            Operand::Integer {
-                bits: 64,
-                signed: false,
-                value: IntegerValue::Unsigned(limit),
-            },
-        ),
-    ) = get(test)
-    else {
-        return None;
-    };
-    let Stmt::If(Read(cond), yes, no) = get(branch) else {
-        return None;
-    };
-    let (Block(work), Block(exit)) = (get(yes), get(no)) else {
-        return None;
-    };
-    let index = counter.as_local()?;
-    let limit = u64::try_from(*limit).ok()?;
-    if flag != cond
-        || limit < 1024
-        || work.len() > 48
-        || exit.len() > 2
-        || !matches!(
-            p.types[f.locals[index.0].ty.0],
-            Type::Integer {
-                bits: 64,
-                signed: false
-            }
-        )
-    {
+    let index = info.index;
+    if !matches!(
+        p.types[f.locals[index.0].ty.0],
+        Type::Integer {
+            bits: 64,
+            signed: false
+        }
+    ) {
         return None;
     }
-    // End has no runtime effect. Do not skip an exit action or a check.
-    let live = |s: &&Stmt| !matches!(s, Stmt::End(_));
-    let mut out = exit.iter().map(get).filter(live);
-    if !matches!(out.next(), Some(Stmt::Break(l)) if *l == id) || out.next().is_some() {
-        return None;
-    }
-    let mut statements = work.iter().map(get).filter(live);
-    let (
-        Some(Stmt::Continue(l)),
-        Some(Assign(dst, Use(Read(new_index)))),
-        Some(Assign(
-            inc,
-            Prim(
-                Op::Add,
-                Overflow::Proved,
-                Read(i),
-                Operand::Integer {
-                    bits: 64,
-                    signed: false,
-                    value: IntegerValue::Unsigned(1),
-                },
-            ),
-        )),
-    ) = (
-        statements.next_back(),
-        statements.next_back(),
-        statements.next_back(),
-    )
-    else {
-        return None;
-    };
-    if *l != id || dst != counter || i != counter || inc != new_index {
-        return None;
-    }
-
+    let limit = info.limit;
+    let mut statements = info.ops.iter().copied();
     // All writes must go to distinct private slots, apart from the
     // deliberate updates of state and counter. Exclude borrowed parameters.
-    let mut seen = vec![index, flag.as_local()?, inc.as_local()?];
+    let mut seen = vec![index, info.flag, info.increment];
     let mut outputs = Vec::new();
     let mut recurrence = None;
     while let Some(stmt) = statements.next() {
@@ -196,8 +113,8 @@ pub(super) fn recognize(p: &Program, f: &Function, id: usize, body: StmtId) -> O
             return None;
         }
         let step = Step {
-            mul: constant(p, mul, Op::Mul, state)?,
-            add: constant(p, add, Op::Add, product)?,
+            mul: wrapping_constant(p, mul, Op::Mul, state)?,
+            add: wrapping_constant(p, add, Op::Add, product)?,
         };
         if recurrence.is_some_and(|pair| pair != (seed, step)) {
             return None;
@@ -234,6 +151,7 @@ pub(super) fn recognize(p: &Program, f: &Function, id: usize, body: StmtId) -> O
 #[cfg(test)]
 mod tests {
     use super::*;
+    const WIDTH: usize = 64;
 
     #[test]
     fn every_lane_and_block_matches_scalar_iteration() {
@@ -252,7 +170,7 @@ mod tests {
                     step: Step { mul, add },
                     outputs: (0..count).map(|i| (LocalId(2 + i), 13)).collect(),
                 };
-                let (lanes, jump) = fill.coefficients();
+                let (lanes, jump) = fill.coefficients(WIDTH);
                 for seed in [0u32, 1, 0x80000000, u32::MAX] {
                     let mut scalar = seed;
                     let mut states: Vec<Vec<_>> = lanes

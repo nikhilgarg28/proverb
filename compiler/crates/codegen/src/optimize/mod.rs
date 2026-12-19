@@ -1,0 +1,182 @@
+//! Target-independent plans over verified, erased functions. Analysis cannot
+//! mutate the IR or make a candidate mandatory. A backend may decline any plan.
+mod affine;
+mod facts;
+mod reduce;
+
+use crate::Prepared;
+pub use affine::{Fill, Step};
+pub use facts::{Projection, wrapping_constant};
+use proverb_erase::*;
+pub use reduce::{Dot, Input, Reduction, Sad, Sample};
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex, OnceLock};
+
+/// All IDs refer to the input function. Keep both a whole-function choice
+/// and its constituent fills so the target can choose a cheaper alternative.
+#[derive(Default)]
+pub struct Plan {
+    pub reduction: Option<Reduction>,
+    fills: Vec<(StmtId, Fill)>,
+}
+impl Plan {
+    pub fn fill(&self, stmt: StmtId) -> Option<&Fill> {
+        self.fills
+            .binary_search_by_key(&stmt.0, |(id, _)| id.0)
+            .ok()
+            .map(|i| &self.fills[i].1)
+    }
+    pub fn fills(&self) -> impl Iterator<Item = (StmtId, &Fill)> {
+        self.fills.iter().map(|(id, f)| (*id, f))
+    }
+    fn analyze(p: &Program, f: &Function) -> Self {
+        let mut plan = Self::default();
+        let Some(facts) = facts::Facts::new(f) else {
+            return plan;
+        };
+        for info in &facts.loops {
+            if let Some(fill) = affine::recognize(p, f, info) {
+                plan.fills.push((info.id, fill));
+            }
+        }
+        if !facts.loops.is_empty() {
+            plan.reduction = reduce::recognize(p, &facts, &plan);
+        }
+        plan
+    }
+}
+
+pub struct Analysis {
+    pub plan: Arc<Plan>,
+    pub reused: bool,
+}
+
+impl Prepared<'_> {
+    /// Only call for a selected function in a profile that consumes plans.
+    /// No allocation for a loop-free function or a body beyond the work cap.
+    pub fn optimization(&self, id: usize) -> Option<Analysis> {
+        let p = self.program();
+        let f = p.functions.get(id)?;
+        if f.body.is_none()
+            || f.statements.len() > 512
+            || f.params.len() > 128
+            || !f.statements.iter().any(|s| matches!(s, Stmt::Loop(..)))
+        {
+            return None;
+        }
+        Some(if let Some(index) = self.interface.index {
+            index.optimizations.get_or_init(Cache::default).get(p, id)
+        } else {
+            Analysis {
+                plan: Arc::new(Plan::analyze(p, f)),
+                reused: false,
+            }
+        })
+    }
+}
+
+// Live verified images own this sparse index. No global keys or retained IR.
+// A request owns its slot before it starts work, so unrelated functions never
+// wait for analysis under the directory lock.
+struct Cached {
+    plan: Arc<Plan>,
+    callees: Vec<usize>,
+}
+type Slot = Arc<OnceLock<Cached>>;
+#[derive(Default)]
+pub(super) struct Cache(Mutex<HashMap<usize, Slot>>);
+impl Cache {
+    fn get(&self, p: &Program, id: usize) -> Analysis {
+        let slot = self
+            .0
+            .lock()
+            .expect("optimization index")
+            .entry(id)
+            .or_default()
+            .clone();
+        let mut reused = true;
+        let cached = slot.get_or_init(|| {
+            reused = false;
+            let f = &p.functions[id];
+            let callees = f
+                .statements
+                .iter()
+                .filter_map(|s| match s {
+                    Stmt::Assign(_, Value::Call(callee, _)) => Some(*callee),
+                    _ => None,
+                })
+                .collect();
+            Cached {
+                plan: Arc::new(Plan::analyze(p, f)),
+                callees,
+            }
+        });
+        Analysis {
+            plan: cached.plan.clone(),
+            reused,
+        }
+    }
+
+    // Called only after type, import and publication identity checks. The
+    // only cross-body read is wrapping_op on a direct callee. A signature
+    // match alone cannot preserve that fact. Invalidate misses as well.
+    pub(super) fn after_patch(&self, changed: &[usize]) -> Self {
+        let changed: HashSet<_> = changed.iter().copied().collect();
+        let mut snapshot = self.0.lock().expect("optimization index").clone();
+        snapshot.retain(|id, slot| {
+            !changed.contains(id)
+                && slot
+                    .get()
+                    .is_some_and(|c| !c.callees.iter().any(|i| changed.contains(i)))
+        });
+        Self(Mutex::new(snapshot))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn patch_rechecks_callers_even_for_a_cached_miss() {
+        let helper = Function {
+            name: "helper".into(),
+            linkage: Linkage::Internal,
+            params: vec![],
+            result: TypeId(0),
+            locals: vec![],
+            body: Some(StmtId(0)),
+            statements: vec![Stmt::Return(Operand::U32(0))],
+        };
+        let caller = Function {
+            name: "caller".into(),
+            locals: vec![Local {
+                name: "value".into(),
+                ty: TypeId(0),
+            }],
+            body: Some(StmtId(2)),
+            statements: vec![
+                Stmt::Assign(Place::local(LocalId(0)), Value::Call(0, vec![])),
+                Stmt::Return(Operand::Read(Place::local(LocalId(0)))),
+                Stmt::Block(vec![StmtId(0), StmtId(1)]),
+            ],
+            ..helper.clone()
+        };
+        let mut ir = Program {
+            types: vec![Type::U32],
+            functions: vec![helper, caller],
+            ..Default::default()
+        };
+        let cache = Cache::default();
+        let first = cache.get(&ir, 1);
+        assert!(!first.reused);
+        assert!(cache.get(&ir, 1).reused);
+        let unchanged = cache.after_patch(&[]);
+        assert!(Arc::ptr_eq(&first.plan, &unchanged.get(&ir, 1).plan));
+        assert!(!cache.after_patch(&[1]).get(&ir, 1).reused);
+        ir.functions[0].statements[0] = Stmt::Return(Operand::U32(7));
+        let patched = cache.after_patch(&[0]);
+        assert!(!patched.get(&ir, 1).reused);
+        assert!(Arc::ptr_eq(&first.plan, &cache.get(&ir, 1).plan));
+    }
+}
