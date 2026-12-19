@@ -60,6 +60,9 @@ jobs:
           ulimit -c 0
           cargo test --release --locked -p proverb-driver --features jitter --test build_commands -- \
             chapter13_live_ chapter13_kv_ chapter13_jitter_ warm_source_ --test-threads=2
+      - name: Test Jitter scheduling and template retirement
+        working-directory: jitter
+        run: cargo test --release --locked --lib -p jitter
       - name: Test Gravel recovery and independent publication
         working-directory: jitter
         run: cargo test --release --locked -p jitter-store --features gravel

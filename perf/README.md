@@ -779,9 +779,15 @@ For older compilers use the original `session.py` client timings alone.
 * `aot-link` includes lookup, linking and publication. The existing
   `test-link` stage narrows this down. `jitter-catalog`, `jitter-service`
   and `jitter-image` split preparation. `children` includes guest work and
-  on-demand compilation. `runner-finish` includes Jitter shutdown.
+  on-demand compilation. `jitter-image-reuse` replaces all three
+  preparation phases on a template hit. `runner-finish` includes the
+  promotion barrier. An idle runner retires during publication of a
+  changed program or at session exit.
+* `session-startup` in the first stage report times the combined library
+  load, prefix preparation, compiler identity and session setup before
+  reading input. This overlaps the client's `outside_ms` on fresh starts.
 * `cache` identifies the active backend. Gravel records attempted reads,
-  hits, puts, publication batches, failures and aggregate call times. These
+  hits, puts, read batches, publication batches, failures and aggregate call times. These
   times include queueing, can overlap across threads and are already
   inside the phase measurements. Keep them separate from elapsed totals.
 
@@ -1014,3 +1020,17 @@ Use `session.py` directly with the failing workload and inspect its JSON
 records. Compare measurements on an idle machine with alternating baseline
 and candidate requests. CI gates deterministic work counts. The log tracks
 wall time separately, including costs outside instrumented stages.
+
+For a fresh-process method edit with 100 functions the suite checks
+that Gravel groups reads and still hits typed artifacts. The driver
+batches up to 32 jobs at a time. Directory rows precede the first
+resolvable body per declaration. Historical alternatives use point reads.
+A warm unchanged request must avoid these batches. Jitter must reuse its
+template without object or plan lookups on unchanged requests and must
+replace it when the method or leaf changes. Run the standalone tests for
+promotion and store lifetimes with the same LLVM library path as above.
+
+```sh
+(cd jitter && cargo test --release --locked --lib -p jitter)
+(cd jitter && cargo test --release --locked -p jitter-store --features gravel)
+```
