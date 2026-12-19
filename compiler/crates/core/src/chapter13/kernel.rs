@@ -3459,13 +3459,13 @@ impl<'p> Kernel<'p> {
     pub fn reduce_head(&self, st: &mut Store, l: &[(String, LogicalTy)], t: &Tm) -> Option<Tm> {
         let inds = &self.program.inductives;
         let (w, names) = self
-            .under(st, l, |l, names, _, env| {
-                let lowered = lower(env.store(), inds, l, names, &[], *t)?;
-                let w = env.whnf_opaque_here(&lowered)?;
+            .under(st, l, |l, names, ids, env| {
+                let lowered = interned(ids, env, inds, l, names, *t)?;
+                let w = env.whnf_opaque_id_here(lowered)?;
                 Ok(((w != lowered).then_some(w), names.to_vec()))
             })
             .ok()?;
-        Some(embed_named(st, &w?, &names))
+        Some(embed_named_id(st, w?.into(), &names, 0))
     }
 
     /// `t` as the kernel reads it, written back: a tuple's model as the
@@ -3476,12 +3476,12 @@ impl<'p> Kernel<'p> {
     pub fn as_read(&self, st: &mut Store, l: &[(String, LogicalTy)], t: &Tm) -> Option<Tm> {
         let inds = &self.program.inductives;
         let (w, names) = self
-            .under(st, l, |l, names, _, env| {
-                let lowered = lower(env.store(), inds, l, names, &[], *t)?;
+            .under(st, l, |l, names, ids, env| {
+                let lowered = interned(ids, env, inds, l, names, *t)?;
                 Ok((lowered, names.to_vec()))
             })
             .ok()?;
-        Some(embed_named(st, &w, &names))
+        Some(embed_named_id(st, w.into(), &names, 0))
     }
 
     /// Search can try a single unfolding at a saturated transparent
@@ -3504,13 +3504,13 @@ impl<'p> Kernel<'p> {
     ) -> Option<Tm> {
         let inds = &self.program.inductives;
         let (w, names) = self
-            .under(st, l, |l, names, _, env| {
-                let lowered = lower(env.store(), inds, l, names, &[], *t)?;
-                let w = env.whnf_unfolding_here(&lowered, name)?;
+            .under(st, l, |l, names, ids, env| {
+                let lowered = interned(ids, env, inds, l, names, *t)?;
+                let w = env.whnf_unfolding_id_here(lowered, name)?;
                 Ok((w, names.to_vec()))
             })
             .ok()?;
-        Some(embed_named(st, &w, &names))
+        Some(embed_named_id(st, w.into(), &names, 0))
     }
 
     /// The type `A` of `t` under `l`, and the universe `A` is in

@@ -2336,15 +2336,32 @@ impl CheckedLogicEnv {
     /// unfolded once and the head then reduced as
     /// [`Self::whnf_opaque_here`] does.
     pub fn whnf_unfolding_here(&mut self, term: &Term, name: &str) -> Result<Term> {
+        let term = self.input_here(term)?;
+        let result = self.whnf_unfolding_id_here(term, name)?;
+        Ok(self.kernel.output(result))
+    }
+
+    /// As in check_ids_here, the term has already passed input or take.
+    pub(crate) fn whnf_unfolding_id_here(&mut self, term: Id, name: &str) -> Result<Id> {
         self.own();
         self.in_telescope(&[], |k, c| {
             k.read_in(name)?;
             let value = match k.definitions.get(name) {
-                Some(a) if !a.opaque => k.output(a.value),
+                Some(a) if !a.opaque => a.value,
                 _ => return Err(format!("`{name}` is not a definition to unfold")),
             };
-            whnf_opaque(k, c, &with_head(term, name, value)?)
+            let (head, args) = k.spine(term);
+            if !matches!(k.node(head), Node::Constant(n, _) if n == name) {
+                return Err(format!("not an application of `{name}`"));
+            }
+            let body = k.apps(value, &args);
+            whnf_opaque_id(k, c, body)
         })
+    }
+
+    pub(crate) fn whnf_opaque_id_here(&mut self, term: Id) -> Result<Id> {
+        self.own();
+        self.in_telescope(&[], |k, c| whnf_opaque_id(k, c, term))
     }
 
     /// [`Self::check_in_context`] under a telescope with `let` entries:
@@ -2503,27 +2520,18 @@ fn first_equal(
     Ok(None)
 }
 
-/// `term`, an application spine of the constant `name`, with that head
-/// replaced by `value`.
-fn with_head(term: &Term, name: &str, value: Term) -> Result<Term> {
-    match term {
-        Term::Constant { name: n, .. } if n == name => Ok(value),
-        Term::App { r#fn, arg } => Ok(Term::App {
-            r#fn: Box::new(with_head(r#fn, name, value)?),
-            arg: arg.clone(),
-        }),
-        _ => Err(format!("not an application of `{name}`")),
-    }
-}
-
 /// The head normal form of an open term, unfolding no named definition.
 fn whnf_opaque(k: &mut Kernel, context: &mut Context, term: &Term) -> Result<Term> {
     let term = k.input(term)?;
+    whnf_opaque_id(k, context, term).map(|id| k.output(id))
+}
+
+fn whnf_opaque_id(k: &mut Kernel, context: &mut Context, term: Id) -> Result<Id> {
     k.infer(context, term)?;
     let old = std::mem::replace(&mut k.preserve_definitions, true);
     let result = k.whnf(context, term);
     k.preserve_definitions = old;
-    result.map(|term| k.output(term))
+    result
 }
 
 /// Check the entire environment and final judgement. Used for comparison;

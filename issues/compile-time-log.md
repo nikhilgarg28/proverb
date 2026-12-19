@@ -1382,3 +1382,20 @@ The small Core control in perf/log.jsonl checks 8,913 statements in
 effectively flat (630,617,822 to 630,616,635), as expected for a change
 in proof construction. Reported RSS went from 61,276 to 61,572 KiB.
 This control excludes elaboration and cannot establish package speed.
+
+### M1-946 · Keep proof head reduction in the term store
+
+Compared 5f2d58b8a with the same driver after switching head reduction,
+single-definition unfolding and readback to the existing interned lowering
+path. Reproduce with the M1-937 command and source. Run the two release
+drivers concurrently with one worker each and distinct empty sysroots.
+Both checks succeeded. One paired sample on the same host gave these
+process measurements (CPU includes user and system time).
+
+| Driver | Cold check | std-load | CPU | Peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| Parent | 26.747 s | 26.682 s | 26.948 s | 724,308 KiB |
+| Interned | 23.875 s | 23.809 s | 24.089 s | 724,416 KiB |
+
+The 10.7% wall time reduction was concentrated in standard library
+construction. This sample says little about edits with a warm sysroot.
