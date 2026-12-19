@@ -59,10 +59,11 @@ def internTm : KTm → SM UInt32
     let l ← list (← internTms values)
     mk { tag := tagVariant, a := s, b := v, c := l }
   | .shapeTy s => do mk { tag := tagShapeTy, a := ← internShape s }
-  | .cases s t R arms => do
+  | .cases s t R u arms => do
     let s ← internShape s; let t ← internTm t; let R ← internTm R
+    let U ← mk { tag := tagSort, a := ← small u }
     let arms ← internTms arms
-    let l ← list (#[R] ++ arms)
+    let l ← list (#[U, R] ++ arms)
     mk { tag := tagCases, a := s, b := t, c := l }
   | .model t R => do
     let t ← internTm t; let R ← internTm R
@@ -130,8 +131,8 @@ def unfoldTmF (s : Store) : Nat → Nat → Option KTm
     else if n.tag == tagShapeTy then pure (.shapeTy (← shape n.a))
     else if n.tag == tagCases then do
       match (← subs n.c) with
-      | .cons R arms => pure (.cases (← shape n.a) (← sub n.b) R arms)
-      | .nil => none
+      | .cons (.sort u) (.cons R arms) => pure (.cases (← shape n.a) (← sub n.b) R u arms)
+      | _ => none
     else if n.tag == tagModel then pure (.model (← sub n.a) (← sub n.b))
     else if n.tag == tagUnrepresented then pure (.unrepresented (← name n.a))
     else if n.tag == tagHole then pure (.hole n.a.toNat)

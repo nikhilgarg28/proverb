@@ -172,8 +172,8 @@ gen-impl/impl-model-distinct-parameters.reject.prvb:25 P0200: stopped: P0907 on 
 gen-impl/impl-proves-itself-through-helper.reject.prvb:7 P0312: not yet: a recursive logic fn
 gen-impl/impl-signature-trait-contract.reject.prvb:4 P0200: reported
 gen-impl/member-contract-matching-variant-2.reject.prvb:11 P0200: reported
-gen-impl/member-contract-matching-variant-3.reject.prvb:11 P0200: wrong: reported in the standard library
-gen-impl/member-contract-matching.reject.prvb:11 P0200: wrong: reported in the standard library
+gen-impl/member-contract-matching-variant-3.reject.prvb:11 P0200: reported
+gen-impl/member-contract-matching.reject.prvb:11 P0200: reported
 gen-impl/member-contracts-boundaries-variant-2.reject.prvb:4 P0200: reported
 gen-impl/member-contracts-boundaries-variant-3.reject.prvb:4 P0200: reported
 gen-impl/member-contracts-boundaries.reject.prvb:4 P0200: reported
@@ -194,7 +194,7 @@ gen-instance/argument-not-copy.reject.prvb:12 P0225: reported
 gen-instance/unequal-keys-miss-bound.reject.prvb:17 P0225: reported
 gen-member/qualified-unknown-trait-step.reject.prvb:6 P0100: reported
 gen-param/field-of-parameter.reject.prvb:8 P0203: reported
-gen-recursion/growing-argument.reject.prvb:9 P0237: wrong: reported on line 8
+gen-recursion/growing-argument.reject.prvb:9 P0237: reported
 gen-recursion/interface-argument-grows.reject.prvb:13 P0237: reported
 gen-recursion/member-argument-grows.reject.prvb:16 P0237: reported
 gen-trait/bound-equality-contract-variant-2.reject.prvb:13 P0112: reported
@@ -275,6 +275,12 @@ life-lend/shared-scope-key-variant-2.reject.prvb:4 P0234: reported
 life-lend/shared-scope-key-variant-3.reject.prvb:4 P0234: reported
 life-lend/shared-scope-key-variant-4.reject.prvb:4 P0307: reported
 life-lend/shared-scope-key.reject.prvb:4 P0234: reported
+logic-call-infer/bound-variable.reject.prvb:7 P0281: not yet: a logical argument its arguments do not determine
+logic-call-infer/disagreeing-proofs.reject.prvb:7 P0312: wrong: reported on line 6
+logic-call-infer/expected-type-unused.reject.prvb:7 P0281: not yet: a logical argument its arguments do not determine
+logic-call-infer/hole-argument-finds-nothing.reject.prvb:7 P0281: not yet: a logical argument its arguments do not determine
+logic-call-infer/written-and-found-differ.reject.prvb:7 P0312: reported
+logic-call-infer/written-form-only.reject.prvb:9 P0281: wrong: accepted
 logic-decide/proposition-condition.reject.prvb:5 P0200: reported
 logic-eq/equivalence-builtin-scalars-variant-10.reject.prvb:6 P0312: reported
 logic-eq/equivalence-builtin-scalars-variant-2.reject.prvb:4 P0206: reported
@@ -368,7 +374,7 @@ logic-fn/final-semicolon-no-result.reject.prvb:4 P0200: reported
 logic-fn/helper-cycles-across-files.reject.prvb:6 P0312: reported
 logic-fn/higher-order-calls-not-cycles-variant-2.reject.prvb:4 P0300: reported
 logic-fn/higher-order-calls-not-cycles.reject.prvb:4 P0300: reported
-logic-fn/higher-order-parameter-domains.reject.prvb:4 P0200: core rejects
+logic-fn/higher-order-parameter-domains.reject.prvb:4 P0200: reported
 logic-fn/logical-body-abstract-type.reject.prvb:4 P0200: reported
 logic-fn/logical-conditionals-branch-facts-variant-2.reject.prvb:4 P0312: not yet: a rewrite where what is to be proved is not known
 logic-fn/logical-conditionals-branch-facts-variant-3.reject.prvb:4 P0200: reported
@@ -385,7 +391,7 @@ logic-fn/value-arguments-binders-variant-2.reject.prvb:14 P0200: stopped: P0907 
 logic-fn/value-arguments-binders-variant-3.reject.prvb:14 P0200: stopped: P0312 on line 11
 logic-fn-model/bare-runtime-parameter.reject.prvb:5 P0225: reported
 logic-hole/explicit-prove-typed-variant-6.reject.prvb:4 P0312: reported
-logic-hole/hole-does-not-instantiate.reject.prvb:9 P0312: wrong: reported on line 7
+logic-hole/hole-does-not-instantiate.reject.prvb:9 P0312: reported
 logic-hole/hole-no-value-or-proposition-variant-2.reject.prvb:4 P0200: not yet: `_` where no proof is expected
 logic-hole/hole-no-value-or-proposition.reject.prvb:4 P0200: reported
 logic-hole/irrelevant-implications.reject.prvb:4 P0312: reported
@@ -394,6 +400,7 @@ logic-hole/linear-implies-fact.reject.prvb:5 P0312: reported
 logic-hole/linear-no-unfold.reject.prvb:7 P0312: reported
 logic-hole/linear-nonlinear.reject.prvb:5 P0312: reported
 logic-hole/linear-omega-shadow.reject.prvb:8 P0312: reported
+logic-hole/match-value-case-fails.reject.prvb:9 P0312: reported
 logic-hole/private-witnesses-other-goals-variant-2.reject.prvb:11 P0312: reported
 logic-hole/private-witnesses-other-goals-variant-3.reject.prvb:11 P0312: reported
 logic-hole/proofs-after-calls.reject.prvb:4 P0312: reported
@@ -410,6 +417,7 @@ logic-hole/quantified-not-instantiated-variant-3.reject.prvb:4 P0200: reported
 logic-hole/quantified-not-instantiated-variant-4.reject.prvb:4 P0312: reported
 logic-hole/quantified-not-instantiated-variant-5.reject.prvb:4 P0312: reported
 logic-hole/quantified-not-instantiated.reject.prvb:4 P0300: reported
+logic-hole/snapshot-cases.reject.prvb:11 P0312: reported
 logic-hole/strict-order-facts.reject.prvb:4 P0312: reported
 logic-hole-length/index-past-length.reject.prvb:7 P0312: reported
 logic-kept/backedge-template.reject.prvb:27 P0312: reported
@@ -484,7 +492,7 @@ logic-unreachable/empty-match-needs-false-variant-2.reject.prvb:4 P0214: reporte
 logic-unreachable/empty-match-needs-false-variant-3.reject.prvb:4 P0214: reported
 logic-unreachable/reachable-arm.reject.prvb:13 P0312: reported
 logic-unreachable/runtime-empty-match-variant-2.reject.prvb:8 P0312: reported
-logic-unreachable/runtime-empty-match-variant-3.reject.prvb:6 P0200: core rejects
+logic-unreachable/runtime-empty-match-variant-3.reject.prvb:6 P0200: reported
 logic-unreachable/unreachable-member-calls-variant-2.reject.prvb:4 P0255: reported
 logic-unreachable/unreachable-member-calls.reject.prvb:4 P0255: reported
 machine/birth-foreign-grant.reject.prvb:9 P0290: wrong: reports P0100
@@ -638,8 +646,8 @@ perm-charter/charter-steps-construct-records-variant-2.reject.prvb:51 P0200: wro
 perm-charter/charter-steps-proof-requirements-variant-2.reject.prvb:62 P0312: reported
 perm-charter/charter-steps-proof-requirements-variant-3.reject.prvb:62 P0200: reported
 perm-charter/charter-steps-proof-results-variant-2.reject.prvb:46 P0312: wrong: reported on line 49
-perm-charter/charter-steps-proof-results-variant-4.reject.prvb:75 P0312: wrong: reported on line 49
-perm-charter/charter-steps-proof-results-variant-8.reject.prvb:64 P0200: core rejects
+perm-charter/charter-steps-proof-results-variant-4.reject.prvb:75 P0312: reported
+perm-charter/charter-steps-proof-results-variant-8.reject.prvb:64 P0200: reported
 perm-charter/charter-steps-shared-state-variant-2.reject.prvb:61 P0312: not yet: returning a standalone logical value from a runtime function is not supported yet
 perm-charter/charter-steps-shared-state-variant-4.reject.prvb:73 P0312: not yet: returning a standalone logical value from a runtime function is not supported yet
 perm-charter/charter-steps-transfer-records-variant-2.reject.prvb:74 P0310: reported
@@ -659,7 +667,7 @@ perm-charter/inherent-charter-owner-index-variant-3.reject.prvb:65 P0200: report
 perm-charter/methods-charter-impl-bound-variant-2.reject.prvb:29 P0224: wrong: reports P0310
 perm-charter/methods-charter-impl-bound-variant-3.reject.prvb:28 P0224: wrong: reports P0310
 perm-charter/opaque-keys-asset-variant-2.reject.prvb:96 P0312: not yet: a value whose model the compiler does not compute
-perm-charter/opaque-keys-asset-variant-3.reject.prvb:107 P0300: wrong: reported on line 85
+perm-charter/opaque-keys-asset-variant-3.reject.prvb:107 P0300: wrong: reports P0225
 perm-charter/opaque-keys-asset-variant-4.reject.prvb:103 P0200: reported
 perm-charter/snapshots-with-charter-actions-variant-2.reject.prvb:28 P0312: reported
 perm-charter/snapshots-with-charter-actions-variant-3.reject.prvb:24 P0224: wrong: reports P0310
@@ -747,10 +755,10 @@ perm-fungible/opaque-permission-contract-variant-5.reject.prvb:78 P0224: stopped
 perm-fungible/pure-fungible-snapshot-equality-variant-2.reject.prvb:12 P0312: reported
 perm-fungible/pure-fungible-snapshot-equality-variant-3.reject.prvb:11 P0202: reported
 perm-fungible/pure-fungible-snapshot-equality-variant-4.reject.prvb:23 P0202: reported
-perm-fungible/record-requirement-fungible-variant-3.reject.prvb:78 P0200: core rejects
+perm-fungible/record-requirement-fungible-variant-3.reject.prvb:78 P0200: wrong: reports P0266
 perm-fungible/record-requirement-fungible-variant-4.reject.prvb:71 P0200: wrong: reported on line 80
 perm-fungible/record-requirement-fungible-variant-5.reject.prvb:79 P0224: not yet: an index that is not a parameter in scope
-perm-fungible/record-requirement-law-bounds-variant-2.reject.prvb:87 P0200: not yet: a logical member at a type without a model
+perm-fungible/record-requirement-law-bounds-variant-2.reject.prvb:87 P0200: wrong: reports P0266
 perm-fungible/unit-fungible-witness-variant-2.reject.prvb:16 P0202: reported
 perm-record/calls-pass-owned-records-variant-2.reject.prvb:80 P0312: reported
 perm-record/calls-pass-owned-records-variant-3.reject.prvb:64 P0311: reported
@@ -797,9 +805,9 @@ perm-record/requirements-shared-permission-values-variant-5.reject.prvb:80 P0312
 perm-record/shared-permission-relays-record-variant-2.reject.prvb:68 P0202: reported
 perm-record/shared-permission-relays-record-variant-3.reject.prvb:58 P0200: wrong: reports P0312
 perm-record/shared-permission-tuples-variant-2.reject.prvb:10 P0224: reported
-perm-record/shared-permission-tuples-variant-3.reject.prvb:10 P0224: reported
-perm-record/shared-permission-tuples-variant-4.reject.prvb:10 P0224: reported
-perm-record/shared-permission-tuples.reject.prvb:10 P0224: reported
+perm-record/shared-permission-tuples-variant-3.reject.prvb:10 P0224: stopped: P0266 on line 7
+perm-record/shared-permission-tuples-variant-4.reject.prvb:10 P0224: core rejects
+perm-record/shared-permission-tuples.reject.prvb:10 P0224: wrong: reported on line 15
 perm-record/shared-permissions-in-bodies-variant-2.reject.prvb:80 P0312: not yet: a logical member at a type without a model
 perm-record/shared-record-owned-fields-variant-2.reject.prvb:87 P0224: reported
 perm-record/shared-record-owned-fields-variant-3.reject.prvb:87 P0224: reported
@@ -808,10 +816,10 @@ perm-record/short-circuit-permission-change.reject.prvb:9 P0310: wrong: reports 
 perm-record/struct-with-indices.reject.prvb:12 P0017: reported
 perm-record/whole-record-transfers-variant-2.reject.prvb:92 P0200: not yet: a logical member at a type without a model
 perm-record/whole-record-transfers-variant-3.reject.prvb:106 P0200: not yet: a logical member at a type without a model
-perm-struct/entry-runtime-type.reject.prvb:7 P0266: wrong: accepted
+perm-struct/entry-runtime-type.reject.prvb:7 P0266: reported
 perm-struct/erase-runtime-parameter.reject.prvb:6 P0265: reported
 perm-struct/index-expression.reject.prvb:8 P0010: reported
-perm-struct/logic-reference-receiver.reject.prvb:8 P0269: wrong: accepted
+perm-struct/logic-reference-receiver.reject.prvb:8 P0269: reported
 perm-struct/phantom-runtime-field.reject.prvb:6 P0264: reported
 perm-struct/remains-linear-dropped.reject.prvb:10 P0311: wrong: reports P0100
 perm-struct/transport-not-equality.reject.prvb:9 P0267: reported
@@ -820,7 +828,7 @@ range-loops/not-restated.reject.prvb:33 P0312: wrong: reported on line 25
 range-loops/range-ends-differ.reject.prvb:6 P0200: reported
 range-loops/range-inclusive-value.reject.prvb:6 P0200: not yet: an inclusive range as a value
 range-loops/restated-generic.reject.prvb:9 P0312: reported
-range-loops/restated-stronger.reject.prvb:23 P0200: core rejects
+range-loops/restated-stronger.reject.prvb:23 P0200: reported
 range-loops/within-unproved.reject.prvb:23 P0312: reported
 static-class/static-linear.reject.prvb:7 P0227: reported
 static-class/static-not-literal.reject.prvb:7 P0262: not yet: the compiler cannot yet emit this initializer
@@ -838,7 +846,7 @@ trust-import/const-mark-not-pointer.reject.prvb:7 P0131: reported
 trust-import/const-mark-outside-import.reject.prvb:6 P0131: reported
 trust-import/fixed-width-for-c-name.reject.prvb:6 P0909: reported
 trust-import/header-trust-no-binding.reject.prvb:5 P0908: reported
-trust-import/import-without-trusted.reject.prvb:5 P0231: wrong: reported on line 8
+trust-import/import-without-trusted.reject.prvb:5 P0231: reported
 type-numeric/accessor-dependent-parent.reject.prvb:7 P0313: reported
 type-numeric/accessor-forward.reject.prvb:9 P0315: reported
 type-numeric/accessor-place.reject.prvb:6 P0220: reported
@@ -872,7 +880,7 @@ type-numeric/statement-linear.reject.prvb:8 P0311: reported
 type-numeric/statement-result.reject.prvb:6 P0200: reported
 type-numeric/target-proof.reject.prvb:6 P0312: not yet: this name as a value
 type-numeric/target-type-identity.reject.prvb:5 P0200: reported
-type-numeric/truncate.reject.prvb:5 P0312: not yet: this type
+type-numeric/truncate.reject.prvb:5 P0312: reported
 type-numeric/tuple-accessor.reject.prvb:7 P0307: reported
 type-numeric/tuple-arity.reject.prvb:6 P0206: reported
 type-numeric/unsigned-negation.reject.prvb:5 P0206: reported
@@ -925,10 +933,10 @@ types-logical/model-observations-visibility-variant-2.reject.prvb:8 P0204: repor
 types-logical/model-observations-visibility-variant-4.reject.prvb:8 P0204: reported
 types-logical/model-observations-visibility-variant-7.reject.prvb:8 P0204: reported
 types-logical/model-observations-visibility-variant-8.reject.prvb:8 P0204: reported
-types-logical/model-observers-fixed-variant-2.reject.prvb:4 P0200: core rejects
+types-logical/model-observers-fixed-variant-2.reject.prvb:4 P0200: reported
 types-logical/model-observers-fixed-variant-3.reject.prvb:4 P0312: reported
 types-logical/model-observers-fixed-variant-4.reject.prvb:34 P0200: reported
-types-logical/model-observers-fixed.reject.prvb:4 P0200: core rejects
+types-logical/model-observers-fixed.reject.prvb:4 P0200: reported
 types-logical/models-resolved-place-variant-3.reject.prvb:7 P0204: reported
 types-logical/models-resolved-place-variant-4.reject.prvb:22 P0200: reported
 types-logical/nested-match-changes-refined.reject.prvb:14 P0312: not yet: a recursive call that is not structural
@@ -960,7 +968,7 @@ types-logical/signed-models-variant-3.reject.prvb:4 P0200: reported
 types-logical/size-declared-by-source.reject.prvb:9 P0219: reported
 types-logical/snapshot-annotations.reject.prvb:5 P0225: reported
 types-logical/snapshot-grants-nothing.reject.prvb:11 P0200: not yet: a permission the compiler could not type
-types-logical/snapshot-not-runtime-result.reject.prvb:4 P0300: core rejects
+types-logical/snapshot-not-runtime-result.reject.prvb:4 P0300: reported
 types-logical/snapshot-numeral-generic.reject.prvb:5 P0200: reported
 types-logical/snapshot-numeral-range.reject.prvb:5 P0207: reported
 types-logical/snapshot-numeral-sum.reject.prvb:6 P0200: reported
@@ -1026,7 +1034,7 @@ unfold-term/opening-permission-directional-variant-7.reject.prvb:8 P0250: report
 unfold-term/opening-scope-ends-variant-2.reject.prvb:5 P0312: reported
 unfold-term/opening-selected-application-variant-2.reject.prvb:5 P0312: reported
 unfold-term/opening-selected-application-variant-3.reject.prvb:5 P0312: reported
-unfold-term/restate-wrong-application.reject.prvb:23 P0200: wrong: reported in the standard library
+unfold-term/restate-wrong-application.reject.prvb:23 P0200: reported
 unfold-term/signature-one-layer.reject.prvb:12 P0312: reported
 unfold-term/trait-logic-bodies-opaque.reject.prvb:4 P0312: reported
 values-alias/alias-left-moved-out.reject.prvb:10 P0309: reported
@@ -1039,7 +1047,7 @@ values-drop/drop-concrete-argument.reject.prvb:6 P0259: reported
 values-drop/drop-extra-bound.reject.prvb:6 P0259: reported
 values-drop/drop-missing-bound.reject.prvb:8 P0259: reported
 values-drop/drop-swapped-parameters.reject.prvb:6 P0259: reported
-values-drop/not-discard-with-drop.reject.prvb:7 P0216: wrong: reported on line 4
+values-drop/not-discard-with-drop.reject.prvb:7 P0216: reported
 values-element/assign-linear-element.reject.prvb:8 P0311: reported
 values-element/fact-about-old-version.reject.prvb:10 P0312: reported
 values-element/generic-enum-shared-array.reject.prvb:14 P0312: reported
@@ -1115,7 +1123,7 @@ values-match/mutable-field-arms-access-variant-2.reject.prvb:9 P0307: reported
 values-match/mutable-field-arms-access.reject.prvb:9 P0243: reported
 values-match/named-arm-proofs-variant-2.reject.prvb:9 P0101: reported
 values-match/named-arm-proofs-variant-3.reject.prvb:8 P0100: reported
-values-match/named-arm-proofs-variant-4.reject.prvb:9 P0200: core rejects
+values-match/named-arm-proofs-variant-4.reject.prvb:9 P0200: reported
 values-match/named-arm-proofs-variant-5.reject.prvb:17 P0200: reported
 values-match/nested-arm-equation-variant-2.reject.prvb:47 P0200: reported
 values-match/nested-arm-equation-variant-3.reject.prvb:47 P0200: reported

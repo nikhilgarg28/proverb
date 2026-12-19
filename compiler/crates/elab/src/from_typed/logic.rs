@@ -81,6 +81,7 @@ pub(super) struct Scope<'s> {
     /// In a logic fn's body, the holes its calls leave to the search
     /// (`elab.hole`); elsewhere `None`, and a call must be given its proof.
     pub holes: Option<Vec<super::holes::Hole>>,
+    proof_sites: Vec<(t::NodeId, c::TmTree)>,
     /// In a trait's logical member's signature, the trait: a call of one
     /// of its members at `Self` is that member's field of the interface
     /// (`core.check.trait`), named by [`field_var`].
@@ -332,6 +333,7 @@ impl<'s> Scope<'s> {
             ih: vec![],
             next_id: None,
             holes: None,
+            proof_sites: vec![],
             interface: None,
             goal: None,
             goal_is_type: false,
@@ -1855,8 +1857,9 @@ impl Types<'_> {
         }
         Ok(c::TmTree::Cases {
             t: Box::new(self.term(scrutinee, s)?),
+            r: Box::new(c::tree::lam(shape_type(shape.clone()), result)),
+            u: 1,
             s: shape,
-            r: Box::new(result),
             arms: minors,
         })
     }
@@ -3102,11 +3105,15 @@ impl Types<'_> {
                 let expected = self.written_goal(self.d.term(*p), s)?;
                 s.goal = Some(expected.clone());
                 let value = self.term(proof, s)?;
-                Ok(c::TmTree::LetE {
+                let check = c::TmTree::LetE {
                     ty: Box::new(expected),
                     value: Box::new(value),
                     body: Box::new(c::TmTree::Bound { i: 0 }),
-                })
+                };
+                if s.holes.is_some() {
+                    s.proof_sites.push((proof.node, check.clone()));
+                }
+                Ok(check)
             }
             K::ByProcedure(t::Procedure::Linear, p) => {
                 let goal = self.written_goal(p, s)?;
@@ -6022,6 +6029,7 @@ impl Types<'_> {
             .rev()
             .fold(ret.clone(), |r, d| pi(d.clone(), r));
         let mut holes = vec![];
+        let mut proof_sites = None;
         let mut fuel = None;
         let mut recursive = false;
         let value = match (&f.body, &f.attrs.lang) {
@@ -6091,6 +6099,9 @@ impl Types<'_> {
                 }
                 recursive = scope.recursive;
                 holes = scope.holes.take().unwrap_or_default();
+                if !scope.proof_sites.is_empty() {
+                    proof_sites = Some(scope.proof_sites.into());
+                }
                 if let Some(measure) = measure {
                     let shape = super::fuel::Fuel {
                         domains: domains.clone(),
@@ -6166,6 +6177,7 @@ impl Types<'_> {
             });
         }
         Ok(super::LogicDef {
+            proof_sites,
             adapter,
             ty,
             value,
@@ -6493,6 +6505,7 @@ fn logic_lang_item(item: &str) -> Option<&'static str> {
         "shl" => "shl",
         "shr" => "shr",
         "int.to_nat" => "Int.toNat",
+        "int.to_bits" => "Int.toBits",
         _ => return None,
     })
 }

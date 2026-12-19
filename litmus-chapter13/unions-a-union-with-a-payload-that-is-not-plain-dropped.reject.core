@@ -55,7 +55,7 @@ fn pair_get(x: &Pair) -> (result: val bool) {
 #[intrinsic(drop)]
 fn drop<T>(x: T) -> (result: val ());
 
-fn main<T>(s: Slot<T>; h: Eq.{1} Bool cases s : Bool {Bool.false, fun _: Snap(T) => Bool.true} Bool.true) -> (result: val ()) {
+fn main<T>(s: Slot<T>; h: Eq.{1} Bool cases s : (fun _: Snap(Slot) => Bool) {Bool.false, fun _: Snap(T) => Bool.true} Bool.true) -> (result: val ()) {
     select s as Full using h;
     var u: ();
     u := drop<Slot<T>>(move s);

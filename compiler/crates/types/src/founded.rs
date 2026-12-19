@@ -507,7 +507,7 @@ fn acyclic(reader: &Reader<'_>, sigs: &Sigs) -> (Vec<(FileId, Diagnostic)>, Hash
         .collect();
     let mut out = Vec::new();
     let mut cyclic = HashSet::new();
-    let looping = on_cycle(&edges);
+    let looping = proverb_work::graph::on_cycle(&edges);
     for (i, id) in ids.iter().enumerate() {
         // a path from the trait back to it, by breadth
         let Some(path) = looping[i].then(|| path_back(&edges, i)).flatten() else {
@@ -536,70 +536,6 @@ fn acyclic(reader: &Reader<'_>, sigs: &Sigs) -> (Vec<(FileId, Diagnostic)>, Hash
         ));
     }
     (out, cyclic)
-}
-
-/// Which nodes lie on a cycle: in a strongly connected component of more
-/// than one node, or with an edge to themselves (Tarjan, one pass, no
-/// recursion). Only those need `path_back`.
-pub(crate) fn on_cycle(edges: &[Vec<usize>]) -> Vec<bool> {
-    const NONE: usize = usize::MAX;
-    let n = edges.len();
-    let (mut index, mut low) = (vec![NONE; n], vec![0; n]);
-    let (mut on_stack, mut stack) = (vec![false; n], Vec::new());
-    let mut out = vec![false; n];
-    let mut next = 0;
-    for root in 0..n {
-        if index[root] != NONE {
-            continue;
-        }
-        // each frame: a node and how many of its edges are walked
-        let mut frames = vec![(root, 0)];
-        index[root] = next;
-        low[root] = next;
-        next += 1;
-        stack.push(root);
-        on_stack[root] = true;
-        while let Some(&mut (v, ref mut k)) = frames.last_mut() {
-            if let Some(&w) = edges[v].get(*k) {
-                *k += 1;
-                if w == v {
-                    out[v] = true;
-                }
-                if index[w] == NONE {
-                    index[w] = next;
-                    low[w] = next;
-                    next += 1;
-                    stack.push(w);
-                    on_stack[w] = true;
-                    frames.push((w, 0));
-                } else if on_stack[w] {
-                    low[v] = low[v].min(index[w]);
-                }
-                continue;
-            }
-            frames.pop();
-            if let Some(&(u, _)) = frames.last() {
-                low[u] = low[u].min(low[v]);
-            }
-            if low[v] == index[v] {
-                let mut component = Vec::new();
-                loop {
-                    let w = stack.pop().expect("v is on the stack");
-                    on_stack[w] = false;
-                    component.push(w);
-                    if w == v {
-                        break;
-                    }
-                }
-                if component.len() > 1 {
-                    for w in component {
-                        out[w] = true;
-                    }
-                }
-            }
-        }
-    }
-    out
 }
 
 /// The shortest path from `start` back to it, both ends included.
@@ -683,7 +619,7 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
                 receiver: store.subst(r.receiver, &head),
                 arguments: r.arguments.iter().map(|t| store.subst(*t, &head)).collect(),
             };
-            if solver.requirement(reader, &mut store, &goal) {
+            if solver.requirement(reader, &mut store, &goal, &|_, _| true) {
                 continue;
             }
             let trait_name = &reader.resolved().world.item(app.interface).name;
@@ -819,9 +755,10 @@ impl Solver<'_> {
         reader: &Reader<'_>,
         store: &mut crate::ty::Types<'_>,
         goal: &TraitApplication,
+        validate: &impl Fn(&crate::ty::Types<'_>, crate::check::CallImpl) -> bool,
     ) -> bool {
-        if self.holds(store, goal, 0) {
-            return true;
+        if let Some(evidence) = self.evidence(store, goal, 0) {
+            return validate(store, evidence);
         }
         // Compiler-provided permissions have no source impl to select.
         if !goal.arguments.is_empty()
@@ -841,6 +778,7 @@ impl Solver<'_> {
                         receiver,
                         ..goal.clone()
                     },
+                    validate,
                 )
             }),
             _ => false,
@@ -884,15 +822,6 @@ impl Solver<'_> {
                     self.normal(store, &bound) == *goal
                 }
             })
-    }
-
-    fn holds(
-        &mut self,
-        store: &mut crate::ty::Types<'_>,
-        goal: &TraitApplication,
-        depth: usize,
-    ) -> bool {
-        self.evidence(store, goal, depth).is_some()
     }
 
     /// What meets `goal`: an assumed bound (or the model every type has),
@@ -976,6 +905,26 @@ impl Solver<'_> {
         }
         None
     }
+}
+
+/// Look up a contract entry in the signature environment. Use the same
+/// intrinsic evidence for tuples, proofs and roots as at an impl header.
+pub(crate) fn contract_requirement(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    scope: &crate::items::FnSig,
+    goal: &TraitApplication,
+) -> bool {
+    let mut store = crate::ty::Types::new(&sigs.interner);
+    let mut solver = Solver {
+        sigs,
+        own: scope.owner,
+        assumed: Vec::new(),
+    };
+    solver.assume(&mut store, &scope.bounds);
+    solver.requirement(reader, &mut store, goal, &|store, root| {
+        crate::queries::contract_classes(reader, sigs, store, scope, root)
+    })
 }
 
 /// Logical relations can have structural models as receivers. Resolve

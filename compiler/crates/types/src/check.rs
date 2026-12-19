@@ -666,9 +666,6 @@ struct Fcx<'c, 'r> {
     /// each `unfold!` of the body, by its call's node, for the access
     /// rules once the call's types are known (`logic.unfold.lookup`)
     unfolds: Vec<(u32, Span)>,
-    /// The call `unfold!` names, being checked: its callee's kind is
-    /// `unfold!`'s to report (P0249), not the call's (P0230).
-    unfolding: Option<u32>,
     /// Prefix of the openings which appear in the signature.
     signature_unfolds: usize,
     /// First body call of a logical definition, after its signature.
@@ -813,14 +810,13 @@ pub(crate) fn first_expr(n: Node<'_>) -> Option<Node<'_>> {
 
 /// A body written as `{ .. }`: elided, not checked.
 pub(crate) fn elided(block: Node<'_>) -> bool {
-    let stmts: Vec<Node<'_>> = block.children().filter(|c| !c.is_token()).collect();
-    match stmts.as_slice() {
-        [s] => {
-            let inner = s.children().find(|c| !c.is_token());
-            inner.is_some_and(|e| e.kind() == K::RangeExpr && exprs(e).is_empty())
-        }
-        _ => false,
-    }
+    let mut stmts = block.children().filter(|c| !c.is_token());
+    let (Some(stmt), None) = (stmts.next(), stmts.next()) else {
+        return false;
+    };
+    stmt.children()
+        .find(|c| !c.is_token())
+        .is_some_and(|e| e.kind() == K::RangeExpr && exprs(e).is_empty())
 }
 
 pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
@@ -981,7 +977,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
             arm_scope: None,
             by_types: Vec::new(),
             unfolds: Vec::new(),
-            unfolding: None,
             signature_unfolds: 0,
             definition_calls: None,
             exposure: Vec::new(),
@@ -2303,7 +2298,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             };
             let (mode, ty) = if let Some(mode) = crate::items::unit_need(entry) {
                 (mode, self.common.unit)
-            } else if entry.child(K::ProofType).is_some() {
+            } else if entry.proof_annotation().is_some() {
                 (Mode::Val, self.mk(Kind::Proof))
             } else if let Some(need) = f.contract_tys.iter().find(|e| e.node == entry.index()) {
                 // any other typed entry is a parameter of its type
@@ -2321,7 +2316,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     mode,
                     span: name.span(),
                     deferred: false,
-                    origin: if entry.child(K::ProofType).is_none()
+                    origin: if entry.proof_annotation().is_none()
                         && crate::items::unit_need(entry).is_none()
                     {
                         Origin::ContractPermission
@@ -2396,6 +2391,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// The named components of the tuple types written in `ty`, as locals
     /// of the propositions after them (`types.tuple.dependent`).
     fn bind_components(&mut self, ty: Node<'r>) {
+        let ty = ty.unparenthesized_type();
         if ty.kind() == K::TupleType {
             for p in ty.children().filter(|c| c.kind() == K::Param) {
                 let Some(t) = p.children().find(|c| crate::items::is_type_node(c.kind())) else {
@@ -2684,10 +2680,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.logical(|s| s.check(c, None));
             return self.error_ty();
         }
-        let was = self.unfolding.replace(c.index());
+        // Register the exact target before checking its call. Nested
+        // arguments are ordinary logical expressions, even in an opening.
+        let call = matches!(c.kind(), K::CallExpr | K::MethodCall);
+        let opening = self.unfolds.len();
+        if call {
+            self.unfolds.push((c.index(), c.span()));
+        }
         let t = self.logical(|s| s.check(c, exp));
-        self.unfolding = was;
-        if !matches!(c.kind(), K::CallExpr | K::MethodCall) {
+        if !call {
             self.report(
                 Diagnostic::new(
                     codes::UNFOLD_NOT_OPENABLE,
@@ -2705,20 +2706,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .rev()
             .find(|(i, ..)| *i == c.index())
             .map(|c| c.1);
-        self.unfolds.push((c.index(), c.span()));
         if let Some(fid) = callee {
             let sig = &self.cx.sigs.fns[fid.0 as usize];
             // a trait member's body is its implementation's, chosen by the
             // access rules (`logic.unfold.lookup`)
-            let has_body = sig.trait_owner.is_some()
-                || sig.logic
-                    && self
+            let has_body = sig.logic
+                && (sig.trait_owner.is_some()
+                    || self
                         .cx
                         .reader
                         .node(sig.file, sig.node)
                         .child(K::Block)
-                        .is_some();
+                        .is_some());
             if !has_body {
+                // No body means no later access check. Any openings
+                // inside the arguments are independent of this one.
+                self.unfolds.remove(opening);
                 let name = sig.name.clone();
                 let why = if sig.logic {
                     "a logic function with no body has nothing to open"
@@ -2951,8 +2954,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// In logical code, whether a value of type `found` may stand where a
     /// value of `expected` is: a runtime value stands for its model
     /// (`types.logical.model.structural`), part by part in a tuple. The
-    /// model of a runtime struct, enum, array, slice or parameter is not
-    /// computed here yet, so such a value stands for any.
+    /// fallback for unresolved models must not conflate distinct logical
+    /// parameters or structural models of different declarations.
     fn stands_for(&mut self, found: Ty, expected: Ty) -> bool {
         let (found, expected) = (self.shallow(found), self.shallow(expected));
         match (self.tys.kind(found), self.tys.kind(expected)) {
@@ -2967,6 +2970,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     })
             }
             (Kind::Adt(id, _), _) => self.cx.sigs.adts.get(&id).is_some_and(|a| !a.logical),
+            (Kind::Param(i), Kind::Param(j)) => {
+                let logical = |p: u32| self.f.generics.get(p as usize).is_some_and(|g| g.logical);
+                i == j || !(logical(i) && logical(j))
+            }
+            (Kind::Associated(..), Kind::Associated(..)) => {
+                match (self.model_view(found), self.model_view(expected)) {
+                    (Some((i, _, View::Model)), Some((j, _, View::Model))) => i == j,
+                    _ => true,
+                }
+            }
             (Kind::Array(..) | Kind::Slice(_) | Kind::Param(_) | Kind::Associated(..), _) => true,
             _ => false,
         }
@@ -3086,18 +3099,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     /// `<t as Model>::M`, as far as it is known here.
     fn model_projection(&mut self, t: Ty) -> Option<Ty> {
-        let model = self.cx.sigs.model_trait?;
-        let member = self
-            .cx
-            .sigs
-            .traits
-            .get(&model)?
-            .associated
-            .iter()
-            .find(|a| a.name == "M")?
-            .token;
-        let l = self.tys.mk_list(&[t]);
-        let p = self.mk(Kind::Associated(model, member, l));
+        let p = crate::projection::model_projection(self.cx.sigs, &mut self.tys, t)?;
         Some(self.resolved_type(p))
     }
 
@@ -6220,7 +6222,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let Some(arg) = arg else { continue };
             let proof = entries
                 .get(i)
-                .is_some_and(|e| e.child(K::ProofType).is_some());
+                .is_some_and(|e| e.proof_annotation().is_some());
             if !proof {
                 let t = self.check(arg, None);
                 self.absorb(t);
@@ -6798,6 +6800,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .map(|&ty| self.tys.subst(ty, arguments));
             if p.in_contract
                 && let Some(default) = default
+                && !self.contract_input(n, f, i as u32)
             {
                 arguments[i] = default;
                 let note = format!(
@@ -7879,21 +7882,20 @@ impl<'c, 'r> Fcx<'c, 'r> {
     ) -> Ty {
         let sigs = self.cx.sigs;
         let f = &sigs.fns[fid.0 as usize];
-        // logical code calls no runtime function, whatever its arguments
-        // (P0230): the call is reported for its callee, before its
-        // arguments, which a logical body could not write to fit anyway.
-        // `unreachable(p)` is the one it calls (`logic.unreachable.logic`).
+        // Once the callee is known, no argument or inferred type can
+        // make a runtime call legal here. Avoid misleading mode errors.
         if self.logic
             && !f.logic
-            && self.unfolding != Some(n.index())
-            && sigs.unreachable.and_then(|id| sigs.fn_of_item.get(&id)) != Some(&fid)
+            && !sigs.is_unreachable(fid)
+            // The target of unfold! has a more specific error (P0249).
+            && !self.unfolds.iter().any(|(site, _)| *site == n.index())
         {
             self.report(
                 Diagnostic::new(
                     codes::RUNTIME_CALL_IN_LOGIC,
                     "logical code cannot call a runtime function",
                     n.span(),
-                    "called from logical code",
+                    "this call requires runtime code",
                 )
                 .help("Call a logic fn here, or compute the value in runtime code and pass it in."),
             );

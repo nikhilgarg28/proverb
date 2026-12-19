@@ -138,24 +138,56 @@ fn solve_t(
     solve(k, st, l, &a)
 }
 
-pub struct FactSearch;
+/// Both modes search the same visible facts. At an explicit or automatic
+/// linear step for the requested hole, reuse only the cancellation plan.
+/// Speculative subgoals and failure diagnostics stay off the store.
+#[derive(Clone)]
+pub enum ProofSearch {
+    FactSearch,
+    WithPlans(std::sync::Arc<super::linear::Plans>),
+}
 
-pub(super) fn solve_hole(
-    id: u32,
-    k: &c::kernel::Kernel<'_>,
-    st: &mut Store,
-    l: &[(String, c::LogicalTy)],
-    a: &c::LogicalTy,
-) -> Option<c::TmTree> {
-    if super::holes::is_written(id) {
-        return written(id, k, st, l, a);
+impl ProofSearch {
+    pub fn with_plans(store: impl super::linear::PlanStore + 'static) -> Self {
+        Self::WithPlans(std::sync::Arc::new(super::linear::Plans::new(store)))
     }
-    match super::holes::procedure(id) {
-        Some(proverb_typed::Procedure::Compute) => by_compute(&prop_of(st, a)?),
-        Some(proverb_typed::Procedure::Linear) => {
-            super::linear::prove(k, st, l, &prop_of(st, a)?).ok()
+
+    pub fn take_counts(&self) -> (usize, usize) {
+        match self {
+            Self::FactSearch => (0, 0),
+            Self::WithPlans(plans) => plans.take_counts(),
         }
-        None => solve(k, st, l, a),
+    }
+
+    fn plans(&self) -> Option<&super::linear::Plans> {
+        match self {
+            Self::FactSearch => None,
+            Self::WithPlans(plans) => Some(plans),
+        }
+    }
+
+    pub(super) fn solution(
+        &self,
+        id: u32,
+        k: &c::kernel::Kernel<'_>,
+        st: &mut Store,
+        l: &[(String, c::LogicalTy)],
+        a: &c::LogicalTy,
+    ) -> Option<c::TmTree> {
+        if super::holes::is_written(id) {
+            return written(id, k, st, l, a);
+        }
+        let plans = self.plans();
+        match super::holes::procedure(id) {
+            Some(proverb_typed::Procedure::Compute) => by_compute(&prop_of(st, a)?),
+            Some(proverb_typed::Procedure::Linear) => {
+                super::linear::prove_with(k, st, l, &prop_of(st, a)?, plans).ok()
+            }
+            None => solve_reporting(k, st, l, a, plans, &mut None).or_else(|| {
+                let goal = prop_of(st, a)?;
+                read_known_facts(k, st, l, &goal, plans)
+            }),
+        }
     }
 }
 
@@ -216,6 +248,7 @@ fn visible(l: &[(String, c::LogicalTy)]) -> std::borrow::Cow<'_, [(String, c::Lo
 /// The caller consumes an ID, so an explicit linear proof need never
 /// be expanded back to a tree after checking.
 fn solve_id(
+    plans: Option<&super::linear::Plans>,
     id: u32,
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
@@ -228,19 +261,27 @@ fn solve_id(
         let proof = written(id, k, st, l, a).ok_or(None)?;
         return Ok(c::tree::id(st, &proof));
     }
+    if super::holes::procedure(id).is_none()
+        && let Some(p) = stored_comparison(k, st, l, a)
+    {
+        return Ok(p);
+    }
     let mut failure = None;
     let proof = match super::holes::procedure(id) {
         Some(proverb_typed::Procedure::Linear) => {
             let goal = prop_of(st, a).ok_or(None)?;
-            return super::linear::prove_id(k, st, l, &goal).map_err(Some);
+            return super::linear::prove_id(k, st, l, &goal, plans).map_err(Some);
         }
         Some(proverb_typed::Procedure::Compute) => by_compute(&prop_of(st, a).ok_or(None)?),
-        None => solve_reporting(k, st, l, a, &mut failure),
+        None => solve_reporting(k, st, l, a, plans, &mut failure).or_else(|| {
+            let goal = prop_of(st, a)?;
+            read_known_facts(k, st, l, &goal, plans)
+        }),
     };
     proof.map(|p| c::tree::id(st, &p)).ok_or(failure)
 }
 
-impl c::check::Search for FactSearch {
+impl c::check::Search for ProofSearch {
     fn solve(
         &self,
         context: c::check::SearchContext<'_, '_>,
@@ -248,7 +289,15 @@ impl c::check::Search for FactSearch {
         l: &[(String, c::LogicalTy)],
         a: &c::LogicalTy,
     ) -> Option<c::Tm> {
-        solve_id(context.hole?, context.kernel, st, &visible(l), a).ok()
+        solve_id(
+            self.plans(),
+            context.hole?,
+            context.kernel,
+            st,
+            &visible(l),
+            a,
+        )
+        .ok()
     }
 
     fn solve_or_why(
@@ -263,9 +312,10 @@ impl c::check::Search for FactSearch {
         };
         let kernel = context.kernel;
         let l = visible(l);
-        match solve_id(id, kernel, st, &l, a) {
+        match solve_id(self.plans(), id, kernel, st, &l, a) {
             Ok(p) => return Ok(p),
             Err(Some(why)) => return Err(Some(why.reason())),
+            Err(None) if super::holes::is_written(id) => return Err(None),
             Err(None) => {}
         }
         // Computation or a transformed goal may have failed without
@@ -311,13 +361,13 @@ impl c::check::Search for FactSearch {
             && ty.holes().is_empty()
         {
             let goal = prop(st, ty);
-            let proof = super::linear::prove_id(context.kernel, st, &l, ty).ok()?;
+            let proof = super::linear::prove_id(context.kernel, st, &l, ty, self.plans()).ok()?;
             return context
                 .kernel
                 .has_type(st, &l, &proof, &goal)
                 .then_some(vec![(id, proof)]);
         }
-        let fills = complete_holes(context.kernel, st, &l, &t, a)?;
+        let fills = complete_holes(self, context.kernel, st, &l, &t, a)?;
         Some(
             fills
                 .into_iter()
@@ -340,7 +390,8 @@ impl c::check::Search for FactSearch {
 /// logical arguments are holes finds them by matching `T` with the type
 /// wanted (first-order, no unfolding); each proof hole, written at its
 /// goal outside any binder, is then the search's at that goal.
-pub(super) fn complete_holes(
+fn complete_holes(
+    search: &ProofSearch,
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
@@ -367,12 +418,12 @@ pub(super) fn complete_holes(
             fills.push((*i, v?));
         }
     }
-    proofs(k, st, l, t, 0, &mut fills)?;
+    proofs(search, k, st, l, t, 0, &mut fills)?;
     if t.holes()
         .iter()
         .any(|(i, _)| fills.iter().all(|(j, _)| j != i))
     {
-        under_binders(k, st, l, &t.fill(&fills), &mut fills)?;
+        under_binders(search, k, st, l, &t.fill(&fills), &mut fills)?;
     }
     t.holes()
         .iter()
@@ -385,13 +436,14 @@ pub(super) fn complete_holes(
 /// solved where it stands, the binders around it read as named locals
 /// ([`super::holes::fill_in`]), and its proof taken from the filled term.
 fn under_binders(
+    search: &ProofSearch,
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
     t: &c::TmTree,
     fills: &mut Vec<(u32, c::TmTree)>,
 ) -> Option<()> {
-    let filled = super::holes::fill_in(k, st, l, t).ok()?;
+    let filled = super::holes::fill_with(search, k, st, l, t).ok()?;
     proofs_at(t, &filled, fills)
 }
 
@@ -473,6 +525,7 @@ fn proofs_at(t: &c::TmTree, filled: &c::TmTree, fills: &mut Vec<(u32, c::TmTree)
 /// The proof holes of `t` under `depth` binders, each solved at its goal
 /// with the holes `fills` already has filled in.
 fn proofs(
+    search: &ProofSearch,
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
@@ -493,14 +546,14 @@ fn proofs(
                 return Some(());
             }
             let goal = ty.fill(fills);
-            proofs(k, st, l, &goal, depth, fills)?;
+            proofs(search, k, st, l, &goal, depth, fills)?;
             let goal = goal.fill(fills);
             if !goal.holes().is_empty() {
                 return None;
             }
             let goal = prop(st, &goal);
             // what the search proposes is checked before it is taken
-            let p = solve_hole(id, k, st, l, &goal)?;
+            let p = search.solution(id, k, st, l, &goal)?;
             if !has_type(k, st, l, &p, &goal) {
                 return None;
             }
@@ -508,17 +561,17 @@ fn proofs(
             Some(())
         }
         c::TmTree::App { f, a } => {
-            proofs(k, st, l, f, depth, fills)?;
-            proofs(k, st, l, a, depth, fills)
+            proofs(search, k, st, l, f, depth, fills)?;
+            proofs(search, k, st, l, a, depth, fills)
         }
         c::TmTree::LetE { ty, value, body } => {
-            proofs(k, st, l, ty, depth, fills)?;
-            proofs(k, st, l, value, depth, fills)?;
-            proofs(k, st, l, body, depth + 1, fills)
+            proofs(search, k, st, l, ty, depth, fills)?;
+            proofs(search, k, st, l, value, depth, fills)?;
+            proofs(search, k, st, l, body, depth + 1, fills)
         }
         c::TmTree::Lam { domain, body } | c::TmTree::Pi { domain, body } => {
-            proofs(k, st, l, domain, depth, fills)?;
-            proofs(k, st, l, body, depth + 1, fills)
+            proofs(search, k, st, l, domain, depth, fills)?;
+            proofs(search, k, st, l, body, depth + 1, fills)
         }
         _ => Some(()),
     }
@@ -632,79 +685,79 @@ fn comparison(d: &str, x: &c::TmTree, y: &c::TmTree) -> Option<c::TmTree> {
 /// The facts in scope with the parts of each conjunction, as proofs and
 /// their propositions: `h`, and for `h : And p q` also `And.left` and
 /// `And.right` of it, a few levels deep.
-fn facts(st: &Store, l: &[(String, c::LogicalTy)]) -> Vec<(c::TmTree, c::TmTree)> {
-    fn split(p: c::TmTree, t: c::TmTree, depth: u32, out: &mut Vec<(c::TmTree, c::TmTree)>) {
-        // A fact under a `let` is its body at the value.
-        let t = match t {
-            c::TmTree::LetE { value, body, .. } => super::holes::instantiate(&body, &value),
-            t => t,
-        };
-        if depth > 0
-            && let Some(("And", _, args)) = spine(&t)
-            && let &[a, b] = args.as_slice()
-        {
-            let (a, b) = (a.clone(), b.clone());
-            let part = |side: &str| apps(konst(side), [a.clone(), b.clone(), p.clone()]);
-            split(part("And.left"), a.clone(), depth - 1, out);
-            split(part("And.right"), b.clone(), depth - 1, out);
-        }
-        // `b` known `true` (or `false`) is also the equation `b === true`,
-        // which it is in the kernel: so the halves of a `<==>` about `b`
-        // apply to it.
-        if let c::TmTree::IsBool { t: b, value } = &t {
-            let v = konst(if *value { "Bool.true" } else { "Bool.false" });
-            out.push((p.clone(), c::tree::eq(c::tree::bool_ty(), (**b).clone(), v)));
-        }
-        // Reflect both forms of a decision through the same checked lemma.
-        if let Some((d, value)) = decided(&t)
-            && let Some((name, _, args)) = spine(d)
-            && let &[x, y] = args.as_slice()
-            && let Some(prop) = comparison(name, x, y)
-        {
-            let lemma = if value { "sound" } else { "refute" };
-            let proof = apps(
-                konst(&format!("{name}.{lemma}")),
-                [x.clone(), y.clone(), p.clone()],
-            );
-            if value {
-                out.push((proof, prop));
-            } else {
-                let ne = proof;
-                if name == "Nat.beq" && matches!(y, c::TmTree::Nat { n } if n == "0") {
-                    out.push((
-                        apps(konst("Nat.pos_of_ne_zero'"), [x.clone(), ne.clone()]),
-                        apps(
-                            konst("Nat.le"),
-                            [c::TmTree::Nat { n: "1".into() }, x.clone()],
-                        ),
-                    ));
-                }
-                let not = c::TmTree::Pi {
-                    domain: Box::new(prop),
-                    body: Box::new(konst("False")),
-                };
-                split(ne, not, depth, out);
-            }
-        }
-        // `!(b < a)`, the fact `!a` of `a || b`, is also `a <= b`.
-        if let Some(d) = negation(&t)
-            && let Some(("Nat.le", _, args)) = spine(d)
-            && let &[lhs, a] = args.as_slice()
-            && let Some(("Nat.succ", _, inner)) = spine(lhs)
-            && let &[b] = inner.as_slice()
-        {
-            out.push((
-                apps(konst("Nat.le_of_not_lt"), [a.clone(), b.clone(), p.clone()]),
-                apps(konst("Nat.le"), [a.clone(), b.clone()]),
-            ));
-        }
-        out.push((p, t));
+fn split_fact(p: c::TmTree, t: c::TmTree, depth: u32, out: &mut Vec<(c::TmTree, c::TmTree)>) {
+    // A fact under a `let` is its body at the value.
+    let t = match t {
+        c::TmTree::LetE { value, body, .. } => super::holes::instantiate(&body, &value),
+        t => t,
+    };
+    if depth > 0
+        && let Some(("And", _, args)) = spine(&t)
+        && let &[a, b] = args.as_slice()
+    {
+        let (a, b) = (a.clone(), b.clone());
+        let part = |side: &str| apps(konst(side), [a.clone(), b.clone(), p.clone()]);
+        split_fact(part("And.left"), a.clone(), depth - 1, out);
+        split_fact(part("And.right"), b.clone(), depth - 1, out);
     }
+    // `b` known `true` (or `false`) is also the equation `b === true`,
+    // which it is in the kernel: so the halves of a `<==>` about `b`
+    // apply to it.
+    if let c::TmTree::IsBool { t: b, value } = &t {
+        let v = konst(if *value { "Bool.true" } else { "Bool.false" });
+        out.push((p.clone(), c::tree::eq(c::tree::bool_ty(), (**b).clone(), v)));
+    }
+    // Reflect both forms of a decision through the same checked lemma.
+    if let Some((d, value)) = decided(&t)
+        && let Some((name, _, args)) = spine(d)
+        && let &[x, y] = args.as_slice()
+        && let Some(prop) = comparison(name, x, y)
+    {
+        let lemma = if value { "sound" } else { "refute" };
+        let proof = apps(
+            konst(&format!("{name}.{lemma}")),
+            [x.clone(), y.clone(), p.clone()],
+        );
+        if value {
+            out.push((proof, prop));
+        } else {
+            let ne = proof;
+            if name == "Nat.beq" && matches!(y, c::TmTree::Nat { n } if n == "0") {
+                out.push((
+                    apps(konst("Nat.pos_of_ne_zero'"), [x.clone(), ne.clone()]),
+                    apps(
+                        konst("Nat.le"),
+                        [c::TmTree::Nat { n: "1".into() }, x.clone()],
+                    ),
+                ));
+            }
+            let not = c::TmTree::Pi {
+                domain: Box::new(prop),
+                body: Box::new(konst("False")),
+            };
+            split_fact(ne, not, depth, out);
+        }
+    }
+    // `!(b < a)`, the fact `!a` of `a || b`, is also `a <= b`.
+    if let Some(d) = negation(&t)
+        && let Some(("Nat.le", _, args)) = spine(d)
+        && let &[lhs, a] = args.as_slice()
+        && let Some(("Nat.succ", _, inner)) = spine(lhs)
+        && let &[b] = inner.as_slice()
+    {
+        out.push((
+            apps(konst("Nat.le_of_not_lt"), [a.clone(), b.clone(), p.clone()]),
+            apps(konst("Nat.le"), [a.clone(), b.clone()]),
+        ));
+    }
+    out.push((p, t));
+}
+fn facts(st: &Store, l: &[(String, c::LogicalTy)]) -> Vec<(c::TmTree, c::TmTree)> {
     let defs = definitions(st, l);
     let mut out = vec![];
     for (h, b) in l.iter().rev() {
         if let Some(r#type) = &prop_of(st, b) {
-            split(
+            split_fact(
                 c::TmTree::Var { x: h.clone() },
                 read_through(&defs, r#type),
                 3,
@@ -720,7 +773,7 @@ fn facts(st: &Store, l: &[(String, c::LogicalTy)]) -> Vec<(c::TmTree, c::TmTree)
                 c::tree::c("PSigma.snd", &[1, 0]),
                 [konst("Nat"), c::tree::char_range(), x.clone()],
             );
-            split(
+            split_fact(
                 proof,
                 c::tree::scalar_prop(c::tree::char_model(x)),
                 3,
@@ -1067,23 +1120,148 @@ fn opening(
     has_type(k, st, l, &proof, &a).then_some(proof)
 }
 
-/// Expose the component propositions of a transparent comparison to
-/// the conjunction rules. The member name is a search hint only.
-/// The kernel refuses opaque heads and checks the resulting proof at
-/// the original application, including the selected dictionaries.
+/// Expose one layer of a transparent predicate. Leave ordinary source
+/// definitions opaque even if their spelling matches a generated method.
+fn unfold_predicate(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    term: &c::TmTree,
+) -> Option<c::Tm> {
+    // Keep the prelude in the vocabulary used by the dedicated solvers.
+    // For instance, expanding Int.le into its recursor loses arithmetic
+    // facts when proving range invariants.
+    static PRELUDE: std::sync::LazyLock<std::collections::HashSet<&str>> =
+        std::sync::LazyLock::new(|| {
+            c::prelude()
+                .definitions
+                .iter()
+                .map(|d| d.name.as_str())
+                .collect()
+        });
+    let mut head = term;
+    let mut arity = 0;
+    while let c::TmTree::App { f, .. } = head {
+        head = f;
+        arity += 1;
+    }
+    let c::TmTree::Const { name, .. } = head else {
+        return None;
+    };
+    if !k.transparent_predicate(st, name, arity) || PRELUDE.contains(name.as_str()) {
+        return None;
+    }
+    let id = c::tree::id(st, term);
+    k.unfold_head(st, l, &id, name)
+}
+
+fn predicate_body(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    term: &c::TmTree,
+) -> Option<c::TmTree> {
+    let body = unfold_predicate(k, st, l, term)?;
+    // An explicit opening exports a transparent projection from an
+    // opaque package. Replacing the user's predicate by a stuck projection
+    // loses rewrite matches. Only expose heads these rules can consume.
+    let body = c::tree::tree(st, body);
+    matches!(spine(&body), Some(("And" | "Eq", _, _))).then_some(body)
+}
+
+/// The component solvers only inspect the conjunction spine. Keep its
+/// leaves in the store: expanding the projections of a large product at
+/// every use in a proof can otherwise allocate millions of tree nodes.
+/// Slots are local to this candidate and filled before kernel checking.
+fn comparison_spine(st: &Store, t: c::Tm, slots: &mut Vec<(u32, c::Tm)>) -> Option<c::TmTree> {
+    use c::terms::mk;
+    let (head, args) = mk::spine(st, t);
+    if let [p, q] = args.as_slice()
+        && mk::as_const(st, head) == Some("And")
+    {
+        return Some(c::tree::and_prop(
+            comparison_spine(st, *p, slots)?,
+            comparison_spine(st, *q, slots)?,
+        ));
+    }
+    // The same proposition may be inserted under different binders.
+    let info = st.info(t.0);
+    if info.loose() != 0 || info.has_hole() || info.has_now() {
+        return None;
+    }
+    let id = u32::try_from(slots.len()).ok()?;
+    slots.push((id, t));
+    Some(c::TmTree::Hole { id })
+}
+
+const ORDERING_REC: &str = "std::cmp::Ordering.model.rec";
+
+fn stored_comparison(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    a: &c::LogicalTy,
+) -> Option<c::Tm> {
+    use c::TmTree as T;
+    use c::terms::mk;
+    let target = prop_id(a)?;
+    let (head, args) = mk::spine(st, target);
+    let name = mk::as_const(st, head)?;
+    if !matches!((name, args.len()), ("And", 2) | (ORDERING_REC, 5)) {
+        return None;
+    }
+    let g = c::tree::tree(st, target);
+    let (name, levels, args) = spine(&g)?;
+    let mut slots = Vec::new();
+    let mut expand = |p| {
+        let id = unfold_predicate(k, st, l, p)?;
+        let tree = comparison_spine(st, id, &mut slots)?;
+        (slots.len() > 1).then_some(tree)
+    };
+    let proof = match args.as_slice() {
+        [
+            T::Pi {
+                domain: test,
+                body: p,
+            },
+            T::Pi { domain: q, body },
+        ] if p == q && test == body => {
+            let both = expand(p)?;
+            let goal = c::tree::and_prop(
+                T::Pi {
+                    domain: test.clone(),
+                    body: Box::new(both.clone()),
+                },
+                T::Pi {
+                    domain: Box::new(both),
+                    body: body.clone(),
+                },
+            );
+            comparison_iff(st, l, &goal)?
+        }
+        [m, less, p, greater, d] if negation(less) == Some(*p) && less == greater => {
+            let both = expand(p)?;
+            let no = c::tree::not_prop(both.clone());
+            let goal = apps(
+                c::tree::c(name, levels),
+                [(*m).clone(), no.clone(), both, no, (*d).clone()],
+            );
+            ordering_prefix(st, l, &goal)?
+        }
+        _ => return None,
+    };
+    let id = c::tree::id(st, &proof).fill(st, &slots);
+    k.has_type(st, l, &id, a).then_some(id)
+}
+
 fn component_comparisons(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
     term: &mut c::TmTree,
 ) {
-    if let Some((name, _, _)) = spine(term)
-        && name.ends_with("::equiv")
-    {
-        let id = c::tree::id(st, term);
-        if let Some(body) = k.unfold_head(st, l, &id, name) {
-            *term = c::tree::tree(st, body);
-        }
+    if let Some(body) = predicate_body(k, st, l, term) {
+        *term = body;
         return;
     }
     match term {
@@ -1178,7 +1356,7 @@ fn ordering_prefix(
     let [_, _, both, _, d] = args.as_slice() else {
         return None;
     };
-    if rec != "std::cmp::Ordering.model.rec" || !matches!(spine(both), Some(("And", _, _))) {
+    if rec != ORDERING_REC || !matches!(spine(both), Some(("And", _, _))) {
         return None;
     }
     let known = facts(st, l);
@@ -1353,7 +1531,7 @@ pub(super) fn solve(
     l: &[(String, c::LogicalTy)],
     a: &c::LogicalTy,
 ) -> Option<c::TmTree> {
-    solve_reporting(k, st, l, a, &mut None)
+    solve_reporting(k, st, l, a, None, &mut None)
 }
 
 fn solve_reporting(
@@ -1361,6 +1539,7 @@ fn solve_reporting(
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
     a: &c::LogicalTy,
+    plans: Option<&super::linear::Plans>,
     failure: &mut Option<super::linear::GaveUp>,
 ) -> Option<c::TmTree> {
     // A join often asks for precisely the guarantee just established
@@ -1484,7 +1663,7 @@ fn solve_reporting(
     // arithmetic attempt on the original goal, never a recursive one.
     let mut ignored = None;
     let failure = if changed { &mut ignored } else { failure };
-    derive_reporting(k, st, l, a, failure)
+    derive_reporting(k, st, l, a, plans, failure)
         .or_else(|| forward_step(k, st, l, a))
         .or_else(|| equality_step(k, st, l, goal.as_ref()?))
         .or_else(|| {
@@ -1609,7 +1788,11 @@ fn payload_equations(x: &c::TmTree, y: &c::TmTree, h: &c::TmTree) -> Vec<Equatio
         let motive = c::TmTree::Cases {
             s: s.clone(),
             t: Box::new(c::TmTree::Bound { i: 1 }),
-            r: Box::new(c::TmTree::Sort { u: 0 }),
+            r: Box::new(c::tree::lam(
+                c::TmTree::ShapeTy { s: s.clone() },
+                c::TmTree::Sort { u: 0 },
+            )),
+            u: 1,
             arms,
         };
         let refl = apps(c::tree::c("Eq.refl", &[1]), [u.clone(), xi.clone()]);
@@ -2611,7 +2794,7 @@ pub(super) fn derive(
     l: &[(String, c::LogicalTy)],
     a: &c::LogicalTy,
 ) -> Option<c::TmTree> {
-    derive_reporting(k, st, l, a, &mut None)
+    derive_reporting(k, st, l, a, None, &mut None)
 }
 
 fn derive_reporting(
@@ -2619,6 +2802,7 @@ fn derive_reporting(
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
     a: &c::LogicalTy,
+    plans: Option<&super::linear::Plans>,
     failure: &mut Option<super::linear::GaveUp>,
 ) -> Option<c::TmTree> {
     let Some(goal) = &prop_of(st, a) else {
@@ -2634,18 +2818,21 @@ fn derive_reporting(
     }
     // After a constructor rewrite an equivalence may reduce to a
     // reflexive equality. Unfold once and let conversion check the proof.
-    if let Some((name, _, _)) = spine(goal)
-        && name.ends_with("::equiv")
-        && let id = c::tree::id(st, goal)
-        && let Some(body) = k.unfold_head(st, l, &id, name)
-        && let Some(proof) = reflexivity(k, st, l, &c::tree::tree(st, body))
+    if let Some(body) = predicate_body(k, st, l, goal)
+        && let Some(proof) = reflexivity(k, st, l, &body)
     {
         return Some(proof);
     }
+    // Preserve the plan store on mandatory subgoals. Keep speculative
+    // alternatives (including either side of Or) on ordinary derive.
+    let required = |st: &mut Store, t: &c::TmTree| {
+        let ty = prop(st, t);
+        derive_reporting(k, st, l, &ty, plans, &mut None)
+    };
     // A goal under a `let` is its body at the value.
     if let c::TmTree::LetE { value, body, .. } = goal {
         let goal = super::holes::instantiate(body, value);
-        return derive_t(k, st, l, &goal);
+        return required(st, &goal);
     }
     // `!p` where `p`, a `match` on a known value, is `False` there: a
     // catch-all arm's fact that its value missed an earlier pattern
@@ -2664,7 +2851,7 @@ fn derive_reporting(
     if spine(goal).is_some_and(|(h, _, _)| h.ends_with(".rec"))
         && let Some(arm) = reduce_head(k, st, l, goal)
     {
-        return derive_t(k, st, l, &arm);
+        return required(st, &arm);
     }
     // Kernel::first_same prefers identical IDs over conversion, with
     // original premises preceding projections and reflected facts.
@@ -2674,6 +2861,7 @@ fn derive_reporting(
     }
     let known = &facts(st, l);
     if let Some(t) = fact_from(k, st, l, id, known)
+        .or_else(|| direct_match(k, st, l, id, known))
         .or_else(|| equation(k, st, l, goal))
         .or_else(|| reflect(k, st, l, goal, known))
         .or_else(|| bool_branch(k, st, l, goal))
@@ -2711,7 +2899,7 @@ fn derive_reporting(
     {
         return Some(t);
     }
-    let mut linear = |st: &mut Store| match super::linear::prove(k, st, l, goal) {
+    let mut linear = |st: &mut Store| match super::linear::prove_with(k, st, l, goal, plans) {
         Ok(p) => Some(p),
         Err(why) => {
             *failure = Some(why);
@@ -2737,8 +2925,8 @@ fn derive_reporting(
         ("Int.le" | "Int.lt", [_, _]) => linear(st),
         ("Nat.le", [x, y]) => order(k, st, l, x, y, ORDER_DEPTH, known).or_else(|| linear(st)),
         ("And", [p, q]) => {
-            let hp = derive_t(k, st, l, p)?;
-            let hq = derive_t(k, st, l, q)?;
+            let hp = required(st, p)?;
+            let hq = required(st, q)?;
             Some(apps(
                 konst("And.intro"),
                 [(*p).clone(), (*q).clone(), hp, hq],
@@ -4523,20 +4711,33 @@ impl<'p> CtorValue<'p> {
     /// recursive field under arguments.
     fn telescope(&self, j: usize) -> Option<(Vec<c::TmTree>, usize)> {
         let mut t = c::tree::embed(&self.ind.ctors[j].r#type);
+        // Count recursive fields on the declaration. Substituting first
+        // would make the parameter of Option<Option<T>> look recursive.
+        let mut declared = &t;
+        for _ in &self.params {
+            let c::TmTree::Pi { body, .. } = declared else {
+                return None;
+            };
+            declared = body;
+        }
+        let mut recursive = 0;
+        let me = konst(&self.ind.name);
+        while let c::TmTree::Pi { domain, body } = declared {
+            if spine(domain).is_some_and(|(n, _, _)| n == self.ind.name) {
+                recursive += 1;
+            } else if occurs(&me, domain) {
+                return None;
+            }
+            declared = body;
+        }
         for a in &self.params {
             let c::TmTree::Pi { body, .. } = t else {
                 return None;
             };
             t = super::holes::instantiate(&body, a);
         }
-        let (mut fields, mut recursive) = (vec![], 0);
-        let me = konst(&self.ind.name);
+        let mut fields = vec![];
         while let c::TmTree::Pi { domain, body } = t {
-            if spine(&domain).is_some_and(|(n, _, _)| n == self.ind.name) {
-                recursive += 1;
-            } else if occurs(&me, &domain) {
-                return None;
-            }
             fields.push(*domain);
             t = *body;
         }
@@ -4774,7 +4975,11 @@ fn variant_decider(x: &c::TmTree, y: &c::TmTree, z: c::TmTree) -> Option<c::TmTr
     Some(c::TmTree::Cases {
         s: s.clone(),
         t: Box::new(z),
-        r: Box::new(c::tree::bool_ty()),
+        r: Box::new(c::tree::lam(
+            c::TmTree::ShapeTy { s: s.clone() },
+            c::tree::bool_ty(),
+        )),
+        u: 1,
         arms,
     })
 }
@@ -5357,12 +5562,481 @@ fn absurd(
     None
 }
 
+#[test]
+fn abstraction_counts_record_fields_but_not_enum_alternatives() {
+    use c::{ShapeTree as S, TmTree as T};
+    let target = c::tree::var("P");
+    let proof = |prop: T| S::Proof {
+        prop: Box::new(prop),
+    };
+    let shape = |before: T, after: T| {
+        let x = S::Scalar {
+            r#type: Box::new(T::Bound { i: 0 }),
+        };
+        let variants = ["A", "B"].map(|name| {
+            let fields = vec![("x".into(), x.clone()), ("p".into(), proof(after.clone()))];
+            (
+                name.into(),
+                S::Record {
+                    name: name.into(),
+                    fields,
+                },
+            )
+        });
+        let choice = S::Enum {
+            name: "Choice".into(),
+            variants: variants.into(),
+        };
+        T::ShapeTy {
+            s: S::Record {
+                name: "Outer".into(),
+                fields: vec![("first".into(), proof(before)), ("next".into(), choice)],
+            },
+        }
+    };
+    // Both alternatives see the outer first field and their own x.
+    // The existing reference to the first field keeps its binder.
+    assert_eq!(
+        abstract_term(&shape(target.clone(), target.clone()), &target, 1),
+        Some(shape(T::Bound { i: 1 }, T::Bound { i: 3 })),
+    );
+    // A match already equal to its replacement is not an occurrence.
+    let bound = |i| T::Bound { i };
+    assert!(!occurs(&bound(2), &shape(target.clone(), bound(2))));
+    assert!(occurs(&bound(1), &shape(target, bound(1))));
+}
+
+/// Read a fact at a constructor already fixed by the context. This
+/// fallback never introduces a branch or guesses a constructor.
+fn read_known_facts(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::TmTree,
+    plans: Option<&super::linear::Plans>,
+) -> Option<c::TmTree> {
+    // a fact that opens with a definition (a match on a value it names)
+    // is read with it
+    let props: Vec<(String, c::TmTree)> = l
+        .iter()
+        .filter(|(_, b)| matches!(b, c::LogicalTy::Ty { .. }))
+        .filter_map(|(x, b)| Some((x.clone(), zeta_head(prop_of(st, b)?))))
+        .collect();
+    known_matches(k, st, l, goal, &props, plans)
+        .or_else(|| known_snapshots(k, st, l, goal, &props, plans))
+        .or_else(|| returned_match(k, st, l, goal, &props))
+}
+
+/// A written match may be on a call result. For example, replace gives
+/// M[result] = M[old]. Transport just the match predicate on M[old]
+/// across that one equation. No equality closure or recursive search.
+fn returned_match(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::TmTree,
+    props: &[(String, c::TmTree)],
+) -> Option<c::TmTree> {
+    use c::TmTree as T;
+    let selector = match spine(goal) {
+        Some(("Eq", [1], a)) => match a.as_slice() {
+            [_, T::Cases { t, .. }, b] if **b == bool_const(true) => Some(t.as_ref()),
+            _ => None,
+        },
+        _ => None,
+    };
+    let known = facts(st, l);
+    let wanted = prop(st, goal);
+    for (name, fact) in props {
+        let Some((rec, [1], args)) = spine(fact) else {
+            continue;
+        };
+        let Some(model @ T::Model { t, .. }) = args.last().copied() else {
+            continue;
+        };
+        if !rec.ends_with(".rec") {
+            continue;
+        }
+        let proof = c::tree::var(name);
+        if selector == Some(t.as_ref())
+            && let Some(p) = tag_certificate(goal, fact, proof.clone())
+            && has_type(k, st, l, &p, &wanted)
+        {
+            return Some(p);
+        }
+        for (h, eq) in &known {
+            let Some(("Eq", [1], a)) = spine(eq) else {
+                continue;
+            };
+            let &[ty, left, right] = a.as_slice() else {
+                continue;
+            };
+            let new = beta_head(left.clone());
+            let T::Model { t: result, .. } = &new else {
+                continue;
+            };
+            if beta_head(right.clone()) != *model || new == *model {
+                continue;
+            }
+            let pred = abstract_term(fact, model, 0)?;
+            let moved = super::holes::instantiate(&pred, &new);
+            let p = transport(
+                ty,
+                left,
+                right,
+                h,
+                abstract_term(fact, model, 1)?,
+                proof.clone(),
+            );
+            if selector == Some(result.as_ref())
+                && let Some(q) = tag_certificate(goal, &moved, p.clone())
+                && has_type(k, st, l, &q, &wanted)
+            {
+                return Some(q);
+            }
+            if let Some((q, _)) = known_values(&known, &p, &moved)
+                && has_type(k, st, l, &q, &wanted)
+            {
+                return Some(q);
+            }
+        }
+    }
+    None
+}
+
+/// A source union match selects one variant using a proof of its tag.
+/// The source predicate reads the model and Core reads the snapshot.
+/// Reuse the written tag test with identity proofs in place of its
+/// boolean literals. No arm is searched. The kernel checks that the
+/// given predicate really is that same test, including every payload.
+fn tag_certificate(goal: &c::TmTree, fact: &c::TmTree, proof: c::TmTree) -> Option<c::TmTree> {
+    use c::TmTree as T;
+    fn identity(arm: &T) -> Option<T> {
+        if let T::Lam { domain, body } = arm {
+            return Some(c::tree::lam((**domain).clone(), identity(body)?));
+        }
+        if *arm != bool_const(true) && *arm != bool_const(false) {
+            return None;
+        }
+        Some(c::tree::lam(
+            c::tree::eq(konst("Bool"), arm.clone(), bool_const(true)),
+            T::Bound { i: 0 },
+        ))
+    }
+    let (_, _, args) = spine(goal)?;
+    let T::Cases { s, t, arms, .. } = args[1] else {
+        return None;
+    };
+    let T::Var { x } = t.as_ref() else {
+        return None;
+    };
+    let family = c::tree::lam(
+        T::ShapeTy { s: s.clone() },
+        T::Pi {
+            domain: Box::new(abstract_var(fact, x, 0)?),
+            body: Box::new(abstract_var(goal, x, 1)?),
+        },
+    );
+    let tag = T::Cases {
+        s: s.clone(),
+        t: t.clone(),
+        r: Box::new(family),
+        u: 0,
+        arms: arms.iter().map(identity).collect::<Option<_>>()?,
+    };
+    Some(c::tree::app(tag, proof))
+}
+
+/// `t` with each model and case analysis of a value written out computed
+/// (its head reduced): what a fact at a variant says of it.
+fn computed_values(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    t: &c::TmTree,
+) -> c::TmTree {
+    let written = |u: &c::TmTree| matches!(u, c::TmTree::Variant { .. } | c::TmTree::Record { .. });
+    let t = zeta_head(beta_head(t.clone()));
+    match &t {
+        c::TmTree::Model { t: v, .. } | c::TmTree::Cases { t: v, .. } if written(v) => {
+            match reduce_head(k, st, l, &t) {
+                Some(r) if r != t => computed_values(k, st, l, &r),
+                _ => t,
+            }
+        }
+        c::TmTree::App { f, a } => {
+            let (f, a) = (computed_values(k, st, l, f), computed_values(k, st, l, a));
+            let t = beta_head(c::TmTree::App {
+                f: Box::new(f),
+                a: Box::new(a),
+            });
+            // a projection or match of what is now a value written out
+            // computes too
+            let eliminates = spine(&t).is_some_and(|(h, _, args)| {
+                (h == "PSigma.fst" || h == "PSigma.snd" || h.ends_with(".rec"))
+                    && args.last().is_some_and(|v| constructor_headed(v))
+            });
+            match eliminates.then(|| reduce_head(k, st, l, &t)).flatten() {
+                Some(r) if r != t => computed_values(k, st, l, &r),
+                _ => t,
+            }
+        }
+        _ => t,
+    }
+}
+
+/// `let x := v; b` at its head as `b[v]`, the definitions it opens with
+/// read in.
+fn zeta_head(t: c::TmTree) -> c::TmTree {
+    let mut t = t;
+    while let c::TmTree::LetE { value, body, .. } = &t {
+        t = super::holes::instantiate(body, value);
+    }
+    t
+}
+
+/// The goal from a fact that matches on a value an equation in scope
+/// fixes (`logic.match.refine`), at that value and computed to its arm,
+/// in place of the fact: a match on `M[x]` where `x = C(y)` and `y = D`
+/// are known (a run-time match's arms) is the arm at `C(D)`. The fact
+/// leaves the scope, so each is read so once.
+fn known_matches(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::TmTree,
+    props: &[(String, c::TmTree)],
+    plans: Option<&super::linear::Plans>,
+) -> Option<c::TmTree> {
+    let known = facts(st, l);
+    for (h, fact) in props.iter().rev() {
+        let Some((g, f)) = read_match(k, st, l, &known, h, fact) else {
+            continue;
+        };
+        let n = fresh(l, &["$known"]);
+        let y = format!("$known{n}");
+        let mut inner: Vec<_> = l.iter().filter(|(x, _)| x != h).cloned().collect();
+        inner.push((y.clone(), prop(st, &f)));
+        let wanted = prop(st, goal);
+        let p = solve_reporting(k, st, &inner, &wanted, plans, &mut None)?;
+        return Some(c::tree::app(
+            c::TmTree::Lam {
+                domain: Box::new(f),
+                body: Box::new(abstract_var(&p, &y, 0)?),
+            },
+            g,
+        ));
+    }
+    None
+}
+
+/// The fact `h : fact`, a match on a value that equations of `known` fix,
+/// at that value and computed to its arm: its proof and proposition.
+/// `None` if `fact` is no match or does not compute.
+fn read_match(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    known: &[(c::TmTree, c::TmTree)],
+    h: &str,
+    fact: &c::TmTree,
+) -> Option<(c::TmTree, c::TmTree)> {
+    if !spine(fact).is_some_and(|(r, lv, _)| r.ends_with(".rec") && lv == [1]) {
+        return None;
+    }
+    let (mut g, mut f) = (c::TmTree::Var { x: h.to_owned() }, fact.clone());
+    let mut moved = false;
+    // each round reads one more known value, then computes
+    for _ in 0..MATCH_ROUNDS {
+        let read = known_values(known, &g, &f);
+        let read_any = read.is_some();
+        if let Some((g2, f2)) = read {
+            (g, f) = (g2, f2);
+        }
+        match reduce_head(k, st, l, &f) {
+            Some(r) if r != f => {
+                f = r;
+                moved = true;
+            }
+            _ if read_any => {}
+            _ => break,
+        }
+    }
+    moved.then_some((g, f))
+}
+
+/// The goal from a fact that mentions a run-time value's snapshot `x` that
+/// an equation in scope fixes to a value written out, `x = V(..)` (a
+/// match's arm): the fact at `V(..)`, its models and case analyses of it
+/// computed ([`computed_values`]), in place of the fact. The fact leaves
+/// the scope, so each is read so once.
+fn known_snapshots(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::TmTree,
+    props: &[(String, c::TmTree)],
+    plans: Option<&super::linear::Plans>,
+) -> Option<c::TmTree> {
+    let known: Vec<(c::TmTree, c::TmTree)> = facts(st, l)
+        .into_iter()
+        .filter(|(_, b)| {
+            matches!(spine(b), Some(("Eq", [1], args)) if matches!(
+                args.as_slice(),
+                [_, c::TmTree::Var { x }, c::TmTree::Variant { .. } | c::TmTree::Record { .. }]
+                    if matches!(c::kernel::lookup(l, x.as_str()), Some(c::LogicalTy::Snap { .. }))
+            ))
+        })
+        .collect();
+    if known.is_empty() {
+        return None;
+    }
+    // not the equations themselves
+    let is_known = |h: &str| {
+        known
+            .iter()
+            .any(|(p, _)| matches!(p, c::TmTree::Var { x } if x == h))
+    };
+    for (h, fact) in props.iter().rev() {
+        if is_known(h) {
+            continue;
+        }
+        let g = c::TmTree::Var { x: h.clone() };
+        let Some((g, f)) = known_values(&known, &g, fact) else {
+            continue;
+        };
+        let f = computed_values(k, st, l, &f);
+        let n = fresh(l, &["$known"]);
+        let y = format!("$known{n}");
+        let mut inner: Vec<_> = l.iter().filter(|(x, _)| x != h).cloned().collect();
+        inner.push((y.clone(), prop(st, &f)));
+        let wanted = prop(st, goal);
+        let p = solve_reporting(k, st, &inner, &wanted, plans, &mut None)?;
+        return Some(c::tree::app(
+            c::TmTree::Lam {
+                domain: Box::new(f),
+                body: Box::new(abstract_var(&p, &y, 0)?),
+            },
+            g,
+        ));
+    }
+    None
+}
+
+/// The fact `f`, proved by `g`, at the constructor's value `v` of each
+/// variable `x` it mentions that a fact `x = v` of `known` gives, along
+/// `x = v` ([`forward`]); `None` if it mentions none.
+fn known_values(
+    known: &[(c::TmTree, c::TmTree)],
+    g: &c::TmTree,
+    f: &c::TmTree,
+) -> Option<(c::TmTree, c::TmTree)> {
+    let (mut g, mut f) = (g.clone(), f.clone());
+    let mut changed = false;
+    for (h, b) in known {
+        let Some(("Eq", [1], args)) = spine(b) else {
+            continue;
+        };
+        let [ty, c::TmTree::Var { x }, v] = args.as_slice() else {
+            continue;
+        };
+        if v.any_var(&|y| y == x) || !constructor_headed(v) || !f.any_var(&|y| y == x) {
+            continue;
+        }
+        let Some(body) = abstract_var(&f, x, 1) else {
+            continue;
+        };
+        let var = c::TmTree::Var { x: x.clone() };
+        g = forward(ty, &var, v, h, body, g);
+        f = f.subst(&[(x.clone(), (*v).clone())]);
+        changed = true;
+    }
+    changed.then_some((g, f))
+}
+
+/// How many known values [`known_matches`] reads into one fact.
+const MATCH_ROUNDS: usize = 4;
+
+/// Read an already determined arm using the facts the ordinary lookup
+/// has built. Project its conjunctions only for this comparison. A miss
+/// adds no facts to the context and starts no recursive search.
+fn direct_match(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: c::Tm,
+    known: &Facts,
+) -> Option<c::TmTree> {
+    for (p, f) in known {
+        let c::TmTree::Var { x } = p else { continue };
+        let Some((proof, arm)) = read_match(k, st, l, known, x, f) else {
+            continue;
+        };
+        let mut parts = Vec::new();
+        split_fact(proof, arm, 3, &mut parts);
+        let ids: Vec<_> = parts.iter().map(|(_, t)| c::tree::id(st, t)).collect();
+        if let Some(i) = k.first_same(st, l, &goal, &ids.iter().collect::<Vec<_>>()) {
+            return Some(parts.swap_remove(i).0);
+        }
+    }
+    None
+}
 #[cfg(test)]
 mod comparison_tests {
     use super::*;
     use c::TmTree as T;
     use c::tree::{and_prop, eq, id, lam, not_prop, var};
     use proverb_core::proof_kernel::{Ctor, Inductive, Term};
+
+    #[test]
+    fn predicate_search_depends_on_transparency_and_saturation_even_on_first_use() {
+        let mut program = c::prelude().clone();
+        let sort = || Box::new(Term::Sort { level: 0 });
+        for (name, opaque_body) in [("test::relation", false), ("test::equiv", true)] {
+            program
+                .definitions
+                .push(proverb_core::proof_kernel::Definition {
+                    name: name.into(),
+                    r#type: Term::Pi {
+                        domain: sort(),
+                        body: sort(),
+                    },
+                    value: Term::Lam {
+                        domain: sort(),
+                        body: Box::new(Term::Bound { index: 0 }),
+                    },
+                    opaque_body,
+                });
+        }
+        for cached in [false, true] {
+            let st = &mut c::new_store();
+            let k = if cached {
+                c::kernel::Admission::new_after(st, &program, &program).finish()
+            } else {
+                c::kernel::Kernel::new(st, &program)
+            };
+            assert!(k.admission_error().is_none());
+            let order = apps(konst("Int.le"), [var("x"), var("x")]);
+            let mut arithmetic = order.clone();
+            let int = prop(st, &konst("Int"));
+            component_comparisons(&k, st, &[("x".into(), int)], &mut arithmetic);
+            assert_eq!(arithmetic, order);
+            let same = eq(konst("Nat"), c::tree::nat(1), c::tree::nat(1));
+            let call = |name| apps(konst(name), [same.clone()]);
+            let transparent = call("test::relation");
+            let opaque = call("test::equiv");
+            let mut g = and_prop(transparent.clone(), opaque.clone());
+            component_comparisons(&k, st, &[], &mut g);
+            assert_eq!(g, and_prop(same.clone(), opaque.clone()));
+            assert!(!k.transparent_predicate(st, "test::relation", 0));
+            assert!(!k.transparent_predicate(st, "test::relation", 2));
+            let target = prop(st, &transparent);
+            let proof = derive(&k, st, &[], &target).expect("reflexive predicate");
+            assert!(has_type(&k, st, &[], &proof, &target));
+            let closed = prop(st, &opaque);
+            assert!(derive(&k, st, &[], &closed).is_none());
+        }
+    }
 
     #[test]
     fn written_proof_must_use_the_named_fact() {
@@ -5377,9 +6051,9 @@ mod comparison_tests {
         ];
         // Automatic search would choose the newer fact instead.
         let given = id(st, &var("given"));
-        assert_eq!(solve_id(hole, &k, st, &l, &goal), Ok(given));
+        assert_eq!(solve_id(None, hole, &k, st, &l, &goal), Ok(given));
         l[0].1 = prop(st, &konst("Nat"));
-        assert_eq!(solve_id(hole, &k, st, &l, &goal), Err(None));
+        assert_eq!(solve_id(None, hole, &k, st, &l, &goal), Err(None));
     }
 
     #[test]
@@ -5421,14 +6095,17 @@ mod comparison_tests {
         let goal = prop(st, &le);
         for procedure in [None, Some(Procedure::Linear)] {
             assert_eq!(
-                solve_id(request(1, procedure), &k, st, &l, &goal),
+                solve_id(None, request(1, procedure), &k, st, &l, &goal),
                 Err(Some(GaveUp::NotImplied))
             );
         }
         // A failed conjunct runs arithmetic, but does not explain
         // failure at the enclosing conjunction.
         let both = prop(st, &and_prop(le, konst("True")));
-        assert_eq!(solve_id(request(2, None), &k, st, &l, &both), Err(None));
+        assert_eq!(
+            solve_id(None, request(2, None), &k, st, &l, &both),
+            Err(None)
+        );
     }
 
     #[test]
@@ -5455,6 +6132,21 @@ mod comparison_tests {
     fn final_ordering_after_equal_prefix_is_a_proof() {
         let name = "std::cmp::Ordering.model";
         let mut program = c::prelude().clone();
+        let sort = || Box::new(Term::Sort { level: 0 });
+        program
+            .definitions
+            .push(proverb_core::proof_kernel::Definition {
+                name: "test::wrap".into(),
+                r#type: Term::Pi {
+                    domain: sort(),
+                    body: sort(),
+                },
+                value: Term::Lam {
+                    domain: sort(),
+                    body: Box::new(Term::Bound { index: 0 }),
+                },
+                opaque_body: false,
+            });
         program.inductives.push(Inductive {
             name: name.into(),
             params: 0,
@@ -5521,6 +6213,40 @@ mod comparison_tests {
         let t = id(st, &proof);
         let a = prop(st, &goal);
         k.check(st, &locals, &t, &a).unwrap();
+
+        // Compare the actual proof, not just the verdict: general search
+        // can otherwise hide a candidate whose slot order is wrong.
+        let wrapped = |a, b| {
+            contract(
+                c::tree::app(konst("test::wrap"), and_prop(var(a), var(b))),
+                var("y"),
+            )
+        };
+        let target = prop(st, &wrapped("P", "Q"));
+        assert_eq!(stored_comparison(&k, st, &locals, &target), Some(t));
+        let reversed = prop(st, &wrapped("Q", "P"));
+        assert_eq!(stored_comparison(&k, st, &locals, &reversed), None);
+
+        // A written argument is mandatory even when the stored comparison
+        // shortcut can prove exactly this goal from the other premises.
+        let mut marked = locals.to_vec();
+        marked.push(("unrelated".into(), prop(st, &konst("True"))));
+        marked.push((
+            format!("{WRITTEN_FACT}7.unrelated"),
+            prop(st, &konst("True")),
+        ));
+        assert_eq!(stored_comparison(&k, st, &marked, &target), Some(t));
+        let hole = super::super::holes::written_proof(7);
+        assert_eq!(solve_id(None, hole, &k, st, &marked, &target), Err(None));
+    }
+
+    #[test]
+    fn component_slots_do_not_capture_bound_variables_or_other_holes() {
+        let st = &mut c::new_store();
+        for t in [T::Bound { i: 0 }, T::Hole { id: 0 }] {
+            let term = id(st, &t);
+            assert!(comparison_spine(st, term, &mut Vec::new()).is_none());
+        }
     }
 
     #[test]

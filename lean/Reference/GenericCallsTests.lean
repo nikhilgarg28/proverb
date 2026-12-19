@@ -151,7 +151,22 @@ def requiredMembers (methodDefault typeDefault : Bool) (items : List Tree)
   let errors := files.toList.flatMap fun f => f.errors.toList.map Prod.fst
   unless errors == expected do throw (IO.userError s!"member obligations: {errors}, expected {expected}")
 
+-- The same node number denotes a different default in the first file.
+-- Reading it there can give a plausible but wrong implementation receiver.
+def defaultInImplHead : IO Unit := do
+  let tr := node "TraitItem" [tok "Trait" "trait",tok "Ident" "Tag",node "ItemList" []]
+  let wrapper := fun name base => node "StructItem" [tok "Struct" "struct",tok "Ident" name,
+    node "Generics" [node "GenericParam" [tok "Ident" "T",tok "Eq" "=",ty base]]]
+  let other := sourceFile [tr,wrapper "Other" "bool"]
+  let impl := node "ImplItem" [tok "Impl" "impl",ty "Tag",tok "For" "for",ty "Wrap",node "ItemList" []]
+  let f := sourceFile [tr,wrapper "Wrap" "u32",impl]
+  let w := Reference.Types.build #[{ other with pkg := "other" },f]
+  let key := keyOf f (f.src.nodes 0)[1]!
+  assertThat "implementation uses the receiver declaration's default"
+    (w.instances.map (·.application.receiver) == #[Ty.adt key [.int "u32"]])
+
 def run : IO Unit := do
+  defaultInImplHead
   requiredMembers false false [] ["P0225"]
   requiredMembers false true [] ["P0225"]
   requiredMembers true false [] ["P0225"]

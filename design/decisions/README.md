@@ -70,6 +70,7 @@ when it is out of date.
 | [Proof search gets four built-in reading rules from the equivalence laws: at exact types a fact `a == b` gives `a === b` and `!(a === b)` gives `!(a == b)`; at `Equiv` types a goal `a == b` follows from `a === b` and a fact `!(a == b)` gives `!(a === b)`; each applied once](exact-equiv-search-rules.md) | 2026-12-19 02:01Z | `logic.hole.laws` (RFC 0084, D3) | — |
 | [std implements `ExactEquiv` for `Nat`, `Int`, `bool`, `()`, tuples up to 12, `List<T>`, the `Option`/`Result` models and the integer and `char` models, all in the first build; never for `f32`/`f64`; `Total<F>` when floats are built](exact-equiv-std-impls.md) | 2026-12-19 02:03Z | `gen.std.exact-equiv` (RFC 0084, D5) | — |
 | [Decision 8: explicit model relation for handwritten and derived `PartialEq`](explicit-model-relation-for-partial-eq.md) | 2026-12-15 | ch07 | D92 |
+| [Only the programmer introduces a case split on an enum or struct value](explicit-value-cases.md) | 2026-12-19 | search, Core | — |
 | [Statement facts end with their block; tail-expression facts go where the value goes; join and exit facts scoped to the join's block](fact-scopes-at-blocks-and-joins.md) | 2026-12-15 21:12Z | ch14 | D98 |
 | [fd24ae: migrate the program; no search change, no richer primitive fact](fd24ae-migrate-program.md) | 2026-12-15 23:49Z | search | D101 |
 | [`final!(p)` through a lent enum payload: a write at a payload becomes a `cases` on the value](final-through-lent-enum-payload.md) | 2026-12-15 19:06Z | Core | D85 |
@@ -148,6 +149,8 @@ when it is out of date.
 | [A pointer is used only through the built-in `p.via(&g)`/`p.via_mut(&mut g)`; no `*` on `Ptr`](pointers-used-only-through-via.md) | 2026-12-18 06:03Z-06:06Z | `ptr.via`, `place.trait` | D158 |
 | [**Prefer adding knowledge to search over elaboration or Core**; Core's `Lang.pow` removed, search fact `pow(2,n) = pow2(n)`](prefer-knowledge-in-search.md) | 2026-12-12 06:34Z | search | D60 |
 | [Primitive operations take an explicit proof `(a+b) by h`, else search; `+` on non-primitives → `std::ops::Add`](primitive-ops-take-explicit-proof.md) | 2026-12-09 | ch06, 37 | D13 |
+| [Where two places fix one parameter of a logic call differently, that they agree is an obligation discharged as a hole, as for permission indices](proof-argument-inference-agreement-obligation.md) | 2026-12-19 16:44Z | `logic.call.infer.agree` (RFC 0088, Q4) | — |
+| [The type checker finds a logic call's left-out generic arguments by matching proof arguments' written propositions; elaboration no longer matches logic calls](proof-argument-inference-in-type-checker.md) | 2026-12-19 16:37Z | `logic.call.infer`, `logic.call.infer.proposition`, `logic.call.infer.agree` (RFC 0088, Q2) | — |
 | [A proof argument sees the state at its position (M1-612); a pinned permission stays in L across jumps (M1-613)](proof-argument-sees-state-at-position.md) | 2026-12-16 07:04Z | elab, Core | D110 |
 | [`Proof` class dropped; `Assurance` has `logic fn bound(p) -> Prop`; keep `@p` only](proof-class-dropped-assurance-bound.md) | 2026-12-09 | ch05 | D20 |
 | [An unannotated proof-closure parameter takes its type from the goal's `forall`](proof-closure-parameter-type-from-goal.md) | 2026-12-16 07:34Z | ch05 | D112 |
@@ -180,7 +183,7 @@ when it is out of date.
 | [The root permission `Heap` and the Heap Corp are one type: the root's meaning (may obtain blocks from the system allocator) is the Corp's](root-heap-is-the-heap-corp.md) | 2026-12-18 21:26Z | `heap.grant` | D169 |
 | [Character snapshots preserve the full Unicode scalar invariant](scalar-validity.md) | 2026-12-19 06:05Z | text.char, types.logical.snapshot, types.logical.model, core.syntax.types, core.check.prim | — |
 | [Scope: `lend` via trusted bodyless accessors; Core finds `Scope` by language item; smallest Core, then fewest trusted fns](scope-lend-via-trusted-accessors.md) | 2026-12-13 | ch32, Core | D77 |
-| [Search splits cases on enum/struct values (outermost, ≤3 deep); dependent Core `cases` (RFC 0076)](search-splits-cases-on-values.md) | 2026-12-13 06:03Z, 09:20Z | search, Core | D74 |
+| [Search splits cases on enum/struct values (outermost, ≤3 deep); dependent Core `cases` (RFC 0076)](search-splits-cases-on-values.md) (superseded by [Explicit value cases](explicit-value-cases.md) (automatic splitting only)) | 2026-12-13 06:03Z, 09:20Z | search, Core | D74 |
 | [`union Slot<T> { Uninit, Init(T) }`; one cell permission `Grant<T, a, f>` with `slot: Snap<Slot<T>>`; the memset operation is `write_bytes`](slot-union-and-grant.md) | 2026-12-18 04:58Z-06:08Z | `heap.grant`, `mach.model` | D157 |
 | [Decision 10: source prelude unchanged; `use std::logical::pow2;`](source-prelude-unchanged-pow2.md) | 2026-12-15 | ch16 | D94 |
 | [An implementation's stake is bounded by the compiler-computed `stakes<C>`: the `C`-Shares a type owns, never counting a `Snap`, logical or proof field](stakes-bound-implementation.md) | 2026-12-18 20:39Z | `corp.trait`, `place.trait` | D166 |

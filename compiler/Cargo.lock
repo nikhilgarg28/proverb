@@ -988,6 +988,7 @@ dependencies = [
  "proverb-core",
  "proverb-erase",
  "proverb-target",
+ "proverb-work",
 ]
 
 [[package]]
@@ -997,6 +998,7 @@ dependencies = [
  "blake3",
  "num-bigint",
  "num-traits",
+ "proverb-layered",
  "proverb-store",
  "proverb-unify",
  "proverb-work",
@@ -1074,6 +1076,7 @@ name = "proverb-erase"
 version = "0.0.0"
 dependencies = [
  "blake3",
+ "hashbrown 0.17.2",
  "proverb-codegen",
  "proverb-core",
  "proverb-store",
@@ -1089,6 +1092,13 @@ version = "0.0.0"
 dependencies = [
  "proverb-syntax",
  "unicode-width",
+]
+
+[[package]]
+name = "proverb-layered"
+version = "0.0.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]
@@ -1192,6 +1202,7 @@ version = "0.0.0"
 dependencies = [
  "blake3",
  "postcard",
+ "proverb-layered",
  "proverb-resolve",
  "proverb-syntax",
  "proverb-target",

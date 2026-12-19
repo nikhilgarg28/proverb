@@ -1044,6 +1044,11 @@ pub enum Entry {
         /// A written `#` argument reserves its local before implicit lookup.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         explicit: Option<LocalId>,
+        /// For a leaf of an anonymous shared tuple, enclosing tuple types
+        /// and component positions, outermost first. A supplied place must
+        /// have the outer type and is projected along this path.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        projection: Option<Box<[(TyId, u32)]>>,
     },
 }
 
