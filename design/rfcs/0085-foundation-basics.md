@@ -19,8 +19,10 @@ the language does not give it today:
 2. **One type that holds the logical part of a value of any storable
    type.** A ghost record holds whatever was stored at a location. This RFC
    adds `Val`, an ordinary small logical type, and `Val::of<T>(v)`, which
-   encodes a value into it. One trusted lemma, `Val::of_inj`, says that
-   the encoding is injective at each type. It holds only for *storable*
+   encodes a value into it. `Val::decode(d, v)` reads a value of the type
+   back, and one trusted law, `Val::decode_of`, says decoding inverts
+   encoding, so the encoding is injective at each type (`Val::of_inj`, a
+   proved lemma). The law holds only for *storable*
    types, a structural class that excludes exactly the types Cantor's
    argument needs: functions and sets over types that mention `Val`.
 
@@ -37,8 +39,8 @@ model up to Heap":
 
 Nothing in this RFC has run, and its litmus examples are its acceptance
 criteria. Because `Val` is private, the litmus examples reach it through
-`Grant`'s snapshot, and `Val::of_inj` itself is tested in the Lean kernel's
-litmus (build step 2).
+`Grant`'s snapshot, and `Val::decode_of` and the proof of injectivity from
+it are tested in the Lean kernel's litmus (build step 2).
 
 ## Motivation
 
@@ -135,20 +137,28 @@ of the prelude that `foundation` declares, and elsewhere it is unchanged.
 use foundation::logical::Val;
 use foundation::marker::{Plain, Store};
 
-logic fn same<T: Logical + Store>(a: T, b: T, h: @(Val::of(a) === Val::of(b))) -> @(a === b) {
-    Val::of_inj(a, b, h)
+// a typed load reads its value back
+logic fn back<T: Logical + Store>(d: T, x: T) -> @(Val::decode(d, Val::of(x)) === x) {
+    Val::decode_of(d, x)
 }
+
+// `Val::of_inj(a, b, h: @(Val::of(a) === Val::of(b))) -> @(a === b)` is
+// proved from it: decode both sides of `h` with default `a`.
 ```
 
 - **`logic.val`.** `Val` is an opaque type constant of the kernel's
   prelude, not an inductive type, so nothing proves it empty or inhabited
   except through `Val::of`. It has no operations of its own, so two `Val`s
   can only be compared. `Val::of` encodes a logical value of a storable
-  type. `Val::of_inj` is the one trusted lemma: at one type, equal
-  encodings mean equal values. Encodings of values of two different types
-  are unrelated, and nothing says whether they are equal. `foundation`
-  binds `Val`, `Val::of` and `Val::of_inj` by language item, as `List` and
-  `Charter` are bound (`core.check.bound`). All three are `pub(crate)` in
+  type. `Val::decode(d, v)` reads a value of a storable type back from
+  `v`, with `d` returned when `v` is not an encoding at that type.
+  `Val::decode_of(d, x)` is the one trusted law: decoding `Val::of(x)` at
+  the same type gives `x`. Injectivity at one type (`Val::of_inj`) is a
+  lemma proved from it in `foundation`. Encodings of values of two
+  different types are unrelated, and nothing says whether they are equal.
+  `foundation` binds `Val`, `Val::of`, `Val::decode` and `Val::decode_of`
+  by language item, as `List` and `Charter` are bound
+  (`core.check.bound`). They and `Val::of_inj` are `pub(crate)` in
   `foundation`: no other package, `std` included, can name them, and no
   diagnostic names `Val`. Users see only `Store` and `Plain`.
 - **`Val` holds snapshots, never permissions.** `Val::of` takes logical
@@ -187,8 +197,8 @@ logic fn same<T: Logical + Store>(a: T, b: T, h: @(Val::of(a) === Val::of(b))) -
 - **The kernel checks storability.** The kernel cannot run a structural
   check on types that proofs compute, for example by recursion into a
   universe. So `Plain` and `Store` are kernel predicates on the first
-  universe, opaque constants of the prelude. `Val::of` and `Val::of_inj`
-  take a proof of `Store(T)`. Proofs of `Plain` and `Store` come only from
+  universe, opaque constants of the prelude. `Val::of`, `Val::decode` and
+  `Val::decode_of` take a proof of `Store(T)`. Proofs of `Plain` and `Store` come only from
   the prelude's closure facts:
   - `Store(Val)`, `Plain(Prop)`, `Plain(Nat)` and `Plain(Int)`;
   - plain implies storable;
@@ -240,7 +250,7 @@ no exchange between charters.
 
 ### Why it is consistent
 
-`Val::of_inj` and the closure facts are trusted. When the build lands,
+`Val::decode`, `Val::decode_of` and the closure facts are trusted. When the build lands,
 `design/TRUST.md` lists them as `trusted.val-encoding`, with this
 argument, and `assumed.logic` names the model below. The argument is a
 model. It is not proved in Lean.
@@ -264,8 +274,10 @@ first of them, κ₂. Then:
      plain branching, has at most κ₁ elements, because κ₁ is regular.
    - Propositions have at most one proof.
 4. For each storable type choose an injection into `Val` (the metatheory
-   has choice), and interpret `Val::of` as that injection. `Val::of_inj`
-   then holds.
+   has choice), and interpret `Val::of` as that injection. Interpret
+   `Val::decode(d, v)` as the `x` with `Val::of(x) = v` when there is one
+   (unique, by injectivity) and `d` otherwise. `Val::decode_of` then
+   holds.
 5. The model's other parts do not change: no other prelude declaration,
    trusted rule (shares, lifetimes, statics), `choose`, or opaque type
    (trait values, layouts) mentions `Val`, `Plain` or `Store`. The build
@@ -333,7 +345,7 @@ shown here.
 | `mod.std.trusted` | "a function of `std`" reads "a function of `foundation` or `std`", and "outside `std`" reads "outside them". |
 | `mod.std.pending` | Applies to `foundation` as to `std`. |
 | `mod.prelude` | The "Declared in" column names `foundation` for moved names, and the prelude inside `foundation` is defined. |
-| `core.check.bound` | "a readable declaration in `std`" and "only `std` declares language items" both read "`foundation` or `std`". `Val`, `Val::of` and `Val::of_inj` join the bound declarations. |
+| `core.check.bound` | "a readable declaration in `std`" and "only `std` declares language items" both read "`foundation` or `std`". `Val`, `Val::of`, `Val::decode` and `Val::decode_of` join the bound declarations. |
 | `types.logical.snapshot` | "`std::logical` declares" reads "`foundation::logical` declares". |
 | `logic.index.list` | "`std`'s `get`" reads "`foundation`'s `get`". |
 | `life.rules` | The lifetime rules are trusted declarations of `foundation`. |
@@ -348,7 +360,7 @@ shown here.
 | Area | Effect |
 |---|---|
 | Types and interfaces | Each moved basic has one declaration with two paths. Two new marker classes, `Plain` and `Store`, decided by the type's structure. |
-| Contracts, logic and proofs | One new trusted lemma, `Val::of_inj`, restricted to storable types, and the closure facts that prove storability in the kernel. Every type stays in the first universe, and `Val` is an ordinary generic argument. `choose` never gives back a permission from a `Val`. |
+| Contracts, logic and proofs | One new trusted law, `Val::decode_of` (with the opaque `Val::decode`), restricted to storable types, and the closure facts that prove storability in the kernel. Every type stays in the first universe, and `Val` is an ordinary generic argument. Neither `decode` nor `choose` gives back a permission from a `Val`. |
 | Ownership and permissions | References, `Asset`, `Charter` and `Share` live in `foundation`. The root permissions stay in `std`. RFC 0082's Heap keeps one stake type holding `Val`, and `Grant<T, ..>` needs `T: Store`. |
 | Erasure and runtime behavior | None. `Val` is logical and erases. |
 | Modules, compilation and caching | `foundation` is checked before `std`, per the decision `foundation-is-its-own-crate` (built as PR 300). Moving declarations changes `std`'s checked Core and the sysroot. |
@@ -388,7 +400,7 @@ shown here.
   values, and higher-order ghost state is step-indexed.
 - The Lean model of RFC 0082 (`lean/Proverb/Machine`) is written over one
   abstract value type `Values.V` with a typing relation. It does not
-  encode Proverb's types, so it neither assumes nor checks `Val::of_inj`.
+  encode Proverb's types, so it neither assumes nor checks `Val::decode_of`.
   Step 2 of the build adds that check of the closure facts' shapes.
 
 ## Unresolved questions

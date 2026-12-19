@@ -10,7 +10,7 @@
 Accept [RFC 0085](../design/rfcs/0085-foundation-basics.md): the basics that
 `foundation` needs move from `std` into it, and `std` re-exports them;
 memory's ghost records hold `Val`, one small logical type, with one trusted
-lemma that its encoding is injective at each storable type.
+law, that decoding inverts its encoding at each storable type.
 
 ## Decided in the thread (2026-12-19)
 
@@ -34,8 +34,8 @@ lemma that its encoding is injective at each storable type.
   At 19:38Z (card) also `PartialEq` and `Eq` with their impls, because
   `Option`'s model equivalence needs `T: PartialEq`. The orders, operator
   traits, lifetimes and primitive inherent methods stay in `std`.
-- **Q2. Spelling.** Recommended: `Val`, `Val::of(v)`, the lemma
-  `Val::of_inj`, and the classes `Plain` and `Store`. Alternatives: `Code`
+- **Q2. Spelling.** Recommended: `Val`, `Val::of(v)`, `Val::decode(d, v)`
+  with the law `Val::decode_of`, the proved lemma `Val::of_inj`, and the classes `Plain` and `Store`. Alternatives: `Code`
   or `Univ` for `Val`, `Storable` for `Store`. `lean/Proverb/Dyn.lean`
   already has an interpreter type `Val`, and `GenericRunLitmus.lean` a
   trait `Val`; both are internal to the Lean tree and can be renamed.
@@ -107,3 +107,8 @@ Every model is plain (`Model::M: Plain`), and a ghost set of snapshots over
 a parameter gets an inferred requirement instead of a written bound.
 
 Lean spike for Q5 (PR 324): storable trait values have a model.
+
+Owner, 22:15Z (card): typed loads need a value read back from a `Val`, which
+`choose` gives only as a proof-relevant witness. Decided: swap the trusted
+`Val::of_inj` for `Val::decode(d, v)` and its law `Val::decode_of`;
+injectivity is proved from them. Built in both kernels on PR 329.

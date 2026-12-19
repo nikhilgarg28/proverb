@@ -207,4 +207,5 @@ when it is out of date.
 | [`unfold!` = generated `f.open`; fn pointers at generics specialise in dev (RFC 0062)](unfold-generated-open-fn-pointers-specialise.md) | 2026-12-11 16:38Z | ch22, dyn | D56 |
 | [`unfold!(f(x))` is a term (one layer), usable in signatures (RFC 0046)](unfold-is-a-term.md) | 2026-12-10 | ch22 | D43 |
 | [Decision 4 reading A (uniform); `&T` non-receiver params allowed; by-value `self` like `&self`](uniform-receivers-reading-a.md) | 2026-12-15 17:29Z | ch05 | D81 |
+| [The trusted part of `Val` is a decode and its law, not injectivity: `Val::decode(d, v)` reads a value of a storable type back from `v` (default `d`), `Val::decode_of` says decoding `Val::of(x)` gives `x`, and `Val::of_inj` becomes a lemma proved from them. Typed loads read their value through `decode`](val-decode-replaces-injectivity.md) | 2026-12-19 22:15Z | `logic.val`, Core logic (kernel memory prelude) | — |
 | [Every write (`store`, `copy`, `write_bytes`) may overwrite a stored value whose ghost part is copyable (nothing linear, no Share), and faults over any other](writes-overwrite-copyable-ghost-only.md) | 2026-12-18 19:57Z | `mach.model` | D163 |

@@ -43,19 +43,22 @@ r[logic.val]
 prelude, not an inductive type. It is `Logical` and `Copy`, and it has no
 operations of its own. For any logical `T` with `T: Store`
 (`logic.store`), `Val::of(v)` encodes `v: T` as a `Val`, and
-`Val::of_inj(a, b, h: @(Val::of(a) === Val::of(b))) -> @(a === b)` holds
-for `a` and `b` of one type. Nothing relates the encodings of values of two
-different types. `Val::of` takes logical values only: a permission is
-encoded by its snapshot. `Val`, `Val::of` and `Val::of_inj` are
-declarations of the kernel's prelude, which `foundation` binds by language
-item (`core.check.bound`). All three are `pub(crate)` in `foundation`: no
-other package names them (P0102), and no diagnostic names `Val`.
-`Val::of_inj` is assumed, not proved: it is part
-of the trusted rule `trusted.val-encoding` of `design/TRUST.md`, which
-gives the model that justifies it. A value comes back out of a `Val` only
-by `choose` (`logic.choice`) from a proof that the `Val` is `Val::of(v)`
-for some `v` of a logical type the code already names, so `choose` never
-gives back a permission.
+`Val::decode(d, w)` reads a `T` back from `w: Val`, given a default `d: T`,
+and `Val::decode_of(d, x) -> @(Val::decode(d, Val::of(x)) === x)` holds.
+So `Val::of` is injective at each type; `foundation` proves this as
+`Val::of_inj(a, b, h: @(Val::of(a) === Val::of(b))) -> @(a === b)`.
+Nothing relates the encodings of values of two different types.
+`Val::of` takes logical values only: a permission is encoded by its
+snapshot, and `Val::decode` gives back a snapshot. `Val`, `Val::of`,
+`Val::decode` and `Val::decode_of` are declarations of the kernel's
+prelude, which `foundation` binds by language item (`core.check.bound`).
+They and `Val::of_inj` are `pub(crate)` in `foundation`: no other package
+names them (P0102), and no diagnostic names `Val`. `Val::decode` and
+`Val::decode_of` are assumed, not proved: they are part of the trusted
+rule `trusted.val-encoding` of `design/TRUST.md`, which gives the model
+that justifies them. A value comes back out of a `Val` only through
+`Val::decode` at a logical type the code already names, so it never gives
+back a permission.
 
 r[logic.store]
 `foundation::marker::Plain` and `foundation::marker::Store` are marker
