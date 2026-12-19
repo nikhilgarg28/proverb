@@ -33,8 +33,8 @@ Heap. An allocator (chapter 9's `Allocator` trait, revised) hands out
 `Raw<a, n>`: Heap `Bytes` whose origin names the allocator that takes
 them back. `Box<T, A>` turns
 whole `Bytes` into a `Grant<T, a, 1>` by an exchange in Heap's books, as
-RFC 0082's `try_alloc` does today. `Vec<T, A>` needs a range of cells,
-which waits for RFC 0082's Q4.
+RFC 0082's `try_alloc` does today. `Vec<T, A>` holds a range of cells,
+`Grants<T, a, n, 1>`, the range permission RFC 0082 left as Q4.
 
 A container stores no allocator (the owner's decision, 2026-12-19). There
 is one `Box<T, A = Global>` and one `Vec<T, A = Global>`. Every call that
@@ -211,9 +211,9 @@ public. It keeps the `Born` record and the whole born stake inside, so
 `Heap::release` gives back exactly the `Fresh` that was adopted.
 `into_grant` needs the cell to fill the block exactly, and leaves the
 rest of what `Bytes` held in `Spent`, so `from_grant` returns the whole
-block and never a smaller one. Splitting `Bytes` into ranges, which an
-arena and a `Vec` need, is RFC 0082's Q4 (the range permission), and is
-not in this RFC. `Heap::adopt` needs the root permission `Heap`, as every
+block and never a smaller one. Ranges of cells, which a `Vec` needs, and
+splitting `Bytes`, which an arena needs, are below (`heap.grants`,
+RFC 0082's Q4). `Heap::adopt` needs the root permission `Heap`, as every
 allocation does (D169, `heap.grant`).
 
 ### Allocators (`mem.alloc.trait`, revised)
@@ -254,14 +254,14 @@ whole Share at the ledger asset `k` it created, and `same` is proved from
 the contradiction of two whole Shares at one asset (`perm.fungible`):
 
 ```
-// std::alloc (sketch; carving pieces from an arena's Bytes waits for Q4)
+// std::alloc (sketch; an arena carves pieces with Bytes::split_at)
 pub struct Arena<k: Asset<ArenaBook>> { /* pages, bump pointer */ whole: Share<ArenaBook, k, FULL>, ... }
 impl<k: Asset<ArenaBook>> Fungible for Arena<k> { logic fn same(a: &Self, b: &Self) -> @(..) { /* two whole Shares at k */ } }
 impl<k: Asset<ArenaBook>> Allocator for Arena<k> { logic fn id() -> AllocId { arena_id(k) } ... }
 pub fn new_arena(pages: usize) -> (k: Asset<ArenaBook>, arena: Arena<k>) needs(&Heap);
 ``` An allocator written in Proverb over
 memory it owns (an arena) hands out pieces of its own `Bytes`, which
-waits for Q4, and then keeps chapter 9's `Block` ledger beside them.
+uses `Bytes::split_at` below, and keeps chapter 9's `Block` ledger beside them.
 
 `AllocId` stays opaque (`mem.alloc.id`). `SYS` and `MMAP` are constants;
 an allocator written in Proverb takes its identity from a ledger `Asset`
@@ -367,7 +367,94 @@ a function that may fail to allocate; only `Box::new` over `Global`
 aborts.
 
 `Vec<T, A: Allocator = Global>` has the same shape, with a range of cells
-in place of one `Grant`, and waits for RFC 0082's Q4. With the allocator
+in place of one `Grant`:
+
+```
+// std::vec
+pub struct Vec<T: ?Discard, A: Allocator = Global> {
+    ptr: Ptr<T>, a: Loc, at: @(ptr.loc === a),
+    cap: usize, len: usize, fits: @(len <= cap),
+    cells: Grants<T, a, cap, 1>,
+    filled: @(forall i: Nat. i < cap ==> (i < len <==> cells.slots[i] is Init)),
+    n: Nat, sized: @(n === cap * size_of<T>()),
+    rest: Spent<a, n>, raw: Ptr<u8>, raw_at: @(raw.loc === a),
+    from: @(rest.origin() === A::id()),
+    _alloc: PhantomData<A>,
+}
+impl<T: ?Discard, A: Allocator> Vec<T, A> {
+    pub fn new() -> Self;                                    // no memory until the first push
+    pub fn try_push(&mut self, x: T) -> Result<(), T> needs(&Heap, &mut A);
+    pub fn pop(&mut self) -> Option<T>;
+    pub fn get(&self, i: usize) -> Option<&T>;               // split, read the one cell through `via`, join
+}
+impl<T: ?Discard, A: Allocator> Drop for Vec<T, A> { type NeedsMut = A; ... }
+```
+
+Growing allocates a larger block, moves the `len` filled cells into it
+with `foundation`'s typed `copy` (which carries each cell's ghost record,
+`mem.copy`), and frees the old block to `A`. A zero-sized `T` uses no
+block: `cap` is the largest `usize` and every cell is a zero-sized cell.
+
+### Ranges of cells (`heap.grants`)
+
+```
+// std::heap
+#[derive(Phantom, !Discard)]
+pub struct Grants<T: ?Discard, a: Loc, n: Nat, f: Frac> {
+    pub slots: Snap<Seq<Slot<T>>>, pub count: @(slots.len() === n),
+    ...                                   // private: one Share at stake cells<T>(a, n, f, slots)
+}
+
+impl<a: Loc, n: Nat> Bytes<a, n> {
+    // n bytes as `count` empty cells of T
+    pub fn into_grants<T: ?Discard>(self, count: Nat) -> (g: Grants<T, a, count, 1>, rest: Spent<a, n>)
+        needs(@(count * size_of<T>() === n && align_of<T>() <= self.align()))
+        gives(@(forall i: Nat. i < count ==> g.slots[i] === Slot::Uninit));
+    pub fn from_grants<T: ?Discard, m: Nat>(g: Grants<T, a, m, 1>, rest: Spent<a, n>) -> Bytes<a, n>
+        needs(@(forall i: Nat. i < m ==> g.slots[i] === Slot::Uninit));
+    // the first k bytes, and the rest at a.offset + k
+    pub fn split_at(self, k: Nat) -> (l: Bytes<a, k>, b: Loc, m: Nat, r: Bytes<b, m>)
+        needs(@(k <= n))
+        gives(@(b === a.byte(k) && m === n - k && l.align() === self.align()
+                && r.align() === align_after(self.align(), k)));
+    pub fn join<b: Loc, m: Nat>(l: Bytes<a, n>, r: Bytes<b, m>) -> Bytes<a, n + m>
+        needs(@(b === a.byte(n)));
+}
+
+pub fn split_at<T: ?Discard, a: Loc, n: Nat, f: Frac>(g: Grants<T, a, n, f>, k: Nat)
+    -> (l: Grants<T, a, k, f>, b: Loc, m: Nat, r: Grants<T, b, m, f>)
+    needs(@(k <= n))
+    gives(@(b === a.elem<T>(k) && m === n - k
+            && l.slots === g.slots.take(k) && r.slots === g.slots.drop(k)));
+pub fn join<T: ?Discard, a: Loc, n: Nat, b: Loc, m: Nat, f: Frac>(
+    l: Grants<T, a, n, f>, r: Grants<T, b, m, f>) -> (g: Grants<T, a, n + m, f>)
+    needs(@(b === a.elem<T>(n)))
+    gives(@(g.slots === l.slots ++ r.slots));
+// one cell as a range of one, and back
+pub fn single<T: ?Discard, a: Loc, f: Frac>(g: Grants<T, a, 1, f>) -> (c: Grant<T, a, f>)
+    gives(@(c.slot === g.slots[0]));
+pub fn range<T: ?Discard, a: Loc, f: Frac>(c: Grant<T, a, f>) -> (g: Grants<T, a, 1, f>)
+    gives(@(g.slots === [c.slot]));
+// halves and whole as for Grant
+```
+
+`Grants<T, a, n, f>` is the right to `n` consecutive cells of `T` from
+`a`, at fraction `f`, with `slots` saying which hold values. It is one
+Share in Heap's books, at a stake `cells<T>(a, n, f, slots)` that is the
+join of the `n` single-cell stakes, so every function above is an
+`exchange` that keeps the books, proved once from the Heap's laws. A
+`Vec` reads or writes cell `i` by `split_at(i)`, `split_at(1)`, `single`,
+`via` or `via_mut`, then the inverse, and all of that erases.
+
+Cell `i` is at `a.elem<T>(i)`, the machine model's `Loc.elem`
+(offset `a.offset + i * size_of<T>()`, cell `a.cell + i`). The split
+results' address and count are bound by name and tied by a fact, since
+RFC 0080 allows only variables, constants and literals as logical type
+arguments. `Bytes::split_at` keeps the left part's alignment and gives
+the right part `align_after(al, k)`, the largest power of two dividing
+both `al` and `k`, so an arena can carve aligned pieces from one block.
+
+With the allocator
 naming its Corp as an associated type (`type Corp: Corp = Heap`,
 `issues/containers-generic-over-corp.md`), the same `needs(&mut A)` later
 carries the Corp too.
@@ -383,6 +470,7 @@ carries the Corp too.
 | `mem.alloc.trait` | `litmus/allocator/mmap-allocator.accept.prvb`, `litmus/allocator/free-to-other-allocator.reject.prvb` |
 | `mem.alloc.sys` | `litmus/allocator/box-new-in.accept.prvb`, `litmus/allocator/free-to-other-allocator.reject.prvb` |
 | `mem.containers` | `litmus/allocator/box-new-in.accept.prvb`, `litmus/allocator/box-not-allocator.reject.prvb`, `litmus/allocator/box-drop-without-arena.reject.prvb` |
+| `heap.grants` | `litmus/allocator/grants-split-join.accept.prvb`, `litmus/allocator/grants-split-past-end.reject.prvb`, `litmus/allocator/grants-one-cell.accept.prvb`, `litmus/allocator/grants-join-not-adjacent.reject.prvb` |
 | `fn.contract.ambient` | `litmus/allocator/global-is-ambient.accept.prvb`, `litmus/allocator/heap-not-ambient.reject.prvb`, `litmus/allocator/ambient-with-private-field.reject.prvb` |
 
 Accepting this flips one decided example: `litmus/machine/birth-corp-binding.accept.prvb`
@@ -417,7 +505,7 @@ shown here.
 | Types and interfaces | `Box` and `Vec` gain an allocator parameter with a default, so `Box<T>` keeps its meaning. `Allocator` becomes `Fungible` and gains a per-type `id`; its methods keep `&mut self`. `Ambient` is a new derived marker. |
 | Contracts | Container calls and `Drop` impls need `&mut A`. An ambient entry is made at the call when the caller holds none (`fn.contract.ambient`). |
 | Contracts, logic and proofs | `adopt` and `release` are proved from each Corp's `born_ok` and `retire_ok`; no new obligation for Corp authors. |
-| Ownership and permissions | `Fresh`, `Born` and `Spent` are new sealed, linear permissions. A Corp's Shares come only from `adopt`. `Bytes` becomes public. |
+| Ownership and permissions | `Fresh`, `Born`, `Spent` and `Grants` are new sealed, linear permissions; `Grants` answers RFC 0082's Q4. A Corp's Shares come only from `adopt`. `Bytes` becomes public. |
 | Erasure and runtime behavior | `Fresh`, `Bytes`, `Block` and `Grant` erase. Every box is one pointer at run time, whatever its allocator; the allocator is passed to the calls that use it. |
 | Modules, compilation and caching | `adopt` and `release` are restricted to the Corp's module, as `env.birth` is. |
 | C interoperability | Any module's trusted declaration may give or take `Fresh`; none may give a Corp's Share. `birth-corp-binding.accept.prvb` (RFC 0082) becomes a rejection, and its Corp adopts instead. |
@@ -472,8 +560,11 @@ Listed with recommendations in `issues/allocators-feed-the-heap.md`:
   allocating or freeing call and `Drop` take it through `needs(&mut A)`.
 - **D4.** `Ambient` as a derived marker trait (recommended), or a
   `#[lang]` exception for `Global` alone.
+- **D5 (RFC 0082's Q4).** The range permission: `Grants<T, a, n, f>` with
+  `Seq` state, split and joined by index (recommended), a ghost sequence
+  of single `Grant`s, or `Bytes` ranges only.
 
 Build order after acceptance: the Lean model (fresh blocks, `adopt`,
 `release`, their proofs from `born_ok`/`retire_ok`), then `foundation`,
-then `std::heap` (`Bytes`, `Heap::adopt`, `System`), then `Box`. `Vec`
-follows RFC 0082's Q4.
+then `std::heap` (`Bytes`, `Grants`, `Heap::adopt`, `System`), then `Box`
+and `Vec`.

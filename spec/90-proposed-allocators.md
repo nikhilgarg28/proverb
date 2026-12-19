@@ -46,3 +46,17 @@ for a public, zero-sized struct whose fields are all public, which is
 `needs` entry of type `T`, `&T` or `&mut T` with `T: Ambient`, that the
 caller's scope does not hold, is filled with a value of `T` made at the
 call, which ends after it. `std::alloc::Global` is ambient.
+
+r[heap.grants]
+`std::heap::Grants<T, a, n, f>` is the right to `n` consecutive cells of
+`T` from `a`, at fraction `f`; its `slots`, a sequence of length `n`, say
+which hold values. Cell `i` is at `a.elem<T>(i)`. `Bytes::into_grants`
+turns `n` bytes into `count` empty cells when `count * size_of<T>()` is `n`
+and `T`'s alignment fits the block's, leaving a `Spent`; `from_grants`
+needs every cell empty. `split_at(g, k)` needs `k <= n` and gives the first
+`k` cells and the rest at `a.elem<T>(k)`, with the sequence split at `k`;
+`join` needs the second range to start where the first ends, and
+concatenates. `single` and `range` turn a range of one into a `Grant` and
+back. `Bytes::split_at(k)` needs `k <= n`; the right part starts at
+`a.byte(k)`, with alignment the largest power of two dividing both the
+block's alignment and `k`.

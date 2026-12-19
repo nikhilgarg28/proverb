@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** `Box` and `Vec` over an allocator; RFC 0082 build step 1e (environment and allocator binding)
-- **Rules:** `env.fresh`, `corp.adopt`, `env.birth`, `heap.bytes`, `mem.alloc.trait`, `mem.containers`, `fn.contract.ambient`
+- **Rules:** `env.fresh`, `corp.adopt`, `env.birth`, `heap.bytes`, `mem.alloc.trait`, `mem.containers`, `fn.contract.ambient`, `heap.grants`
 
 ## Question
 
@@ -18,6 +18,7 @@ trusted declaration gives a `Fresh` block, a Corp adopts it, and `Box` and
 | D1 | Memory reaches a Corp only through `adopt`, or RFC 0082's trusted Share-giving declarations stay as a second way | Only through `adopt`: one path, and `env.birth` no longer states facts about a Corp's books |
 | D2 | `Allocator` methods keep `&mut self`, or move to `&self` | Keep `&mut self`: the first version has no interior mutability; `&self` needs the RFC that adds it |
 | D3 | Containers store their allocator, or take it through `needs` at each call | **Decided 2026-12-19:** one `Box`/`Vec` storing no allocator; allocating calls and `Drop` take `needs(&mut A)`; allocators are `Fungible` (arenas branded by their ledger asset); `Global` is ambient |
+| D5 | RFC 0082's Q4, the range permission `Vec` needs: `Grants<T, a, n, f>` with `Seq` state, a ghost sequence of single `Grant`s, or `Bytes` ranges only | `Grants`: one Share per range, so `Vec`'s proofs are per range; `Bytes::split_at` serves arenas with the same rules |
 | D4 | Ambient entries through a derived marker `Ambient`, or a `#[lang]` exception for `Global` only | `Ambient` marker: a general rule, checked at the derive, no special case |
 
 ## Log

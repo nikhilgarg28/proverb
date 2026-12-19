@@ -1,0 +1,15 @@
+//~ question: May a range of cells be split at an index and joined back, keeping its slots?
+//~ spec: heap.grants
+//~ rfc: 0090
+
+use std::heap::{Grants, split_at, join};
+
+fn round<T, a: Loc, n: Nat>(g: Grants<T, a, n, 1>, k: Nat) -> (h: Grants<T, a, n, 1>)
+    needs(@(k <= n))
+    gives(@(h.slots === g.slots))
+{
+    let (l, b, m, r) = split_at(g, k);
+    join(l, r)
+}
+
+fn main() -> u32 { 0 }

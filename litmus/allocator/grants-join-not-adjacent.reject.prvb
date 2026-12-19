@@ -1,0 +1,13 @@
+//~ question: Is joining two ranges that do not meet rejected?
+//~ spec: heap.grants
+//~ rfc: 0090
+
+use std::heap::{Grants, join};
+
+fn glue<T, a: Loc, n: Nat, b: Loc, m: Nat>(l: Grants<T, a, n, 1>, r: Grants<T, b, m, 1>) {
+    let g = join(l, r); //~ error[P0312]: cannot prove
+}
+
+fn main() -> u32 { 0 }
+
+//~ if-run: one permission would claim two blocks as if they were one
