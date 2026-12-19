@@ -1467,3 +1467,29 @@ The second uses `source_program(UNITS.len(), &SPECS[1])` from
 [the benchmark generator](../compiler/xtask/src/bench.rs). These are
 instruction counts from one run of each input and binary. They exclude
 parsing, type checking, erasure, native compilation and execution.
+
+### 2026-12-19, PR #273 after RFC 0080 step eight
+
+As of 5f2d58b8a the branch includes 10822aed1 and main through b3a44067d.
+There is one source path. For this checkpoint use the following checks
+in place of the historical deletion checklist.
+
+- [x] Keep acceptance and diagnostic comparisons separate. The driver
+  records 213 single-file and two package positive gaps. Changes to the
+  language and the corpus mean that subtracting this count from an
+  earlier snapshot does not give the number of recovered programs.
+- [x] Restore anonymous nested shared loans. Run the recovered litmus
+  under C and Cranelift and check nested borrowing through AOT and Jitter
+  with independent expected results. See M1-944.
+- [ ] Reconcile the [Charter relay examples](charter-relay-verdict.md)
+  with their intended rule. Keep the independent erased reborrow test
+  regardless of the chosen spelling. Review the mark differences in
+  M1-936 and M1-944 separately from compiler acceptance.
+- [ ] For any remaining suspected regression, identify the old positive
+  and the applicable decision. The generic tuple witness in M1-945 has
+  no recorded legacy success. Treat it as separate language work unless
+  such evidence turns up.
+
+Track reuse of typed declarations and checked results under M3 and M4.
+An unchanged executable result alone cannot establish that the driver
+skipped a stage. Use the [driver counters and differential checks](../compiler/crates/driver/README.md#repeated-test-requests).
