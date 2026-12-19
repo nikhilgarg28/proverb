@@ -3252,12 +3252,10 @@ fn convert_sig(st: &mut Store, from: &c::Ty, to: &c::Ty) -> Option<(String, c::F
     }
     let mode = |mode| c::Intrinsic::Convert { mode };
     let from = std::slice::from_ref(from);
-    let (name, sig) = match intrinsic_sig(st, "convert.proved", mode(c::OpMode::Proved), from, to) {
-        Some(x) => x,
-        None => intrinsic_sig(st, "convert", mode(c::OpMode::Wrapping), from, to)?,
-    };
-    // Named by the destination too: `$convert.u32.to.u8`.
-    Some((format!("{name}.to.{}", c::print::ty(st, to)), sig))
+    match intrinsic_sig(st, "convert.proved", mode(c::OpMode::Proved), from, to) {
+        Some(x) => Some(x),
+        None => intrinsic_sig(st, "convert", mode(c::OpMode::Wrapping), from, to),
+    }
 }
 
 /// The intrinsic an operator on primitive operands is, and the key its
@@ -3316,6 +3314,11 @@ fn intrinsic_sig(
     for u in ins {
         name.push('.');
         name.push_str(&c::print::ty(st, u));
+    }
+    // Two conversions from the same source can have different results.
+    if matches!(i, c::Intrinsic::Convert { .. }) {
+        name.push_str(".to.");
+        name.push_str(&c::print::ty(st, ret));
     }
     let params: Vec<(String, (c::Mode, c::Ty))> = ins
         .iter()
@@ -4238,7 +4241,7 @@ impl Types<'_> {
             // std's grant of the roots to the entry is a trusted erased fn
             Some(item) if item == START && f.attrs.trusted && f.body.is_none() => None,
             Some(item) if item == "ref.deref" && f.attrs.trusted && f.body.is_none() => None,
-            Some(item) => match intrinsic_of_lang_item(item) {
+            Some(item) => match intrinsic_of_lang_item(item, self.d.ty(f.ret)) {
                 Some((i, ty))
                     if f.body.is_none()
                         && matches!(
@@ -4505,7 +4508,13 @@ fn intrinsic_body(
         .as_deref()
         .and_then(|item| item.strip_prefix("intrinsic."))
         .and_then(|k| k.rsplit_once('.'))
-        .map(|(k, _)| k)
+        .map(|(k, _)| {
+            if k.starts_with("convert.wrapping.") {
+                "convert.wrapping"
+            } else {
+                k
+            }
+        })
         .expect("an intrinsic's language item");
     let ins: Vec<c::Ty> = sig.params.iter().map(|p| p.1.1.clone()).collect();
     let c::FnResult::Owned { ty: ret } = &sig.ret else {
@@ -4569,7 +4578,7 @@ fn intrinsic_body(
 /// The primitive a language item `intrinsic.<op>.<mode>.<type>` names
 /// (`mod.std.lang`, RFC 0018), with the integer type it is at; an
 /// operation with no mode leaves `<mode>` out.
-fn intrinsic_of_lang_item(item: &str) -> Option<(c::Intrinsic, t::IntTy)> {
+fn intrinsic_of_lang_item(item: &str, ret: &t::Ty) -> Option<(c::Intrinsic, t::IntTy)> {
     use c::{ArithOp as A, CmpOp as C, Intrinsic as I, OpMode as M};
     let parts: Vec<&str> = item.strip_prefix("intrinsic.")?.split('.').collect();
     let mode = |m: &str| match m {
@@ -4579,6 +4588,9 @@ fn intrinsic_of_lang_item(item: &str) -> Option<(c::Intrinsic, t::IntTy)> {
         _ => None,
     };
     let (i, ty) = match parts.as_slice() {
+        ["convert", "wrapping", ty, dst] if matches!(ret,t::Ty::Int(i) if *i == intrinsic_integer(dst)?) => {
+            (I::Convert { mode: M::Wrapping }, *ty)
+        }
         [op, m, ty] => {
             let mode = mode(m)?;
             let i = match *op {
@@ -4618,6 +4630,10 @@ fn intrinsic_of_lang_item(item: &str) -> Option<(c::Intrinsic, t::IntTy)> {
         ),
         _ => return None,
     };
+    Some((i, intrinsic_integer(ty)?))
+}
+
+fn intrinsic_integer(ty: &str) -> Option<t::IntTy> {
     use t::IntTy::*;
     let ty = match ty {
         "i8" => I8,
@@ -4634,7 +4650,7 @@ fn intrinsic_of_lang_item(item: &str) -> Option<(c::Intrinsic, t::IntTy)> {
         "usize" => Usize,
         _ => return None,
     };
-    Some((i, ty))
+    Some(ty)
 }
 
 /// The locals of a function's logic: its generic group and the names of

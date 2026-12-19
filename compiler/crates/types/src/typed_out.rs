@@ -3764,10 +3764,20 @@ impl<'a> Emit<'a> {
             K::True => t::Lit::Bool(true),
             K::False => t::Lit::Bool(false),
             K::Int => {
-                let Some((value, _)) = crate::check::int_value(text) else {
-                    return unsupported(at, "an integer literal out of range");
+                let value = match crate::check::int_value(text) {
+                    Some((value, _)) => value.to_string(),
+                    // past `u128`: a numeral of logical code, which has no
+                    // bound (the checker has refused such a literal of a
+                    // runtime type); plain decimal digits only
+                    None => {
+                        let digits: String = text.chars().filter(|c| *c != '_').collect();
+                        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+                            return unsupported(at, "an integer literal out of range");
+                        }
+                        digits.trim_start_matches('0').to_string()
+                    }
                 };
-                let sign = if negated && value != 0 { "-" } else { "" };
+                let sign = if negated && value != "0" { "-" } else { "" };
                 return Ok(t::Lit::Int(format!("{sign}{value}")));
             }
             K::Char => {
