@@ -223,8 +223,9 @@ logic fn congr<A, B, x: A, y: A>(e: @(x === y), f: A -> B) -> @(f(x) === f(y))
 logic fn subst<A, x: A, y: A>(e: @(x === y), p: A -> Prop, h: @(p(x))) -> @(p(y))
 ```
 
-A hole does not rewrite with a known equality, except that `linear` treats
-equal atoms as equal. Rewriting is asked for with `rewrite`
+A hole does not perform general equality rewriting. The exceptions are
+reading a match at a known constructor ([logic.hole.fact](#propositions-and-proofs))
+and treating equal atoms as equal in `linear`. Rewriting is asked for with `rewrite`
 ([logic.rewrite](#propositions-and-proofs)).
 
 r[logic.match.refine]
@@ -279,14 +280,34 @@ r[logic.rewrite]
 `rewrite t => u;` makes the checker compare propositions and types after
 replacing `t` by `u`, from the statement to the end of the enclosing block.
 It needs a proof of `t === u`, or of `t <==> u` when both are propositions.
-The proof follows `using` and is any proof expression; without `using` it
-is a hole.
+The proof follows `by` (`logic.rewrite.by`); without `by` it is a hole.
 
 ```
 self.free.push(idx);
 rewrite model!(self.free) => free0.push(idx);                        // a known fact
-rewrite free0.push(idx).len() => n + 1 using Seq::push_len(free0, idx);
-rewrite vals1.has(i) => vals0.has(i) && i !== idx using Map::remove_has(vals0, idx, i);
+rewrite free0.push(idx).len() => n + 1 by Seq::push_len(free0, idx);
+rewrite vals1.has(i) => vals0.has(i) && i !== idx by Map::remove_has(vals0, idx, i);
+```
+
+r[logic.rewrite.by]
+A rewrite's proof follows `by`, after its right side: `rewrite t => u by p;`.
+`p` is a proof of the form `ops.by` allows: a postfix expression whose
+value is a proof, `_`, `compute` or `linear`; `by _` means the same as no
+`by`. `prove!(P)`, `prove(P)` and `unfold!(t)` are postfix proofs, as
+calls are. A `by` after `u`, outside any bracket, is the rewrite's: never
+the proof of `u`'s outermost operation, and never taken by a construct
+that ends `u` with an open expression (a `prove!`'s proof slot, the body
+of a quantifier or a closure, the end of a range). An operation in `t` or
+`u` that takes its own proof is in parentheses with its `by`. After `p` comes `;`. `using` after the right
+side of a rewrite is an error, P0017, whose fix-it writes `by`.
+
+```
+rewrite free0.push(idx).len() => n + 1 by Seq::push_len(free0, idx);
+rewrite c => a + b by h;                    // h proves c === a + b
+rewrite p => forall |i: Nat| q(i) by h;     // h proves p <==> forall ..
+rewrite a + b => b + a by linear;           // one named procedure
+rewrite t => u by (prove!(t === u) by h);   // the inner `by` is prove!'s
+rewrite t => u using h;                     // error P0017: write `by h`
 ```
 
 r[logic.rewrite.compare]
@@ -319,6 +340,13 @@ form: a part of a `&&` fact; a side of a `||` goal; the conclusion of a
 `==>` fact whose premise is known; and a goal that holds in each case of a
 `||` fact, or in each value of a `bool` atom that a fact mentions, each
 case with the facts it decides (a `bool` equation and a `||` goal included).
+When a constructor is already known by sameness or by the current arm
+of an explicit match, a fact that matches on that value may be read at
+the determined arm. A single sameness fact relating a returned model
+to the matched model can identify that arm, as for `replace`. Search
+does not enumerate the constructors of an unknown enum or struct value.
+The programmer supplies the match or a
+fact that states the common conclusion.
 An equation between two values of an enum or struct model, after evaluation,
 is read by their constructors: between different constructors it is a
 contradiction, which proves any goal; between one constructor it gives each

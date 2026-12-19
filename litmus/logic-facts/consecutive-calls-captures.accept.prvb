@@ -2,5 +2,5 @@
 //~ spec: logic.capture, fn.contract.return
 
 logic fn model(n: Nat) -> Nat { n }
-fn keep(n: u32) -> (r: u32) gives(@(r === model(n))) { rewrite model(n) => (n) using prove!(model(n) === unfold!(model(n))); n }
+fn keep(n: u32) -> (r: u32) gives(@(r === model(n))) { rewrite model(n) => (n) by prove!(model(n) === unfold!(model(n))); n }
 fn twice(mut n: u32) -> (r: u32) gives(@(r === model(n))) { let first = keep(n); n = keep(7); first }

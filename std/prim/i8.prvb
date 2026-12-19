@@ -3,9 +3,10 @@
 // The methods of `i8`, a 8-bit integer (`types.primitive`). `i8` itself
 // is declared by `mod.std.builtin`.
 
-use std::logical::{pow, pow_int, pow2, shl, shr, count_finite, widen};
+use std::logical::{pow, pow_int, pow2, shl, shr, count_finite, widen, integer_bits, ModelOf};
 use std::ops::{
     Assurance,
+    Truncate,
     Add,
     Sub,
     Mul,
@@ -449,6 +450,124 @@ impl i8 {
     }
 }
 
+// `i8::truncate(x)` from every integer type (`ops.int.convert`, T20): the
+// value modulo 2^8, read as a `i8`, so widening a signed source extends
+// its sign. The impls are written by `cargo xtask std`, since their
+// contracts differ by the source's width.
+impl Truncate<u8> for i8 {
+    logic fn truncated(x: ModelOf<u8>) -> Int {
+        ((widen<Nat, Int>(x) + 128) % 256 + 256) % 256 - 128
+    }
+
+    #[attr(Lang { item: "intrinsic.convert.wrapping.u8.i8" })]
+    fn truncate(x: u8) -> (r: i8)
+        gives(@(r === ((widen<Nat, Int>(x) + 128) % 256 + 256) % 256 - 128));
+}
+
+impl Truncate<u16> for i8 {
+    logic fn truncated(x: ModelOf<u16>) -> Int {
+        ((widen<Nat, Int>(x) + 128) % 256 + 256) % 256 - 128
+    }
+
+    #[attr(Lang { item: "intrinsic.convert.wrapping.u16.i8" })]
+    fn truncate(x: u16) -> (r: i8)
+        gives(@(r === ((widen<Nat, Int>(x) + 128) % 256 + 256) % 256 - 128));
+}
+
+impl Truncate<u32> for i8 {
+    logic fn truncated(x: ModelOf<u32>) -> Int {
+        ((widen<Nat, Int>(x) + 128) % 256 + 256) % 256 - 128
+    }
+
+    #[attr(Lang { item: "intrinsic.convert.wrapping.u32.i8" })]
+    fn truncate(x: u32) -> (r: i8)
+        gives(@(r === ((widen<Nat, Int>(x) + 128) % 256 + 256) % 256 - 128));
+}
+
+impl Truncate<u64> for i8 {
+    logic fn truncated(x: ModelOf<u64>) -> Int {
+        ((widen<Nat, Int>(x) + 128) % 256 + 256) % 256 - 128
+    }
+
+    #[attr(Lang { item: "intrinsic.convert.wrapping.u64.i8" })]
+    fn truncate(x: u64) -> (r: i8)
+        gives(@(r === ((widen<Nat, Int>(x) + 128) % 256 + 256) % 256 - 128));
+}
+
+impl Truncate<u128> for i8 {
+    logic fn truncated(x: ModelOf<u128>) -> Int {
+        ((widen<Nat, Int>(x) + 128) % 256 + 256) % 256 - 128
+    }
+
+    #[attr(Lang { item: "intrinsic.convert.wrapping.u128.i8" })]
+    fn truncate(x: u128) -> (r: i8)
+        gives(@(r === ((widen<Nat, Int>(x) + 128) % 256 + 256) % 256 - 128));
+}
+
+impl Truncate<usize> for i8 {
+    logic fn truncated(x: ModelOf<usize>) -> Int {
+        ((widen<Nat, Int>(x) + 128) % 256 + 256) % 256 - 128
+    }
+
+    #[attr(Lang { item: "intrinsic.convert.wrapping.usize.i8" })]
+    fn truncate(x: usize) -> (r: i8)
+        gives(@(r === ((widen<Nat, Int>(x) + 128) % 256 + 256) % 256 - 128));
+}
+
+impl Truncate<i8> for i8 {
+    logic fn truncated(x: ModelOf<i8>) -> Int {
+        x
+    }
+
+    #[attr(Lang { item: "intrinsic.convert.wrapping.i8.i8" })]
+    fn truncate(x: i8) -> (r: i8) gives(@(r === x));
+}
+
+impl Truncate<i16> for i8 {
+    logic fn truncated(x: ModelOf<i16>) -> Int {
+        ((x + 128) % 256 + 256) % 256 - 128
+    }
+
+    #[attr(Lang { item: "intrinsic.convert.wrapping.i16.i8" })]
+    fn truncate(x: i16) -> (r: i8) gives(@(r === ((x + 128) % 256 + 256) % 256 - 128));
+}
+
+impl Truncate<i32> for i8 {
+    logic fn truncated(x: ModelOf<i32>) -> Int {
+        ((x + 128) % 256 + 256) % 256 - 128
+    }
+
+    #[attr(Lang { item: "intrinsic.convert.wrapping.i32.i8" })]
+    fn truncate(x: i32) -> (r: i8) gives(@(r === ((x + 128) % 256 + 256) % 256 - 128));
+}
+
+impl Truncate<i64> for i8 {
+    logic fn truncated(x: ModelOf<i64>) -> Int {
+        ((x + 128) % 256 + 256) % 256 - 128
+    }
+
+    #[attr(Lang { item: "intrinsic.convert.wrapping.i64.i8" })]
+    fn truncate(x: i64) -> (r: i8) gives(@(r === ((x + 128) % 256 + 256) % 256 - 128));
+}
+
+impl Truncate<i128> for i8 {
+    logic fn truncated(x: ModelOf<i128>) -> Int {
+        ((x + 128) % 256 + 256) % 256 - 128
+    }
+
+    #[attr(Lang { item: "intrinsic.convert.wrapping.i128.i8" })]
+    fn truncate(x: i128) -> (r: i8) gives(@(r === ((x + 128) % 256 + 256) % 256 - 128));
+}
+
+impl Truncate<isize> for i8 {
+    logic fn truncated(x: ModelOf<isize>) -> Int {
+        ((x + 128) % 256 + 256) % 256 - 128
+    }
+
+    #[attr(Lang { item: "intrinsic.convert.wrapping.isize.i8" })]
+    fn truncate(x: isize) -> (r: i8) gives(@(r === ((x + 128) % 256 + 256) % 256 - 128));
+}
+
 // The comparison traits for `i8` (`gen.std`), so that code generic in
 // `T: PartialEq` or `T: Ord` runs at `T = i8`. Each body is the primitive
 // comparison (`ops.trait.compare`): `a == b` or `a < b` on two `i8`s never
@@ -707,7 +826,7 @@ impl Shr<u32> for i8 {
     {
         rewrite Self::shr_ok(self, rhs)
             => unfold!(Self::shr_ok(self, rhs))
-            using prove!(Self::shr_ok(self, rhs) === unfold!(Self::shr_ok(self, rhs)));
+            by prove!(Self::shr_ok(self, rhs) === unfold!(Self::shr_ok(self, rhs)));
         self >> rhs
     }
 }
@@ -723,9 +842,7 @@ impl ShrAssign<u32> for i8 {
     {
         rewrite Self::shr_assign_ok(self, rhs)
             => unfold!(Self::shr_assign_ok(self, rhs))
-            using prove!(
-                Self::shr_assign_ok(self, rhs) === unfold!(Self::shr_assign_ok(self, rhs))
-            );
+            by prove!(Self::shr_assign_ok(self, rhs) === unfold!(Self::shr_assign_ok(self, rhs)));
         self = self >> rhs;
     }
 }
@@ -743,7 +860,7 @@ impl BitAnd<i8> for i8 {
     {
         rewrite Self::bitand_ok(self, rhs)
             => unfold!(Self::bitand_ok(self, rhs))
-            using prove!(Self::bitand_ok(self, rhs) === unfold!(Self::bitand_ok(self, rhs)));
+            by prove!(Self::bitand_ok(self, rhs) === unfold!(Self::bitand_ok(self, rhs)));
         self & rhs
     }
 }
@@ -759,7 +876,7 @@ impl BitAndAssign<i8> for i8 {
     {
         rewrite Self::bitand_assign_ok(self, rhs)
             => unfold!(Self::bitand_assign_ok(self, rhs))
-            using prove!(
+            by prove!(
                 Self::bitand_assign_ok(self, rhs) === unfold!(Self::bitand_assign_ok(self, rhs))
             );
         self = self & rhs;
@@ -779,7 +896,7 @@ impl BitOr<i8> for i8 {
     {
         rewrite Self::bitor_ok(self, rhs)
             => unfold!(Self::bitor_ok(self, rhs))
-            using prove!(Self::bitor_ok(self, rhs) === unfold!(Self::bitor_ok(self, rhs)));
+            by prove!(Self::bitor_ok(self, rhs) === unfold!(Self::bitor_ok(self, rhs)));
         self | rhs
     }
 }
@@ -795,7 +912,7 @@ impl BitOrAssign<i8> for i8 {
     {
         rewrite Self::bitor_assign_ok(self, rhs)
             => unfold!(Self::bitor_assign_ok(self, rhs))
-            using prove!(
+            by prove!(
                 Self::bitor_assign_ok(self, rhs) === unfold!(Self::bitor_assign_ok(self, rhs))
             );
         self = self | rhs;
@@ -815,7 +932,7 @@ impl BitXor<i8> for i8 {
     {
         rewrite Self::bitxor_ok(self, rhs)
             => unfold!(Self::bitxor_ok(self, rhs))
-            using prove!(Self::bitxor_ok(self, rhs) === unfold!(Self::bitxor_ok(self, rhs)));
+            by prove!(Self::bitxor_ok(self, rhs) === unfold!(Self::bitxor_ok(self, rhs)));
         self ^ rhs
     }
 }
@@ -831,7 +948,7 @@ impl BitXorAssign<i8> for i8 {
     {
         rewrite Self::bitxor_assign_ok(self, rhs)
             => unfold!(Self::bitxor_assign_ok(self, rhs))
-            using prove!(
+            by prove!(
                 Self::bitxor_assign_ok(self, rhs) === unfold!(Self::bitxor_assign_ok(self, rhs))
             );
         self = self ^ rhs;
@@ -870,7 +987,7 @@ impl Not for i8 {
     {
         rewrite Self::not_ok(self)
             => unfold!(Self::not_ok(self))
-            using prove!(Self::not_ok(self) === unfold!(Self::not_ok(self)));
+            by prove!(Self::not_ok(self) === unfold!(Self::not_ok(self)));
         let value = prove!(Self::not_value(self) === unfold!(Self::not_value(self)));
         !self
     }

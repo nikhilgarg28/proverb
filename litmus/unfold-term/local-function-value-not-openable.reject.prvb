@@ -1,4 +1,4 @@
 //~ question: Is opening a known local function value rejected?
 //~ spec: logic.unfold.open, logic.unfold.lookup
 
-logic fn identity(n: Nat) -> Nat { n } logic fn law(n: Nat) -> @(identity(n) === n) { let f = identity; rewrite f(n) => (n) using prove!(f(n) === unfold!(f(n))); _ } //~ error[P0319]: cannot open `f(n)` here
+logic fn identity(n: Nat) -> Nat { n } logic fn law(n: Nat) -> @(identity(n) === n) { let f = identity; rewrite f(n) => (n) by prove!(f(n) === unfold!(f(n))); _ } //~ error[P0319]: cannot open `f(n)` here

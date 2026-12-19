@@ -31,9 +31,10 @@
 
 mod body;
 mod data;
+mod functions;
 mod link;
 mod live;
-pub use live::{LinkedPatch, LiveSession, PendingRevision, Revision};
+pub use live::{LibraryInstances, LinkedPatch, LiveSession, PendingRevision, Revision};
 mod request;
 pub use request::{DataKey, DataRef, DataRequest, Erasure, LocalBody, LocalData, Request};
 pub use ty::RTy as RuntimeType;
@@ -154,7 +155,9 @@ pub(crate) struct Cx<'p> {
     pub(crate) st: &'p proverb_store::terms::Store,
     pub(crate) structs: FxMap<&'p str, &'p c::StructDecl>,
     pub(crate) enums: FxMap<&'p str, &'p c::EnumDecl>,
-    functions: c::Functions<'p>,
+    // Positions are meaningful only within a Core-validated ordered namespace.
+    functions: functions::Functions,
+    track_reads: bool,
     /// The runtime statics, in declaration order: an IR static's index is
     /// its position here.
     pub(crate) statics: Vec<RuntimeStatic<'p>>,
@@ -177,16 +180,22 @@ impl<'p> Cx<'p> {
     /// A function's signature: declared, or the built-in tuple scope's
     /// (`Kernel.Program.sigOf`).
     pub(crate) fn signature(&self, name: &str) -> Option<std::borrow::Cow<'p, c::FnSig>> {
-        match self.functions.runtime(name) {
-            Some((s, _)) => Some(std::borrow::Cow::Borrowed(s)),
+        match self.fn_id(name) {
+            Some(i) => self.runtime_signature(i).map(std::borrow::Cow::Borrowed),
             None => tuple_scope_fn(self.p, name).map(|(s, _)| std::borrow::Cow::Owned(s)),
         }
     }
+
+    pub(crate) fn runtime_signature(&self, i: usize) -> Option<&'p c::FnSig> {
+        let sig = &self.p.fns[i].1;
+        (!sig.erased).then_some(sig)
+    }
+
     /// A function's body: declared, or the built-in tuple scope's
     /// (`Kernel.Program.bodyOf`).
     pub(crate) fn body(&self, name: &str) -> Option<std::borrow::Cow<'p, c::Stmt>> {
-        match self.functions.runtime(name) {
-            Some((_, b)) => b.map(std::borrow::Cow::Borrowed),
+        match self.fn_id(name) {
+            Some(_) => self.declared_body(name).map(std::borrow::Cow::Borrowed),
             None => tuple_scope_fn(self.p, name).map(|(_, b)| std::borrow::Cow::Owned(b)),
         }
     }
@@ -216,6 +225,7 @@ impl<'p> Cx<'p> {
         st: &'p proverb_store::terms::Store,
         p: &'p c::Program,
         target: proverb_target::Target,
+        prior: Option<functions::Rows>,
     ) -> Result<Cx<'p>> {
         let mut cx = Cx {
             p,
@@ -223,7 +233,8 @@ impl<'p> Cx<'p> {
             target,
             structs: p.structs.iter().map(|d| (d.name.as_str(), d)).collect(),
             enums: p.enums.iter().map(|d| (d.name.as_str(), d)).collect(),
-            functions: c::Functions::new(p),
+            track_reads: false,
+            functions: functions::Functions::new(p, prior),
             statics: vec![],
             static_ids: FxMap::default(),
             constraints: Default::default(),

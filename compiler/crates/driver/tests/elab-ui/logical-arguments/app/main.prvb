@@ -1,0 +1,1 @@
+logic fn mixed_arguments<A: Logical + Copy, B: Logical + Copy>(f: A -> B, x: B) -> B { f(x) }

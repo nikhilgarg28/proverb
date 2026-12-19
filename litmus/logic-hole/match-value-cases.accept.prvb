@@ -1,0 +1,16 @@
+//~ question: Does an explicit match supply the constructor in each arm?
+//~ spec: logic.hole.fact
+//~ rfc: 0076
+
+#[derive(Logical)]
+enum Side { Left, Right }
+logic fn bounded(s: Side, n: Nat,
+    h: @(match s { Side::Left => n === 1, Side::Right => n === 2 }))
+    -> @(n <= 2)
+{
+    match s {
+        Side::Left => _,
+        Side::Right => _,
+    }
+}
+fn main() -> u32 { 0 }

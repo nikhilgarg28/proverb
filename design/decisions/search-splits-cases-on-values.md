@@ -5,5 +5,6 @@
 - **Rules or area:** search, Core
 - **Source:** PR #234
 - **Serves:** P3
-- **Recorded in:** **PR only**
+- **Recorded in:** RFC 0076, logic.hole.fact, core.syntax.terms
 - **Audit:** B4
+- **Superseded by:** [Explicit value cases](explicit-value-cases.md) (automatic splitting only)

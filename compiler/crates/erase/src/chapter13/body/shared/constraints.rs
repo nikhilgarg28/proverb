@@ -29,7 +29,7 @@ impl Constraints {
     pub(crate) fn new(cx: &Cx<'_>) -> Self {
         let mut graph = Self::default();
         let mut work = vec![];
-        for name in cx.functions.runtime_names() {
+        for (name, _) in &cx.p.fns {
             if let Some(req) = requirement(cx, name)
                 && let Some(i) = graph.set(name, Some(req))
                 && graph.nodes[i].concrete

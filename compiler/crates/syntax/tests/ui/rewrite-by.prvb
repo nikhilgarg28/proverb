@@ -1,0 +1,24 @@
+// RFC 0086: a rewrite takes its proof after `by`.
+logic fn old_spelling(a: Nat, b: Nat, h: @(a === b)) -> @(b === a) {
+    rewrite a => b using h;
+    _
+}
+logic fn old_spelling_needs_parentheses(a: Nat, b: Nat, h: @(a === b)) -> @(b === a) {
+    rewrite a => b using h && h;
+    _
+}
+logic fn second_by(a: Nat, b: Nat, h: @(a === b)) -> @(b === a) {
+    rewrite a => b by prove!(a === b) by h;
+    _
+}
+logic fn proof_on_the_left(a: Nat, b: Nat, h: @(a === b)) -> @(b === a) {
+    rewrite a by h => b;
+    _
+}
+logic fn fine(a: Nat, b: Nat, h: @(a === b), q: Prop, e: @(q <==> forall |i: Nat| i <= i + 1)) -> @(b === a) {
+    rewrite a => b by h;
+    rewrite a => a + 0 by linear;
+    rewrite a => b by (prove!(a === b) by h);
+    rewrite q => forall |i: Nat| i <= i + 1 by e;
+    _
+}

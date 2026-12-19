@@ -20,6 +20,9 @@
 //! The search is untrusted: the proof is checked before
 //! it is proposed, and again where the hole stands.
 
+mod plan;
+pub use plan::{PlanStore, Plans};
+
 mod derivation;
 mod direct;
 
@@ -811,13 +814,45 @@ fn floor_div(a: &Z, g: &Z) -> Z {
 }
 
 /// Find the first contradiction and record how the solver derived it.
-fn refute(p: &mut Derivation, n: usize, mut rows: Vec<Row>) -> Result<Row, GaveUp> {
+fn refute(
+    p: &mut Derivation,
+    n: usize,
+    rows: Vec<Row>,
+    store: Option<&Plans>,
+) -> Result<Row, GaveUp> {
+    let Some(plans) = store else {
+        let last = search(p, n, rows, None)?;
+        return Ok(last);
+    };
+    use std::sync::atomic::Ordering::Relaxed;
+    let key = plan::key(&rows);
+    if let Some(bytes) = plans.store.read_plan(&key)
+        && let Some(last) = plan::replay(p, &rows, &bytes)
+    {
+        plans.hits.fetch_add(1, Relaxed);
+        return Ok(last);
+    }
+    plans.misses.fetch_add(1, Relaxed);
+    let mut trace = plan::Trace::default();
+    let last = search(p, n, rows, Some(&mut trace))?;
+    if let Some(bytes) = trace.encode(&last) {
+        plans.store.write_plan(key, bytes);
+    }
+    Ok(last)
+}
+
+fn search(
+    p: &mut Derivation,
+    n: usize,
+    mut rows: Vec<Row>,
+    mut trace: Option<&mut plan::Trace>,
+) -> Result<Row, GaveUp> {
     let mut inexact = false;
     loop {
         // Dedupe: the strongest row per coefficient vector.
         let mut best: BTreeMap<Vec<Z>, Row> = BTreeMap::new();
         for row in rows {
-            if row.e.iter().all(|v| !v.is_negative()) && row.r.is_negative() {
+            if plan::contradiction(&row) {
                 return Ok(row);
             }
             if row.e.iter().all(Zero::is_zero) {
@@ -862,10 +897,13 @@ fn refute(p: &mut Derivation, n: usize, mut rows: Vec<Row>) -> Result<Row, GaveU
                 } else {
                     (y, &y.e[j])
                 };
-                let row = p
+                let combined = p
                     .combine(row, &ke.abs(), eq, &f.abs())
                     .ok_or(GaveUp::Cap("coefficient bits", BITS as usize))?;
-                next.push(row);
+                if let Some(trace) = &mut trace {
+                    trace.record(&combined, row, eq, j);
+                }
+                next.push(combined);
             }
             rows = next;
             continue;
@@ -921,6 +959,9 @@ fn refute(p: &mut Derivation, n: usize, mut rows: Vec<Row>) -> Result<Row, GaveU
                 let row = p
                     .combine(u, &-&d.e[j], d, &u.e[j])
                     .ok_or(GaveUp::Cap("coefficient bits", BITS as usize))?;
+                if let Some(trace) = &mut trace {
+                    trace.record(&row, u, d, j);
+                }
                 next.push(row);
             }
         }
@@ -1552,6 +1593,7 @@ fn cases(
     facts: Vec<Fact>,
     splits: usize,
     fresh: &mut usize,
+    store: Option<&Plans>,
     compact: bool,
 ) -> Result<c::TmTree, GaveUp> {
     // A `!=` fact splits first; then a subtraction not yet split.
@@ -1572,7 +1614,7 @@ fn cases(
             let x = format!("$lin.h{fresh}");
             let mut fs = rest.to_vec();
             fs.push(Fact::Le(cmp.0.clone(), cmp.1.clone(), var(&x)));
-            let body = cases(fs, splits + 1, fresh, compact)?;
+            let body = cases(fs, splits + 1, fresh, store, compact)?;
             Ok(c::TmTree::Lam {
                 domain: Box::new(le(cmp.0, cmp.1)),
                 body: Box::new(binding::var(body, &x).ok_or(GaveUp::NotImplied)?),
@@ -1621,7 +1663,7 @@ fn cases(
                 sum.clone(),
                 apps(konst("Nat.ge_of_eq'"), [sum.clone(), a.clone(), var(&e1)]),
             ));
-            let body = cases(fs, splits + 1, fresh, compact)?;
+            let body = cases(fs, splits + 1, fresh, store, compact)?;
             let k1 = lam2(
                 le(b.clone(), a.clone()),
                 &h1,
@@ -1639,7 +1681,7 @@ fn cases(
                 num(0),
                 apps(konst("Nat.le_of_eq'"), [diff.clone(), num(0), var(&e2)]),
             ));
-            let body = cases(fs, splits + 1, fresh, compact)?;
+            let body = cases(fs, splits + 1, fresh, store, compact)?;
             let k2 = lam2(
                 le(succ(a.clone()), b.clone()),
                 &h2,
@@ -1651,7 +1693,7 @@ fn cases(
             Ok(apps(konst("Lin.split_sub"), [a, b, k1, k2]))
         }
         Some(_) => Err(GaveUp::Cap("splits", SPLITS)),
-        None => one_case(facts, fresh, compact),
+        None => one_case(facts, fresh, store, compact),
     }
 }
 
@@ -1677,7 +1719,7 @@ struct Case {
 }
 
 impl Case {
-    fn prepare(facts: Vec<Fact>) -> Result<Self, GaveUp> {
+    fn prepare(facts: Vec<Fact>, store: Option<&Plans>) -> Result<Self, GaveUp> {
         let mut atoms = Atoms::default();
         let mut inputs = vec![];
         for fact in facts {
@@ -1710,7 +1752,7 @@ impl Case {
             );
         }
         let rows = rows.into_iter().map(|r| plan.tighten(r)).collect();
-        let last = refute(&mut plan, n, rows).map_err(|e| match e {
+        let last = refute(&mut plan, n, rows, store).map_err(|e| match e {
             GaveUp::NotImplied | GaveUp::Inexact if !atoms.nonlinear.is_empty() => {
                 GaveUp::NonLinear(atoms.nonlinear.clone())
             }
@@ -1761,8 +1803,13 @@ impl Case {
     }
 }
 
-fn one_case(facts: Vec<Fact>, fresh: &mut usize, compact: bool) -> Result<c::TmTree, GaveUp> {
-    Case::prepare(facts)?.tree(fresh, compact)
+fn one_case(
+    facts: Vec<Fact>,
+    fresh: &mut usize,
+    store: Option<&Plans>,
+    compact: bool,
+) -> Result<c::TmTree, GaveUp> {
+    Case::prepare(facts, store)?.tree(fresh, compact)
 }
 
 /// `body` with each atom, each numeral written as a term, and each `Int`
@@ -1911,7 +1958,17 @@ pub(super) fn prove(
     l: &[(String, c::LogicalTy)],
     goal: &c::TmTree,
 ) -> Result<c::TmTree, GaveUp> {
-    let (id, tree) = checked(k, st, l, goal, Output::Tree)?;
+    prove_with(k, st, l, goal, None)
+}
+
+pub(super) fn prove_with(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::TmTree,
+    store: Option<&Plans>,
+) -> Result<c::TmTree, GaveUp> {
+    let (id, tree) = checked(k, st, l, goal, store, Output::Tree)?;
     Ok(tree.unwrap_or_else(|| c::tree::tree(st, id)))
 }
 
@@ -1921,8 +1978,9 @@ pub(super) fn prove_id(
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
     goal: &c::TmTree,
+    store: Option<&Plans>,
 ) -> Result<c::Tm, GaveUp> {
-    checked(k, st, l, goal, Output::Stored).map(|(id, _)| id)
+    checked(k, st, l, goal, store, Output::Stored).map(|(id, _)| id)
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -1948,6 +2006,7 @@ fn checked(
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
     goal: &c::TmTree,
+    store: Option<&Plans>,
     output: Output,
 ) -> Result<(c::Tm, Option<c::TmTree>), GaveUp> {
     let goal = normal(k, st, l, goal);
@@ -1959,7 +2018,18 @@ fn checked(
         Encoding::Compact,
         Encoding::Canonical,
     ] {
-        let (id, tree) = match build(k, st, l, &goal, encoding)? {
+        let (id, tree) = match build(
+            k,
+            st,
+            l,
+            &goal,
+            if encoding == Encoding::Canonical {
+                None
+            } else {
+                store
+            },
+            encoding,
+        )? {
             Candidate::Tree(t) => (c::tree::id(st, &t), Some(t)),
             Candidate::Stored(id) => (id, None),
         };
@@ -1975,6 +2045,7 @@ fn build(
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
     goal: &c::TmTree,
+    store: Option<&Plans>,
     encoding: Encoding,
 ) -> Result<Candidate, GaveUp> {
     let compact = encoding != Encoding::Canonical;
@@ -1999,8 +2070,9 @@ fn build(
         facts.extend(powers);
         Ok(facts)
     };
-    let refute_with =
-        |st: &mut Store, start, fresh: &mut usize| cases(facts_for(st, start)?, 0, fresh, compact);
+    let refute_with = |st: &mut Store, start, fresh: &mut usize| {
+        cases(facts_for(st, start)?, 0, fresh, store, compact)
+    };
     let close = |x: &c::TmTree, y: &c::TmTree, h: &str, body| -> Result<_, GaveUp> {
         let lam = c::TmTree::Lam {
             domain: Box::new(le(succ(y.clone()), x.clone())),
@@ -2063,7 +2135,7 @@ fn build(
                     // First comes the negated goal. The zero bounds are
                     // appended in prepare. Neither may be a path premise.
                     let end = facts.len();
-                    let case = Case::prepare(facts)?;
+                    let case = Case::prepare(facts, store)?;
                     if let Some(path) = direct::path(&case.inputs[1..end], x, y) {
                         return Ok(Candidate::Tree(path));
                     }
@@ -2074,7 +2146,7 @@ fn build(
                     }
                     case.tree(&mut fresh, compact)?
                 } else {
-                    cases(facts, 0, &mut fresh, compact)?
+                    cases(facts, 0, &mut fresh, store, compact)?
                 };
                 close(x, y, &h, body)?
             }
@@ -2198,8 +2270,8 @@ mod tests {
             Fact::Le(num(3), var("x"), var("b")),
         ];
         let goal = prop(st, &false_ty());
-        let compact = one_case(facts.clone(), &mut 0, true).unwrap();
-        let canonical = one_case(facts, &mut 0, false).unwrap();
+        let compact = one_case(facts.clone(), &mut 0, None, true).unwrap();
+        let canonical = one_case(facts, &mut 0, None, false).unwrap();
         assert!(occurs(&konst("Lin.scale_le"), &compact));
         assert!(!occurs(&konst("Lin.restate"), &compact));
         assert!(occurs(&konst("Lin.restate"), &canonical));
@@ -2225,8 +2297,8 @@ mod tests {
             Fact::Le(twice.clone(), num(5), var("a")),
             Fact::Le(num(5), twice, var("b")),
         ];
-        let proof = one_case(facts.clone(), &mut 0, true).unwrap();
-        assert_eq!(proof, one_case(facts, &mut 0, false).unwrap());
+        let proof = one_case(facts.clone(), &mut 0, None, true).unwrap();
+        assert_eq!(proof, one_case(facts, &mut 0, None, false).unwrap());
         assert!(occurs(&konst("Lin.tighten"), &proof));
         let goal = prop(st, &false_ty());
         assert!(has_type(&k, st, &locals, &proof, &goal));

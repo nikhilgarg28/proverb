@@ -16,6 +16,11 @@ pub type Revision = [u8; 32];
 /// Entries are filed by identities (RFC 0056): the archive by its file's
 /// identity, the slot by its item's, never by a number.
 pub trait SourceCache: Sync {
+    /// Last revision in this compiler and target namespace, if resident.
+    fn resident(&self) -> Option<&ResidentBodies> {
+        None
+    }
+
     fn read(
         &self,
         stage: &'static str,
@@ -33,6 +38,221 @@ pub trait SourceCache: Sync {
     );
 }
 
+/// One validated candidate per declaration. Decoded signature shards and
+/// live exports have separate guards for revision-local numbering.
+#[derive(Default)]
+pub struct ResidentBodies {
+    pub(crate) entries: FastMap<Identity, std::sync::Arc<Candidate>>,
+    // Separate from the portable entries. These use current node and call
+    // numbers and can only be consumed after validating the entire index.
+    pub(crate) namespace: Option<Revision>,
+    pub(crate) exports: FastMap<Identity, std::sync::Arc<Export>>,
+    // One snapshot per exporting file in this revision. Never attach a
+    // whole file to an export: survivors could pin every prior revision.
+    sources: FastMap<FileId, std::sync::Arc<str>>,
+    pub(crate) signatures: FastMap<FileId, std::sync::Arc<DecodedShard>>,
+    pub signature_hits: usize,
+    pub hits: usize,
+    pub bytes: usize,
+}
+
+/// An exported function and the observations that still have to
+/// participate in target-wide diagnostics. Warnings use ordinary replay.
+pub(crate) struct Export {
+    pub entry: std::sync::Arc<Candidate>,
+    at: (FileId, u32),
+    pub tree: std::sync::Arc<proverb_typed::TypedDecl>,
+    pub end: crate::typed_out::SignatureEnd,
+    locals: Vec<(Span, String, String)>,
+    callees: Vec<(u32, FnId)>,
+    exposure: Vec<crate::exposure::Use>,
+}
+
+impl Export {
+    pub fn capture(
+        entry: &std::sync::Arc<Candidate>,
+        signature: &crate::items::FnSig,
+        result: &FnResult,
+        tree: &std::sync::Arc<proverb_typed::TypedDecl>,
+        end: crate::typed_out::SignatureEnd,
+    ) -> Self {
+        Self {
+            entry: entry.clone(),
+            at: (signature.file, signature.node),
+            tree: tree.clone(),
+            end,
+            locals: result.locals.clone(),
+            callees: result.callees.clone(),
+            exposure: result.exposure.clone(),
+        }
+    }
+
+    pub fn summary(&self) -> FnResult {
+        FnResult {
+            locals: self.locals.clone(),
+            callees: self.callees.clone(),
+            exposure: self.exposure.clone(),
+            diags: vec![],
+            logical: None,
+            body: None,
+        }
+    }
+
+    pub fn agrees(&self, fresh: &FnResult) -> bool {
+        fresh.diags.is_empty()
+            && self.locals == fresh.locals
+            && same_calls(&self.callees, &fresh.callees)
+            && self.exposure == fresh.exposure
+    }
+}
+
+// Checking traverses the syntax, while portable replay iterates a map.
+// Neither the import check nor foreign-call diagnostics observe this
+// order. Preserve site, target and multiplicity when comparing them.
+fn same_calls(a: &[(u32, FnId)], b: &[(u32, FnId)]) -> bool {
+    if a == b {
+        return true;
+    }
+    if a.len() != b.len() {
+        return false;
+    }
+    let ordered = |calls: &[(u32, FnId)]| {
+        let mut calls = calls.to_vec();
+        calls.sort_unstable_by_key(|&(site, f)| (site, f.0));
+        calls
+    };
+    ordered(a) == ordered(b)
+}
+
+#[test]
+fn export_validation_checks_call_sites_independently_of_map_order() {
+    let a = (1, FnId(2));
+    let b = (3, FnId(2));
+    assert!(same_calls(&[a, b], &[b, a]));
+    assert!(!same_calls(&[a, b], &[a, a]));
+    assert!(!same_calls(&[a, b], &[a, (3, FnId(4))]));
+    assert!(!same_calls(&[a, b], &[a]));
+}
+
+/// Downstream queries and the next revision share the same read set.
+pub(crate) enum BodyKeys {
+    Owned(Vec<crate::keys::Key>),
+    Resident(std::sync::Arc<Candidate>, bool),
+}
+
+impl BodyKeys {
+    pub(crate) fn keys(&self) -> &[crate::keys::Key] {
+        match self {
+            Self::Owned(keys) => keys,
+            Self::Resident(entry, _) => &entry.keys,
+        }
+    }
+}
+
+/// A scheduling hint for the consumer of a typed body. This excludes
+/// the body's own text and says nothing about elaboration-only reads.
+/// A dropped revision must not keep its serialized trees alive.
+#[derive(Clone)]
+pub struct BodyInputs(std::sync::Weak<Candidate>);
+
+impl BodyInputs {
+    pub(crate) fn of(keys: &BodyKeys) -> Option<Self> {
+        match keys {
+            BodyKeys::Resident(entry, _) => Some(Self(std::sync::Arc::downgrade(entry))),
+            BodyKeys::Owned(_) => None,
+        }
+    }
+
+    pub fn matches(&self, other: &Self) -> bool {
+        let (Some(a), Some(b)) = (self.0.upgrade(), other.0.upgrade()) else {
+            return false;
+        };
+        a.slot == b.slot && a.archive == b.archive && a.revision == b.revision && a.keys == b.keys
+    }
+}
+
+pub(crate) struct Candidate {
+    pub archive: Identity,
+    pub slot: Identity,
+    pub content: Revision,
+    pub keys: Vec<crate::keys::Key>,
+    pub revision: Revision,
+    pub wire: Vec<u8>,
+}
+
+impl Candidate {
+    fn valid(&self, archive: Identity, current: &crate::keys::Current<'_>) -> bool {
+        self.archive == archive && current.list(&self.keys) == Some(self.revision)
+    }
+}
+
+impl ResidentBodies {
+    /// Selected source bytes held alongside portable records in this revision.
+    pub fn source_bytes(&self) -> usize {
+        self.sources.values().map(|source| source.len()).sum()
+    }
+
+    pub(crate) fn retain_export(
+        &mut self,
+        resolved: &Resolved,
+        prior: Option<&Self>,
+        export: std::sync::Arc<Export>,
+    ) {
+        let id = export.at.0;
+        let file = resolved.world.file(id);
+        // export_namespace hashes selected trees only for client files.
+        if self.namespace.is_none() || resolved.world.in_std(file.module) {
+            return;
+        }
+        self.sources.entry(id).or_insert_with(|| {
+            let text = file.text.as_str();
+            prior
+                .and_then(|p| p.sources.get(&id))
+                .filter(|s| s.as_ref() == text)
+                .cloned()
+                .unwrap_or_else(|| text.into())
+        });
+        self.exports.insert(export.entry.slot, export);
+    }
+
+    /// The caller established export_namespace equality. Its file-wide
+    /// signature_content covers the shape, positions, bindings and trait
+    /// imports hashed by finish_content for each subrange. Only the exact
+    /// declaration text and answers to the recorded reads remain to check.
+    pub(crate) fn live_export(
+        &self,
+        resolved: &Resolved,
+        signature: &crate::items::FnSig,
+        current: &crate::keys::Current<'_>,
+    ) -> Option<&std::sync::Arc<Export>> {
+        let at = (signature.file, signature.node);
+        let ids = current.identities();
+        let old = self.exports.get(&ids.of(at.0, at.1)?)?;
+        if old.at != at {
+            return None;
+        }
+        let file = resolved.world.file(at.0);
+        let decl = file.parsed.tree.node(at.1);
+        let span = decl.span();
+        let text = self
+            .sources
+            .get(&at.0)?
+            .get(span.start as usize..span.end as usize)?;
+        (text == decl.text(&file.text) && old.entry.valid(ids.file(at.0), current)).then_some(old)
+    }
+
+    pub(crate) fn lookup(
+        &self,
+        archive: Identity,
+        slot: Identity,
+        content: Revision,
+        current: &crate::keys::Current<'_>,
+    ) -> Option<&std::sync::Arc<Candidate>> {
+        let entry = self.entries.get(&slot)?;
+        (entry.content == content && entry.valid(archive, current)).then_some(entry)
+    }
+}
+
 #[derive(Default)]
 pub struct Reuse {
     pub reused: usize,
@@ -47,6 +267,7 @@ impl Reuse {
 }
 
 pub struct Revisions {
+    signature_files: Vec<std::sync::OnceLock<Revision>>,
     bodies: Revision,
     standard: Vec<bool>,
     pub(crate) identities: std::sync::Arc<Identities>,
@@ -62,7 +283,9 @@ pub struct Revisions {
 /// the same as feeding each piece directly.
 pub(crate) struct Hasher {
     buffer: Vec<u8>,
-    inner: blake3::Hasher,
+    // Most keys fit in one block. Allocate the streaming state only
+    // when a key actually needs a second block.
+    inner: Option<Box<blake3::Hasher>>,
 }
 
 impl Hasher {
@@ -70,28 +293,40 @@ impl Hasher {
 
     pub(crate) fn new() -> Self {
         Self {
-            buffer: Vec::new(),
-            inner: blake3::Hasher::new(),
+            buffer: Vec::with_capacity(256),
+            inner: None,
         }
     }
 
+    #[inline]
     pub(crate) fn update(&mut self, data: &[u8]) -> &mut Self {
-        if self.buffer.len() + data.len() > Self::BLOCK {
-            self.inner.update(&self.buffer);
-            self.buffer.clear();
-            if data.len() > Self::BLOCK {
-                self.inner.update(data);
-                return self;
-            }
+        if data.len() <= Self::BLOCK - self.buffer.len() {
+            self.buffer.extend_from_slice(data);
+        } else {
+            self.flush_and_append(data);
         }
-        self.buffer.extend_from_slice(data);
         self
     }
 
-    pub(crate) fn finalize(mut self) -> blake3::Hash {
-        self.inner.update(&self.buffer);
+    #[cold]
+    fn flush_and_append(&mut self, data: &[u8]) {
+        let inner = self
+            .inner
+            .get_or_insert_with(|| Box::new(blake3::Hasher::new()));
+        inner.update(&self.buffer);
         self.buffer.clear();
-        self.inner.finalize()
+        if data.len() > Self::BLOCK {
+            inner.update(data);
+        } else {
+            self.buffer.extend_from_slice(data);
+        }
+    }
+
+    pub(crate) fn finalize(self) -> blake3::Hash {
+        match self.inner {
+            None => blake3::hash(&self.buffer),
+            Some(mut inner) => inner.update(&self.buffer).finalize(),
+        }
     }
 }
 
@@ -132,6 +367,24 @@ fn uses_in(uses: &[Use], start: u32, end: u32) -> &[Use] {
     let from = uses.partition_point(|name| name.at < start);
     let to = uses.partition_point(|name| name.at < end);
     &uses[from..to]
+}
+
+/// Projection visits tokens in syntax order. Consume each binding once,
+/// skipping bindings in omitted function bodies. Multiple resolutions can
+/// share a token. Independent projections still use random access.
+struct HeaderUses<'a>(&'a [Use]);
+
+impl<'a> HeaderUses<'a> {
+    fn take(&mut self, start: u32, end: u32) -> &'a [Use] {
+        while self.0.first().is_some_and(|u| u.at < start) {
+            self.0 = &self.0[1..];
+        }
+        let rest = self.0;
+        while self.0.first().is_some_and(|u| u.at < end) {
+            self.0 = &self.0[1..];
+        }
+        &rest[..rest.len() - self.0.len()]
+    }
 }
 
 /// How a revision names what a name resolves to: by number, for the
@@ -211,7 +464,7 @@ fn by_identity(hash: &mut Hasher, def: Def, identities: &Identities, world: &Wor
 fn project(
     node: Node<'_>,
     text: &str,
-    uses: &[Use],
+    uses: &mut HeaderUses<'_>,
     anchor: u32,
     semantic: &mut Hasher,
     dependencies: &mut Vec<ItemId>,
@@ -226,7 +479,7 @@ fn project(
     semantic.update(&[0, node.kind() as u8]);
     if node.is_token() {
         bytes(semantic, node.text(text).as_bytes());
-        let uses = uses_in(uses, node.index(), node.end_index());
+        let uses = uses.take(node.index(), node.end_index());
         let count = (uses.len() as u64).to_le_bytes();
         semantic.update(&count);
         for name in uses {
@@ -313,30 +566,25 @@ impl Units {
 
     /// Each unit's revision: its own header, the revisions of the units it
     /// names, and for a cycle of units, every header on it.
-    fn close(&mut self, edges: &[Vec<u32>]) {
-        let n = self.own.len();
-        let components = components(n, edges);
-        let mut of = vec![0u32; n];
-        for (c, members) in components.iter().enumerate() {
+    fn close(&mut self, edges: &[Vec<usize>]) {
+        self.revision = vec![[0; 32]; self.own.len()];
+        let mut done = vec![false; self.own.len()];
+        let mut own = Vec::new();
+        let mut named = Vec::new();
+        proverb_work::graph::components(edges, |members| {
+            own.clear();
+            named.clear();
             for &m in members {
-                of[m as usize] = c as u32;
+                own.push((self.identity[m], self.own[m]));
+                // Every external successor has already been published.
+                // Internal edges do not contribute a second hash.
+                for &t in &edges[m] {
+                    if done[t] {
+                        named.push(self.revision[t]);
+                    }
+                }
             }
-        }
-        // components come out with every successor before its users
-        let mut revision = vec![[0u8; 32]; components.len()];
-        for (c, members) in components.iter().enumerate() {
-            let mut own: Vec<(Option<Identity>, Revision)> = members
-                .iter()
-                .map(|&m| (self.identity[m as usize], self.own[m as usize]))
-                .collect();
             own.sort_unstable();
-            let mut named: Vec<Revision> = members
-                .iter()
-                .flat_map(|&m| &edges[m as usize])
-                .map(|&t| of[t as usize])
-                .filter(|&t| t != c as u32)
-                .map(|t| revision[t as usize])
-                .collect();
             named.sort_unstable();
             named.dedup();
             let mut hash = Hasher::new();
@@ -345,70 +593,30 @@ impl Units {
                 hash.update(own);
             }
             hash.update(&[1]);
-            for named in &named {
-                hash.update(named);
+            for dependency in &named {
+                hash.update(dependency);
             }
-            revision[c] = finish(hash);
-        }
-        self.revision = of.iter().map(|&c| revision[c as usize]).collect();
+            let key = finish(hash);
+            for &m in members {
+                self.revision[m] = key;
+                done[m] = true;
+            }
+        });
     }
 }
 
-/// The strongly connected components of a graph, each listed after every
-/// component it reaches (iterative Tarjan).
-fn components(n: usize, edges: &[Vec<u32>]) -> Vec<Vec<u32>> {
-    const NONE: u32 = u32::MAX;
-    let mut index = vec![NONE; n];
-    let mut low = vec![0u32; n];
-    let mut on = vec![false; n];
-    let mut stack = Vec::new();
-    let mut out = Vec::new();
-    let mut next = 0u32;
-    for root in 0..n {
-        if index[root] != NONE {
-            continue;
-        }
-        let mut frames: Vec<(u32, usize)> = vec![(root as u32, 0)];
-        index[root] = next;
-        low[root] = next;
-        next += 1;
-        stack.push(root as u32);
-        on[root] = true;
-        while let Some(&mut (v, ref mut k)) = frames.last_mut() {
-            let v_us = v as usize;
-            if let Some(&w) = edges[v_us].get(*k) {
-                *k += 1;
-                let w_us = w as usize;
-                if index[w_us] == NONE {
-                    index[w_us] = next;
-                    low[w_us] = next;
-                    next += 1;
-                    stack.push(w);
-                    on[w_us] = true;
-                    frames.push((w, 0));
-                } else if on[w_us] {
-                    low[v_us] = low[v_us].min(index[w_us]);
-                }
-                continue;
-            }
-            frames.pop();
-            if let Some(&(parent, _)) = frames.last() {
-                low[parent as usize] = low[parent as usize].min(low[v_us]);
-            }
-            if low[v_us] == index[v_us] {
-                let mut members = Vec::new();
-                while let Some(w) = stack.pop() {
-                    on[w as usize] = false;
-                    members.push(w);
-                    if w == v {
-                        break;
-                    }
-                }
-                out.push(members);
-            }
-        }
-    }
-    out
+#[test]
+fn recursive_headers_share_one_ordered_key_and_count_dependencies_once() {
+    let mut units = Units {
+        own: vec![[1; 32], [2; 32], [3; 32]],
+        identity: vec![Some([7; 32]), Some([6; 32]), None],
+        ..Default::default()
+    };
+    units.close(&[vec![1, 2], vec![0, 2], vec![2]]);
+    let leaf = *blake3::hash(&[&[0u8; 32][..], &[3; 32], &[1]].concat()).as_bytes();
+    let both = *blake3::hash(&[&[6u8; 32][..], &[2; 32], &[7; 32], &[1; 32], &[1], &leaf].concat())
+        .as_bytes();
+    assert_eq!(units.revision, [both, both, leaf]);
 }
 
 impl Revisions {
@@ -425,15 +633,11 @@ impl Revisions {
             write(&mut layout, &(module.package, &module.path, &module.files));
         }
         let mut function_headers = vec![None; world.items.len()];
-        let mut items = vec![FastMap::default(); world.files.len()];
-        for (i, item) in world.items.iter().enumerate() {
+        for item in &world.items {
             write(
                 &mut layout,
                 &(&item.name, item.kind, item.vis, item.module, item.file),
             );
-            if item.kind == ItemKind::Fn {
-                items[item.file.0 as usize].insert(item.node, i);
-            }
         }
         let mut shared_headers = Vec::new();
         let mut standard = Vec::with_capacity(world.files.len());
@@ -463,6 +667,7 @@ impl Revisions {
                 continue;
             }
             let names = &resolved.files[index];
+            let mut uses = HeaderUses(&names.uses);
             for decl in file.parsed.tree.root().children() {
                 if decl.kind() == Kind::TraitItem
                     && let Some(members) = decl.child(Kind::ItemList)
@@ -486,7 +691,7 @@ impl Revisions {
                 project(
                     decl,
                     &file.text,
-                    &names.uses,
+                    &mut uses,
                     decl.index(),
                     &mut header,
                     &mut dependencies,
@@ -496,9 +701,10 @@ impl Revisions {
                 let key = finish(header);
                 if decl.kind() == Kind::FnItem
                     && decl.child(Kind::Logic).is_none()
-                    && let Some(id) = items[index].get(&decl.index())
+                    && let Some(id) = identities.item_at(FileId(index as u32), decl.index())
+                    && world.item(id).kind == ItemKind::Fn
                 {
-                    function_headers[*id] = Some(key);
+                    function_headers[id.0 as usize] = Some(key);
                 } else if decl.kind() != Kind::UseItem {
                     environment.update(&key);
                     shared_headers.extend(dependencies.iter().copied());
@@ -522,7 +728,7 @@ impl Revisions {
                 project(
                     decl,
                     &file.text,
-                    &names.uses,
+                    &mut HeaderUses(uses_in(&names.uses, index, decl.end_index())),
                     index,
                     &mut header,
                     &mut shared_headers,
@@ -535,15 +741,15 @@ impl Revisions {
             units.at.push(at);
         }
         // the units each unit's header names
-        let edges: Vec<Vec<u32>> = named
+        let edges: Vec<Vec<usize>> = named
             .iter()
             .map(|named| {
-                let mut to: Vec<u32> = named
+                let mut to: Vec<usize> = named
                     .iter()
                     .filter_map(|&id| {
                         let item = world.items.get(id.0 as usize)?;
                         match units.place(&standard, item.file, item.node)? {
-                            Place::Unit(unit) => Some(unit),
+                            Place::Unit(unit) => Some(unit as usize),
                             _ => None,
                         }
                     })
@@ -562,14 +768,14 @@ impl Revisions {
         completions.sort_unstable();
         for (&(file, node), &(spec_file, spec_node)) in completions {
             let unit = |file: FileId, node: u32| match units.place(&standard, file, node)? {
-                Place::Unit(unit) => Some(unit),
+                Place::Unit(unit) => Some(unit as usize),
                 _ => None,
             };
             if let (Some(copy), Some(spec)) = (unit(file, node), unit(spec_file, spec_node))
                 && copy != spec
             {
                 for (from, to) in [(copy, spec), (spec, copy)] {
-                    let list = &mut edges[from as usize];
+                    let list = &mut edges[from];
                     if let Err(at) = list.binary_search(&to) {
                         list.insert(at, to);
                     }
@@ -585,6 +791,7 @@ impl Revisions {
             }
         }
         Self {
+            signature_files: world.files.iter().map(|_| Default::default()).collect(),
             bodies: finish(environment),
             standard,
             identities,
@@ -619,12 +826,101 @@ impl Revisions {
     /// shape and what each name in it resolves to, by identity, with
     /// nothing that depends on numbering or on where it is in its file.
     pub(crate) fn content(&self, resolved: &Resolved, file_id: FileId, decl: Node<'_>) -> Revision {
+        let mut hash = Hasher::new();
+        bytes(
+            &mut hash,
+            decl.text(&resolved.world.file(file_id).text).as_bytes(),
+        );
+        self.finish_content(resolved, file_id, decl, hash)
+    }
+
+    /// The exporter can read more than the body checker. Preserve all
+    /// numbered signatures, syntax positions, resolutions and module layout
+    /// across the target. Body spelling is separately validated per hit.
+    pub(crate) fn export_namespace(&self, resolved: &Resolved, sigs: &Sigs) -> Revision {
+        let mut hash = Hasher::new();
+        hash.update(&self.environment());
+        for (i, file) in resolved.world.files.iter().enumerate() {
+            let id = FileId(i as u32);
+            hash.update(&self.identities.file(id));
+            if !self.is_std(id) {
+                hash.update(&self.signature_content(resolved, id));
+                write(&mut hash, &file.expanded_derives);
+            }
+        }
+        for item in &resolved.world.items {
+            hash.update(&item.node.to_le_bytes());
+        }
+        for f in sigs.fns.iter() {
+            hash.update(&f.file.0.to_le_bytes());
+            hash.update(&f.node.to_le_bytes());
+        }
+        hash.update(&(sigs.fns.len() as u64).to_le_bytes());
+        for d in sigs.impls.iter() {
+            hash.update(&d.file.0.to_le_bytes());
+            hash.update(&d.node.to_le_bytes());
+        }
+        finish(hash)
+    }
+
+    /// File signatures store absolute positions and syntax indices. Keep
+    /// those, the entire selected tree shape and all name resolutions.
+    /// Only the spelling inside ordinary top-level blocks is irrelevant to
+    /// collect_file. A local function contributes its own signature there.
+    pub(crate) fn signature_content(&self, resolved: &Resolved, file_id: FileId) -> Revision {
+        *self.signature_files[file_id.0 as usize]
+            .get_or_init(|| self.hash_signatures(resolved, file_id))
+    }
+
+    fn hash_signatures(&self, resolved: &Resolved, file_id: FileId) -> Revision {
+        let file = resolved.world.file(file_id);
+        let root = file.parsed.tree.root();
+        let full = || self.content(resolved, file_id, root);
+        if !resolved.files[file_id.0 as usize]
+            .local_functions
+            .is_empty()
+        {
+            return full();
+        }
+        let mut hash = Hasher::new();
+        hash.update(b"file signatures v1");
+        let mut start = 0;
+        for unit in self.units_of(file_id) {
+            let [(block, _, owner)] = self.units.bodies[unit].as_slice() else {
+                continue;
+            };
+            if *owner != self.units.root[unit] {
+                continue;
+            }
+            let span = file.parsed.tree.node(*block).span();
+            // Synthetic or overlapping ranges need the complete text.
+            let Some(chunk) = file.text.get(start..span.start as usize) else {
+                return full();
+            };
+            hash.update(&[1]);
+            bytes(&mut hash, chunk.as_bytes());
+            hash.update(&span.end.to_le_bytes());
+            start = span.end as usize;
+        }
+        let Some(rest) = file.text.get(start..) else {
+            return full();
+        };
+        hash.update(&[0]);
+        bytes(&mut hash, rest.as_bytes());
+        self.finish_content(resolved, file_id, root, hash)
+    }
+
+    fn finish_content(
+        &self,
+        resolved: &Resolved,
+        file_id: FileId,
+        decl: Node<'_>,
+        mut hash: Hasher,
+    ) -> Revision {
         let world = &resolved.world;
         let names = Names::Identities(&self.identities, world);
-        let mut hash = Hasher::new();
         let file = world.file(file_id);
         let root = decl.span().start;
-        bytes(&mut hash, decl.text(&file.text).as_bytes());
         // The tree may contain synthesized/selected cfg forms. Hash relative
         // shape and spans as used by cached node references.
         hash.update(&(u64::from(decl.end_index() - decl.index()) * 13).to_le_bytes());
@@ -726,41 +1022,6 @@ impl Naming {
     }
 }
 
-/// The functions and implementations of this build by where they are
-/// declared. A place that declares more than one (none today) names
-/// none of them, so a stored result that refers to it is a miss.
-pub(crate) struct Lookup {
-    fns: FastMap<(FileId, u32), Option<FnId>>,
-    impls: FastMap<(FileId, u32), Option<ImplId>>,
-}
-
-impl Lookup {
-    pub(crate) fn new(sigs: &Sigs) -> Self {
-        let mut fns = FastMap::default();
-        for (i, f) in sigs.fns.iter().enumerate() {
-            fns.entry((f.file, f.node))
-                .and_modify(|at: &mut Option<FnId>| *at = None)
-                .or_insert(Some(FnId(i as u32)));
-        }
-        let mut impls = FastMap::default();
-        for (i, d) in sigs.impls.iter().enumerate() {
-            impls
-                .entry((d.file, d.node))
-                .and_modify(|at: &mut Option<ImplId>| *at = None)
-                .or_insert(Some(ImplId(i as u32)));
-        }
-        Self { fns, impls }
-    }
-
-    pub(crate) fn function_at(&self, at: (FileId, u32)) -> Option<FnId> {
-        self.fns.get(&at).copied().flatten()
-    }
-
-    pub(crate) fn impl_at(&self, at: (FileId, u32)) -> Option<ImplId> {
-        self.impls.get(&at).copied().flatten()
-    }
-}
-
 #[derive(Serialize, Deserialize)]
 struct CheckedBody {
     exposure: Vec<crate::exposure::Use>,
@@ -784,8 +1045,8 @@ struct CheckedBody {
     /// warnings about the body (RFC 0050 W1: stored with the result),
     /// with spans from the declaration's start
     warnings: Vec<proverb_syntax::Diagnostic>,
-    /// the types are those of the logical code of the signature: the
-    /// function has no checked runtime body
+    /// The declaration was checked as logical code. This carries types,
+    /// never proof terms or an admission verdict.
     logical: bool,
 }
 
@@ -1037,7 +1298,7 @@ pub(crate) fn decode_body(
     sigs: &Sigs,
     world: &World,
     identities: &Identities,
-    lookup: &Lookup,
+    current: &crate::keys::Current<'_>,
     file: FileId,
     decl: Node<'_>,
     wire: &[u8],
@@ -1069,8 +1330,8 @@ pub(crate) fn decode_body(
     // every name must still be declared, as the same kind of declaration
     let place = |k: u32| identities.locate(names.get(k as usize)?);
     let item = |id: ItemId| identities.item_of(names.get(id.0 as usize)?);
-    let fn_of = |id: FnId| *lookup.fns.get(&place(id.0)?)?;
-    let impl_of = |id: ImplId| *lookup.impls.get(&place(id.0)?)?;
+    let fn_of = |id: FnId| current.function_at(place(id.0)?);
+    let impl_of = |id: ImplId| current.impl_at(place(id.0)?);
     arena.map_items(&mut |id, token| {
         let current = item(id)?;
         if let Some(token) = token {
@@ -1243,6 +1504,37 @@ pub(crate) fn decode_body(
     })
 }
 
+/// The portable payload, retained at collection or decoded on a disk hit,
+/// before class checks and before merging.
+/// Keep only the mappings used by this file, never a past world's index.
+pub(crate) struct DecodedShard {
+    archive: Identity,
+    content: Revision,
+    keys: Vec<crate::keys::Key>,
+    revision: Revision,
+    numbers: Vec<(bool, Identity, u32)>,
+    sigs: Sigs,
+}
+
+fn number(ids: &Identities, file: bool, identity: &Identity) -> Option<u32> {
+    if file {
+        ids.file_of(identity).map(|id| id.0)
+    } else {
+        ids.item_of(identity).map(|id| id.0)
+    }
+}
+
+impl DecodedShard {
+    fn valid(&self, shard: &Shard<'_>) -> bool {
+        self.archive == shard.archive
+            && self.content == shard.content
+            && shard.current.list(&self.keys) == Some(self.revision)
+            && self.numbers.iter().all(|&(file, identity, old)| {
+                number(&shard.identities, file, &identity) == Some(old)
+            })
+    }
+}
+
 /// The signatures of one file, filed by its text and the keys of what
 /// collecting them read (RFC 0056). Items and files in the stored
 /// signatures are written by identity.
@@ -1257,23 +1549,27 @@ pub(crate) struct Shard<'a> {
 const STAGE: &str = "module-signatures";
 
 impl<'a> Shard<'a> {
-    pub(crate) fn new(
-        resolved: &Resolved,
-        current: &'a crate::keys::Current<'a>,
-        file: FileId,
-    ) -> Self {
+    pub(crate) fn new(current: &'a crate::keys::Current<'a>, file: FileId) -> Self {
         let identities = current.shared_identities();
-        let root = resolved.world.file(file).parsed.tree.root();
         Self {
             current,
             archive: identities.file(file),
             identities,
             file,
-            content: current.content(file, root),
+            content: current.signature_content(file),
         }
     }
 
-    pub(crate) fn lookup(&self, cache: &dyn SourceCache) -> Option<Sigs> {
+    pub(crate) fn lookup(
+        &self,
+        cache: &dyn SourceCache,
+    ) -> Option<(Sigs, Option<std::sync::Arc<DecodedShard>>)> {
+        let resident = cache.resident();
+        if let Some(old) = resident.and_then(|r| r.signatures.get(&self.file))
+            && old.valid(self)
+        {
+            return Some((old.sigs.clone(), Some(old.clone())));
+        }
         let lists = cache
             .read(STAGE, self.archive, self.archive, lists_at(self.content))
             .and_then(|wire| crate::keys::decode_lists(&wire))?;
@@ -1285,17 +1581,51 @@ impl<'a> Shard<'a> {
                 self.archive,
                 entry_at(self.content, revision),
             )?;
-            self.decode(&wire)
+            let (sigs, table) = self.decode(&wire)?;
+            let saved = resident.and_then(|_| {
+                let numbers = table
+                    .into_iter()
+                    .map(|(file, key)| Some((file, key, number(&self.identities, file, &key)?)))
+                    .collect::<Option<Vec<_>>>()?;
+                Some(std::sync::Arc::new(DecodedShard {
+                    archive: self.archive,
+                    content: self.content,
+                    keys: list.clone(),
+                    revision,
+                    numbers,
+                    sigs: sigs.clone(),
+                }))
+            });
+            Some((sigs, saved))
         })
     }
 
-    pub(crate) fn store(&self, cache: &dyn SourceCache, sigs: &Sigs, deps: &[crate::record::Dep]) {
-        let Some(keys) = self.current.file_keys(deps, self.file) else {
-            return;
-        };
-        let (Some(revision), Some(wire)) = (self.current.list(&keys), self.encode(sigs)) else {
-            return;
-        };
+    pub(crate) fn store(
+        &self,
+        cache: &dyn SourceCache,
+        sigs: &Sigs,
+        deps: &[crate::record::Dep],
+    ) -> Option<std::sync::Arc<DecodedShard>> {
+        let keys = self.current.file_keys(deps, self.file)?;
+        let revision = self.current.list(&keys)?;
+        let (wire, writer) = self.encode_with_ids(sigs)?;
+        // Only live targets retain a local copy. Use the exact file and
+        // item numbers observed by serialization, before any remapping.
+        let saved = cache.resident().map(|_| {
+            let numbers = writer
+                .index
+                .into_iter()
+                .map(|((file, key), (_, id))| (file, key, id))
+                .collect();
+            std::sync::Arc::new(DecodedShard {
+                archive: self.archive,
+                content: self.content,
+                keys: keys.clone(),
+                revision,
+                numbers,
+                sigs: sigs.for_replay(),
+            })
+        });
         let mut lists = cache
             .read(STAGE, self.archive, self.archive, lists_at(self.content))
             .and_then(|wire| crate::keys::decode_lists(&wire))
@@ -1319,9 +1649,14 @@ impl<'a> Shard<'a> {
             entry_at(self.content, revision),
             wire,
         );
+        saved
     }
 
     pub(crate) fn encode(&self, sigs: &Sigs) -> Option<Vec<u8>> {
+        Some(self.encode_with_ids(sigs)?.0)
+    }
+
+    fn encode_with_ids(&self, sigs: &Sigs) -> Option<(Vec<u8>, IdWriter)> {
         let writer = IdWriter {
             identities: self.identities.clone(),
             table: Vec::new(),
@@ -1329,16 +1664,21 @@ impl<'a> Shard<'a> {
         };
         let (payload, writer) =
             proverb_resolve::package::codec::with(writer, || postcard::to_allocvec(sigs).ok());
-        postcard::to_allocvec(&(writer.table, payload?)).ok()
+        let wire = postcard::to_allocvec(&(&writer.table, payload?)).ok()?;
+        Some((wire, writer))
     }
 
-    fn decode(&self, wire: &[u8]) -> Option<Sigs> {
-        let (table, payload): (Vec<(bool, Identity)>, Vec<u8>) = postcard::from_bytes(wire).ok()?;
+    fn decode(&self, wire: &[u8]) -> Option<(Sigs, Vec<(bool, Identity)>)> {
+        // Postcard encodes a byte slice and a Vec<u8> identically. Borrow
+        // the inner message while remapping its file and item identities.
+        let (table, payload): (Vec<(bool, Identity)>, &[u8]) = postcard::from_bytes(wire).ok()?;
         let reader = IdReader {
             identities: self.identities.clone(),
             table,
         };
-        proverb_resolve::package::codec::with(reader, || postcard::from_bytes(&payload).ok()).0
+        let (sigs, reader) =
+            proverb_resolve::package::codec::with(reader, || postcard::from_bytes(payload).ok());
+        Some((sigs?, reader.table))
     }
 }
 
@@ -1346,16 +1686,19 @@ impl<'a> Shard<'a> {
 struct IdWriter {
     identities: std::sync::Arc<Identities>,
     table: Vec<(bool, Identity)>,
-    index: FastMap<(bool, Identity), u32>,
+    // Portable slot and the number used in this revision.
+    index: FastMap<(bool, Identity), (u32, u32)>,
 }
 
 impl IdWriter {
-    fn add(&mut self, entry: (bool, Identity)) -> u32 {
+    fn add(&mut self, entry: (bool, Identity), id: u32) -> Option<u32> {
         let next = self.table.len() as u32;
-        *self.index.entry(entry).or_insert_with(|| {
+        let (slot, first) = *self.index.entry(entry).or_insert_with(|| {
             self.table.push(entry);
-            next
-        })
+            (next, id)
+        });
+        // An ambiguous mapping cannot be replayed by identity.
+        (first == id).then_some(slot)
     }
 }
 
@@ -1365,11 +1708,11 @@ impl proverb_resolve::package::codec::Codec for IdWriter {
     }
     fn write_file(&mut self, file: FileId) -> Option<u32> {
         let identity = self.identities.file(file);
-        Some(self.add((true, identity)))
+        self.add((true, identity), file.0)
     }
     fn write_item(&mut self, item: ItemId) -> Option<u32> {
         let identity = self.identities.item_identity(item)?;
-        Some(self.add((false, identity)))
+        self.add((false, identity), item.0)
     }
     fn read_file(&mut self, _: u32) -> Option<FileId> {
         None
@@ -1407,4 +1750,92 @@ impl proverb_resolve::package::codec::Codec for IdReader {
             _ => None,
         }
     }
+}
+
+#[test]
+fn revision_hash_matches_blake3_across_block_boundaries() {
+    let block = Hasher::BLOCK;
+    let input: Vec<_> = (0..5 * block).map(|i| (i % 251) as u8).collect();
+    for len in [0, 1, 256, 1024, block - 1, block, block + 1, input.len()] {
+        let bytes = &input[..len];
+        let expected = blake3::hash(bytes);
+        for width in [1, 13, block - 1, block, block + 1, input.len()] {
+            let mut hash = Hasher::new();
+            for part in bytes.chunks(width) {
+                hash.update(part);
+            }
+            assert_eq!(hash.finalize(), expected, "len={len}, width={width}");
+        }
+    }
+}
+
+#[test]
+fn ordered_header_bindings_match_independent_ranges() {
+    let uses = [0, 3, 3, 4, 7, 8, 12, 12, 18].map(|at| Use {
+        at,
+        def: Def::Member,
+    });
+    let mut outer = HeaderUses(&uses);
+    // Omit a block with local functions, then resume at the next header.
+    for (start, end) in [(0, 1), (1, 2), (3, 4), (12, 13), (14, 15), (18, 19)] {
+        let actual = outer.take(start, end);
+        let expected = uses_in(&uses, start, end);
+        assert_eq!(actual.len(), expected.len());
+        assert_eq!(actual.as_ptr(), expected.as_ptr());
+    }
+    let mut local = HeaderUses(uses_in(&uses, 4, 12));
+    assert_eq!(local.take(7, 8)[0].at, 7);
+    assert_eq!(local.take(8, 9)[0].at, 8);
+    assert!(local.take(12, 13).is_empty());
+}
+
+#[test]
+fn portable_slots_require_unambiguous_numbers_within_each_namespace() {
+    let mut writer = IdWriter {
+        identities: Default::default(),
+        table: Vec::new(),
+        index: FastMap::default(),
+    };
+    let key = [7; 32];
+    assert_eq!(writer.add((true, key), 5), Some(0));
+    assert_eq!(writer.add((true, key), 5), Some(0));
+    assert_eq!(writer.add((false, key), 12), Some(1));
+    assert_eq!(writer.add((true, key), 8), None);
+    assert_eq!(writer.add((false, key), 13), None);
+    assert_eq!(writer.table, [(true, key), (false, key)]);
+}
+
+#[test]
+fn signature_payload_borrows_the_existing_postcard_encoding() {
+    let table = vec![(true, [1u8; 32]), (false, [2u8; 32])];
+    let payload = (0..=255u8).collect::<Vec<_>>();
+    let wire = postcard::to_allocvec(&(&table, &payload)).unwrap();
+    let (names, decoded): (Vec<(bool, Identity)>, &[u8]) = postcard::from_bytes(&wire).unwrap();
+    assert_eq!(names, table);
+    assert_eq!(decoded, payload);
+    assert!(wire.as_ptr_range().contains(&decoded.as_ptr()));
+}
+
+#[test]
+fn scheduling_matches_questions_and_answers_only_while_resident() {
+    use std::sync::Arc;
+    let candidate = |content, key, answer| {
+        Arc::new(Candidate {
+            archive: [1; 32],
+            slot: [2; 32],
+            content: [content; 32],
+            keys: vec![crate::keys::Key::ImplsOfTrait([key; 32])],
+            revision: [answer; 32],
+            wire: vec![],
+        })
+    };
+    let hint = |c: &Arc<Candidate>| BodyInputs(Arc::downgrade(c));
+    let original = candidate(1, 3, 4);
+    let edited = candidate(2, 3, 4);
+    let old = hint(&original);
+    assert!(old.matches(&hint(&edited)));
+    assert!(!old.matches(&hint(&candidate(2, 5, 4))));
+    assert!(!old.matches(&hint(&candidate(2, 3, 5))));
+    drop(original);
+    assert!(!old.matches(&hint(&edited)));
 }

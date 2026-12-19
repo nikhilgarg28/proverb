@@ -1,0 +1,49 @@
+use std::logical::Snap;
+use std::perm::Fungible;
+struct Counter { n: u32 }
+trait Api {
+    fn borrow() needs(&Counter);
+    fn change() needs(c: &mut Counter);
+    fn give() gives(Counter);
+    fn take<T>() needs(&T);
+    fn valid<T: Fungible>() needs(&T);
+    fn proof() needs(@(true));
+}
+use std::marker::Copy;
+trait Allowed {}
+struct Tag<T> {}
+impl<T: Allowed> Fungible for Tag<T> {
+    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }
+}
+trait Conditional {
+    fn invalid<T>() needs(&Tag<T>);
+    fn valid<T: Allowed>() needs(&Tag<T>);
+}
+struct Token<T> {}
+impl<T: Copy> Fungible for Token<T> {
+    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }
+}
+trait Classes {
+    fn invalid<T>() needs(&Token<T>);
+    fn valid<T: Copy>() needs(&Token<T>);
+}
+struct Guard<T> {}
+impl<T> Fungible for Guard<T> where T: Copy {
+    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }
+}
+trait WhereBound {
+    fn invalid<T>() needs(&Guard<T>);
+}
+struct Abort {}
+fn local_name() gives(Abort) {}
+use std::mem::Ptr;
+type Alias = Counter;
+trait Composite {
+    fn pointer() needs(&Ptr<u32>);
+    fn pair() needs(&(Counter, Counter));
+    fn array() needs(&[Counter; 2]);
+    fn by_value() needs((Counter, Counter));
+    fn scalar() needs(&u32);
+    fn alias() needs(&Alias);
+    fn units() needs(&((), ()));
+}

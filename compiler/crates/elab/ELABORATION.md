@@ -368,7 +368,7 @@ Each definition and its checked pointwise equation form an opaque dependent
 bundle with projection exports. `unfold!(f(args))` returns its exact instantiated
 `===` proof, with no ambient comparison effect. Nested helper calls remain opaque.
 Equation values may be bound, returned or passed to ordinary helpers. Source
-`rewrite ... using` accepts an equation expression directly and uses checked
+`rewrite ... by` accepts an equation expression directly and uses checked
 Eq.rec transport, in source order and within lexical scope. The standard names
 sym, trans, congr and subst construct checked Eq.rec terms from ordinary equality
 proofs; no bodyless theorem is admitted. Annotated logical closures supply

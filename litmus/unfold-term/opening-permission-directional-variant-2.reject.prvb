@@ -5,4 +5,4 @@
 pub logic fn identity(n: Nat) -> Nat { n }
 // file: example/law.prvb
 use other::identity as alias;
-logic fn law(n: Nat) -> @(alias(n) === n) { rewrite alias(n) => (n) using prove!(alias(n) === unfold!(alias(n))); _ } //~ error[P0250]: this declaration may not open the body of `identity`
+logic fn law(n: Nat) -> @(alias(n) === n) { rewrite alias(n) => (n) by prove!(alias(n) === unfold!(alias(n))); _ } //~ error[P0250]: this declaration may not open the body of `identity`
