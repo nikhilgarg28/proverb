@@ -44,6 +44,8 @@ a separate question.
 | `types.logical.snapshot` | `litmus/text-char/as-u32-keeps-the-scalar.accept.prvb` |
 | `types.logical.model` | `litmus/text-char/as-u32-keeps-the-scalar.accept.prvb` |
 | `core.syntax.types` | `litmus/text-char/as-u32-keeps-the-scalar.accept.prvb` |
+| `core.syntax.terms` | `litmus/text-char/as-u32-keeps-the-scalar.accept.prvb` |
+| `core.check.trait` | `litmus/text-char/as-u32-keeps-the-scalar.accept.prvb` |
 | `core.check.prim` | `litmus/text-char/as-u32-keeps-the-scalar.accept.prvb`, `litmus/text-char/as-u32-is-not-the-next-scalar.reject.prvb` |
 
 `types.logical.snapshot`, `types.logical.model` and `core.syntax.types`
