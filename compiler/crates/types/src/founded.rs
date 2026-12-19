@@ -1187,7 +1187,7 @@ impl Solver<'_> {
         }
         let goal = self.normal(store, goal);
         // every type has a model (`types.logical.model.structural`)
-        if Some(goal.interface) == self.sigs.model_trait || self.assumed_bound(store, &goal) {
+        if self.sigs.met_by_every(goal.interface) || self.assumed_bound(store, &goal) {
             return Some(CallImpl::Bound(goal));
         }
         let actual: Vec<Ty> = std::iter::once(goal.receiver)

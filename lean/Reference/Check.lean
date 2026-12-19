@@ -4896,7 +4896,7 @@ partial def holdsWith (classes : TraitInstance → Array Ty → Bool) (w : World
     (goal : TraitApplication) : Nat → Bool
   | 0 => false
   | fuel+1 =>
-    if w.lang.get? "model" == some goal.key then true else
+    if metByEvery w goal.key then true else
     let goal := normalApp w s goal
     if assumed.contains goal then true else
     let actual := goal.receiver :: goal.arguments.toList
@@ -6502,7 +6502,7 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
     -- independently of the caller; then the body is not checked
     if let some clause := f.child s.node "WhereClause" then
       for b in declarationBounds w sc s.node do
-        if !(groundTy b.receiver && b.arguments.all groundTy) || w.lang.get? "model" == some b.key then
+        if !(groundTy b.receiver && b.arguments.all groundTy) || metByEvery w b.key then
           continue
         if let .ok (some _) := Queries.checkRequirements w sc #[] [] #[b] then
           invalid := true

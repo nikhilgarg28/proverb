@@ -3,32 +3,32 @@
 // hold it. The module is private, so nothing outside `foundation` names
 // `Val` or its operations.
 
-use crate::marker::Store;
+use foundation::marker::Store;
 
 // The kernel's opaque type `Val`, bound by language item: nothing builds
 // or takes apart a `Val` except the operations below.
 #[derive(Logical, Copy)]
 #[attr(Lang { item: "val" })]
-pub(crate) struct Val {
+pub(pkg) struct Val {
     opaque: (),
 }
 
 impl Val {
     // The encoding of `x` (`Val.of`).
     #[attr(Lang { item: "val.of" })]
-    pub(crate) logic fn of<T: Logical + Copy + Store>(x: T) -> Val {
+    pub(pkg) logic fn of<T: Logical + Copy + Store>(x: T) -> Val {
         ..
     }
 
     // The `T` encoded by `v`, or `d` when `v` encodes no `T` (`Val.decode`).
     #[attr(Lang { item: "val.decode" })]
-    pub(crate) logic fn decode<T: Logical + Copy + Store>(d: T, v: Val) -> T {
+    pub(pkg) logic fn decode<T: Logical + Copy + Store>(d: T, v: Val) -> T {
         ..
     }
 
     // Decoding inverts encoding (`Val.decode_of`): the trusted law.
     #[attr(Lang { item: "val.decode_of" })]
-    pub(crate) logic fn decode_of<T: Logical + Copy + Store>(d: T, x: T) -> @(Val::decode(d, Val::of(x)) === x) {
+    pub(pkg) logic fn decode_of<T: Logical + Copy + Store>(d: T, x: T) -> @(Val::decode(d, Val::of(x)) === x) {
         ..
     }
 

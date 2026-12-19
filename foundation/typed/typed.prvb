@@ -9,9 +9,9 @@
 use foundation::logical::Nat;
 use foundation::marker::{Copy, Logical, Store};
 use foundation::option::Option;
-use crate::bytes::{Addr, live};
-use crate::bytes::Mem as Raw;
-use crate::val::Val;
+use foundation::bytes::{Addr, Block, fresh_bytes, grow, live, set, upd};
+use foundation::bytes::Mem as Raw;
+use foundation::val::Val;
 
 // A location (`mach.model`): an address and a cell identity, so that
 // zero-sized cells side by side are distinct.
@@ -26,7 +26,7 @@ pub logic fn same(a: Loc, b: Loc) -> bool {
 // What a location holds: the stored value's logical part, and whether it
 // may be copied or overwritten (it holds nothing linear and no Share).
 #[derive(Logical, Copy)]
-pub struct Rec { pub(crate) val: Val, pub copyable: bool }
+pub struct Rec { pub(pkg) val: Val, pub copyable: bool }
 
 // The record of `v`.
 pub logic fn rec_of<T: Logical + Copy + Store>(v: T, copyable: bool) -> Rec {
@@ -91,6 +91,42 @@ pub logic fn load<T: Logical + Copy + Store>(m: Mem, a: Loc, d: T) -> Option<T> 
             Option::None => Option::None,
         }
     } else { Option::None }
+}
+
+// The memory before any block is born.
+pub logic fn empty() -> Mem {
+    Mem {
+        raw: Raw { blocks: |_i: Nat| Option::None, next: 0 },
+        tags: |_i: Nat| 0,
+        recs: |_a: Loc| Option::None,
+    }
+}
+
+// The next block is born with `n` bytes, alignment `al`, into the Corp
+// whose tag is `tag` (`env.birth`). Its address is `next_block(m)`.
+pub logic fn birth(m: Mem, n: Nat, al: Nat, tag: Nat) -> Mem {
+    Mem {
+        raw: grow(m.raw, Block { size: n, align: al, live: true, bytes: fresh_bytes() }),
+        tags: upd(m.tags, m.raw.next, tag),
+        recs: m.recs,
+    }
+}
+
+// The base address of the next block to be born.
+pub logic fn next_block(m: Mem) -> Addr {
+    Addr { blk: m.raw.next, off: 0 }
+}
+
+// Block `i` is retired; nothing changes if it is not live.
+pub logic fn retire(m: Mem, i: Nat) -> Mem {
+    match live(m.raw, i) {
+        Option::Some(b) => Mem {
+            raw: set(m.raw, i, Block { size: b.size, align: b.align, live: false, bytes: b.bytes }),
+            tags: m.tags,
+            recs: m.recs,
+        },
+        Option::None => m,
+    }
 }
 
 // A location is itself.

@@ -482,6 +482,12 @@ pub struct Sigs {
     /// (`types.logical.model.replace`)
     #[serde(skip)]
     pub model_trait: Option<ItemId>,
+    /// `foundation`'s `Plain` and `Store` (language items `plain` and
+    /// `store`, RFC 0085 `logic.store`): classes the compiler decides
+    /// from a type's structure, so like `Model` every type meets them here
+    /// and elaboration proves them
+    #[serde(skip)]
+    pub class_traits: Vec<ItemId>,
     /// std's `List` (lang item `list`): the model of array and slice
     /// contents
     #[serde(skip)]
@@ -538,6 +544,15 @@ pub struct Sigs {
     /// the errors found in declarations, with their files
     #[serde(skip)]
     pub diags: Vec<(FileId, Diagnostic)>,
+}
+
+impl Sigs {
+    /// Whether every type meets the trait `id`, asking nothing of an
+    /// implementation: `Model` (`types.logical.model`), `Plain` and
+    /// `Store` (RFC 0085 `logic.store`).
+    pub fn met_by_every(&self, id: ItemId) -> bool {
+        Some(id) == self.model_trait || self.class_traits.contains(&id)
+    }
 }
 
 impl Sigs {
@@ -3244,6 +3259,10 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
         }
     }
     sigs.model_trait = resolved.world.lang_item("model");
+    sigs.class_traits = ["plain", "store"]
+        .iter()
+        .filter_map(|l| resolved.world.lang_item(l))
+        .collect();
     runtime_parameters_in_logic(&mut sigs, done);
     sigs.list_adt = resolved.world.lang_item("list");
     sigs.drop_trait = resolved.world.lang_item("drop");

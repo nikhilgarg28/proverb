@@ -642,7 +642,7 @@ private def applicationRequirements (w : World) (scope : TyScope) (declared : Ar
   let ps := ps.zipIdx.map fun (p,i) => {p with discard := if traitScope && i == 0 then false else p.discard}
   let arguments := actual.toList.zip ps |>.map fun (t,p) => (t,p.copy,p.discard)
   -- every type meets `Model` (`types.logical.model`): it asks nothing
-  let required := (requirements.filter fun b => w.lang.get? "model" != some b.key).map fun b => {b with
+  let required := (requirements.filter fun b => !metByEvery w b.key).map fun b => {b with
     receiver := b.receiver.subst actual,arguments := b.arguments.map (·.subst actual)}
   -- A bound on a caller parameter already supplies its dictionary. Looking
   -- for concrete implementations here would pull unrelated declarations
