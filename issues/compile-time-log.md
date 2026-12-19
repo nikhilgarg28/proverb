@@ -2699,3 +2699,68 @@ The small Core control was 192.06 → 98.95 ms on one thread and 143.64
 → 72.70 ms with automatic parallelism. The first measurement ran
 alongside a release build. The previous indexed-page control was
 104.25 and 92.69 ms. This workload does not use these caches.
+
+### M23 — checked source components on restart
+
+Compared commit `8f011b71b` with `4123201b1` in release mode using
+Gravel, CPUs 0–3, two jobs, separate stores and alternating order.
+`perf/session.py --edit-method --fresh` starts a new compiler per edit,
+changes source width, switches calls between two helpers and checks the
+guest result. The chain uses `--call-chain --fresh` with 256 functions.
+The live controls use `--edit-method --ranges`. Time in ms to the first
+guest result excludes the initial compilation. CPU includes shutdown.
+
+| Functions | Mode | Prior median | Component median | Paired delta | Wins | CPU medians |
+|---|---|---:|---:|---:|---:|---:|
+| 100 | AOT | 207.43 | 236.15 | +33.91 | 1/5 | 330 → 370 |
+| 100 | Jitter | 202.40 | 202.47 | −8.51 | 3/5 | 320 → 310 |
+| 1,000 | AOT | 360.15 | 260.61 | −92.69 | 5/5 | 680 → 380 |
+| 1,000 | Jitter | 315.56 | 205.96 | −109.60 | 4/5 | 520 → 340 |
+| 10,000 | AOT | 1704.97 | 209.21 | −1495.76 | 5/5 | 2570 → 340 |
+| 10,000 | Jitter | 1588.22 | 221.54 | −1366.69 | 5/5 | 2530 → 350 |
+| chain | AOT | 201.56 | 202.04 | +1.56 | 1/5 | 310 → 310 |
+| chain | Jitter | 266.29 | 254.57 | −14.57 | 3/5 | 360 → 340 |
+| 100 live | AOT | 32.71 | 31.97 | +0.67 | 4/8 | — |
+| 100 live | Jitter | 7.17 | 7.88 | +0.09 | 4/8 | — |
+| 10,000 live | AOT | 37.81 | 37.06 | +0.15 | 2/8 | — |
+| 10,000 live | Jitter | 13.50 | 11.75 | −1.52 | 6/8 | — |
+
+At all three sizes, the first changed method pulled seven source items
+per target including the newly referenced helper. At 10,000 functions,
+9,994 private functions required no syntax or semantic reconstruction. Production and test visited
+8 and 10 declarations, checked 5 and 7 bodies, and lowered 563 and
+570 instances including the fixed library. On Jitter, median combined
+target time for resolution fell from 58 to 2 ms, typing from 610 to
+11 ms, the Chapter 13 frontend from 223 to 2 ms, Core checking from
+356 to 41 ms and erasure from 120 to 13 ms. Median driver peak RSS fell
+from 380,740 to 159,924 KiB. The connected chain retained the ordinary
+typed page path and requested 254 of 255 payloads.
+
+Source and index reads still scale with file size. Each target read
+5,744, 57,932 or 597,920 index bytes including the checked source.
+The narrow path covers a single changed body relative to a full,
+successful base in a closed library. Public functions, test roots,
+types, implementations and their connected components remain active.
+A second changed body relative to the same base, unsupported syntax
+or a subsequent request in the same session can require a full load.
+The index is built on the first full request. This adds work to
+initial population. No speedup is claimed for a cache miss.
+
+After adding the standalone check consumer and splitting the check
+and test keys (`7d438c300`), repeated the same 100-function control
+for 15 pairs against `8f011b71b`. AOT medians were 203.38 → 184.67 ms
+(paired −12.03 ms, 10 wins). Jitter was 225.62 → 200.80 ms (paired
+−14.45 ms, 10 wins). The initial AOT regression did not reproduce.
+The 100-function times have wide tails. Candidate p95 was 298 ms
+for AOT and 407 ms for Jitter. The work budgets are the stronger signal.
+
+The corresponding 10,000-function repeat (three pairs) gave AOT
+1328.47 → 215.27 ms and Jitter 1662.99 → 228.01 ms, with three wins
+each. CPU medians were 2240 → 350 ms and 2540 → 370 ms. This is a
+6.2× and 7.3× improvement for this disconnected workload. A 100×
+increase in function count still added 31 ms and 27 ms respectively.
+
+The separate small Core control recorded 100.98 → 114.59 → 107.91 ms
+on one thread and 86.45 → 82.00 → 79.62 ms with automatic parallelism
+for the prior, first component and final builds. This benchmark bypasses
+the driver changes. Core checker code did not change in this comparison.
