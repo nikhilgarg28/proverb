@@ -503,6 +503,10 @@ pub struct BodyCall {
     /// What meets each bound of the callee, in the order of its
     /// `bounds`; `None` when this stage could not find it.
     pub impls: Option<Vec<CallImpl>>,
+    /// Each later finding of a logical parameter by a proof argument
+    /// (`logic.call.infer.agree`): the parameter's position among the
+    /// callee's parameters, the generic's index, and the found term's node.
+    pub agreements: Vec<(u32, u32, u32)>,
 }
 
 /// What meets one requirement of a call.
@@ -627,6 +631,7 @@ struct Fcx<'c, 'r> {
     return_tails: Vec<u32>,
     call_input_indices: FastMap<u32, Vec<usize>>,
     call_output_names: FastMap<u32, Vec<(usize, u32)>>,
+    call_agreements: FastMap<u32, Vec<(u32, u32, u32)>>,
     builtins: FastMap<u32, (BuiltinOp, u32)>,
     lends: FastMap<u32, Lending>,
     /// where a `bool` stands for a proposition
@@ -959,6 +964,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return_tails: Vec::new(),
             call_input_indices: FastMap::default(),
             call_output_names: FastMap::default(),
+            call_agreements: FastMap::default(),
             builtins: FastMap::default(),
             lends: FastMap::default(),
             props: Vec::new(),
@@ -3889,6 +3895,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             contract,
                             output_names: self.call_output_names.remove(&node).unwrap_or_default(),
                             impls,
+                            agreements: self.call_agreements.remove(&node).unwrap_or_default(),
                         },
                     )
                 })
@@ -7966,7 +7973,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         if f.logic {
             let first = usize::from(receiver.is_none() && f.receiver.is_some());
-            self.find_from_proofs(f, &mut targs, args.get(first..).unwrap_or_default());
+            self.find_from_proofs(n, f, &mut targs, args.get(first..).unwrap_or_default());
         }
         // A dot selects a method on an owner, but the value passed as self
         // must also satisfy any explicit receiver type in its signature.
@@ -8081,7 +8088,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// proposition, as written here. A logical parameter left open is
     /// found as the term at its place; its type, and so the type
     /// parameters in it, by unifying with that term's.
-    fn find_from_proofs(&mut self, f: &FnSig, targs: &mut [Ty], args: &[Node<'r>]) {
+    fn find_from_proofs(&mut self, n: Node<'r>, f: &FnSig, targs: &mut [Ty], args: &[Node<'r>]) {
         let open: Vec<bool> = f
             .generics
             .iter()
@@ -8098,7 +8105,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return;
         }
         let mut found: Vec<Option<Node<'r>>> = vec![None; open.len()];
-        for (p, &arg) in f.params.iter().zip(args) {
+        let mut agreements = Vec::new();
+        for (j, (p, &arg)) in f.params.iter().zip(args).enumerate() {
             let Some(due) = p.proof_type else {
                 continue;
             };
@@ -8111,12 +8119,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.match_proposition(f, due, stated, &open, &mut here);
                 // a term that mentions a variable bound inside the
                 // proposition is not in scope at the call
-                for (slot, at) in found.iter_mut().zip(here) {
-                    if slot.is_none()
-                        && let Some(at) = at
-                        && !self.binds_inside(at, stated)
-                    {
-                        *slot = Some(at);
+                for (i, (slot, at)) in found.iter_mut().zip(here).enumerate() {
+                    let Some(at) = at.filter(|&at| !self.binds_inside(at, stated)) else {
+                        continue;
+                    };
+                    match slot {
+                        None => *slot = Some(at),
+                        // a later place: the obligation that it is the
+                        // value that stands (`logic.call.infer.agree`)
+                        Some(v) if !self.same_term(*v, at) => {
+                            agreements.push((j as u32, i as u32, at.index()));
+                        }
+                        Some(_) => {}
                     }
                 }
             }
@@ -8131,6 +8145,21 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             targs[i] = self.value_argument(at);
         }
+        if !agreements.is_empty() {
+            self.call_agreements.insert(n.index(), agreements);
+        }
+    }
+
+    /// Whether two terms written in this body are the same as written.
+    fn same_term(&self, a: Node<'r>, b: Node<'r>) -> bool {
+        let text = self.cx.reader.text(self.file);
+        let words = |n: Node<'r>| -> String {
+            n.text(text)
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        words(unparen(a)) == words(unparen(b))
     }
 
     /// A logical parameter of a logic call in a logic body that nothing

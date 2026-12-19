@@ -1000,6 +1000,7 @@ type EncodedCall = (
     Option<Vec<crate::check::CallImpl>>,
     Vec<Ty>,
     Vec<(usize, u32)>,
+    Vec<(u32, u32, u32)>,
 );
 
 /// The declarations a stored result names, by identity (RFC 0056). In the
@@ -1173,6 +1174,10 @@ pub(crate) fn encode_body(
                     .iter()
                     .map(|&(i, n)| Some((i, node(n)?)))
                     .collect::<Option<_>>()?,
+                call.agreements
+                    .iter()
+                    .map(|&(j, i, n)| Some((j, i, node(n)?)))
+                    .collect::<Option<_>>()?,
             ))
         })
         .collect::<Option<_>>()?;
@@ -1230,7 +1235,7 @@ pub(crate) fn encode_body(
     let calls: Vec<EncodedCall> = calls
         .into_iter()
         .map(
-            |(node, function, arguments, impls, contract, output_names)| {
+            |(node, function, arguments, impls, contract, output_names, agreements)| {
                 let impls = match impls {
                     Some(impls) => Some(
                         impls
@@ -1247,6 +1252,7 @@ pub(crate) fn encode_body(
                     impls,
                     contract,
                     output_names,
+                    agreements,
                 ))
             },
         )
@@ -1391,7 +1397,7 @@ pub(crate) fn decode_body(
     let calls: FastMap<u32, BodyCall> = calls
         .into_iter()
         .map(
-            |(index, function, arguments, impls, contract, output_names)| {
+            |(index, function, arguments, impls, contract, output_names, agreements)| {
                 let function = fn_of(function)?;
                 let impls = match impls {
                     Some(impls) => Some(
@@ -1423,6 +1429,10 @@ pub(crate) fn decode_body(
                             .map(|(i, n)| Some((i, node(n)?)))
                             .collect::<Option<_>>()?,
                         impls,
+                        agreements: agreements
+                            .into_iter()
+                            .map(|(j, i, n)| Some((j, i, node(n)?)))
+                            .collect::<Option<_>>()?,
                     },
                 ))
             },
