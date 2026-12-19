@@ -2,7 +2,7 @@
 //! aggregate addresses. Structured exits become explicit terminators. LLVM may
 //! promote eligible storage without weakening the checked runtime operations.
 use crate::abi::{Abi, Pass, scalar};
-use crate::facts::{NoWrap, defined_signed_division};
+use crate::facts::{ArrayBound, IndexUse, NoWrap, defined_signed_division, direct_shift};
 use proverb_codegen::{
     Binding, Prepared, Result,
     native_layout::{Layout, align},
@@ -135,7 +135,7 @@ impl Lower<'_> {
             Overflow::Proved | Overflow::Wrapping => value,
         }
     }
-    fn index(&mut self, i: Index) -> String {
+    fn index(&mut self, i: Index, bound: Option<ArrayBound>, use_: IndexUse) -> String {
         match i {
             Index::Literal(n) => n.to_string(),
             Index::Local(l) | Index::Deref(l) => {
@@ -146,15 +146,36 @@ impl Lower<'_> {
                 };
                 let (address, ty) = self.place(&place);
                 let v = self.load(&address, ty);
-                if self.p.types[v.ty.0] == Type::U32 {
-                    self.expr(format!("zext i32 {} to i64", v.v))
+                let narrow = self.p.types[v.ty.0] == Type::U32;
+                // The proof belongs to this evaluation. In particular an
+                // assignment may call code that changes the index.
+                if let Some(bound) = bound {
+                    let ty = if narrow { "i32" } else { "i64" };
+                    let valid = self.expr(format!("icmp ult {ty} {}, {}", v.v, bound.limit(use_)));
+                    self.ins(format!("call void @llvm.assume(i1 {valid})"));
+                }
+                if narrow {
+                    let flag = if bound.is_some() { " nneg" } else { "" };
+                    self.expr(format!("zext{flag} i32 {} to i64", v.v))
                 } else {
                     v.v
                 }
             }
         }
     }
-    fn element(&mut self, base: &str, t: TypeId, i: Index) -> (String, TypeId) {
+    fn array_bound(&self, ty: TypeId) -> Option<ArrayBound> {
+        match self.p.types[ty.0] {
+            Type::Array(elem, n) => ArrayBound::new(n, self.layouts[elem.0].size),
+            _ => None,
+        }
+    }
+    fn element(
+        &mut self,
+        base: &str,
+        t: TypeId,
+        ix: &str,
+        bound: Option<ArrayBound>,
+    ) -> (String, TypeId) {
         let (base, t) = match self.p.types[t.0] {
             Type::Array(t, _) => (base.into(), t),
             Type::Slice(t) => (self.expr(format!("load ptr, ptr {base}, align 1")), t),
@@ -164,8 +185,9 @@ impl Lower<'_> {
         if stride == 0 {
             return ("null".into(), t);
         }
-        let ix = self.index(i);
-        let offset = self.expr(format!("mul i64 {ix}, {stride}"));
+        // Even a one-past endpoint scales to at most the array's byte size.
+        let flags = ArrayBound::flags(bound).suffix();
+        let offset = self.expr(format!("mul{flags} i64 {ix}, {stride}"));
         (
             self.expr(format!("getelementptr i8, ptr {base}, i64 {offset}")),
             t,
@@ -186,7 +208,16 @@ impl Lower<'_> {
                     };
                     (v.v, t)
                 }
-                Proj::Element(i) => self.element(&base, ty, i),
+                Proj::Element(i) => {
+                    let bound = self.array_bound(ty);
+                    let elem = self.p.project(ty, proj).unwrap();
+                    if self.layouts[elem.0].size == 0 {
+                        ("null".into(), elem)
+                    } else {
+                        let ix = self.index(i, bound, IndexUse::Element);
+                        self.element(&base, ty, &ix, bound)
+                    }
+                }
                 Proj::Field(i) => (
                     self.offset(&base, self.layouts[ty.0].fields[i]),
                     self.p.project(ty, proj).unwrap(),
@@ -435,13 +466,22 @@ impl Lower<'_> {
             }
             Value::Prim(op, mode, a, b) => {
                 let a = self.operand(a);
-                let b = self.operand(b);
                 let ty = scalar(self.p, a.ty).unwrap();
                 let signed = matches!(self.p.types[a.ty.0], Type::Integer { signed: true, .. });
                 let bits = match self.p.types[a.ty.0] {
                     Type::Integer { bits, .. } => bits,
                     _ => 32,
                 };
+                if let Some(count) = direct_shift(*op, *mode, bits, b) {
+                    let inst = match (*op, signed) {
+                        (Op::Shl, _) => "shl",
+                        (_, true) => "ashr",
+                        _ => "lshr",
+                    };
+                    let v = self.expr(format!("{inst} {ty} {}, {count}", a.v));
+                    return Val { ty: expected, v };
+                }
+                let b = self.operand(b);
                 let sign = if signed { "s" } else { "u" };
                 let v = match op {
                     Op::Add | Op::Sub | Op::Mul => {
@@ -738,11 +778,14 @@ impl Lower<'_> {
             }
             Value::Range(place, lo, hi) => {
                 let (ptr, ty) = self.place(place);
-                let (base, _) = self.element(&ptr, ty, *lo);
-                let a = self.index(*lo);
-                let b = self.index(*hi);
-                let n = self.expr(format!("sub i64 {b}, {a}"));
-                let n = self.expr(format!("trunc i64 {n} to i32"));
+                let bound = self.array_bound(ty);
+                let a = self.index(*lo, bound, IndexUse::Endpoint);
+                let b = self.index(*hi, bound, IndexUse::Endpoint);
+                let (base, _) = self.element(&ptr, ty, &a, bound);
+                // The difference is in [0, length] including an empty tail.
+                let flags = ArrayBound::flags(bound).suffix();
+                let n = self.expr(format!("sub{flags} i64 {b}, {a}"));
+                let n = self.expr(format!("trunc{flags} i64 {n} to i32"));
                 let ptr = self.stack(expected);
                 self.ins(format!("store ptr {base}, ptr {ptr}, align 8"));
                 let len = self.offset(&ptr, 8);
@@ -811,7 +854,9 @@ impl Lower<'_> {
                 }
             }
             Stmt::Assign(p, v) => {
-                let (_, t) = self.place(&p);
+                // Type lookup must not load a destination index or assert
+                // its bound before evaluating the right-hand side.
+                let t = self.p.place_ty(self.f, &p);
                 let v = self.value(&v, t);
                 let (ptr, _) = self.place(&p);
                 self.store(&ptr, &v);
@@ -858,13 +903,30 @@ impl Lower<'_> {
                 let join = self.id();
                 let invalid = self.id();
                 let blocks = arms.iter().map(|_| self.id()).collect::<Vec<_>>();
-                let cases = arms
-                    .iter()
-                    .zip(&blocks)
-                    .map(|(a, b)| format!("i32 {}, label %{b}", a.variant))
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                self.ins(format!("switch i32 {tag}, label %{invalid} [ {cases} ]"));
+                if arms.len() == 2 {
+                    // Verification requires distinct, exhaustive tags. Split
+                    // validation from dispatch so an impossible arm can fold
+                    // independently of the invalid-tag diagnostic.
+                    let dispatch = self.id();
+                    let valid = self.expr(format!("icmp ult i32 {tag}, 2"));
+                    self.ins(format!(
+                        "br i1 {valid}, label %{dispatch}, label %{invalid}"
+                    ));
+                    self.label(&dispatch);
+                    let first = self.expr(format!("icmp eq i32 {tag}, {}", arms[0].variant));
+                    self.ins(format!(
+                        "br i1 {first}, label %{}, label %{}",
+                        blocks[0], blocks[1]
+                    ));
+                } else {
+                    let cases = arms
+                        .iter()
+                        .zip(&blocks)
+                        .map(|(a, b)| format!("i32 {}, label %{b}", a.variant))
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    self.ins(format!("switch i32 {tag}, label %{invalid} [ {cases} ]"));
+                }
                 self.label(&invalid);
                 self.abort(6);
                 let mut falls = false;

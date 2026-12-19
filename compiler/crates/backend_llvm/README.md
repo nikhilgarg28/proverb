@@ -51,14 +51,32 @@ directly must uphold every `Proved` mode.
 
 Checked, wrapping and overflow-flag operations gain no assumptions. Signed
 division and remainder protect LLVM from MIN with −1 outside proved mode.
-Shifts handle large counts separately. Assertions, explicit aborts and
+A nonnegative literal count below the value width permits a direct right
+shift, or a proved or wrapping left shift. Checked and flag-producing left
+shifts still check for lost bits. Other counts retain large-count handling.
+A checked Core proof of False becomes an LLVM `unreachable` terminator.
+This includes the impossible arm of a proved unwrap. For two variants the
+verifier guarantees distinct tags covering 0 and 1. Lowering first tests
+`tag < 2`, then compares the tag with the first arm's variant. This lets LLVM
+simplify dispatch independently of validation. Other arities use a switch.
+An invalid tag still reports a runtime error. Assertions, explicit aborts and
 allocation failures still call libc `abort` at O3. New facts must identify
 the exact Core obligation, preserve it through erasure, test the corresponding
 LLVM condition and its negative controls, and measure optimized code.
 
 ### Memory
 
-No lowering adds `nsw`, `nuw`, `inbounds` or alias promises to object accesses. Aggregate
+Core checks fixed-array element indices strictly below the length and range
+endpoints at most the length, in order. For a nonempty array with positive
+stride and at most 2³¹−1 bytes, the backend emits `llvm.assume` on the
+specific index just loaded. A 32-bit index then permits `zext nneg`.
+Scaling by stride, subtracting ordered endpoints and narrowing the difference
+to 32 bits all preserve both signed and unsigned values. Only these integer
+calculations receive both no-wrap flags. The same facts do not follow from
+a dynamic slice type. Direct producers of runtime IR must uphold the same
+index, range and unreachable obligations as erasure.
+
+No lowering adds `inbounds` or alias promises to object accesses. Aggregate
 copies use `memmove`, including overlapping storage. Literal integer zero
 repeats use one `memset` of the array temporary's entire layout. Repeats
 of nonzero and runtime values retain the element-store and copy path. Temporaries are allocated

@@ -9691,3 +9691,144 @@ fn cranelift_cached_caller_observes_changed_wrapping_helper() {
         assert_eq!(out.status.code(), Some(expected), "{}", text(&out));
     }
 }
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn llvm_array_facts_distinguish_endpoints_and_actual_elements() {
+    let w = Workspace::new();
+    w.write(
+        "array.prvb",
+        r#"
+        fn len(x: &[u32]) -> usize { x.len() }
+        fn check(i: usize) -> u32 {
+            let mut a = [1u32; 4];
+            if i <= 4 {
+                if len(&a[i..4]) != 4 - i { return 9; }
+            }
+            if i < 4 {
+                a[i] = 42;
+                return a[i];
+            }
+            7
+        }
+        fn shifts(x: u32) -> u32 { (x >> 1).wrapping_add(x >> 32) }
+        fn main() -> u32 {
+            if check(0) == 42 && check(3) == 42 && check(4) == 7
+                && check(5) == 7 && shifts(84) == 42 { 0 } else { 1 }
+        }
+    "#,
+    );
+    success(w.run(&[
+        "build",
+        "array.prvb",
+        "--backend=llvm",
+        "--emit=llvm-ir",
+        "-o",
+        "array.ll",
+    ]));
+    let ir = fs::read_to_string(w.0.join("array.ll")).unwrap();
+    let check = ir
+        .split("define ")
+        .find(|f| f.contains("sub nuw nsw i64 4,"))
+        .unwrap();
+    assert!(check.contains("trunc nuw nsw i64"));
+    assert!(check.contains("mul nuw nsw i64"));
+    let lines: Vec<_> = check.lines().collect();
+    let mut limits = Vec::new();
+    for pair in lines.windows(2) {
+        if pair[1].contains("call void @llvm.assume(") {
+            assert!(pair[0].contains("icmp ult i64"));
+            limits.push(pair[0].rsplit_once(", ").unwrap().1);
+        }
+    }
+    assert_eq!(limits.first(), Some(&"5"));
+    assert!(limits.len() > 1 && limits[1..].iter().all(|n| *n == "4"));
+    let shifts = ir
+        .split("define ")
+        .find(|f| {
+            f.contains("lshr i32")
+                && f.contains("icmp uge i64")
+                && f.lines()
+                    .any(|line| line.contains("lshr i32") && line.ends_with(", 1"))
+        })
+        .unwrap();
+    assert_eq!(shifts.matches("icmp uge i64").count(), 1);
+    for profile in ["dev", "release"] {
+        success(w.run(&["run", "array.prvb", "--backend=llvm", "--profile", profile]));
+    }
+    w.write("bad.prvb", "fn bad(i: usize) -> u32 { let a = [1u32; 4]; if i <= 4 { a[i] } else { 0 } } fn main() -> u32 { bad(4) }");
+    let out = w.run(&["build", "bad.prvb", "--backend=llvm", "--profile=release"]);
+    assert!(
+        !out.status.success() && text(&out).contains("P0312"),
+        "{}",
+        text(&out)
+    );
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn llvm_impossible_enum_arm_keeps_tag_errors_and_explicit_aborts() {
+    let w = Workspace::new();
+    w.write(
+        "choices.prvb",
+        r#"
+        use std::ops::abort;
+        use std::perm::Abort;
+        fn stop(n: u32) -> u32 needs(&Abort) { if n == 424242 { abort() } n }
+        fn take(o: Option<u32>) -> u32 needs(@(matches!(o, Some(_)))) {
+            match o {
+                Some(x) => x.wrapping_add(12345),
+                None => unreachable(_),
+            }
+        }
+        fn either(o: Option<u32>) -> u32 {
+            match o { None => 7, Some(x) => x, }
+        }
+        fn main() -> u32 {
+            if take(Some(1)) == 12346 && Some(42u32).unwrap() == 42
+                && either(None) == 7 && either(Some(8)) == 8 { 0 } else { 1 }
+        }
+    "#,
+    );
+    success(w.run(&[
+        "build",
+        "choices.prvb",
+        "--backend=llvm",
+        "--emit=llvm-ir",
+        "-o",
+        "choices.ll",
+    ]));
+    let ir = fs::read_to_string(w.0.join("choices.ll")).unwrap();
+    let take = ir.split("define ").find(|f| f.contains("12345")).unwrap();
+    let valid = take
+        .lines()
+        .find(|line| line.contains("icmp ult i32"))
+        .unwrap();
+    assert!(valid.ends_with(", 2"));
+    assert!(take.contains("icmp eq i32"));
+    assert_eq!(take.matches("unreachable").count(), 2);
+    assert!(take.contains("@pv_message6"));
+    assert!(!take.contains("@pv_message4"));
+    assert_eq!(take.matches("call void @abort()").count(), 1);
+    let stop = ir.split("define ").find(|f| f.contains("424242")).unwrap();
+    assert!(stop.contains("@pv_message4") && stop.contains("call void @abort()"));
+    for profile in ["dev", "release"] {
+        success(w.run(&[
+            "run",
+            "choices.prvb",
+            "--backend=llvm",
+            "--profile",
+            profile,
+        ]));
+    }
+    w.write(
+        "bad.prvb",
+        "fn bad(o: Option<u32>) -> u32 { o.unwrap() } fn main() -> u32 { bad(None) }",
+    );
+    let out = w.run(&["build", "bad.prvb", "--backend=llvm", "--profile=release"]);
+    assert!(
+        !out.status.success() && text(&out).contains("P0312"),
+        "{}",
+        text(&out)
+    );
+}
