@@ -1,0 +1,8 @@
+trait Mark {}
+trait Family { type Item: Mark; }
+trait Read { fn read(&self) -> u32; }
+impl<T: Mark> Read for (T,) { fn read(&self) -> u32 { 1 } }
+impl Read for bool { fn read(&self) -> u32 { 2 } }
+fn get<T: Family>(pair: &(T::Item,)) -> u32 {
+    <(T::Item,) as Read>::read(&pair)
+}

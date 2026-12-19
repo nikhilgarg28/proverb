@@ -301,16 +301,7 @@ private def readData (w : World) (key : String) : Build Unit := do
       let ts := (f.nodes n).filter (fun c => isType (f.kind c))
       let some path := ts[0]? | continue
       let some tok := (segments f path).1.back? | continue
-      let isDrop := match tf.names[tok]? with
-        | some (.builtin _ "Drop") | some (.planned _ "Drop") => true
-        | some (.item key) => match w.locate key with
-          | some (source,n) =>
-            let declaration := w.files[source]!
-            declaration.standard && declaration.path == "marker/drop.prvb" &&
-              (declaration.src.child n "Ident").any (fun t => declaration.src.text t == "Drop")
-          | none => false
-        | _ => false
-      if !isDrop then continue
+      if !namesDrop w fi tok then continue
       let some selfNode := ts[1]? | continue
       let sc : TyScope := {file := fi,generics := genericsOf w fi n,selfTy := none}
       if let .adt owner _ := readTy w sc selfNode then
@@ -571,10 +562,11 @@ def methodBounds (w : World) (scope : TyScope) (roots : Array TraitApplication) 
     out := out.push {key := key.toString, receiver, arguments := arguments.toArray}
   return out
 
-/-- Look up the qualifier in the caller's validated abstract bounds. -/
-def inheritedBound (w : World) (scope : TyScope) (declared : Array TraitApplication)
-    (goal : TraitApplication) : Bool := Id.run do
+/-- Only overlapping heads need selection beyond inherited evidence. -/
+def qualifiedEvidence (w : World) (scope : TyScope) (declared : Array TraitApplication)
+    (goal : TraitApplication) (selectImpl : Bool) : Bool := Id.run do
   let .ok (program,s,_,[goal]) := build w [] scope declared #[goal] | return false
+  if selectImpl then return (Proverb.Generics.evidence program s goal).isOk
   return Proverb.Generics.boundEvidence program s goal
 
 inductive RequirementFailure where

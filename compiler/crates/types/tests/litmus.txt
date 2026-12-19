@@ -326,6 +326,10 @@ unfold-term/opening-permission-directional-variant-2.reject.prvb: P0250
 unfold-term/opening-permission-directional-variant-5.reject.prvb: P0250
 unfold-term/opening-permission-directional-variant-6.reject.prvb: P0250
 unfold-term/opening-permission-directional-variant-7.reject.prvb: P0250
+values-drop/drop-concrete-argument.reject.prvb: P0259
+values-drop/drop-extra-bound.reject.prvb: P0259
+values-drop/drop-missing-bound.reject.prvb: P0259
+values-drop/drop-swapped-parameters.reject.prvb: P0259
 values-drop/not-discard-with-drop.reject.prvb: P0216
 values-hold/shared-field-hold-projection-variant-3.reject.prvb: P0243
 values-match/borrowed-enum-guards-variant-4.reject.prvb: P0210

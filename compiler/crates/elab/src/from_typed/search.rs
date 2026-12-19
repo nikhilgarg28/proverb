@@ -4074,7 +4074,10 @@ fn cases(
 }
 
 /// The goal from a disjunction in scope, `h : P || Q`, in each case: with
-/// `P`, and with `Q`, and without `h` (`Or.elim`).
+/// `P`, and with `Q`, and without `h` (`Or.elim`). A disjunction one of
+/// whose sides is already in scope is not split: that case adds nothing,
+/// and a disjunction derived again inside a case (forward from the facts
+/// the case keeps) would be split again without end.
 fn or_cases(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
@@ -4093,6 +4096,12 @@ fn or_cases(
         };
         let rest: Vec<(String, c::LogicalTy)> =
             l.iter().filter(|(y, _)| y != name).cloned().collect();
+        if [p, q].into_iter().any(|side| {
+            let a = prop(st, side);
+            fact(k, st, &rest, &a).is_some()
+        }) {
+            continue;
+        }
         let case = |st: &mut Store, side: &c::TmTree| -> Option<c::TmTree> {
             let h = format!("{name}.case");
             let mut inner = rest.clone();
@@ -5319,6 +5328,23 @@ mod comparison_tests {
             assert!(has_type(&k, st, &[], &proof, &target));
             let closed = prop(st, &opaque);
             assert!(derive(&k, st, &[], &closed).is_none());
+        }
+    }
+
+    #[test]
+    fn split_only_when_both_branches_add_information() {
+        let st = &mut c::new_store();
+        let k = c::kernel::Kernel::new(st, c::prelude());
+        let goal = konst("True");
+        let disjunction = apps(konst("Or"), [konst("False"), goal.clone()]);
+        let mut scope = vec![("h".into(), prop(st, &disjunction))];
+        let proof = or_cases(&k, st, &scope, &goal).expect("split the unknown disjunction");
+        let ty = prop(st, &goal);
+        assert!(has_type(&k, st, &scope, &proof, &ty));
+        for side in ["True", "False"] {
+            scope.push(("known".into(), prop(st, &konst(side))));
+            assert!(or_cases(&k, st, &scope, &goal).is_none(), "{side}");
+            scope.pop();
         }
     }
 

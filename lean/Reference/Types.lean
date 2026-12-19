@@ -1463,6 +1463,10 @@ def declarationBounds (w : World) (sc : TyScope) (decl : Nat) : Array TraitAppli
       if let some a := boundApplication w sc receiver b then out := out.push a
   return out
 
+/-- Both Drop checks use the resolved language item (values.drop.trait). -/
+def namesDrop (w : World) (fi tok : Nat) : Bool :=
+  w.files[fi]!.names[tok]?.any (fun d => isLang w d "drop")
+
 /-- What a trait requires of `Self`: its parameters' bounds, its `where`
 clause and its supertraits, in the scope of `Self` then its parameters. -/
 def traitRequirements (w : World) (key : String) : Array TraitApplication := Id.run do

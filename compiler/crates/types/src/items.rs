@@ -104,6 +104,9 @@ pub struct AdtSig {
     pub file: FileId,
     pub generics: Vec<Generic>,
     pub bounds: Vec<TraitApplication>,
+    /// Associated types fixed by the declaration's bounds (core.check.drop-def).
+    #[serde(default)]
+    pub equalities: Vec<Equality>,
     /// Parenthesized permission indices, separate from the type arguments.
     #[serde(default)]
     pub indices: Vec<LogicalIndex>,
@@ -3637,7 +3640,9 @@ fn collect_file(
                 }
             }
         }
+        lower.equalities.clear();
         let bounds = lower.bounds(decl);
+        let equalities = lower.equalities;
         sigs.adts.insert(
             id,
             AdtSig {
@@ -3649,6 +3654,7 @@ fn collect_file(
                 file,
                 generics,
                 bounds,
+                equalities,
                 indices,
                 fields,
                 variants,
@@ -4006,6 +4012,10 @@ fn merge(
                 }
                 for t in adt.logical_tys.iter_mut().flatten() {
                     *t = mv(*t);
+                }
+                for e in &mut adt.equalities {
+                    e.projection = mv(e.projection);
+                    e.value = mv(e.value);
                 }
                 for index in &mut adt.indices {
                     index.ty = mv(index.ty);

@@ -2009,17 +2009,22 @@ def dependedOnTy (P : Program) (T : Ty) (f : String) : Bool :=
   | some fs => fs.any fun (g, U) => g != f && U.mentions f (·.anyVar (· == f)) (·.anyVar (· == f))
   | none => false
 
-/-- The logical variables of the type parameters in scope. -/
+/-- The logical variables of the type parameters in scope. A bound's
+interface is at its associated types: the variables of each, or, where the
+bound binds it (`N = U`), `U`'s model type. -/
 def scopeContext (P : Program) : List (String × KTy) :=
   P.scope.flatMap fun a =>
     typeVarContext a.name ++ (broughtAt P a [] (.param a.name)).flatMap fun b =>
       match P.traits.find? (·.name == b.trait) with
       | some t =>
         let assocs := t.assocs.map (assocName a.name b.trait)
+        let models := t.assocs.map fun n =>
+          match b.bindings.lookup n with
+          | some u => modelImage P u
+          | none => .var (modelName (assocName a.name b.trait n))
         assocs.flatMap typeVarContext ++
           [(dictName a.name b.trait,
-            .ty (t.dictTy (.var (modelName a.name)) (b.args.map (modelImage P))
-              (assocs.map (.var ∘ modelName))))]
+            .ty (t.dictTy (.var (modelName a.name)) (b.args.map (modelImage P)) models))]
       | none => []
 
 /-! ## Lowering to the kernel -/
@@ -2054,9 +2059,14 @@ partial def shapeOf (L : List (String × KTy)) (bound : List (Option Shape) := [
     if s.boundBelow i 0 then
       throw s!"the field {f}, whose snapshot type names the fields before it, read as a struct"
     -- outside the binders of the fields before it
-    pure (s.drop i 0)
+    match s.drop i 0 with
+    | .scalar (.shapeTy inner) => pure inner
+    | s => pure s
   | .setField t _ _ => shapeOf L bound t
   | .record s _ | .variant s _ _ => pure s
+  -- a tuple's model, whose type is the snapshot type of its components'
+  -- models (`modelOfTy`)
+  | .model _ (.shapeTy s) => pure s
   -- a case into a snapshot type, as a payload write states it
   | .cases _ _ (.shapeTy s) _ => pure s
   | _ => throw "the type of this term is not a struct's snapshot type"

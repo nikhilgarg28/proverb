@@ -1440,19 +1440,25 @@ pub(crate) fn fungible_projection(
         })
 }
 
-/// Resolve a qualified abstract member through the caller's inherited bounds.
-pub(crate) fn inherited_bound(
+/// The full solver checks inherited bounds first, in the same environment.
+pub(crate) fn qualified_evidence(
     reader: &Reader<'_>,
     sigs: &Sigs,
     store: &impl Store,
     scope: &FnSig,
     goal: &TraitApplication,
+    select_impl: bool,
 ) -> Result<bool> {
     let mut builder = Builder::new(reader, sigs, store);
     let context = builder.function_scope(scope, &scope.bounds)?;
     let goal = builder.application(goal, scope.trait_owner.is_some())?;
     builder.finish()?;
-    Ok(Environment::new(&builder.program).bound_evidence(&context, &goal))
+    let mut env = Environment::new(&builder.program);
+    Ok(if select_impl {
+        env.evidence(&context, &goal).is_ok()
+    } else {
+        env.bound_evidence(&context, &goal)
+    })
 }
 
 pub(crate) enum CallEvidence {
