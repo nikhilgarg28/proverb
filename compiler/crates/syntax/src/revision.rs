@@ -19,6 +19,44 @@ pub fn reparse_module_at(before: &str, old: &Parsed, after: &str, first: usize) 
     if before.as_bytes().get(..first)? != after.as_bytes().get(..first)? {
         return None;
     }
+    reparse_region(
+        old,
+        first,
+        before.len(),
+        after.len(),
+        None,
+        |r| before.get(r),
+        |r| after.get(r),
+    )
+}
+
+/// Only SourceText can establish the unchanged prefix and suffix.
+pub fn reparse_revision(
+    before: &crate::SourceText,
+    old: &Parsed,
+    after: &crate::SourceText,
+) -> Option<Parsed> {
+    let edit = after.change_since(before)?;
+    reparse_region(
+        old,
+        edit.start,
+        before.len(),
+        after.len(),
+        Some(edit.end),
+        |r| before.slice(r),
+        |r| after.slice(r),
+    )
+}
+
+fn reparse_region<'a>(
+    old: &Parsed,
+    first: usize,
+    old_len: usize,
+    new_len: usize,
+    changed_end: Option<usize>,
+    before: impl Fn(std::ops::Range<usize>) -> Option<&'a str>,
+    after: impl Fn(std::ops::Range<usize>) -> Option<&'a str>,
+) -> Option<Parsed> {
     if old.tree.addressed()
         || old.ordinals.is_some()
         || !old.diags.is_empty()
@@ -26,8 +64,7 @@ pub fn reparse_module_at(before: &str, old: &Parsed, after: &str, first: usize) 
     {
         return None;
     }
-    let delta =
-        i64::from(u32::try_from(after.len()).ok()?) - i64::from(u32::try_from(before.len()).ok()?);
+    let delta = i64::from(u32::try_from(new_len).ok()?) - i64::from(u32::try_from(old_len).ok()?);
     let (item, _) = old.tree.function_at(first as u32)?;
     let span = item.span();
     let body_node = item.child(Kind::Block)?;
@@ -37,10 +74,13 @@ pub fn reparse_module_at(before: &str, old: &Parsed, after: &str, first: usize) 
     }
     let shift = |n: u32| u32::try_from(i64::from(n) + delta).ok();
     let end = shift(span.end)? as usize;
-    if after.get(end.checked_sub(1)?..)? != before.get(span.end as usize - 1..)? {
+    if changed_end.is_some_and(|stop| stop >= span.end as usize)
+        || (changed_end.is_none()
+            && after(end.checked_sub(1)?..new_len)? != before(span.end as usize - 1..old_len)?)
+    {
         return None;
     }
-    let fragment = after.get(span.start as usize..end)?;
+    let fragment = after(span.start as usize..end)?;
     let new = parse_module(fragment);
     let mut children = new.tree.root().children();
     let replacement = children.next()?;
@@ -67,8 +107,7 @@ pub fn reparse_module_at(before: &str, old: &Parsed, after: &str, first: usize) 
         ((token.start as usize) <= first
             && first <= token.end as usize
             && new_end > token.start
-            && before.get(token.end as usize..span.end as usize)?
-                == after.get(new_end as usize..end)?)
+            && before(token.end as usize..span.end as usize)? == after(new_end as usize..end)?)
         .then_some(crate::tree::TokenEdit {
             old: token,
             end: new_end,
