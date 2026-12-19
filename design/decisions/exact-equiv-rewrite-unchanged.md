@@ -1,0 +1,9 @@
+# `rewrite` keeps needing `===` or `<==>`; std adds `std::logical::exact(h)` to turn `h: @(a == b)` at an exact type into `@(a === b)`
+
+- **Aliases:** —
+- **Date (UTC):** 2026-12-19 02:02Z
+- **Rules or area:** `gen.std.exact-equiv.helper`, `logic.rewrite` (RFC 0083, D4)
+- **Source:** project thread "Write RFC for ExactEquiv trait" (card)
+- **Serves:** P1
+- **Recorded in:** RFC 0083 (PR #291), issues/exact-equivalence.md
+- **Audit:** —
