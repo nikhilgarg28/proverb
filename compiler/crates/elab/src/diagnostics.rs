@@ -135,12 +135,25 @@ pub fn rejection<'a>(
         .help(failure.help);
         return Ok((f.file, d));
     }
+    // a written proof returned along the rewrites in force that does not
+    // prove the result: the return's failure, as without them
+    if let Some(Cause::Hole(id)) = &e.cause
+        && f.origins.returned.contains(id)
+    {
+        failure = Failure::new(312, JOIN_PROOF, JOIN_PROOF_HELP);
+    }
     let node = f.origins.node_at(&e.path).unwrap_or(f.decl);
     Ok((f.file, failure.at(tree.node(node.0), text)))
 }
 
 /// Source diagnostics for failed premises of the checked program. A
 /// different premise of the same rule can still be a compiler error.
+/// A proof a path carries to a join or a return that does not prove what
+/// is due there.
+const JOIN_PROOF: &str = "the proof carried by this path no longer establishes the required fact";
+const JOIN_PROOF_HELP: &str =
+    "After changing a value, update the proof about it on every path before continuing.";
+
 fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
     match e.cause.clone() {
         Some(Cause::UnavailableCopy) => Failure::new(
@@ -224,11 +237,7 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
             "a bounds proof is missing in this function",
             "Establish the bounds before this point or supply their proof with `by`.",
         ),
-        Some(Cause::JoinProof) => Failure::new(
-            312,
-            "the proof carried by this path no longer establishes the required fact",
-            "After changing a value, update the proof about it on every path before continuing.",
-        ),
+        Some(Cause::JoinProof) => Failure::new(312, JOIN_PROOF, JOIN_PROOF_HELP),
         Some(Cause::IndexProof) => Failure::new(
             312,
             "this term does not prove the index is in bounds",
