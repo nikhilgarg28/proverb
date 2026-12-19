@@ -1603,3 +1603,35 @@ Overall median total time was 169.86 and 169.31 ms. Individual backend
 medians varied in both directions. This does not establish a speedup.
 A separate 32-function three-worker run compiled and linked all six
 backend/profile combinations.
+
+### M1-950 · Runtime calls in logic
+
+The two M1-950 records in `perf/log.jsonl` use the small generated
+Core workload. One-worker checking took 106.32 and 102.94 ms. The
+first ran during a Rust build. The workload starts after typing. These
+rows cannot measure the new diagnostic.
+
+The package generator attempted 200 copies and ran out of disk during
+generation. For a smaller measurement, lay out one copy of the current
+1,956 litmus files in the same package structure. Run each release
+xtask with `bench-one <package> types 1` and again with 0 workers
+(automatic). Alternate which binary runs first across six pairs per
+configuration. All runs report 849 errors on this mixed corpus.
+
+| Workers | Earlier median (ms) | Current median (ms) | Change |
+|---|---:|---:|---:|
+| One | 7432.54 | 7756.09 | +4.35% |
+| Automatic | 2547.74 | 2560.05 | +0.48% |
+
+The retained binary was built around b9712b914, before the parent refresh.
+The new one includes 4c4460d98. The commit fields in the Core records name
+the working tree at measurement time. Timing varied considerably, including
+a 7.19–9.51 second range for the earlier serial runs. The six pairs cannot
+separate this patch from the parent changes or establish a consistent speedup.
+
+For a second signal, run Callgrind on `c0/perm_charter` (91 files)
+with the measured-stage collection filter and `types 1 once`. Counts were
+6,513,552,868 and 6,459,724,829 instructions (−0.83%). This subset
+changed from 29 to 26 errors. Both runs reported the Valgrind brk limit
+warning and completed. These are diagnostic workload measurements, not
+a substitute for the CI Core gate.
