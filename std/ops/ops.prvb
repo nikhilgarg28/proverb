@@ -39,6 +39,16 @@ pub fn assert(c: bool) needs(&Abort) gives(@c) {
     }
 }
 
+// `T::truncate(x)` (`ops.int.convert`): an integer of any type `S` as a
+// `T`, keeping the value modulo `T`'s width read in `T`'s signedness. It
+// never aborts. Each integer type implements it for every integer source
+// (`prim`); `truncated` is the result on the models.
+pub trait Truncate<S> {
+    logic fn truncated(x: ModelOf<S>) -> ModelOf<Self>;
+
+    fn truncate(x: S) -> (r: Self) gives(@(r === Self::truncated(x)));
+}
+
 // Ways to be sure of a bound (`ops.assurance`, as RFC 0037 revises it).
 // A member that takes an assurance owes `@(A::bound(p))` for its bound
 // `p`: a proof entry, so it is erased.

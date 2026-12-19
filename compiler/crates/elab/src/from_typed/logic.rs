@@ -1739,8 +1739,9 @@ impl Types<'_> {
         }
         Ok(c::TmTree::Cases {
             t: Box::new(self.term(scrutinee, s)?),
+            r: Box::new(c::tree::lam(shape_type(shape.clone()), result)),
+            u: 1,
             s: shape,
-            r: Box::new(result),
             arms: minors,
         })
     }
@@ -6244,6 +6245,7 @@ fn logic_lang_item(item: &str) -> Option<&'static str> {
         "shl" => "shl",
         "shr" => "shr",
         "int.to_nat" => "Int.toNat",
+        "int.to_bits" => "Int.toBits",
         _ => return None,
     })
 }

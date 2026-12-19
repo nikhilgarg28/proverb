@@ -420,22 +420,25 @@ fn apply_fields(fields: &[Term], arm: Term, payload: &Term) -> Result<Term> {
     }
     Ok(out)
 }
-/// Case analysis of the enum payload `value` into the type `result` (of
-/// `Type`): each arm, in variant order, a function of its variant's
-/// components to `result`. The tag is eliminated with `Bool.rec` at the
-/// motive `b => family b -> result` and applied to the payload, so the
-/// kernel reduces it on a value built by `enum_payload_value`.
+/// Case analysis of the enum payload `value` into `family`, a function of
+/// the payloads to types of `Sort level` (`EnumModel.cases`): each arm, in
+/// variant order, is a function of its variant's components to `family`
+/// at the payload made of them, and the whole is of type `family value`.
+/// The tag is eliminated with `Bool.rec` at the motive
+/// `b ↦ (p : family_b) → family ⟨b, p⟩`; an arm's type agrees with its
+/// case's by the eta rules of pairs and of the unit.
 pub fn enum_cases(
     variants: &[Vec<Term>],
-    result: &Term,
+    family: &Term,
+    level: u32,
     arms: &[Term],
     value: Term,
 ) -> Result<Term> {
     match (variants.split_first(), arms.split_first()) {
         (None, None) => Ok(apps(
-            c("False.elim", &[1]),
+            c("False.elim", &[level]),
             [
-                result.clone(),
+                app(family.clone(), value.clone()),
                 apps(
                     c("PSigma.fst", &[0, 1]),
                     [
@@ -449,20 +452,30 @@ pub fn enum_cases(
         (Some((fields, rest)), Some((arm, arms))) => {
             let first = product_type(fields, c("PUnit", &[1]))?;
             let rest_ty = enum_payload_type(rest)?;
-            let family = enum_family(&first, &rest_ty)?;
+            let tags = enum_family(&first, &rest_ty)?;
             let fst = apps(
                 c("PSigma.fst", &[1, 1]),
-                [c("Bool", &[]), family.clone(), value.clone()],
+                [c("Bool", &[]), tags.clone(), value.clone()],
             );
             let snd = apps(
                 c("PSigma.snd", &[1, 1]),
-                [c("Bool", &[]), family.clone(), value],
+                [c("Bool", &[]), tags.clone(), value],
             );
+            // `⟨b, p⟩` under `k` more binders
+            let pair = |b: Term, p: Term, k: u32| -> Result<Term> {
+                Ok(apps(
+                    c("PSigma.mk", &[1, 1]),
+                    [c("Bool", &[]), shift(&tags, k, 0)?, b, p],
+                ))
+            };
             let motive = lam(
                 c("Bool", &[]),
                 pi(
-                    app(shift(&family, 1, 0)?, Term::Bound { index: 0 }),
-                    shift(result, 2, 0)?,
+                    app(shift(&tags, 1, 0)?, Term::Bound { index: 0 }),
+                    app(
+                        shift(family, 2, 0)?,
+                        pair(Term::Bound { index: 1 }, Term::Bound { index: 0 }, 2)?,
+                    ),
                 ),
             );
             // Under the arm's binder the payload types, which may name
@@ -484,18 +497,27 @@ pub fn enum_cases(
                 .iter()
                 .map(|a| shift(a, 1, 0))
                 .collect::<Result<Vec<_>>>()?;
+            // the rest at `fun w => family ⟨true, w⟩`
+            let rest_family = lam(
+                rest_ty.clone(),
+                app(
+                    shift(family, 1, 0)?,
+                    pair(c("Bool.true", &[]), Term::Bound { index: 0 }, 1)?,
+                ),
+            );
             let rest = rest.iter().map(|v| under(v)).collect::<Result<Vec<_>>>()?;
             let on_rest = lam(
                 rest_ty,
                 enum_cases(
                     &rest,
-                    &shift(result, 1, 0)?,
+                    &shift(&rest_family, 1, 0)?,
+                    level,
                     &arms,
                     Term::Bound { index: 0 },
                 )?,
             );
             Ok(apps(
-                c("Bool.rec", &[1]),
+                c("Bool.rec", &[level]),
                 [motive, on_first, on_rest, fst, snd],
             ))
         }

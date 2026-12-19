@@ -8,9 +8,10 @@
 // The methods of `{T}`, a {W}-bit integer (`types.primitive`). `{T}` itself
 // is declared by `mod.std.builtin`.
 
-use std::logical::{pow, pow_int, pow2, shl, shr, count_finite, widen};
+use std::logical::{pow, pow_int, pow2, shl, shr, count_finite, widen, integer_bits, ModelOf};
 use std::ops::{
     Assurance,
+    Truncate,
     Add,
     Sub,
     Mul,
@@ -311,6 +312,12 @@ impl {T} {
         gives(@(forall |i: Nat| i < {BYTES} ==> b[i] === ({SELF_BITS} / pow2(8 * ({NATIVE_BYTE_INDEX}))) % 256))
     { .. }
 }
+
+// `{T}::truncate(x)` from every integer type (`ops.int.convert`, T20): the
+// value modulo 2^{W}, read as a `{T}`, so widening a signed source extends
+// its sign. The impls are written by `cargo xtask std`, since their
+// contracts differ by the source's width.
+#truncate
 
 // The comparison traits for `{T}` (`gen.std`), so that code generic in
 // `T: PartialEq` or `T: Ord` runs at `T = {T}`. Each body is the primitive

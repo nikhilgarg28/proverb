@@ -1,0 +1,8 @@
+//~ question: Does a logic call find its logical parameters from two proof arguments that agree?
+//~ spec: logic.call.infer
+//~ rfc: 0088
+
+logic fn chain<a: Int, b: Int, c: Int>(h1: @(a < b), h2: @(b < c)) -> @(a < c) { _ }
+logic fn use_chain(x: Int, y: Int, z: Int, p: @(x < y), q: @(y < z)) -> @(x < z) {
+    chain(p, q)
+}
