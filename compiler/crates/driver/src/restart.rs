@@ -53,13 +53,29 @@ struct Directory {
     modules: Vec<Module>,
     roots: Vec<usize>,
     names: usize,
+    edges: usize,
     count: usize,
 }
 
 // Both ordered tables use fixed-width rows. The interface and body
 // intervals refer to the same immutable source revision. A declaration
 // slot is private to that revision and never becomes a compiler identity.
-const WIDTH: usize = 12;
+const ITEM: usize = 16;
+const NAME: usize = 12;
+
+// The new body and the publication pass use exactly the same conservative
+// candidate rule. The declaration's own binding is not a reference.
+fn references(node: proverb_syntax::Node<'_>, text: &str) -> BTreeSet<u64> {
+    let own = node
+        .child(Kind::Ident)
+        .filter(|_| node.kind() == Kind::FnItem)
+        .map(|n| n.span());
+    node.subtree()
+        .filter(|n| n.kind() == Kind::Ident && Some(n.span()) != own)
+        .map(|token| name_key(token.text(text)))
+        .collect()
+}
+
 fn name_key(name: &str) -> u64 {
     u64::from_le_bytes(
         blake3::hash(name.as_bytes()).as_bytes()[..8]
@@ -76,17 +92,18 @@ impl Builder {
             modules: vec![],
             roots: vec![],
             names: 0,
+            edges: 0,
             count: 0,
         };
         let mut names = Vec::new();
         let mut data = Vec::new();
         let mut sources = Vec::new();
         let mut paths = BTreeSet::new();
-        for (path, (text, parsed)) in self.0 {
-            if !paths.insert(path.clone()) {
+        for (path, (text, parsed)) in &self.0 {
+            if !paths.insert(path) {
                 return None;
             }
-            if !supported(&parsed, &text) {
+            if !supported(parsed, text) {
                 return None;
             }
             let first = dir.count;
@@ -101,7 +118,7 @@ impl Builder {
                     {
                         body = item.child(Kind::Block)?.span().start;
                         names.push((
-                            name_key(item.child(Kind::Ident)?.text(&text)),
+                            name_key(item.child(Kind::Ident)?.text(text)),
                             u32::try_from(slot).ok()?,
                         ));
                     }
@@ -114,10 +131,11 @@ impl Builder {
                 for value in [s.start, body, s.end] {
                     data.extend(value.to_le_bytes())
                 }
+                data.extend(0u32.to_le_bytes());
                 dir.count += 1;
             }
             dir.modules.push(Module {
-                path,
+                path: path.clone(),
                 first,
                 end: dir.count,
                 source: sources.len(),
@@ -130,6 +148,36 @@ impl Builder {
         }
         names.sort_unstable();
         dir.names = names.len();
+        // Persist target slots only within this immutable generation.
+        // Empty adjacency lists need no payload or read on restart.
+        let mut edges = Vec::new();
+        let mut slot = 0;
+        for (_, (text, parsed)) in self.0 {
+            for item in parsed.tree.root().children() {
+                let mut targets = BTreeSet::new();
+                for hash in references(item, &text) {
+                    let first = names.partition_point(|&(key, _)| key < hash);
+                    for &(key, target) in &names[first..] {
+                        if key != hash {
+                            break;
+                        }
+                        targets.insert(target);
+                    }
+                }
+                if !targets.is_empty() {
+                    let offset = u32::try_from(edges.len() + 1).ok()?;
+                    data[slot * ITEM + 12..(slot + 1) * ITEM]
+                        .copy_from_slice(&offset.to_le_bytes());
+                    edges.extend(u32::try_from(targets.len()).ok()?.to_le_bytes());
+                    for target in targets {
+                        edges.extend(target.to_le_bytes());
+                    }
+                }
+                slot += 1;
+            }
+        }
+        dir.edges = edges.len();
+        data.extend(edges);
         for (key, slot) in names {
             data.extend(key.to_le_bytes());
             data.extend(slot.to_le_bytes())
@@ -160,6 +208,7 @@ struct Index {
     dir: Directory,
     archive: Arc<Archive>,
     items: usize,
+    edges: usize,
     names: usize,
     sources: usize,
 }
@@ -171,8 +220,9 @@ impl Index {
         let len = word(&archive.array::<4>(0)?);
         let dir: Directory = serde_json::from_slice(&archive.read(4, len)?).ok()?;
         let items = 4 + len;
-        let names = items.checked_add(dir.count.checked_mul(WIDTH)?)?;
-        let sources = names.checked_add(dir.names.checked_mul(WIDTH)?)?;
+        let edges = items.checked_add(dir.count.checked_mul(ITEM)?)?;
+        let names = edges.checked_add(dir.edges)?;
+        let sources = names.checked_add(dir.names.checked_mul(NAME)?)?;
         let last = dir.modules.last()?;
         if sources.checked_add(last.source)?.checked_add(last.len)? != archive.len {
             return None;
@@ -181,27 +231,46 @@ impl Index {
             dir,
             archive,
             items,
+            edges,
             names,
             sources,
         })
     }
-    fn row(&self, i: usize) -> Option<[usize; 3]> {
+    fn row(&self, i: usize) -> Option<[usize; 4]> {
         if i >= self.dir.count {
             return None;
         }
-        let r = self.archive.array::<WIDTH>(self.items + i * WIDTH)?;
-        Some([word(&r[..4]), word(&r[4..8]), word(&r[8..])])
+        let r = self.archive.array::<ITEM>(self.items + i * ITEM)?;
+        Some([
+            word(&r[..4]),
+            word(&r[4..8]),
+            word(&r[8..12]),
+            word(&r[12..]),
+        ])
     }
-    fn demand(&self, name: &str, pending: &mut BTreeSet<usize>) -> Option<()> {
-        let hash = name_key(name);
+    fn follow(&self, offset: usize, pending: &mut BTreeSet<usize>) -> Option<()> {
+        if offset == 0 {
+            return Some(());
+        }
+        let at = self.edges.checked_add(offset - 1)?;
+        let len = word(&self.archive.array::<4>(at)?).checked_mul(4)?;
+        let start = at.checked_add(4)?;
+        if start.checked_add(len)? > self.names {
+            return None;
+        }
+        pending.extend(self.archive.read(start, len)?.chunks_exact(4).map(word));
+        Some(())
+    }
+
+    fn demand(&self, hash: u64, pending: &mut BTreeSet<usize>) -> Option<()> {
         let key = |i| {
             Some(u64::from_le_bytes(
-                self.archive.array(self.names + i * WIDTH)?,
+                self.archive.array(self.names + i * NAME)?,
             ))
         };
         let mut at = lower_bound(0, self.dir.names, |i| Some(key(i)? < hash))?;
         while at < self.dir.names && key(at)? == hash {
-            pending.insert(word(&self.archive.array::<4>(self.names + at * WIDTH + 8)?));
+            pending.insert(word(&self.archive.array::<4>(self.names + at * NAME + 8)?));
             at += 1;
         }
         Some(())
@@ -265,7 +334,7 @@ pub(crate) fn restore(
             if changed < module.first {
                 return None;
             }
-            let [start, header, stop] = index.row(changed)?;
+            let [start, header, stop, _] = index.row(changed)?;
             if first >= stop || (header < stop && first <= header) {
                 return None;
             }
@@ -314,7 +383,7 @@ pub(crate) fn restore(
         let module = dir
             .modules
             .get(dir.modules.partition_point(|m| m.end <= slot))?;
-        let [a, _, b] = index.row(slot)?;
+        let [a, _, b, edges] = index.row(slot)?;
         let shift = if module.first <= changed && changed < module.end {
             delta
         } else {
@@ -334,20 +403,13 @@ pub(crate) fn restore(
         if !item.diags.is_empty() || item.tree.root().children().count() != 1 {
             return None;
         }
-        // A declaration's own identifier is not a dependency on its
-        // homonyms. All other occurrences, including header uses, count.
-        let node = item.tree.root().children().next()?;
-        let own = node
-            .child(Kind::Ident)
-            .filter(|_| node.kind() == Kind::FnItem)
-            .map(|n| n.span());
-        for token in item
-            .tree
-            .all()
-            .filter(|n| n.kind() == Kind::Ident && Some(n.span()) != own)
-        {
-            lookups += 1;
-            index.demand(token.text(&source), &mut pending)?;
+        if slot == changed {
+            for hash in references(item.tree.root().children().next()?, &source) {
+                lookups += 1;
+                index.demand(hash, &mut pending)?;
+            }
+        } else {
+            index.follow(edges, &mut pending)?;
         }
         active.insert(slot, (&module.path, start as u32, item, source));
     }
@@ -433,6 +495,7 @@ mod tests {
         let text = base.replace("edit() {}", "edit() { // λ\n first() }");
         let slice = restore(&record, &text).unwrap();
         assert_eq!(slice.omitted, 1);
+        assert_eq!(slice.lookups, 1);
         let items = slice
             .files
             .values()
