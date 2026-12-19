@@ -2070,7 +2070,10 @@ def scopeContext (P : Program) : List (String × KTy) :=
       | some t =>
         let models := t.assocs.map fun n =>
           match b.bindings.lookup n with
-          | some u => modelImage P u
+          -- an indexed one's is a function of its indices, constant at
+          -- the bound's type
+          | some u => (t.assocIndexTys n (.param a.name)).foldr
+              (fun A body => .lam (modelImage P A) body) (modelImage P u)
           | none => .var (modelName (assocName a.name b.trait n))
         (t.assocs.flatMap fun N =>
           match t.assocIndexTys N (.param a.name) with

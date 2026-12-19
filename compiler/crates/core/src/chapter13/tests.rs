@@ -1565,6 +1565,7 @@ fn bound_dictionary_uses_fixed_models_in_declaration_order() {
         name: "Family".into(),
         interface: mk::var(st, "interface"),
         assocs: vec!["First".into(), "Second".into()],
+        assoc_params: vec![],
         params: vec![],
         indices: vec![],
         maybe_linear_assocs: vec![],
