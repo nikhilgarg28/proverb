@@ -1,60 +1,52 @@
-//! Release cost heuristics. Neither decision licenses dropping operations or
+//! Release cost heuristics. No decision licenses dropping operations or
 //! attaching semantic flags. LLVM still decides which calls it can reuse.
 use proverb_codegen::native_layout::Layout;
 use proverb_erase::*;
+use std::collections::BTreeMap;
 
-/// For f(x-a) and f(x-b), expanding both one level may expose two
-/// evaluations of f(x-a-b). Leave all checks, effects and call order intact.
-pub(super) fn expand_siblings(p: &Program, layouts: &[Layout], id: usize) -> bool {
-    let f = &p.functions[id];
-    let [
-        Param {
-            local,
-            mode: Mode::Value,
-        },
-    ] = f.params.as_slice()
-    else {
-        return false;
+// Keep both the analysis and the copies small. All clones are private, take
+// the original arguments and preserve every check. Even an imprecise match
+// (e.g. a parameter reassigned through a borrow) can only affect cost.
+fn small(p: &Program, layouts: &[Layout], f: &Function) -> bool {
+    f.linkage.is_internal()
+        && (1..=3).contains(&f.params.len())
+        && f.statements.len() <= 64
+        && f.locals.len() <= 24
+        && f.params.iter().all(|a| {
+            a.mode == Mode::Value
+                && matches!(
+                    p.types[f.locals[a.local.0].ty.0],
+                    Type::U32 | Type::Integer { .. }
+                )
+        })
+        && f.locals.iter().all(|l| layouts[l.ty.0].size <= 16)
+        && !f.statements.iter().any(|s| matches!(s, Stmt::Continue(_)))
+}
+
+// Recognize a direct read, one argument evaluation temporary, or a
+// proved positive decrement. Ambiguous temporary definitions don't count.
+fn offset(f: &Function, slot: usize, args: &[Arg]) -> Option<u128> {
+    let Arg::Value(Operand::Read(x)) = &args[slot] else {
+        return None;
     };
-    if !f.linkage.is_internal()
-        || f.statements.len() > 64
-        || f.locals.len() > 24
-        || !matches!(
-            p.types[f.locals[local.0].ty.0],
-            Type::U32 | Type::Integer { .. }
-        )
-        || f.locals.iter().any(|l| layouts[l.ty.0].size > 16)
-    {
-        return false;
+    let local = x.as_local()?;
+    let param = f.params[slot].local;
+    if local == param {
+        return Some(0);
     }
-    let mut calls = 0;
-    for s in &f.statements {
-        match s {
-            Stmt::Assign(_, Value::Call(callee, _)) if *callee == id => calls += 1,
-            Stmt::Continue(_) => return false,
-            _ => {}
-        }
+    let mut defs = f.statements.iter().filter_map(|s| match s {
+        Stmt::Assign(dst, v) if dst.as_local() == Some(local) => Some(v),
+        _ => None,
+    });
+    let value = defs.next()?;
+    if defs.next().is_some() {
+        return None;
     }
-    if calls != 2 {
-        return false;
-    }
-    f.statements.iter().any(|s| {
-        let Stmt::Block(block) = s else { return false };
-        let mut steps = block.windows(2).filter_map(|pair| {
-            let Stmt::Assign(tmp, Value::Prim(Op::Sub, Overflow::Proved, Operand::Read(x), step)) =
-                &f.statements[pair[0].0]
-            else {
-                return None;
-            };
-            let Stmt::Assign(_, Value::Call(callee, args)) = &f.statements[pair[1].0] else {
-                return None;
-            };
-            if *callee != id
-                || x.as_local() != Some(*local)
-                || !matches!(args.as_slice(), [Arg::Value(Operand::Read(a))] if a == tmp)
-            {
-                return None;
-            }
+    match value {
+        Value::Use(Operand::Read(src)) if src.as_local() == Some(param) => Some(0),
+        Value::Prim(Op::Sub, Overflow::Proved, Operand::Read(src), step)
+            if src.as_local() == Some(param) =>
+        {
             match step {
                 Operand::U32(n) if *n > 0 => Some(u128::from(*n)),
                 Operand::Integer {
@@ -63,9 +55,115 @@ pub(super) fn expand_siblings(p: &Program, layouts: &[Layout], id: usize) -> boo
                 } if *n > 0 => Some(*n),
                 _ => None,
             }
-        });
-        matches!((steps.next(), steps.next()), (Some(a), Some(b)) if a != b)
+        }
+        _ => None,
+    }
+}
+
+fn recursive(s: &Stmt, id: usize) -> Option<&[Arg]> {
+    match s {
+        Stmt::Assign(_, Value::Call(callee, args)) if *callee == id => Some(args),
+        _ => None,
+    }
+}
+
+/// For f(x-a, y) and f(x-b, y), expanding both one level may expose
+/// two evaluations of f(x-a-b, y). The changing argument can be in any slot.
+pub(super) fn expand_siblings(p: &Program, layouts: &[Layout], id: usize) -> bool {
+    let f = &p.functions[id];
+    if !small(p, layouts, f) || f.statements.iter().filter_map(|s| recursive(s, id)).count() != 2 {
+        return false;
+    }
+    f.statements.iter().any(|s| {
+        let Stmt::Block(block) = s else { return false };
+        let mut calls = block
+            .iter()
+            .filter_map(|i| recursive(&f.statements[i.0], id));
+        let (Some(a), Some(b)) = (calls.next(), calls.next()) else {
+            return false;
+        };
+        let mut changed = false;
+        for slot in 0..f.params.len() {
+            match (offset(f, slot, a), offset(f, slot, b)) {
+                (Some(0), Some(0)) => (),
+                (Some(x), Some(y)) if x > 0 && y > 0 && x != y && !changed => changed = true,
+                _ => return false,
+            }
+        }
+        changed
     })
+}
+
+/// A small literal argument preserved by one self call and decreased by
+/// the others. Route calls through separate bodies so LLVM can propagate
+/// the literal across recursion. Keep the generic entry for indirect calls.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Rank {
+    slot: usize,
+    pub top: u32,
+    pub expand: bool,
+}
+
+impl Rank {
+    pub fn literal(self, args: &[Arg]) -> Option<u32> {
+        match args[self.slot] {
+            Arg::Value(Operand::U32(n)) if n <= self.top => Some(n),
+            _ => None,
+        }
+    }
+
+    pub fn next(self, f: &Function, args: &[Arg], level: u32) -> Option<u32> {
+        level.checked_sub(offset(f, self.slot, args)?.try_into().ok()?)
+    }
+}
+
+pub(super) fn ranks(p: &Program, layouts: &[Layout], ids: &[usize]) -> BTreeMap<usize, Rank> {
+    let mut ranks = BTreeMap::new();
+    // At most four families per module, at most seven copies per family.
+    for &caller in ids {
+        for stmt in &p.functions[caller].statements {
+            let Stmt::Assign(_, Value::Call(id, args)) = stmt else {
+                continue;
+            };
+            if *id == caller || args.len() != 2 || ranks.contains_key(id) {
+                continue;
+            }
+            for (slot, arg) in args.iter().enumerate() {
+                if let Arg::Value(Operand::U32(top @ 1..=3)) = arg
+                    && let Some(rank) = candidate(p, layouts, *id, slot, *top)
+                {
+                    ranks.insert(*id, rank);
+                    if ranks.len() == 4 {
+                        return ranks;
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    ranks
+}
+
+fn candidate(p: &Program, layouts: &[Layout], id: usize, slot: usize, top: u32) -> Option<Rank> {
+    let f = &p.functions[id];
+    if !small(p, layouts, f) {
+        return None;
+    }
+    let (mut same, mut down) = (0, 0);
+    let mut expand = false;
+    for rec in f.statements.iter().filter_map(|s| recursive(s, id)) {
+        match offset(f, slot, rec)? {
+            0 => same += 1,
+            1 => {
+                down += 1;
+                // Leave independent reductions to LLVM's tail-recursion
+                // elimination. Expand once for a nested recurrence.
+                expand |= offset(f, 1 - slot, rec) != Some(0);
+            }
+            _ => return None,
+        }
+    }
+    (same == 1 && (1..=2).contains(&down)).then_some(Rank { slot, top, expand })
 }
 
 /// On a simple loop marking words with a runtime stride, computing a
@@ -211,6 +309,88 @@ mod tests {
             .statements
             .push(Stmt::Block(vec![StmtId(2), StmtId(3), StmtId(4)]));
         assert!(!expand_siblings(&p, &layout, 0));
+    }
+
+    #[test]
+    fn distinguish_invariant_arguments_from_small_recursive_ranks() {
+        let local = |i| Place::local(LocalId(i));
+        let read = |i| Operand::Read(local(i));
+        let sub = |i, n| {
+            Stmt::Assign(
+                local(i),
+                Value::Prim(Op::Sub, Overflow::Proved, read(1), Operand::U32(n)),
+            )
+        };
+        let call = |dst, x, y| {
+            Stmt::Assign(
+                local(dst),
+                Value::Call(0, vec![Arg::Value(x), Arg::Value(y)]),
+            )
+        };
+        let mut f = Function {
+            name: "cost".into(),
+            linkage: Linkage::Internal,
+            params: (0..2)
+                .map(|i| Param {
+                    local: LocalId(i),
+                    mode: Mode::Value,
+                })
+                .collect(),
+            result: TypeId(0),
+            locals: vec![
+                Local {
+                    name: String::new(),
+                    ty: TypeId(0)
+                };
+                7
+            ],
+            body: Some(StmtId(6)),
+            statements: vec![
+                Stmt::Assign(local(2), Value::Use(read(0))),
+                sub(3, 1),
+                call(4, read(2), read(3)),
+                sub(5, 4),
+                call(6, read(0), read(5)),
+                Stmt::Return(read(6)),
+                Stmt::Block((0..6).map(StmtId).collect()),
+            ],
+        };
+        let mut p = Program {
+            types: vec![Type::U32],
+            functions: vec![f.clone()],
+            ..Program::default()
+        };
+        let layout = layouts(&p).unwrap();
+        assert!(expand_siblings(&p, &layout, 0));
+        p.functions[0].statements[4] = call(6, read(4), read(5));
+        assert!(!expand_siblings(&p, &layout, 0));
+
+        // Same parameter carried into one self-call, reduced in the other.
+        p.functions[0].statements[4] = call(6, read(4), read(1));
+        f.statements = vec![call(4, read(0), Operand::U32(3))];
+        p.functions.push(f);
+        let rank = ranks(&p, &layout, &[0, 1])[&0];
+        assert_eq!(
+            rank,
+            Rank {
+                slot: 1,
+                top: 3,
+                expand: false
+            }
+        );
+        let down = recursive(&p.functions[0].statements[2], 0).unwrap();
+        assert_eq!(rank.next(&p.functions[0], down, 2), Some(1));
+        assert_eq!(rank.next(&p.functions[0], down, 0), None);
+        assert_eq!(rank.literal(down), None);
+        p.functions[0].statements[2] = call(4, Operand::U32(1), read(3));
+        assert!(ranks(&p, &layout, &[0, 1])[&0].expand);
+        for other in [read(1), Operand::U32(0), Operand::U32(4)] {
+            p.functions[1].statements[0] = call(4, read(0), other);
+            assert!(ranks(&p, &layout, &[0, 1]).is_empty());
+        }
+        p.functions[1].statements[0] = call(4, read(0), Operand::U32(2));
+        p.functions[0].statements[1] = sub(3, 2);
+        assert!(ranks(&p, &layout, &[0, 1]).is_empty());
     }
 
     #[test]
