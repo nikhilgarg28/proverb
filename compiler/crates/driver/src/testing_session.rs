@@ -36,6 +36,10 @@ pub(super) fn serve(options: &Options, flags: &HarnessOptions) -> ExitCode {
     };
     let mut last = ExitCode::SUCCESS;
     for (i, line) in io::stdin().lines().enumerate() {
+        let mut timings = Timings::new();
+        if options.timings {
+            timings.wall = Some(Vec::new());
+        }
         match line.as_deref() {
             Ok("run") => {}
             Ok(line) => {
@@ -58,8 +62,9 @@ pub(super) fn serve(options: &Options, flags: &HarnessOptions) -> ExitCode {
                 return ExitCode::FAILURE;
             }
         }
-        let mut timings = Timings::new();
+        timings.mark("request");
         let result = super::run(options, flags, &mut timings, Some(&mut live));
+        timings.mark("cleanup");
         // Never carry a suspect session forward after a failed comparison.
         let discard = result.as_ref().is_err_and(|failure| failure.code == 906);
         live.modules.finish(discard);
@@ -72,7 +77,13 @@ pub(super) fn serve(options: &Options, flags: &HarnessOptions) -> ExitCode {
             "event": "revision-complete", "revision": i + 1, "success": success,
         });
         if options.timings {
-            event["stages"] = timings.stages.into();
+            #[cfg(feature = "kv")]
+            {
+                event["cache"] = crate::kv::stats();
+            }
+            event["stages"] = std::mem::take(&mut timings.stages).into();
+            timings.mark("summary");
+            event["wall_ns"] = serde_json::json!(timings.wall);
         }
         println!("{event}");
         if io::stdout().flush().is_err() {

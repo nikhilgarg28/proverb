@@ -700,8 +700,10 @@ fn run(
     let multiple = production.len() + targets.len() > 1;
     let mut growth = multiple.then(proverb_core::generics::chapter13::GrowthSession::default);
     let library = (live.is_none() && multiple).then(std::cell::OnceCell::new);
+    timings.mark("manifest");
     if !production.is_empty() {
         let graph = PackageGraph::load(&production, &resolution)?;
+        timings.mark("production-graph");
         for (root, config) in production.iter().enumerate() {
             let package = PackageInput {
                 resolution: &resolution,
@@ -716,6 +718,7 @@ fn run(
                 live.as_deref_mut(),
                 growth.as_mut(),
             )?;
+            timings.mark("production-load");
             check(
                 &mut loaded.core,
                 &loaded.metadata,
@@ -725,11 +728,13 @@ fn run(
                 library.as_ref(),
                 flags,
             )?;
+            timings.mark("production-check");
         }
     }
     let mut pending = Vec::new();
     if !targets.is_empty() {
         let graph = PackageGraph::load(&targets, &resolution)?;
+        timings.mark("test-graph");
         for (root, (config, directory)) in targets.into_iter().zip(directories).enumerate() {
             let package = PackageInput {
                 resolution: &resolution,
@@ -744,6 +749,7 @@ fn run(
                 live.as_deref_mut(),
                 growth.as_mut(),
             )?;
+            timings.mark("test-load");
             pending.push((loaded, config, directory));
         }
     }
@@ -758,6 +764,7 @@ fn run(
             library.as_ref(),
             flags,
         )?;
+        timings.mark("test-check");
         plans.push((&loaded.metadata, &*config, &*directory, checked));
     }
     drop(growth);
@@ -1092,6 +1099,7 @@ fn run_target(
         }
     }
     let _cleanup = Cleanup(&scratch.path);
+    timings.mark("selection");
     let runner = build(loaded, checked, tests, options, flags, &scratch, timings)?;
     if flags.no_run {
         if flags.json {
@@ -1113,6 +1121,7 @@ fn run_target(
     #[cfg(feature = "jitter")]
     let test_names = &loaded.tests;
     let next = AtomicUsize::new(0);
+    timings.mark("runner-ready");
     let (mut results, children) = timings.measure("test-children", || {
         thread::scope(|scope| {
             let mut workers = vec![];
@@ -1174,6 +1183,7 @@ fn run_target(
             (results, timings)
         })
     });
+    timings.mark("children");
     timings.work("test-startup-work", children.startup.as_secs_f64() * 1000.0);
     timings.work(
         "test-execution-work",
@@ -1189,6 +1199,7 @@ fn run_target(
             false // isolated diagnostics arrive with the outcome
         }
     };
+    timings.mark("runner-finish");
     results.sort_by_key(|(i, _, _)| *i);
     let mut failures = 0;
     for (i, outcome, duration) in results {
@@ -1239,6 +1250,7 @@ fn run_target(
                     "stderr": captures.as_ref().map(|(_, err)| err),
                 }),
             );
+            timings.mark("report");
         } else {
             match outcome {
                 Ok(None) => println!("test {name} ... ok"),
@@ -1303,8 +1315,10 @@ fn build(
     if !(use_jitter && options.verify_incremental)
         && let Some(cached) = artifacts.reuse_runner(source_key, tests, scratch, timings)?
     {
+        timings.mark("aot-reuse");
         return Ok(Runner::Aot(cached));
     }
+    timings.mark("runner-lookup");
     let interface = checked.interface();
     let mut bindings = proverb_codegen::Options::model_memory();
     bindings.threads = options.threads;
@@ -1328,6 +1342,7 @@ fn build(
             proverb_codegen::Prepared::for_roots(interface, &bindings, &roots)
         })
         .map_err(|error| crate::build::preparation_error(error, loaded, options))?;
+    timings.mark("runtime-closure");
     let reused = prepared.reused_selection();
     timings.reuse("runtime-closure", usize::from(reused), usize::from(!reused));
     #[cfg(feature = "jitter")]
@@ -1336,19 +1351,19 @@ fn build(
             .jobs
             .unwrap_or_else(|| thread::available_parallelism().map_or(1, usize::from));
         let timeout = _flags.timeout.unwrap_or(Duration::from_secs(60));
-        if let Some(image) = timings
-            .measure("jitter-prepare", || {
-                crate::jit::Runner::prepare(
-                    &_flags.resources,
-                    checked,
-                    &prepared,
-                    &wanted,
-                    &native,
-                    jobs,
-                    timeout,
-                )
-            })
-            .map_err(|e| backend_error(format!("preparing Jitter image: {e:#}")))?
+        let started = std::time::Instant::now();
+        let result = crate::jit::Runner::prepare(
+            &_flags.resources,
+            checked,
+            &prepared,
+            &wanted,
+            &native,
+            (jobs, timeout),
+            timings,
+        );
+        timings.add("jitter-prepare", started.elapsed().as_secs_f64() * 1000.);
+        if let Some(image) =
+            result.map_err(|e| backend_error(format!("preparing Jitter image: {e:#}")))?
         {
             return Ok(Runner::Jitter(image));
         }
@@ -1405,7 +1420,9 @@ fn build(
         source.push_str("};\n");
         objects.push(artifacts.compile("test-table", &source, scratch, timings)?);
     }
+    timings.mark("aot-objects");
     let executable = artifacts.link(&objects, source_key, tests, scratch, timings)?;
+    timings.mark("aot-link");
     Ok(Runner::Aot((executable, tests.to_vec())))
 }
 

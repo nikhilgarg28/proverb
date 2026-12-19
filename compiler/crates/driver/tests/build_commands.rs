@@ -5736,7 +5736,12 @@ fn chapter13_kv_replays_typed_bodies_across_processes() {
     let cold = success(check());
     let (_, typed) = reuse_counts(&cold, "typed-body");
     assert!(typed >= 2, "{}", text(&cold));
-    assert!(w.0.join("db/lmdb-v1/data.mdb").exists());
+    let artifact = if std::env::var_os("PROVERB_KV_BACKEND").is_some_and(|v| v == "lmdb") {
+        "db/lmdb-v1/data.mdb"
+    } else {
+        "db/gravel-v1/SHARDS"
+    };
+    assert!(w.0.join(artifact).exists());
     assert_reuse(&cold, "typed-export", 0, 2);
     let warm = success(check());
     assert_reuse(&warm, "typed-body", typed, 0);

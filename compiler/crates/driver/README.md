@@ -288,6 +288,14 @@ The first enables the [shared KV store](../../../jitter/store/src/lib.rs)
 without LLVM. The second also includes the [Jitter runtime](../../../jitter/README.md)
 on Linux x86-64 with LLVM 19. Set `PROVERB_KV_DIR` to a trusted, private
 directory on a local filesystem to persist intermediate and native artifacts.
+The default for an enabled persistent cache is [Gravel](../../../jitter/store/README.md#gravel-artifacts).
+One host owns the cache, sharing it across compiler workers and Jitter.
+If another process owns the directory, the driver warns and continues
+with ordinary file caches and in-memory Jitter. The host drains Gravel
+and syncs its WAL at process exit. No cross-shard transaction is required.
+
+Set `PROVERB_KV_BACKEND=lmdb` for multi-process access or to reuse an
+existing LMDB cache. The engines use separate subdirectories.
 Keep LMDB locking enabled. Never replace, truncate or edit its files while
 the environment is open. A missing setting keeps compiler file caches and
 uses in-memory storage for Jitter. A failed cache open emits a warning.
