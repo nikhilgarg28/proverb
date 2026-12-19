@@ -456,56 +456,62 @@ impl i8 {
 // contracts differ by the source's width.
 impl Truncate<u8> for i8 {
     logic fn truncated(x: ModelOf<u8>) -> Int {
-        ((x + 128) % 256 + 256) % 256 - 128
+        ((widen<Nat, Int>(x) + 128) % 256 + 256) % 256 - 128
     }
 
     #[attr(Lang { item: "intrinsic.convert.wrapping.u8.i8" })]
-    fn truncate(x: u8) -> (r: i8) gives(@(r === ((x + 128) % 256 + 256) % 256 - 128));
+    fn truncate(x: u8) -> (r: i8)
+        gives(@(r === ((widen<Nat, Int>(x) + 128) % 256 + 256) % 256 - 128));
 }
 
 impl Truncate<u16> for i8 {
     logic fn truncated(x: ModelOf<u16>) -> Int {
-        ((x + 128) % 256 + 256) % 256 - 128
+        ((widen<Nat, Int>(x) + 128) % 256 + 256) % 256 - 128
     }
 
     #[attr(Lang { item: "intrinsic.convert.wrapping.u16.i8" })]
-    fn truncate(x: u16) -> (r: i8) gives(@(r === ((x + 128) % 256 + 256) % 256 - 128));
+    fn truncate(x: u16) -> (r: i8)
+        gives(@(r === ((widen<Nat, Int>(x) + 128) % 256 + 256) % 256 - 128));
 }
 
 impl Truncate<u32> for i8 {
     logic fn truncated(x: ModelOf<u32>) -> Int {
-        ((x + 128) % 256 + 256) % 256 - 128
+        ((widen<Nat, Int>(x) + 128) % 256 + 256) % 256 - 128
     }
 
     #[attr(Lang { item: "intrinsic.convert.wrapping.u32.i8" })]
-    fn truncate(x: u32) -> (r: i8) gives(@(r === ((x + 128) % 256 + 256) % 256 - 128));
+    fn truncate(x: u32) -> (r: i8)
+        gives(@(r === ((widen<Nat, Int>(x) + 128) % 256 + 256) % 256 - 128));
 }
 
 impl Truncate<u64> for i8 {
     logic fn truncated(x: ModelOf<u64>) -> Int {
-        ((x + 128) % 256 + 256) % 256 - 128
+        ((widen<Nat, Int>(x) + 128) % 256 + 256) % 256 - 128
     }
 
     #[attr(Lang { item: "intrinsic.convert.wrapping.u64.i8" })]
-    fn truncate(x: u64) -> (r: i8) gives(@(r === ((x + 128) % 256 + 256) % 256 - 128));
+    fn truncate(x: u64) -> (r: i8)
+        gives(@(r === ((widen<Nat, Int>(x) + 128) % 256 + 256) % 256 - 128));
 }
 
 impl Truncate<u128> for i8 {
     logic fn truncated(x: ModelOf<u128>) -> Int {
-        ((x + 128) % 256 + 256) % 256 - 128
+        ((widen<Nat, Int>(x) + 128) % 256 + 256) % 256 - 128
     }
 
     #[attr(Lang { item: "intrinsic.convert.wrapping.u128.i8" })]
-    fn truncate(x: u128) -> (r: i8) gives(@(r === ((x + 128) % 256 + 256) % 256 - 128));
+    fn truncate(x: u128) -> (r: i8)
+        gives(@(r === ((widen<Nat, Int>(x) + 128) % 256 + 256) % 256 - 128));
 }
 
 impl Truncate<usize> for i8 {
     logic fn truncated(x: ModelOf<usize>) -> Int {
-        ((x + 128) % 256 + 256) % 256 - 128
+        ((widen<Nat, Int>(x) + 128) % 256 + 256) % 256 - 128
     }
 
     #[attr(Lang { item: "intrinsic.convert.wrapping.usize.i8" })]
-    fn truncate(x: usize) -> (r: i8) gives(@(r === ((x + 128) % 256 + 256) % 256 - 128));
+    fn truncate(x: usize) -> (r: i8)
+        gives(@(r === ((widen<Nat, Int>(x) + 128) % 256 + 256) % 256 - 128));
 }
 
 impl Truncate<i8> for i8 {

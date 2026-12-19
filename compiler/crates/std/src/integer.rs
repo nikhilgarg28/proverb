@@ -52,7 +52,15 @@ fn truncate_impls(name: &str, width: u32, signed: bool, pointer_width: u32) -> S
             (true, _, _) => "x".to_string(),
             (false, false, false) => format!("x % {m}"),
             (false, true, false) => format!("integer_bits({}, x) % {m}", pow2(from.max(width))),
-            (false, _, true) => format!("((x + {h}) % {m} + {m}) % {m} - {h}"),
+            (false, _, true) => {
+                // Select Int arithmetic before the addition and remainders.
+                let x = if from_signed {
+                    "x"
+                } else {
+                    "widen<Nat, Int>(x)"
+                };
+                format!("(({x} + {h}) % {m} + {m}) % {m} - {h}")
+            }
         };
         out.push_str(&format!(
             "impl Truncate<{source}> for {name} {{\n\
