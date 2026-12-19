@@ -2152,7 +2152,7 @@ impl<'p> Impls<'p, '_> {
                             ("Key", []) => {
                                 Ty::tuple(elems.iter().map(|u| part(st, u, vec![])).collect())
                             }
-                            ("Inside" | "Deed", [k]) => Ty::tuple(
+                            ("Inside" | "Held", [k]) => Ty::tuple(
                                 elems
                                     .iter()
                                     .enumerate()

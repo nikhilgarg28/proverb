@@ -4856,7 +4856,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             _ => entry.key,
         };
-        self.scopes.push((id, (key, entry.inside, entry.deed)));
+        self.scopes.push((id, (key, entry.inside, entry.held)));
         (key, entry.inside)
     }
 

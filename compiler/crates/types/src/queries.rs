@@ -630,8 +630,8 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 }
             }
             let indices: Vec<String> = a.indices.iter().map(|i| own_index_name(i.decl)).collect();
-            // a bound of `type Deed<k: Self::Key>: Fungible` is on the
-            // member at its own parameters, `Self::Deed<k>`
+            // a bound of `type Held<k: Self::Key>: Fungible` is on the
+            // member at its own parameters, `Self::Held<k>`
             let mut bounds = self.bounds(&a.bounds, true)?;
             for b in &mut bounds {
                 if let model::Ty::Assoc(.., member, own) = &mut b.receiver
@@ -811,7 +811,7 @@ model::Term::Part(j, Box::new(model::Term::Var("k".into())))
         let associated = vec![
             componentwise("Key", false),
             componentwise("Inside", true),
-            componentwise("Deed", true),
+            componentwise("Held", true),
         ];
         self.program.impls.push(model::ImplDecl {
             name: format!("source tuple scope {n}"),
@@ -1398,8 +1398,8 @@ pub(crate) struct ScopeEntry {
     pub key: Ty,
     /// what the pattern is bound to, `<S as Scope>::Inside<k>`
     pub inside: Ty,
-    /// what is held while inside, `<S as Scope>::Deed<k>`
-    pub deed: Ty,
+    /// what is held while inside, `<S as Scope>::Held<k>`
+    pub held: Ty,
 }
 
 /// The entry of `receiver` as a scope (`ops.using`, `gen.scope.tuple`),
@@ -1461,11 +1461,11 @@ pub(crate) fn scope_entry(
     };
     let own = vec![term.unwrap_or_else(|| model::Term::Var(format!("source scope {using}")))];
     let inside = env.normalize(&context, &member("Inside", own.clone()))?;
-    let deed = env.normalize(&context, &member("Deed", own))?;
+    let held = env.normalize(&context, &member("Held", own))?;
     Ok(Some(ScopeEntry {
         key: decode(store, sigs, &key, trait_scope)?,
         inside: decode(store, sigs, &inside, trait_scope)?,
-        deed: decode(store, sigs, &deed, trait_scope)?,
+        held: decode(store, sigs, &held, trait_scope)?,
     }))
 }
 

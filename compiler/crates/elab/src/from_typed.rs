@@ -7958,7 +7958,7 @@ impl<'a> Body<'a> {
             facts: vec![],
         });
         let inside = self.tys.ty(self.st, head.place.node, head.inside)?;
-        let deed = self.tys.ty(self.st, head.place.node, head.deed)?;
+        let deed = self.tys.ty(self.st, head.place.node, head.held)?;
         self.owned.insert(v.clone(), c::Ty::tuple(vec![inside, deed]));
         self.seg.flow.scope.push(v.clone());
         self.tuples.insert(v.clone());

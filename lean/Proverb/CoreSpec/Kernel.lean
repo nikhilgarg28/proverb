@@ -1589,7 +1589,7 @@ partial def normTyIn (P : Program) (seen : List Ty) : Ty → Ty
             && Us.all (implementsTy P · I) then
           match N, is with
           | "Key", [] => .tuple (Us.map fun U => normTyIn P seen (.assoc I N [U] []))
-          | "Inside", [k] | "Deed", [k] =>
+          | "Inside", [k] | "Held", [k] =>
             .tuple (Us.mapIdx fun j U => normTyIn P seen (.assoc I N [U] [.field k (toString j)]))
           | _, _ => .assoc I N ts is
         else viaImpl ()
