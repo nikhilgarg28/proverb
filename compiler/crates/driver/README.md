@@ -329,9 +329,11 @@ proverb test --jitter --release --timings
 ```
 
 `--jitter` selects Chapter 13 and Cranelift. Release keeps its specialization
-policy and requests optimized code. An existing matching executable takes
-precedence. Otherwise the driver checks the selected closure before it
-creates an image. Direct calls, unit, boolean, character, signed and unsigned
+policy and requests optimized code. An existing matching executable normally
+takes precedence. For an AOT and Jitter comparison, use
+`--jitter --verify-incremental` to bypass that executable and exercise
+demand on eligible tests. Object and packed IR hits remain available.
+The driver checks the selected closure before it creates an image. Direct calls, unit, boolean, character, signed and unsigned
 integers through 128 bits, and struct and enum values are supported
 for a subset of operations. Internal callbacks can also take or return
 these values. Jitter can read and borrow immutable statics, including

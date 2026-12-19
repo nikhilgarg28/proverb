@@ -1254,7 +1254,15 @@ fn build(
         }
         Some(*hash.finalize().as_bytes())
     });
-    if let Some(cached) = artifacts.reuse_runner(source_key, tests, scratch, timings)? {
+    #[cfg(feature = "jitter")]
+    let use_jitter = _flags.jitter && !_flags.no_run && options.backend == Backend::Cranelift;
+    #[cfg(not(feature = "jitter"))]
+    let use_jitter = false;
+    // A previously linked suite normally wins. In differential mode it
+    // would silently turn a Jitter comparison into two AOT executions.
+    if !(use_jitter && options.verify_incremental)
+        && let Some(cached) = artifacts.reuse_runner(source_key, tests, scratch, timings)?
+    {
         return Ok(Runner::Aot(cached));
     }
     let interface = checked.interface();
@@ -1283,7 +1291,7 @@ fn build(
     let reused = prepared.reused_selection();
     timings.reuse("runtime-closure", usize::from(reused), usize::from(!reused));
     #[cfg(feature = "jitter")]
-    if _flags.jitter && !_flags.no_run && options.backend == Backend::Cranelift {
+    if use_jitter {
         let jobs = _flags
             .jobs
             .unwrap_or_else(|| thread::available_parallelism().map_or(1, usize::from));

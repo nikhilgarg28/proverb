@@ -8102,3 +8102,23 @@ fn proof_slot_packages_reach_their_decided_verdicts() {
     assert!(failures.is_empty(), "{failures:#?}");
     assert_eq!(results.len(), 42);
 }
+
+#[cfg(feature = "jitter")]
+#[test]
+fn chapter13_jitter_verification_exercises_demand_with_a_cached_aot_suite() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"warm\"\n");
+    w.write(
+        "src/lib.prvb",
+        "#[test] fn report() -> Result<(), u32> { Err(42u32) }",
+    );
+    let (_, expected) = failing_reports(&w, &[]);
+    let (warm, _) = failing_reports(&w, &["--jitter"]);
+    assert_reuse(&warm, "test-executable", 1, 0);
+    let (lazy, actual) = failing_reports(&w, &["--jitter", "--verify-incremental"]);
+    assert_eq!(actual, expected);
+    assert!(text(&lazy).contains("jitter-object"), "{}", text(&lazy));
+    let (again, _) = failing_reports(&w, &[]);
+    assert_reuse(&again, "test-executable", 1, 0);
+}
