@@ -41,3 +41,27 @@ the evidence and Core only check it (16:35Z).
 The review found the G1 count coarser than the type checker's
 (`LG<List<T>>` 2 against 3). The owner chose to count every constant in
 the term (card, 18:13Z).
+
+### 2026-12-19, build on the recommendations
+
+The owner asked to start the build without waiting for acceptance
+(18:13Z), so G2 to G7 are built as recommended and listed here for
+review: evidence names an implementation by its path (G2, G5), bounded
+type instances will carry evidence (G3), concrete projections will carry
+it (G4), only bound evidence at a type parameter or an associated type of
+one, with one dictionary per bound (G6), and requirements met by a class
+the compiler provides carry none, elaboration refusing those Core sees
+(G7). Build branch `claude/rfc-0089-build`, on PR 316's line.
+
+Build choices, also for review:
+
+- A bound's position `k` counts the bounds Core sees, so a `Model` bound,
+  which Core does not see, has no position.
+- `bound` evidence on an associated type of a type parameter counts the
+  bounds its trait declares on it, in order.
+- Stage 1 (calls) is built in the Lean model and in Rust: kernel tests
+  590 of 590, the re-exported corpus of 805 programs agrees, and std
+  builds through Core with evidence on every call. A call's bound that the
+  callee's rule used to report as `core.check.trait` now reports
+  `core.check.evidence`.
+
