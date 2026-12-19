@@ -1,0 +1,19 @@
+// Total variation between adjacent samples.
+fn distance(x: &[u32; 8192]) -> u32 {
+    let mut data = [0u32; 8192];
+    let mut i = 0usize;
+    while i < 8192 {
+        data[i] = x[i] >> 24;
+        i = i + 1;
+    }
+    let mut sum = 0u32;
+    i = 0;
+    while i < 8191 {
+        let a = data[i];
+        let b = data[i + 1];
+        let d = if a >= b { a - b } else { b - a };
+        sum = sum.wrapping_add(d);
+        i = i + 1;
+    }
+    sum
+}

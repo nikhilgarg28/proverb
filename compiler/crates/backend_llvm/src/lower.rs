@@ -21,7 +21,7 @@ struct Val {
 #[derive(Clone, Copy)]
 pub(crate) enum LoopPolicy {
     Default,
-    Avx512,
+    Avx512 { bytes: bool, vnni: bool },
     UnrollFills,
 }
 
@@ -887,7 +887,7 @@ impl Lower<'_> {
     }
     // Issue target-independent vector arithmetic. A nonzero starting
     // counter takes the unmodified loop, including the zero-trip case.
-    fn fill_prefix(&mut self, fill: &super::affine::Fill) {
+    fn affine(&mut self, fill: &super::affine::Fill, dot: Option<LocalId>) {
         use super::affine::WIDTH;
         let vector = |words: &[u32]| {
             format!(
@@ -906,11 +906,20 @@ impl Lower<'_> {
         let join = self.id();
         let index = self.locals[fill.index.0].clone();
         let state = self.locals[fill.state.0].clone();
-        let start = self.expr(format!("load i64, ptr {index}, align 1"));
-        let zero = self.expr(format!("icmp eq i64 {start}, 0"));
-        self.ins(format!("br i1 {zero}, label %{pre}, label %{join}"));
+        // A standalone prefix must leave at least one scalar iteration
+        // to restore every temporary, including the replaced element.
+        let limit = if dot.is_some() {
+            self.jump(&pre);
+            fill.limit
+        } else {
+            let start = self.expr(format!("load i64, ptr {index}, align 1"));
+            let zero = self.expr(format!("icmp eq i64 {start}, 0"));
+            self.ins(format!("br i1 {zero}, label %{pre}, label %{join}"));
+            (fill.limit - 1) / WIDTH as u64 * WIDTH as u64
+        };
         self.label(&pre);
-        let seed = self.expr(format!("load i32, ptr {state}, align 1"));
+        let input = dot.map_or(&state, |l| &self.locals[l.0]);
+        let seed = self.expr(format!("load i32, ptr {input}, align 1"));
         let first = self.expr(format!("insertelement {ty} poison, i32 {seed}, i32 0"));
         let broadcast = self.expr(format!(
             "shufflevector {ty} {first}, {ty} poison, <{WIDTH} x i32> zeroinitializer"
@@ -937,13 +946,25 @@ impl Lower<'_> {
                 (current, new)
             })
             .collect::<Vec<_>>();
+        let accumulator = dot.map(|_| {
+            let sum = self.id();
+            let acc = self.expr(format!(
+                "phi {ty} [zeroinitializer, %{pre}], [%{sum}, %{body}]"
+            ));
+            (sum, acc)
+        });
+        let mut pair = Vec::new();
         for ((array, shift), (current, new)) in fill.outputs.iter().zip(&streams) {
             let data = self.expr(format!("lshr {ty} {current}, {}", vector(&[*shift; WIDTH])));
-            let ptr = self.expr(format!(
-                "getelementptr i32, ptr {}, i64 {i}",
-                self.locals[array.0]
-            ));
-            self.ins(format!("store {ty} {data}, ptr {ptr}, align 1"));
+            if dot.is_some() {
+                pair.push(data);
+            } else {
+                let ptr = self.expr(format!(
+                    "getelementptr i32, ptr {}, i64 {i}",
+                    self.locals[array.0]
+                ));
+                self.ins(format!("store {ty} {data}, ptr {ptr}, align 1"));
+            }
             let product = self.expr(format!(
                 "mul {ty} {current}, {}",
                 vector(&[jump.mul; WIDTH])
@@ -953,18 +974,234 @@ impl Lower<'_> {
                 vector(&[jump.add; WIDTH])
             ));
         }
+        if let Some((sum, acc)) = &accumulator {
+            let product = self.expr(format!("mul {ty} {}, {}", pair[0], pair[1]));
+            self.ins(format!("%{sum} = add {ty} {product}, {acc}"));
+        }
         self.ins(format!("%{next} = add i64 {i}, {WIDTH}"));
-        let end = self.expr(format!("icmp eq i64 %{next}, {}", fill.prefix));
+        let end = self.expr(format!("icmp eq i64 %{next}, {}", limit));
         self.ins(format!(
             "br i1 {end}, label %{done}, label %{body}, !llvm.loop !4"
         ));
         self.label(&done);
+        if let Some((sum, _)) = accumulator {
+            let result = self.expr(format!(
+                "call i32 @llvm.vector.reduce.add.v64i32({ty} %{sum})"
+            ));
+            self.ins(format!("ret i32 {result}"));
+            return;
+        }
         let last = &streams.last().unwrap().0;
         let carry = self.expr(format!("extractelement {ty} {last}, i32 {}", WIDTH - 1));
         self.ins(format!("store i32 {carry}, ptr {state}, align 1"));
-        self.ins(format!("store i64 {}, ptr {index}, align 1", fill.prefix));
+        self.ins(format!("store i64 {}, ptr {index}, align 1", limit));
         self.jump(&join);
         self.label(&join);
+    }
+    // Unsigned bytes fit signed i16. Each adjacent pair of products
+    // sums to at most 130050, so pmaddwd is exact. The outer sum wraps.
+    fn byte_product(&mut self, x: LocalId, y: LocalId, count: u64, vnni: bool) {
+        let pre = self.id();
+        let body = self.id();
+        let done = self.id();
+        let next = self.id();
+        // Four independent accumulators for each block of 128 bytes.
+        let sums = [(); 4].map(|_| self.id());
+        self.jump(&pre);
+        self.label(&pre);
+        self.jump(&body);
+        self.label(&body);
+        let i = self.expr(format!("phi i64 [0, %{pre}], [%{next}, %{body}]"));
+        let accumulators = sums.each_ref().map(|sum| {
+            self.expr(format!(
+                "phi <16 x i32> [zeroinitializer, %{pre}], [%{sum}, %{body}]"
+            ))
+        });
+        if vnni {
+            // Byte dot multiplies unsigned by signed. Flip the high bit
+            // to represent y-128, then subtract the dot with -128 once
+            // after the loop. All sums are modulo 2^32, never saturating.
+            let bias = format!("<{}>", vec!["i32 -2139062144"; 16].join(", "));
+            for lane in 0..2 {
+                let index = self.expr(format!("add i64 {i}, {}", 64 * lane));
+                let [a, b] = [x, y].map(|id| {
+                    let ptr = self.expr(format!(
+                        "getelementptr i8, ptr {}, i64 {index}",
+                        self.locals[id.0]
+                    ));
+                    self.expr(format!("load <16 x i32>, ptr {ptr}, align 1"))
+                });
+                let shifted = self.expr(format!("xor <16 x i32> {b}, {bias}"));
+                for (k, operand) in [(lane, &shifted), (lane + 2, &bias)] {
+                    self.ins(format!("%{} = call <16 x i32> @llvm.x86.avx512.vpdpbusd.512(<16 x i32> {}, <16 x i32> {a}, <16 x i32> {operand})",sums[k],accumulators[k]));
+                }
+            }
+        } else {
+            for (lane, (sum, acc)) in sums.iter().zip(accumulators).enumerate() {
+                let index = self.expr(format!("add i64 {i}, {}", 32 * lane));
+                let [a, b] = [x, y].map(|id| {
+                    let ptr = self.expr(format!(
+                        "getelementptr i8, ptr {}, i64 {index}",
+                        self.locals[id.0]
+                    ));
+                    let data = self.expr(format!("load <32 x i8>, ptr {ptr}, align 1"));
+                    self.expr(format!("zext <32 x i8> {data} to <32 x i16>"))
+                });
+                let pair = self.expr(format!(
+                    "call <16 x i32> @llvm.x86.avx512.pmaddw.d.512(<32 x i16> {a}, <32 x i16> {b})"
+                ));
+                self.ins(format!("%{sum} = add <16 x i32> {acc}, {pair}"));
+            }
+        }
+        self.ins(format!("%{next} = add i64 {i}, 128"));
+        let stop = self.expr(format!("icmp eq i64 %{next}, {count}"));
+        self.ins(format!(
+            "br i1 {stop}, label %{done}, label %{body}, !llvm.loop !4"
+        ));
+        self.label(&done);
+        let [a, b, c, d] = sums;
+        let ab = self.expr(format!("add <16 x i32> %{a}, %{b}"));
+        let cd = self.expr(format!("add <16 x i32> %{c}, %{d}"));
+        let combine = if vnni { "sub" } else { "add" };
+        let sum = self.expr(format!("{combine} <16 x i32> {ab}, {cd}"));
+        let total = self.expr(format!(
+            "call i32 @llvm.vector.reduce.add.v16i32(<16 x i32> {sum})"
+        ));
+        self.ins(format!("ret i32 {total}"));
+    }
+    fn sample(
+        &mut self,
+        sample: super::reduce::Sample,
+        i: &str,
+        width: usize,
+        ramp: Option<String>,
+    ) -> String {
+        use super::reduce::Input;
+        let splat = |k| format!("<{}>", vec![format!("i32 {k}"); width].join(", "));
+        let ty = format!("<{width} x i32>");
+        let src = match sample.input {
+            Input::Bytes(a) | Input::Words(a) => {
+                let item = if sample.projection.is_some() {
+                    "i32"
+                } else {
+                    "i8"
+                };
+                let ptr = self.expr(format!(
+                    "getelementptr {item}, ptr {}, i64 {i}",
+                    self.locals[a.0]
+                ));
+                self.expr(format!("load <{width} x {item}>, ptr {ptr}, align 1"))
+            }
+            Input::Ramp(_) => ramp.expect("strided producer"),
+        };
+        if let Some((op, k)) = sample.projection {
+            let op = if op == Op::Shr { "lshr" } else { "and" };
+            self.expr(format!("{op} {ty} {src}, {}", splat(k)))
+        } else {
+            src
+        }
+    }
+    // Byte-valued words have three zero bytes, so the extra differences
+    // contribute zero. Sum in i64 then project back to the wrapping u32.
+    fn sad(&mut self, plan: super::reduce::Sad) {
+        let width = if plan.left.projection.is_none() {
+            64
+        } else {
+            16
+        };
+        let ty = if width == 64 {
+            "<64 x i8>"
+        } else {
+            "<16 x i32>"
+        };
+        let pre = self.id();
+        let body = self.id();
+        let done = self.id();
+        self.jump(&pre);
+        self.label(&pre);
+        // T(i + width) = T(i) + width * stride modulo 2^32.
+        let ramp = if let super::reduce::Input::Ramp(a) = plan.left.input {
+            let n = self.expr(format!("load i32, ptr {}, align 1", self.locals[a.0]));
+            let lane = self.expr(format!("insertelement {ty} poison, i32 {n}, i32 0"));
+            let stride = self.expr(format!(
+                "shufflevector {ty} {lane}, {ty} poison, {ty} zeroinitializer"
+            ));
+            let offsets = (0..width)
+                .map(|j| format!("i32 {j}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let initial = self.expr(format!("mul {ty} {stride}, <{offsets}>"));
+            let scale = vec![format!("i32 {width}"); width].join(", ");
+            let delta = self.expr(format!("mul {ty} {stride}, <{scale}>"));
+            Some((initial, delta))
+        } else {
+            None
+        };
+        // For neighboring samples the first pair is (x[0],x[0]).
+        let initial = plan.right.is_none().then(|| {
+            if ramp.is_some() {
+                return "zeroinitializer".to_owned();
+            }
+            let first = self.sample(plan.left, "0", width, None);
+            self.expr(format!(
+                "shufflevector {ty} {first}, {ty} poison, <{width} x i32> zeroinitializer"
+            ))
+        });
+        self.jump(&body);
+        self.label(&body);
+        let next = self.id();
+        let sum = self.id();
+        let current = self.id();
+        let i = self.expr(format!("phi i64 [0, %{pre}], [%{next}, %{body}]"));
+        let acc = self.expr(format!(
+            "phi <8 x i64> [zeroinitializer, %{pre}], [%{sum}, %{body}]"
+        ));
+        let prev =
+            initial.map(|v| self.expr(format!("phi {ty} [{v}, %{pre}], [%{current}, %{body}]")));
+        let stream = ramp.map(|(initial, delta)| {
+            let advance = self.id();
+            let x = self.expr(format!(
+                "phi {ty} [{initial}, %{pre}], [%{advance}, %{body}]"
+            ));
+            self.ins(format!("%{advance} = add {ty} {x}, {delta}"));
+            x
+        });
+        let a = self.sample(plan.left, &i, width, stream);
+        let b = if let Some(sample) = plan.right {
+            self.sample(sample, &i, width, None)
+        } else {
+            self.ins(format!("%{current} = or {ty} {a}, zeroinitializer"));
+            let mask = (width - 1..2 * width - 1)
+                .map(|j| format!("i32 {j}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            self.expr(format!(
+                "shufflevector {ty} {}, {ty} {a}, <{width} x i32> <{mask}>",
+                prev.unwrap()
+            ))
+        };
+        let [a, b] = [a, b].map(|x| {
+            if width == 64 {
+                x
+            } else {
+                self.expr(format!("bitcast {ty} {x} to <64 x i8>"))
+            }
+        });
+        let partial = self.expr(format!(
+            "call <8 x i64> @llvm.x86.avx512.psad.bw.512(<64 x i8> {a}, <64 x i8> {b})"
+        ));
+        self.ins(format!("%{sum} = add <8 x i64> {acc}, {partial}"));
+        self.ins(format!("%{next} = add i64 {i}, {width}"));
+        let stop = self.expr(format!("icmp eq i64 %{next}, {}", plan.count));
+        self.ins(format!(
+            "br i1 {stop}, label %{done}, label %{body}, !llvm.loop !6"
+        ));
+        self.label(&done);
+        let total = self.expr(format!(
+            "call i64 @llvm.vector.reduce.add.v8i64(<8 x i64> %{sum})"
+        ));
+        let word = self.expr(format!("trunc i64 {total} to i32"));
+        self.ins(format!("ret i32 {word}"));
     }
     /// Whether control can reach the statement after this subtree.
     fn stmt(&mut self, id: StmtId) -> bool {
@@ -1001,7 +1238,7 @@ impl Lower<'_> {
             }
             Stmt::Block(ss) => {
                 let hint = match self.policy {
-                    LoopPolicy::Avx512
+                    LoopPolicy::Avx512 { .. }
                         if super::tuning::strided_fill(self.p, self.f, &ss, |id| {
                             self.loops.contains_key(&id)
                         }) =>
@@ -1138,10 +1375,10 @@ impl Lower<'_> {
                 self.label(&join);
             }
             Stmt::Loop(id, body) => {
-                if matches!(self.policy, LoopPolicy::Avx512)
+                if matches!(self.policy, LoopPolicy::Avx512 { .. })
                     && let Some(fill) = super::affine::recognize(self.p, self.f, id, body)
                 {
-                    self.fill_prefix(&fill);
+                    self.affine(&fill, None);
                 }
                 let head = self.id();
                 let exit = self.id();
@@ -1327,7 +1564,17 @@ pub(crate) fn function(
             copy(".step", None, false);
             l.expand = true;
         }
-        if l.stmt(body) {
+        if let LoopPolicy::Avx512 { bytes, vnni } = policy
+            && let Some(plan) = super::reduce::recognize(p, f, bytes)
+        {
+            match plan {
+                super::reduce::Reduction::ByteProduct { x, y, count } => {
+                    l.byte_product(x, y, count, vnni)
+                }
+                super::reduce::Reduction::Sad(plan) => l.sad(plan),
+                super::reduce::Reduction::Dot(plan) => l.affine(&plan.fill, Some(plan.seed)),
+            }
+        } else if l.stmt(body) {
             l.abort(7);
         }
     } else {

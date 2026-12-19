@@ -1,0 +1,228 @@
+"""External arrays in the private LLVM ABI. The public C ABI stays unchanged."""
+import argparse
+import csv
+import ctypes
+import json
+import os
+from pathlib import Path
+import random
+import shutil
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+BACKEND = Path("compiler/crates/backend_llvm/src")
+CASES = {"distance": 8, "product": 8, "high": 32, "low": 32, "adjacent": 32, "wide": 32}
+
+
+def command(*args, **options):
+    return subprocess.check_output(args, text=True, **options)
+
+
+def adapter(dest, before=None, debug=False):
+    # Reuse the locked dependencies of the current workspace. For A/B
+    # measurements only the backend source changes. No edits to the checkout.
+    artifacts = command("cargo", "build", "--locked", *([] if debug else ["--release"]), "-p", "proverb-driver",
+                        "--message-format=json", cwd=ROOT / "compiler")
+    if before:
+        dest.mkdir()
+        paths = command("git", "ls-tree", "-r", "--name-only", before, "--", BACKEND,
+                        cwd=ROOT).splitlines()
+        for path in paths:
+            file = dest / Path(path).relative_to(BACKEND)
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(command("git", "show", f"{before}:{path}", cwd=ROOT))
+    else:
+        shutil.copytree(ROOT / BACKEND, dest)
+    src = dest / "lib.rs"
+    original = src.read_text()
+    anchor = "let out = llvm::compile(&ir,"
+    if original.count(anchor) != 1 or original.count(".chain(entry)") != 1:
+        raise ValueError("expected a single pre-LLVM boundary")
+    original = original.replace(".chain(entry)", ".chain(entry).chain([kernel(p).0])")
+    src.write_text(original.replace(anchor, "expose(&mut ir, p);\n    " + anchor)
+                   + "\n" + (HERE / "adapter.rs").read_text())
+    exe = dest / "adapter"
+    cmd = ["rustc", "--edition=2024", src, "-o", exe]
+    deps = {"libloading", "proverb_codegen", "proverb_target", "proverb_erase", "serde_json"}
+    for item in map(json.loads, artifacts.splitlines()):
+        if item["reason"] != "compiler-artifact":
+            continue
+        name = item["target"]["name"]
+        for path in map(Path, item["filenames"]):
+            if path.suffix in (".rlib", ".so", ".dylib", ".dll"):
+                cmd.append(f"-Ldependency={path.parent}")
+            if path.suffix == ".rlib" and name in deps:
+                cmd.extend(["--extern", f"{name}={path}"])
+    command(*cmd)
+    return exe
+
+
+def integers(obj):
+    # erase prints human-readable integer values, while the deserializer
+    # expects the explicit enum variant, even for JSON.
+    if "bits" in obj and "signed" in obj and isinstance(obj.get("value"), int):
+        obj["value"] = {"Signed" if obj["signed"] else "Unsigned": obj["value"]}
+    return obj
+
+
+def cases(name):
+    rng = random.Random(328)
+    bits = CASES[name]
+    n = 8192
+    mask = (1 << bits) - 1
+    zero, top = [0] * n, [mask] * n
+    alt = [0, mask] * (n // 2)
+    yield zero, top
+    yield top, zero
+    yield top, top
+    yield alt, alt[::-1]
+    for pos in (0, 1, 15, 16, 63, 64, 4095, 4096, n - 2, n - 1):
+        row = zero.copy()
+        row[pos] = mask
+        yield row, zero
+    for _ in range(64):
+        yield [rng.getrandbits(bits) for _ in range(n)], [rng.getrandbits(bits) for _ in range(n)]
+
+
+def reference(name, x, y):
+    if name == "product":
+        return sum(a*b for a,b in zip(x,y))
+    if name == "adjacent":
+        return sum(abs((a >> 24) - (b >> 24)) for a, b in zip(x, x[1:]))
+    if name in ("low", "distance"):
+        return sum(abs((a & 255) - (b & 255)) for a, b in zip(x, y))
+    shift = 23 if name == "wide" else 24
+    return sum(abs((a >> shift) - (b >> shift)) for a, b in zip(x, y))
+
+
+def build(root, driver, adapters, name, assembly, compile_only, flags):
+    flag = "-D" + name
+    obj = root / "hand.o"
+    command("cc", "-c", flag, HERE / "peer.S", "-o", obj)
+    hand = ["hand"]
+    if name == "product" and (compile_only or "avx512_vnni" in flags):
+        command("cc", "-c", flag, "-DBYTE_VNNI", HERE / "peer.S", "-o", root / "vnni.o")
+        hand.append("vnni")
+    core = root / "core.json"
+    core.write_text(command(driver, "elab", HERE / f"{name}.prvb", "--core"))
+    program = json.loads(command(driver, "erase", core), object_hook=integers)
+    ir = root / "ir.json"
+    ir.write_text(json.dumps(program))
+    adapters = dict(adapters)
+    if name == "product" and not compile_only and "vnni" in hand and {"avx512vl", "avx512cd"} <= flags:
+        adapters["v4"] = adapters["proverb"]
+    for key, compiler in adapters.items():
+        target = "x86-64-v4" if compile_only or key == "v4" else "native"
+        command(compiler, ir, root / f"{key}.o", str(CASES[name]), "1" if name == "adjacent" else "2", target)
+    optimized = (root / "proverb.o.ll").read_text()
+    sad = "call <8 x i64> @llvm.x86.avx512.psad.bw.512" in optimized
+    if sad != (name not in ("wide", "product")):
+        raise ValueError(f"{name} unexpected byte reduction selection")
+    intrinsic = "vpdpbusd" if "vnni" in hand and not compile_only else "pmaddw.d"
+    if name == "product" and f"call <16 x i32> @llvm.x86.avx512.{intrinsic}.512" not in optimized:
+        raise ValueError("byte product did not narrow")
+    if compile_only:
+        return
+    command("rustc", HERE / "peer.rs", "--cfg", name, "--edition=2024", "--crate-type=lib",
+            "-Copt-level=3", "-Ctarget-cpu=native", "-Cpanic=abort", "-Ccodegen-units=1",
+            "-Coverflow-checks=off", "--emit=obj", "-o", root / "rust.o")
+    command("cc", "-c", "-O3", "-fPIC", "-march=native", flag, HERE / "peer.c", "-o", root / "c.o")
+    bins = {}
+    for key in [*adapters, "rust", "c", *hand]:
+        so = root / f"{key}.so"
+        obj = root / f"{key}.o"
+        command("cc", "-shared", "-fPIC", "-O3", "-Wl,-Bsymbolic", flag, HERE / "repeat.c", obj, "-o", so)
+        if assembly:
+            data = command("objdump", "-Mintel", "--no-show-raw-insn", "--disassemble=bench", obj)
+            (assembly / f"{name}-{key}.s").write_text(data)
+        fn = ctypes.CDLL(str(so)).repeat
+        fn.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint]
+        fn.restype = ctypes.c_uint64
+        bins[key] = fn
+    return bins
+
+
+def measure(name, bins, rounds, writer):
+    item = ctypes.c_uint8 if CASES[name] == 8 else ctypes.c_uint32
+    array = item * 8192
+    for index, (x, y) in enumerate(cases(name)):
+        expected = reference(name, x, y)
+        a, b = array(*x), array(*y)
+        for key, fn in bins.items():
+            if fn(a, b, 1) != expected:
+                raise ValueError(f"{name} {key} failed on input {index}, expected {expected}")
+        if list(a) != x or list(b) != y:
+            raise ValueError("input was modified")
+    print(f"Checked {name} on {index+1} inputs for {len(bins)} binaries", file=sys.stderr)
+    if not rounds:
+        return
+
+    # Retain the final random pair, allocated and filled outside timing.
+    def run(key, count):
+        start = time.perf_counter_ns()
+        result = bins[key](a, b, count)
+        elapsed = time.perf_counter_ns() - start
+        if result != count * expected:
+            raise ValueError(f"{key} checksum mismatch")
+        return elapsed / count
+
+    counts = {k: max(500, int(10_000_000 / run(k, 2000))) for k in bins}
+    samples = {k: [] for k in bins}
+    rng = random.Random(328)
+    order = list(bins)
+    for _ in range(rounds):
+        rng.shuffle(order)
+        for k in order:
+            samples[k].append(run(k, counts[k]))
+    for key, values in samples.items():
+        writer.writerow([name, key, counts[key], expected, round(statistics.median(values), 3),
+                         *(round(v, 3) for v in values)])
+    sys.stdout.flush()
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("driver", type=Path)
+    p.add_argument("--before", help="git revision with a compatible backend")
+    p.add_argument("--cpu", type=int, default=min(os.sched_getaffinity(0)))
+    p.add_argument("--rounds", type=int, default=21)
+    p.add_argument("--assembly-dir", type=Path)
+    p.add_argument("--compile-only", action="store_true")
+    p.add_argument("--validate-only", action="store_true")
+    args = p.parse_args()
+    if args.rounds <= 0:
+        p.error("rounds must be positive")
+    if args.assembly_dir:
+        args.assembly_dir.mkdir(parents=True, exist_ok=True)
+    rounds = 0 if args.validate_only or args.compile_only else args.rounds
+    writer = csv.writer(sys.stdout, lineterminator="\n")
+    if rounds:
+        writer.writerow(["name", "build", "calls", "answer", "median_ns",
+                         *(f"r{i+1}_ns" for i in range(rounds))])
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        flags = set(Path("/proc/cpuinfo").read_text().split())
+        if not args.compile_only and {"avx512f", "avx512bw", "avx512dq", "avx2"} - flags:
+            p.error("requires AVX-512F/BW/DQ and AVX2")
+        debug = args.driver.parent.name == "debug"
+        adapters = {"proverb": adapter(root / "new", debug=debug)}
+        if args.before:
+            adapters["before"] = adapter(root / "old", args.before, debug=debug)
+        jobs = {}
+        for name in CASES:
+            dest = root / name
+            dest.mkdir()
+            jobs[name] = build(dest, args.driver, adapters, name, args.assembly_dir, args.compile_only, flags)
+        if not args.compile_only:
+            os.sched_setaffinity(0, {args.cpu})
+            for name, bins in jobs.items():
+                measure(name, bins, rounds, writer)
+
+
+if __name__ == "__main__":
+    main()
