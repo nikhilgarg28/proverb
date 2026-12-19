@@ -1372,6 +1372,19 @@ fn solve_reporting(
     {
         return Some(c::tree::var(x));
     }
+    // An `==` goal by one law step (`logic.hole.laws`), before the goal is
+    // read component by component.
+    if let Some(goal) = prop_of(st, a) {
+        let laws = super::laws::Laws::of(st, l);
+        if laws.concerns(&goal) {
+            // the known facts only: the full search comes after
+            let known = facts(st, l);
+            let mut equal = |eq: &c::TmTree| known.iter().find(|(_, t)| t == eq).map(|(p, _)| p.clone());
+            if let Some(p) = laws.goal(&goal, &known, &mut equal) {
+                return Some(p);
+            }
+        }
+    }
     // A field of a record value written out is that value (iota, no
     // unfolding): a tuple result's parts read where the result is known.
     // A goal is read through the definitions of the variables it names.
@@ -2612,7 +2625,7 @@ fn derive_reporting(
     };
     // An `==` goal by one law step (`logic.hole.laws`).
     let laws = super::laws::Laws::of(st, l);
-    if !laws.is_empty() {
+    if laws.concerns(goal) {
         let known = facts(st, l);
         if let Some(p) = laws.goal(goal, &known, &mut |eq| derive_t(k, st, l, eq)) {
             return Some(p);
