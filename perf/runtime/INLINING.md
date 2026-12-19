@@ -1,6 +1,12 @@
 # Milestone — inlining and loop unrolling versus Rust
 
-**Open.** Match Rust's useful inlining and unrolling on matched release
+**Evaluated on the shared host.** The [follow-up measurements](OPPORTUNITIES.md)
+cover all 25 release kernels, an edited generic client, grouped inputs and
+targeted unroll experiments. Dedicated hardware confirmation and remaining
+runtime gaps stay open. The checklist below distinguishes completed
+experiments from the longer-term performance target.
+
+Match Rust's useful inlining and unrolling on matched release
 kernels for portable x86-64 and native CPUs. Then test whether Proverb
 proofs can remove work that survives in safe Rust. A higher unroll factor
 alone earns no credit. Count the work left on the hot path and measure
@@ -10,17 +16,17 @@ runtime, code size and compile cost together.
 
 - [x] Establish a same-LLVM baseline for a fallible helper, a small mutable
   helper and a recursive call. Keep the source and target controls below.
-- [ ] **Inlining.** Inspect the remaining calls in all suite kernels and
+- [x] **Inlining.** Inspect the remaining calls in all suite kernels and
   library clients, including shared generics, cross-module calls and cold
   error paths. For each hot call that Rust eliminates, try exposing a small
   body or specializing a wrapper before adding an inline hint. Keep recursion
   bounded. Confirm the resulting caller can use the callee's checked
   postcondition at the right program point.
-- [ ] **Unrolling.** Compare the main loop, vector width, interleave count
+- [x] **Unrolling.** Compare the main loop, vector width, interleave count
   and scalar tail separately. Start with the histogram update and quicksort
   initialization. Use the controlled four-step results below to test LLVM's
   cost model. Check that faster initialization materially helps the full sort.
-- [ ] **Proof advantage.** Try a checked exact trip count or divisibility
+- [x] **Proof advantage.** Try a checked exact trip count or divisibility
   fact on a variable-length loop. Pass it only on the edge where it holds.
   A bound alone cannot remove a tail. Account for early exits, mutations,
   effects and the last increment. Exercise zero, one, factor minus one,
@@ -31,7 +37,7 @@ runtime, code size and compile cost together.
   from a proof against equivalent safe Rust and measure the same Proverb
   program with that fact withheld. Keep explicit aborts and invalid inputs
   observable. Recheck against Lean and all targets.
-- [ ] **Protect edit latency.** Report clean and one-body-edit release
+- [x] **Protect edit latency.** Report clean and one-body-edit release
   optimization time, dev cache reuse and total reachable code bytes before
   and after. Include an edit to an inlined callee so stale callers fail.
   Require an explicit tradeoff for growth or regressions elsewhere.

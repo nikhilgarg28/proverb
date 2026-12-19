@@ -56,6 +56,9 @@ is no new suite-wide speedup or Rust/C ranking here.
 
 ## Twelve opportunities, in priority order
 
+The [follow-up evaluation](OPPORTUNITIES.md) records a decision for each
+row, including dynamic slices and proved signed conversions added later.
+
 The [inlining and loop unrolling milestone](INLINING.md) tracks how these
 facts change the work inside hot loops compared with Rust.
 

@@ -1,0 +1,22 @@
+fn blocks(groups: u32) -> u32 needs(@(groups <= 16384)) {
+    let n = groups * 4;
+    let mut h = 2166136261u32;
+    let mut i = 0u32;
+    while i < n {
+        h = (h ^ (i & 255)).wrapping_mul(16777619);
+        i = i + 1;
+    }
+    h
+}
+pub extern fn bench(n: u32) -> u32 {
+    if n > 65536 { return 4294967295; }
+    let groups = n >> 2;
+    if groups > 16384 { return 4294967295; }
+    let mut h = blocks(groups);
+    let mut i = groups * 4;
+    while i < n {
+        h = (h ^ (i & 255)).wrapping_mul(16777619);
+        i = i + 1;
+    }
+    h
+}
