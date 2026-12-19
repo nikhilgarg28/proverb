@@ -123,6 +123,8 @@ claim. The separate small compiler benchmark excludes both native backends.
 
 ## Next proof targets
 
+[Range and enum results](RANGES.md) follow up on these experiments.
+
 1. In [memoized Collatz](collatz/optimized.prvb), Core now proves
    `(x >> 1) + 1`. LLVM already removed the corresponding carry test.
    Concentrate on the next trajectory value and step count. Keep the

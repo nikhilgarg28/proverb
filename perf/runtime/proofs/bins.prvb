@@ -1,0 +1,34 @@
+// Build a weighted histogram. A record carries an 8-bit bin number and
+// a 32-bit weight. The helper accepts a wider index with a checked bound.
+fn record(bins: &mut [u32; 256], slot: usize, weight: u32) needs(@(slot < 256)) {
+    let value = bins[slot];
+    let packed = u8::truncate(slot);
+    bins[slot] = value.wrapping_add(weight).wrapping_add(packed as u32);
+}
+
+pub extern fn bench(n: u32) -> u32 {
+    let mut bins = [0u32; 256];
+    let mut seed = n;
+    let mut i = 0usize;
+    let mut slot = 0usize;
+    let mut bound: @(slot <= i) = _;
+    while i < 256 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        record(&mut bins, slot, seed);
+        if seed < 2147483648 {
+            slot = slot + 1;
+            i = i + 1;
+            bound = _;
+        } else {
+            i = i + 1;
+            bound = _;
+        }
+    }
+    let mut count = 0u32;
+    i = 0;
+    while i < 256 {
+        count = count.wrapping_add(bins[i]);
+        i = i + 1;
+    }
+    count
+}

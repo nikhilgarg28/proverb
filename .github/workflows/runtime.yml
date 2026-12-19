@@ -33,6 +33,8 @@ jobs:
         run: cargo build -p proverb-driver
       - name: Validate every benchmark configuration
         run: python3 perf/runtime/run.py --proverb compiler/target/debug/proverb --validate-only
+      - name: Validate range and index probes
+        run: python3 perf/runtime/proofs/ranges.py compiler/target/debug/proverb
 
   record:
     # Never run pull-request code on a persistent self-hosted machine or publish it.
