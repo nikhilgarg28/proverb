@@ -1,6 +1,5 @@
-trees: 5069
+trees: 5086
 40: this type
-11: `_` where no proof is expected
 11: a call whose implementations the compiler could not find
 10: a proposition with its ways to prove it
 5: a call the compiler could not resolve to a function

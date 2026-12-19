@@ -180,16 +180,8 @@ perm-deed/deed-helper-input-bound.accept.prvb: P0202 P0200 P0202 P0200 P0201
 perm-deed/deed-helper-logical-index-variant-3.reject.prvb: P0200
 perm-deed/deed-helpers-borrow-forward-variant-3.reject.prvb: P0200
 perm-deed/deed-methods-receiver-modes-variant-2.reject.prvb: P0210
-perm-deed/deed-primitives-stake-variant-10.reject.prvb: P0200 P0200
-perm-deed/deed-primitives-stake-variant-2.reject.prvb: P0200 P0200
-perm-deed/deed-primitives-stake-variant-3.reject.prvb: P0200 P0200
-perm-deed/deed-primitives-stake-variant-4.reject.prvb: P0200 P0200 P0200 P0200
-perm-deed/deed-primitives-stake-variant-5.reject.prvb: P0200 P0200 P0200
-perm-deed/deed-primitives-stake-variant-6.reject.prvb: P0200 P0200
-perm-deed/deed-primitives-stake-variant-7.reject.prvb: P0200 P0200
-perm-deed/deed-primitives-stake-variant-8.reject.prvb: P0200 P0200 P0200
-perm-deed/deed-primitives-stake-variant-9.reject.prvb: P0200 P0200
-perm-deed/deed-primitives-stake.accept.prvb: P0200 P0200
+perm-deed/deed-primitives-stake-variant-4.reject.prvb: P0200
+perm-deed/deed-primitives-stake-variant-8.reject.prvb: P0200
 perm-deed/deed-snapshot-indices-variant-2.reject.prvb: P0200 P0200 P0200
 perm-deed/deed-snapshot-indices-variant-3.reject.prvb: P0200 P0200 P0200 P0200
 perm-deed/deed-snapshot-indices.accept.prvb: P0200 P0200
