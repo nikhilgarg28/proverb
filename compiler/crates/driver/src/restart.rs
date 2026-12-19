@@ -63,6 +63,16 @@ struct Directory {
 const ITEM: usize = 16;
 const NAME: usize = 12;
 
+// A binary search across the entire sorted table would touch unrelated
+// pages even for absent names. Partition by the high end of the hash
+// product so that equal hashes always stay in the same search interval.
+fn buckets(names: usize) -> usize {
+    names.div_ceil(128)
+}
+fn bucket(hash: u64, names: usize) -> usize {
+    ((hash as u128 * buckets(names) as u128) >> 64) as usize
+}
+
 // The new body and the publication pass use exactly the same conservative
 // candidate rule. The declaration's own binding is not a reference.
 fn references(node: proverb_syntax::Node<'_>, text: &str) -> BTreeSet<u64> {
@@ -178,6 +188,13 @@ impl Builder {
         }
         dir.edges = edges.len();
         data.extend(edges);
+        let mut cursor = 0;
+        for bin in 0..=buckets(dir.names) {
+            while cursor < dir.names && bucket(names[cursor].0, dir.names) < bin {
+                cursor += 1;
+            }
+            data.extend(u32::try_from(cursor).ok()?.to_le_bytes());
+        }
         for (key, slot) in names {
             data.extend(key.to_le_bytes());
             data.extend(slot.to_le_bytes())
@@ -209,6 +226,7 @@ struct Index {
     archive: Arc<Archive>,
     items: usize,
     edges: usize,
+    bins: usize,
     names: usize,
     sources: usize,
 }
@@ -221,7 +239,8 @@ impl Index {
         let dir: Directory = serde_json::from_slice(&archive.read(4, len)?).ok()?;
         let items = 4 + len;
         let edges = items.checked_add(dir.count.checked_mul(ITEM)?)?;
-        let names = edges.checked_add(dir.edges)?;
+        let bins = edges.checked_add(dir.edges)?;
+        let names = bins.checked_add((buckets(dir.names) + 1) * 4)?;
         let sources = names.checked_add(dir.names.checked_mul(NAME)?)?;
         let last = dir.modules.last()?;
         if sources.checked_add(last.source)?.checked_add(last.len)? != archive.len {
@@ -232,6 +251,7 @@ impl Index {
             archive,
             items,
             edges,
+            bins,
             names,
             sources,
         })
@@ -255,10 +275,17 @@ impl Index {
         let at = self.edges.checked_add(offset - 1)?;
         let len = word(&self.archive.array::<4>(at)?).checked_mul(4)?;
         let start = at.checked_add(4)?;
-        if start.checked_add(len)? > self.names {
+        if start.checked_add(len)? > self.bins {
             return None;
         }
-        pending.extend(self.archive.read(start, len)?.chunks_exact(4).map(word));
+        pending.extend(
+            self.archive
+                .read(start, len)?
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|slot| word(slot)),
+        );
         Some(())
     }
 
@@ -268,8 +295,14 @@ impl Index {
                 self.archive.array(self.names + i * NAME)?,
             ))
         };
-        let mut at = lower_bound(0, self.dir.names, |i| Some(key(i)? < hash))?;
-        while at < self.dir.names && key(at)? == hash {
+        let bin = bucket(hash, self.dir.names);
+        let pair = self.archive.array::<8>(self.bins + bin * 4)?;
+        let (first, end) = (word(&pair[..4]), word(&pair[4..]));
+        if first > end || end > self.dir.names {
+            return None;
+        }
+        let mut at = lower_bound(first, end, |i| Some(key(i)? < hash))?;
+        while at < end && key(at)? == hash {
             pending.insert(word(&self.archive.array::<4>(self.names + at * NAME + 8)?));
             at += 1;
         }
@@ -518,6 +551,32 @@ mod tests {
         );
         for end in 0..record.len() {
             assert!(restore(&record[..end], &text).is_none());
+        }
+    }
+
+    #[test]
+    fn bucket_boundaries_preserve_all_homonyms() {
+        let text: String = (0..521).map(|i| format!("fn f{i}() {{}}\n")).collect();
+        let mut builder = Builder::default();
+        for path in ["left", "right"] {
+            builder
+                .0
+                .push((path.into(), (text.as_str().into(), parse_module(&text))));
+        }
+        let key = [3; 32];
+        let mut parts = archive::pack(key, &builder.record().unwrap());
+        let head = parts.pop().unwrap().1;
+        let archive = Archive::open(key, &head, None, move |id| {
+            parts.iter().find(|(k, _)| *k == id).map(|(_, v)| v.clone())
+        })
+        .unwrap();
+        let index = Index::decode(archive).unwrap();
+        for i in 0..521 {
+            let mut pending = BTreeSet::new();
+            index
+                .demand(name_key(&format!("f{i}")), &mut pending)
+                .unwrap();
+            assert_eq!(pending, BTreeSet::from([i, i + 521]));
         }
     }
 

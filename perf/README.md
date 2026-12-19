@@ -1029,7 +1029,11 @@ resolution. Both the production and test target report `checked-components`
 with top-level item counts and total bytes read for the index. At most
 seven source items may be restored per target. The suite also limits the
 number of typed declarations visited, elaborations, Core jobs, erased
-instances (including the fixed standard library) and store requests.
+instances and store requests. Each omitted function in these fixtures
+corresponds to one erased instance. The count of reused plus recomputed
+instances must decrease by at least the omitted count relative to sample
+zero for the same mode and target. This keeps changes in the shipped
+library from masking a regression or breaking the budget.
 Changing the call in the edited body must reach the newly selected helper.
 
 The fresh range cases move public helpers and unrelated functions to a
@@ -1038,6 +1042,8 @@ on each edit. Both targets must avoid materializing complete physical
 sources. The `snapshot-source` totals include the page directory and all
 pages loaded through reporting. The 4,096-function cases require less
 than three quarters of the archive and at most 192 KiB per target.
+At most eight distinct name lookups are allowed per target. Unchanged
+declarations follow saved edges without querying the name table.
 
 ```sh
 python3 perf/session.py /path/to/proverb --fresh --ranges --modules --edit-method --functions 4096 --samples 5

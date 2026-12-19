@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 // At most one 4 KiB block of child hashes per level. The span of a
 // child is determined by the total length, never by untrusted offsets.
 const FANOUT: usize = 128;
-const PAGE: usize = 16 * 1024;
+const PAGE: usize = 8 * 1024;
 type Digest = [u8; 32];
 type Fetch = dyn Fn(Digest) -> Option<Vec<u8>> + Send + Sync;
 pub(crate) struct Archive {

@@ -627,7 +627,13 @@ cache as for other build artifacts.
 
 The directory records module paths in loader order, declaration boundaries,
 the end of each eligible function header, roots and a sorted lookup table
-of name fingerprints. A slot has meaning only in that revision. A fresh
+of name fingerprints. At publication the driver saves outgoing candidate
+slots for each declaration. Empty lists take no extra reads. On restart
+unchanged declarations follow those edges directly. Only the edited
+declaration probes the name table, once per distinct identifier fingerprint.
+A packed array of bucket boundaries narrows each probe to a contiguous
+range of about 128 names on average. Hash collisions retain all candidates.
+A slot has meaning only in that revision. A fresh
 request verifies module discovery and order and reuses the parser's
 single-body edit check. No header can change. An ordinary runtime caller
 sees the same declared interface and need not be restored solely because
@@ -645,8 +651,12 @@ conditional compilation and foreign declarations use the complete path.
 A complete build, Core export, type dump, trust report or independent
 verification requires all source inputs.
 
-Each 16 KiB page is immutable and content addressed. A checksum binds
-the ordered page hashes and source revision ID to the configuration key.
+Each 8 KiB page is immutable and content addressed. The root stores up
+to 128 hashes. Larger records group hashes into immutable 4 KiB blocks
+recursively. Opening the root allocates no per-page state for unopened
+branches. Each lookup verifies the length and digest of the branches
+it loads. A checksum binds the ordered root hashes and source revision
+ID to the configuration key.
 Readers verify requested page contents. Missing data on an ordinary run
 causes a cache miss. A plain disk run reads the current source bytes,
 compares aligned ranges against the recorded page hashes and fetches

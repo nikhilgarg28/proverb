@@ -76,7 +76,7 @@ def check(row, workload, full):
             extra_reads = 0
             if row.get("ranges"):
                 for stage in records(row, "checked-components"):
-                    if not stage["paged"] or stage["modules"] != 2 or stage["interface_lookups"] > 48:
+                    if not stage["paged"] or stage["modules"] != 2 or stage["interface_lookups"] > 8:
                         raise RuntimeError(f"lost cross-module interface selection {stage}")
                 for source in records(row, "snapshot-source"):
                     if (source["flattened"] or source["read_bytes"] >= source["total_bytes"] * 3 // 4
