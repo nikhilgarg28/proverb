@@ -386,7 +386,9 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                             {
                                 scope_term(scope, actual)
                             }
-                            Kind::LocalIndex(decl, actual) if binder.opaque_index == Some(actual) => {
+                            Kind::LocalIndex(decl, actual)
+                                if binder.opaque_index == Some(actual) =>
+                            {
                                 model::Term::Var(own_index_name(decl))
                             }
                             _ => return Err("unrepresented source logical index".into()),
@@ -2055,12 +2057,10 @@ pub(crate) fn parameter_requirements(
             match env.evidence(&context, goal) {
                 Err(_) => return Ok(CallEvidence::Missing(RequirementFailure::Bound(i))),
                 Ok(Evidence::Bound) => picked.push(Picked::Bound),
-                Ok(Evidence::Implementation(selected, _)) => {
-                    picked.push(match selected.source {
-                        Some(id) => Picked::Impl(id),
-                        None => Picked::Builtin,
-                    })
-                }
+                Ok(Evidence::Implementation(selected, _)) => picked.push(match selected.source {
+                    Some(id) => Picked::Impl(id),
+                    None => Picked::Builtin,
+                }),
             }
         }
         Ok(CallEvidence::Satisfied(
