@@ -69,3 +69,14 @@ Record CI and local limitations in the draft PR. No merge.
 ## Log
 
 - Fixed the acceptance boundary for each milestone at main a5d717385.
+- Integrated main a5d717385 through b59da6f26. The only additions to
+  single-file gaps are the 15 positives newly introduced under
+  gen-equiv-laws and gen-exact-equiv. The 13 new negative marks include
+  one exact diagnostic and twelve stops or other diagnostics. None was
+  accepted. Resolution and typing gained only entries in those two
+  directories. Typed coverage gained six emitted trees and two
+  unsupported unrestricted logical parameters. Keep these RFC 0084
+  implementation gaps separate from legacy retirement.
+- dbcf914aa passed 98 Chapter 13 regression tests, including M1-960
+  and M1-961. The Lean reference built with all 107 jobs successful.
+  The 27 scheduler tests passed on the same compiler sources.

@@ -147,6 +147,19 @@ gen-assoc/logical-assoc-outputs-variant-3.reject.prvb:42 P0200: reported
 gen-assoc/logical-assoc-outputs-variant-4.reject.prvb:42 P0200: reported
 gen-assoc/permission-head-associated-type.reject.prvb:66 P0200: reported
 gen-assoc/two-bounds-two-types.reject.prvb:15 P0200: reported
+gen-equiv-laws/catch-all-guard.reject.prvb:8 P0312: not yet: a guard in logic
+gen-equiv-laws/helper-cycle.reject.prvb:13 P0312: wrong: reports P0105, P0112
+gen-equiv-laws/order-not-symmetric.reject.prvb:13 P0312: stopped: P0225 on line 8
+gen-equiv-laws/self-proof.reject.prvb:10 P0312: wrong: reports P0105, P0112
+gen-equiv-laws/symm-missing.reject.prvb:8 P0225: stopped: P0105 on line 9
+gen-equiv-laws/two-steps.reject.prvb:8 P0312: reported
+gen-exact-equiv/derive-inexact-field.reject.prvb:26 P0225: stopped: P0100 on line 5
+gen-exact-equiv/float-not-exact.reject.prvb:7 P0225: stopped: P0100 on line 5
+gen-exact-equiv/generic-equiv-only.reject.prvb:6 P0312: not yet: a pure logic function needs Copy evidence for this logical type parameter
+gen-exact-equiv/helper-needs-exact.reject.prvb:7 P0225: stopped: P0100 on line 5
+gen-exact-equiv/key-only.reject.prvb:28 P0312: stopped: P0100 on line 5
+gen-exact-equiv/refl-missing.reject.prvb:22 P0225: stopped: P0105 on line 9
+gen-exact-equiv/rewrite-equiv.reject.prvb:7 P0312: not yet: a pure logic function needs Copy evidence for this logical type parameter
 gen-impl/concrete-equality-conditional-impls.reject.prvb:5 P0103: reported
 gen-impl/identity-differs.reject.prvb:16 P0225: reported
 gen-impl/impl-cannot-change-contract-variant-2.reject.prvb:27 P0200: reported
