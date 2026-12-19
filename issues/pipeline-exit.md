@@ -1,7 +1,8 @@
 # Exit criteria for the Chapter 13 pipeline
 
 - **Kind:** task
-- **Status:** open
+- **Status:** closed
+- **Closed by:** PR #273, evidence below through 242f2e0f8
 
 ## Scope and stopping rule
 
@@ -42,13 +43,13 @@ Keep the [migration ledger](chapter13-migration-expectations.md) and
   work with validated inputs. An invalid edit cannot execute or replace
   the last good revision. Run 70 mixed edits at 18 functions with
   --verify-incremental in AOT and Jitter with zero mismatches.
-- [ ] **M5 — independent instances.** For a leaf edit in a fixed call
+- [x] **M5 — independent instances.** For a leaf edit in a fixed call
   chain, lower just the changed client instance and retain unchanged
   callers. Request and emit a single instance without compiling siblings.
   Exercise generic dispatch, callback, data, adapter, drop and ABI changes.
   Compare incremental IR and published interfaces with fresh builds.
   A caller whose ABI and dependencies match retains its native object.
-- [ ] **M6 — demand execution.** All Jitter crate and driver chapter13_jitter_
+- [x] **M6 — demand execution.** All Jitter crate and driver chapter13_jitter_
   and chapter13_live_ tests pass. Demonstrate native hit, packed IR hit
   after native miss and double miss through the shared store. A filtered
   test skips native compilation of untaken callbacks. Test promotion,
@@ -104,3 +105,34 @@ Record CI and local limitations in the draft PR. No merge.
   --verify-incremental with no divergence. Opened equations, selected
   methods, changed signatures, invalid revisions and restart reuse have
   dedicated driver regressions.
+- M5 closed on 30746f398. The 16 erasure unit, 25 erasure integration
+  and 28 codegen tests cover request by generic edge without collection,
+  lowering one leaf, sharing an adapter, reordering roots, changing
+  layouts, ABI, static data and packed units. The 134-function chain
+  retained 132 production and 134 test body checks per edit. The
+  driver confirmed one native rebuild for the edited leaf, unchanged
+  callback and dispatcher objects and replace-before-drop order.
+- M6 closed on 30746f398. All 31 live and Jitter driver checks passed,
+  including native hits without IR reads, packed hits across codegen
+  profiles, cold compilation, an untaken callback and failed admission
+  before launch. All 28 standalone workspace and store tests with LMDB
+  and all 23 spike integration tests passed. The latter include exact
+  object promotion, child state isolation, timeout and trap recovery.
+  The Gravel probe is independent of this gate.
+
+## Integration check
+
+Integrated main through 92df34365. The release runs on the compiler
+sources at 30746f398 passed 460 tests across the selected suites.
+They comprise 165 Core, admission, erasure and codegen tests, 214
+runtime, rejection, resolution, typing, mark and regression tests,
+and 81 focused driver tests. Seven additional mixed edits per mode
+matched fresh builds. The latest full Lean types comparison and
+70-edit workload remain those on the frozen corpus above. No decided
+litmus changes relative to the integrated parent.
+
+The [scaling runs](compile-time-log.md#frozen-pipeline-gate-at-9d2a98758)
+passed on both builds. Current scheduling still admits complete revisions
+before execution and discovers a runtime closure before demand packing.
+Future work on removing global scans, late materialization and tail
+latency has separate performance objectives.

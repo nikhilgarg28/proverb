@@ -1828,3 +1828,36 @@ tests these rose to 396.43 and 123.61 ms. Repeating alone produced 91.33
 and 67.75 ms. The slowdown did not reproduce. These controls exercise
 Core directly and do not measure the typing change. See perf/log.jsonl
 for the individual runs.
+
+### Integration repeat at 242f2e0f8
+
+Same scaling command with the compiler from 30746f398, including main
+through 92df34365, and its matching foundation and std. All 60 edits
+again checked one body and lowered one instance per target.
+
+| Functions | Mode | Cold ms | Warm median ms | Warm p95 ms | Peak KiB |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 100 | AOT | 746.55 | 45.12 | 62.40 | 131176 |
+| 100 | Jitter | 252.98 | 27.22 | 32.25 | 132484 |
+| 1,000 | AOT | 311.15 | 66.86 | 573.39 | 151824 |
+| 1,000 | Jitter | 317.73 | 40.94 | 49.74 | 152520 |
+| 10,000 | AOT | 2146.17 | 264.27 | 1373.60 | 357912 |
+| 10,000 | Jitter | 1760.80 | 234.82 | 583.88 | 358872 |
+
+To investigate the increase in small AOT times, alternate requests with
+`perf/session.py`, using `--baseline` for 9d2a98758 and a separate
+`--baseline-sysroot`. Over 25 edits at 1,000 functions the median paired
+increases were 1.19 ms AOT and 1.33 ms Jitter on baseline medians of
+58.10 and 43.88 ms. At 100 functions they were 2.15 and 1.57 ms on
+46.44 and 27.98 ms. Reversing the binaries over 50 edits at 100
+functions gave increases of 2.39 ms AOT and 0.03 ms Jitter on 43.84
+and 26.40 ms. The Jitter increase did not reproduce.
+
+A 100-edit repeat at 100 functions measured +1.40 ms AOT on 42.64 ms
+(+3.3%) and +0.18 ms Jitter on 23.94 ms (+0.8%) by paired medians.
+The largest AOT stage increases by paired median were test linking
+(0.275 ms), Chapter 13 checking (0.128 ms) and resolution (0.079 ms).
+Stage medians do not add up to the median total. There is a small AOT
+cost across runs, with the 5% threshold exceeded only in the 50-edit
+repeat. This comparison includes upstream changes to the compiler
+and library. It cannot attribute the difference to a single patch.
