@@ -95,6 +95,20 @@ pub fn reparse_module(before: &str, old: &Parsed, after: &str) -> Option<Parsed>
 mod tests {
     use super::*;
     #[test]
+    fn only_clean_raw_parses_can_supply_the_prefix_and_suffix() {
+        let before = "fn f() { 42u32 }";
+        let after = "fn f() { 7u32 }";
+        let mut old = parse_module(before);
+        assert!(reparse_module(before, &old, after).is_some());
+        old.ordinals = Some(vec![]);
+        assert!(reparse_module(before, &old, after).is_none());
+        let broken = "fn f() { 42u32 } fn";
+        assert!(
+            reparse_module(broken, &parse_module(broken), &broken.replace("42", "7")).is_none()
+        );
+    }
+
+    #[test]
     fn splice_matches_raw_module_including_comments_and_successor_offsets() {
         let mut text =
             "// α\nfn a() {}\n#[test] fn b() -> u32 { 12u32 } // end\nfn c() {}\n".to_owned();
