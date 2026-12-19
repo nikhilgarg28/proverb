@@ -960,6 +960,13 @@ fn run(
             (body, counted.then_some((key, Outcome::Computed)))
         };
         let (mut result, mut status) = body();
+        // A live export consumer needs the typed expressions, but never
+        // the display-only local summaries for --types. Their absolute spans
+        // would tie every retained export to an unrelated edit earlier in
+        // the file. Portable replay above still records the full result.
+        if scope.is_some() {
+            result.locals.clear();
+        }
         // Keep export outside the recorded read set of type checking.
         // A typed result can be reused across a change to its consumer.
         let mut signature = None;
@@ -1089,10 +1096,14 @@ fn run(
             let (result, status, used, text, tree, output) = compute(index, false);
             let (key, outcome) = status?;
             let (export, _) = output?;
-            if !prior.agrees(&result) || !current.header_reads(&export.entry.keys) {
+            if !prior.same_interface(&result)
+                || (!resolved.trait_imports.is_empty() && !prior.agrees(&result))
+                || !current.header_reads(&export.entry.keys)
+            {
                 return None;
             }
             reused += usize::from(matches!(outcome, Outcome::Reused));
+            next.calls[i] = result.callees;
             memo.bytes = memo.bytes - prior.entry.wire.len() + export.entry.wire.len();
             memo.entries[i] = Some(export.entry.clone());
             export_revision.changes.push(Replacement {

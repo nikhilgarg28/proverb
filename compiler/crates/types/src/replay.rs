@@ -132,10 +132,11 @@ impl Export {
     }
 
     pub fn agrees(&self, fresh: &FnResult) -> bool {
-        fresh.diags.is_empty()
-            && self.locals == fresh.locals
-            && same_calls(&self.callees, &fresh.callees)
-            && self.exposure == fresh.exposure
+        self.same_interface(fresh) && same_calls(&self.callees, &fresh.callees)
+    }
+
+    pub fn same_interface(&self, fresh: &FnResult) -> bool {
+        fresh.diags.is_empty() && self.locals == fresh.locals && self.exposure == fresh.exposure
     }
 }
 
@@ -827,7 +828,15 @@ impl Revisions {
                     shared_headers.extend(dependencies.iter().copied());
                 }
                 let unit = units.own.len() as u32;
-                at.push((decl.index(), decl.end_index(), unit));
+                let limit = decl.declaration_limit();
+                if let [(block, end, owner)] = skipped.as_mut_slice()
+                    && *owner == decl.index()
+                    && *block < *end
+                    && *end == decl.end_index()
+                {
+                    *end = limit;
+                }
+                at.push((decl.index(), limit, unit));
                 units.bodies.push(skipped);
                 units.file.push(FileId(index as u32));
                 units.root.push(decl.index());
@@ -1041,8 +1050,14 @@ impl Revisions {
         // The tree may contain synthesized/selected cfg forms. Hash relative
         // shape and spans as used by cached node references.
         hash.update(&(u64::from(decl.end_index() - decl.index()) * 13).to_le_bytes());
-        for index in decl.index()..decl.end_index() {
-            let node = file.parsed.tree.node(index);
+        if decl.index() == 0 && file.parsed.tree.addressed() {
+            hash.update(b"addressed-functions-v1");
+        }
+        for node in decl.subtree() {
+            let index = node.index();
+            if decl.index() == 0 && file.parsed.tree.addressed() {
+                hash.update(&index.to_le_bytes());
+            }
             let mut entry = [0u8; 13];
             entry[0] = node.kind() as u8;
             entry[1..5].copy_from_slice(&(node.end_index() - index).to_le_bytes());

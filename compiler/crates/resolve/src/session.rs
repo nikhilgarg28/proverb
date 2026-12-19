@@ -1,5 +1,6 @@
 //! A live organized target. Reuse resolution only when the freshly
-//! selected trees prove that every name, scope and declaration is unchanged.
+//! selected trees prove the declaration environment is unchanged. A
+//! structural edit rebinds the affected function before publication.
 //! The value of a literal in a function body is a body-checking input.
 
 use super::{CrateEdges, PackageSource, Parsed, Resolved, StdPrefix, organization::ModuleInput};
@@ -117,6 +118,7 @@ impl ResolutionSession {
         let start = std.resolved().world.files.len();
         let mut edits = Vec::new();
         let mut movement = None;
+        let mut rebound = None;
         if let Some(snapshot) = &mut self.0
             && Arc::ptr_eq(&std.identity, &snapshot.prefix)
             && snapshot.inputs == inputs
@@ -144,9 +146,13 @@ impl ResolutionSession {
                     }
                     let id = super::FileId((start + i) as u32);
                     if file.text.len() == text.len() {
-                        return compatible(&file.parsed, &file.text, tree, text, |node| {
+                        let mark = edits.len();
+                        if compatible(&file.parsed, &file.text, tree, text, |node| {
                             edits.push((id, node))
-                        });
+                        }) {
+                            return true;
+                        }
+                        edits.truncate(mark);
                     }
                     // Only a function-only module has all its stored header
                     // positions covered here. Other layouts use fresh resolution.
@@ -156,7 +162,25 @@ impl ResolutionSession {
                     let Some((node, token, end)) =
                         shifted_integer(&file.parsed, &file.text, tree, text)
                     else {
-                        return false;
+                        let Some((node, change)) =
+                            changed_body(id, &file.parsed, &file.text, tree, text)
+                        else {
+                            return false;
+                        };
+                        // Resolve against the candidate, restoring the previous world
+                        // even on a miss. Later files may still invalidate the patch.
+                        let file = &mut old.world.files[start + i];
+                        let previous = std::mem::replace(&mut file.parsed, tree.clone());
+                        let source = std::mem::replace(&mut file.text, text.clone());
+                        let uses = super::resolve::function_uses(&old.world, id, node);
+                        let file = &mut old.world.files[start + i];
+                        file.parsed = previous;
+                        file.text = source;
+                        let Some(uses) = uses else { return false };
+                        rebound = Some((id, node, uses));
+                        movement = Some(change);
+                        edits.push((id, node));
+                        return true;
                     };
                     movement = Some(Displacement {
                         file: id,
@@ -168,6 +192,13 @@ impl ResolutionSession {
                 })
         {
             // Commit only after validating every input, including later files.
+            if let Some((id, node, uses)) = rebound {
+                let end = old.world.file(id).parsed.tree.node(node).end_index();
+                let prior = &mut old.files[id.0 as usize].uses;
+                let lo = prior.partition_point(|u| u.at < node);
+                let hi = prior.partition_point(|u| u.at < end);
+                prior.splice(lo..hi, uses);
+            }
             let movement = movement.map(|change| {
                 for item in &mut old.world.items {
                     if item.file == change.file {
@@ -304,7 +335,13 @@ fn shifted_parent(
 
 fn movable(resolved: &Resolved, file: super::FileId) -> bool {
     let names = &resolved.files[file.0 as usize];
-    names.block_traits.is_empty()
+    names.local_functions.is_empty()
+        && names.owned_assumptions.is_empty()
+        && names.trusted_c_imports.is_empty()
+        && names.import_uses.is_empty()
+        && names.used_imports.is_empty()
+        && names.glob_names.is_empty()
+        && names.block_traits.is_empty()
         && names.trait_imports.is_empty()
         && names.signature_uses.is_empty()
         && !resolved.trait_imports.iter().any(|t| t.file == file)
@@ -322,6 +359,63 @@ fn movable(resolved: &Resolved, file: super::FileId) -> bool {
             .root()
             .children()
             .all(|n| n.kind() == Kind::FnItem)
+}
+
+/// Compare selected syntax as well as source. Selection can hide nodes
+/// even when their original bytes have not changed.
+fn changed_body(
+    id: super::FileId,
+    old: &Parsed,
+    before: &str,
+    new: &Parsed,
+    after: &str,
+) -> Option<(u32, Displacement)> {
+    if !old.tree.addressed()
+        || !new.tree.addressed()
+        || !old.diags.is_empty()
+        || !new.diags.is_empty()
+        || old.ordinals != new.ordinals
+    {
+        return None;
+    }
+    let first = before
+        .bytes()
+        .zip(after.bytes())
+        .position(|(a, b)| a != b)?;
+    let a = old
+        .tree
+        .root()
+        .children()
+        .find(|n| n.span().end as usize > first)?;
+    let b = new
+        .tree
+        .root()
+        .children()
+        .find(|n| n.span().end as usize > first)?;
+    let x = a.child(Kind::Block)?;
+    let y = b.child(Kind::Block)?;
+    if a.index() != b.index()
+        || x.index() != y.index()
+        || x.span().start != y.span().start
+        || first < x.span().start as usize
+        || first >= x.span().end as usize
+        || before.get(x.span().end as usize..)? != after.get(y.span().end as usize..)?
+        || x.end_index() != a.end_index()
+        || y.end_index() != b.end_index()
+        || x.declarations().next().is_some()
+        || y.declarations().next().is_some()
+    {
+        return None;
+    }
+    let change = Displacement {
+        file: id,
+        old: x.span(),
+        end: y.span().end,
+    };
+    // Require the exact parent. The parser checked the untouched suffix
+    // and selection and generated reports propagated this same splice.
+    let edit = new.tree.body_since(&old.tree)?.bytes();
+    (edit.old() == x.span() && edit.end() == y.span().end).then_some((a.index(), change))
 }
 
 fn shifted_integer(
@@ -359,6 +453,19 @@ fn shifted_integer(
         ((span.start as usize) <= first && first <= span.end as usize).then_some(token)
     })?;
     let a = int.span();
+    if old.tree.addressed() != new.tree.addressed() {
+        return None;
+    }
+    if new.tree.addressed() {
+        let fresh = new
+            .tree
+            .root()
+            .children()
+            .find(|n| n.index() == item.index())?;
+        if int.index() >= fresh.end_index() {
+            return None;
+        }
+    }
     let b = new.tree.node(int.index()).span();
     if a.start != b.start || before.get(a.end as usize..)? != after.get(b.end as usize..)? {
         return None;
