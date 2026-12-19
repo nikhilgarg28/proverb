@@ -1032,6 +1032,17 @@ number of typed declarations visited, elaborations, Core jobs, erased
 instances (including the fixed standard library) and store requests.
 Changing the call in the edited body must reach the newly selected helper.
 
+The fresh range cases move public helpers and unrelated functions to a
+second file. They pass the original checked revision ID to a new process
+on each edit. Both targets must avoid materializing complete physical
+sources. The `snapshot-source` totals include the page directory and all
+pages loaded through reporting. The 4,096-function cases require less
+than three quarters of the archive and at most 192 KiB per target.
+
+```sh
+python3 perf/session.py /path/to/proverb --fresh --ranges --modules --edit-method --functions 4096 --samples 5
+```
+
 The same method workload runs through `--verify-incremental` at both
 sizes. This forces a complete source tree and retains the separate budget
 for the typed page path. The suite requires Gravel to restore the production

@@ -48,7 +48,7 @@ def request(process, revision, start, expected, jitter, command="run"):
             if any(s["stage"] == "jitter-unit" for s in stages) != jitter:
                 raise RuntimeError("unexpected execution path")
             row = dict(result_ms=(report-start)/1e6, complete_ms=(now-start)/1e6,
-                       stages=stages)
+                       stages=stages, snapshot=event.get("snapshot"))
             # Older baselines do not emit coordinator boundaries. Never
             # sum nested stage timers or worker times to estimate elapsed time.
             if "wall_ns" in event:
@@ -295,16 +295,27 @@ def measure(args, root, jitter, compiler, sysroot, backend):
         process = None
         for i, (source, value, pos) in enumerate(edits(args)):
             command = "run"
+            if args.modules:
+                start = source.index("fn unused_")
+                end = source.index("fn caller()")
+                helpers = source[start:end].replace("fn ", "pub fn ")
+                source = ("mod helpers;\n" + source[:start].replace("left(", "self::helpers::left(")
+                          .replace("right(", "self::helpers::right(") + source[end:])
+                if not i:
+                    (root / "src/helpers.prvb").write_text(helpers)
             if args.ranges:
                 header = "fn read(&self) -> u32 { " if args.edit_method else "fn leaf() -> u32 { "
                 offset = source.index(header) + len(header)
                 replacement = str(value) if args.edit_width else source[offset:source.index("\n", offset)-2]
             if args.ranges and i:
-                command += " " + json.dumps(dict(base=i, path="src/lib.prvb", start=offset,
-                                                 end=offset + len(previous), text=replacement))
+                edit = dict(base=i, path="src/lib.prvb", start=offset,
+                            end=offset + len(previous), text=replacement)
+                if args.fresh:
+                    edit.update(base=0, snapshot=snapshot)
+                command += " " + json.dumps(edit)
             elif not args.unchanged or i == 0:
                 (root / "src/lib.prvb").write_text(source)
-            if args.ranges:
+            if args.ranges and (not args.fresh or not i):
                 previous = replacement
             if args.fresh:
                 before = os.times()
@@ -312,6 +323,10 @@ def measure(args, root, jitter, compiler, sysroot, backend):
             if process is None:
                 process = launch(stack, compiler, root, args.jobs, jitter, sysroot, args.verify_incremental, backend)
             row = request(process, 1 if args.fresh else i+1, start, value, jitter, command)
+            if args.fresh and args.ranges and not i:
+                snapshot = row["snapshot"]
+                if not snapshot:
+                    raise RuntimeError("expected a checked source snapshot")
             row.update(mode=mode, fresh=args.fresh, functions=args.functions,
                        jobs=args.jobs, sample=i, expected=value, untaken=args.untaken)
             if args.callbacks:
@@ -432,6 +447,7 @@ def main():
     parser.add_argument("--functions", type=int, default=10000)
     parser.add_argument("--samples", type=int, default=20)
     parser.add_argument("--jobs", type=int, default=2)
+    parser.add_argument("--modules", action="store_true", help="move the public helpers to a sibling module")
     parser.add_argument("--ranges", action="store_true",
                         help="supply the changed literal or body as a revision-relative byte range")
     workload = parser.add_mutually_exclusive_group()
@@ -482,8 +498,10 @@ def main():
         if not args.baseline:
             parser.error("--baseline-sysroot requires --baseline")
         args.baseline_sysroot = args.baseline_sysroot.resolve()
-    if args.ranges and (args.fresh or not (args.edit_width or args.edit_body or args.edit_method)):
-        parser.error("--ranges needs --edit-width, --edit-body or --edit-method with live compilers")
+    if args.modules and not (args.edit_method or args.edit_body):
+        parser.error("--modules needs --edit-method or --edit-body")
+    if args.ranges and not (args.edit_width or args.edit_body or args.edit_method):
+        parser.error("--ranges needs --edit-width, --edit-body or --edit-method")
     if args.functions < 3 or args.samples < 1 or args.jobs < 1:
         parser.error("need at least three functions, one sample and one job")
     if args.check_leaf and (args.fresh or args.verify_incremental or args.samples >= 90000):
