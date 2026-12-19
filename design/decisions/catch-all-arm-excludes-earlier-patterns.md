@@ -2,8 +2,8 @@
 
 - **Aliases:** —
 - **Date (UTC):** 2026-12-19 03:29Z
-- **Rules or area:** `logic.match.rest`, `logic.match.refine` (RFC 0083, E4)
+- **Rules or area:** `logic.match.rest`, `logic.match.refine` (RFC 0084, E4)
 - **Source:** project thread "Write RFC for ExactEquiv trait" (card)
 - **Serves:** P1
-- **Recorded in:** RFC 0083 (PR #291), issues/exact-equivalence.md
+- **Recorded in:** RFC 0084 (PR #291), issues/exact-equivalence.md
 - **Audit:** —

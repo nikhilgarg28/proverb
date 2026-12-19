@@ -1,6 +1,6 @@
 //~ question: Can a law reach its own impl through a generic helper that uses the law?
 //~ spec: gen.std.logical.laws, logic.hole.laws
-//~ rfc: 0083
+//~ rfc: 0084
 
 use std::logical::PartialEquiv;
 use std::marker::Copy;

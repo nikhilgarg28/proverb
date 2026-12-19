@@ -1,6 +1,6 @@
 //~ question: Can the exact helper be used at a type that is only Equiv?
 //~ spec: gen.std.exact-equiv.helper
-//~ rfc: 0083
+//~ rfc: 0084
 
 use std::logical::{Equiv, exact};
 logic fn use_it<T: Equiv>(a: T, b: T, p: T -> Prop, h: @(a == b), pa: @(p(a))) -> @(p(b)) {

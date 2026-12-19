@@ -1,6 +1,6 @@
 //~ question: Does an earlier guarded arm exclude its pattern from a catch-all arm?
 //~ spec: logic.match.rest
-//~ rfc: 0083
+//~ rfc: 0084
 
 logic fn f(b: Option<Nat>, x: Nat, h: @(x === 0)) -> @(match b { Some(y) => y === y, _ => x === 0 }) {
     match b {

@@ -1,6 +1,6 @@
 //~ question: Is a key-only relation still a valid Equiv once it proves refl?
 //~ spec: gen.std.logical.refl
-//~ rfc: 0083
+//~ rfc: 0084
 
 use std::logical::{PartialEquiv, Equiv};
 #[derive(Logical, Copy)]

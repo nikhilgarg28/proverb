@@ -1,6 +1,6 @@
 //~ question: Does a bound T: Equiv alone let a hole prove a === b from a == b?
 //~ spec: logic.hole.laws
-//~ rfc: 0083
+//~ rfc: 0084
 
 use std::logical::Equiv;
 logic fn weak<T: Equiv>(a: T, b: T, h: @(a == b)) -> @(a === b) { _ } //~ error[P0312]: no fact in scope proves

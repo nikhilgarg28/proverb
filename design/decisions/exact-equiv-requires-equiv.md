@@ -2,8 +2,8 @@
 
 - **Aliases:** —
 - **Date (UTC):** 2026-12-19 01:45Z
-- **Rules or area:** `gen.std.exact-equiv` (RFC 0083, D1)
+- **Rules or area:** `gen.std.exact-equiv` (RFC 0084, D1)
 - **Source:** project thread "Write RFC for ExactEquiv trait" (message, after comparing with Lean)
 - **Serves:** —
-- **Recorded in:** RFC 0083 (PR #291), issues/exact-equivalence.md
+- **Recorded in:** RFC 0084 (PR #291), issues/exact-equivalence.md
 - **Audit:** —

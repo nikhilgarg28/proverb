@@ -1,6 +1,6 @@
 //~ question: Does the branch fact of a runtime == on a type with an exact model prove sameness?
 //~ spec: logic.hole.laws
-//~ rfc: 0083
+//~ rfc: 0084
 
 use std::logical::{PartialEquiv, Equiv, ExactEquiv};
 #[derive(Model, PartialEq, Eq, Clone, Copy)]

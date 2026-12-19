@@ -1,6 +1,6 @@
 //~ question: Can a relation that compares only a key claim exactness?
 //~ spec: gen.std.exact-equiv
-//~ rfc: 0083
+//~ rfc: 0084
 
 use std::logical::{PartialEquiv, Equiv, ExactEquiv};
 #[derive(Logical, Copy)]

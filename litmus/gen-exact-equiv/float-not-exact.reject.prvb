@@ -1,6 +1,6 @@
 //~ question: Can generic code that needs an exact model be called at f32?
 //~ spec: gen.std.exact-equiv
-//~ rfc: 0083
+//~ rfc: 0084
 
 use std::logical::ExactEquiv;
 fn need<T: PartialEq>(a: &T) where ModelOf<T>: ExactEquiv {}

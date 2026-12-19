@@ -2,12 +2,12 @@
 
 - **Kind:** decision
 - **Status:** open
-- **Blocks:** acceptance of RFC 0083
+- **Blocks:** acceptance of RFC 0084
 - **Rules:** `gen.std.logical.laws`, `gen.std.logical.refl`, `gen.derive.exact-equiv`, `gen.std.exact-equiv`, `gen.std.exact-equiv.helper`, `logic.hole.laws`, `gen.std.logical`, `logic.eq.equiv`, `logic.hole.fact`
 
-RFC 0083 proposes the equivalence laws as checked members and
+RFC 0084 proposes the equivalence laws as checked members and
 `std::logical::ExactEquiv`. On 2026-12-19 the owner asked for a single RFC,
-so the RFC 0084 draft (PR #296, thread "Kernel-check equivalence relation
+so the equivalence-laws draft (PR #296, thread "Kernel-check equivalence relation
 laws", whose issue was issues/equivalence-laws.md on that branch) is
 folded in here. The owner decided E0-E3 and D1-D7 and the
 text follows each decision. Acceptance of the RFC as a whole is
@@ -32,7 +32,7 @@ still open.
 
 ### 2026-12-19
 
-Drafted RFC 0083, replacing the RFC 0075 draft of PR #253 (renumbered:
+Drafted RFC 0084, replacing the RFC 0075 draft of PR #253 (renumbered:
 0075 is the accepted wrapping-conversions RFC). No decision recorded.
 
 ### 2026-12-19, D1
@@ -71,7 +71,7 @@ Owner chose no runtime trait (card). All of D1-D7 decided.
 ### 2026-12-19, single RFC
 
 Owner asked for one RFC covering this and the kernel-checked laws
-(02:32Z, project chat). The RFC 0084 draft and its fresh review were
+(02:32Z, project chat). The equivalence-laws draft and its fresh review were
 folded in; review findings addressed: a law cannot prove itself through
 its own impl's evidence, S/T are goal-directed, helper relations unfold
 the helper, the migration list is complete, there is no Lean model of

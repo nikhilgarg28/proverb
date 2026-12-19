@@ -1,6 +1,6 @@
 //~ question: Must an Equiv implementation define refl?
 //~ spec: gen.std.logical.refl
-//~ rfc: 0083
+//~ rfc: 0084
 
 use std::logical::{PartialEquiv, Equiv};
 #[derive(Logical, Copy)]

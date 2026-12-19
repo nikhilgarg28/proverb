@@ -1,6 +1,6 @@
 //~ question: Can a law's hole be closed by the law itself, through the impl's own evidence?
 //~ spec: gen.std.logical.laws, logic.hole.laws
-//~ rfc: 0083
+//~ rfc: 0084
 
 use std::logical::PartialEquiv;
 #[derive(Logical, Copy)]

@@ -1,6 +1,6 @@
 //~ question: Is a relation that calls a helper logic fn accepted once its laws are proved?
 //~ spec: gen.std.logical.laws
-//~ rfc: 0083
+//~ rfc: 0084
 
 use std::logical::PartialEquiv;
 logic fn same_key(a: Nat, b: Nat) -> Prop { a === b }

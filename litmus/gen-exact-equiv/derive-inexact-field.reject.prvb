@@ -1,6 +1,6 @@
 //~ question: Can ExactEquiv be derived when a compared field's type is only Equiv?
 //~ spec: gen.derive.exact-equiv
-//~ rfc: 0083
+//~ rfc: 0084
 
 use std::logical::{PartialEquiv, Equiv, ExactEquiv};
 #[derive(Logical, Copy)]

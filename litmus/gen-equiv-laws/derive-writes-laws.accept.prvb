@@ -1,6 +1,6 @@
 //~ question: Does a derived relation come with its laws, nameable by a caller?
 //~ spec: gen.derive.exact-equiv
-//~ rfc: 0083
+//~ rfc: 0084
 
 use std::logical::PartialEquiv;
 #[derive(Logical, Copy, PartialEquiv)]

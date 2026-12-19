@@ -1,6 +1,6 @@
 //~ question: Does search chain transitivity over two steps?
 //~ spec: logic.hole.laws
-//~ rfc: 0083
+//~ rfc: 0084
 
 use std::logical::PartialEquiv;
 use std::marker::Copy;

@@ -1,6 +1,6 @@
 //~ question: Does a known == between Option models of an exact payload prove sameness?
 //~ spec: gen.std.exact-equiv, logic.hole.laws
-//~ rfc: 0083
+//~ rfc: 0084
 
 fn need_same(a: Option<u32>, b: Option<u32>) needs(@(a === b)) {}
 fn f(a: Option<u32>, b: Option<u32>) {

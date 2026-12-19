@@ -1,6 +1,6 @@
 //~ question: Can a rewrite use std::logical::exact to substitute along a == b?
 //~ spec: gen.std.exact-equiv.helper
-//~ rfc: 0083
+//~ rfc: 0084
 
 use std::logical::{ExactEquiv, exact};
 logic fn use_it<T: ExactEquiv>(a: T, b: T, p: T -> Prop, h: @(a == b), pa: @(p(a))) -> @(p(b)) {
