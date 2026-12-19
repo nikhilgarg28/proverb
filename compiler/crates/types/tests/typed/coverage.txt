@@ -1,4 +1,4 @@
-trees: 5275
+trees: 5278
 40: this type
 13: a call whose implementations the compiler could not find
 10: a bound with a logical argument
@@ -17,8 +17,6 @@ trees: 5275
 2: an unrestricted logical type parameter
 2: this name as a value
 1: a call with a different number of arguments
-1: a name bound outside this declaration
-1: a name bound outside this function
 1: a permission argument other than a local
 1: a permission field without checked indices
 1: this expression (ClosureExpr)

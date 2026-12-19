@@ -827,6 +827,7 @@ static-mut/static-mut-initial-value.reject.prvb:10 P0312: not yet: the compiler 
 static-mut/static-mut-no-permission.reject.prvb:6 P0224: not yet: the compiler cannot yet emit this initializer
 static-mut/static-mut-not-released.reject.prvb:8 P0311: not yet: the compiler cannot yet emit this initializer
 static-read/static-written.reject.prvb:7 P0228: not yet: the compiler cannot yet emit this initializer
+text-char/as-u32-is-not-the-next-scalar.reject.prvb:8 P0312: reported
 text-lit/literal-without-from-static.reject.prvb:8 P0200: reported
 trust-abi/extern-fn-call-untrusted.reject.prvb:4 P0231: reported
 trust-assume/trust-marker-keeps-obligations-variant-2.reject.prvb:19 P0312: reported

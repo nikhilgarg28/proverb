@@ -79,10 +79,10 @@ ops-using/using-in-loop.accept.prvb P0300
 perm-charter/charter-steps-borrow-records.accept.prvb P0312
 perm-charter/charter-steps-construct-records.accept.prvb P0312
 perm-charter/charter-steps-proof-results-variant-3.accept.prvb P0312
-perm-charter/charter-steps-proof-results-variant-5.accept.prvb P0300
+perm-charter/charter-steps-proof-results-variant-5.accept.prvb P0312
 perm-charter/charter-steps-proof-results-variant-6.accept.prvb P0312
 perm-charter/charter-steps-proof-results-variant-7.accept.prvb P0312
-perm-charter/charter-steps-proof-results.accept.prvb P0300
+perm-charter/charter-steps-proof-results.accept.prvb P0312
 perm-charter/charter-steps-shared-state-variant-3.accept.prvb P0300
 perm-charter/charter-steps-shared-state-variant-5.accept.prvb P0300
 perm-charter/charter-steps-shared-state.accept.prvb P0300
