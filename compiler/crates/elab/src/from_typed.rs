@@ -5591,8 +5591,6 @@ enum Exit {
     Continue(usize),
 }
 
-const SHARED_BEGIN: &str = "std::lifetime::begin_shared";
-const SHARED_END: &str = "std::lifetime::end_shared";
 
 #[derive(Clone)]
 struct ScopeExit {
@@ -7772,104 +7770,171 @@ impl<'a> Body<'a> {
         self.released(held)
     }
 
-    fn lend(
+    /// `using H as P { body }` (`ops.using`): each scope of the head held
+    /// and entered in turn, left to right, what is inside bound to `P`, the
+    /// body's value put in `dest`, and on every way out of the block the
+    /// scopes exited and their holds released, right to left
+    /// (`ops.using.order`).
+    fn using(
         &mut self,
-        place: &t::Expr,
-        key: t::LocalId,
-        pin: t::LocalId,
-        reference: t::LocalId,
+        heads: &[t::UsingHead],
+        pat: Option<&t::Pat>,
         body: &t::Block,
         dest: Dest,
     ) -> R<()> {
-        let p = self.place(place)?;
-        let ty = self.ty(place)?;
-        let key_local = key;
-        let key = self.names[key.0 as usize].clone();
-        let x = self.fresh(&HELD[1..]);
-        let key_id = self.id(&c::TmTree::Var { x: key.clone() });
-        let target = c::Target {
-            callee: c::Callee::Fn {
-                g: SHARED_END.into(),
-            },
-            types: vec![ty.clone()],
-            indices: vec![key_id],
+        let Some(scope_trait) = self.tys.env.scope_trait.clone() else {
+            return unsupported(self.at, "a `using` block with no `Scope` trait");
         };
-        self.push(Frame::Hold {
-            x: x.clone(),
-            exclusive: false,
-            p,
-        });
-        // `begin_shared` returns the reference and the `Alive` it is read
-        // under as one tuple: the `Alive` part is pinned until the exit
-        // call moves it, and the body's two names are its parts
-        // (`core.check.enter.pinned`).
-        let v = self.fresh("entered");
-        let part = |f: &str| c::Place::Field {
-            p: Box::new(c::Place::Loc { x: v.clone() }),
-            f: f.into(),
-        };
-        let fact = self.fresh("captured");
-        self.push(Frame::Enter {
-            v: v.clone(),
-            f: c::Target {
-                callee: c::Callee::Fn {
-                    g: SHARED_BEGIN.into(),
-                },
-                types: vec![ty],
-                indices: vec![],
-            },
-            x: x.clone(),
-            key,
-            pin: part("1"),
-            facts: vec![fact],
-        });
         let depth = self.seg.flow.scope.len();
-        let mut elems = vec![];
-        for l in [reference, pin] {
-            elems.push(
-                self.tys
-                    .ty(self.st, self.at, self.locals[l.0 as usize].ty)?,
-            );
-        }
-        let reference_ty = elems[0].clone();
-        self.owned.insert(v.clone(), c::Ty::tuple(elems));
-        self.seg.flow.scope.push(v.clone());
-        self.tuples.insert(v.clone());
-        self.seg.flow.open.insert(v.clone(), Opened::new());
-        // the reference is a whole local of its own, so a term reads its
-        // current value while the `Alive` beside it stays pinned (`now`
-        // reads a whole local); only the pin is a name of a part
-        let name = self.local(reference);
-        self.declare(name.clone(), reference_ty.clone());
-        let o = if self.copy(&reference_ty) {
-            c::Operand::Copy { p: part("0") }
-        } else {
-            self.moved(self.at, &part("0"))?;
-            c::Operand::Move { p: part("0") }
-        };
-        self.write(c::Place::Loc { x: name }, c::RVal::Use { o });
-        self.aliases.insert(pin, part("1"));
-        self.alias_holds.push((self.level + 1, x.clone()));
-        self.exits.insert(
-            x.clone(),
-            ScopeExit {
-                target,
-                pin: part("1"),
-            },
-        );
-        // The fresh index is a logical binder. Inferred call indices
-        // (including Ref::get) use the same scope as written arguments.
         let outer = self.contract.len();
-        self.contract.push(key_local);
-        let result = self.block(body, dest);
+        let level = self.level + 1;
+        let mut entered = Vec::with_capacity(heads.len());
+        for head in heads {
+            entered.push(self.enter(&scope_trait, head, level)?);
+            if self.ended() {
+                return Ok(());
+            }
+        }
+        // what is inside: the one scope's, or a tuple of each one's
+        let inside = |v: &String| c::Place::Field {
+            p: Box::new(c::Place::Loc { x: v.clone() }),
+            f: "0".into(),
+        };
+        let result = (|| {
+            if let Some(pat) = pat {
+                let place = if let [v] = entered.as_slice() {
+                    inside(v)
+                } else {
+                    let mut elems = Vec::with_capacity(entered.len());
+                    for (v, head) in entered.iter().zip(heads) {
+                        let ty = self.tys.ty(self.st, head.place.node, head.inside)?;
+                        let p = inside(v);
+                        elems.push(if self.copy(&ty) {
+                            c::Operand::Copy { p }
+                        } else {
+                            self.moved(head.place.node, &p)?;
+                            c::Operand::Move { p }
+                        });
+                    }
+                    let ty = self.tys.ty(self.st, pat.node, pat.ty)?;
+                    let x = self.temp(ty);
+                    self.write(c::Place::Loc { x: x.clone() }, c::RVal::Tuple { elems, ty: None, logical: vec![] });
+                    c::Place::Loc { x }
+                };
+                self.bind_pattern(pat, place, true, pat.ty, None, None)?;
+            }
+            self.block(body, dest)
+        })();
+        // the scopes are exited, innermost first, after the body's value
+        // is read
+        self.release_aliases(level);
+        self.alias_holds.retain(|(l, _)| *l < level);
+        for (head, v) in heads.iter().zip(&entered) {
+            self.aliases.remove(&head.pin);
+            self.exits.retain(|_, e| !matches!(&e.pin, c::Place::Field { p, .. } if **p == c::Place::Loc { x: v.clone() }));
+        }
         self.contract.truncate(outer);
-        self.exits.remove(&x);
-        self.aliases.remove(&pin);
         result?;
         if !self.ended() {
             self.end_to(depth)?;
         }
         Ok(())
+    }
+
+    /// Hold the place of one scope of a `using` head and enter it
+    /// (`core.check.enter`): `enter` yields what is inside and the deed as
+    /// one tuple, and the deed is pinned to the hold until the exit call
+    /// moves it (`core.check.enter.pinned`). The hold is listed at block
+    /// depth `level`, to be exited and released on each way out. Returns
+    /// the local bound to what `enter` yields.
+    fn enter(&mut self, scope_trait: &str, head: &t::UsingHead, level: usize) -> R<String> {
+        let at = mem::replace(&mut self.at, head.place.node);
+        let held = self.holds.len();
+        let p = self.place(&head.place)?;
+        // the accessor calls the place is reached through are held as
+        // long as the scope is, and let go after it
+        let reached: Vec<String> = self.holds.drain(held..).collect();
+        for x in reached {
+            if self.tuples.contains(&x) {
+                self.seg.flow.open.insert(x.clone(), Opened::new());
+            } else {
+                self.seg.flow.whole.insert(x.clone());
+            }
+            self.alias_holds.push((level, x));
+        }
+        let scope = self.scope_ty(&head.place)?;
+        let x = self.fresh(&HELD[1..]);
+        self.push(Frame::Hold {
+            x: x.clone(),
+            exclusive: false,
+            p,
+        });
+        // the key is a logical local of the body from here on
+        let key = self.local(head.key);
+        self.contract.push(head.key);
+        let member = |m: &str| c::Callee::Member {
+            r#trait: scope_trait.to_string(),
+            args: vec![scope.clone()],
+            m: m.into(),
+            indices: vec![],
+        };
+        let v = self.fresh("entered");
+        let pin = c::Place::Field {
+            p: Box::new(c::Place::Loc { x: v.clone() }),
+            f: "1".into(),
+        };
+        self.push(Frame::Enter {
+            v: v.clone(),
+            f: c::Target {
+                callee: member("enter"),
+                types: vec![],
+                indices: vec![],
+            },
+            x: x.clone(),
+            key: key.clone(),
+            pin: pin.clone(),
+            facts: vec![],
+        });
+        let inside = self.tys.ty(self.st, head.place.node, head.inside)?;
+        let deed = self.tys.ty(self.st, head.place.node, head.deed)?;
+        self.owned.insert(v.clone(), c::Ty::tuple(vec![inside, deed]));
+        self.seg.flow.scope.push(v.clone());
+        self.tuples.insert(v.clone());
+        self.seg.flow.open.insert(v.clone(), Opened::new());
+        // the deed is held inside: a call that needs it is passed the
+        // pinned part (`ops.using.deed`)
+        self.aliases.insert(head.pin, pin.clone());
+        self.alias_holds.push((level, x.clone()));
+        let key_id = self.id(&c::TmTree::Var { x: key });
+        self.exits.insert(
+            x,
+            ScopeExit {
+                target: c::Target {
+                    callee: member("exit"),
+                    types: vec![],
+                    indices: vec![key_id],
+                },
+                pin,
+            },
+        );
+        self.at = at;
+        Ok(v)
+    }
+
+    /// The type of the scope the place `e` names: `&S` and `&mut S` name
+    /// an `S` (`ops.using`).
+    fn scope_ty(&mut self, e: &t::Expr) -> R<c::Ty> {
+        let mut ty = e.ty;
+        while let t::Ty::Adt { path, args, .. } = self.tys.d.ty(ty)
+            && args.len() == 1
+            && matches!(
+                self.tys.path(*path).as_str(),
+                "std::lifetime::Ref" | "std::lifetime::RefMut"
+            )
+        {
+            ty = args[0];
+        }
+        self.tys.ty(self.st, e.node, ty)
     }
 
     fn exit_scope(&mut self, x: &str, exit: ScopeExit) {
@@ -7878,7 +7943,6 @@ impl<'a> Body<'a> {
         let pinned = self.moved(self.at, &exit.pin);
         debug_assert!(pinned.is_ok(), "a pin is a part of a local");
         let result = self.temp(c::Ty::unit());
-        let dead = self.fresh("dead");
         self.write(
             c::Place::Loc { x: result },
             c::RVal::Call {
@@ -7892,7 +7956,7 @@ impl<'a> Body<'a> {
                     },
                 ],
                 largs: vec![],
-                binds: vec![dead],
+                binds: vec![],
                 apart: vec![],
             },
         );
@@ -8397,13 +8461,7 @@ impl<'a> Body<'a> {
             return Ok(());
         }
         match &e.kind {
-            K::Lend {
-                place,
-                key,
-                pin,
-                reference,
-                body,
-            } => self.lend(place, *key, *pin, *reference, body, dest),
+            K::Using { heads, pat, body } => self.using(heads, pat.as_ref(), body, dest),
             K::Block(b) => self.block(b, dest),
             K::If {
                 cond,
@@ -11221,7 +11279,7 @@ impl<'a> Body<'a> {
                 return unsupported(e.node, "a place read without a move or a copy");
             }
             K::Closure(_) => return unsupported(e.node, "a closure"),
-            K::Lend { .. } | K::Using { .. } => return unsupported(e.node, "a `using` block"),
+            K::Using { .. } => return bug(e.node, "a `using` block read as a value"),
             K::Try { .. } => return unsupported(e.node, "the `?` operator"),
             K::Index { .. } | K::IndexRange { .. } => {
                 return unsupported(e.node, "a place read without a move or a copy");
@@ -12189,6 +12247,20 @@ impl<'a> Body<'a> {
         name: Option<t::LocalId>,
     ) -> R<()> {
         let (place, by_value) = self.matched(init)?;
+        self.bind_pattern(pat, place, by_value, init.ty, els, name)
+    }
+
+    /// Bind `pat` to the place `place` of type `ty`, as `let` does: taken
+    /// apart by value where `by_value`.
+    fn bind_pattern(
+        &mut self,
+        pat: &t::Pat,
+        place: c::Place,
+        by_value: bool,
+        ty: t::TyId,
+        els: Option<&t::Block>,
+        name: Option<t::LocalId>,
+    ) -> R<()> {
         if self.ended() {
             return Ok(());
         }
@@ -12222,7 +12294,7 @@ impl<'a> Body<'a> {
             cols: vec![Col {
                 place,
                 by_value,
-                ty: init.ty,
+                ty,
                 pat,
                 known: None,
                 copied: false,

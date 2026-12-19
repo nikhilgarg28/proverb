@@ -7,6 +7,9 @@ use proverb_resolve::ItemId;
 pub enum Term {
     Var(String),
     Scope(u32, ItemId),
+    /// Part `j` of a tuple key, as the compiler's tuple scope reads its
+    /// components' keys (`gen.scope.tuple`).
+    Part(usize, Box<Term>),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {

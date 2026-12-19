@@ -1,0 +1,23 @@
+error[P0229]: `enter` of a scope is called only by `using`
+ --> app/main.prvb:6:12
+  |
+6 |     Scope::enter(&b);
+  |            ^^^^^ called directly
+help: enter the scope with a `using` block, which also exits it
+
+error[P0229]: `exit` of a scope is called only by `using`
+  --> app/main.prvb:10:7
+   |
+10 |     b.exit();
+   |       ^^^^ called directly
+help: enter the scope with a `using` block, which also exits it
+
+warning[W0003]: `r` is never used
+  --> app/main.prvb:14:23
+   |
+14 |     using b.lend() as r { 1 }
+   |                       ^ unused name
+help: begin the name with `_`, or remove it
+   |
+14 |     using b.lend() as _r { 1 }
+
