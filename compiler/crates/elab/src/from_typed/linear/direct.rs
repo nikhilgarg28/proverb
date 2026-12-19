@@ -190,16 +190,16 @@ mod tests {
         assert!(occurs(&konst("Nat.lt_le"), &proof));
         assert!(!occurs(&var("dead"), &proof));
         assert!(!occurs(&konst("Lin.farkas"), &proof));
-        let id = prove_id(&k, st, &l, &goal).unwrap();
+        let id = prove_id(&k, st, &l, &goal, None).unwrap();
         assert_eq!(id, c::tree::id(st, &proof));
         // A weak first link cannot stand in for the strict one.
         l[4].1 = prop(st, &le(x.clone(), y.clone()));
         let a = prop(st, &goal);
         assert!(!k.has_type(st, &l, &id, &a));
         l[5].1 = prop(st, &le(y.clone(), z));
-        assert!(prove_id(&k, st, &l, &goal).is_err());
+        assert!(prove_id(&k, st, &l, &goal, None).is_err());
         l.push(("cycle".into(), prop(st, &le(y, x))));
-        assert!(prove_id(&k, st, &l, &goal).is_err());
+        assert!(prove_id(&k, st, &l, &goal, None).is_err());
     }
 
     #[test]
@@ -224,11 +224,12 @@ mod tests {
         ];
         let goal = le(add(twice(x), y), add(twice(a), b));
         let Candidate::Stored(id) =
-            build(&k, st, &l, &goal, Encoding::Direct(Output::Stored)).unwrap()
+            build(&k, st, &l, &goal, None, Encoding::Direct(Output::Stored)).unwrap()
         else {
             panic!("expected the stored builder");
         };
-        let Candidate::Tree(tree) = build(&k, st, &l, &goal, Encoding::Compact).unwrap() else {
+        let Candidate::Tree(tree) = build(&k, st, &l, &goal, None, Encoding::Compact).unwrap()
+        else {
             panic!("expected a compact tree");
         };
         assert!(occurs(&konst("Lin.sum"), &tree));
@@ -251,7 +252,7 @@ mod tests {
         ];
         l.extend((0..FACTS).map(|i| (format!("h{i}"), prop(st, &goal))));
         assert_eq!(
-            prove_id(&k, st, &l, &goal),
+            prove_id(&k, st, &l, &goal, None),
             Err(GaveUp::Cap("facts", FACTS))
         );
     }

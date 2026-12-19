@@ -1,0 +1,9 @@
+[package]
+name = "proverb-layered"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+description = "Collections with a shared immutable prefix for compiler stages"
+
+[dependencies]
+serde = "1"

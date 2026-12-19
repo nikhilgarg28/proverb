@@ -7,7 +7,7 @@ trait Identity {
     fn identity(x: Self) -> (r: Self) gives(@(same<ModelOf<Self>>(x,r)));
 }
 impl Identity for u32 {
-    fn identity(renamed: u32) -> (r: u32) gives(@(same<Nat>(renamed,r))) { rewrite same<Nat>(renamed,renamed) => (renamed === renamed) using prove!(same<Nat>(renamed,renamed) === unfold!(same<Nat>(renamed,renamed))); renamed }
+    fn identity(renamed: u32) -> (r: u32) gives(@(same<Nat>(renamed,r))) { rewrite same<Nat>(renamed,renamed) => (renamed === renamed) by prove!(same<Nat>(renamed,renamed) === unfold!(same<Nat>(renamed,renamed))); renamed }
 }
 fn forward<T: Identity>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(x,r))) {
     <T as Identity>::identity(x)

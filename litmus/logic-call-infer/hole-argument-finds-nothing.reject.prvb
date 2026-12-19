@@ -1,0 +1,8 @@
+//~ question: Is a parameter that only a `_` proof argument would mention left undetermined?
+//~ spec: logic.call.infer.proposition
+//~ rfc: 0088
+
+logic fn chain<a: Int, b: Int, c: Int>(h1: @(a < b), h2: @(b < c)) -> @(a < c) { _ }
+logic fn use_chain(x: Int, y: Int, z: Int, p: @(x < y), q: @(y < z)) -> @(x < z) {
+    chain(_, q) //~ error[P0281]: `a`
+}

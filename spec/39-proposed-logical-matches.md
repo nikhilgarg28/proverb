@@ -61,7 +61,7 @@ constructor the proof is a proof of the arm it selects:
 - From sameness to shape: where `m === Some(x)` is known, a hole whose
   goal is `matches!(m, Some(_))` is closed: the goal at `Some(x)`
   evaluates to `true` (`logic.hole`, revised below). Written out, the
-  proof is `rewrite m => Some(x) using h;` followed by the hole.
+  proof is `rewrite m => Some(x) by h;` followed by the hole.
 
 The parts themselves are not taken out of a proof: as with any
 proposition (`logic.prop.match.proof`), a value is had by matching the

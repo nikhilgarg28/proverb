@@ -5,13 +5,12 @@ fn ratio(a: u32, b: u32) -> u32 { a / b }
 
 fn unpromised(n: u32) { prove(n === 0); }
 
-logic fn mixed_arguments<A: Logical + Copy, B: Logical + Copy>(f: A -> B, x: B) -> B { f(x) }
 logic fn model(n: Nat) -> Nat { n }
-fn broken_promise(n: u32) -> (r: u32) gives(@(r === model(n))) { rewrite model(n) => (n) using prove!(model(n) === unfold!(model(n))); 7 }
-fn stale_promise(mut n: u32) -> (r: u32) gives(@(r === model(n))) { rewrite model(n) => (n) using prove!(model(n) === unfold!(model(n))); n = 7; n }
+fn broken_promise(n: u32) -> (r: u32) gives(@(r === model(n))) { rewrite model(n) => (n) by prove!(model(n) === unfold!(model(n))); 7 }
+fn stale_promise(mut n: u32) -> (r: u32) gives(@(r === model(n))) { rewrite model(n) => (n) by prove!(model(n) === unfold!(model(n))); n = 7; n }
 fn guarded_promise(n: u32) -> (r: u32) gives(@(r === model(n)) if 42) { n }
 
 logic fn recursive_rewrite(n: Nat, h: @(n === n + 1)) -> @(n === n) {
-    rewrite n => n + 1 using h;
+    rewrite n => n + 1 by h;
     _
 }

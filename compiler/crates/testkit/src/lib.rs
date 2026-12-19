@@ -1,4 +1,5 @@
 //! Native execution harness for comparison with the Lean interpreter.
+pub mod archived;
 pub mod checked;
 pub mod litmus;
 mod native;

@@ -1,0 +1,15 @@
+fn double(n: u32) -> u32 { n + n }
+
+logic fn bad() -> Nat { double(3) }
+
+trait Read {
+    fn read() -> u32;
+}
+
+struct Item {}
+
+impl Read for Item {
+    fn read() -> u32 { 0 }
+}
+
+logic fn bad_open() -> Nat { unfold!(<Item as Read>::read()) }

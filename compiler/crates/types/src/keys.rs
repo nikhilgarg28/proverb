@@ -36,14 +36,42 @@ pub enum Key {
     Imports(Identity),
 }
 
+/// A numbered declaration is unique only within its kind. Never let
+/// a later insertion turn an ambiguous location back into a cache hit.
+type Locations<T> = crate::ty::FastMap<(FileId, u32), Option<T>>;
+
+fn locations<T>(places: impl Iterator<Item = (FileId, u32)>, id: fn(u32) -> T) -> Locations<T> {
+    let mut index = Locations::default();
+    index.reserve(places.size_hint().0);
+    for (i, at) in places.enumerate() {
+        index
+            .entry(at)
+            .and_modify(|v| *v = None)
+            .or_insert_with(|| Some(id(i as u32)));
+    }
+    index
+}
+
+#[test]
+fn ambiguous_locations_do_not_name_a_declaration() {
+    let a = (FileId(0), 4);
+    let b = (FileId(1), 4);
+    let c = (FileId(0), 5);
+    let index = locations([a, b, a, c, a, c].into_iter(), FnId);
+    assert_eq!(index[&a], None);
+    assert_eq!(index[&b], Some(FnId(1)));
+    assert_eq!(index[&c], None);
+}
+
 /// The revisions of this build, worked out once for each key asked for.
 pub struct Current<'a> {
     resolved: &'a Resolved,
     revisions: &'a Revisions,
     sigs: &'a Sigs,
     impl_equalities: bool,
-    /// each function by where it is declared
-    functions: OnceLock<crate::ty::FastMap<(FileId, u32), FnId>>,
+    // Shared by dependency queries, portable body replay and priority routing.
+    functions: OnceLock<Locations<FnId>>,
+    implementations_at: OnceLock<Locations<ImplId>>,
     files: Vec<OnceLock<Revision>>,
     imports: Vec<OnceLock<Revision>>,
     impls_of: Vec<OnceLock<Revision>>,
@@ -55,6 +83,43 @@ pub struct Current<'a> {
 fn hash(value: &impl Serialize) -> Revision {
     let bytes = postcard::to_allocvec(value).expect("revision data is serializable");
     *blake3::hash(&bytes).as_bytes()
+}
+
+/// The directory can name several historical read sets for one source.
+/// Different questions can have identical answers (e.g. two empty impl
+/// sets). Bind both to the payload address, even on a partial cache miss.
+fn list_revision(
+    keys: &[Key],
+    mut answer: impl FnMut(&Key) -> Option<Revision>,
+) -> Option<Revision> {
+    let mut hash = Hasher::new();
+    hash.update(b"typed dependencies v2");
+    // Postcard enum tag (at most five bytes) and at most one identity.
+    // If a future variant outgrows this buffer, skip caching it.
+    let mut bytes = [0; 5 + size_of::<Identity>()];
+    for key in keys {
+        hash.update(postcard::to_slice(key, &mut bytes).ok()?);
+        hash.update(&answer(key)?);
+    }
+    Some(*hash.finalize().as_bytes())
+}
+
+#[test]
+fn empty_lookups_cannot_supply_each_others_payloads() {
+    let a = Key::ImplsOf([1; 32]);
+    let b = Key::ImplsOf([2; 32]);
+    let c = Key::ImplsOfTrait([1; 32]);
+    let content = [9; 32];
+    let address = |key, value| {
+        crate::replay::entry_at(
+            content,
+            list_revision(&[key], |_| Some([value; 32])).unwrap(),
+        )
+    };
+    assert_ne!(address(a, 0), address(b, 0));
+    assert_ne!(address(a, 0), address(c, 0));
+    assert_ne!(address(a, 0), address(a, 1));
+    assert_eq!(list_revision(&[a], |_| None), None);
 }
 
 impl<'a> Current<'a> {
@@ -74,6 +139,7 @@ impl<'a> Current<'a> {
             sigs,
             impl_equalities,
             functions: OnceLock::new(),
+            implementations_at: OnceLock::new(),
             files: (0..resolved.world.files.len())
                 .map(|_| OnceLock::new())
                 .collect(),
@@ -92,22 +158,44 @@ impl<'a> Current<'a> {
         self.revisions.content(self.resolved, file, decl)
     }
 
+    pub(crate) fn signature_content(&self, file: FileId) -> Revision {
+        self.revisions.signature_content(self.resolved, file)
+    }
+
     /// The function a key names, if it names one now.
     pub fn function(&self, key: &Key) -> Option<FnId> {
         let Key::Fn(identity) = key else { return None };
-        let (file, node) = self.identities().locate(identity)?;
+        self.function_at(self.identities().locate(identity)?)
+    }
+
+    pub(crate) fn function_at(&self, at: (FileId, u32)) -> Option<FnId> {
         self.functions
             .get_or_init(|| {
-                self.sigs
-                    .fns
-                    .unrecorded()
-                    .iter()
-                    .enumerate()
-                    .map(|(i, f)| ((f.file, f.node), FnId(i as u32)))
-                    .collect()
+                locations(
+                    self.sigs.fns.unrecorded().iter().map(|f| (f.file, f.node)),
+                    FnId,
+                )
             })
-            .get(&(file, node))
+            .get(&at)
             .copied()
+            .flatten()
+    }
+
+    pub(crate) fn impl_at(&self, at: (FileId, u32)) -> Option<ImplId> {
+        self.implementations_at
+            .get_or_init(|| {
+                locations(
+                    self.sigs
+                        .impls
+                        .unrecorded()
+                        .iter()
+                        .map(|d| (d.file, d.node)),
+                    ImplId,
+                )
+            })
+            .get(&at)
+            .copied()
+            .flatten()
     }
 
     /// The item a key names, if it names one now.
@@ -230,11 +318,7 @@ impl<'a> Current<'a> {
     /// The revision of a list of keys: none if any key's declaration is
     /// gone.
     pub fn list(&self, keys: &[Key]) -> Option<Revision> {
-        let mut hash = Hasher::new();
-        for key in keys {
-            hash.update(&self.revision(key)?);
-        }
-        Some(*hash.finalize().as_bytes())
+        list_revision(keys, |key| self.revision(key))
     }
 
     pub fn revision(&self, key: &Key) -> Option<Revision> {

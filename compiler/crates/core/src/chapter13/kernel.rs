@@ -18,7 +18,7 @@ use super::{
     TyParam,
 };
 use crate::layered::LayeredVec;
-use crate::proof_kernel::{CheckedLogicEnv, Definition, Inductive, Term};
+use crate::proof_kernel::{AdmissionReuse, CheckedLogicEnv, Definition, Inductive, Term};
 use crate::runtime_model;
 use crate::runtime_model::ModelOrigin;
 use proverb_store::terms::{Store, Sym};
@@ -205,13 +205,20 @@ pub fn fits_name(width: u32, signed: bool) -> String {
 /// [`runtime_model::integer_snapshot`]'s, so that a proof does not restate
 /// it at every projection.
 pub fn int_parts(width: u32, signed: bool) -> Result<(Term, Term), String> {
-    let (domain, _) = runtime_model::integer_snapshot(width, signed)?;
+    let domain = kc(runtime_model::integer_domain(width, signed)?, &[]);
     Ok((domain, kc(&fits_name(width, signed), &[])))
 }
 
 /// The snapshot type of an integer type, as a term.
 pub fn int_ty(st: &mut Store, width: u32, signed: bool) -> Tm {
-    super::tree::id(st, &super::tree::int_ty(width, signed))
+    let domain = match runtime_model::integer_domain(width, signed) {
+        Ok(name) => name,
+        Err(why) => return mk::unrepresented(st, &why),
+    };
+    let sigma = c(st, "PSigma", &[1, 0]);
+    let ty = c(st, domain, &[]);
+    let range = c(st, &fits_name(width, signed), &[]);
+    apps(st, sigma, [ty, range])
 }
 
 /// `value <= max` for two numerals, by the recursor at `d := max - value`.
@@ -979,7 +986,7 @@ const FUEL: u32 = 64;
 pub struct Unadmitted {
     pub decl: String,
     pub why: String,
-    pub binding: Option<usize>,
+    pub binding: Option<crate::proof_kernel::FailedBinding>,
 }
 
 fn admit_definition(
@@ -1056,7 +1063,9 @@ impl LibraryKernel {
         })
     }
 
-    pub(super) fn prefix(&self, st: &Store, program: &Program) -> Option<&Program> {
+    /// Return the library declarations only for an exact extension in
+    /// the same store lineage. This does not check client declarations.
+    pub fn prefix(&self, st: &Store, program: &Program) -> Option<&Program> {
         let same_store = st
             .lineage()
             .iter()
@@ -1076,15 +1085,26 @@ impl LibraryKernel {
         {
             return admit_after(st, program, nd);
         }
-        let mut env = self.env.fork();
-        let admitted = env.with_store(st, |env| {
-            for d in program.definitions.iter().skip(nd) {
-                admit_definition(env, d, false)?;
-            }
-            Ok::<(), Unadmitted>(())
-        });
-        admitted.map(|()| env)
+        extend_definitions(st, program, self.env.fork(), nd)
     }
+}
+
+fn extend_definitions(
+    st: &mut Store,
+    program: &Program,
+    mut env: CheckedLogicEnv,
+    nd: usize,
+) -> Result<CheckedLogicEnv, Unadmitted> {
+    if nd == program.definitions.len() {
+        return Ok(env);
+    }
+    let admitted = env.with_store(st, |env| {
+        for d in program.definitions.iter().skip(nd) {
+            admit_definition(env, d, false)?;
+        }
+        Ok::<(), Unadmitted>(())
+    });
+    admitted.map(|()| env)
 }
 
 use super::functions::Functions;
@@ -2207,11 +2227,24 @@ impl<'p> Admission<'p> {
     /// as it was. The checker's admission of the program stays independent
     /// of this one.
     pub fn admit_definition(&mut self, st: &mut Store, d: Definition) -> Result<(), String> {
+        self.admit_definition_located(st, d).map_err(|e| e.why)
+    }
+
+    /// The same admission with source diagnostic evidence retained.
+    pub fn admit_definition_located(
+        &mut self,
+        st: &mut Store,
+        d: Definition,
+    ) -> Result<(), Unadmitted> {
         let name = d.name.clone();
-        self.0.with_env(st, |e| {
-            e.admit(d)
-                .map_err(|e| format!("`{name}` is not admitted: {e}"))
-        })
+        let mut binding = None;
+        self.0
+            .with_env(st, |env| env.admit_located(d, &mut binding))
+            .map_err(|e| Unadmitted {
+                why: format!("`{name}` is not admitted: {e}"),
+                decl: name,
+                binding,
+            })
     }
 
     pub fn view(&self) -> &Kernel<'p> {
@@ -2231,22 +2264,34 @@ impl<'p> Kernel<'p> {
 
     /// The caller verified the library prefix before deriving any types.
     /// A live session may also supply a successful admission after matching
-    /// the store lineage, inductives, reserved names and all definition values.
+    /// the store lineage, inductives, reserved names and the exact ordered prefix of definitions.
     pub(super) fn new_over(
         st: &mut Store,
         program: &'p Program,
         library: Option<&LibraryKernel>,
-        retained: Option<&CheckedLogicEnv>,
+        retained: Option<(&CheckedLogicEnv, usize)>,
         functions: Functions<'p>,
-    ) -> Kernel<'p> {
-        if let Some(logic) = retained {
-            return Self::from_admission(program, Ok(logic.fork()), functions);
-        }
-        let env = match library {
-            Some(l) => l.extended(st, program),
-            None => admit(st, program),
+    ) -> (Kernel<'p>, AdmissionReuse) {
+        let mut reused = AdmissionReuse {
+            count: library.map_or(0, |l| l.prefix.definitions.len()),
+            ..Default::default()
         };
-        Self::from_admission(program, env, functions)
+        let env = match (retained, library) {
+            (Some((logic, count)), _) => logic
+                .revise(st, count, program.definitions.iter().skip(count))
+                .map(|(env, result)| {
+                    reused = result;
+                    env
+                })
+                .map_err(|(name, why, binding)| Unadmitted {
+                    decl: name.into(),
+                    why: format!("`{name}` is not admitted: {why}"),
+                    binding,
+                }),
+            (None, Some(l)) => l.extended(st, program),
+            (None, None) => admit(st, program),
+        };
+        (Self::from_admission(program, env, functions), reused)
     }
 
     fn from_admission(
@@ -3239,10 +3284,15 @@ impl<'p> Kernel<'p> {
             tele.before.push(tele.names.len());
             tele.full.push((x.clone(), a.clone()));
             // an entry is lowered under those before it, as `telescope`
-            if let Ok(t) = lower_ty(st, inds, &tele.full, &tele.names, &[], a) {
+            let scope = super::lower::Scope {
+                inds,
+                l: &tele.full,
+                names: &tele.names,
+            };
+            if let Ok(t) = lower_type_id(st, &scope, a) {
                 let value = match a {
                     LogicalTy::Defined { value, .. } => {
-                        lower(st, inds, &tele.full, &tele.names, &[], *value).ok()
+                        super::lower::lower_id(st, &scope, *value).ok()
                     }
                     _ => None,
                 };
@@ -3252,7 +3302,7 @@ impl<'p> Kernel<'p> {
         }
         let mut bad = false;
         let result = self.with_env(st, |env| {
-            if let Err(why) = env.set_telescope(keep, &more) {
+            if let Err(why) = env.set_stored_telescope(keep, &more) {
                 bad = true;
                 return Err(why);
             }
@@ -3340,6 +3390,17 @@ impl<'p> Kernel<'p> {
 
     // -- `Logic` ----------------------------------------------------------
 
+    /// Does a value of this logical type prove a proposition in this context?
+    pub fn proof_type(&self, st: &mut Store, l: &[(String, LogicalTy)], a: &LogicalTy) -> bool {
+        let LogicalTy::Ty { r#type } = a else {
+            return false;
+        };
+        let prop = LogicalTy::Ty {
+            r#type: mk::sort(st, 0),
+        };
+        self.has_type(st, l, r#type, &prop)
+    }
+
     pub fn has_type(
         &self,
         st: &mut Store,
@@ -3407,13 +3468,13 @@ impl<'p> Kernel<'p> {
     pub fn reduce_head(&self, st: &mut Store, l: &[(String, LogicalTy)], t: &Tm) -> Option<Tm> {
         let inds = &self.program.inductives;
         let (w, names) = self
-            .under(st, l, |l, names, _, env| {
-                let lowered = lower(env.store(), inds, l, names, &[], *t)?;
-                let w = env.whnf_opaque_here(&lowered)?;
+            .under(st, l, |l, names, ids, env| {
+                let lowered = interned(ids, env, inds, l, names, *t)?;
+                let w = env.whnf_opaque_id_here(lowered)?;
                 Ok(((w != lowered).then_some(w), names.to_vec()))
             })
             .ok()?;
-        Some(embed_named(st, &w?, &names))
+        Some(embed_named_id(st, w?.into(), &names, 0))
     }
 
     /// `t` as the kernel reads it, written back: a tuple's model as the
@@ -3424,12 +3485,19 @@ impl<'p> Kernel<'p> {
     pub fn as_read(&self, st: &mut Store, l: &[(String, LogicalTy)], t: &Tm) -> Option<Tm> {
         let inds = &self.program.inductives;
         let (w, names) = self
-            .under(st, l, |l, names, _, env| {
-                let lowered = lower(env.store(), inds, l, names, &[], *t)?;
+            .under(st, l, |l, names, ids, env| {
+                let lowered = interned(ids, env, inds, l, names, *t)?;
                 Ok((lowered, names.to_vec()))
             })
             .ok()?;
-        Some(embed_named(st, &w, &names))
+        Some(embed_named_id(st, w.into(), &names, 0))
+    }
+
+    /// Search can try a single unfolding at a saturated transparent
+    /// predicate. This hint never establishes a judgment.
+    pub fn transparent_predicate(&self, st: &mut Store, name: &str, arity: usize) -> bool {
+        self.with_env(st, |env| Ok(env.transparent_predicate(name, arity)))
+            .unwrap_or(false)
     }
 
     /// `t`, the definition `name` applied, with `name` unfolded once and
@@ -3445,13 +3513,13 @@ impl<'p> Kernel<'p> {
     ) -> Option<Tm> {
         let inds = &self.program.inductives;
         let (w, names) = self
-            .under(st, l, |l, names, _, env| {
-                let lowered = lower(env.store(), inds, l, names, &[], *t)?;
-                let w = env.whnf_unfolding_here(&lowered, name)?;
+            .under(st, l, |l, names, ids, env| {
+                let lowered = interned(ids, env, inds, l, names, *t)?;
+                let w = env.whnf_unfolding_id_here(lowered, name)?;
                 Ok((w, names.to_vec()))
             })
             .ok()?;
-        Some(embed_named(st, &w, &names))
+        Some(embed_named_id(st, w.into(), &names, 0))
     }
 
     /// The type `A` of `t` under `l`, and the universe `A` is in
@@ -3782,7 +3850,9 @@ impl<'p> Kernel<'p> {
                     arms.push(body);
                 }
                 let r = mk::shape_ty(st, s);
-                mk::cases(st, s, *t, r, &arms)
+                let body = super::terms::shift(st, r, 1);
+                let family = mk::lam(st, r, body);
+                mk::cases(st, s, *t, family, 1, &arms)
             }
             _ => mk::unrepresented(st, "a range with a part replaced"),
         }
@@ -4020,7 +4090,9 @@ impl<'p> Kernel<'p> {
             })
             .collect();
         let bool_ = c(st, "Bool", &[]);
-        let scrut = mk::cases(st, s, *t, bool_, &arms);
+        let snap = mk::shape_ty(st, s);
+        let family = mk::lam(st, snap, bool_);
+        let scrut = mk::cases(st, s, *t, family, 1, &arms);
         let tt = c(st, "Bool.true", &[]);
         LogicalTy::Ty {
             r#type: eq(st, bool_, scrut, tt),
@@ -4109,9 +4181,7 @@ impl<'p> Kernel<'p> {
         indices
     }
 
-    /// Every signature of the program: its functions, the trusted erased
-    /// functions, and the erased
-    /// functions with bodies (`Kernel.Program.sigs`).
+    /// Ordinary and erased signatures in `Kernel.Program.sigs` order.
     pub fn sig(&self, st: &mut Store, f: &Callee) -> Option<super::FnSig> {
         let g = match f {
             Callee::Fn { g } => g,
@@ -4440,37 +4510,6 @@ pub fn lower_under(st: &Store, names: &[String], t: Tm) -> Result<Term, String> 
 /// [`Telescope::ids`].
 type Ids = std::collections::HashMap<Tm, proverb_store::terms::Id>;
 
-/// Kernel syntax plus named variables can stay in the store. A shared
-/// variable under two different binders needs two different indices. Keep
-/// the memo local to this telescope and store. Snapshot operations need
-/// shape information from the full lowering below.
-fn lower_graph(
-    st: &mut Store,
-    names: &[String],
-    t: Tm,
-    depth: u32,
-    memo: &mut crate::intern::FxMap<(Tm, u32), Tm>,
-) -> Option<Tm> {
-    if !st.info(t.0).has_core() {
-        return Some(t);
-    }
-    if let Some(&out) = memo.get(&(t, depth)) {
-        return Some(out);
-    }
-    let out = match st.tm_view(t) {
-        View::Var { x } => mk::bound(st, var_index(names, depth, st.name(x)).ok()?),
-        View::App { .. } | View::Lam { .. } | View::Pi { .. } | View::LetE { .. } => {
-            super::terms::map_children(st, t, &mut |st, child, under| {
-                lower_graph(st, names, child, depth + u32::from(under), memo).ok_or(())
-            })
-            .ok()?
-        }
-        _ => return None,
-    };
-    memo.insert((t, depth), out);
-    Some(out)
-}
-
 /// `t` lowered and interned under the kept telescope, once per telescope.
 fn interned(
     ids: &mut Ids,
@@ -4483,15 +4522,8 @@ fn interned(
     if let Some(&id) = ids.get(&t) {
         return Ok(id);
     }
-    let id = match env.input_graph_here(|st| {
-        lower_graph(st, names, t, 0, &mut Default::default()).map(|out| out.0)
-    }) {
-        Some(result) => result?,
-        None => {
-            let term = lower(env.store(), inds, l, names, &[], t)?;
-            env.input_here(&term)?
-        }
-    };
+    let scope = super::lower::Scope { inds, l, names };
+    let id = env.take_here(|st| super::lower::lower_id(st, &scope, t))?;
     ids.insert(t, id);
     Ok(id)
 }
@@ -4512,6 +4544,29 @@ pub(super) fn lower(
         products: RefCell::default(),
     }
     .tm(bound, t)
+}
+
+/// Scalar and proof snapshots already name the kernel type. A structured
+/// snapshot still needs the full product or sum lowering.
+fn lower_type_id(
+    st: &mut Store,
+    scope: &super::lower::Scope<'_>,
+    a: &LogicalTy,
+) -> Result<proverb_store::terms::Id, String> {
+    match a {
+        LogicalTy::Defined { r#type, .. } => return lower_type_id(st, scope, r#type),
+        LogicalTy::Ty { r#type } => return super::lower::lower_id(st, scope, *r#type),
+        LogicalTy::Snap { s } => {
+            if let ShapeView::Scalar { r#type } | ShapeView::Proof { prop: r#type } =
+                st.shape_view(*s)
+            {
+                return super::lower::lower_id(st, scope, r#type);
+            }
+        }
+        _ => {}
+    }
+    let ty = lower_ty(st, scope.inds, scope.l, scope.names, &[], a)?;
+    crate::proof_kernel::stored::intern(st, &ty)
 }
 
 fn lower_ty(
@@ -4614,7 +4669,14 @@ impl Lo<'_> {
             View::SetField { t, .. } => self.shape_of(bound, t),
             View::Record { s, .. } | View::Variant { s, .. } => Ok((s, At::HERE)),
             // a case into a snapshot type, as a payload write states it
-            View::Model { r, .. } | View::Cases { r, .. } => match self.st.tm_view(r) {
+            View::Cases { r, .. } => match self.st.tm_view(r) {
+                View::Lam { body, .. } => match self.st.tm_view(body) {
+                    View::ShapeTy { s } => Ok((s, At::HERE)),
+                    _ => Err("the case family does not return a snapshot".into()),
+                },
+                _ => Err("the case family is not a lambda".into()),
+            },
+            View::Model { r, .. } => match self.st.tm_view(r) {
                 View::ShapeTy { s } => Ok((s, At::HERE)),
                 _ => Err("the type of this term is not a struct's snapshot type".into()),
             },
@@ -4866,7 +4928,7 @@ impl Lo<'_> {
                 ],
             ),
             View::ShapeTy { s } => self.shape(bound, s)?,
-            View::Cases { s, t, r, arms } => {
+            View::Cases { s, t, r, u, arms } => {
                 let ShapeView::Enum { variants, .. } = st.shape_view(s) else {
                     return Err("a case analysis of a value that is not an enum".into());
                 };
@@ -4878,6 +4940,7 @@ impl Lo<'_> {
                 runtime_model::enum_cases(
                     &payloads,
                     &self.tm(bound, r)?,
+                    u,
                     &arms,
                     self.tm(bound, t)?,
                 )?
@@ -5429,7 +5492,13 @@ fn model_term(
                 arms.push(arm);
             }
             let payloads: Vec<Vec<Term>> = variants.iter().map(|v| Lowered::types(v)).collect();
-            Ok(runtime_model::enum_cases(&payloads, r, &arms, value)?)
+            let family = Term::Lam {
+                domain: Box::new(x.ty.clone()),
+                body: Box::new(runtime_model::shift(r, 1, 0)?),
+            };
+            Ok(runtime_model::enum_cases(
+                &payloads, &family, 1, &arms, value,
+            )?)
         }
     }
 }
@@ -5541,7 +5610,6 @@ mod graph_tests {
             vec!["x".into(), "y".into(), "x".into()],
         ] {
             for &t in &terms {
-                assert!(lower_graph(st, &names, t, 0, &mut Default::default()).is_some());
                 compare(&mut env, st, &names, t);
             }
         }
@@ -5562,13 +5630,21 @@ mod graph_tests {
         for _ in 0..32 {
             t = mk::app(st, t, t);
         }
-        let mut memo = Default::default();
-        let out = lower_graph(st, &["x".into()], t, 0, &mut memo).unwrap();
-        assert_eq!(memo.len(), 33);
         let mut env = CheckedLogicEnv::new(vec![]).unwrap();
+        let mut expected = st.bound(0);
+        for _ in 0..32 {
+            expected = st.app(expected, expected);
+        }
         env.with_store(st, |env| {
-            let result = env.input_graph_here(|_| Some(out.0));
-            assert_eq!(result, Some(Ok(out.0)));
+            let out = interned(
+                &mut Ids::new(),
+                env,
+                &LayeredVec::new(),
+                &[],
+                &["x".into()],
+                t,
+            );
+            assert_eq!(out, Ok(expected));
         });
     }
 

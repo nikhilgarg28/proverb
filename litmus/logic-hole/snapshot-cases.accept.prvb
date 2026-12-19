@@ -1,0 +1,14 @@
+//~ question: Does a known Some variant make the None arm impossible after replacement?
+//~ spec: logic.hole.fact, logic.eq.use, core.syntax.terms
+//~ rfc: 0076
+
+use std::mem::{replace};
+
+fn take<T>(o: &mut Option<T>) -> T
+    needs(@(matches!(o, Some(_))))
+{
+    match replace(&mut o, None) {
+        Some(x) => x,
+        None => unreachable(_),
+    }
+}

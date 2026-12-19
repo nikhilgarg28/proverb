@@ -14,7 +14,15 @@ use std::sync::{Mutex, OnceLock};
 type Digest = [u8; 32];
 use proverb_types::identity::Identity;
 
+#[derive(Default)]
+pub(crate) struct SessionBodies {
+    #[cfg(feature = "kv")]
+    context: Digest,
+    bodies: proverb_types::replay::ResidentBodies,
+}
+
 pub struct TargetCache {
+    prior: Option<proverb_types::replay::ResidentBodies>,
     #[cfg(feature = "kv")]
     db: Option<&'static crate::kv::Database>,
     #[cfg(feature = "kv")]
@@ -29,6 +37,19 @@ pub struct TargetCache {
     source: Mutex<BTreeMap<(&'static str, Identity), SourceArchive>>,
     /// The entries of `items` this build read or wrote (RFC 0056, R4).
     usage: Mutex<Usage>,
+}
+
+pub(crate) fn proof_search(_cache: Option<&TargetCache>) -> proverb_elab::from_typed::ProofSearch {
+    #[cfg(feature = "kv")]
+    if let Some(cache) = _cache
+        && let Some(db) = cache.db
+    {
+        return proverb_elab::from_typed::ProofSearch::with_plans(crate::kv::LinearPlans {
+            db,
+            context: cache.item_context,
+        });
+    }
+    proverb_elab::from_typed::FactSearch
 }
 
 pub(crate) fn compiler() -> Option<Digest> {
@@ -78,6 +99,33 @@ pub fn parse(root: &Path, file: &Path, source: &str) -> (Parsed, bool) {
 }
 
 impl TargetCache {
+    // Archive-backed builds track every read for eviction. Only bypass
+    // storage in the KV namespace, and never across a target change.
+    pub(crate) fn begin_session(&mut self, _state: &mut SessionBodies) {
+        #[cfg(feature = "kv")]
+        if self.db.is_some() {
+            let state = _state;
+            self.prior = Some(if state.context == self.item_context {
+                std::mem::take(&mut state.bodies)
+            } else {
+                *state = SessionBodies {
+                    context: self.item_context,
+                    ..Default::default()
+                };
+                Default::default()
+            });
+        }
+    }
+
+    pub(crate) fn end_session(
+        &mut self,
+        state: &mut SessionBodies,
+        next: proverb_types::replay::ResidentBodies,
+    ) {
+        self.prior = None;
+        state.bodies = next;
+    }
+
     pub fn new(
         resolution: &Resolution,
         units: &[&Selected],
@@ -141,6 +189,7 @@ impl TargetCache {
                 .join(blake3::Hash::from(digest).to_hex().as_str())
         };
         Some(Self {
+            prior: None,
             #[cfg(feature = "kv")]
             db: crate::kv::database(),
             #[cfg(feature = "kv")]
@@ -535,6 +584,10 @@ impl proverb_backend_cranelift::FunctionCache for NativeStencils<'_> {
 }
 
 impl proverb_types::replay::SourceCache for TargetCache {
+    fn resident(&self) -> Option<&proverb_types::replay::ResidentBodies> {
+        self.prior.as_ref()
+    }
+
     fn read(
         &self,
         stage: &'static str,

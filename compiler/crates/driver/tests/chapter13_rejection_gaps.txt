@@ -1,2 +1,0 @@
-perm-struct/entry-runtime-type.reject.prvb
-perm-struct/logic-reference-receiver.reject.prvb

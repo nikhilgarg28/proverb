@@ -1,0 +1,24 @@
+use std::logical::Snap;
+use std::perm::Fungible;
+
+struct Tag<T> {}
+impl<T> Fungible for Tag<T> {
+    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }
+}
+
+fn pick<T = u32>() -> T needs(other: &Tag<bool>, chosen: &Tag<T>) { loop {} }
+
+fn named(x: &Tag<bool>) -> bool {
+    let value = pick() # {chosen: &x};
+    value
+}
+
+fn positional(x: &Tag<bool>) -> bool {
+    let value = pick() # (_, &x);
+    value
+}
+
+fn unrelated(x: &Tag<bool>) -> u32 {
+    let value = pick() # {other: &x};
+    value
+}

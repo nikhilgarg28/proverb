@@ -1038,6 +1038,11 @@ pub enum Entry {
         /// A written `#` argument reserves its local before implicit lookup.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         explicit: Option<LocalId>,
+        /// For a leaf of an anonymous shared tuple, enclosing tuple types
+        /// and component positions, outermost first. A supplied place must
+        /// have the outer type and is projected along this path.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        projection: Option<Box<[(TyId, u32)]>>,
     },
 }
 
@@ -1129,7 +1134,7 @@ pub enum Stmt {
         name: Option<LocalId>,
     },
     Expr(Expr),
-    /// `rewrite from => to using proof;` (`logic.rewrite`): `from` and `to`
+    /// `rewrite from => to by proof;` (`logic.rewrite`): `from` and `to`
     /// are terms of one type, or two propositions; `proof` proves
     /// `from === to`, or `from <==> to` for propositions, and `None` is a
     /// hole. It holds from here to the end of the enclosing block.

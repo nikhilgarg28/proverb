@@ -2,4 +2,4 @@
 //~ spec: logic.unfold.scope, logic.unfold.open
 
 logic fn identity(n: Nat) -> Nat { n }
-logic fn law(n: Nat) -> @(identity(n) === n) { let unrelated: @(n === n) = { rewrite identity(n) => (n) using prove!(identity(n) === unfold!(identity(n))); _ }; _ } //~ error[P0312]: no fact in scope proves what this needs
+logic fn law(n: Nat) -> @(identity(n) === n) { let unrelated: @(n === n) = { rewrite identity(n) => (n) by prove!(identity(n) === unfold!(identity(n))); _ }; _ } //~ error[P0312]: no fact in scope proves what this needs
