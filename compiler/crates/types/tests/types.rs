@@ -782,7 +782,9 @@ fn a_typed_caller_can_pull_an_outstanding_body_by_identity() {
             let path = tree.path_of(tree.path);
             observed.lock().unwrap().push(path.to_owned());
             if path == "example::first" {
-                *ticket.lock().unwrap() = Some(requests.request(last, Priority::Blocking));
+                let callees = slot.callees().collect::<Vec<_>>();
+                assert_eq!(callees, [last]);
+                *ticket.lock().unwrap() = Some(requests.request(callees[0], Priority::Blocking));
             }
         };
         let stream = proverb_types::ExportRequests {
@@ -801,6 +803,54 @@ fn a_typed_caller_can_pull_an_outstanding_body_by_identity() {
             proverb_types::typed_out::into_trees(&resolved, checked),
             expected
         );
+    }
+}
+
+#[test]
+fn direct_call_hints_follow_replay_and_retargeting() {
+    use proverb_types::{ExportRequests, identity::Identities};
+    use std::sync::Mutex;
+
+    let (std, types) = prefix();
+    let mut cache = Memory(Default::default(), Some(Default::default()));
+    for (name, resident_hits) in [("left", 0), ("left", 3), ("next", 2), ("left", 2)] {
+        let sources = PackageSource::from_example(&format!(
+            "fn left() -> u32 {{ 1u32 }}
+             fn next() -> u32 {{ 2u32 }}
+             fn root() -> u32 {{ {name}(); {name}() }}"
+        ));
+        let parsed = parse_all(&sources, 1);
+        let resolved = proverb_resolve::resolve_beside(std, sources, parsed, 1);
+        let ids = Identities::new(&resolved.world);
+        let target = Mutex::new(None);
+        let hints = Mutex::new(Vec::new());
+        let stream = ExportRequests {
+            indexed: None,
+            priorities: None,
+            ready: &|slot, tree| {
+                let path = tree.path_of(tree.path);
+                if path == format!("example::{name}") {
+                    *target.lock().unwrap() =
+                        ids.of(proverb_resolve::FileId(tree.file), tree.node.0);
+                } else if path == "example::root" {
+                    hints.lock().unwrap().extend(slot.callees());
+                }
+            },
+        };
+        let (checked, reuse) = stream.check(
+            types,
+            &resolved,
+            4,
+            proverb_target::Target::host(),
+            Some((&cache, false)),
+        );
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        assert_eq!(
+            hints.into_inner().unwrap(),
+            [target.into_inner().unwrap().unwrap(); 2]
+        );
+        cache.1 = reuse.resident;
+        assert_eq!(cache.1.as_ref().unwrap().hits, resident_hits);
     }
 }
 

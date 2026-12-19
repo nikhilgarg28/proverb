@@ -300,7 +300,9 @@ pub fn check_with_prefix(
 /// successful tree export, even if some jobs produce no tree. Only `key`
 /// is meaningful across revisions.
 #[derive(Clone)]
-pub struct ExportSlot {
+pub struct ExportSlot<'a> {
+    calls: &'a [(u32, FnId)],
+    client_key: &'a (dyn Fn(FnId) -> Option<identity::Identity> + Sync),
     /// Available for resident bodies. Use only to schedule provisional work.
     pub inputs: Option<replay::BodyInputs>,
     /// Present only on a function tree. Valid for this export alone.
@@ -308,6 +310,16 @@ pub struct ExportSlot {
     pub key: identity::Identity,
     pub index: usize,
     pub capacity: usize,
+}
+
+impl ExportSlot<'_> {
+    /// Direct client call sites recorded during typing, including repeats.
+    /// Scheduling hints only. These do not describe all semantic dependencies.
+    pub fn callees(&self) -> impl Iterator<Item = identity::Identity> + '_ {
+        self.calls
+            .iter()
+            .filter_map(|&(_, id)| (self.client_key)(id))
+    }
 }
 
 /// A subscriber to this revision's declaration trees. The callback runs on
@@ -322,7 +334,7 @@ pub struct ExportRequests<'a> {
     pub priorities: Option<&'a proverb_work::Requests>,
     /// Register interests after identities are known, before body dispatch.
     pub indexed: Option<&'a (dyn Fn(&identity::Identities) + Sync)>,
-    pub ready: &'a (dyn Fn(ExportSlot, &proverb_typed::TypedDecl) + Sync),
+    pub ready: &'a (dyn Fn(ExportSlot<'_>, &proverb_typed::TypedDecl) + Sync),
 }
 
 /// Check and export client declarations, replaying validated resident hits.
@@ -550,15 +562,29 @@ fn run(
             .of(file, node)
             .unwrap_or_else(|| identities.file(file))
     };
+    let client_key = |id: FnId| {
+        let i = id.0 as usize;
+        if i < start.fns {
+            return None;
+        }
+        let f = &sigs.fns[i];
+        if skipped(f.file) {
+            return None;
+        }
+        identities.of(f.file, f.node)
+    };
     let notify = |index,
                   tree: &Option<
         Result<std::sync::Arc<proverb_typed::TypedDecl>, typed_out::Unsupported>,
     >,
                   signature,
-                  used: Option<&replay::BodyKeys>| {
+                  used: Option<&replay::BodyKeys>,
+                  calls: &[(u32, FnId)]| {
         if let (Some(stream), Some(Ok(tree))) = (stream, tree) {
             (stream.ready)(
                 ExportSlot {
+                    calls,
+                    client_key: &client_key,
                     inputs: used.and_then(replay::BodyInputs::of),
                     signature,
                     key: route(index),
@@ -611,9 +637,10 @@ fn run(
         let content = entry.content;
         let used = Some(BodyKeys::Resident(entry.clone(), true));
         let tree = Some(Ok(old.tree.clone()));
-        notify(index, &tree, Some(old.end), used.as_ref());
+        let summary = old.summary();
+        notify(index, &tree, Some(old.end), used.as_ref(), &summary.callees);
         Some((
-            old.summary(),
+            summary,
             Some((content, Outcome::Reused)),
             used,
             Some(content),
@@ -644,7 +671,7 @@ fn run(
                 });
                 result.logical = None;
                 drop(associated);
-                notify(index, &tree, None, None);
+                notify(index, &tree, None, None, &[]);
                 return (result, None, None, None, tree, None);
             }
             Job::Function(i) => i,
@@ -870,7 +897,7 @@ fn run(
             result.body = None;
             result.logical = None;
         }
-        notify(index, &tree, signature, used.as_ref());
+        notify(index, &tree, signature, used.as_ref(), &result.callees);
         (result, status, used, text, tree, output)
     };
     let count = sigs.fns.len();

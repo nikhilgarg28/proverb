@@ -7357,15 +7357,17 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
             .iter()
             .find(|s| s["stage"] == "priority-dispatch");
         if persistent && i != 3 {
-            // Both the selected test and its report bridge are launch
-            // roots. Each passes through all four stages on a cold run.
+            // The report and bridge start with priority. Resolving
+            // report adds caller, but does not transitively add leaf.
             let stage = dispatch.unwrap();
             let jobs = stage["jobs"].as_u64().unwrap();
             assert!(jobs >= 2);
             if i == 0 {
                 assert_eq!(stage["identity_index_built"], true);
-                assert_eq!(stage["erasure"], 2);
-                assert_eq!(jobs, 8);
+                assert_eq!(stage["erasure"], 3);
+                // Caller can already be typing when report resolves.
+                // All three subsequent passes see its request.
+                assert!((11..=12).contains(&jobs), "{stage}");
             } else if i == 1 {
                 assert_eq!(stage["identity_index_built"], false);
                 assert_eq!(stage["erasure"], 0);

@@ -682,17 +682,35 @@ pub fn load_in(
             );
             return (proverb_elab::from_typed::Exported::from(checked), reuse);
         };
+        let launch = std::sync::OnceLock::new();
         let stream = proverb_types::ExportRequests {
             priorities: requests.as_ref(),
             indexed: Some(&|ids| {
                 let Some(priorities) = &requests else { return };
-                for &(file, node) in &roots {
-                    if let Some(key) = ids.of(file, node) {
-                        priorities.add(key, proverb_work::Priority::Launch);
-                    }
+                let keys = launch.get_or_init(|| {
+                    roots
+                        .iter()
+                        .filter_map(|&(file, node)| ids.of(file, node))
+                        .collect::<std::collections::HashSet<_>>()
+                });
+                for &key in keys {
+                    priorities.add(key, proverb_work::Priority::Launch);
                 }
             }),
-            ready: &|_, _| {},
+            ready: &|slot, _| {
+                let Some(priorities) = &requests else { return };
+                let keys = launch.get().expect("roots indexed before typing");
+                // Only follow one edge from the original roots. A pull must
+                // never depend on which worker happened to finish first.
+                if keys.contains(&slot.key) {
+                    let mut seen = std::collections::HashSet::new();
+                    for key in slot.callees() {
+                        if !keys.contains(&key) && seen.insert(key) {
+                            priorities.add(key, proverb_work::Priority::Launch);
+                        }
+                    }
+                }
+            },
         };
         state.elaboration.export(
             stream,

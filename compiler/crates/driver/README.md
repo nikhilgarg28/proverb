@@ -399,8 +399,15 @@ next request. Closing standard input exits with the last request's status.
 
 A name filter such as `proverb test --session --timings parse` gives
 matching tests and their generated report bridges priority during typing, elaboration, Core
-checking and erasure. The driver uses the current declaration identities
-on each request. The `priority-dispatch` timing entry counts jobs dispatched
+checking and erasure. When a root finishes typing or replays a validated
+body, the driver also requests its direct client callees by current
+declaration identity. These requests can promote pending jobs in the same
+pass and carry into later passes. Calls to the library are excluded.
+Only the original roots trigger requests, so an early completion cannot
+turn a single pull into a transitive walk. The call sites are scheduling
+hints and play no role in cache validation.
+
+The `priority-dispatch` timing entry counts jobs dispatched
 with this priority across the four passes. Its `erasure` field counts
 the subset in erasure, including instances discovered while lowering.
 The `identity_index_built` flag records whether Core or erasure needed

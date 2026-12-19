@@ -1760,3 +1760,22 @@ The graph has depth + 1 nodes. This isolates the pathological cost of
 revisiting each occurrence in the expanded tree. It does not estimate
 typical compiler performance. Small Core controls during other builds
 moved from 93.60 to 94.96 ms serial and 103.22 to 79.10 ms automatic.
+
+### M2-07, direct calls in filtered live requests
+
+Ran the release driver before and after the change with
+`perf/session.py --functions 134 --untaken 128 --callbacks --samples 6`.
+In both AOT and Jitter the first request dispatched 12 priority jobs
+including three erasures, up from eight including two. The next request
+had three priority jobs instead of two, with no priority erasure in
+either version. Two edits per mode also passed with
+`--verify-incremental` on the candidate.
+
+Median warm report latency moved from 41.13 to 43.28 ms for AOT
+(+5.2%) and 30.59 to 26.93 ms for Jitter. A further 40 candidate
+samples measured 46.02 and 28.04 ms respectively. These sequential
+runs have no paired baseline and the first Jitter run had a 142 ms
+outlier. Treat the AOT increase as a signal to remeasure. This shows
+a change in dispatch order without establishing a latency win.
+The small Core control, outside the scheduling path, went from 98.19
+to 90.31 ms serial and 71.30 to 70.24 ms automatic.
