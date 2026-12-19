@@ -84,7 +84,7 @@ eight bits as POSIX status; a unit entry returns success.
 shell command. C builds invoke compilation and linking separately. Cranelift and LLVM
 emit objects in process and uses CC only for final linking. C text, headers,
 Cranelift/LLVM IR and native object emission need no external compiler.
-LLVM emission requires `libLLVM-19.so` (`libllvm19` on Debian/Ubuntu), or an
+LLVM emission uses `libLLVM-23.so` by default, or an
 absolute path to LLVM 19 or 23 supplied with `PROVERB_LLVM_LIBRARY`. It is loaded only when
 that backend is selected; no silent fallback changes the requested backend. `check`
 uses neither compiler nor linker. This prototype supplies only the five

@@ -1104,7 +1104,7 @@ fn missing_llvm_is_diagnosed_without_replacing_the_previous_artifact() {
             "app",
             "--json",
         ])
-        .env("PROVERB_LLVM_LIBRARY", "/no/such/libLLVM-19.so")
+        .env("PROVERB_LLVM_LIBRARY", "/no/such/libLLVM-23.so")
         .output()
         .unwrap();
     assert!(!out.status.success());
@@ -1114,19 +1114,19 @@ fn missing_llvm_is_diagnosed_without_replacing_the_previous_artifact() {
         d["message"]
             .as_str()
             .unwrap()
-            .starts_with("cannot load LLVM 19")
+            .starts_with("cannot load LLVM 23")
     );
     assert!(
         d["message"]
             .as_str()
             .unwrap()
-            .contains("install libLLVM 19 or set PROVERB_LLVM_LIBRARY")
+            .contains("install libLLVM 23 or set PROVERB_LLVM_LIBRARY")
     );
     assert_eq!(fs::read_to_string(w.0.join("app")).unwrap(), "previous");
     // Other backends do not load LLVM at compiler startup.
     success(
         w.command(&["b", "main.prvb", "--backend=cranelift", "--emit=obj"])
-            .env("PROVERB_LLVM_LIBRARY", "/no/such/libLLVM-19.so")
+            .env("PROVERB_LLVM_LIBRARY", "/no/such/libLLVM-23.so")
             .output()
             .unwrap(),
     );
@@ -9588,5 +9588,106 @@ fn llvm_target_cpu_is_opt_in_and_preserved_in_ir() {
         ]);
         assert!(!out.status.success());
         assert!(text(&out).contains("target"), "{}", text(&out));
+    }
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn llvm_proved_integer_operations_keep_their_own_facts() {
+    let w = Workspace::new();
+    w.write(
+        "facts.prvb",
+        r#"
+        fn compute(n: u32) -> u32 {
+            let den = i8::truncate(n) as i32;
+            let num = i32::truncate(n);
+            if n <= 65535 {
+                let a = n as u16;
+                let b = u8::truncate(n);
+                if den != 0 {
+                    if num > -2147483648 {
+                        let q = num / den;
+                        let r = num % den;
+                        return (a as u32).wrapping_add(b as u32)
+                            .wrapping_add(u32::truncate(q)).wrapping_add(u32::truncate(r));
+                    }
+                }
+            }
+            7
+        }
+        fn signed(n: u32) -> u32 {
+            let num = i32::truncate(n);
+            if n <= 127 {
+                return u32::truncate(n as i8);
+            }
+            if num >= -32768 {
+                if num <= 32767 {
+                    return u32::truncate(num as i16);
+                }
+            }
+            7
+        }
+        fn main() -> u32 {
+            if signed(127) == 127 && signed(4294934528) == 4294934528
+                && signed(32768) == 7
+                && compute(65535) == 255 && compute(65536) == 7
+                && compute(256) == 7 && compute(259) == 349 {
+                0
+            } else { 1 }
+        }
+    "#,
+    );
+    success(w.run(&[
+        "build",
+        "facts.prvb",
+        "--backend=llvm",
+        "--emit=llvm-ir",
+        "-o",
+        "out.ll",
+    ]));
+    let ir = fs::read_to_string(w.0.join("out.ll")).unwrap();
+    let compute = ir
+        .split("define ")
+        .find(|f| f.contains("sdiv i32") && f.contains("srem i32"))
+        .unwrap();
+    assert!(compute.contains("trunc nuw i32") && compute.contains("to i16"));
+    assert!(!compute.contains("select i1"));
+    assert!(ir.contains("trunc nsw i32"));
+    assert!(ir.contains("trunc nuw nsw i32"));
+    // The wrapping library implementation must still discard high bits.
+    assert!(
+        ir.lines()
+            .any(|line| line.contains("trunc i32") && line.ends_with("to i8"))
+    );
+    success(w.run(&["run", "facts.prvb", "--backend=llvm", "--profile=release"]));
+    w.write(
+        "missing.prvb",
+        "pub extern fn bad(n: u32) -> u32 { (n as u16) as u32 }",
+    );
+    let bad = w.run(&["build", "missing.prvb", "--backend=llvm", "--emit=obj"]);
+    assert!(
+        !bad.status.success() && text(&bad).contains("P0312"),
+        "{}",
+        text(&bad)
+    );
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn cranelift_cached_caller_observes_changed_wrapping_helper() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"forward\"\n");
+    w.write(
+        "src/main.prvb",
+        "mod other; fn main() -> u32 { other::compute(25, 17) }",
+    );
+    for (op, expected) in [("add", 42), ("sub", 8)] {
+        w.write(
+            "src/other.prvb",
+            format!("pub fn compute(x: u32, y: u32) -> u32 {{ x.wrapping_{op}(y) }}"),
+        );
+        let out = w.run(&["run", "--backend=cranelift"]);
+        assert_eq!(out.status.code(), Some(expected), "{}", text(&out));
     }
 }

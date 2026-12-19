@@ -1,5 +1,6 @@
 //! Direct lowering of verified runtime IR to LLVM, with checked arithmetic.
 mod abi;
+mod facts;
 mod llvm;
 mod lower;
 use proverb_codegen::{Options, Prepared, Result, native_layout::layouts};

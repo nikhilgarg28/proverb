@@ -176,7 +176,7 @@ def main():
         parser.error("CPU is outside this process's allowed affinity")
     cc = os.environ.get("CC", "cc")
     rustc = os.environ.get("RUSTC", "rustc")
-    llvm=ctypes.CDLL(os.environ.get("PROVERB_LLVM_LIBRARY","libLLVM-19.so"))
+    llvm=ctypes.CDLL(os.environ.get("PROVERB_LLVM_LIBRARY","libLLVM-23.so"))
     llvm.LLVMGetVersion.argtypes=[ctypes.POINTER(ctypes.c_uint)]*3
     llvm.LLVMGetVersion.restype=None
     version=[ctypes.c_uint() for _ in range(3)]

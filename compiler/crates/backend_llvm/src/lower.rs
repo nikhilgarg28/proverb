@@ -2,6 +2,7 @@
 //! aggregate addresses. Structured exits become explicit terminators. LLVM may
 //! promote eligible storage without weakening the checked runtime operations.
 use crate::abi::{Abi, Pass, scalar};
+use crate::facts::{NoWrap, defined_signed_division};
 use proverb_codegen::{
     Binding, Prepared, Result,
     native_layout::{Layout, align},
@@ -459,14 +460,9 @@ impl Lower<'_> {
                                     self.expr(format!("extractvalue {{ {ty}, i1 }} {pair}, 0"));
                                 self.overflow(*mode, value, &fits, error)
                             }
-                            // Proved: Core showed the result fits, which is
-                            // what `nsw`/`nuw` promise the optimizer.
-                            Overflow::Proved => {
-                                let flag = if signed { "nsw" } else { "nuw" };
-                                self.expr(format!("{inst} {flag} {ty} {}, {}", a.v, b.v))
-                            }
-                            Overflow::Wrapping => {
-                                self.expr(format!("{inst} {ty} {}, {}", a.v, b.v))
+                            Overflow::Proved | Overflow::Wrapping => {
+                                let flags = NoWrap::arithmetic(*mode, signed).suffix();
+                                self.expr(format!("{inst}{flags} {ty} {}, {}", a.v, b.v))
                             }
                         }
                     }
@@ -480,7 +476,9 @@ impl Lower<'_> {
                             self.require(&valid, 8);
                         }
                         let inst = if *op == Op::Div { "div" } else { "rem" };
-                        if signed {
+                        if signed && defined_signed_division(*op, *mode) {
+                            self.expr(format!("s{inst} {ty} {}, {}", a.v, b.v))
+                        } else if signed {
                             let min = IntegerValue::signed_min(bits);
                             let is_min = self.expr(format!("icmp eq {ty} {}, {min}", a.v));
                             let minus_one = self.expr(format!("icmp eq {ty} {}, -1", b.v));
@@ -631,8 +629,10 @@ impl Lower<'_> {
                         let value = self.expr(format!("extractvalue {{ {ty}, i1 }} {pair}, 0"));
                         self.overflow(*mode, value, &fits, 10)
                     }
-                    Overflow::Proved => self.expr(format!("sub nsw {ty} 0, {}", x.v)),
-                    Overflow::Wrapping => self.expr(format!("sub {ty} 0, {}", x.v)),
+                    Overflow::Proved | Overflow::Wrapping => {
+                        let flags = NoWrap::arithmetic(*mode, true).suffix();
+                        self.expr(format!("sub{flags} {ty} 0, {}", x.v))
+                    }
                 };
                 Val { ty: expected, v }
             }
@@ -649,7 +649,8 @@ impl Lower<'_> {
                 let v = if tb == fb {
                     x.v.clone()
                 } else if tb < fb {
-                    self.expr(format!("trunc {from} {} to {target}", x.v))
+                    let flags = NoWrap::trunc(*mode, fs, ts).suffix();
+                    self.expr(format!("trunc{flags} {from} {} to {target}", x.v))
                 } else {
                     let ext = if fs { "sext" } else { "zext" };
                     self.expr(format!("{ext} {from} {} to {target}", x.v))
