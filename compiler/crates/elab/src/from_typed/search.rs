@@ -213,6 +213,25 @@ fn visible(l: &[(String, c::LogicalTy)]) -> std::borrow::Cow<'_, [(String, c::Lo
     )
 }
 
+/// The caller consumes an ID, so an explicit linear proof need never
+/// be expanded back to a tree after checking.
+fn solve_id(
+    id: u32,
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    a: &c::LogicalTy,
+) -> Option<c::Tm> {
+    if matches!(
+        super::holes::procedure(id),
+        Some(proverb_typed::Procedure::Linear)
+    ) {
+        return super::linear::prove_id(k, st, l, &prop_of(st, a)?).ok();
+    }
+    let p = solve_hole(id, k, st, l, a)?;
+    Some(c::tree::id(st, &p))
+}
+
 impl c::check::Search for FactSearch {
     fn solve(
         &self,
@@ -221,8 +240,7 @@ impl c::check::Search for FactSearch {
         l: &[(String, c::LogicalTy)],
         a: &c::LogicalTy,
     ) -> Option<c::Tm> {
-        let p = solve_hole(context.hole?, context.kernel, st, &visible(l), a)?;
-        Some(c::tree::id(st, &p))
+        solve_id(context.hole?, context.kernel, st, &visible(l), a)
     }
 
     fn solve_or_why(
@@ -237,8 +255,8 @@ impl c::check::Search for FactSearch {
         };
         let kernel = context.kernel;
         let l = visible(l);
-        if let Some(p) = solve_hole(id, kernel, st, &l, a) {
-            return Ok(c::tree::id(st, &p));
+        if let Some(p) = solve_id(id, kernel, st, &l, a) {
+            return Ok(p);
         }
         // Only a failed search asks why: the arithmetic procedure runs
         // once more on the goal, never on a program that checks.
@@ -273,7 +291,26 @@ impl c::check::Search for FactSearch {
         a: &c::LogicalTy,
     ) -> Option<Vec<(u32, c::Tm)>> {
         let t = c::tree::tree(st, *t);
-        let fills = complete_holes(context.kernel, st, &visible(l), &t, a)?;
+        let l = visible(l);
+        // The outermost proof hole has no preceding substitutions and
+        // no binders to cross. Keep the same use-site check as proofs().
+        if let c::TmTree::LetE { ty, value, body } = &t
+            && let c::TmTree::Hole { id } = **value
+            && matches!(**body, c::TmTree::Bound { i: 0 })
+            && matches!(
+                super::holes::procedure(id),
+                Some(proverb_typed::Procedure::Linear)
+            )
+            && ty.holes().is_empty()
+        {
+            let goal = prop(st, ty);
+            let proof = super::linear::prove_id(context.kernel, st, &l, ty).ok()?;
+            return context
+                .kernel
+                .has_type(st, &l, &proof, &goal)
+                .then_some(vec![(id, proof)]);
+        }
+        let fills = complete_holes(context.kernel, st, &l, &t, a)?;
         Some(
             fills
                 .into_iter()
