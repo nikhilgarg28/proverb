@@ -2139,3 +2139,45 @@ runs overlapped competing compilation or tests, including the run labeled
 “release builds finished” during which a further rebuild started. The last
 isolated control is used above. These wall times do not establish an
 instruction-count improvement. Disk capacity limited the control to small.
+
+### M16 — method edits in mixed files
+
+Compared M15 at `072050a23` with M16 at `1c87765d7`. Release builds with
+Jitter, separate stores and sysroots, ten warm pairs per mode and size
+after the builds and tests finished. Run
+`python3 perf/session.py CANDIDATE --edit-method --baseline BASE --baseline-sysroot BASE_ROOT --functions N --samples 10 --jobs 2`.
+The first method alternates callees and introduces or removes a binding
+and conditional. The call goes through a second method in the same impl.
+The file includes a struct, an enum and free functions. Every request
+checks the runtime result. Times in ms from request to first report.
+Stage medians sum both targets per sample. Positions measures
+`resident-signature-positions`. With ten samples p95 is the maximum.
+
+| Functions | Mode | M15 median | M16 median | M16 p95 | Load | Resolve | Positions | Typecheck | Core |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 100 | aot | 46.67 | 31.34 | 42.45 | 0.09 | 0.08 | 0.03 | 0.33 | 1.15 |
+| 100 | jitter | 36.06 | 18.25 | 205.56 | 0.10 | 0.07 | 0.03 | 0.30 | 1.16 |
+| 1000 | aot | 93.54 | 37.29 | 170.95 | 0.21 | 0.10 | 0.08 | 0.38 | 1.17 |
+| 1000 | jitter | 74.95 | 16.25 | 32.20 | 0.20 | 0.10 | 0.08 | 0.34 | 0.98 |
+| 10000 | aot | 634.18 | 44.23 | 71.99 | 1.86 | 0.34 | 0.59 | 0.51 | 1.19 |
+| 10000 | jitter | 634.62 | 24.39 | 65.86 | 1.82 | 0.28 | 0.61 | 0.49 | 1.22 |
+
+At 10,000 functions M16 was faster on all ten pairs in both modes. Each
+warm request visited one body per target in typing, elaboration and Core
+and rebuilt one erased instance per target. The same work gates passed
+for byte-range input at 127 functions, where the extra top-level items
+cross the selection group boundary. Separate verification runs compared
+with fresh checking. M15 failed the new gate at module reuse.
+
+The single-file cost still grows. With Jitter, loading rose from 0.10 to
+1.82 ms and position projection from 0.03 to 0.61 ms. The file index skips
+unrelated files, but an early edit still moves later signatures. Packed
+syntax copies, module discovery and byte comparisons remain. These stage
+medians do not account for the entire wall-time difference. Measure
+allocation, cleanup and uninstrumented intervals before attributing it.
+At 100 functions the Jitter candidate won 7 of 10 pairs with a 206 ms
+outlier. This sample is too small for a stable tail-latency estimate.
+
+The small pre-generated Core control recorded 100.72 → 94.38 ms for one
+worker and 76.24 → 77.28 ms at the default worker count. This control
+bypasses the changed frontend. Disk space limited it to the small case.
