@@ -1029,7 +1029,12 @@ batches up to 32 jobs at a time. Directory rows precede the first
 resolvable body per declaration. Historical alternatives use point reads.
 A warm unchanged request must avoid these batches. Jitter must reuse its
 template without object or plan lookups on unchanged requests and must
-replace it when the method or leaf changes. Run the standalone tests for
+replace the revision-specific runner when the method or leaf changes.
+The first runtime edit must discard the changed binding. Later edits to
+the same leaf or method must inherit stable callers, requesting at most
+the edited object and a newly selected helper. A changed static must
+invalidate the base. The restart budget counts production reads and
+the test target's validated sibling hits separately. Run the standalone tests for
 promotion and store lifetimes with the same LLVM library path as above.
 
 ```sh
