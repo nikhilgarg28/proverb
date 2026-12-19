@@ -2658,6 +2658,61 @@ def layoutCases : List TraitCase :=
    case "the layout's body is not seen" (eqN size (.nat 0)) (refl (c "Nat") size) "core.check.join",
    case "the alignment's value is not seen" (eqN align (.nat 1)) (refl (c "Nat") align) "core.check.join"]
 
+/-- The memory prelude (RFC 0085 `logic.val`, `logic.store`): storability
+is proved only from the closure facts, and the encoding's injectivity is
+the prelude's lemma. -/
+def valCases : List TraitCase :=
+  let nat := c "Nat"
+  let val := c "Val"
+  let store (t : KTm) := apps (c "Store") [t]
+  let plain (t : KTm) := apps (c "Plain") [t]
+  let case (name : String) (fact proof : KTm) (expect : String) : TraitCase :=
+    { name, sig := { params := [], ret := .owned .bool, gives := [("pf", .ty fact)] }
+      body := .ret (.const (.bool true)) [.term proof], expect }
+  -- `Store (Nat → Val)`: a function from a plain type into a storable one
+  let natToVal := apps (c "Store.pi") [nat, .lam nat val, c "Plain.nat", .lam nat (c "Store.val")]
+  -- `Plain (Nat → Prop)`: a set of naturals
+  let natSet := apps (c "Plain.pi") [nat, .lam nat (.sort 0), c "Plain.nat", .lam nat (c "Plain.prop")]
+  let eq (ty x y : KTm) := apps (c "Eq" [1]) [ty, x, y]
+  let ofAt (t s x : KTm) := apps (c "Val.of") [t, s, x]
+  let ofInj := .pi (.sort 1) (.pi (store (.bound 0)) (.pi (.bound 1) (.pi (.bound 2)
+    (.pi (eq val (ofAt (.bound 3) (.bound 2) (.bound 1)) (ofAt (.bound 3) (.bound 2) (.bound 0)))
+      (eq (.bound 4) (.bound 2) (.bound 1))))))
+  -- Injectivity from `decode_of`. Under `T s a b h` (`#4 .. #0`):
+  -- `r1 : decode a (of b) = a` by rewriting `decode a (of a) = a` along `h`,
+  -- then `a = b` by rewriting `decode a (of b) = b` along `r1`.
+  let r1 := apps (c "Eq.rec" [0, 1])
+    [val, ofAt (.bound 4) (.bound 3) (.bound 2),
+     -- motive `fun y _ => decode a y = a`, two binders deeper
+     .lam val (.lam (eq val (ofAt (.bound 5) (.bound 4) (.bound 3)) (.bound 0))
+       (eq (.bound 6) (apps (c "Val.decode") [.bound 6, .bound 5, .bound 4, .bound 1]) (.bound 4))),
+     apps (c "Val.decode_of") [.bound 4, .bound 3, .bound 2, .bound 2],
+     ofAt (.bound 4) (.bound 3) (.bound 1), .bound 0]
+  let decAB := apps (c "Val.decode") [.bound 4, .bound 3, .bound 2, ofAt (.bound 4) (.bound 3) (.bound 1)]
+  let inj := apps (c "Eq.rec" [0, 1])
+    [.bound 4, decAB,
+     -- motive `fun z _ => z = b`
+     .lam (.bound 4) (.lam (eq (.bound 5)
+         (apps (c "Val.decode") [.bound 5, .bound 4, .bound 3, ofAt (.bound 5) (.bound 4) (.bound 2)]) (.bound 0))
+       (eq (.bound 6) (.bound 1) (.bound 3))),
+     apps (c "Val.decode_of") [.bound 4, .bound 3, .bound 2, .bound 1],
+     .bound 2, r1]
+  let injProof := .lam (.sort 1) (.lam (store (.bound 0)) (.lam (.bound 1) (.lam (.bound 2)
+    (.lam (eq val (ofAt (.bound 3) (.bound 2) (.bound 1)) (ofAt (.bound 3) (.bound 2) (.bound 0))) inj))))
+  let decodeOf := .pi (.sort 1) (.pi (store (.bound 0)) (.pi (.bound 1) (.pi (.bound 2)
+    (eq (.bound 3) (apps (c "Val.decode") [.bound 3, .bound 2, .bound 1, ofAt (.bound 3) (.bound 2) (.bound 0)]) (.bound 0)))))
+  [case "a function from a plain type into Val is storable" (store (.pi nat val)) natToVal "ok",
+   case "a set of naturals is plain" (plain (.pi nat (.sort 0))) natSet "ok",
+   case "a plain type is storable" (store (.pi nat (.sort 0)))
+     (apps (c "Plain.store") [.pi nat (.sort 0), natSet]) "ok",
+   case "decoding inverts the encoding" decodeOf (c "Val.decode_of") "ok",
+   case "the encoding is injective, proved from decode_of" ofInj injProof "ok",
+   case "injectivity is not an axiom" ofInj (c "Val.of_inj") "core.check.join",
+   case "Val is not plain, so a predicate over Val is not storable" (store (.pi val (.sort 0)))
+     (apps (c "Store.pi") [val, .lam val (.sort 0), c "Store.val", .lam val (apps (c "Plain.store") [.sort 0, c "Plain.prop"])])
+     "core.check.join",
+   case "storability is not assumed" (store (.pi val (.sort 0))) (c "Store.val") "core.check.join"]
+
 /-- The library's `Charter` bound to the prelude's (`core.check.bound`). -/
 def boundCases : List TraitCase :=
   let arr : Ty := .array u8 (.lit 2)
@@ -2895,6 +2950,7 @@ def programs (base : Program) : List (String × Program) :=
   dropDefCases.map (fun t => (s!"drop definitions, {t.name}", traitProgram P t)) ++
   listCases.map (fun t => (s!"array contents, {t.name}", traitProgram P t)) ++
   layoutCases.map (fun t => (s!"layout, {t.name}", traitProgram P t)) ++
+  valCases.map (fun t => (s!"memory prelude, {t.name}", traitProgram P t)) ++
   boundCases.map (fun t => (s!"bound declarations, {t.name}", traitProgram P t)) ++
   seqCases.map (fun t => (s!"sequence contents, {t.name}", traitProgram P t)) ++
   replaceCases.map (fun t => (s!"replace, {t.name}", traitProgram P t)) ++

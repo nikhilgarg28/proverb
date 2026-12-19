@@ -210,10 +210,10 @@ fn spine(t: &Term) -> (&Term, Vec<&Term>) {
     (t, args)
 }
 
-fn bound(index: u32) -> Term {
+pub(super) fn bound(index: u32) -> Term {
     Term::Bound { index }
 }
-fn app(f: Term, a: Term) -> Term {
+pub(super) fn app(f: Term, a: Term) -> Term {
     Term::App {
         r#fn: Box::new(f),
         arg: Box::new(a),
@@ -222,13 +222,13 @@ fn app(f: Term, a: Term) -> Term {
 fn apps(f: Term, args: impl IntoIterator<Item = Term>) -> Term {
     args.into_iter().fold(f, app)
 }
-fn pi(domain: Term, body: Term) -> Term {
+pub(super) fn pi(domain: Term, body: Term) -> Term {
     Term::Pi {
         domain: Box::new(domain),
         body: Box::new(body),
     }
 }
-fn constant(name: &str, levels: Vec<u32>) -> Term {
+pub(super) fn constant(name: &str, levels: Vec<u32>) -> Term {
     Term::Constant {
         name: name.into(),
         levels,
@@ -312,6 +312,7 @@ impl Kernel {
             || self.checked_defs.contains_key(n)
             || self.inductive_of(n).is_some()
             || super::prelude::arity(n).is_some()
+            || super::closure::is_fact_name(n)
     }
 
     /// The inductive type a constant of an admitted inductive belongs to:
@@ -394,16 +395,18 @@ impl Kernel {
         for (k, c) in ctors.iter().enumerate() {
             self.ctor_of.insert(c.name.clone(), (i.name.clone(), k));
         }
+        let fields: Vec<Vec<Term>> = ctors.iter().map(|c| c.fields.clone()).collect();
         self.inductives.insert(
             i.name.clone(),
             Admitted {
                 params: i.params,
-                param_types,
+                param_types: param_types.clone(),
                 ctors,
                 aux,
             },
         );
-        Ok(())
+        // RFC 0085 `logic.store`: the type's closure facts
+        self.add_closure_facts(&i.name, &param_types, &fields)
     }
 
     /// The type's constructors and the auxiliary types of its nested
