@@ -54,7 +54,7 @@ ops-using/using-early-return.accept.prvb P0300
 ops-using/using-in-loop.accept.prvb P0300
 perm-charter/charter-member.accept.prvb P0200
 perm-charter/charter-relay.accept.prvb P0200
-perm-charter/charter-steps-borrow-records-variant-2.accept.prvb P0202
+perm-charter/charter-steps-borrow-records-variant-2.accept.prvb P0230
 perm-charter/charter-steps-borrow-records.accept.prvb P0312
 perm-charter/charter-steps-construct-records.accept.prvb P0312
 perm-charter/charter-steps-proof-results-variant-3.accept.prvb P0312
@@ -81,7 +81,7 @@ perm-deed/deed-contract-implicit-inputs.accept.prvb P0300
 perm-deed/deed-contract-returns-owned-variant-5.accept.prvb P0201
 perm-deed/deed-contract-returns-owned.accept.prvb P0201
 perm-deed/deed-contracts-loops.accept.prvb P0201
-perm-deed/deed-helper-input-bound.accept.prvb P0202
+perm-deed/deed-helper-input-bound.accept.prvb P0230
 perm-deed/deed-methods-receiver-modes-variant-4.accept.prvb P0312
 perm-deed/deed-methods-receiver-modes.accept.prvb P0312
 perm-deed/deed-snapshot-indices.accept.prvb P0200
@@ -101,16 +101,16 @@ perm-fungible/record-requirement-law-bounds.accept.prvb P0300
 perm-fungible/unit-fungible-witness.accept.prvb P0202
 perm-record/calls-shared-permission-requirements.accept.prvb P0300
 perm-record/charter-bounded-permission.accept.prvb P0200
-perm-record/charter-generic-permission.accept.prvb P0202
+perm-record/charter-generic-permission.accept.prvb P0230
 perm-record/charter-indexed-owner.accept.prvb P0300
-perm-record/charter-indexed-trait.accept.prvb P0202
-perm-record/charter-nominal-permission.accept.prvb P0202
+perm-record/charter-indexed-trait.accept.prvb P0230
+perm-record/charter-nominal-permission.accept.prvb P0230
 perm-record/charter-packed-permission-variant-2.accept.prvb P0300
 perm-record/charter-packed-permission.accept.prvb P0300
 perm-record/charter-record-needs.accept.prvb P0300
 perm-record/charter-record-proof-needs.accept.prvb P0300
 perm-record/charter-runtime-record-needs.accept.prvb P0300
-perm-record/charter-shared-permission.accept.prvb P0202
+perm-record/charter-shared-permission.accept.prvb P0230
 perm-record/contract-output-rebinds-record-variant-3.accept.prvb P0300
 perm-record/contract-output-rebinds-record-variant-4.accept.prvb P0300
 perm-record/contract-output-rebinds-record.accept.prvb P0300
@@ -131,7 +131,7 @@ perm-record/owned-wrapper-identity.accept.prvb P0300
 perm-record/packed-permissions-opaque-index.accept.prvb P0200
 perm-record/requirements-shared-permission-values-variant-2.accept.prvb P0300
 perm-record/requirements-shared-permission-values.accept.prvb P0300
-perm-record/shared-permission-relays-record.accept.prvb P0202
+perm-record/shared-permission-relays-record.accept.prvb P0230
 perm-record/shared-permission-tuples-erase.accept.prvb P0224
 perm-record/shared-permissions-in-bodies.accept.prvb P0300
 perm-record/shared-record-owned-fields.accept.prvb P0224
