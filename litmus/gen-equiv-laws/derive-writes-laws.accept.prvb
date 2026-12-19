@@ -1,5 +1,5 @@
 //~ question: Does a derived relation come with its laws, nameable by a caller?
-//~ spec: gen.std.logical.laws
+//~ spec: gen.derive.exact-equiv
 //~ rfc: 0083
 
 use std::logical::PartialEquiv;
