@@ -58,6 +58,7 @@ when it is out of date.
 | [`sym`/`trans`/`congr`/`subst` are real std logic fns with kernel-checked bodies (M1-212)](equality-lemmas-real-std-fns.md) | 2026-12-16 07:04Z | std | D109 |
 | [Every owner decision goes in this register in the pull request that acts on it](every-decision-in-register.md) | 2026-12-16 09:28Z | process | D117 |
 | [**Every implicit proof or fact can be named by the user; the language is self-consistent**](every-implicit-fact-nameable.md) | 2026-12-09 | all | D27 |
+| [`ExactEquiv`'s supertrait is `Equiv`, as Lean's `LawfulBEq` extends `ReflBEq`: on an exact type `==` and `===` coincide both ways](exact-equiv-requires-equiv.md) | 2026-12-19 01:45Z | `gen.std.exact-equiv` (RFC 0083, D1) |  |
 | [Decision 8: explicit model relation for handwritten and derived `PartialEq`](explicit-model-relation-for-partial-eq.md) | 2026-12-15 | ch07 | D92 |
 | [Statement facts end with their block; tail-expression facts go where the value goes; join and exit facts scoped to the join's block](fact-scopes-at-blocks-and-joins.md) | 2026-12-15 21:12Z | ch14 | D98 |
 | [fd24ae: migrate the program; no search change, no richer primitive fact](fd24ae-migrate-program.md) | 2026-12-15 23:49Z | search | D101 |

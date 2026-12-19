@@ -10,7 +10,7 @@ recommendation below.
 
 | # | Question | Options | Recommendation |
 |---|---|---|---|
-| D1 | Supertrait | `Equiv`; `PartialEquiv` | `Equiv`: then `==` and `===` coincide both ways, and no real type wants an exact relation that is not reflexive |
+| D1 | Supertrait | `Equiv`; `PartialEquiv` | **Decided 2026-12-19: `Equiv`** ([record](../design/decisions/exact-equiv-requires-equiv.md)), as Lean's `LawfulBEq` extends `ReflBEq` |
 | D2 | Form of the law | proof member `exact(a, b) -> @(a == b <==> a === b)`; one-way member; marker checked by the relation's shape (PR #253) | the `<==>` member: kernel-checked, and both directions have a name |
 | D3 | What search does | facts `a == b` and `!(a == b)` read as `===`, and goal `a == b` from `a === b`; facts only; nothing (explicit only) | all three, each once, no chaining |
 | D4 | Rewriting | `rewrite` unchanged plus std helper `exact(h)`; `rewrite` accepts `==` proofs at exact types | unchanged plus helper; with D3 a `rewrite` with no `using` already finds it |
@@ -30,3 +30,10 @@ way this one does for exactness.
 
 Drafted RFC 0083, replacing the RFC 0075 draft of PR #253 (renumbered:
 0075 is the accepted wrapping-conversions RFC). No decision recorded.
+
+### 2026-12-19, D1
+
+Owner chose `Equiv` as the supertrait, following Lean (`LawfulBEq`
+extends `ReflBEq`; there is no class for the one-way law without
+reflexivity). `PartialEquiv` would have admitted more types; the owner
+preferred Lean's shape.
