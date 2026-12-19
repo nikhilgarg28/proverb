@@ -33,10 +33,10 @@ fn through(r: Option<Dir>) -> u32 {
 search must go through the cases. Std needs the same step: the default
 `PartialOrd::lt` reads `partial_cmp`'s `match` contract.
 
-A union whose variant a fact names (`litmus/ops-union/union-known-variant.accept.prvb`)
-needs the same reasoning in the core: the run-time value's snapshot is
-split, and each arm proves its case. With a `cases` whose result type is
-fixed, an arm cannot use that it is in its own variant.
+When `replace` returns an option previously known to be `Some`, its
+`None` arm is impossible. This requires reasoning about the snapshot
+before replacement. An opaque predicate such as `is_full()` still
+requires the programmer to expose the relevant fact.
 
 ## Design
 
@@ -64,14 +64,10 @@ their case by `PSigma`/`PUnit` eta.
 | Rule | Examples |
 |---|---|
 | `logic.hole.fact` | `litmus/logic-hole/match-value-cases.accept.prvb`, `litmus/logic-hole/match-value-case-fails.reject.prvb` |
-| `core.syntax.terms` | `litmus/ops-union/union-known-variant.accept.prvb` |
+| `core.syntax.terms` | `litmus/logic-hole/snapshot-cases.accept.prvb`, `litmus/logic-hole/snapshot-cases.reject.prvb` |
 
-
-`core.syntax.terms` has no rejection example: a source program cannot
-reach the core's rejection of an ill-typed arm, which elaboration never
-emits. The Lean kernel tests cover it (an arm proving another variant's
-case is rejected, and so is a family of propositions placed at the sort
-of types).
+The kernel tests also reject a proof for another variant and a family
+of propositions placed at the sort of types.
 
 ## Interactions
 
