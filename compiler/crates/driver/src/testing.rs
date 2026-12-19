@@ -48,7 +48,17 @@ pub struct ReportWrapper {
 }
 
 impl ReportWrapper {
-    pub(super) fn project(&mut self, edit: proverb_syntax::tree::TokenEdit) {
+    pub(super) fn address(&mut self, tree: &proverb_syntax::Tree) {
+        self.declaration = tree.address(self.declaration);
+    }
+    pub(super) fn project(
+        &mut self,
+        edit: proverb_syntax::tree::TokenEdit,
+        body: Option<proverb_syntax::tree::BodyEdit>,
+    ) {
+        if let Some(body) = body {
+            self.declaration = body.index(self.declaration);
+        }
         let relative = self.report_start - self.span.start;
         self.span = edit.span(self.span);
         self.report_start = self.span.start + relative;
@@ -76,12 +86,14 @@ fn wrappers_of<'a>(
     }
 }
 
+pub(super) const BRIDGE_PREFIX: &str = "proverb_test_bridge_";
+
 // Check calls to private tests in their own modules through the normal source
 // and core passes. No source identifier can refer to a generated wrapper.
 pub fn add_report_wrappers(
     input: &mut proverb_resolve::organization::OrganizedCrate,
 ) -> Result<ReportWrappers> {
-    let prefix = "proverb_test_bridge_";
+    let prefix = BRIDGE_PREFIX;
     let mut used = std::collections::HashSet::new();
     for ((_, text), parsed) in input.source.files.iter().zip(&input.parsed) {
         for token in parsed.tree.all().filter(|node| node.kind() == Kind::Ident) {

@@ -52,7 +52,12 @@ impl SelectedFile {
     }
 
     pub(super) fn update(&mut self, tree: &Tree, text: &str, output: &mut blake3::Hasher) -> usize {
-        let edit = self.layout.as_ref().and_then(|old| tree.edit_since(old));
+        let body = self.layout.as_ref().and_then(|old| tree.body_since(old));
+        let edit = self
+            .layout
+            .as_ref()
+            .and_then(|old| tree.edit_since(old))
+            .or_else(|| body.map(|b| b.bytes()));
         let mut reads = 0;
         if edit.is_some()
             || self
@@ -61,6 +66,10 @@ impl SelectedFile {
                 .is_some_and(|old| tree.shares_layout(old))
         {
             for group in &mut self.groups {
+                if let Some(body) = body {
+                    group.first = body.index(group.first);
+                    group.stop = body.index(group.stop);
+                }
                 let old = group.covered;
                 let moved = edit.map_or(old, |e| e.span(old));
                 // A group spanning the edit may have different internal
@@ -115,6 +124,9 @@ mod tests {
             ("{ 129u32 }", "{ 130u32 }", 1),
             ("{ 299u32 }", "{ 298u32 }", 0),
             ("{ 12345u32 }", "{ 2u32 }", 2),
+            ("{ 2u32 }", "{ let x = 3u32; x }", 1),
+            ("{ 130u32 }", "{ f1() }", 1),
+            ("{ let x = 3u32; x }", "{ 4u32 }", 1),
         ] {
             let next = before.replacen(from, to, 1);
             assert_ne!(next, before);
