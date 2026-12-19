@@ -98,6 +98,7 @@ pub struct Checked {
 /// body's stored entry recorded.
 #[derive(Clone)]
 pub struct Incremental {
+    locations: Arc<keys::LocationIndex>,
     revisions: std::sync::Arc<replay::Revisions>,
     layouts: replay::Revision,
     impl_equalities: bool,
@@ -159,6 +160,7 @@ impl Checked {
             &self.sigs,
             incremental.layouts,
             incremental.impl_equalities,
+            incremental.locations.clone(),
         ))
     }
 
@@ -603,8 +605,21 @@ fn run(
     let foreign = foreign::Values::new(&sigs);
     let cx = body_context(reader, &sigs, &foreign, locals);
     let layouts = keys::layouts(&identities, &resolved.world, &foreign);
+    // Only a retained signature table certifies identical numbering.
+    // Fresh collections (even relocatable ones) need a fresh directory.
+    let parent = saved.and_then(|_| prior?.snapshot.as_ref());
+    let locations = parent
+        .map(|p| p.incremental.locations.clone())
+        .unwrap_or_default();
     let current = incremental.map(|(_, revisions)| {
-        keys::Current::new(resolved, revisions, &sigs, layouts, cx.impl_equalities)
+        keys::Current::new(
+            resolved,
+            revisions,
+            &sigs,
+            layouts,
+            cx.impl_equalities,
+            locations.clone(),
+        )
     });
     // These all read the same sealed signatures. Do not start three
     // separate worker pools or dispatch bodies supplied by the prefix.
@@ -613,7 +628,6 @@ fn run(
     let start = prefix
         .filter(|_| !matches!(plan, Bodies::All) && resolved.world.client_package().is_some())
         .map_or_else(DeclStart::default, |p| p.end);
-    let parent = saved.and_then(|_| prior?.snapshot.as_ref());
     let jobs = parent.map_or_else(
         || {
             let mut jobs = Vec::new();
@@ -1077,6 +1091,7 @@ fn run(
         let mut next = base.clone();
         if shifted {
             next.incremental.revisions = table.as_ref()?.clone();
+            next.incremental.locations = locations.clone();
         }
         let mut export_revision = ExportRevision {
             relocated: shifted,
@@ -1333,6 +1348,7 @@ fn run(
         revisions: revisions.into(),
         identities: table.as_ref().map(|table| table.identities.clone()),
         incremental: table.map(|revisions| Incremental {
+            locations,
             revisions,
             layouts,
             impl_equalities,
