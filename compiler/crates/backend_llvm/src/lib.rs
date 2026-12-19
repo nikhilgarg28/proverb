@@ -62,6 +62,7 @@ declare i32 @fputs(ptr, ptr)\n\
 declare void @abort() noreturn\n\
 declare ptr @malloc(i64)\n\
 declare void @free(ptr)\n\
+declare ptr @aligned_alloc(i64, i64)\n\
 declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)\n\
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)\n\
 declare { i32, i1 } @llvm.uadd.with.overflow.i32(i32, i32)\n\
@@ -89,6 +90,7 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
         ("abort".to_string(), "void ()".to_string()),
         ("malloc".to_string(), "ptr (i64)".to_string()),
         ("free".to_string(), "void (ptr)".to_string()),
+        ("aligned_alloc".to_string(), "ptr (i64, i64)".to_string()),
     ]);
     for (id, f) in p.functions.iter().enumerate() {
         if f.body.is_some()

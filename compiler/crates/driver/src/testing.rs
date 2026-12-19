@@ -1300,7 +1300,7 @@ fn build(
         .measure("test-native-prepare", || {
             proverb_codegen::Prepared::for_roots(interface, &bindings, &roots)
         })
-        .map_err(|e| backend_error(e.to_string()))?;
+        .map_err(|error| crate::build::preparation_error(error, loaded, options))?;
     let reused = prepared.reused_selection();
     timings.reuse("runtime-closure", usize::from(reused), usize::from(!reused));
     #[cfg(feature = "jitter")]

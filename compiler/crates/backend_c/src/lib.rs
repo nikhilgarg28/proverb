@@ -208,7 +208,16 @@ fn trusted(p: &Program, id: usize, binding: &Binding, has_wide_integer: bool) ->
         Binding::AllocU32 => out.push_str("  uint32_t *p = malloc(sizeof(uint32_t));\n  if (!p) pv_abort(\"allocation failed\");\n  return p;\n"),
         Binding::InitU32 => writeln!(out, "  *{} = {};\n  return;", arg(0), arg(1)).unwrap(),
         Binding::ReadU32 | Binding::TakeU32 => writeln!(out, "  return *{};", arg(0)).unwrap(),
-        Binding::FreeU32 => writeln!(out, "  free({});\n  return;", arg(0)).unwrap(),
+        Binding::Free => writeln!(out, "  free({});\n  return;", arg(0)).unwrap(),
+        // C11 takes only a nonzero multiple of the alignment as the size;
+        // any block of at least the size asked for meets the contract.
+        Binding::AlignedAlloc => writeln!(
+            out,
+            "  size_t n = {1} == 0 ? 1 : {1};\n  if (n > SIZE_MAX - ({0} - 1)) pv_abort(\"allocation failed\");\n  n = (n + {0} - 1) & ~((size_t){0} - 1);\n  void *p = aligned_alloc({0}, n);\n  if (!p) pv_abort(\"allocation failed\");\n  return p;",
+            arg(0),
+            arg(1)
+        )
+        .unwrap(),
         Binding::External(symbol) => {
             let args = (0..f.params.len()).filter(|i| !p.zero_sized(f.locals[f.params[*i].local.0].ty)).map(arg).collect::<Vec<_>>().join(", ");
             if p.zero_sized(f.result) { writeln!(out, "  {symbol}({args});\n  return;").unwrap(); }

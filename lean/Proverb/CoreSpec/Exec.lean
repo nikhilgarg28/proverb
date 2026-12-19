@@ -53,7 +53,7 @@ structure Oracle (Tm LT : Type) where
   anyType : CTy Tm LT → Bool := fun _ => true
   droppable : CTy Tm LT → Bool
   dependedOn : CTy Tm LT → String → Bool
-  destructible : CTy Tm LT → Bool
+  destructible : CTy Tm LT → Option String → Bool
   /-- Declared `!Discard` (`Decls.linear`). -/
   linear : CTy Tm LT → Bool := fun _ => false
   complete : CTy Tm LT → Bool
@@ -314,7 +314,41 @@ divisor has no wrapped result; `&`, `|`, `^` and `>>` only `wrapping`,
 since they never leave the type and their wrapped result is exact. It
 has no `gives`: what it gives is its result's definition (`Kernel.primValue`),
 not a statement taken on trust. -/
+def memOpOk (op : MemOp) (sig : FnSig Tm LT) : Bool :=
+  let ptr (T : String) : CTy Tm LT → Bool
+    | .ptr (.param a) => a == T
+    | _ => false
+  let isParam (T : String) : CTy Tm LT → Bool
+    | .param a => a == T
+    | _ => false
+  let usize : CTy Tm LT → Bool
+    | .int _ false true => true
+    | _ => false
+  let unit : Result Tm LT → Bool
+    | .owned (.tuple [] ..) => true
+    | _ => false
+  let byVal := sig.params.all (·.2.1 == Mode.val)
+  !sig.erased && !sig.cAbi &&
+  match op, sig.typeParams.map (·.name), sig.params.map (fun (_, m, t) => (m, t)) with
+  | .load, [T], [(Mode.val, p)] | .take, [T], [(Mode.val, p)] =>
+    ptr T p && (match sig.ret with | .owned r => isParam T r | _ => false)
+  | .store, [T], [(Mode.val, p), (Mode.val, v)] => ptr T p && isParam T v && unit sig.ret
+  | .copy, [T], [s, d, n] | .move, [T], [s, d, n] =>
+    byVal && ptr T s.2 && ptr T d.2 && usize n.2 && unit sig.ret
+  | .writeBytes, [T], [d, b, n] =>
+    byVal && ptr T d.2 && b.2 == .int 8 false false && usize n.2 && unit sig.ret
+  | .via, [T, P], [(Mode.val, p), (Mode.shr, c)] =>
+    ptr T p && isParam P c && (match sig.ret with | .places [(false, r)] => isParam T r | _ => false)
+  | .viaMut, [T, P], [(Mode.val, p), (Mode.mut, c)] =>
+    ptr T p && isParam P c && (match sig.ret with | .places [(true, r)] => isParam T r | _ => false)
+  | .sizeOf, [_], [] | .alignOf, [_], [] =>
+    match sig.ret with | .owned r => usize r | _ => false
+  | _, _, _ => false
+
 def intrinsicOk (i : Intrinsic) (sig : FnSig Tm LT) : Bool :=
+  -- A memory operation (`mach.model`) is checked for its runtime shape; its
+  -- contract is its declaration's.
+  if let .mem op := i then memOpOk op sig else
   let proofs (m : OpMode) := if m == .proved then 1 else 0
   let result (m : OpMode) (a r : CTy Tm LT) : Bool :=
     if m == .overflowing then
@@ -1419,8 +1453,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     let (rp, T, c) ← place K D O S p
     let .whole t := c | throw (err "core.check.destruct" "the place is not whole")
     let some fs := D.fieldsOf T | throw (err "core.check.destruct" "not a struct")
-    need (!O.sealedFrom T S.module) (err "perm.struct" "the struct is sealed: its fields are opened only in its own module")
-    need (O.destructible T) (err "core.check.destruct" "the fields may not be taken apart here")
+    need (O.destructible T S.module) (err "perm.struct" "the struct is sealed: its fields are opened only in its own module")
     need (match rp.root with
         | .loc x => (S.lookup x).any fun l => l.access == .owned
         | .stat _ => false)

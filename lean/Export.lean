@@ -35,6 +35,7 @@ import Proverb.CoreSpec.KernelLitmus
 import Proverb.CoreSpec.PrimRunLitmus
 import Proverb.CoreSpec.Fuzz
 import Proverb.CoreSpec.GenericRunLitmus
+import Proverb.CoreSpec.MemRunLitmus
 import Proverb.CoreSpec.TraitValueLitmus
 import Proverb.CoreSpec.Export
 import Proverb.CoreSpec.Print
@@ -111,6 +112,7 @@ def main (args : List String) : IO UInt32 := do
         ++ CoreSpec.Kernel.KernelLitmus.erasedCallPrograms base
         ++ CoreSpec.Kernel.PrimRunLitmus.programs base
         ++ CoreSpec.Kernel.GenericRunLitmus.programs base
+        ++ CoreSpec.Kernel.MemRunLitmus.programs base
         ++ CoreSpec.Kernel.TraitValueLitmus.programs base
       for (name, P) in programs do
         let f ← match CoreSpec.Kernel.fixture prelude name P with

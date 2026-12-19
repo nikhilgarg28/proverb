@@ -6156,9 +6156,9 @@ pub fn emit_adt(
     Ok(e.finish(path, adt.file, it.node, kind))
 }
 
-/// The module whose code sees every field of a struct, when some field is
-/// not visible everywhere (`mod.vis`): the narrowest reach among its
-/// fields, as a module path; the package's root module for a field
+/// The module whose code sees the type and every field, when either is
+/// not visible everywhere (`mod.vis`): the narrowest reach among the
+/// type and its fields, as a module path; the package's root module for a field
 /// visible in its package. A field with no visibility is visible in its
 /// module here: the core checks modules, and the file rule stays with
 /// type checking (`perm.struct`).
@@ -6169,7 +6169,9 @@ fn sealed_scope(resolved: &Resolved, adt: &crate::items::AdtSig) -> Option<Strin
     let depth = adt
         .fields
         .iter()
-        .filter_map(|f| match f.vis {
+        .map(|f| f.vis)
+        .chain(std::iter::once(world.item(adt.item).vis))
+        .filter_map(|vis| match vis {
             Vis::Public => None,
             Vis::File | Vis::Module => Some(path.len()),
             Vis::Ancestor(up) => Some(path.len().saturating_sub(up)),

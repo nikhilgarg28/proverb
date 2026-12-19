@@ -2635,6 +2635,29 @@ def listCases : List TraitCase :=
                              (.lam (.app (.constant "Asset" []) (.constant "Nat" [])) (.constant "Nat" [])))
                              (.lam (.constant "Nat" []) (.bound 0))) (.bound 0)) }] }]
 
+/-! ## Layout (RFC 0082 `mach.value`, D167) -/
+
+/-- `fn main() -> bool gives(@(fact)) { true # proof }` about the layout of
+`u64`'s snapshot type: the alignment is a power of two and divides the
+size by unfolding `Layout.align` and `Layout.size`; nothing else is known,
+as `Layout.of` is opaque. -/
+def layoutCases : List TraitCase :=
+  let A := intTy 64 false
+  let parts := apps (c "Layout.of") [A]
+  let part (p : String) := apps (c p [1, 1]) [c "Nat", .lam (c "Nat") (c "Nat"), parts]
+  let eqN (a b : KTm) := apps (c "Eq" [1]) [c "Nat", a, b]
+  let case (name : String) (fact proof : KTm) (expect : String) : TraitCase :=
+    { name, sig := { params := [], ret := .owned .bool, gives := [("pf", .ty fact)] }
+      body := .ret (.const (.bool true)) [.term proof], expect }
+  let align := apps (c "Layout.align") [A]
+  let size := apps (c "Layout.size") [A]
+  [case "the alignment is a power of two" (eqN align (apps (c "pow2") [part "PSigma.fst"]))
+     (refl (c "Nat") align) "ok",
+   case "the size is a multiple of the alignment" (eqN size (apps (c "Nat.mul") [part "PSigma.snd", align]))
+     (refl (c "Nat") size) "ok",
+   case "the layout's body is not seen" (eqN size (.nat 0)) (refl (c "Nat") size) "core.check.join",
+   case "the alignment's value is not seen" (eqN align (.nat 1)) (refl (c "Nat") align) "core.check.join"]
+
 /-- The library's `Charter` bound to the prelude's (`core.check.bound`). -/
 def boundCases : List TraitCase :=
   let arr : Ty := .array u8 (.lit 2)
@@ -2871,6 +2894,7 @@ def programs (base : Program) : List (String × Program) :=
   depTupleCases.map (fun t => (s!"dependent tuples, {t.name}", traitProgram P t)) ++
   dropDefCases.map (fun t => (s!"drop definitions, {t.name}", traitProgram P t)) ++
   listCases.map (fun t => (s!"array contents, {t.name}", traitProgram P t)) ++
+  layoutCases.map (fun t => (s!"layout, {t.name}", traitProgram P t)) ++
   boundCases.map (fun t => (s!"bound declarations, {t.name}", traitProgram P t)) ++
   seqCases.map (fun t => (s!"sequence contents, {t.name}", traitProgram P t)) ++
   replaceCases.map (fun t => (s!"replace, {t.name}", traitProgram P t)) ++

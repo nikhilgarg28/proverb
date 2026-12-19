@@ -122,7 +122,7 @@ def decls : Decls String LTy where
     | .named "Pair" [] [] => some [("a", cell), ("c", cell)]
     | _ => none
   dependedOn _ _ := False
-  destructible _ := True
+  destructible _ _ := True
   variants
     | .bool => some [("true", []), ("false", [])]
     | _ => none
@@ -454,7 +454,6 @@ example : FnChecks toy decls pairSig takeApart := by
   apply Checks.destruct
   · exact PlaceOk.loc rfl
   · rfl
-  · exact fun h => h
   · trivial
   · exact ⟨"p", _, rfl, rfl, rfl⟩
   · side

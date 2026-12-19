@@ -1107,12 +1107,10 @@ fn extend_definitions(
     admitted.map(|()| env)
 }
 
-/// Positions follow Program.sigs. Only the initial ordinary segment
-/// accepts separate bodies and participates in signature read tracking.
-pub(super) type Callables<'p> = crate::intern::FxMap<&'p str, (usize, &'p super::FnSig)>;
+use super::functions::Functions;
 
 struct Declarations<'p> {
-    functions: Callables<'p>,
+    functions: Functions<'p>,
     immutable: crate::intern::FxMap<&'p str, usize>,
 }
 
@@ -2219,6 +2217,7 @@ impl<'p> Admission<'p> {
         Self(Kernel::from_admission(
             program,
             admit_after(st, program, prefix_len),
+            Functions::new(program),
         ))
     }
 
@@ -2260,7 +2259,7 @@ impl<'p> Kernel<'p> {
     /// The program's kernel, its definitions admitted in `st`, the store
     /// its terms are in.
     pub fn new(st: &mut Store, program: &'p Program) -> Kernel<'p> {
-        Self::from_admission(program, admit(st, program))
+        Self::from_admission(program, admit(st, program), Functions::new(program))
     }
 
     /// The caller verified the library prefix before deriving any types.
@@ -2271,7 +2270,7 @@ impl<'p> Kernel<'p> {
         program: &'p Program,
         library: Option<&LibraryKernel>,
         retained: Option<(&CheckedLogicEnv, usize)>,
-        functions: Callables<'p>,
+        functions: Functions<'p>,
     ) -> (Kernel<'p>, AdmissionReuse) {
         let mut reused = AdmissionReuse {
             count: library.map_or(0, |l| l.prefix.definitions.len()),
@@ -2292,25 +2291,13 @@ impl<'p> Kernel<'p> {
             (None, Some(l)) => l.extended(st, program),
             (None, None) => admit(st, program),
         };
-        (Self::with_functions(program, env, functions), reused)
+        (Self::from_admission(program, env, functions), reused)
     }
 
     fn from_admission(
         program: &'p Program,
         env: Result<CheckedLogicEnv, Unadmitted>,
-    ) -> Kernel<'p> {
-        let mut functions = Callables::default();
-        for (index, (name, sig)) in program.fns.iter().enumerate() {
-            // Preserve first-match behavior during provisional search.
-            functions.entry(name.as_str()).or_insert((index, sig));
-        }
-        Self::with_functions(program, env, functions)
-    }
-
-    fn with_functions(
-        program: &'p Program,
-        env: Result<CheckedLogicEnv, Unadmitted>,
-        functions: Callables<'p>,
+        functions: Functions<'p>,
     ) -> Kernel<'p> {
         let mut declarations = Declarations {
             functions,
@@ -4201,25 +4188,20 @@ impl<'p> Kernel<'p> {
                 indices,
             } => return self.member_sig(st, r#trait, args, m, indices),
         };
-        if let Some(&(index, s)) = self.declarations.functions.get(g.as_str()) {
-            // The ordinary namespace and its order must match for replay.
-            // Trusted signatures and every other lookup source still have
-            // to agree in full, which also covers unsuccessful lookups.
-            if let Some(reads) = &self.signature_reads
-                && index < self.program.fns.len()
-            {
-                let mut reads = reads.borrow_mut();
-                if reads.last() != Some(&index) {
-                    reads.push(index);
-                }
+        let row = self.functions().get(g)?;
+        if let Some(index) = row.signature
+            && let Some(reads) = &self.signature_reads
+        {
+            let mut reads = reads.borrow_mut();
+            if reads.last() != Some(&index) {
+                reads.push(index);
             }
-            return Some(s.clone());
         }
-        self.program
-            .erased_fns
-            .iter()
-            .find(|e| &e.0 == g)
-            .map(|e| e.1.0.clone())
+        Some(row.sig.clone())
+    }
+
+    pub(super) fn functions(&self) -> &Functions<'p> {
+        &self.declarations.functions
     }
 
     /// A type an erased function may take, give or hold (`fn.erase`):
@@ -4376,8 +4358,27 @@ impl<'p> Kernel<'p> {
         }
     }
 
-    pub fn destructible(&self, _t: &Ty) -> bool {
-        true
+    /// A sealed aggregate is visible only inside the declaring module
+    /// or a descendant. Compare components so vault2 cannot open vault.
+    pub fn destructible(&self, t: &Ty, module: Option<&str>) -> bool {
+        match t {
+            Ty::Tuple { .. } => true,
+            Ty::Named { name, .. } => self
+                .program
+                .structs
+                .iter()
+                .find(|d| &d.name == name)
+                .is_some_and(|d| {
+                    d.sealed.as_deref().is_none_or(|m| {
+                        !m.is_empty()
+                            && module.is_some_and(|b| {
+                                b == m
+                                    || b.strip_prefix(m).is_some_and(|rest| rest.starts_with("::"))
+                            })
+                    })
+                }),
+            _ => false,
+        }
     }
 
     pub fn variants(&self, st: &mut Store, t: &Ty) -> Option<Vec<(String, Vec<Ty>)>> {
@@ -4419,8 +4420,10 @@ impl<'p> Kernel<'p> {
         (1u128 << self.usize()) - 1
     }
 
-    pub fn complete(&self, _t: &Ty) -> bool {
-        true
+    /// The same full layout check as a defined C entry. Unit is allowed
+    /// separately as a result, never as a parameter or a field.
+    pub fn complete(&self, t: &Ty) -> bool {
+        super::check::foreign_value(self.program, t, &mut std::collections::HashMap::new())
     }
 }
 

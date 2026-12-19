@@ -377,6 +377,28 @@ inductive BytesOp where
   | toLe | toBe | fromLe | fromBe
   deriving Repr, DecidableEq, Inhabited, BEq
 
+/-- A memory operation of the machine model (RFC 0082, `mach.model`), at
+the type argument `T`. Counts are of `T`s.
+
+- `load<T>(p: Ptr<T>) -> T` copies the value at `p`;
+- `take<T>(p: Ptr<T>) -> T` moves it out;
+- `store<T>(p: Ptr<T>, v: T)` moves `v` in;
+- `copy<T>(src: Ptr<T>, dst: Ptr<T>, n: usize)`, ranges apart;
+- `move<T>(src: Ptr<T>, dst: Ptr<T>, n: usize)`, ranges may overlap;
+- `write_bytes<T>(dst: Ptr<T>, b: u8, n: usize)` sets every byte of `n`
+  `T`s to `b`;
+- `via<T, P>(p: Ptr<T>, c: &P) -> &T` and `via_mut<T, P>(p: Ptr<T>,
+  c: &mut P) -> &mut T` yield the place at `p` (`place.via`).
+
+The core checks the runtime shape only; the contract is `foundation`'s
+declaration's, which the Lean machine model justifies. -/
+inductive MemOp where
+  | load | take | store | copy | move | writeBytes | via | viaMut
+  /-- `size_of<T>()` and `align_of<T>()` (RFC 0082 `mach.value`): constants
+  of the target, opaque to proofs (D167). -/
+  | sizeOf | alignOf
+  deriving Repr, DecidableEq, Inhabited, BEq
+
 /-- The primitive operation a bodyless function is (`core.check.prim`).
 Elaboration sets it from the standard library item's language attribute,
 and erasure maps it to the machine operation; nothing reads a function's
@@ -404,6 +426,7 @@ inductive Intrinsic where
   `gives`; a call stops the run (`ops.abort.authority`). Core does not check
   the parameter's type: only `std` can build an `Abort` (`perm.struct`). -/
   | abort
+  | mem (op : MemOp)
   deriving Repr, DecidableEq, Inhabited
 
 /-- The operation takes a proof that its result is exact. -/

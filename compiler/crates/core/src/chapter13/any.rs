@@ -708,16 +708,12 @@ impl FnSig {
 /// substitution, so the types a program writes give every constant its
 /// checking needs. A program that writes no trait value type is itself.
 pub(super) fn prepare_types<'p>(
+    functions: &super::functions::Functions,
     st: &mut Store,
     p: &'p Program,
 ) -> super::check::Chk<Cow<'p, Program>> {
     let mut nodes = vec![];
-    let sigs = p
-        .fns
-        .iter()
-        .map(|e| &e.1)
-        .chain(p.erased_fns.iter().map(|e| &e.1.0));
-    for sig in sigs {
+    for (_, sig) in functions.signatures() {
         collect(sig.signature_types(), &mut nodes);
     }
     for d in &p.structs {
@@ -733,13 +729,8 @@ pub(super) fn prepare_types<'p>(
     }
     collect(p.impls.iter().map(|i| &i.ty), &mut nodes);
     collect(p.statics.iter().map(|d| &d.ty), &mut nodes);
-    for (_, body) in &p.bodies {
+    for body in functions.bodies() {
         stmt_tys(body, &mut nodes);
-    }
-    for (_, (_, body)) in &p.erased_fns {
-        if let Some(body) = body {
-            stmt_tys(body, &mut nodes);
-        }
     }
     // Check the structural part even when there is no constructor. The
     // literal checks the propositions after instantiating earlier fields.

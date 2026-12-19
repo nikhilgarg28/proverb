@@ -46,8 +46,17 @@ fn declaration_order_cannot_choose_the_signature_or_body() {
 }
 
 #[test]
-fn only_ordinary_signatures_accept_separately_supplied_bodies() {
+fn inline_and_ordinary_functions_share_lookup_but_not_body_slots() {
     let mut p = cycle();
+    let mut st = c::new_store();
+    let program = read(&mut st, p.clone()).after(c::prelude());
+    let kernel = c::kernel::Kernel::new(&mut st, &program);
+    for (name, erased) in [("worker", true), ("main", false)] {
+        let sig = kernel
+            .sig(&mut st, &c::Callee::Fn { g: name.into() })
+            .unwrap();
+        assert_eq!(sig.erased, erased, "{name}");
+    }
     p["bodies"][0][0] = p["erasedFns"][0][0].clone();
     rejected(p, "a body with no signature");
 }
@@ -93,14 +102,22 @@ fn filled_erased_step_replays_in_a_new_store_without_search() {
     sig["gives"] = json!([["ok", {"ty":{"type":{"const":{"name":"True","levels":[]}}}}]]);
     let body =
         json!({"ret":{"o":{"const":{"c":"unit"}},"gives":[{"term":{"t":{"hole":{"id":0}}}}]}});
-    p["fns"] = json!([]);
-    p["bodies"] = json!([]);
+    // Use the same hole id in all three locations. Each body must
+    // receive its own fills, including the erased ordinary declaration.
+    let mut runtime = sig.clone();
+    runtime["erased"] = json!(false);
+    p["fns"] = json!([["run", runtime], ["proof", sig]]);
+    p["bodies"] = json!([["proof", body], ["run", body]]);
     p["erasedFns"] = json!([["step", [sig, body]]]);
     let p = read(&mut st, p);
     let full = p.clone().after(c::prelude());
+    assert!(c::check::check_program(&mut st, &full).is_err());
     let fills = c::check::check_program_with(&mut st, &full, Some(&Intro)).unwrap();
-    assert_eq!(fills.len(), 1);
+    assert_eq!(fills.len(), 3);
     let sealed = p.filled(&mut st, &fills);
+    let mut in_place = full.clone();
+    c::check::check_and_fill(&mut st, &mut in_place, &Intro, None, 2).unwrap();
+    assert_eq!(in_place, sealed.clone().after(c::prelude()));
     let value = c::terms::with_store(&mut st, || serde_json::to_value(&sealed).unwrap());
     let mut fresh = c::new_store();
     let replay = read(&mut fresh, value).after(c::prelude());
@@ -114,7 +131,9 @@ fn filled_erased_step_replays_in_a_new_store_without_search() {
     );
     // Reintroducing the hole in the erased row invalidates the environment
     // even when every ordinary body matches the last successful revision.
-    assert!(live.check(&mut st, &full, 2).is_err());
+    let mut damaged = filled;
+    damaged.erased_fns = full.erased_fns;
+    assert!(live.check(&mut st, &damaged, 2).is_err());
 }
 
 #[test]
@@ -775,4 +794,73 @@ fn parallel_body_checks_keep_the_live_store_depth_on_success_and_failure() {
         assert_eq!(live.is_err(), invalid);
         assert_eq!(st.lineage().len(), depth);
     }
+}
+
+#[test]
+fn foreign_completeness_checks_the_full_layout() {
+    let mut st = c::new_store();
+    let mut p = two_bool_functions();
+    let named = |name: &str| json!({"named":{"name":name,"args":[],"indices":[]}});
+    let record = |name: &str, field: Value| {
+        json!({
+            "name":name, "cAbi":true, "copy":true, "plain":true, "typeParams":[],
+            "indices":[], "fields":[["value",field]]
+        })
+    };
+    for (field, allowed) in [
+        (json!("bool"), true),
+        (json!({"tuple":{"elems":[]}}), false),
+        (named("Outer"), false),
+        (named("Missing"), false),
+    ] {
+        p["structs"] = json!([record("Outer", named("Inner")), record("Inner", field)]);
+        let program = read(&mut st, p.clone()).after(c::prelude());
+        let kernel = c::kernel::Kernel::new(&mut st, &program);
+        let ty = serde_json::from_value(named("Outer")).unwrap();
+        assert_eq!(kernel.complete(&ty), allowed);
+    }
+}
+
+#[test]
+fn destruct_checks_the_seal_in_the_body_scope_on_replay() {
+    let mut fixture: Value = serde_json::from_str(include_str!(
+        "../../../../litmus-chapter13/permission-structs-a-sealed-struct-destructured-in-its-own-module.accept.json"
+    )).unwrap();
+    let mut p = fixture["program"].take();
+    let main = p["fns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|f| f[0] == "main")
+        .unwrap();
+    let tok = p["structs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|s| s["name"] == "Tok")
+        .unwrap();
+    let mut st = c::new_store();
+    let mut live = c::check::Session::default();
+    for (caller, accepted) in [
+        (json!("perm"), true),
+        (json!("perm2"), false),
+        (json!("perm::child"), true),
+        (Value::Null, false),
+        (json!("client"), false),
+    ] {
+        p["fns"][main][1]["module"] = caller;
+        let full = read(&mut st, p.clone()).after(c::prelude());
+        let result = live.check(&mut st, &full, 2);
+        if accepted {
+            result.unwrap();
+        } else {
+            let err = result.unwrap_err().to_string();
+            assert!(err.contains("perm.struct"), "{err}");
+        }
+    }
+    p["structs"][tok]["sealed"] = Value::Null;
+    let full = read(&mut st, p).after(c::prelude());
+    live.check(&mut st, &full, 1).unwrap();
+    let kernel = c::kernel::Kernel::new(&mut st, &full);
+    assert!(!kernel.destructible(&c::Ty::Bool, None));
 }

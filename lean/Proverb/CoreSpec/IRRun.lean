@@ -21,7 +21,9 @@ that is a multiple of the scalar's alignment, or the run is stuck. A write
 that lands inside a scalar destroys it, so a read through a wrong offset
 is stuck rather than reading stale data. Copying bytes copies these marks;
 a copy that cuts a scalar leaves its pieces unreadable. Padding and
-memory never written are empty.
+memory never written are empty. `setBytes` (memset, RFC 0082
+`write_bytes`) writes one-byte integers; a read of a scalar whose bytes are
+all such is the scalar those bytes encode, little-endian.
 
 A local is a block of its own, except a parameter passed by reference: its
 local names the caller's place. Statics are blocks stored before the run.
@@ -162,11 +164,39 @@ def scalarOf (img : Image) : M Cell :=
   | some .empty => stuck "a read of an empty value"
   | none => stuck "a read of a scalar of no size"
 
+/-- The integer `n` bytes encode, little-endian, when each byte is a
+one-byte integer that `setBytes` wrote. -/
+def bytesValue (img : Image) : Option Nat :=
+  img.toList.reverse.foldlM (fun v b => match b with
+    | .start (.int x) 1 => some (v * 256 + x.toNat)
+    | _ => none) 0
+
+/-- The scalar an image of type `t` holds: as `scalarOf`, or the scalar of
+`t` that bytes written by `setBytes` encode. -/
+def scalarAs (t : IType) (img : Image) : M Cell := do
+  if img.size > 1 then
+    if let some u := bytesValue img then
+      let w := img.size * 8
+      return match t with
+        | .bool => if u == 0 then .bool false else if u == 1 then .bool true else .empty
+        | .char => if u < 0xD800 ∨ (0xDFFF < u ∧ u < 0x110000) then .char u else .empty
+        | .int _ true => .int (if u ≥ 2 ^ (w - 1) then (u : Int) - 2 ^ w else u)
+        | .int .. | .u32 | .float _ => .int u
+        | _ => .empty
+  match t, (img[0]? : Option Byte) with
+  | .int _ true, some (.start (.int x) 1) =>
+    if img.size == 1 then pure (.int (if x ≥ 128 then x - 256 else x)) else scalarOf img
+  | .bool, some (.start (.int x) 1) =>
+    if x == 0 then pure (.bool false) else if x == 1 then pure (.bool true) else stuck "a read of a byte that is no boolean"
+  | _, _ => scalarOf img
+
 /-- The scalar at a location, of type `t`. -/
 def readScalar (P : IProgram) (l : Loc) (t : IType) : M Cell := do
   let ly ← lay P t
   if l.off % ly.align != 0 then stuck "a misaligned read"
-  scalarOf (← readImage l ly.size)
+  let c ← scalarAs t (← readImage l ly.size)
+  if c matches .empty then stuck "a read of bytes that are no value of the type"
+  pure c
 
 def asNat : Cell → M Nat
   | .int v => if v < 0 then stuck "a negative index" else pure v.toNat
@@ -273,7 +303,8 @@ def operand (P : IProgram) (fr : Frame) : IOperand → M (Image × IType)
   | .alignOf t => do pure (scalar (.int (← lay P t).align) (ptrBytes P), usize P)
 
 def cell (P : IProgram) (fr : Frame) (o : IOperand) : M Cell := do
-  scalarOf (← operand P fr o).1
+  let (img, t) ← operand P fr o
+  scalarAs t img
 
 /-- The width and signedness of an integer type. -/
 def intType : IType → Option (Nat × Bool)
@@ -299,11 +330,32 @@ bytes. -/
 def assemble (n : Nat) (parts : List (Image × Nat)) : Image :=
   parts.foldl (fun img (p, off) => place img p off) (empty n)
 
+/-- The C allocator (RFC 0082 `env.birth`), as `CoreSpec.Run` runs it. -/
+def environment (P : IProgram) (g : String) (args : List Cell) : M (Option Image) := do
+  match g, args with
+  | "aligned_alloc", [.int al, .int n] =>
+    if al ≤ 0 || n < 0 then stuck "aligned_alloc of a negative size or alignment"
+    -- C gives blocks only at a power-of-two alignment.
+    if al.toNat &&& (al.toNat - 1) != 0 then stuck "aligned_alloc at an alignment that is not a power of two"
+    let l ← alloc n.toNat
+    pure (some (scalar (.ptr l.block l.off) (ptrBytes P)))
+  | "free", [.ptr b off] =>
+    if off != 0 then stuck "free of a pointer the allocator did not give"
+    let some (some _) := (← get).blocks[b]? | stuck "free of a retired block"
+    free ⟨b, off⟩
+    pure (some #[])
+  | _, _ => pure none
+
 mutual
 
 partial def callFn (P : IProgram) (g : String) (args : List (IArg × Frame)) : M Image := do
   tick
   let f ← lookupFn P g
+  if f.body.isNone && f.cAbi then
+    if let some img ← environment P g (← args.mapM fun (a, caller) => match a with
+        | .value o => cell P caller o
+        | _ => stuck "a C function given a place") then
+      return img
   let some body := f.body | stuck s!"a call of {g}, which has no body"
   if f.params.length != args.length then stuck "a call with the wrong number of arguments"
   let types := f.locals.toArray.map (·.2)
@@ -455,7 +507,7 @@ partial def exec (P : IProgram) (fr : Frame) : IStmt → M Flow
     | _ => stuck "a branch on a value that is not a boolean"
   | .case o arms => do
     let (img, t) ← operand P fr o
-    let .int tag ← scalarOf (img.extract 0 4) | stuck "a case on a value with no tag"
+    let .int tag ← scalarAs .u32 (img.extract 0 4) | stuck "a case on a value with no tag"
     let v := tag.toNat
     let some (_, binds, body) := arms.find? (·.1 == v) | stuck "no arm for the variant"
     let some offs := (← lay P t).variants[v]? | stuck "no such variant"
@@ -497,6 +549,18 @@ partial def exec (P : IProgram) (fr : Frame) : IStmt → M Flow
       stuck "a byte copy between overlapping ranges"
     writeImage d (← readImage s n)
     pure .normal
+  | .moveBytes dst src n => do
+    let d ← asLoc (← cell P fr dst)
+    let s ← asLoc (← cell P fr src)
+    let n ← asNat (← cell P fr n)
+    writeImage d (← readImage s n)
+    pure .normal
+  | .setBytes dst b n => do
+    let d ← asLoc (← cell P fr dst)
+    let .int b ← cell P fr b | stuck "setBytes of a value that is not a byte"
+    let n ← asNat (← cell P fr n)
+    writeImage d (Array.replicate n (Byte.start (.int b) 1))
+    pure .normal
 
 end
 
@@ -534,7 +598,7 @@ partial def cells (P : IProgram) (t : IType) (img : Image) : M (List Cell) := do
     let parts ← (fs.zip ly.fields).mapM fun ((_, u), off) => do
       cells P u (cut img off (← size P u))
     pure parts.flatten
-  | _ => pure [← scalarOf img]
+  | _ => pure [← scalarAs t img]
 
 /-- Run `main` with no arguments. -/
 def run (P : IProgram) (fuel : Nat := 100000) : Outcome :=

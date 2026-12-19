@@ -29,7 +29,7 @@ def oracle : Oracle String LTy where
     | _ => false
   droppable _ := false
   dependedOn _ _ := false
-  destructible _ := true
+  destructible _ _ := true
   complete _ := true
   erasable _ := false
 

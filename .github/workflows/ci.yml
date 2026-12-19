@@ -76,7 +76,20 @@ jobs:
           echo "core dumps were: $(cat /proc/sys/kernel/core_pattern), limit $(ulimit -c)"
           sudo sysctl -q -w kernel.core_pattern=core
           ulimit -c 0
-          cargo nextest run --workspace --profile ci
+          # The full library replay runs separately below, exactly once.
+          cargo nextest run --workspace --profile ci -E 'not (package(proverb-elab) & test(=filled_library_and_source_clients_replay_without_search))'
+      - name: Replay filled standard library and source clients without proof search
+        if: steps.validation.outputs.skip_implementation != 'true'
+        working-directory: ${{ steps.validation.outputs.root }}/compiler
+        run: >-
+          cargo nextest run --workspace --profile ci --no-tests=fail
+          -E 'package(proverb-elab) & test(=filled_library_and_source_clients_replay_without_search)'
+      - name: Replay serialized filled Core without proof search
+        if: steps.validation.outputs.skip_implementation != 'true'
+        working-directory: ${{ steps.validation.outputs.root }}/compiler
+        run: >-
+          cargo nextest run --workspace --profile ci --no-tests=fail
+          -E 'package(proverb-core) & test(=filled_erased_step_replays_in_a_new_store_without_search)'
       - name: Repository checks
         working-directory: compiler
         run: cargo xtask check

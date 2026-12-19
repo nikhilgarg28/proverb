@@ -2524,13 +2524,6 @@ fn elaborate_program_over(
                     sig_holes,
                     unwritten,
                 } = *f;
-                if !sig_holes.is_empty() {
-                    sigs.push(PendingSig {
-                        slot: p.fns.len(),
-                        file: d.file,
-                        holes: sig_holes,
-                    });
-                }
                 prims.extend(ps);
                 for (name, value) in strings {
                     p.statics.push(c::StaticDecl {
@@ -2560,6 +2553,14 @@ fn elaborate_program_over(
                 });
                 if let Some(b) = body {
                     p.bodies.push((name.clone(), b));
+                }
+                // A restatement adapter occupies the preceding slot.
+                if !sig_holes.is_empty() {
+                    sigs.push(PendingSig {
+                        slot: p.fns.len(),
+                        file: d.file,
+                        holes: sig_holes,
+                    });
                 }
                 p.fns.push((name, sig));
             }

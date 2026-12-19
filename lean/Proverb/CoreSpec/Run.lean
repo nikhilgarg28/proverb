@@ -87,6 +87,11 @@ inductive Flow where
 /-- The heap: a block per allocation; a freed block is `none`. -/
 structure Heap where
   blocks : Array (Option (Array Cell)) := #[]
+  /-- The blocks the environment gave (RFC 0082 `env.birth`), with their
+  alignment. Such a block has one cell per byte, and a value at byte offset
+  `o` sits in the cells from `o` (a value has no more cells than bytes). The
+  memory operations reach only these blocks. -/
+  machine : List (Nat × Nat) := []
   /-- Where each static is stored. -/
   statics : List (String × Binding) := []
   fuel : Nat
@@ -178,6 +183,156 @@ def free (l : Loc) : M Unit := do
   match h.blocks[l.block]? with
   | some (some _) => set { h with blocks := h.blocks.set! l.block none }
   | _ => stuck "a free of a freed block"
+
+/-! ## The machine's memory (RFC 0082)
+
+The byte size and alignment of a type, by the backends' rule
+(`CoreSpec.Layout`) at 64-bit pointers, for the memory operations' bounds
+and alignment. -/
+
+def alignUp (n a : Nat) : Nat := (n + a - 1) / a * a
+
+mutual
+
+/-- Fields in order, each at the next multiple of its alignment. -/
+partial def bytesTuple (P : Kernel.Program) (Ts : List Kernel.Ty) : Except Stop (Nat × Nat) := do
+  let mut size := 0
+  let mut align := 1
+  for T in Ts do
+    let (s, a) ← bytesOf P T
+    size := alignUp size a + s
+    align := max align a
+  pure (alignUp size align, align)
+
+/-- The byte size and alignment of a value of a sized type. -/
+partial def bytesOf (P : Kernel.Program) : Kernel.Ty → Except Stop (Nat × Nat)
+  | .int w .. => pure (w / 8, w / 8)
+  | .bool => pure (1, 1)
+  | .char => pure (4, 4)
+  | .float w => pure (w / 8, w / 8)
+  | .ptr _ | .fnPtr .. | .externFn .. => pure (8, 8)
+  | .array T (Len.lit n) => do
+    let (s, a) ← bytesOf P T
+    pure (n * s, if n * s == 0 then 1 else a)
+  | .tuple Ts .. => bytesTuple P Ts
+  | .never | .logical _ => pure (0, 1)
+  | T@(.named n _ _) => do
+    if let some vs := variantsOf P T then
+      let ls ← vs.mapM fun v => bytesTuple P v.2
+      let size := ls.foldl (fun k l => max k l.1) 0
+      let align := ls.foldl (fun k l => max k l.2) 1
+      if P.enums.any (fun d => d.name == n && d.union) then
+        return (alignUp size align, align)
+      if size == 0 then return (4, 4)
+      let start := alignUp 4 align
+      let al := max 4 align
+      return (alignUp (start + size) al, al)
+    match fieldsOf P T with
+    | some fs => bytesTuple P (fs.map (·.2))
+    | none => throw (.stuck s!"no layout for {n}")
+  | _ => throw (.stuck "no byte layout for an unsized, abstract or parameter type")
+
+end
+
+def bytesM (P : Kernel.Program) (T : Kernel.Ty) : M (Nat × Nat) := liftM (bytesOf P T)
+
+/-- `n` values of `T` from byte `l.off` of a block the environment gave:
+the block is live, and the run is inside it and aligned for `T`
+(`mach.model`'s faults). The byte size of one value. -/
+def machineRange (P : Kernel.Program) (T : Kernel.Ty) (l : Loc) (n : Nat) : M Nat := do
+  let h ← get
+  let some al := h.machine.lookup l.block | stuck "a memory operation on memory the environment did not give"
+  let some (some b) := h.blocks[l.block]? | stuck "a memory operation on a retired block"
+  let (size, align) ← bytesM P T
+  if l.off + n * size > b.size then stuck "a memory operation outside its block"
+  if l.off % align != 0 || al % align != 0 then stuck "a memory operation at a misaligned address"
+  pure size
+
+/-- The cells hold a value of `T` (`decode` succeeds): each scalar of the
+right kind, each enum's tag in range, then that variant's payload. -/
+partial def decodes (P : Kernel.Program) : Kernel.Ty → List Cell → Except Stop (Bool × List Cell)
+  | .int .., .int _ :: rest | .float _, .int _ :: rest | .bool, .bool _ :: rest
+  | .char, .char _ :: rest | .ptr _, .ptr .. :: rest => pure (true, rest)
+  | .fnPtr .., .fn .. :: rest | .externFn .., .fn .. :: rest => pure (true, rest)
+  | .never, _ => pure (false, [])
+  | .logical _, cs => pure (true, cs)
+  | .array T (Len.lit n), cs => do
+    let mut rest := cs
+    for _ in [0:n] do
+      let (ok, r) ← decodes P T rest
+      if !ok then return (false, [])
+      rest := r
+    pure (true, rest)
+  | T@(.tuple ..), cs | T@(.named ..), cs => do
+    if let some vs := variantsOf P T then
+      let n ← size P T
+      let .tag i :: payload := cs | return (false, [])
+      let some (_, us) := vs[i]? | return (false, [])
+      let mut rest := payload
+      for U in us do
+        let (ok, r) ← decodes P U rest
+        if !ok then return (false, [])
+        rest := r
+      return (true, cs.drop n)
+    let some fs := fieldsOf P T | throw (.stuck "no layout for a type")
+    let mut rest := cs
+    for (_, U) in fs do
+      let (ok, r) ← decodes P U rest
+      if !ok then return (false, [])
+      rest := r
+    pure (true, rest)
+  | _, _ => pure (false, [])
+
+/-- The integer whose every byte is `b`, of `w` bits. -/
+def repeatByte (b w : Nat) (signed : Bool) : Int :=
+  let u := (List.range (w / 8)).foldl (fun v _ => v * 256 + b) 0
+  if signed && u ≥ 2 ^ (w - 1) then (u : Int) - 2 ^ w else u
+
+/-- The cells of a value of `T` whose every byte is `b`; a cell whose bytes
+are no value of its kind is empty (`write_bytes`). -/
+partial def filled (P : Kernel.Program) (b : Nat) : Kernel.Ty → Except Stop (List Cell)
+  | .int w s _ => pure [.int (repeatByte b w s)]
+  | .float w => pure [.int (repeatByte b w false)]
+  | .bool => pure [if b == 0 then .bool false else if b == 1 then .bool true else .empty]
+  | .char =>
+    let c := (repeatByte b 32 false).toNat
+    pure [if c < 0xD800 ∨ (0xDFFF < c ∧ c < 0x110000) then .char c else .empty]
+  | .ptr _ | .fnPtr .. | .externFn .. => pure [.empty]
+  | .never | .logical _ => pure []
+  | .array T (Len.lit n) => do
+    let one ← filled P b T
+    pure ((List.range n).flatMap fun _ => one)
+  | T@(.tuple ..) | T@(.named ..) => do
+    let n ← size P T
+    if let some vs := variantsOf P T then
+      let t := (repeatByte b 32 false).toNat
+      let some (_, us) := vs[t]? | return List.replicate n .empty
+      let payload ← us.flatMapM (filled P b)
+      return (.tag t :: payload ++ List.replicate (n - 1 - payload.length) .empty)
+    let some fs := fieldsOf P T | throw (.stuck "no layout for a type")
+    fs.flatMapM fun (_, U) => filled P b U
+  | _ => throw (.stuck "no layout for an unsized, abstract or parameter type")
+
+/-- The environment's allocator (RFC 0082 `env.birth`), by C symbol: the
+functions of the C library that give and take back blocks.
+`aligned_alloc(align, size)` gives a fresh block at a power-of-two `align`; `free(p)` retires the
+block `p` starts. -/
+def environment (g : String) (args : List (List Cell)) : M (Option (List Cell)) := do
+  match g, args with
+  | "aligned_alloc", [[.int al], [.int n]] =>
+    if al ≤ 0 || n < 0 then stuck "aligned_alloc of a negative size or alignment"
+    -- C gives blocks only at a power-of-two alignment.
+    if al.toNat &&& (al.toNat - 1) != 0 then stuck "aligned_alloc at an alignment that is not a power of two"
+    let l ← alloc (List.replicate n.toNat .empty)
+    modify fun h => { h with machine := (l.block, al.toNat) :: h.machine }
+    pure (some [.ptr l.block 0])
+  | "free", [[.ptr blk off]] =>
+    let h ← get
+    if !(h.machine.any (·.1 == blk)) || off != 0 then stuck "free of a pointer the allocator did not give"
+    if (h.blocks[blk]?.bind id).isNone then stuck "free of a retired block"
+    free ⟨blk, off⟩
+    pure (some [])
+  | _, _ => pure none
 
 def asNat : List Cell → M Nat
   | [.int v] => if v < 0 then stuck "a negative index" else pure v.toNat
@@ -405,6 +560,61 @@ partial def dropAt (P : Kernel.Program) (b : Binding) : M Unit := do
     dropAt P (.at ⟨l.block, l.off + off⟩ U none)
     off := off + (← sizeM P U)
 
+/-- A memory operation (RFC 0082 `mach.model`) at `T`. A `take` reads as
+a `load` does: what it clears is the ghost record, which does not run. -/
+partial def memOp (P : Kernel.Program) (op : MemOp) (types : List Kernel.Ty) (args : List Binding) :
+    M Flow := do
+  let T :: _ := types | stuck "a memory operation without its type"
+  let ptrAt (b : Binding) : M Loc := do
+    let [.ptr blk off] ← read P b | stuck "a memory operation on a value that is not a pointer"
+    pure ⟨blk, off⟩
+  -- The layout of `T` (`mach.value`): the machine's own, whatever the
+  -- cells of a value are.
+  if op matches .sizeOf | .alignOf then
+    let [] := args | stuck "a layout query with arguments"
+    let (size, align) ← bytesM P T
+    return .ret [.int (if op == .sizeOf then size else align)]
+  let cells ← sizeM P T
+  match op, args with
+  | .load, [p] | .take, [p] => do
+    let l ← ptrAt p
+    let _ ← machineRange P T l 1
+    let cs ← readCells l cells
+    let (ok, _) ← liftM (decodes P T cs)
+    if !ok then stuck "a load of memory that does not hold a value of its type"
+    pure (.ret cs)
+  | .store, [p, v] => do
+    let l ← ptrAt p
+    let _ ← machineRange P T l 1
+    writeCells l (← read P v)
+    pure (.ret [])
+  | .copy, [s, d, n] | .move, [s, d, n] => do
+    let ls ← ptrAt s
+    let ld ← ptrAt d
+    let n ← asNat (← read P n)
+    let size ← machineRange P T ls n
+    let _ ← machineRange P T ld n
+    let len := n * size
+    if op == .copy && ls.block == ld.block && len > 0 &&
+        ls.off < ld.off + len && ld.off < ls.off + len then
+      stuck "a copy between overlapping ranges"
+    writeCells ld (← readCells ls len)
+    pure (.ret [])
+  | .writeBytes, [d, b, n] => do
+    let ld ← ptrAt d
+    let [.int byte] ← read P b | stuck "write_bytes of a value that is not a byte"
+    let n ← asNat (← read P n)
+    let size ← machineRange P T ld n
+    let one ← liftM (filled P byte.toNat T)
+    let one := one ++ List.replicate (size - one.length) .empty
+    writeCells ld ((List.range n).flatMap fun _ => one)
+    pure (.ret [])
+  | .via, [p, _] | .viaMut, [p, _] => do
+    let l ← ptrAt p
+    let _ ← machineRange P T l 1
+    pure (.retPlaces [.at l T none])
+  | _, _ => stuck "a memory operation with the wrong arguments"
+
 /-- Run a function at type arguments with its parameters bound. -/
 partial def callFn (P : Kernel.Program) (g : String) (types : List Kernel.Ty) (args : List Binding) : M Flow := do
   tick
@@ -416,6 +626,10 @@ partial def callFn (P : Kernel.Program) (g : String) (types : List Kernel.Ty) (a
     return .ret []
   -- `abort` (RFC 0080 D24) stops the run.
   if sig.intrinsic == some .abort then throw .abort
+  if let some (.mem op) := sig.intrinsic then
+    return (← memOp P op types args)
+  if sig.cAbi && (P.bodies.lookup g).isNone then
+    if let some cs ← environment g (← args.mapM (read P)) then return .ret cs
   if let some i := sig.intrinsic then
     let .owned R := sig.ret | stuck "a primitive operation that returns places"
     let ins := sig.params.map fun (_, _, t) => normTy P (t.subst ((sig.typeParams.map TyParam.name).zip types) id id)

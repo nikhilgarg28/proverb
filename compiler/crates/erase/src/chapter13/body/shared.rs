@@ -614,6 +614,129 @@ impl Fx<'_, '_> {
         }
     }
 
+    /// A runtime argument of a concrete type, as one operand.
+    fn one_arg(&mut self, t: &Ty, a: &CArg) -> Result<Operand> {
+        let mut out = vec![];
+        self.arg(CMode::Val, t, a, &mut out)?;
+        match out.as_slice() {
+            [Arg::Value(o)] => Ok(o.clone()),
+            _ => Err(unsupported("an argument with no runtime value")),
+        }
+    }
+
+    /// A `Ptr<T>` argument at a type parameter `T`, as a byte pointer
+    /// (`Erase.ptrArg`). In a shared body a `Ptr<T>` is a value of a generic
+    /// type like any other, so it lives behind the address of its bytes:
+    /// this reads the pointer out.
+    fn ptr_arg(&mut self, t: &Ty, a: &CArg) -> Result<Operand> {
+        let src = match a {
+            CArg::Val {
+                o: c::Operand::Copy { p } | c::Operand::Move { p },
+            } => match self.place(p)? {
+                PlaceL::Dyn(l, _) => Some(l),
+                _ => None,
+            },
+            _ => None,
+        };
+        let Some(l) = src else {
+            return self.one_arg(
+                &Ty::Ptr {
+                    target: Box::new(t.clone()),
+                },
+                a,
+            );
+        };
+        let at = self.typed_pointer(l, byte_ptr());
+        let v = self.temp(byte_ptr());
+        self.emit(Stmt::Assign(
+            Place::local(v),
+            Value::Use(Operand::Read(Place::local(at).deref())),
+        ));
+        Ok(Operand::Read(Place::local(v)))
+    }
+
+    /// A memory operation (RFC 0082 `mach.model`) at a type parameter `T` in
+    /// a shared body (`Erase.memDyn`): byte copies of `T`'s size from its
+    /// record. A loaded value goes to the dynamic place `dest`; a stored one
+    /// comes from its dynamic place.
+    fn mem_dyn(
+        &mut self,
+        op: c::MemOp,
+        types: &[Ty],
+        args: &[CArg],
+        dest: Option<Operand>,
+    ) -> Result<Value> {
+        let [t] = types else {
+            return Err(unsupported("a memory operation without its type"));
+        };
+        let (size, align) = self.witness(t)?;
+        // A layout query's result is a concrete `usize`, read from the record.
+        if matches!(op, c::MemOp::SizeOf | c::MemOp::AlignOf) {
+            if dest.is_some() {
+                return Err(unsupported("a layout query into a generic place"));
+            }
+            return Ok(Value::Use(if op == c::MemOp::SizeOf {
+                size
+            } else {
+                align
+            }));
+        }
+        let usize = Ty::Int {
+            width: self.cx.target.pointer_width.bits(),
+            signed: false,
+            size: true,
+        };
+        let u8t = Ty::Int {
+            width: 8,
+            signed: false,
+            size: false,
+        };
+        let bytes = |this: &mut Self, n: &CArg| -> Result<Operand> {
+            let b = this.temp(this.cx.usize_rty());
+            let n = this.one_arg(&usize, n)?;
+            this.emit(Stmt::Assign(
+                Place::local(b),
+                Value::Prim(Op::Mul, Overflow::Wrapping, n, size.clone()),
+            ));
+            Ok(Operand::Read(Place::local(b)))
+        };
+        use c::MemOp as M;
+        match (op, args) {
+            (M::Load | M::Take, [p]) => {
+                let Some(d) = dest else {
+                    return Err(unsupported("a generic result with nowhere to go"));
+                };
+                let p = self.ptr_arg(t, p)?;
+                self.emit(Stmt::CopyBytes(d, p, size));
+            }
+            (M::Store, [p, CArg::Val { o: v }]) => {
+                let src = self.dyn_source(v)?;
+                let p = self.ptr_arg(t, p)?;
+                self.emit(Stmt::CopyBytes(p, Operand::Read(Place::local(src)), size));
+            }
+            (M::Copy, [s, d, n]) => {
+                let d = self.ptr_arg(t, d)?;
+                let s = self.ptr_arg(t, s)?;
+                let n = bytes(self, n)?;
+                self.emit(Stmt::CopyBytes(d, s, n));
+            }
+            (M::Move, [s, d, n]) => {
+                let d = self.ptr_arg(t, d)?;
+                let s = self.ptr_arg(t, s)?;
+                let n = bytes(self, n)?;
+                self.emit(Stmt::MoveBytes(d, s, n));
+            }
+            (M::WriteBytes, [d, b, n]) => {
+                let d = self.ptr_arg(t, d)?;
+                let b = self.one_arg(&u8t, b)?;
+                let n = bytes(self, n)?;
+                self.emit(Stmt::SetBytes(d, b, n));
+            }
+            _ => return Err(unsupported("a memory operation with the wrong operands")),
+        }
+        Ok(Value::Use(Operand::Unit))
+    }
+
     /// Write operand `o` of type `t` at `at` bytes past the address in `l`.
     fn write_part(&mut self, l: LocalId, at: Operand, t: &Ty, o: &c::Operand) -> Result<()> {
         if self.is_dyn(t) {
@@ -951,6 +1074,9 @@ impl Fx<'_, '_> {
                     let l = self.dyn_source(o)?;
                     return Ok(Some(self.drop_dyn(l, t)?));
                 }
+                if let Some(c::Intrinsic::Mem { op }) = sig.intrinsic {
+                    return self.mem_dyn(op, &types, args, dest).map(Some);
+                }
                 if sig.intrinsic.is_some() {
                     return Err(unsupported("a primitive operation at a type parameter"));
                 }
@@ -1027,6 +1153,24 @@ impl Fx<'_, '_> {
         };
         let start = self.stmts.len();
         let sig = &shared_sig(self.cx, self.read_sig(g))?;
+        // `via`, `via_mut` at a type parameter: the dynamic place at the
+        // pointer.
+        if matches!(
+            sig.intrinsic,
+            Some(c::Intrinsic::Mem {
+                op: c::MemOp::Via | c::MemOp::ViaMut
+            })
+        ) {
+            let (Some(t), Some(p)) = (types.first(), args.first()) else {
+                return Err(unsupported("via without its pointer"));
+            };
+            let r = self.temp(byte_ptr());
+            let v = self.ptr_arg(t, p)?;
+            self.emit(Stmt::Assign(Place::local(r), Value::Use(v)));
+            self.flush(start, out);
+            self.names.insert(x.to_string(), Bind::Dyn(r, t.clone()));
+            return Ok(true);
+        }
         let FnResult::Places { components: decl } = &sig.ret else {
             return Err(unsupported("a hold of a call that yields no place"));
         };
