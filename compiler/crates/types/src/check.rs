@@ -4913,9 +4913,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return;
         };
         let function = &self.cx.sigs.fns[target.0 as usize];
-        if function.permission_outputs().next().is_none() {
-            return;
-        }
         let declaration = self.cx.reader.node(function.file, function.node);
         let text = self.cx.reader.text(function.file);
         let bindings = if let Some(named) = list.child(K::NamedPerms) {
@@ -4940,14 +4937,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .map(|node| (node.kind() == K::Ident).then_some(node))
                 .collect()
         };
-        let locals = function
-            .permission_outputs()
-            .filter_map(|(_, entry)| {
-                Some((
-                    entry.position,
-                    bindings.get(entry.position).copied().flatten()?,
-                    Some(self.tys.subst(entry.ty, types)),
-                ))
+        // Keep declaration positions, including skipped proofs. A value
+        // return has only immediate postconditions. Accessors may also
+        // have release-time obligations, which cannot be named here.
+        let locals = crate::items::contract_entries(declaration, K::Gives)
+            .enumerate()
+            .filter_map(|(position, entry)| {
+                let name = bindings.get(position).copied().flatten()?;
+                let ty = if entry.child(K::ProofType).is_some() && function.ret_mode == Mode::Val {
+                    None
+                } else {
+                    let (_, output) = function
+                        .permission_outputs()
+                        .find(|(_, e)| e.position == position)?;
+                    Some(self.tys.subst(output.ty, types))
+                };
+                Some((position, name, ty))
             })
             .collect::<Vec<_>>();
         for (position, name, ty) in locals {

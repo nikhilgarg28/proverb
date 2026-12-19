@@ -25,3 +25,21 @@ error[P0323]: `x + x` is a call of a library member, which takes its proof in th
    = `by` gives the proof of a built-in operation on built-in types
 help: write the member call and pass the proof by name, as `x.add(x) # {bound: h}`
 
+error[P0206]: more than one declared bound of `T` supplies `+`
+  --> app/main.prvb:45:78
+   |
+45 | fn both<T: Add<u32, Output = u32> + Add<u64, Output = u64>>(x: T) -> u32 { x + 1 }
+   |                                                                              ^ `+` on `T`
+   |
+   = `+` on a value of a generic type calls `add` of `std::ops::Add`
+help: specify the operand type or call the member with a qualified path, as `<T as Add<..>>::add`
+
+error[P0206]: no declared bound of `T` supplies `+` with right operand `bool`
+  --> app/main.prvb:46:78
+   |
+46 | fn miss<T: Add<u32, Output = u32> + Add<u64, Output = u64>>(x: T) -> u32 { x + true }
+   |                                                                              ^ `+` on `T`
+   |
+   = `+` on a value of a generic type calls `add` of `std::ops::Add`
+help: use a supported operand or add the bound `T: Add<bool>`
+
