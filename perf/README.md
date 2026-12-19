@@ -936,3 +936,38 @@ functions. The test calls through the second method. The gate accounts
 separately for header exports, bodies and top-level selection groups.
 Every warm edit must revisit one body per target in typing, elaboration and
 Core. Use at least six functions. By default the compiler reads the file from disk. Use `--ranges` to send the changed method body in memory.
+
+## Incremental regression suite
+
+Run from the repository root on Linux x86-64 with LLVM 19 on the linker
+and loader paths. The Rust integration tests also build the command used
+by the Python checks.
+
+```sh
+(cd compiler && cargo test --release --locked -p proverb-driver --features jitter --test build_commands -- chapter13_live_ chapter13_kv_ chapter13_jitter_ warm_source_ --test-threads=2)
+python3 perf/incremental.py compiler/target/release/proverb
+```
+
+The `incremental` CI job enables the optional KV and Jitter paths.
+The Rust tests cover cross-process replay, proof dependencies, unselected
+bodies, rejected inputs, recovery, source ranges, method lookup, native
+reuse and execution. The Python suite exercises the same release binary
+through AOT and Jitter. Every request checks its guest result. A separate
+verification pass compares with fresh compilation across edits that move
+positions, change calls, reverse declarations and edit methods.
+
+Work budgets run on warm requests. They check the production and test
+targets separately. A repeated unchanged request must reuse its work.
+Changing a leaf, caller, generic edge, predicate, signature, static or many
+bodies has a distinct budget. The native budget permits the first use of
+a newly reached callee. Returning to the previous callee must reuse it.
+Callbacks in untaken branches must stay lazy. The position checks bound
+translated rows, reject a bulk copy and require one replacement region
+for repeated edits to one function. Sizes 127 and 2,048 exercise selection
+boundaries and multiple pages. File-backed and revision-relative updates
+are both covered.
+
+Use `session.py` directly with the failing workload and inspect its JSON
+records. Compare measurements on an idle machine with alternating baseline
+and candidate requests. CI gates deterministic work counts. The log tracks
+wall time separately, including costs outside instrumented stages.
