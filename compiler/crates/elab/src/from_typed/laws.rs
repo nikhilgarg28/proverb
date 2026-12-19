@@ -131,9 +131,14 @@ pub(super) fn concrete_entries(
             }) else {
                 continue;
             };
-            let name = format!("$c{n}.{}", interface.rsplit("::").next().unwrap_or(interface));
+            let name = format!(
+                "$c{n}.{}",
+                interface.rsplit("::").next().unwrap_or(interface)
+            );
             for (e, prop, proof) in literal_entries(k, st, l, &name, interface, &w) {
-                let prop = written.iter().fold(read_projections(&prop), |p, (x, y)| replace(&p, x, y));
+                let prop = written
+                    .iter()
+                    .fold(read_projections(&prop), |p, (x, y)| replace(&p, x, y));
                 out.push((e, prop, proof));
             }
         }
@@ -171,7 +176,10 @@ fn literal_entries(
     if f != format!("{name}.mk") || xs.len() < count {
         return out;
     }
-    let params: Vec<c::TmTree> = xs[..xs.len() - count].iter().map(|p| (*p).clone()).collect();
+    let params: Vec<c::TmTree> = xs[..xs.len() - count]
+        .iter()
+        .map(|p| (*p).clone())
+        .collect();
     let Some(fields) = fields(k, st, l, name, &params) else {
         return out;
     };
@@ -190,7 +198,9 @@ fn literal_entries(
 fn size(t: &c::TmTree) -> usize {
     match t {
         c::TmTree::App { f, a } => 1 + size(f) + size(a),
-        c::TmTree::Pi { domain, body } | c::TmTree::Lam { domain, body } => 1 + size(domain) + size(body),
+        c::TmTree::Pi { domain, body } | c::TmTree::Lam { domain, body } => {
+            1 + size(domain) + size(body)
+        }
         _ => 1,
     }
 }
@@ -201,7 +211,10 @@ fn size(t: &c::TmTree) -> usize {
 fn relations(t: &c::TmTree, depth: u32, out: &mut Vec<(c::TmTree, c::TmTree)>) {
     if let Some((r, a, _)) = binary(t)
         && spine(r).is_some_and(|(name, _, _)| name.ends_with("::equiv"))
-        && let (Some(r), Some(a)) = (super::holes::unshift(r, depth), super::holes::unshift(a, depth))
+        && let (Some(r), Some(a)) = (
+            super::holes::unshift(r, depth),
+            super::holes::unshift(a, depth),
+        )
         && !out.iter().any(|(s, _)| *s == r)
     {
         out.push((r, a));
@@ -448,7 +461,10 @@ impl Laws {
     }
 
     pub(super) fn is_empty(&self) -> bool {
-        self.exact.is_empty() && self.refl.is_empty() && self.symm.is_empty() && self.trans.is_empty()
+        self.exact.is_empty()
+            && self.refl.is_empty()
+            && self.symm.is_empty()
+            && self.trans.is_empty()
     }
 
     /// Whether a goal rule can apply to `goal`: it is `R a b` for a
@@ -465,7 +481,12 @@ impl Laws {
     /// The facts one known fact `(p, t)` gives by the laws: `a === b`
     /// from `a == b` and `!(a == b)` from `!(a === b)` by `exact`, and
     /// `!(a === b)` from `!(a == b)` by `refl`.
-    pub(super) fn facts_of(&self, p: &c::TmTree, t: &c::TmTree, out: &mut Vec<(c::TmTree, c::TmTree)>) {
+    pub(super) fn facts_of(
+        &self,
+        p: &c::TmTree,
+        t: &c::TmTree,
+        out: &mut Vec<(c::TmTree, c::TmTree)>,
+    ) {
         let var = |x: &str| c::TmTree::Var { x: x.to_string() };
         if let Some((r, a, b)) = binary(t) {
             for (e, er, ty) in &self.exact {
@@ -539,7 +560,10 @@ impl Laws {
         let var = |x: &str| c::TmTree::Var { x: x.to_string() };
         let fact = |a: &c::TmTree, b: &c::TmTree| {
             let want = c::tree::apps(r.clone(), [a.clone(), b.clone()]);
-            known.iter().find(|(_, t)| *t == want).map(|(p, _)| p.clone())
+            known
+                .iter()
+                .find(|(_, t)| *t == want)
+                .map(|(p, _)| p.clone())
         };
         let symm = self.symm.iter().find(|(_, s)| s == r).map(|(e, _)| e);
         // `R a b` from a fact in either direction
@@ -574,7 +598,10 @@ impl Laws {
                     continue;
                 }
                 if let (Some(h1), Some(h2)) = (either(x, m), either(m, y)) {
-                    return Some(c::tree::apps(var(e), [x.clone(), m.clone(), y.clone(), h1, h2]));
+                    return Some(c::tree::apps(
+                        var(e),
+                        [x.clone(), m.clone(), y.clone(), h1, h2],
+                    ));
                 }
             }
         }
@@ -583,7 +610,15 @@ impl Laws {
                 continue;
             }
             if let Some(q) = equal(&c::tree::eq(ty.clone(), x.clone(), y.clone())) {
-                return Some(transport(ty, r, x, y, &c::tree::app(var(e), x.clone()), &q, 0));
+                return Some(transport(
+                    ty,
+                    r,
+                    x,
+                    y,
+                    &c::tree::app(var(e), x.clone()),
+                    &q,
+                    0,
+                ));
             }
         }
         None
@@ -593,9 +628,7 @@ impl Laws {
 /// `!p` as `p`.
 fn not(t: &c::TmTree) -> Option<&c::TmTree> {
     match t {
-        c::TmTree::Pi { domain, body }
-            if matches!(&**body, c::TmTree::Const { name, .. } if name == "False") =>
-        {
+        c::TmTree::Pi { domain, body } if matches!(&**body, c::TmTree::Const { name, .. } if name == "False") => {
             Some(domain)
         }
         _ => None,
@@ -643,7 +676,10 @@ fn transport(
 pub(super) fn law_groups(st: &Store, impls: &[&c::Impl]) -> Vec<(Vec<String>, Vec<String>)> {
     let mut groups: Vec<(String, Vec<String>, Vec<String>)> = vec![];
     for m in impls {
-        if ![PARTIAL, EQUIV, EXACT].iter().any(|i| trait_of(i) == m.r#trait) {
+        if ![PARTIAL, EQUIV, EXACT]
+            .iter()
+            .any(|i| trait_of(i) == m.r#trait)
+        {
             continue;
         }
         // the head, its parameters named by position
@@ -651,7 +687,14 @@ pub(super) fn law_groups(st: &Store, impls: &[&c::Impl]) -> Vec<(Vec<String>, Ve
             .type_params
             .iter()
             .enumerate()
-            .map(|(i, q)| (q.name.clone(), c::Ty::Param { name: format!("${i}") }))
+            .map(|(i, q)| {
+                (
+                    q.name.clone(),
+                    c::Ty::Param {
+                        name: format!("${i}"),
+                    },
+                )
+            })
             .collect();
         let key = format!("{:?}", m.ty.subst_types(&sigma));
         let witness = c::tree::tree(st, m.witness);
@@ -661,7 +704,11 @@ pub(super) fn law_groups(st: &Store, impls: &[&c::Impl]) -> Vec<(Vec<String>, Ve
             .map(str::to_owned)
             .collect();
         let relations: Vec<String> = if m.r#trait == trait_of(PARTIAL) {
-            members.iter().filter(|n| n.ends_with("::equiv")).cloned().collect()
+            members
+                .iter()
+                .filter(|n| n.ends_with("::equiv"))
+                .cloned()
+                .collect()
         } else {
             vec![]
         };
@@ -684,12 +731,19 @@ pub(super) fn law_groups(st: &Store, impls: &[&c::Impl]) -> Vec<(Vec<String>, Ve
 /// members of each law group added to the uses of a definition that names
 /// the group's relation, outside the group, where the member does not
 /// itself come to use that definition.
-pub(super) fn order_after_laws(uses: &mut [(String, std::collections::BTreeSet<String>)], groups: &[(Vec<String>, Vec<String>)]) {
+pub(super) fn order_after_laws(
+    uses: &mut [(String, std::collections::BTreeSet<String>)],
+    groups: &[(Vec<String>, Vec<String>)],
+) {
     use std::collections::{BTreeMap, BTreeSet};
     if groups.is_empty() {
         return;
     }
-    let index: BTreeMap<String, usize> = uses.iter().enumerate().map(|(i, (n, _))| (n.clone(), i)).collect();
+    let index: BTreeMap<String, usize> = uses
+        .iter()
+        .enumerate()
+        .map(|(i, (n, _))| (n.clone(), i))
+        .collect();
     // whether `from` comes to use `to`
     let reaches = |uses: &[(String, BTreeSet<String>)], from: usize, to: &str| {
         let mut seen = BTreeSet::new();
@@ -783,7 +837,10 @@ fn read_projections(t: &c::TmTree) -> c::TmTree {
 fn beta(f: c::TmTree, a: c::TmTree) -> c::TmTree {
     match f {
         c::TmTree::Lam { body, .. } => super::holes::instantiate(&body, &a),
-        f => c::TmTree::App { f: Box::new(f), a: Box::new(a) },
+        f => c::TmTree::App {
+            f: Box::new(f),
+            a: Box::new(a),
+        },
     }
 }
 

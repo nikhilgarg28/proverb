@@ -983,13 +983,13 @@ impl Types<'_> {
             None => match &scrutinee.kind {
                 t::ExprKind::Use { place, .. } => match &place.kind {
                     t::ExprKind::Model(inner) => named_local(inner).filter(|x| {
-                        s.local_at(*x).is_some()
-                            && self.term(scrutinee, s).ok() == s.local_at(*x)
+                        s.local_at(*x).is_some() && self.term(scrutinee, s).ok() == s.local_at(*x)
                     }),
                     _ => None,
                 },
-                t::ExprKind::Model(inner) => named_local(inner)
-                    .filter(|x| s.local_at(*x).is_some() && self.term(scrutinee, s).ok() == s.local_at(*x)),
+                t::ExprKind::Model(inner) => named_local(inner).filter(|x| {
+                    s.local_at(*x).is_some() && self.term(scrutinee, s).ok() == s.local_at(*x)
+                }),
                 _ => None,
             },
         };
@@ -2371,7 +2371,10 @@ impl Types<'_> {
             args.push(match r {
                 t::ImplRef::Impl {
                     path, args, impls, ..
-                } => self.witness_selected(node, self.d.path_of(*path), args, impls, None)?.0,
+                } => {
+                    self.witness_selected(node, self.d.path_of(*path), args, impls, None)?
+                        .0
+                }
                 t::ImplRef::Bound(by, ty) => self.bound_witness(node, by, *ty, None)?.1,
                 _ => {
                     return unsupported(node, "a supertrait met by a built-in implementation");

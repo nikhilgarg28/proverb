@@ -1,0 +1,14 @@
+//~ question: Does a runtime `eq` over a two-field variant prove its contract from the fields' comparisons?
+//~ spec: logic.hole.fact
+//~ rfc: 0084
+
+use std::logical::PartialEquiv;
+use std::cmp::PartialEq;
+#[derive(Model(derive(PartialEquiv)))]
+enum E { One(u8, u8) }
+impl PartialEq for E {
+  fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
+    match &self { E::One(a0, a1) => match &other { E::One(b0, b1) => PartialEq::eq(&a0, &b0) && PartialEq::eq(&a1, &b1) } }
+  }
+}
+fn main() {}

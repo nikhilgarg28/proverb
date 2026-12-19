@@ -1379,7 +1379,8 @@ fn solve_reporting(
         if laws.concerns(&goal) {
             // the known facts only: the full search comes after
             let known = facts(st, l);
-            let mut equal = |eq: &c::TmTree| known.iter().find(|(_, t)| t == eq).map(|(p, _)| p.clone());
+            let mut equal =
+                |eq: &c::TmTree| known.iter().find(|(_, t)| t == eq).map(|(p, _)| p.clone());
             if let Some(p) = laws.goal(&goal, &known, &mut equal) {
                 return Some(p);
             }
@@ -2699,6 +2700,9 @@ fn derive_reporting(
     {
         return Some(t);
     }
+    if let Some(t) = open_matches(k, st, l, goal) {
+        return Some(t);
+    }
     // A computed proof of a closed goal is checked here: `compute`
     // proposes the decider's proof whatever the decider returns.
     if closed(goal)
@@ -3822,6 +3826,124 @@ pub(super) fn spine(t: &c::TmTree) -> Option<(&str, &[u32], Vec<&c::TmTree>)> {
         c::TmTree::Const { name, levels } => Some((name, levels, args)),
         _ => None,
     }
+}
+
+/// The goal under the opened match facts. A fact that is a `match` on
+/// a value the enclosing cases matched (a relation's body, read on
+/// `self` where `self` is `V(a0, a1)`) is moved to that value and
+/// restated as the arm it computes to, by iota alone: no definition is
+/// opened (`logic.hole.fact`). The restated fact's proof is the moved
+/// fact, which conversion accepts. A match still stuck on a value
+/// computes nothing. One round only: opened facts are not opened again.
+fn open_matches(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::TmTree,
+) -> Option<c::TmTree> {
+    if l.iter().any(|(x, _)| x.starts_with("$open.")) {
+        return None;
+    }
+    let mut opened = Vec::new();
+    // the values the enclosing cases matched (`self` is `V(a0, a1)`)
+    let eqs = case_values(st, l);
+    for (x, a) in l {
+        let Some(p) = prop_of(st, a) else { continue };
+        if !spine(&p).is_some_and(|(h, _, _)| h.ends_with(".rec")) {
+            continue;
+        }
+        let (p, pf) = along_values(&p, c::tree::var(x), &eqs);
+        let mut t = p.clone();
+        while spine(&t).is_some_and(|(h, _, _)| h.ends_with(".rec"))
+            && let Some(r) = reduce_head(k, st, l, &t)
+        {
+            t = r;
+        }
+        // a snapshot's payload, read off the pair it is written as
+        let t = pair_parts(&t);
+        // a match left stuck on its value does not compute
+        if (t != p || pf != c::tree::var(x))
+            && !spine(&t).is_some_and(|(h, _, _)| h.ends_with(".rec"))
+        {
+            opened.push((format!("$open.{}", opened.len()), t, pf));
+        }
+    }
+    if opened.is_empty() {
+        return None;
+    }
+    let mut inner = l.to_vec();
+    for (x, f, _) in &opened {
+        inner.push((x.clone(), prop(st, f)));
+    }
+    let mut p = solve_t(k, st, &inner, goal)?;
+    for (x, f, pf) in opened.iter().rev() {
+        p = c::TmTree::LetE {
+            ty: Box::new(f.clone()),
+            value: Box::new(pf.clone()),
+            body: Box::new(super::binding::var(p, x)?),
+        };
+    }
+    Some(p)
+}
+
+/// `t` with each `PSigma.fst`/`PSigma.snd` of a written pair read as the
+/// part it projects (iota on the pair; conversion agrees).
+fn pair_parts(t: &c::TmTree) -> c::TmTree {
+    let t = match t {
+        c::TmTree::App { f, a } => c::TmTree::App {
+            f: Box::new(pair_parts(f)),
+            a: Box::new(pair_parts(a)),
+        },
+        c::TmTree::Pi { domain, body } => c::TmTree::Pi {
+            domain: Box::new(pair_parts(domain)),
+            body: Box::new(pair_parts(body)),
+        },
+        c::TmTree::Lam { domain, body } => c::TmTree::Lam {
+            domain: Box::new(pair_parts(domain)),
+            body: Box::new(pair_parts(body)),
+        },
+        t => return t.clone(),
+    };
+    if let Some((which @ ("PSigma.fst" | "PSigma.snd"), _, args)) = spine(&t)
+        && let [_, _, m] = args.as_slice()
+        && let Some(("PSigma.mk", _, parts)) = spine(m)
+        && let [_, _, x, y] = parts.as_slice()
+    {
+        return if which == "PSigma.fst" {
+            (*x).clone()
+        } else {
+            (*y).clone()
+        };
+    }
+    t
+}
+
+/// `p`, with proof `pf`, moved along the equations `eqs` it names, as
+/// [`along`] moves a fact; an equation whose value sits inside a proof is
+/// left alone.
+fn along_values(p: &c::TmTree, pf: c::TmTree, eqs: &[Equation]) -> (c::TmTree, c::TmTree) {
+    let (mut cur, mut pf) = (p.clone(), pf);
+    for _ in 0..eqs.len() {
+        let mut again = false;
+        for e in eqs {
+            let Some(at) = abstract_outside_proofs(&cur, &e.call, 0) else {
+                continue;
+            };
+            if at == cur {
+                continue;
+            }
+            let Some(body) = abstract_outside_proofs(&cur, &e.call, 1) else {
+                continue;
+            };
+            pf = forward(&e.ty, &e.call, &e.to, &e.h, body, pf);
+            cur = super::holes::instantiate(&at, &e.to);
+            again = true;
+        }
+        if !again {
+            break;
+        }
+    }
+    (cur, pf)
 }
 
 /// `Eq.refl.{1} Bool b`, the certificate that a decider returned `b`.

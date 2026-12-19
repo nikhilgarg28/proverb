@@ -271,7 +271,10 @@ impl Env {
     /// The name Core gives the trait `path`: the prelude's, for one bound
     /// to it by language item.
     pub fn core_trait(&self, path: &str) -> String {
-        self.bound.get(path).cloned().unwrap_or_else(|| path.to_string())
+        self.bound
+            .get(path)
+            .cloned()
+            .unwrap_or_else(|| path.to_string())
     }
 
     /// The theorem `forall n, pow(2, n) = pow2(n)` ([`pow2_lemma`]), where
@@ -1954,7 +1957,11 @@ fn elaborate_with_reads(
             let inductive = match iface {
                 Some(i) => {
                     let fields = i.members.clone();
-                    Some(tys.inductive_with(&i.name, &i.param_domains(), vec![("mk".into(), fields)])?)
+                    Some(tys.inductive_with(
+                        &i.name,
+                        &i.param_domains(),
+                        vec![("mk".into(), fields)],
+                    )?)
                 }
                 None => None,
             };
@@ -2344,7 +2351,11 @@ fn where_super_dict(
         };
         let field = where_field(k);
         let idx = ti.members.iter().position(|(n, _)| *n == field)?;
-        let laws: Vec<bool> = ti.members.iter().map(|(n, _)| ti.laws.contains(n)).collect();
+        let laws: Vec<bool> = ti
+            .members
+            .iter()
+            .map(|(n, _)| ti.laws.contains(n))
+            .collect();
         // the supertrait's parameters are the same variables here
         let vals: Vec<c::TmTree> = ti
             .params
@@ -2394,7 +2405,10 @@ fn iface_supers(env: &Env, path: &str, iface: &mut Interface) -> Option<()> {
         chosen.push(s.to_string());
     }
     let mut chosen = vec![];
-    for s in closure.iter().filter(|s| env.interfaces.contains_key(s.as_str())) {
+    for s in closure
+        .iter()
+        .filter(|s| env.interfaces.contains_key(s.as_str()))
+    {
         let x = c::kernel::dict_name("Self", &env.core_trait(s));
         if iface.members.iter().any(|(_, ty)| ty.any_var(&|v| v == x)) {
             add(env, s, &mut chosen);
@@ -2412,7 +2426,9 @@ fn iface_supers(env: &Env, path: &str, iface: &mut Interface) -> Option<()> {
             c::tree::c(&si.name, &[]),
             std::iter::once(me.clone()).chain(si.super_dicts_at(env, "Self")),
         );
-        iface.params.push(c::kernel::dict_name("Self", &env.core_trait(&s)));
+        iface
+            .params
+            .push(c::kernel::dict_name("Self", &env.core_trait(&s)));
         iface.supers.push((s, ty));
     }
     Some(())
@@ -2822,7 +2838,12 @@ fn fill_definitions(
         .chain(pending.iter().map(|d| d.name.as_str()));
     let mut order = order::AdmissionOrder::new(names, ready.len());
     let owned = |name: &str, used: BTreeSet<&str>| {
-        (name.to_owned(), used.into_iter().map(str::to_owned).collect::<BTreeSet<String>>())
+        (
+            name.to_owned(),
+            used.into_iter()
+                .map(str::to_owned)
+                .collect::<BTreeSet<String>>(),
+        )
     };
     let mut uses: Vec<(String, BTreeSet<String>)> = vec![];
     for d in &ready {
@@ -4001,7 +4022,11 @@ impl Types<'_> {
         interface: t::PathId,
     ) -> R<c::Ty> {
         if self.d.langs.iter().any(|(id, name)| {
-            *id == interface && matches!(name.as_str(), "logic.partial_equiv" | "logic.equiv" | "logic.exact_equiv")
+            *id == interface
+                && matches!(
+                    name.as_str(),
+                    "logic.partial_equiv" | "logic.equiv" | "logic.exact_equiv"
+                )
         }) {
             match self.d.ty(id) {
                 t::Ty::Assoc { r#trait, args, .. }
