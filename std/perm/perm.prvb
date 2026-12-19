@@ -8,21 +8,28 @@ use std::logical::{Nat, Snap};
 // builds one, and `start` builds them once for the entry (RFC 0080 D7).
 #[attr(Lang { item: "root.abort" })]
 #[derive(Phantom)]
-pub struct Abort { _seal: () }
+pub struct Abort {
+    _seal: (),
+}
 
 #[attr(Lang { item: "root.heap" })]
 #[derive(Phantom)]
-pub struct Heap { _seal: () }
+pub struct Heap {
+    _seal: (),
+}
 
 #[attr(Lang { item: "root.globals" })]
 #[derive(Phantom)]
-pub struct Globals { _seal: () }
+pub struct Globals {
+    _seal: (),
+}
 
 // The entry's grant (`fn.entry.roots`): the program's entry receives the
 // roots from here, once, before `main` runs.
 #[attr(Lang { item: "start" })]
 #[attr(Erase)]
-pub trusted "Start grants the roots once, to the entry" fn start() -> (Abort, Heap, Globals);
+pub trusted "Start grants the roots once, to the entry"
+fn start() -> (Abort, Heap, Globals);
 
 #[attr(Lang { item: "fungible" })]
 pub trait Fungible {
@@ -30,77 +37,103 @@ pub trait Fungible {
 }
 
 impl Fungible for () {
-    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }
+    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) {
+        _
+    }
 }
 
 impl Fungible for Abort {
-    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }
+    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) {
+        _
+    }
 }
 
 impl Fungible for Heap {
-    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }
+    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) {
+        _
+    }
 }
 
 impl Fungible for Globals {
-    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }
+    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) {
+        _
+    }
 }
 
 #[attr(Lang { item: "charter" })]
 pub trait Charter: Logical {
     logic fn join(a: Self, b: Self) -> Self;
+
     logic fn valid(a: Self) -> Prop;
+
     logic fn empty() -> Self;
 
     logic fn comm(a: Self, b: Self) -> @(Self::join(a, b) === Self::join(b, a));
-    logic fn assoc(a: Self, b: Self, c: Self)
-        -> @(Self::join(Self::join(a, b), c) === Self::join(a, Self::join(b, c)));
+
+    logic fn assoc(a: Self, b: Self, c: Self) -> @(
+        Self::join(Self::join(a, b), c) === Self::join(a, Self::join(b, c))
+    );
+
     logic fn unit(a: Self) -> @(Self::join(a, Self::empty()) === a);
-    logic fn valid_part(a: Self, b: Self, v: @(Self::valid(Self::join(a, b))))
-        -> @(Self::valid(a));
+
+    logic fn valid_part(a: Self, b: Self, v: @(Self::valid(Self::join(a, b)))) -> @(Self::valid(a));
+
     logic fn valid_empty() -> @(Self::valid(Self::empty()));
 }
 
 #[derive(Logical, Copy)]
 #[attr(Lang { item: "asset" })]
-pub struct Asset<C: ?Discard + Charter> { key: Nat }
+pub struct Asset<C: ?Discard + Charter> {
+    key: Nat,
+}
 
 // A deed: the exclusive claim to `stake` at `asset` (`perm.struct`). It
 // holds nothing at run time, and only this module builds one, through the
 // trusted functions below. Dropping one gives up the claim, which is safe
 // (RFC 0080 D25).
 #[derive(Phantom)]
-pub struct Deed<C: ?Discard + Charter, asset: Asset<C>, stake: C> { _seal: () }
+pub struct Deed<C: ?Discard + Charter, asset: Asset<C>, stake: C> {
+    _seal: (),
+}
 
 impl<C: ?Discard + Charter, prior: Asset<C>, old: C> Deed<C, prior, old> {
     #[attr(Erase)]
-    pub trusted "Create supplies a fresh asset" fn create(
-        stake: C, valid: @(C::valid(stake))
-    ) -> (at: Asset<C>, deed: Deed<C, at, stake>);
+    pub trusted "Create supplies a fresh asset"
+    fn create(stake: C, valid: @(C::valid(stake))) -> (at: Asset<C>, deed: Deed<C, at, stake>);
 
     #[attr(Erase)]
-    pub trusted "Validate proves validity of the borrowed charter stake" fn validate(
-        deed: &Deed<C, prior, old>
-    ) -> @(C::valid(old));
+    pub trusted "Validate proves validity of the borrowed charter stake"
+    fn validate(deed: &Deed<C, prior, old>) -> @(C::valid(old));
 
     #[attr(Erase)]
-    pub trusted "Split separates a combined stake" fn split(
-        a: C, b: C, deed: Deed<C, prior, old>
-    ) -> (left: Deed<C, prior, a>, right: Deed<C, prior, b>)
+    pub trusted "Split separates a combined stake"
+    fn split(a: C, b: C, deed: Deed<C, prior, old>) -> (
+        left: Deed<C, prior, a>,
+        right: Deed<C, prior, b>,
+    )
         needs(whole: @(old === C::join(a, b)));
 
     #[attr(Erase)]
-    pub trusted "Join combines two owned stakes at one asset" fn join<other: C>(
-        first: Deed<C, prior, old>, second: Deed<C, prior, other>
-    ) -> (j: C, jt: @(j === C::join(old, other)), deed: Deed<C, prior, j>);
+    pub trusted "Join combines two owned stakes at one asset"
+    fn join<other: C>(first: Deed<C, prior, old>, second: Deed<C, prior, other>) -> (
+        j: C,
+        jt: @(j === C::join(old, other)),
+        deed: Deed<C, prior, j>,
+    );
 
     #[attr(Erase)]
-    pub trusted "Update preserves validity for every frame" fn update(
-        deed: Deed<C, prior, old>, stake: C,
-        frame: @(forall |f: C| C::valid(C::join(old, f)) ==> C::valid(C::join(stake, f)))
+    pub trusted "Update preserves validity for every frame"
+    fn update(
+        deed: Deed<C, prior, old>,
+        stake: C,
+        frame: @(forall |f: C| C::valid(C::join(old, f)) ==> C::valid(C::join(stake, f))),
     ) -> Deed<C, prior, stake>;
 
     #[attr(Erase)]
-    pub trusted "Validate-two proves the join of distinct borrowed stakes valid" fn validate_two<other: C>(
-        first: &Deed<C, prior, old>, second: &Deed<C, prior, other>, distinct: @(old !== other)
+    pub trusted "Validate-two proves the join of distinct borrowed stakes valid"
+    fn validate_two<other: C>(
+        first: &Deed<C, prior, old>,
+        second: &Deed<C, prior, other>,
+        distinct: @(old !== other),
     ) -> @(C::valid(C::join(old, other)));
 }
