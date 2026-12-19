@@ -58,3 +58,27 @@ the database, route every client through that service and test competing
 processes through it. Run the same conformance suite with a forced flush
 before reopening and after compaction. The host owns database handles
 throughout. Forked tests continue to ask the host for artifacts.
+
+### Shard routing and readiness
+
+[Gravel PR 2](https://github.com/nikhilgarg28/gravel/pull/2) at
+`4fab684` exposes a borrowed `ShardClient`. A local checkout passed
+a direct-channel smoke test with four callers, eight shards and 256
+32-byte keys carrying 4 KiB values. All keys survived close and reopen
+with the owner count reduced from two to one. This checks clean reopen
+only. The branch is ahead of Gravel main. Cargo 1.100.1 failed to fetch
+its SHA-256 Git repository with both libgit2 and the Git CLI. A published
+package or a Cargo-compatible source is needed for a portable dependency.
+
+Share one host-owned `ShardedDB` across scoped workers. Its point lookup
+hashes the full key once and sends directly to the owner. For a pipeline
+of outstanding requests, borrow shard endpoints and submit `send_get`
+with one reply per key. Routing with `shard_for` and then `send_get`
+currently hashes each key twice. Benchmark this against `get_many` for
+independent reads. Never derive a shard ID from the compiler worker ID.
+A single worker can request records from many shards.
+
+The sharded API permits one shard per write batch. Partition independent
+artifact writes by shard and treat missing records as misses. Its
+`get_many` can mix versions, so it cannot provide the snapshot promised
+by `Kv`. Drain requests and close the database before releasing the host.
