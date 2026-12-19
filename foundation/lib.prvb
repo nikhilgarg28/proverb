@@ -5,6 +5,9 @@
 // need (RFC 0085). `std` depends on it and re-exports the basics at their
 // old paths; it depends on nothing.
 
+#[path = "bytes/bytes.prvb"]
+pub mod bytes;
+
 pub mod cmp;
 
 // `PartialEq` and `Eq` for the integer types; in a package without module
