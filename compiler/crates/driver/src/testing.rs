@@ -1194,7 +1194,7 @@ fn run_target(
         #[cfg(feature = "jitter")]
         Runner::Jitter(image) => {
             image
-                .finish(timings)
+                .finish(&flags.resources, timings)
                 .map_err(|e| backend_error(format!("finishing Jitter image: {e:#}")))?;
             false // isolated diagnostics arrive with the outcome
         }

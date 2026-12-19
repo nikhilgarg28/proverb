@@ -594,11 +594,26 @@ environment therefore does not consume a layer per edit. Distinct terms
 can still accumulate in the active layer. The depth limit does not bound
 resident bytes.
 
-Each session forks a new test image per request from a blank Jitter
-worker. The worker initializes LLVM once and never receives revision
-data or guest objects. The `jitter-factory` timing counts reuse of that
-process. Each image has its own compiler service, data and promoted code.
-A one-shot invocation starts its image directly.
+On session startup the driver can hash the running executable and
+prepare the embedded frontend prefix alongside loading the checked
+library. The first timing report records the combined wall time as
+`session-startup`, outside the request clock.
+
+A session keeps one idle Jitter template after flushing promotions.
+The session fixes the runtime, native options, worker count and limits.
+A hit requires the same immutable published program, the same selection,
+identical test bridges and a live template. Each test still forks a new
+child. A changed publication releases the old runner before patching
+the program so a retained reference cannot force a full program copy.
+An execution failure never triggers a retry. A failed promotion barrier
+or dead template prevents reuse.
+
+`jitter-template` counts full template reuse. On a miss the driver can
+still fork a new image from the blank worker, which initializes LLVM
+once and never receives revision data or guest objects. `jitter-factory`
+counts those worker lookups. `jitter-plan` and `jitter-object` count
+work for this request only. Previously promoted functions can execute
+without a lookup. A one-shot invocation starts its image directly.
 
 Jitter shares a bounded in-memory
 artifact cache across requests by default. Set `PROVERB_KV_DIR` to
