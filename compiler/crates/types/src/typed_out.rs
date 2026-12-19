@@ -3983,7 +3983,17 @@ impl<'a> Emit<'a> {
             };
             let key = match self.view.kind(key) {
                 Kind::ScopedIndex(scope, item) if scope == id => self.scope_key(id, item)?,
-                _ => return unsupported(*c, "a scope whose key is not opaque"),
+                // a key of another logical type, a parameter's projection
+                // among them, is a local of that type no type names
+                _ => match self.scope_keys.get(&id) {
+                    Some(&local) => local,
+                    None => {
+                        let ty = self.ty(*c, key)?;
+                        let local = self.declare(*c, "key", ty, false);
+                        self.scope_keys.insert(id, local);
+                        local
+                    }
+                },
             };
             let inside = self.ty(*c, inside)?;
             let deed = self.ty(*c, deed)?;
