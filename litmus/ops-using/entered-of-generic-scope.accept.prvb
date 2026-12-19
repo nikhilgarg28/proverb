@@ -1,0 +1,13 @@
+//~ question: Does a `using` block over a scope of a type parameter know what entering states?
+//~ spec: ops.using, core.check.trait
+//~ rfc: 0087
+
+use std::lifetime::Scope;
+
+fn inside<S: Scope>(s: &S) {
+    using s as x {
+        prove!(S::entered(s, x));
+    }
+}
+
+fn main() {}

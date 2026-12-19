@@ -1,0 +1,215 @@
+# RFC 0087: What a `using` block knows, and RFC 0030 in the chapters
+
+- **Status:** draft
+- **Issue:** issues/scope-entered-and-held.md
+- **Supersedes:** none
+- **Depends on:** RFC 0030 (`using` blocks), RFC 0080 (permissions as structs)
+
+## Summary
+
+RFC 0030's rules lived in a proposed chapter. This RFC moves them into
+chapters 4, 6, 7, 8, 10, 13, 14 and 30 with the same meaning, and deletes
+`spec/32-proposed-using-blocks.md`. It also adds what the owner decided
+on 2026-12-19, while the rules were being built:
+
+```proverb
+trait Scope {
+    type Key: Logical;
+    type Inside<k: Key>;
+    type Held<k: Key>: ?Discard + Fungible;     // was Deed<k> (S1, S4)
+
+    // what entering states about the value it gave (S2)
+    logic fn entered<k: Key>(s: ModelOf<Self>, x: ModelOf<Inside<k>>) -> Prop;
+
+    fn enter(&self) -> (k: Key, x: Inside<k>) gives(Held<k>, @(Self::entered::<k>(self, x)));
+    fn exit<k: Key>(&self) needs(Held<k>);
+}
+
+let mut n = 5u32;
+using n.lend_mut() as r {
+    prove!(model!(r) === 5u32);   // a RefMut keeps the model it began with (S3)
+    *r += 2;
+    prove!(model!(r) === 5u32);   // writes do not change it; final!(r) is the value at the end
+}
+```
+
+Accepting this RFC authorizes:
+
+- the chapter text of design PR #228: RFC 0030's rules moved into the
+  chapters, worded for RFC 0080;
+- `Scope::entered`, with the `enter` contract above. `Lending<T>` and
+  `LendingMut<T>` define it as `x === s.value` and restate `enter` with it
+  unfolded. The built-in tuple scope's `entered` is the conjunction of its
+  components' at the matching parts;
+- the model of `RefMut<k, T>`, which is the referent's model when the
+  reference was made, as for `Ref<k, T>`;
+- the core text that the build relies on. A `gives` entry may be declared
+  over an associated type and settles when the type is known
+  (`core.check.trait`, `core.entry.held`). The permissions pinned to holds
+  in force are kept across join points (`core.check.join`). An indexed
+  associated type of a type parameter is a family over its indices'
+  models (`core.check.trait`). The built-in tuple scope is
+  `core.check.enter.tuple`.
+
+The build is draft PR #307, which checks and runs the examples below
+except where *Unresolved questions* says otherwise. Nothing in this RFC
+has been run beyond that PR's tests.
+
+## Motivation
+
+Under RFC 0030 a `using` body knew only the types of what it entered.
+This program could not prove its `prove!`:
+
+```proverb
+fn example() -> u32 {
+    let n = 42u32;
+    using n.lend() as r {
+        let value = r.get();
+        prove!(value === n);    // life.shared-model: r's model is n's
+        value
+    }
+}
+```
+
+The old statement form `using r = n.lend();` called `begin_shared`, whose
+contract gave the fact. A generic `Scope::enter` cannot see that contract.
+The owner's principle that every implicit fact can be named settles where
+the fact belongs: in the trait, as `entered`, so generic code holds
+`S::entered(s, x)` and concrete code holds the unfolded fact.
+
+## Design
+
+### `entered`
+
+`ops.using`, step 3: the block brings the key, the permission and the fact
+`enter` gives into scope. Under a bound `S: Scope` the fact is
+`S::entered(s, x)` and nothing more
+(`litmus/ops-using/entered-is-all-a-generic-scope-knows.reject.prvb`). An
+implementation defines `entered` and may restate `enter` with it unfolded
+(`gen.trait.contract.restate`). A block over a scope of known type then
+holds the unfolded fact, and elaboration calls that implementation's own
+`enter`.
+
+### `Held<k>`
+
+RFC 0080 renamed the permission struct `Deed` to `Share`. `Scope`'s
+associated type is now `Held<k>`, so that it clashes with neither name
+(`ops.using.deed`; the rule's identifier is kept). It is
+`?Discard + Fungible` (`perm.fungible`), and `Alive<k>` is `Fungible`.
+
+### The model of `RefMut`
+
+`life.shared-model` gains a paragraph. The model of `RefMut<k, T>` is the
+referent's model when the reference was made, and writes through it do
+not change the model. The value in the place now is read through the
+reference, and the value when the borrow ends is `final!(r)`
+(`life.final`, `life.lend.final`). A model that followed the current value
+would be unsound once a write happened.
+
+### Core
+
+No new core judgement is added beyond RFC 0030's `core.check.enter.tuple`.
+The core text states three things that the build relies on:
+
+- an associated permission type in `gives`, as `Self::Held<k>`, settles
+  when the type is known, as a `needs` entry already does;
+- a permission pinned to a hold in force is kept unchanged across a join
+  point, so a scope's permission stays with its hold through every branch
+  of the body;
+- `type Inside<k: Self::Key>` of a type parameter is a family over its
+  indices' model types.
+
+## Rules
+
+| Rule | Examples |
+|---|---|
+| `ops.using` | `litmus/ops-using/entered-of-generic-scope.accept.prvb`, `litmus/ops-using/entered-is-all-a-generic-scope-knows.reject.prvb` |
+| `gen.scope.tuple` | `litmus/ops-using/tuple-entered.accept.prvb`, `litmus/ops-using/tuple-of-values-is-no-scope.reject.prvb` |
+| `life.lend` | `litmus/ops-using/tuple-entered.accept.prvb`, `litmus/life-lend/mut-starting-model.accept.prvb` |
+| `life.shared-model` | `litmus/life-lend/mut-starting-model.accept.prvb`, `litmus/life-lend/mut-model-after-write.reject.prvb` |
+| `core.check.enter.tuple` | `litmus/ops-using/tuple-entered.accept.prvb`, `litmus/ops-using/tuple-of-values-is-no-scope.reject.prvb` |
+| `core.check.trait` | `litmus/ops-using/entered-of-generic-scope.accept.prvb`, `litmus/ops-using/entered-is-all-a-generic-scope-knows.reject.prvb` |
+| `core.check.join` | `litmus/life-lend/mut-starting-model.accept.prvb` |
+| `perm.tuple` | `litmus/ops-using/tuple-entered.accept.prvb`, `litmus/ops-using/tuple-of-values-is-no-scope.reject.prvb` |
+
+`life.lend` has no reject of its own here: its rejections are RFC 0030's
+and RFC 0010's (`litmus/life-lend/captured-model.reject.prvb`). Neither
+does `core.check.join`: a path that loses a kept permission is rejected
+by `core.check.enter.pinned`, which is unchanged, and the core corpus
+program "a path exits before a join inside the scope" covers it.
+
+## Reworded rules
+
+RFC 0030's meaning, moved into the chapters, or worded for `Held` and
+RFC 0080:
+
+| Rule |
+|---|
+| `ops.using.as` |
+| `ops.using.head` |
+| `ops.using.key` |
+| `ops.using.deed` |
+| `ops.using.order` |
+| `ops.for.lend` |
+| `life.lend.final` |
+| `life.lend.several` |
+| `core.check.enter` |
+| `core.entry.held` |
+| `elab.hold` |
+| `elab.table` |
+| `syntax.expr` |
+| `syntax.stmt` |
+| `fn.closure.move.needs` |
+| `gen.impl.no-blanket` |
+| `trust.import.roots.give` |
+
+## Removed rules
+
+`ops.using.block` and `ops.using.pattern` were removed by RFC 0030, which
+folded them into `ops.using`. `litmus/ops-using/using-semicolon-discard.reject.prvb`
+now cites `ops.using`.
+
+## Interactions
+
+| Area | Effect |
+|---|---|
+| Types and interfaces | `Scope` gains a logic member, and every implementation defines it. The tuple scope is built in |
+| Contracts, logic and proofs | A `using` body holds `entered`. An implementation's restated `enter` is compared after unfolding (`gen.trait.contract.restate`) |
+| Ownership and permissions | `Held<k>` is `?Discard + Fungible`. A pinned permission is kept across join points |
+| Erasure and runtime behavior | `entered` and `RefMut`'s model erase |
+| Modules, compilation and caching | None |
+| C interoperability | None |
+| Diagnostics | No new codes |
+| Trust model and Lean model | `lend`, `lend_mut` and the `enter` functions stay trusted (`life.rules`). Their contracts now also give `entered`, which is the rule *Lend held* as before. The core rules are modelled in Lean first, in `lean/Proverb/CoreSpec` |
+
+## Alternatives
+
+- An implementation's `enter` could give more than the trait's. Rejected
+  by the owner (S2), because an implementation restates the trait's
+  contract exactly (`gen.trait.contract`).
+- Leave the fact out. Then the RFC 0010 example above would no longer
+  prove, so this is a regression from the statement form.
+- A `Seen<k>` associated type instead of `RefMut`'s model (S3, option b).
+  It costs one more associated type on every scope, and `lend_mut` would
+  state nothing.
+
+## Prior art
+
+Rust's `Deref` guards and Lean's `bind` give no comparable fact. Verus and
+Creusot model a mutable borrow as a pair of the current and the final
+value (`*r`, `^r`). Here, the starting model plays the role of `*r` at
+creation, and `final!(r)` plays the role of `^r`.
+
+## Unresolved questions
+
+Decisions S4 to S6 in the issue were the agent's and await the owner's
+review. The build (#307) has these gaps:
+
+- A `using` block over a scope of a type parameter whose `Inside` is left
+  abstract fails in elaboration
+  (`litmus/ops-using/entered-of-generic-scope.accept.prvb`). With
+  `Inside = u32` it runs. A fix is in progress on the build branch.
+- The built-in tuple scope reaches generic code (`S: Scope` at a tuple)
+  only in the type checker. Elaboration has no evidence for built-in
+  implementations yet, and the core corpus has no tuple-scope program.
+- `Lent` and reclaim wait for RFC 0061.
