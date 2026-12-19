@@ -515,7 +515,7 @@ fn run(
         Struct(ItemId),
     }
     let start = prefix
-        .filter(|_| !matches!(plan, Bodies::All) && resolved.world.packages.len() > 1)
+        .filter(|_| !matches!(plan, Bodies::All) && resolved.world.client_package().is_some())
         .map_or_else(DeclStart::default, |p| p.end);
     let mut jobs = Vec::new();
     if export {

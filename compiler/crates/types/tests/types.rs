@@ -358,6 +358,27 @@ fn packages_of(texts: &[String]) -> Vec<PackageSource> {
         .collect()
 }
 
+#[test]
+fn a_library_only_prefix_checks_the_bodies_of_both_crates() {
+    let (std, prefix) = prefix();
+    let resolved = std.resolved();
+    assert!(resolved.world.packages.len() >= 2);
+    assert!(resolved.world.client_package().is_none());
+    let target = proverb_target::Target::host();
+    let batch = proverb_types::check_beside_checked_std(resolved, 1, true, target);
+    let cached = proverb_types::check_beside_prefix(prefix, resolved, 4, true, target);
+    assert_eq!(cached.errors(), 0, "{}", cached.render(resolved));
+    let bodies = |result: &proverb_types::Checked| {
+        result
+            .bodies
+            .iter()
+            .map(Option::is_some)
+            .collect::<Vec<_>>()
+    };
+    assert!(batch.bodies.iter().any(Option::is_some));
+    assert_eq!(bodies(&batch), bodies(&cached));
+}
+
 /// The standard library parses, resolves and type checks with no error.
 #[test]
 fn the_standard_library_checks() {
