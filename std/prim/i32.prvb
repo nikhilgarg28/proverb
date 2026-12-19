@@ -30,7 +30,7 @@ use std::ops::{
     BitOrAssign,
     BitXorAssign,
 };
-use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};
+use std::cmp::{PartialOrd, Ord, Ordering};
 
 impl i32 {
     pub const MIN: i32 = -2147483648i32;
@@ -621,18 +621,10 @@ impl Truncate<isize> for i32 {
         gives(@(r === ((x + 2147483648) % 4294967296 + 4294967296) % 4294967296 - 2147483648));
 }
 
-// The comparison traits for `i32` (`gen.std`), so that code generic in
-// `T: PartialEq` or `T: Ord` runs at `T = i32`. Each body is the primitive
-// comparison (`ops.trait.compare`): `a == b` or `a < b` on two `i32`s never
-// calls these.
-impl PartialEq for i32 {
-    fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
-        self == other
-    }
-}
-
-impl Eq for i32 {}
-
+// The orders for `i32` (`gen.std`), so that code generic in `T: Ord` runs
+// at `T = i32` (its equality impls are in `foundation::cmp`). Each body is
+// the primitive comparison (`ops.trait.compare`): `a < b` on two `i32`s
+// never calls these.
 impl PartialOrd for i32 {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
         if self < other {

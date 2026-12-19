@@ -1262,6 +1262,14 @@ impl<'w> R<'w> {
         {
             definitions[0] = Some(Def::Module(child));
         }
+        // a standard crate's re-export (RFC 0085 `mod.foundation.basics`)
+        if let Some(&definition) = self.w.reexports.get(&(module, text.to_string())) {
+            for (slot, ty) in definitions.iter_mut().zip([true, false]) {
+                if self.in_namespace(definition, ty) {
+                    slot.get_or_insert(definition);
+                }
+            }
+        }
         if definitions.iter().any(Option::is_none)
             && let Some(definition) = self.w.std_by_rule(module, text)
         {
@@ -1381,6 +1389,13 @@ impl<'w> R<'w> {
                 return Def::Module(child);
             }
             if let Some(def) = self.w.std_by_rule(module, text)
+                && self.in_namespace(def, self.type_namespace)
+            {
+                self.used(name, def);
+                return def;
+            }
+            // a standard crate's re-export (RFC 0085 `mod.foundation.basics`)
+            if let Some(&def) = self.w.reexports.get(&(module, text.to_string()))
                 && self.in_namespace(def, self.type_namespace)
             {
                 self.used(name, def);

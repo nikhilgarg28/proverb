@@ -515,6 +515,8 @@ fn comparison_macro_follows_a_renamed_language_item() {
          #[derive(Equal)] struct Pair<T: Marker // keep the bound
              = u32> { first: T, second: T }",
     );
+    // the trait is declared in `foundation` and re-exported by `std`, as
+    // the equality traits are (RFC 0085)
     sources.insert(
         0,
         PackageSource {
@@ -523,6 +525,18 @@ fn comparison_macro_follows_a_renamed_language_item() {
             shown_under: String::new(),
             files: vec![(
                 "cmp/cmp.prvb".into(),
+                "pub use foundation::cmp::Same;".into(),
+            )],
+        },
+    );
+    sources.insert(
+        0,
+        PackageSource {
+            name: "foundation".into(),
+            standard: true,
+            shown_under: String::new(),
+            files: vec![(
+                "cmp/mod.prvb".into(),
                 r#"#[attr(Lang { item: "cmp.partial_eq" })]
                pub trait Same { fn eq(&self, other: &Self) -> bool; }"#
                     .into(),

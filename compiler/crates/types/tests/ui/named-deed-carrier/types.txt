@@ -1,123 +1,51 @@
-std/cmp/cmp.prvb:
-  19:12 self: Self, held by `&`
-  19:18 other: Self, held by `&`
-  19:36 r: bool
-  35:12 self: Self, held by `&`
-  35:18 other: Self, held by `&`
-  42:12 self: Self, held by `&`
-  42:18 other: Self, held by `&`
-  50:12 self: Self, held by `&`
-  50:18 other: Self, held by `&`
-  57:12 self: Self, held by `&`
-  57:18 other: Self, held by `&`
-  84:12 self: bool, held by `&`
-  84:18 other: bool, held by `&`
-  84:36 r: bool
-  92:21 self: bool, held by `&`
-  92:27 other: bool, held by `&`
-  104:13 self: bool, held by `&`
-  104:19 other: bool, held by `&`
-  104:37 r: Ordering
-  125:12 self: char, held by `&`
-  125:18 other: char, held by `&`
-  125:36 r: bool
-  133:21 self: char, held by `&`
-  133:27 other: char, held by `&`
-  145:13 self: char, held by `&`
-  145:19 other: char, held by `&`
-  145:37 r: Ordering
-std/lifetime/lifetime.prvb:
-  28:20 s: Snap<Ref<k, T>>
-  48:19 a: Snap<Alive<k>>
-  48:34 b: Snap<Alive<k>>
-  57:16 self: Ref<k, T>
-  57:26 value: T
-  110:9 a: State
-  111:9 predicate: State -> Prop
-  112:9 empty: @(..)
-  113:9 live: @(..)
-  114:9 ended: @(..)
-  115:9 conflict: @(..)
-  118:13 arm: @(..)
-  122:13 arm: @(..)
-  126:13 arm: @(..)
-  130:13 arm: @(..)
-  138:25 b: State
-  142:26 a: State
-  145:14 candidate: State
-  165:28 b: State
-  169:29 a: State
-  172:14 candidate: State
-  220:24 b: State
-  223:14 candidate: State
-  256:25 b: State
-  261:14 candidate: State
-  296:9 a: State
-  297:9 b: State
-  298:9 c: State
-  299:9 ab: State
-  300:9 bc: State
-  301:9 result: State
-  302:9 left_inner: @(..)
-  303:9 right_inner: @(..)
-  304:9 left: @(..)
-  305:9 right: @(..)
-  314:30 c: State
-  320:14 candidate: State
-  374:31 c: State
-  380:14 candidate: State
-  434:25 b: State
-  434:35 c: State
-  439:14 candidate: State
-  468:31 c: State
-  474:14 candidate: State
-  528:32 c: State
-  534:14 candidate: State
-  588:26 b: State
-  588:36 c: State
-  594:14 candidate: State
-  624:29 f: State
-  624:39 live: @(..)
-  628:13 arm: @(..)
-  638:13 arm: @(..)
-  648:21 impossible: @(..)
-  651:13 arm: @(..)
-  661:21 impossible: @(..)
-  664:13 arm: @(..)
-  674:21 impossible: @(..)
-  681:17 f: State
-  684:10 f: State
-  684:13 live: @(..)
-  696:19 a: State
-  696:28 b: State
-  712:20 a: State
-  723:19 a: State
-  723:28 b: State
-  726:14 candidate: State
-  746:20 a: State
-  746:29 b: State
-  746:38 c: State
-  751:14 candidate: State
-  777:19 a: State
-  784:25 a: State
-  784:34 b: State
-  784:43 v: @(..)
-  788:13 arm: @(..)
-  795:13 arm: @(..)
-  802:13 arm: @(..)
-  809:13 arm: @(..)
-  819:21 impossible: @(..)
-  841:10 asset: Asset<State>
-  841:17 live: Share<State, asset, State::Live>
-  845:23 s: State
-  845:33 is_live: @(..)
-  846:13 f: State
-  854:5 live: Share<State, asset, s>
-  855:5 is_live: @(..)
-  856:7 e: State
-  856:17 ended: Share<State, asset, a tuple component>
-  857:9 ended: Share<State, asset, State::Ended>
-std/logical/mod.prvb:
+foundation/cmp/int.prvb:
+  10:12 self: u8, held by `&`
+  10:18 other: u8, held by `&`
+  10:36 r: bool
+  18:12 self: u16, held by `&`
+  18:18 other: u16, held by `&`
+  18:36 r: bool
+  26:12 self: u32, held by `&`
+  26:18 other: u32, held by `&`
+  26:36 r: bool
+  34:12 self: u64, held by `&`
+  34:18 other: u64, held by `&`
+  34:36 r: bool
+  42:12 self: u128, held by `&`
+  42:18 other: u128, held by `&`
+  42:36 r: bool
+  50:12 self: usize, held by `&`
+  50:18 other: usize, held by `&`
+  50:36 r: bool
+  58:12 self: i8, held by `&`
+  58:18 other: i8, held by `&`
+  58:36 r: bool
+  66:12 self: i16, held by `&`
+  66:18 other: i16, held by `&`
+  66:36 r: bool
+  74:12 self: i32, held by `&`
+  74:18 other: i32, held by `&`
+  74:36 r: bool
+  82:12 self: i64, held by `&`
+  82:18 other: i64, held by `&`
+  82:36 r: bool
+  90:12 self: i128, held by `&`
+  90:18 other: i128, held by `&`
+  90:36 r: bool
+  98:12 self: isize, held by `&`
+  98:18 other: isize, held by `&`
+  98:36 r: bool
+foundation/cmp/mod.prvb:
+  14:12 self: Self, held by `&`
+  14:18 other: Self, held by `&`
+  14:36 r: bool
+  26:12 self: bool, held by `&`
+  26:18 other: bool, held by `&`
+  26:36 r: bool
+  34:12 self: char, held by `&`
+  34:18 other: char, held by `&`
+  34:36 r: bool
+foundation/logical/mod.prvb:
   23:20 a: Nat
   23:28 b: Nat
   29:20 a: Int
@@ -215,27 +143,394 @@ std/logical/mod.prvb:
   556:44 e: @(..)
   556:59 p: A -> Prop
   556:73 h: @(..)
+foundation/logical/tuple.prvb:
+  10:20 a: ()
+  10:29 b: ()
+  18:12 self: (), held by `&`
+  18:18 other: (), held by `&`
+  18:36 r: bool
+  26:20 a: (A0,)
+  26:29 b: (A0,)
+  34:12 self: (A0,), held by `&`
+  34:18 other: (A0,), held by `&`
+  34:36 r: bool
+  36:14 a0: A0, held by `&`
+  37:18 b0: A0, held by `&`
+  49:20 a: (A0, A1)
+  49:29 b: (A0, A1)
+  57:12 self: (A0, A1), held by `&`
+  57:18 other: (A0, A1), held by `&`
+  57:36 r: bool
+  59:14 a0: A0, held by `&`
+  59:18 a1: A1, held by `&`
+  60:18 b0: A0, held by `&`
+  60:22 b1: A1, held by `&`
+  73:20 a: (A0, A1, A2)
+  73:29 b: (A0, A1, A2)
+  89:12 self: (A0, A1, A2), held by `&`
+  89:18 other: (A0, A1, A2), held by `&`
+  89:36 r: bool
+  91:14 a0: A0, held by `&`
+  91:18 a1: A1, held by `&`
+  91:22 a2: A2, held by `&`
+  92:18 b0: A0, held by `&`
+  92:22 b1: A1, held by `&`
+  92:26 b2: A2, held by `&`
+  106:20 a: (A0, A1, A2, A3)
+  106:29 b: (A0, A1, A2, A3)
+  124:12 self: (A0, A1, A2, A3), held by `&`
+  124:18 other: (A0, A1, A2, A3), held by `&`
+  124:36 r: bool
+  126:14 a0: A0, held by `&`
+  126:18 a1: A1, held by `&`
+  126:22 a2: A2, held by `&`
+  126:26 a3: A3, held by `&`
+  127:18 b0: A0, held by `&`
+  127:22 b1: A1, held by `&`
+  127:26 b2: A2, held by `&`
+  127:30 b3: A3, held by `&`
+  147:20 a: (A0, A1, A2, A3, A4)
+  147:29 b: (A0, A1, A2, A3, A4)
+  167:12 self: (A0, A1, A2, A3, A4), held by `&`
+  167:18 other: (A0, A1, A2, A3, A4), held by `&`
+  167:36 r: bool
+  169:14 a0: A0, held by `&`
+  169:18 a1: A1, held by `&`
+  169:22 a2: A2, held by `&`
+  169:26 a3: A3, held by `&`
+  169:30 a4: A4, held by `&`
+  170:18 b0: A0, held by `&`
+  170:22 b1: A1, held by `&`
+  170:26 b2: A2, held by `&`
+  170:30 b3: A3, held by `&`
+  170:34 b4: A4, held by `&`
+  192:20 a: (A0, A1, A2, A3, A4, A5)
+  192:29 b: (A0, A1, A2, A3, A4, A5)
+  214:12 self: (A0, A1, A2, A3, A4, A5), held by `&`
+  214:18 other: (A0, A1, A2, A3, A4, A5), held by `&`
+  214:36 r: bool
+  216:14 a0: A0, held by `&`
+  216:18 a1: A1, held by `&`
+  216:22 a2: A2, held by `&`
+  216:26 a3: A3, held by `&`
+  216:30 a4: A4, held by `&`
+  216:34 a5: A5, held by `&`
+  217:18 b0: A0, held by `&`
+  217:22 b1: A1, held by `&`
+  217:26 b2: A2, held by `&`
+  217:30 b3: A3, held by `&`
+  217:34 b4: A4, held by `&`
+  217:38 b5: A5, held by `&`
+  242:20 a: (A0, A1, A2, A3, A4, A5, A6)
+  242:29 b: (A0, A1, A2, A3, A4, A5, A6)
+  267:12 self: (A0, A1, A2, A3, A4, A5, A6), held by `&`
+  267:18 other: (A0, A1, A2, A3, A4, A5, A6), held by `&`
+  267:36 r: bool
+  269:14 a0: A0, held by `&`
+  269:18 a1: A1, held by `&`
+  269:22 a2: A2, held by `&`
+  269:26 a3: A3, held by `&`
+  269:30 a4: A4, held by `&`
+  269:34 a5: A5, held by `&`
+  269:38 a6: A6, held by `&`
+  270:18 b0: A0, held by `&`
+  270:22 b1: A1, held by `&`
+  270:26 b2: A2, held by `&`
+  270:30 b3: A3, held by `&`
+  270:34 b4: A4, held by `&`
+  270:38 b5: A5, held by `&`
+  270:42 b6: A6, held by `&`
+  299:20 a: (A0, A1, A2, A3, A4, A5, A6, A7)
+  299:29 b: (A0, A1, A2, A3, A4, A5, A6, A7)
+  327:12 self: (A0, A1, A2, A3, A4, A5, A6, A7), held by `&`
+  327:18 other: (A0, A1, A2, A3, A4, A5, A6, A7), held by `&`
+  327:36 r: bool
+  329:14 a0: A0, held by `&`
+  329:18 a1: A1, held by `&`
+  329:22 a2: A2, held by `&`
+  329:26 a3: A3, held by `&`
+  329:30 a4: A4, held by `&`
+  329:34 a5: A5, held by `&`
+  329:38 a6: A6, held by `&`
+  329:42 a7: A7, held by `&`
+  330:18 b0: A0, held by `&`
+  330:22 b1: A1, held by `&`
+  330:26 b2: A2, held by `&`
+  330:30 b3: A3, held by `&`
+  330:34 b4: A4, held by `&`
+  330:38 b5: A5, held by `&`
+  330:42 b6: A6, held by `&`
+  330:46 b7: A7, held by `&`
+  362:20 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8)
+  362:29 b: (A0, A1, A2, A3, A4, A5, A6, A7, A8)
+  393:12 self: (A0, A1, A2, A3, A4, A5, A6, A7, A8), held by `&`
+  393:18 other: (A0, A1, A2, A3, A4, A5, A6, A7, A8), held by `&`
+  393:36 r: bool
+  395:14 a0: A0, held by `&`
+  395:18 a1: A1, held by `&`
+  395:22 a2: A2, held by `&`
+  395:26 a3: A3, held by `&`
+  395:30 a4: A4, held by `&`
+  395:34 a5: A5, held by `&`
+  395:38 a6: A6, held by `&`
+  395:42 a7: A7, held by `&`
+  395:46 a8: A8, held by `&`
+  396:18 b0: A0, held by `&`
+  396:22 b1: A1, held by `&`
+  396:26 b2: A2, held by `&`
+  396:30 b3: A3, held by `&`
+  396:34 b4: A4, held by `&`
+  396:38 b5: A5, held by `&`
+  396:42 b6: A6, held by `&`
+  396:46 b7: A7, held by `&`
+  396:50 b8: A8, held by `&`
+  431:20 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9)
+  431:29 b: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9)
+  465:12 self: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9), held by `&`
+  465:18 other: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9), held by `&`
+  465:36 r: bool
+  467:14 a0: A0, held by `&`
+  467:18 a1: A1, held by `&`
+  467:22 a2: A2, held by `&`
+  467:26 a3: A3, held by `&`
+  467:30 a4: A4, held by `&`
+  467:34 a5: A5, held by `&`
+  467:38 a6: A6, held by `&`
+  467:42 a7: A7, held by `&`
+  467:46 a8: A8, held by `&`
+  467:50 a9: A9, held by `&`
+  468:18 b0: A0, held by `&`
+  468:22 b1: A1, held by `&`
+  468:26 b2: A2, held by `&`
+  468:30 b3: A3, held by `&`
+  468:34 b4: A4, held by `&`
+  468:38 b5: A5, held by `&`
+  468:42 b6: A6, held by `&`
+  468:46 b7: A7, held by `&`
+  468:50 b8: A8, held by `&`
+  468:54 b9: A9, held by `&`
+  507:20 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10)
+  507:29 b: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10)
+  544:12 self: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10), held by `&`
+  544:18 other: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10), held by `&`
+  544:36 r: bool
+  546:14 a0: A0, held by `&`
+  546:18 a1: A1, held by `&`
+  546:22 a2: A2, held by `&`
+  546:26 a3: A3, held by `&`
+  546:30 a4: A4, held by `&`
+  546:34 a5: A5, held by `&`
+  546:38 a6: A6, held by `&`
+  546:42 a7: A7, held by `&`
+  546:46 a8: A8, held by `&`
+  546:50 a9: A9, held by `&`
+  546:54 a10: A10, held by `&`
+  547:18 b0: A0, held by `&`
+  547:22 b1: A1, held by `&`
+  547:26 b2: A2, held by `&`
+  547:30 b3: A3, held by `&`
+  547:34 b4: A4, held by `&`
+  547:38 b5: A5, held by `&`
+  547:42 b6: A6, held by `&`
+  547:46 b7: A7, held by `&`
+  547:50 b8: A8, held by `&`
+  547:54 b9: A9, held by `&`
+  547:58 b10: A10, held by `&`
+  589:20 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11)
+  589:29 b: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11)
+  629:12 self: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11), held by `&`
+  629:18 other: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11), held by `&`
+  629:36 r: bool
+  631:14 a0: A0, held by `&`
+  631:18 a1: A1, held by `&`
+  631:22 a2: A2, held by `&`
+  631:26 a3: A3, held by `&`
+  631:30 a4: A4, held by `&`
+  631:34 a5: A5, held by `&`
+  631:38 a6: A6, held by `&`
+  631:42 a7: A7, held by `&`
+  631:46 a8: A8, held by `&`
+  631:50 a9: A9, held by `&`
+  631:54 a10: A10, held by `&`
+  631:59 a11: A11, held by `&`
+  632:18 b0: A0, held by `&`
+  632:22 b1: A1, held by `&`
+  632:26 b2: A2, held by `&`
+  632:30 b3: A3, held by `&`
+  632:34 b4: A4, held by `&`
+  632:38 b5: A5, held by `&`
+  632:42 b6: A6, held by `&`
+  632:46 b7: A7, held by `&`
+  632:50 b8: A8, held by `&`
+  632:54 b9: A9, held by `&`
+  632:58 b10: A10, held by `&`
+  632:63 b11: A11, held by `&`
+foundation/ops/mod.prvb:
+  9:20 p: @(..)
+foundation/option/option.prvb:
+  15:21 self: Option<T>, held by `&`
+  15:31 r: bool
+  32:21 self: Option<T>, held by `&`
+  32:31 r: bool
+  50:19 self: Option<T>
+  50:29 x: T
+  52:18 x: T
+  58:17 self: Option<T>, held by `&`
+  58:27 r: T
+  60:18 x: T, held by `&`
+  67:20 a: <Option<T> as Model>::M
+  67:29 b: <Option<T> as Model>::M
+  73:18 x: <T as Model>::M
+  75:22 y: <T as Model>::M
+  84:12 self: Option<T>, held by `&`
+  84:18 other: Option<T>, held by `&`
+  84:36 r: bool
+  90:18 a: T, held by `&`
+  92:22 b: T, held by `&`
+foundation/perm/perm.prvb:
+  15:19 a: Snap<()>
+  15:34 b: Snap<()>
+  57:19 a: Snap<Share<C, asset, stake>>
+  57:34 b: Snap<Share<C, asset, stake>>
+std/cmp/cmp.prvb:
+  26:12 self: Self, held by `&`
+  26:18 other: Self, held by `&`
+  33:12 self: Self, held by `&`
+  33:18 other: Self, held by `&`
+  41:12 self: Self, held by `&`
+  41:18 other: Self, held by `&`
+  48:12 self: Self, held by `&`
+  48:18 other: Self, held by `&`
+  76:21 self: bool, held by `&`
+  76:27 other: bool, held by `&`
+  88:13 self: bool, held by `&`
+  88:19 other: bool, held by `&`
+  88:37 r: Ordering
+  109:21 self: char, held by `&`
+  109:27 other: char, held by `&`
+  121:13 self: char, held by `&`
+  121:19 other: char, held by `&`
+  121:37 r: Ordering
+  144:21 self: Option<T>, held by `&`
+  144:27 other: Option<T>, held by `&`
+  150:18 a: T, held by `&`
+  152:22 b: T, held by `&`
+  159:13 self: Option<T>, held by `&`
+  159:19 other: Option<T>, held by `&`
+  159:37 r: Ordering
+  174:18 a: T, held by `&`
+  176:22 b: T, held by `&`
+std/lifetime/lifetime.prvb:
+  28:20 s: Snap<Ref<k, T>>
+  48:19 a: Snap<Alive<k>>
+  48:34 b: Snap<Alive<k>>
+  57:16 self: Ref<k, T>
+  57:26 value: T
+  110:9 a: State
+  111:9 predicate: State -> Prop
+  112:9 empty: @(..)
+  113:9 live: @(..)
+  114:9 ended: @(..)
+  115:9 conflict: @(..)
+  118:13 arm: @(..)
+  122:13 arm: @(..)
+  126:13 arm: @(..)
+  130:13 arm: @(..)
+  138:25 b: State
+  142:26 a: State
+  145:14 candidate: State
+  165:28 b: State
+  169:29 a: State
+  172:14 candidate: State
+  220:24 b: State
+  223:14 candidate: State
+  256:25 b: State
+  261:14 candidate: State
+  296:9 a: State
+  297:9 b: State
+  298:9 c: State
+  299:9 ab: State
+  300:9 bc: State
+  301:9 result: State
+  302:9 left_inner: @(..)
+  303:9 right_inner: @(..)
+  304:9 left: @(..)
+  305:9 right: @(..)
+  314:30 c: State
+  320:14 candidate: State
+  374:31 c: State
+  380:14 candidate: State
+  434:25 b: State
+  434:35 c: State
+  439:14 candidate: State
+  468:31 c: State
+  474:14 candidate: State
+  528:32 c: State
+  534:14 candidate: State
+  588:26 b: State
+  588:36 c: State
+  594:14 candidate: State
+  624:29 f: State
+  624:39 live: @(..)
+  628:13 arm: @(..)
+  638:13 arm: @(..)
+  648:21 impossible: @(..)
+  651:13 arm: @(..)
+  661:21 impossible: @(..)
+  664:13 arm: @(..)
+  674:21 impossible: @(..)
+  681:17 f: State
+  684:10 f: State
+  684:13 live: @(..)
+  696:19 a: State
+  696:28 b: State
+  712:20 a: State
+  723:19 a: State
+  723:28 b: State
+  726:14 candidate: State
+  746:20 a: State
+  746:29 b: State
+  746:38 c: State
+  751:14 candidate: State
+  777:19 a: State
+  784:25 a: State
+  784:34 b: State
+  784:43 v: @(..)
+  788:13 arm: @(..)
+  795:13 arm: @(..)
+  802:13 arm: @(..)
+  809:13 arm: @(..)
+  819:21 impossible: @(..)
+  841:10 asset: Asset<State>
+  841:17 live: Share<State, asset, State::Live>
+  845:23 s: State
+  845:33 is_live: @(..)
+  846:13 f: State
+  854:5 live: Share<State, asset, s>
+  855:5 is_live: @(..)
+  856:7 e: State
+  856:17 ended: Share<State, asset, a tuple component>
+  857:9 ended: Share<State, asset, State::Ended>
 std/mem/mem.prvb:
-  19:29 dest: T, held by `&mut`
-  19:43 value: T
-  19:57 old: T
-  22:9 old: T
-  28:26 a: T, held by `&mut`
-  28:37 b: T, held by `&mut`
-  29:9 x: T
+  20:29 dest: T, held by `&mut`
+  20:43 value: T
+  20:57 old: T
+  23:9 old: T
+  29:26 a: T, held by `&mut`
+  29:37 b: T, held by `&mut`
+  30:9 x: T
 std/ops/ops.prvb:
-  24:20 p: @(..)
-  36:15 c: bool
-  76:20 p: Prop
-  80:39 b: @(..)
-  80:61 h: @(..)
-  84:22 b: @(..)
-  84:44 h: @(..)
-  96:20 p: Prop
-  100:39 b: @(..)
-  100:61 h: @(..)
-  104:22 b: @(..)
-  104:44 h: @(..)
+  34:15 c: bool
+  74:20 p: Prop
+  78:39 b: @(..)
+  78:61 h: @(..)
+  82:22 b: @(..)
+  82:44 h: @(..)
+  94:20 p: Prop
+  98:39 b: @(..)
+  98:61 h: @(..)
+  102:22 b: @(..)
+  102:44 h: @(..)
 std/ops/range.prvb:
   33:19 b: <Range<u8> as Model>::M
   33:37 item: <Option<u8> as Model>::M
@@ -429,46 +724,13 @@ std/ops/range.prvb:
   643:28 item: Option<isize>
   647:12 h: @(..)
   648:17 i: isize
-std/option/option.prvb:
-  13:21 self: Option<T>, held by `&`
-  13:31 r: bool
-  30:21 self: Option<T>, held by `&`
-  30:31 r: bool
-  48:19 self: Option<T>
-  48:29 x: T
-  50:18 x: T
-  56:17 self: Option<T>, held by `&`
-  56:27 r: T
-  58:18 x: T, held by `&`
-  65:20 a: <Option<T> as Model>::M
-  65:29 b: <Option<T> as Model>::M
-  71:18 x: <T as Model>::M
-  73:22 y: <T as Model>::M
-  80:12 self: Option<T>, held by `&`
-  80:18 other: Option<T>, held by `&`
-  80:36 r: bool
-  86:18 a: T, held by `&`
-  88:22 b: T, held by `&`
-  99:21 self: Option<T>, held by `&`
-  99:27 other: Option<T>, held by `&`
-  105:18 a: T, held by `&`
-  107:22 b: T, held by `&`
-  114:13 self: Option<T>, held by `&`
-  114:19 other: Option<T>, held by `&`
-  114:37 r: Ordering
-  129:18 a: T, held by `&`
-  131:22 b: T, held by `&`
 std/perm/perm.prvb:
-  40:19 a: Snap<()>
-  40:34 b: Snap<()>
-  46:19 a: Snap<Abort>
-  46:34 b: Snap<Abort>
-  52:19 a: Snap<Heap>
-  52:34 b: Snap<Heap>
-  58:19 a: Snap<Globals>
-  58:34 b: Snap<Globals>
-  100:19 a: Snap<Share<C, asset, stake>>
-  100:34 b: Snap<Share<C, asset, stake>>
+  37:19 a: Snap<Abort>
+  37:34 b: Snap<Abort>
+  43:19 a: Snap<Heap>
+  43:34 b: Snap<Heap>
+  49:19 a: Snap<Globals>
+  49:34 b: Snap<Globals>
 std/prim/i128.prvb:
   339:24 self: i128
   339:30 n: u32
@@ -490,161 +752,158 @@ std/prim/i128.prvb:
   623:24 x: <i64 as Model>::M
   632:24 x: <i128 as Model>::M
   641:24 x: <isize as Model>::M
-  654:12 self: i128, held by `&`
-  654:18 other: i128, held by `&`
-  654:36 r: bool
-  662:21 self: i128, held by `&`
-  662:27 other: i128, held by `&`
-  674:13 self: i128, held by `&`
-  674:19 other: i128, held by `&`
-  674:37 r: Ordering
-  705:21 a: Int
-  705:29 b: Int
-  718:28 a: Int
-  718:36 b: Int
-  722:38 self: i128, held by `&mut`
-  722:44 rhs: i128
-  723:26 bound: @(..)
-  726:13 ok: @(..)
-  727:13 op: @(..)
-  738:21 a: Int
-  738:29 b: Int
-  751:28 a: Int
-  751:36 b: Int
-  755:38 self: i128, held by `&mut`
-  755:44 rhs: i128
-  756:26 bound: @(..)
-  759:13 ok: @(..)
-  760:13 op: @(..)
-  771:21 a: Int
-  771:29 b: Int
-  784:28 a: Int
-  784:36 b: Int
-  788:38 self: i128, held by `&mut`
-  788:44 rhs: i128
-  789:26 bound: @(..)
-  792:13 ok: @(..)
-  793:13 op: @(..)
-  804:21 a: Int
-  804:29 b: Int
-  817:28 a: Int
-  817:36 b: Int
-  821:38 self: i128, held by `&mut`
-  821:44 rhs: i128
-  822:26 bound: @(..)
-  825:13 ok: @(..)
-  826:13 op: @(..)
-  837:21 a: Int
-  837:29 b: Int
-  850:28 a: Int
-  850:36 b: Int
-  854:38 self: i128, held by `&mut`
-  854:44 rhs: i128
-  855:26 bound: @(..)
-  858:13 ok: @(..)
-  859:13 op: @(..)
-  870:21 a: Int
-  870:29 b: Nat
-  883:28 a: Int
-  883:36 b: Nat
-  887:38 self: i128, held by `&mut`
-  887:44 rhs: u32
-  888:26 bound: @(..)
-  891:13 ok: @(..)
-  892:13 op: @(..)
-  902:21 a: Int
-  902:29 b: Nat
-  906:26 self: i128
-  906:32 rhs: u32
-  906:46 r: i128
-  907:26 bound: @(..)
-  918:28 a: Int
-  918:36 b: Nat
-  922:38 self: i128, held by `&mut`
-  922:44 rhs: u32
-  923:26 bound: @(..)
-  936:24 a: Int
-  936:32 b: Int
-  940:29 self: i128
-  940:35 rhs: i128
-  940:50 r: i128
-  941:26 bound: @(..)
-  952:31 a: Int
-  952:39 b: Int
-  956:41 self: i128, held by `&mut`
-  956:47 rhs: i128
-  957:26 bound: @(..)
-  972:23 a: Int
-  972:31 b: Int
-  976:28 self: i128
-  976:34 rhs: i128
-  976:49 r: i128
-  977:26 bound: @(..)
-  988:30 a: Int
-  988:38 b: Int
-  992:40 self: i128, held by `&mut`
-  992:46 rhs: i128
-  993:26 bound: @(..)
-  1008:24 a: Int
-  1008:32 b: Int
-  1012:29 self: i128
-  1012:35 rhs: i128
-  1012:50 r: i128
-  1013:26 bound: @(..)
-  1024:31 a: Int
-  1024:39 b: Int
-  1028:41 self: i128, held by `&mut`
-  1028:47 rhs: i128
-  1029:26 bound: @(..)
-  1044:21 a: Int
-  1059:21 a: Int
-  1063:24 a: Int
-  1067:26 self: i128
-  1067:36 r: i128
-  1068:26 bound: @(..)
-  1074:13 value: @(..)
-  1084:28 a: Int
-  1084:36 b: Int
-  1090:35 a: Int
-  1090:43 b: Int
-  1096:28 a: Int
-  1096:36 b: Int
-  1102:35 a: Int
-  1102:43 b: Int
-  1108:28 a: Int
-  1108:36 b: Int
-  1114:35 a: Int
-  1114:43 b: Int
-  1120:28 a: Int
-  1120:36 b: Int
-  1126:35 a: Int
-  1126:43 b: Int
-  1132:28 a: Int
-  1132:36 b: Int
-  1138:35 a: Int
-  1138:43 b: Int
-  1144:28 a: Int
-  1144:36 b: Nat
-  1150:35 a: Int
-  1150:43 b: Nat
-  1156:28 a: Int
-  1156:36 b: Nat
-  1160:35 a: Int
-  1160:43 b: Nat
-  1164:31 a: Int
-  1164:39 b: Int
-  1168:38 a: Int
-  1168:46 b: Int
-  1172:30 a: Int
-  1172:38 b: Int
-  1176:37 a: Int
-  1176:45 b: Int
-  1180:31 a: Int
-  1180:39 b: Int
-  1184:38 a: Int
-  1184:46 b: Int
-  1188:28 a: Int
-  1192:31 a: Int
+  654:21 self: i128, held by `&`
+  654:27 other: i128, held by `&`
+  666:13 self: i128, held by `&`
+  666:19 other: i128, held by `&`
+  666:37 r: Ordering
+  697:21 a: Int
+  697:29 b: Int
+  710:28 a: Int
+  710:36 b: Int
+  714:38 self: i128, held by `&mut`
+  714:44 rhs: i128
+  715:26 bound: @(..)
+  718:13 ok: @(..)
+  719:13 op: @(..)
+  730:21 a: Int
+  730:29 b: Int
+  743:28 a: Int
+  743:36 b: Int
+  747:38 self: i128, held by `&mut`
+  747:44 rhs: i128
+  748:26 bound: @(..)
+  751:13 ok: @(..)
+  752:13 op: @(..)
+  763:21 a: Int
+  763:29 b: Int
+  776:28 a: Int
+  776:36 b: Int
+  780:38 self: i128, held by `&mut`
+  780:44 rhs: i128
+  781:26 bound: @(..)
+  784:13 ok: @(..)
+  785:13 op: @(..)
+  796:21 a: Int
+  796:29 b: Int
+  809:28 a: Int
+  809:36 b: Int
+  813:38 self: i128, held by `&mut`
+  813:44 rhs: i128
+  814:26 bound: @(..)
+  817:13 ok: @(..)
+  818:13 op: @(..)
+  829:21 a: Int
+  829:29 b: Int
+  842:28 a: Int
+  842:36 b: Int
+  846:38 self: i128, held by `&mut`
+  846:44 rhs: i128
+  847:26 bound: @(..)
+  850:13 ok: @(..)
+  851:13 op: @(..)
+  862:21 a: Int
+  862:29 b: Nat
+  875:28 a: Int
+  875:36 b: Nat
+  879:38 self: i128, held by `&mut`
+  879:44 rhs: u32
+  880:26 bound: @(..)
+  883:13 ok: @(..)
+  884:13 op: @(..)
+  894:21 a: Int
+  894:29 b: Nat
+  898:26 self: i128
+  898:32 rhs: u32
+  898:46 r: i128
+  899:26 bound: @(..)
+  910:28 a: Int
+  910:36 b: Nat
+  914:38 self: i128, held by `&mut`
+  914:44 rhs: u32
+  915:26 bound: @(..)
+  928:24 a: Int
+  928:32 b: Int
+  932:29 self: i128
+  932:35 rhs: i128
+  932:50 r: i128
+  933:26 bound: @(..)
+  944:31 a: Int
+  944:39 b: Int
+  948:41 self: i128, held by `&mut`
+  948:47 rhs: i128
+  949:26 bound: @(..)
+  964:23 a: Int
+  964:31 b: Int
+  968:28 self: i128
+  968:34 rhs: i128
+  968:49 r: i128
+  969:26 bound: @(..)
+  980:30 a: Int
+  980:38 b: Int
+  984:40 self: i128, held by `&mut`
+  984:46 rhs: i128
+  985:26 bound: @(..)
+  1000:24 a: Int
+  1000:32 b: Int
+  1004:29 self: i128
+  1004:35 rhs: i128
+  1004:50 r: i128
+  1005:26 bound: @(..)
+  1016:31 a: Int
+  1016:39 b: Int
+  1020:41 self: i128, held by `&mut`
+  1020:47 rhs: i128
+  1021:26 bound: @(..)
+  1036:21 a: Int
+  1051:21 a: Int
+  1055:24 a: Int
+  1059:26 self: i128
+  1059:36 r: i128
+  1060:26 bound: @(..)
+  1066:13 value: @(..)
+  1076:28 a: Int
+  1076:36 b: Int
+  1082:35 a: Int
+  1082:43 b: Int
+  1088:28 a: Int
+  1088:36 b: Int
+  1094:35 a: Int
+  1094:43 b: Int
+  1100:28 a: Int
+  1100:36 b: Int
+  1106:35 a: Int
+  1106:43 b: Int
+  1112:28 a: Int
+  1112:36 b: Int
+  1118:35 a: Int
+  1118:43 b: Int
+  1124:28 a: Int
+  1124:36 b: Int
+  1130:35 a: Int
+  1130:43 b: Int
+  1136:28 a: Int
+  1136:36 b: Nat
+  1142:35 a: Int
+  1142:43 b: Nat
+  1148:28 a: Int
+  1148:36 b: Nat
+  1152:35 a: Int
+  1152:43 b: Nat
+  1156:31 a: Int
+  1156:39 b: Int
+  1160:38 a: Int
+  1160:46 b: Int
+  1164:30 a: Int
+  1164:38 b: Int
+  1168:37 a: Int
+  1168:45 b: Int
+  1172:31 a: Int
+  1172:39 b: Int
+  1176:38 a: Int
+  1176:46 b: Int
+  1180:28 a: Int
+  1184:31 a: Int
 std/prim/i16.prvb:
   302:24 self: i16
   302:30 n: u32
@@ -666,161 +925,158 @@ std/prim/i16.prvb:
   567:24 x: <i64 as Model>::M
   576:24 x: <i128 as Model>::M
   585:24 x: <isize as Model>::M
-  598:12 self: i16, held by `&`
-  598:18 other: i16, held by `&`
-  598:36 r: bool
-  606:21 self: i16, held by `&`
-  606:27 other: i16, held by `&`
-  618:13 self: i16, held by `&`
-  618:19 other: i16, held by `&`
-  618:37 r: Ordering
-  649:21 a: Int
-  649:29 b: Int
-  662:28 a: Int
-  662:36 b: Int
-  666:38 self: i16, held by `&mut`
-  666:44 rhs: i16
-  667:26 bound: @(..)
-  670:13 ok: @(..)
-  671:13 op: @(..)
-  681:21 a: Int
-  681:29 b: Int
-  694:28 a: Int
-  694:36 b: Int
-  698:38 self: i16, held by `&mut`
-  698:44 rhs: i16
-  699:26 bound: @(..)
-  702:13 ok: @(..)
-  703:13 op: @(..)
-  713:21 a: Int
-  713:29 b: Int
-  726:28 a: Int
-  726:36 b: Int
-  730:38 self: i16, held by `&mut`
-  730:44 rhs: i16
-  731:26 bound: @(..)
-  734:13 ok: @(..)
-  735:13 op: @(..)
-  745:21 a: Int
-  745:29 b: Int
-  758:28 a: Int
-  758:36 b: Int
-  762:38 self: i16, held by `&mut`
-  762:44 rhs: i16
-  763:26 bound: @(..)
-  766:13 ok: @(..)
-  767:13 op: @(..)
-  777:21 a: Int
-  777:29 b: Int
-  790:28 a: Int
-  790:36 b: Int
-  794:38 self: i16, held by `&mut`
-  794:44 rhs: i16
-  795:26 bound: @(..)
-  798:13 ok: @(..)
-  799:13 op: @(..)
-  809:21 a: Int
-  809:29 b: Nat
-  822:28 a: Int
-  822:36 b: Nat
-  826:38 self: i16, held by `&mut`
-  826:44 rhs: u32
-  827:26 bound: @(..)
-  830:13 ok: @(..)
-  831:13 op: @(..)
-  841:21 a: Int
-  841:29 b: Nat
-  845:26 self: i16
-  845:32 rhs: u32
-  845:46 r: i16
-  846:26 bound: @(..)
-  857:28 a: Int
-  857:36 b: Nat
-  861:38 self: i16, held by `&mut`
-  861:44 rhs: u32
-  862:26 bound: @(..)
-  875:24 a: Int
-  875:32 b: Int
-  879:29 self: i16
-  879:35 rhs: i16
-  879:49 r: i16
-  880:26 bound: @(..)
-  891:31 a: Int
-  891:39 b: Int
-  895:41 self: i16, held by `&mut`
-  895:47 rhs: i16
-  896:26 bound: @(..)
-  911:23 a: Int
-  911:31 b: Int
-  915:28 self: i16
-  915:34 rhs: i16
-  915:48 r: i16
-  916:26 bound: @(..)
-  927:30 a: Int
-  927:38 b: Int
-  931:40 self: i16, held by `&mut`
-  931:46 rhs: i16
-  932:26 bound: @(..)
-  947:24 a: Int
-  947:32 b: Int
-  951:29 self: i16
-  951:35 rhs: i16
-  951:49 r: i16
-  952:26 bound: @(..)
-  963:31 a: Int
-  963:39 b: Int
-  967:41 self: i16, held by `&mut`
-  967:47 rhs: i16
-  968:26 bound: @(..)
-  983:21 a: Int
-  998:21 a: Int
-  1002:24 a: Int
-  1006:26 self: i16
-  1006:36 r: i16
-  1007:26 bound: @(..)
-  1013:13 value: @(..)
-  1023:28 a: Int
-  1023:36 b: Int
-  1029:35 a: Int
-  1029:43 b: Int
-  1035:28 a: Int
-  1035:36 b: Int
-  1041:35 a: Int
-  1041:43 b: Int
-  1047:28 a: Int
-  1047:36 b: Int
-  1053:35 a: Int
-  1053:43 b: Int
-  1059:28 a: Int
-  1059:36 b: Int
-  1065:35 a: Int
-  1065:43 b: Int
-  1071:28 a: Int
-  1071:36 b: Int
-  1077:35 a: Int
-  1077:43 b: Int
-  1083:28 a: Int
-  1083:36 b: Nat
-  1089:35 a: Int
-  1089:43 b: Nat
-  1095:28 a: Int
-  1095:36 b: Nat
-  1099:35 a: Int
-  1099:43 b: Nat
-  1103:31 a: Int
-  1103:39 b: Int
-  1107:38 a: Int
-  1107:46 b: Int
-  1111:30 a: Int
-  1111:38 b: Int
-  1115:37 a: Int
-  1115:45 b: Int
-  1119:31 a: Int
-  1119:39 b: Int
-  1123:38 a: Int
-  1123:46 b: Int
-  1127:28 a: Int
-  1131:31 a: Int
+  598:21 self: i16, held by `&`
+  598:27 other: i16, held by `&`
+  610:13 self: i16, held by `&`
+  610:19 other: i16, held by `&`
+  610:37 r: Ordering
+  641:21 a: Int
+  641:29 b: Int
+  654:28 a: Int
+  654:36 b: Int
+  658:38 self: i16, held by `&mut`
+  658:44 rhs: i16
+  659:26 bound: @(..)
+  662:13 ok: @(..)
+  663:13 op: @(..)
+  673:21 a: Int
+  673:29 b: Int
+  686:28 a: Int
+  686:36 b: Int
+  690:38 self: i16, held by `&mut`
+  690:44 rhs: i16
+  691:26 bound: @(..)
+  694:13 ok: @(..)
+  695:13 op: @(..)
+  705:21 a: Int
+  705:29 b: Int
+  718:28 a: Int
+  718:36 b: Int
+  722:38 self: i16, held by `&mut`
+  722:44 rhs: i16
+  723:26 bound: @(..)
+  726:13 ok: @(..)
+  727:13 op: @(..)
+  737:21 a: Int
+  737:29 b: Int
+  750:28 a: Int
+  750:36 b: Int
+  754:38 self: i16, held by `&mut`
+  754:44 rhs: i16
+  755:26 bound: @(..)
+  758:13 ok: @(..)
+  759:13 op: @(..)
+  769:21 a: Int
+  769:29 b: Int
+  782:28 a: Int
+  782:36 b: Int
+  786:38 self: i16, held by `&mut`
+  786:44 rhs: i16
+  787:26 bound: @(..)
+  790:13 ok: @(..)
+  791:13 op: @(..)
+  801:21 a: Int
+  801:29 b: Nat
+  814:28 a: Int
+  814:36 b: Nat
+  818:38 self: i16, held by `&mut`
+  818:44 rhs: u32
+  819:26 bound: @(..)
+  822:13 ok: @(..)
+  823:13 op: @(..)
+  833:21 a: Int
+  833:29 b: Nat
+  837:26 self: i16
+  837:32 rhs: u32
+  837:46 r: i16
+  838:26 bound: @(..)
+  849:28 a: Int
+  849:36 b: Nat
+  853:38 self: i16, held by `&mut`
+  853:44 rhs: u32
+  854:26 bound: @(..)
+  867:24 a: Int
+  867:32 b: Int
+  871:29 self: i16
+  871:35 rhs: i16
+  871:49 r: i16
+  872:26 bound: @(..)
+  883:31 a: Int
+  883:39 b: Int
+  887:41 self: i16, held by `&mut`
+  887:47 rhs: i16
+  888:26 bound: @(..)
+  903:23 a: Int
+  903:31 b: Int
+  907:28 self: i16
+  907:34 rhs: i16
+  907:48 r: i16
+  908:26 bound: @(..)
+  919:30 a: Int
+  919:38 b: Int
+  923:40 self: i16, held by `&mut`
+  923:46 rhs: i16
+  924:26 bound: @(..)
+  939:24 a: Int
+  939:32 b: Int
+  943:29 self: i16
+  943:35 rhs: i16
+  943:49 r: i16
+  944:26 bound: @(..)
+  955:31 a: Int
+  955:39 b: Int
+  959:41 self: i16, held by `&mut`
+  959:47 rhs: i16
+  960:26 bound: @(..)
+  975:21 a: Int
+  990:21 a: Int
+  994:24 a: Int
+  998:26 self: i16
+  998:36 r: i16
+  999:26 bound: @(..)
+  1005:13 value: @(..)
+  1015:28 a: Int
+  1015:36 b: Int
+  1021:35 a: Int
+  1021:43 b: Int
+  1027:28 a: Int
+  1027:36 b: Int
+  1033:35 a: Int
+  1033:43 b: Int
+  1039:28 a: Int
+  1039:36 b: Int
+  1045:35 a: Int
+  1045:43 b: Int
+  1051:28 a: Int
+  1051:36 b: Int
+  1057:35 a: Int
+  1057:43 b: Int
+  1063:28 a: Int
+  1063:36 b: Int
+  1069:35 a: Int
+  1069:43 b: Int
+  1075:28 a: Int
+  1075:36 b: Nat
+  1081:35 a: Int
+  1081:43 b: Nat
+  1087:28 a: Int
+  1087:36 b: Nat
+  1091:35 a: Int
+  1091:43 b: Nat
+  1095:31 a: Int
+  1095:39 b: Int
+  1099:38 a: Int
+  1099:46 b: Int
+  1103:30 a: Int
+  1103:38 b: Int
+  1107:37 a: Int
+  1107:45 b: Int
+  1111:31 a: Int
+  1111:39 b: Int
+  1115:38 a: Int
+  1115:46 b: Int
+  1119:28 a: Int
+  1123:31 a: Int
 std/prim/i32.prvb:
   307:24 self: i32
   307:30 n: u32
@@ -842,161 +1098,158 @@ std/prim/i32.prvb:
   595:24 x: <i64 as Model>::M
   605:24 x: <i128 as Model>::M
   615:24 x: <isize as Model>::M
-  629:12 self: i32, held by `&`
-  629:18 other: i32, held by `&`
-  629:36 r: bool
-  637:21 self: i32, held by `&`
-  637:27 other: i32, held by `&`
-  649:13 self: i32, held by `&`
-  649:19 other: i32, held by `&`
-  649:37 r: Ordering
-  680:21 a: Int
-  680:29 b: Int
-  693:28 a: Int
-  693:36 b: Int
-  697:38 self: i32, held by `&mut`
-  697:44 rhs: i32
-  698:26 bound: @(..)
-  701:13 ok: @(..)
-  702:13 op: @(..)
-  712:21 a: Int
-  712:29 b: Int
-  725:28 a: Int
-  725:36 b: Int
-  729:38 self: i32, held by `&mut`
-  729:44 rhs: i32
-  730:26 bound: @(..)
-  733:13 ok: @(..)
-  734:13 op: @(..)
-  744:21 a: Int
-  744:29 b: Int
-  757:28 a: Int
-  757:36 b: Int
-  761:38 self: i32, held by `&mut`
-  761:44 rhs: i32
-  762:26 bound: @(..)
-  765:13 ok: @(..)
-  766:13 op: @(..)
-  776:21 a: Int
-  776:29 b: Int
-  789:28 a: Int
-  789:36 b: Int
-  793:38 self: i32, held by `&mut`
-  793:44 rhs: i32
-  794:26 bound: @(..)
-  797:13 ok: @(..)
-  798:13 op: @(..)
-  808:21 a: Int
-  808:29 b: Int
-  821:28 a: Int
-  821:36 b: Int
-  825:38 self: i32, held by `&mut`
-  825:44 rhs: i32
-  826:26 bound: @(..)
-  829:13 ok: @(..)
-  830:13 op: @(..)
-  840:21 a: Int
-  840:29 b: Nat
-  853:28 a: Int
-  853:36 b: Nat
-  857:38 self: i32, held by `&mut`
-  857:44 rhs: u32
-  858:26 bound: @(..)
-  861:13 ok: @(..)
-  862:13 op: @(..)
-  872:21 a: Int
-  872:29 b: Nat
-  876:26 self: i32
-  876:32 rhs: u32
-  876:46 r: i32
-  877:26 bound: @(..)
-  888:28 a: Int
-  888:36 b: Nat
-  892:38 self: i32, held by `&mut`
-  892:44 rhs: u32
-  893:26 bound: @(..)
-  906:24 a: Int
-  906:32 b: Int
-  910:29 self: i32
-  910:35 rhs: i32
-  910:49 r: i32
-  911:26 bound: @(..)
-  922:31 a: Int
-  922:39 b: Int
-  926:41 self: i32, held by `&mut`
-  926:47 rhs: i32
-  927:26 bound: @(..)
-  942:23 a: Int
-  942:31 b: Int
-  946:28 self: i32
-  946:34 rhs: i32
-  946:48 r: i32
-  947:26 bound: @(..)
-  958:30 a: Int
-  958:38 b: Int
-  962:40 self: i32, held by `&mut`
-  962:46 rhs: i32
-  963:26 bound: @(..)
-  978:24 a: Int
-  978:32 b: Int
-  982:29 self: i32
-  982:35 rhs: i32
-  982:49 r: i32
-  983:26 bound: @(..)
-  994:31 a: Int
-  994:39 b: Int
-  998:41 self: i32, held by `&mut`
-  998:47 rhs: i32
-  999:26 bound: @(..)
-  1014:21 a: Int
-  1029:21 a: Int
-  1033:24 a: Int
-  1037:26 self: i32
-  1037:36 r: i32
-  1038:26 bound: @(..)
-  1044:13 value: @(..)
-  1054:28 a: Int
-  1054:36 b: Int
-  1060:35 a: Int
-  1060:43 b: Int
-  1066:28 a: Int
-  1066:36 b: Int
-  1072:35 a: Int
-  1072:43 b: Int
-  1078:28 a: Int
-  1078:36 b: Int
-  1084:35 a: Int
-  1084:43 b: Int
-  1090:28 a: Int
-  1090:36 b: Int
-  1096:35 a: Int
-  1096:43 b: Int
-  1102:28 a: Int
-  1102:36 b: Int
-  1108:35 a: Int
-  1108:43 b: Int
-  1114:28 a: Int
-  1114:36 b: Nat
-  1120:35 a: Int
-  1120:43 b: Nat
-  1126:28 a: Int
-  1126:36 b: Nat
-  1130:35 a: Int
-  1130:43 b: Nat
-  1134:31 a: Int
-  1134:39 b: Int
-  1138:38 a: Int
-  1138:46 b: Int
-  1142:30 a: Int
-  1142:38 b: Int
-  1146:37 a: Int
-  1146:45 b: Int
-  1150:31 a: Int
-  1150:39 b: Int
-  1154:38 a: Int
-  1154:46 b: Int
-  1158:28 a: Int
-  1162:31 a: Int
+  629:21 self: i32, held by `&`
+  629:27 other: i32, held by `&`
+  641:13 self: i32, held by `&`
+  641:19 other: i32, held by `&`
+  641:37 r: Ordering
+  672:21 a: Int
+  672:29 b: Int
+  685:28 a: Int
+  685:36 b: Int
+  689:38 self: i32, held by `&mut`
+  689:44 rhs: i32
+  690:26 bound: @(..)
+  693:13 ok: @(..)
+  694:13 op: @(..)
+  704:21 a: Int
+  704:29 b: Int
+  717:28 a: Int
+  717:36 b: Int
+  721:38 self: i32, held by `&mut`
+  721:44 rhs: i32
+  722:26 bound: @(..)
+  725:13 ok: @(..)
+  726:13 op: @(..)
+  736:21 a: Int
+  736:29 b: Int
+  749:28 a: Int
+  749:36 b: Int
+  753:38 self: i32, held by `&mut`
+  753:44 rhs: i32
+  754:26 bound: @(..)
+  757:13 ok: @(..)
+  758:13 op: @(..)
+  768:21 a: Int
+  768:29 b: Int
+  781:28 a: Int
+  781:36 b: Int
+  785:38 self: i32, held by `&mut`
+  785:44 rhs: i32
+  786:26 bound: @(..)
+  789:13 ok: @(..)
+  790:13 op: @(..)
+  800:21 a: Int
+  800:29 b: Int
+  813:28 a: Int
+  813:36 b: Int
+  817:38 self: i32, held by `&mut`
+  817:44 rhs: i32
+  818:26 bound: @(..)
+  821:13 ok: @(..)
+  822:13 op: @(..)
+  832:21 a: Int
+  832:29 b: Nat
+  845:28 a: Int
+  845:36 b: Nat
+  849:38 self: i32, held by `&mut`
+  849:44 rhs: u32
+  850:26 bound: @(..)
+  853:13 ok: @(..)
+  854:13 op: @(..)
+  864:21 a: Int
+  864:29 b: Nat
+  868:26 self: i32
+  868:32 rhs: u32
+  868:46 r: i32
+  869:26 bound: @(..)
+  880:28 a: Int
+  880:36 b: Nat
+  884:38 self: i32, held by `&mut`
+  884:44 rhs: u32
+  885:26 bound: @(..)
+  898:24 a: Int
+  898:32 b: Int
+  902:29 self: i32
+  902:35 rhs: i32
+  902:49 r: i32
+  903:26 bound: @(..)
+  914:31 a: Int
+  914:39 b: Int
+  918:41 self: i32, held by `&mut`
+  918:47 rhs: i32
+  919:26 bound: @(..)
+  934:23 a: Int
+  934:31 b: Int
+  938:28 self: i32
+  938:34 rhs: i32
+  938:48 r: i32
+  939:26 bound: @(..)
+  950:30 a: Int
+  950:38 b: Int
+  954:40 self: i32, held by `&mut`
+  954:46 rhs: i32
+  955:26 bound: @(..)
+  970:24 a: Int
+  970:32 b: Int
+  974:29 self: i32
+  974:35 rhs: i32
+  974:49 r: i32
+  975:26 bound: @(..)
+  986:31 a: Int
+  986:39 b: Int
+  990:41 self: i32, held by `&mut`
+  990:47 rhs: i32
+  991:26 bound: @(..)
+  1006:21 a: Int
+  1021:21 a: Int
+  1025:24 a: Int
+  1029:26 self: i32
+  1029:36 r: i32
+  1030:26 bound: @(..)
+  1036:13 value: @(..)
+  1046:28 a: Int
+  1046:36 b: Int
+  1052:35 a: Int
+  1052:43 b: Int
+  1058:28 a: Int
+  1058:36 b: Int
+  1064:35 a: Int
+  1064:43 b: Int
+  1070:28 a: Int
+  1070:36 b: Int
+  1076:35 a: Int
+  1076:43 b: Int
+  1082:28 a: Int
+  1082:36 b: Int
+  1088:35 a: Int
+  1088:43 b: Int
+  1094:28 a: Int
+  1094:36 b: Int
+  1100:35 a: Int
+  1100:43 b: Int
+  1106:28 a: Int
+  1106:36 b: Nat
+  1112:35 a: Int
+  1112:43 b: Nat
+  1118:28 a: Int
+  1118:36 b: Nat
+  1122:35 a: Int
+  1122:43 b: Nat
+  1126:31 a: Int
+  1126:39 b: Int
+  1130:38 a: Int
+  1130:46 b: Int
+  1134:30 a: Int
+  1134:38 b: Int
+  1138:37 a: Int
+  1138:45 b: Int
+  1142:31 a: Int
+  1142:39 b: Int
+  1146:38 a: Int
+  1146:46 b: Int
+  1150:28 a: Int
+  1154:31 a: Int
 std/prim/i64.prvb:
   307:24 self: i64
   307:30 n: u32
@@ -1018,161 +1271,158 @@ std/prim/i64.prvb:
   606:24 x: <i64 as Model>::M
   615:24 x: <i128 as Model>::M
   634:24 x: <isize as Model>::M
-  647:12 self: i64, held by `&`
-  647:18 other: i64, held by `&`
-  647:36 r: bool
-  655:21 self: i64, held by `&`
-  655:27 other: i64, held by `&`
-  667:13 self: i64, held by `&`
-  667:19 other: i64, held by `&`
-  667:37 r: Ordering
-  698:21 a: Int
-  698:29 b: Int
-  711:28 a: Int
-  711:36 b: Int
-  715:38 self: i64, held by `&mut`
-  715:44 rhs: i64
-  716:26 bound: @(..)
-  719:13 ok: @(..)
-  720:13 op: @(..)
-  730:21 a: Int
-  730:29 b: Int
-  743:28 a: Int
-  743:36 b: Int
-  747:38 self: i64, held by `&mut`
-  747:44 rhs: i64
-  748:26 bound: @(..)
-  751:13 ok: @(..)
-  752:13 op: @(..)
-  762:21 a: Int
-  762:29 b: Int
-  775:28 a: Int
-  775:36 b: Int
-  779:38 self: i64, held by `&mut`
-  779:44 rhs: i64
-  780:26 bound: @(..)
-  783:13 ok: @(..)
-  784:13 op: @(..)
-  794:21 a: Int
-  794:29 b: Int
-  807:28 a: Int
-  807:36 b: Int
-  811:38 self: i64, held by `&mut`
-  811:44 rhs: i64
-  812:26 bound: @(..)
-  815:13 ok: @(..)
-  816:13 op: @(..)
-  826:21 a: Int
-  826:29 b: Int
-  839:28 a: Int
-  839:36 b: Int
-  843:38 self: i64, held by `&mut`
-  843:44 rhs: i64
-  844:26 bound: @(..)
-  847:13 ok: @(..)
-  848:13 op: @(..)
-  858:21 a: Int
-  858:29 b: Nat
-  871:28 a: Int
-  871:36 b: Nat
-  875:38 self: i64, held by `&mut`
-  875:44 rhs: u32
-  876:26 bound: @(..)
-  879:13 ok: @(..)
-  880:13 op: @(..)
-  890:21 a: Int
-  890:29 b: Nat
-  894:26 self: i64
-  894:32 rhs: u32
-  894:46 r: i64
-  895:26 bound: @(..)
-  906:28 a: Int
-  906:36 b: Nat
-  910:38 self: i64, held by `&mut`
-  910:44 rhs: u32
-  911:26 bound: @(..)
-  924:24 a: Int
-  924:32 b: Int
-  928:29 self: i64
-  928:35 rhs: i64
-  928:49 r: i64
-  929:26 bound: @(..)
-  940:31 a: Int
-  940:39 b: Int
-  944:41 self: i64, held by `&mut`
-  944:47 rhs: i64
-  945:26 bound: @(..)
-  960:23 a: Int
-  960:31 b: Int
-  964:28 self: i64
-  964:34 rhs: i64
-  964:48 r: i64
-  965:26 bound: @(..)
-  976:30 a: Int
-  976:38 b: Int
-  980:40 self: i64, held by `&mut`
-  980:46 rhs: i64
-  981:26 bound: @(..)
-  996:24 a: Int
-  996:32 b: Int
-  1000:29 self: i64
-  1000:35 rhs: i64
-  1000:49 r: i64
-  1001:26 bound: @(..)
-  1012:31 a: Int
-  1012:39 b: Int
-  1016:41 self: i64, held by `&mut`
-  1016:47 rhs: i64
-  1017:26 bound: @(..)
-  1032:21 a: Int
-  1047:21 a: Int
-  1051:24 a: Int
-  1055:26 self: i64
-  1055:36 r: i64
-  1056:26 bound: @(..)
-  1062:13 value: @(..)
-  1072:28 a: Int
-  1072:36 b: Int
-  1078:35 a: Int
-  1078:43 b: Int
-  1084:28 a: Int
-  1084:36 b: Int
-  1090:35 a: Int
-  1090:43 b: Int
-  1096:28 a: Int
-  1096:36 b: Int
-  1102:35 a: Int
-  1102:43 b: Int
-  1108:28 a: Int
-  1108:36 b: Int
-  1114:35 a: Int
-  1114:43 b: Int
-  1120:28 a: Int
-  1120:36 b: Int
-  1126:35 a: Int
-  1126:43 b: Int
-  1132:28 a: Int
-  1132:36 b: Nat
-  1138:35 a: Int
-  1138:43 b: Nat
-  1144:28 a: Int
-  1144:36 b: Nat
-  1148:35 a: Int
-  1148:43 b: Nat
-  1152:31 a: Int
-  1152:39 b: Int
-  1156:38 a: Int
-  1156:46 b: Int
-  1160:30 a: Int
-  1160:38 b: Int
-  1164:37 a: Int
-  1164:45 b: Int
-  1168:31 a: Int
-  1168:39 b: Int
-  1172:38 a: Int
-  1172:46 b: Int
-  1176:28 a: Int
-  1180:31 a: Int
+  647:21 self: i64, held by `&`
+  647:27 other: i64, held by `&`
+  659:13 self: i64, held by `&`
+  659:19 other: i64, held by `&`
+  659:37 r: Ordering
+  690:21 a: Int
+  690:29 b: Int
+  703:28 a: Int
+  703:36 b: Int
+  707:38 self: i64, held by `&mut`
+  707:44 rhs: i64
+  708:26 bound: @(..)
+  711:13 ok: @(..)
+  712:13 op: @(..)
+  722:21 a: Int
+  722:29 b: Int
+  735:28 a: Int
+  735:36 b: Int
+  739:38 self: i64, held by `&mut`
+  739:44 rhs: i64
+  740:26 bound: @(..)
+  743:13 ok: @(..)
+  744:13 op: @(..)
+  754:21 a: Int
+  754:29 b: Int
+  767:28 a: Int
+  767:36 b: Int
+  771:38 self: i64, held by `&mut`
+  771:44 rhs: i64
+  772:26 bound: @(..)
+  775:13 ok: @(..)
+  776:13 op: @(..)
+  786:21 a: Int
+  786:29 b: Int
+  799:28 a: Int
+  799:36 b: Int
+  803:38 self: i64, held by `&mut`
+  803:44 rhs: i64
+  804:26 bound: @(..)
+  807:13 ok: @(..)
+  808:13 op: @(..)
+  818:21 a: Int
+  818:29 b: Int
+  831:28 a: Int
+  831:36 b: Int
+  835:38 self: i64, held by `&mut`
+  835:44 rhs: i64
+  836:26 bound: @(..)
+  839:13 ok: @(..)
+  840:13 op: @(..)
+  850:21 a: Int
+  850:29 b: Nat
+  863:28 a: Int
+  863:36 b: Nat
+  867:38 self: i64, held by `&mut`
+  867:44 rhs: u32
+  868:26 bound: @(..)
+  871:13 ok: @(..)
+  872:13 op: @(..)
+  882:21 a: Int
+  882:29 b: Nat
+  886:26 self: i64
+  886:32 rhs: u32
+  886:46 r: i64
+  887:26 bound: @(..)
+  898:28 a: Int
+  898:36 b: Nat
+  902:38 self: i64, held by `&mut`
+  902:44 rhs: u32
+  903:26 bound: @(..)
+  916:24 a: Int
+  916:32 b: Int
+  920:29 self: i64
+  920:35 rhs: i64
+  920:49 r: i64
+  921:26 bound: @(..)
+  932:31 a: Int
+  932:39 b: Int
+  936:41 self: i64, held by `&mut`
+  936:47 rhs: i64
+  937:26 bound: @(..)
+  952:23 a: Int
+  952:31 b: Int
+  956:28 self: i64
+  956:34 rhs: i64
+  956:48 r: i64
+  957:26 bound: @(..)
+  968:30 a: Int
+  968:38 b: Int
+  972:40 self: i64, held by `&mut`
+  972:46 rhs: i64
+  973:26 bound: @(..)
+  988:24 a: Int
+  988:32 b: Int
+  992:29 self: i64
+  992:35 rhs: i64
+  992:49 r: i64
+  993:26 bound: @(..)
+  1004:31 a: Int
+  1004:39 b: Int
+  1008:41 self: i64, held by `&mut`
+  1008:47 rhs: i64
+  1009:26 bound: @(..)
+  1024:21 a: Int
+  1039:21 a: Int
+  1043:24 a: Int
+  1047:26 self: i64
+  1047:36 r: i64
+  1048:26 bound: @(..)
+  1054:13 value: @(..)
+  1064:28 a: Int
+  1064:36 b: Int
+  1070:35 a: Int
+  1070:43 b: Int
+  1076:28 a: Int
+  1076:36 b: Int
+  1082:35 a: Int
+  1082:43 b: Int
+  1088:28 a: Int
+  1088:36 b: Int
+  1094:35 a: Int
+  1094:43 b: Int
+  1100:28 a: Int
+  1100:36 b: Int
+  1106:35 a: Int
+  1106:43 b: Int
+  1112:28 a: Int
+  1112:36 b: Int
+  1118:35 a: Int
+  1118:43 b: Int
+  1124:28 a: Int
+  1124:36 b: Nat
+  1130:35 a: Int
+  1130:43 b: Nat
+  1136:28 a: Int
+  1136:36 b: Nat
+  1140:35 a: Int
+  1140:43 b: Nat
+  1144:31 a: Int
+  1144:39 b: Int
+  1148:38 a: Int
+  1148:46 b: Int
+  1152:30 a: Int
+  1152:38 b: Int
+  1156:37 a: Int
+  1156:45 b: Int
+  1160:31 a: Int
+  1160:39 b: Int
+  1164:38 a: Int
+  1164:46 b: Int
+  1168:28 a: Int
+  1172:31 a: Int
 std/prim/i8.prvb:
   285:24 self: i8
   285:30 n: u32
@@ -1194,161 +1444,158 @@ std/prim/i8.prvb:
   545:24 x: <i64 as Model>::M
   554:24 x: <i128 as Model>::M
   563:24 x: <isize as Model>::M
-  576:12 self: i8, held by `&`
-  576:18 other: i8, held by `&`
-  576:36 r: bool
-  584:21 self: i8, held by `&`
-  584:27 other: i8, held by `&`
-  596:13 self: i8, held by `&`
-  596:19 other: i8, held by `&`
-  596:37 r: Ordering
-  627:21 a: Int
-  627:29 b: Int
-  640:28 a: Int
-  640:36 b: Int
-  644:38 self: i8, held by `&mut`
-  644:44 rhs: i8
-  645:26 bound: @(..)
-  648:13 ok: @(..)
-  649:13 op: @(..)
-  659:21 a: Int
-  659:29 b: Int
-  672:28 a: Int
-  672:36 b: Int
-  676:38 self: i8, held by `&mut`
-  676:44 rhs: i8
-  677:26 bound: @(..)
-  680:13 ok: @(..)
-  681:13 op: @(..)
-  691:21 a: Int
-  691:29 b: Int
-  704:28 a: Int
-  704:36 b: Int
-  708:38 self: i8, held by `&mut`
-  708:44 rhs: i8
-  709:26 bound: @(..)
-  712:13 ok: @(..)
-  713:13 op: @(..)
-  723:21 a: Int
-  723:29 b: Int
-  736:28 a: Int
-  736:36 b: Int
-  740:38 self: i8, held by `&mut`
-  740:44 rhs: i8
-  741:26 bound: @(..)
-  744:13 ok: @(..)
-  745:13 op: @(..)
-  755:21 a: Int
-  755:29 b: Int
-  768:28 a: Int
-  768:36 b: Int
-  772:38 self: i8, held by `&mut`
-  772:44 rhs: i8
-  773:26 bound: @(..)
-  776:13 ok: @(..)
-  777:13 op: @(..)
-  787:21 a: Int
-  787:29 b: Nat
-  800:28 a: Int
-  800:36 b: Nat
-  804:38 self: i8, held by `&mut`
-  804:44 rhs: u32
-  805:26 bound: @(..)
-  808:13 ok: @(..)
-  809:13 op: @(..)
-  819:21 a: Int
-  819:29 b: Nat
-  823:26 self: i8
-  823:32 rhs: u32
-  823:46 r: i8
-  824:26 bound: @(..)
-  835:28 a: Int
-  835:36 b: Nat
-  839:38 self: i8, held by `&mut`
-  839:44 rhs: u32
-  840:26 bound: @(..)
-  853:24 a: Int
-  853:32 b: Int
-  857:29 self: i8
-  857:35 rhs: i8
-  857:48 r: i8
-  858:26 bound: @(..)
-  869:31 a: Int
-  869:39 b: Int
-  873:41 self: i8, held by `&mut`
-  873:47 rhs: i8
-  874:26 bound: @(..)
-  889:23 a: Int
-  889:31 b: Int
-  893:28 self: i8
-  893:34 rhs: i8
-  893:47 r: i8
-  894:26 bound: @(..)
-  905:30 a: Int
-  905:38 b: Int
-  909:40 self: i8, held by `&mut`
-  909:46 rhs: i8
-  910:26 bound: @(..)
-  925:24 a: Int
-  925:32 b: Int
-  929:29 self: i8
-  929:35 rhs: i8
-  929:48 r: i8
-  930:26 bound: @(..)
-  941:31 a: Int
-  941:39 b: Int
-  945:41 self: i8, held by `&mut`
-  945:47 rhs: i8
-  946:26 bound: @(..)
-  961:21 a: Int
-  976:21 a: Int
-  980:24 a: Int
-  984:26 self: i8
-  984:36 r: i8
-  985:26 bound: @(..)
-  991:13 value: @(..)
-  1001:28 a: Int
-  1001:36 b: Int
-  1007:35 a: Int
-  1007:43 b: Int
-  1013:28 a: Int
-  1013:36 b: Int
-  1019:35 a: Int
-  1019:43 b: Int
-  1025:28 a: Int
-  1025:36 b: Int
-  1031:35 a: Int
-  1031:43 b: Int
-  1037:28 a: Int
-  1037:36 b: Int
-  1043:35 a: Int
-  1043:43 b: Int
-  1049:28 a: Int
-  1049:36 b: Int
-  1055:35 a: Int
-  1055:43 b: Int
-  1061:28 a: Int
-  1061:36 b: Nat
-  1067:35 a: Int
-  1067:43 b: Nat
-  1073:28 a: Int
-  1073:36 b: Nat
-  1077:35 a: Int
-  1077:43 b: Nat
-  1081:31 a: Int
-  1081:39 b: Int
-  1085:38 a: Int
-  1085:46 b: Int
-  1089:30 a: Int
-  1089:38 b: Int
-  1093:37 a: Int
-  1093:45 b: Int
-  1097:31 a: Int
-  1097:39 b: Int
-  1101:38 a: Int
-  1101:46 b: Int
-  1105:28 a: Int
-  1109:31 a: Int
+  576:21 self: i8, held by `&`
+  576:27 other: i8, held by `&`
+  588:13 self: i8, held by `&`
+  588:19 other: i8, held by `&`
+  588:37 r: Ordering
+  619:21 a: Int
+  619:29 b: Int
+  632:28 a: Int
+  632:36 b: Int
+  636:38 self: i8, held by `&mut`
+  636:44 rhs: i8
+  637:26 bound: @(..)
+  640:13 ok: @(..)
+  641:13 op: @(..)
+  651:21 a: Int
+  651:29 b: Int
+  664:28 a: Int
+  664:36 b: Int
+  668:38 self: i8, held by `&mut`
+  668:44 rhs: i8
+  669:26 bound: @(..)
+  672:13 ok: @(..)
+  673:13 op: @(..)
+  683:21 a: Int
+  683:29 b: Int
+  696:28 a: Int
+  696:36 b: Int
+  700:38 self: i8, held by `&mut`
+  700:44 rhs: i8
+  701:26 bound: @(..)
+  704:13 ok: @(..)
+  705:13 op: @(..)
+  715:21 a: Int
+  715:29 b: Int
+  728:28 a: Int
+  728:36 b: Int
+  732:38 self: i8, held by `&mut`
+  732:44 rhs: i8
+  733:26 bound: @(..)
+  736:13 ok: @(..)
+  737:13 op: @(..)
+  747:21 a: Int
+  747:29 b: Int
+  760:28 a: Int
+  760:36 b: Int
+  764:38 self: i8, held by `&mut`
+  764:44 rhs: i8
+  765:26 bound: @(..)
+  768:13 ok: @(..)
+  769:13 op: @(..)
+  779:21 a: Int
+  779:29 b: Nat
+  792:28 a: Int
+  792:36 b: Nat
+  796:38 self: i8, held by `&mut`
+  796:44 rhs: u32
+  797:26 bound: @(..)
+  800:13 ok: @(..)
+  801:13 op: @(..)
+  811:21 a: Int
+  811:29 b: Nat
+  815:26 self: i8
+  815:32 rhs: u32
+  815:46 r: i8
+  816:26 bound: @(..)
+  827:28 a: Int
+  827:36 b: Nat
+  831:38 self: i8, held by `&mut`
+  831:44 rhs: u32
+  832:26 bound: @(..)
+  845:24 a: Int
+  845:32 b: Int
+  849:29 self: i8
+  849:35 rhs: i8
+  849:48 r: i8
+  850:26 bound: @(..)
+  861:31 a: Int
+  861:39 b: Int
+  865:41 self: i8, held by `&mut`
+  865:47 rhs: i8
+  866:26 bound: @(..)
+  881:23 a: Int
+  881:31 b: Int
+  885:28 self: i8
+  885:34 rhs: i8
+  885:47 r: i8
+  886:26 bound: @(..)
+  897:30 a: Int
+  897:38 b: Int
+  901:40 self: i8, held by `&mut`
+  901:46 rhs: i8
+  902:26 bound: @(..)
+  917:24 a: Int
+  917:32 b: Int
+  921:29 self: i8
+  921:35 rhs: i8
+  921:48 r: i8
+  922:26 bound: @(..)
+  933:31 a: Int
+  933:39 b: Int
+  937:41 self: i8, held by `&mut`
+  937:47 rhs: i8
+  938:26 bound: @(..)
+  953:21 a: Int
+  968:21 a: Int
+  972:24 a: Int
+  976:26 self: i8
+  976:36 r: i8
+  977:26 bound: @(..)
+  983:13 value: @(..)
+  993:28 a: Int
+  993:36 b: Int
+  999:35 a: Int
+  999:43 b: Int
+  1005:28 a: Int
+  1005:36 b: Int
+  1011:35 a: Int
+  1011:43 b: Int
+  1017:28 a: Int
+  1017:36 b: Int
+  1023:35 a: Int
+  1023:43 b: Int
+  1029:28 a: Int
+  1029:36 b: Int
+  1035:35 a: Int
+  1035:43 b: Int
+  1041:28 a: Int
+  1041:36 b: Int
+  1047:35 a: Int
+  1047:43 b: Int
+  1053:28 a: Int
+  1053:36 b: Nat
+  1059:35 a: Int
+  1059:43 b: Nat
+  1065:28 a: Int
+  1065:36 b: Nat
+  1069:35 a: Int
+  1069:43 b: Nat
+  1073:31 a: Int
+  1073:39 b: Int
+  1077:38 a: Int
+  1077:46 b: Int
+  1081:30 a: Int
+  1081:38 b: Int
+  1085:37 a: Int
+  1085:45 b: Int
+  1089:31 a: Int
+  1089:39 b: Int
+  1093:38 a: Int
+  1093:46 b: Int
+  1097:28 a: Int
+  1101:31 a: Int
 std/prim/isize.prvb:
   307:24 self: isize
   307:30 n: u32
@@ -1370,161 +1617,158 @@ std/prim/isize.prvb:
   606:24 x: <i64 as Model>::M
   615:24 x: <i128 as Model>::M
   634:24 x: <isize as Model>::M
-  647:12 self: isize, held by `&`
-  647:18 other: isize, held by `&`
-  647:36 r: bool
-  655:21 self: isize, held by `&`
-  655:27 other: isize, held by `&`
-  667:13 self: isize, held by `&`
-  667:19 other: isize, held by `&`
-  667:37 r: Ordering
-  698:21 a: Int
-  698:29 b: Int
-  711:28 a: Int
-  711:36 b: Int
-  715:38 self: isize, held by `&mut`
-  715:44 rhs: isize
-  716:26 bound: @(..)
-  719:13 ok: @(..)
-  720:13 op: @(..)
-  731:21 a: Int
-  731:29 b: Int
-  744:28 a: Int
-  744:36 b: Int
-  748:38 self: isize, held by `&mut`
-  748:44 rhs: isize
-  749:26 bound: @(..)
-  752:13 ok: @(..)
-  753:13 op: @(..)
-  764:21 a: Int
-  764:29 b: Int
-  777:28 a: Int
-  777:36 b: Int
-  781:38 self: isize, held by `&mut`
-  781:44 rhs: isize
-  782:26 bound: @(..)
-  785:13 ok: @(..)
-  786:13 op: @(..)
-  797:21 a: Int
-  797:29 b: Int
-  810:28 a: Int
-  810:36 b: Int
-  814:38 self: isize, held by `&mut`
-  814:44 rhs: isize
-  815:26 bound: @(..)
-  818:13 ok: @(..)
-  819:13 op: @(..)
-  830:21 a: Int
-  830:29 b: Int
-  843:28 a: Int
-  843:36 b: Int
-  847:38 self: isize, held by `&mut`
-  847:44 rhs: isize
-  848:26 bound: @(..)
-  851:13 ok: @(..)
-  852:13 op: @(..)
-  863:21 a: Int
-  863:29 b: Nat
-  876:28 a: Int
-  876:36 b: Nat
-  880:38 self: isize, held by `&mut`
-  880:44 rhs: u32
-  881:26 bound: @(..)
-  884:13 ok: @(..)
-  885:13 op: @(..)
-  896:21 a: Int
-  896:29 b: Nat
-  900:26 self: isize
-  900:32 rhs: u32
-  900:46 r: isize
-  901:26 bound: @(..)
-  912:28 a: Int
-  912:36 b: Nat
-  916:38 self: isize, held by `&mut`
-  916:44 rhs: u32
-  917:26 bound: @(..)
-  930:24 a: Int
-  930:32 b: Int
-  934:29 self: isize
-  934:35 rhs: isize
-  934:51 r: isize
-  935:26 bound: @(..)
-  946:31 a: Int
-  946:39 b: Int
-  950:41 self: isize, held by `&mut`
-  950:47 rhs: isize
-  951:26 bound: @(..)
-  966:23 a: Int
-  966:31 b: Int
-  970:28 self: isize
-  970:34 rhs: isize
-  970:50 r: isize
-  971:26 bound: @(..)
-  982:30 a: Int
-  982:38 b: Int
-  986:40 self: isize, held by `&mut`
-  986:46 rhs: isize
-  987:26 bound: @(..)
-  1002:24 a: Int
-  1002:32 b: Int
-  1006:29 self: isize
-  1006:35 rhs: isize
-  1006:51 r: isize
-  1007:26 bound: @(..)
-  1018:31 a: Int
-  1018:39 b: Int
-  1022:41 self: isize, held by `&mut`
-  1022:47 rhs: isize
-  1023:26 bound: @(..)
-  1038:21 a: Int
-  1053:21 a: Int
-  1057:24 a: Int
-  1061:26 self: isize
-  1061:36 r: isize
-  1062:26 bound: @(..)
-  1068:13 value: @(..)
-  1078:28 a: Int
-  1078:36 b: Int
-  1084:35 a: Int
-  1084:43 b: Int
-  1090:28 a: Int
-  1090:36 b: Int
-  1096:35 a: Int
-  1096:43 b: Int
-  1102:28 a: Int
-  1102:36 b: Int
-  1108:35 a: Int
-  1108:43 b: Int
-  1114:28 a: Int
-  1114:36 b: Int
-  1120:35 a: Int
-  1120:43 b: Int
-  1126:28 a: Int
-  1126:36 b: Int
-  1132:35 a: Int
-  1132:43 b: Int
-  1138:28 a: Int
-  1138:36 b: Nat
-  1144:35 a: Int
-  1144:43 b: Nat
-  1150:28 a: Int
-  1150:36 b: Nat
-  1154:35 a: Int
-  1154:43 b: Nat
-  1158:31 a: Int
-  1158:39 b: Int
-  1162:38 a: Int
-  1162:46 b: Int
-  1166:30 a: Int
-  1166:38 b: Int
-  1170:37 a: Int
-  1170:45 b: Int
-  1174:31 a: Int
-  1174:39 b: Int
-  1178:38 a: Int
-  1178:46 b: Int
-  1182:28 a: Int
-  1186:31 a: Int
+  647:21 self: isize, held by `&`
+  647:27 other: isize, held by `&`
+  659:13 self: isize, held by `&`
+  659:19 other: isize, held by `&`
+  659:37 r: Ordering
+  690:21 a: Int
+  690:29 b: Int
+  703:28 a: Int
+  703:36 b: Int
+  707:38 self: isize, held by `&mut`
+  707:44 rhs: isize
+  708:26 bound: @(..)
+  711:13 ok: @(..)
+  712:13 op: @(..)
+  723:21 a: Int
+  723:29 b: Int
+  736:28 a: Int
+  736:36 b: Int
+  740:38 self: isize, held by `&mut`
+  740:44 rhs: isize
+  741:26 bound: @(..)
+  744:13 ok: @(..)
+  745:13 op: @(..)
+  756:21 a: Int
+  756:29 b: Int
+  769:28 a: Int
+  769:36 b: Int
+  773:38 self: isize, held by `&mut`
+  773:44 rhs: isize
+  774:26 bound: @(..)
+  777:13 ok: @(..)
+  778:13 op: @(..)
+  789:21 a: Int
+  789:29 b: Int
+  802:28 a: Int
+  802:36 b: Int
+  806:38 self: isize, held by `&mut`
+  806:44 rhs: isize
+  807:26 bound: @(..)
+  810:13 ok: @(..)
+  811:13 op: @(..)
+  822:21 a: Int
+  822:29 b: Int
+  835:28 a: Int
+  835:36 b: Int
+  839:38 self: isize, held by `&mut`
+  839:44 rhs: isize
+  840:26 bound: @(..)
+  843:13 ok: @(..)
+  844:13 op: @(..)
+  855:21 a: Int
+  855:29 b: Nat
+  868:28 a: Int
+  868:36 b: Nat
+  872:38 self: isize, held by `&mut`
+  872:44 rhs: u32
+  873:26 bound: @(..)
+  876:13 ok: @(..)
+  877:13 op: @(..)
+  888:21 a: Int
+  888:29 b: Nat
+  892:26 self: isize
+  892:32 rhs: u32
+  892:46 r: isize
+  893:26 bound: @(..)
+  904:28 a: Int
+  904:36 b: Nat
+  908:38 self: isize, held by `&mut`
+  908:44 rhs: u32
+  909:26 bound: @(..)
+  922:24 a: Int
+  922:32 b: Int
+  926:29 self: isize
+  926:35 rhs: isize
+  926:51 r: isize
+  927:26 bound: @(..)
+  938:31 a: Int
+  938:39 b: Int
+  942:41 self: isize, held by `&mut`
+  942:47 rhs: isize
+  943:26 bound: @(..)
+  958:23 a: Int
+  958:31 b: Int
+  962:28 self: isize
+  962:34 rhs: isize
+  962:50 r: isize
+  963:26 bound: @(..)
+  974:30 a: Int
+  974:38 b: Int
+  978:40 self: isize, held by `&mut`
+  978:46 rhs: isize
+  979:26 bound: @(..)
+  994:24 a: Int
+  994:32 b: Int
+  998:29 self: isize
+  998:35 rhs: isize
+  998:51 r: isize
+  999:26 bound: @(..)
+  1010:31 a: Int
+  1010:39 b: Int
+  1014:41 self: isize, held by `&mut`
+  1014:47 rhs: isize
+  1015:26 bound: @(..)
+  1030:21 a: Int
+  1045:21 a: Int
+  1049:24 a: Int
+  1053:26 self: isize
+  1053:36 r: isize
+  1054:26 bound: @(..)
+  1060:13 value: @(..)
+  1070:28 a: Int
+  1070:36 b: Int
+  1076:35 a: Int
+  1076:43 b: Int
+  1082:28 a: Int
+  1082:36 b: Int
+  1088:35 a: Int
+  1088:43 b: Int
+  1094:28 a: Int
+  1094:36 b: Int
+  1100:35 a: Int
+  1100:43 b: Int
+  1106:28 a: Int
+  1106:36 b: Int
+  1112:35 a: Int
+  1112:43 b: Int
+  1118:28 a: Int
+  1118:36 b: Int
+  1124:35 a: Int
+  1124:43 b: Int
+  1130:28 a: Int
+  1130:36 b: Nat
+  1136:35 a: Int
+  1136:43 b: Nat
+  1142:28 a: Int
+  1142:36 b: Nat
+  1146:35 a: Int
+  1146:43 b: Nat
+  1150:31 a: Int
+  1150:39 b: Int
+  1154:38 a: Int
+  1154:46 b: Int
+  1158:30 a: Int
+  1158:38 b: Int
+  1162:37 a: Int
+  1162:45 b: Int
+  1166:31 a: Int
+  1166:39 b: Int
+  1170:38 a: Int
+  1170:46 b: Int
+  1174:28 a: Int
+  1178:31 a: Int
 std/prim/u128.prvb:
   175:25 self: u128
   175:35 r: u128
@@ -1556,159 +1800,156 @@ std/prim/u128.prvb:
   475:24 x: <i64 as Model>::M
   492:24 x: <i128 as Model>::M
   509:24 x: <isize as Model>::M
-  530:12 self: u128, held by `&`
-  530:18 other: u128, held by `&`
-  530:36 r: bool
-  538:21 self: u128, held by `&`
-  538:27 other: u128, held by `&`
-  550:13 self: u128, held by `&`
-  550:19 other: u128, held by `&`
-  550:37 r: Ordering
-  581:21 a: Nat
-  581:29 b: Nat
-  594:28 a: Nat
-  594:36 b: Nat
-  598:38 self: u128, held by `&mut`
-  598:44 rhs: u128
-  599:26 bound: @(..)
-  602:13 ok: @(..)
-  603:13 op: @(..)
-  614:21 a: Nat
-  614:29 b: Nat
-  627:28 a: Nat
-  627:36 b: Nat
-  631:38 self: u128, held by `&mut`
-  631:44 rhs: u128
-  632:26 bound: @(..)
-  635:13 ok: @(..)
-  636:13 op: @(..)
-  647:21 a: Nat
-  647:29 b: Nat
-  660:28 a: Nat
-  660:36 b: Nat
-  664:38 self: u128, held by `&mut`
-  664:44 rhs: u128
-  665:26 bound: @(..)
-  668:13 ok: @(..)
-  669:13 op: @(..)
-  680:21 a: Nat
-  680:29 b: Nat
-  693:28 a: Nat
-  693:36 b: Nat
-  697:38 self: u128, held by `&mut`
-  697:44 rhs: u128
-  698:26 bound: @(..)
-  701:13 ok: @(..)
-  702:13 op: @(..)
-  713:21 a: Nat
-  713:29 b: Nat
-  726:28 a: Nat
-  726:36 b: Nat
-  730:38 self: u128, held by `&mut`
-  730:44 rhs: u128
-  731:26 bound: @(..)
-  734:13 ok: @(..)
-  735:13 op: @(..)
-  746:21 a: Nat
-  746:29 b: Nat
-  759:28 a: Nat
-  759:36 b: Nat
-  763:38 self: u128, held by `&mut`
-  763:44 rhs: u32
-  764:26 bound: @(..)
-  767:13 ok: @(..)
-  768:13 op: @(..)
-  778:21 a: Nat
-  778:29 b: Nat
-  782:26 self: u128
-  782:32 rhs: u32
-  782:46 r: u128
-  783:26 bound: @(..)
-  794:28 a: Nat
-  794:36 b: Nat
-  798:38 self: u128, held by `&mut`
-  798:44 rhs: u32
-  799:26 bound: @(..)
-  812:24 a: Nat
-  812:32 b: Nat
-  816:29 self: u128
-  816:35 rhs: u128
-  816:50 r: u128
-  817:26 bound: @(..)
-  828:31 a: Nat
-  828:39 b: Nat
-  832:41 self: u128, held by `&mut`
-  832:47 rhs: u128
-  833:26 bound: @(..)
-  848:23 a: Nat
-  848:31 b: Nat
-  852:28 self: u128
-  852:34 rhs: u128
-  852:49 r: u128
-  853:26 bound: @(..)
-  864:30 a: Nat
-  864:38 b: Nat
-  868:40 self: u128, held by `&mut`
-  868:46 rhs: u128
-  869:26 bound: @(..)
-  884:24 a: Nat
-  884:32 b: Nat
-  888:29 self: u128
-  888:35 rhs: u128
-  888:50 r: u128
-  889:26 bound: @(..)
-  900:31 a: Nat
-  900:39 b: Nat
-  904:41 self: u128, held by `&mut`
-  904:47 rhs: u128
-  905:26 bound: @(..)
-  920:21 a: Nat
-  925:24 a: Nat
-  929:26 self: u128
-  929:36 r: u128
-  930:26 bound: @(..)
-  936:13 value: @(..)
-  946:28 a: Nat
-  946:36 b: Nat
-  950:35 a: Nat
-  950:43 b: Nat
+  530:21 self: u128, held by `&`
+  530:27 other: u128, held by `&`
+  542:13 self: u128, held by `&`
+  542:19 other: u128, held by `&`
+  542:37 r: Ordering
+  573:21 a: Nat
+  573:29 b: Nat
+  586:28 a: Nat
+  586:36 b: Nat
+  590:38 self: u128, held by `&mut`
+  590:44 rhs: u128
+  591:26 bound: @(..)
+  594:13 ok: @(..)
+  595:13 op: @(..)
+  606:21 a: Nat
+  606:29 b: Nat
+  619:28 a: Nat
+  619:36 b: Nat
+  623:38 self: u128, held by `&mut`
+  623:44 rhs: u128
+  624:26 bound: @(..)
+  627:13 ok: @(..)
+  628:13 op: @(..)
+  639:21 a: Nat
+  639:29 b: Nat
+  652:28 a: Nat
+  652:36 b: Nat
+  656:38 self: u128, held by `&mut`
+  656:44 rhs: u128
+  657:26 bound: @(..)
+  660:13 ok: @(..)
+  661:13 op: @(..)
+  672:21 a: Nat
+  672:29 b: Nat
+  685:28 a: Nat
+  685:36 b: Nat
+  689:38 self: u128, held by `&mut`
+  689:44 rhs: u128
+  690:26 bound: @(..)
+  693:13 ok: @(..)
+  694:13 op: @(..)
+  705:21 a: Nat
+  705:29 b: Nat
+  718:28 a: Nat
+  718:36 b: Nat
+  722:38 self: u128, held by `&mut`
+  722:44 rhs: u128
+  723:26 bound: @(..)
+  726:13 ok: @(..)
+  727:13 op: @(..)
+  738:21 a: Nat
+  738:29 b: Nat
+  751:28 a: Nat
+  751:36 b: Nat
+  755:38 self: u128, held by `&mut`
+  755:44 rhs: u32
+  756:26 bound: @(..)
+  759:13 ok: @(..)
+  760:13 op: @(..)
+  770:21 a: Nat
+  770:29 b: Nat
+  774:26 self: u128
+  774:32 rhs: u32
+  774:46 r: u128
+  775:26 bound: @(..)
+  786:28 a: Nat
+  786:36 b: Nat
+  790:38 self: u128, held by `&mut`
+  790:44 rhs: u32
+  791:26 bound: @(..)
+  804:24 a: Nat
+  804:32 b: Nat
+  808:29 self: u128
+  808:35 rhs: u128
+  808:50 r: u128
+  809:26 bound: @(..)
+  820:31 a: Nat
+  820:39 b: Nat
+  824:41 self: u128, held by `&mut`
+  824:47 rhs: u128
+  825:26 bound: @(..)
+  840:23 a: Nat
+  840:31 b: Nat
+  844:28 self: u128
+  844:34 rhs: u128
+  844:49 r: u128
+  845:26 bound: @(..)
+  856:30 a: Nat
+  856:38 b: Nat
+  860:40 self: u128, held by `&mut`
+  860:46 rhs: u128
+  861:26 bound: @(..)
+  876:24 a: Nat
+  876:32 b: Nat
+  880:29 self: u128
+  880:35 rhs: u128
+  880:50 r: u128
+  881:26 bound: @(..)
+  892:31 a: Nat
+  892:39 b: Nat
+  896:41 self: u128, held by `&mut`
+  896:47 rhs: u128
+  897:26 bound: @(..)
+  912:21 a: Nat
+  917:24 a: Nat
+  921:26 self: u128
+  921:36 r: u128
+  922:26 bound: @(..)
+  928:13 value: @(..)
+  938:28 a: Nat
+  938:36 b: Nat
+  942:35 a: Nat
+  942:43 b: Nat
+  948:28 a: Nat
+  948:36 b: Nat
+  952:35 a: Nat
+  952:43 b: Nat
   956:28 a: Nat
   956:36 b: Nat
   960:35 a: Nat
   960:43 b: Nat
-  964:28 a: Nat
-  964:36 b: Nat
-  968:35 a: Nat
-  968:43 b: Nat
+  966:28 a: Nat
+  966:36 b: Nat
+  970:35 a: Nat
+  970:43 b: Nat
   974:28 a: Nat
   974:36 b: Nat
   978:35 a: Nat
   978:43 b: Nat
   982:28 a: Nat
   982:36 b: Nat
-  986:35 a: Nat
-  986:43 b: Nat
-  990:28 a: Nat
-  990:36 b: Nat
-  996:35 a: Nat
-  996:43 b: Nat
-  1002:28 a: Nat
-  1002:36 b: Nat
-  1006:35 a: Nat
-  1006:43 b: Nat
-  1010:31 a: Nat
-  1010:39 b: Nat
-  1014:38 a: Nat
-  1014:46 b: Nat
-  1018:30 a: Nat
-  1018:38 b: Nat
-  1022:37 a: Nat
-  1022:45 b: Nat
+  988:35 a: Nat
+  988:43 b: Nat
+  994:28 a: Nat
+  994:36 b: Nat
+  998:35 a: Nat
+  998:43 b: Nat
+  1002:31 a: Nat
+  1002:39 b: Nat
+  1006:38 a: Nat
+  1006:46 b: Nat
+  1010:30 a: Nat
+  1010:38 b: Nat
+  1014:37 a: Nat
+  1014:45 b: Nat
+  1018:31 a: Nat
+  1018:39 b: Nat
+  1022:38 a: Nat
+  1022:46 b: Nat
   1026:31 a: Nat
-  1026:39 b: Nat
-  1030:38 a: Nat
-  1030:46 b: Nat
-  1034:31 a: Nat
 std/prim/u16.prvb:
   172:25 self: u16
   172:35 r: u16
@@ -1740,130 +1981,131 @@ std/prim/u16.prvb:
   448:24 x: <i64 as Model>::M
   457:24 x: <i128 as Model>::M
   467:24 x: <isize as Model>::M
-  480:12 self: u16, held by `&`
-  480:18 other: u16, held by `&`
-  480:36 r: bool
-  488:21 self: u16, held by `&`
-  488:27 other: u16, held by `&`
-  500:13 self: u16, held by `&`
-  500:19 other: u16, held by `&`
-  500:37 r: Ordering
-  531:21 a: Nat
-  531:29 b: Nat
-  544:28 a: Nat
-  544:36 b: Nat
-  548:38 self: u16, held by `&mut`
-  548:44 rhs: u16
-  549:26 bound: @(..)
-  552:13 ok: @(..)
-  553:13 op: @(..)
-  563:21 a: Nat
-  563:29 b: Nat
-  576:28 a: Nat
-  576:36 b: Nat
-  580:38 self: u16, held by `&mut`
-  580:44 rhs: u16
-  581:26 bound: @(..)
-  584:13 ok: @(..)
-  585:13 op: @(..)
-  595:21 a: Nat
-  595:29 b: Nat
-  608:28 a: Nat
-  608:36 b: Nat
-  612:38 self: u16, held by `&mut`
-  612:44 rhs: u16
-  613:26 bound: @(..)
-  616:13 ok: @(..)
-  617:13 op: @(..)
-  627:21 a: Nat
-  627:29 b: Nat
-  640:28 a: Nat
-  640:36 b: Nat
-  644:38 self: u16, held by `&mut`
-  644:44 rhs: u16
-  645:26 bound: @(..)
-  648:13 ok: @(..)
-  649:13 op: @(..)
-  659:21 a: Nat
-  659:29 b: Nat
-  672:28 a: Nat
-  672:36 b: Nat
-  676:38 self: u16, held by `&mut`
-  676:44 rhs: u16
-  677:26 bound: @(..)
-  680:13 ok: @(..)
-  681:13 op: @(..)
-  691:21 a: Nat
-  691:29 b: Nat
-  704:28 a: Nat
-  704:36 b: Nat
-  708:38 self: u16, held by `&mut`
-  708:44 rhs: u32
-  709:26 bound: @(..)
-  712:13 ok: @(..)
-  713:13 op: @(..)
-  723:21 a: Nat
-  723:29 b: Nat
-  727:26 self: u16
-  727:32 rhs: u32
-  727:46 r: u16
-  728:26 bound: @(..)
-  739:28 a: Nat
-  739:36 b: Nat
-  743:38 self: u16, held by `&mut`
-  743:44 rhs: u32
-  744:26 bound: @(..)
-  757:24 a: Nat
-  757:32 b: Nat
-  761:29 self: u16
-  761:35 rhs: u16
-  761:49 r: u16
-  762:26 bound: @(..)
-  773:31 a: Nat
-  773:39 b: Nat
-  777:41 self: u16, held by `&mut`
-  777:47 rhs: u16
-  778:26 bound: @(..)
-  793:23 a: Nat
-  793:31 b: Nat
-  797:28 self: u16
-  797:34 rhs: u16
-  797:48 r: u16
-  798:26 bound: @(..)
-  809:30 a: Nat
-  809:38 b: Nat
-  813:40 self: u16, held by `&mut`
-  813:46 rhs: u16
-  814:26 bound: @(..)
-  829:24 a: Nat
-  829:32 b: Nat
-  833:29 self: u16
-  833:35 rhs: u16
-  833:49 r: u16
-  834:26 bound: @(..)
-  845:31 a: Nat
-  845:39 b: Nat
-  849:41 self: u16, held by `&mut`
-  849:47 rhs: u16
-  850:26 bound: @(..)
-  865:21 a: Nat
-  870:24 a: Nat
-  874:26 self: u16
-  874:36 r: u16
-  875:26 bound: @(..)
-  881:13 value: @(..)
-  891:28 a: Nat
-  891:36 b: Nat
-  895:35 a: Nat
-  895:43 b: Nat
+  480:21 self: u16, held by `&`
+  480:27 other: u16, held by `&`
+  492:13 self: u16, held by `&`
+  492:19 other: u16, held by `&`
+  492:37 r: Ordering
+  523:21 a: Nat
+  523:29 b: Nat
+  536:28 a: Nat
+  536:36 b: Nat
+  540:38 self: u16, held by `&mut`
+  540:44 rhs: u16
+  541:26 bound: @(..)
+  544:13 ok: @(..)
+  545:13 op: @(..)
+  555:21 a: Nat
+  555:29 b: Nat
+  568:28 a: Nat
+  568:36 b: Nat
+  572:38 self: u16, held by `&mut`
+  572:44 rhs: u16
+  573:26 bound: @(..)
+  576:13 ok: @(..)
+  577:13 op: @(..)
+  587:21 a: Nat
+  587:29 b: Nat
+  600:28 a: Nat
+  600:36 b: Nat
+  604:38 self: u16, held by `&mut`
+  604:44 rhs: u16
+  605:26 bound: @(..)
+  608:13 ok: @(..)
+  609:13 op: @(..)
+  619:21 a: Nat
+  619:29 b: Nat
+  632:28 a: Nat
+  632:36 b: Nat
+  636:38 self: u16, held by `&mut`
+  636:44 rhs: u16
+  637:26 bound: @(..)
+  640:13 ok: @(..)
+  641:13 op: @(..)
+  651:21 a: Nat
+  651:29 b: Nat
+  664:28 a: Nat
+  664:36 b: Nat
+  668:38 self: u16, held by `&mut`
+  668:44 rhs: u16
+  669:26 bound: @(..)
+  672:13 ok: @(..)
+  673:13 op: @(..)
+  683:21 a: Nat
+  683:29 b: Nat
+  696:28 a: Nat
+  696:36 b: Nat
+  700:38 self: u16, held by `&mut`
+  700:44 rhs: u32
+  701:26 bound: @(..)
+  704:13 ok: @(..)
+  705:13 op: @(..)
+  715:21 a: Nat
+  715:29 b: Nat
+  719:26 self: u16
+  719:32 rhs: u32
+  719:46 r: u16
+  720:26 bound: @(..)
+  731:28 a: Nat
+  731:36 b: Nat
+  735:38 self: u16, held by `&mut`
+  735:44 rhs: u32
+  736:26 bound: @(..)
+  749:24 a: Nat
+  749:32 b: Nat
+  753:29 self: u16
+  753:35 rhs: u16
+  753:49 r: u16
+  754:26 bound: @(..)
+  765:31 a: Nat
+  765:39 b: Nat
+  769:41 self: u16, held by `&mut`
+  769:47 rhs: u16
+  770:26 bound: @(..)
+  785:23 a: Nat
+  785:31 b: Nat
+  789:28 self: u16
+  789:34 rhs: u16
+  789:48 r: u16
+  790:26 bound: @(..)
+  801:30 a: Nat
+  801:38 b: Nat
+  805:40 self: u16, held by `&mut`
+  805:46 rhs: u16
+  806:26 bound: @(..)
+  821:24 a: Nat
+  821:32 b: Nat
+  825:29 self: u16
+  825:35 rhs: u16
+  825:49 r: u16
+  826:26 bound: @(..)
+  837:31 a: Nat
+  837:39 b: Nat
+  841:41 self: u16, held by `&mut`
+  841:47 rhs: u16
+  842:26 bound: @(..)
+  857:21 a: Nat
+  862:24 a: Nat
+  866:26 self: u16
+  866:36 r: u16
+  867:26 bound: @(..)
+  873:13 value: @(..)
+  883:28 a: Nat
+  883:36 b: Nat
+  887:35 a: Nat
+  887:43 b: Nat
+  893:28 a: Nat
+  893:36 b: Nat
+  897:35 a: Nat
+  897:43 b: Nat
   901:28 a: Nat
   901:36 b: Nat
   905:35 a: Nat
   905:43 b: Nat
-  909:28 a: Nat
-  909:36 b: Nat
-  913:35 a: Nat
-  913:43 b: Nat
+  911:28 a: Nat
+  911:36 b: Nat
+  915:35 a: Nat
+  915:43 b: Nat
   919:28 a: Nat
   919:36 b: Nat
   923:35 a: Nat
@@ -1872,27 +2114,23 @@ std/prim/u16.prvb:
   927:36 b: Nat
   931:35 a: Nat
   931:43 b: Nat
-  935:28 a: Nat
-  935:36 b: Nat
-  939:35 a: Nat
-  939:43 b: Nat
-  945:28 a: Nat
-  945:36 b: Nat
-  949:35 a: Nat
-  949:43 b: Nat
-  953:31 a: Nat
-  953:39 b: Nat
-  957:38 a: Nat
-  957:46 b: Nat
-  961:30 a: Nat
-  961:38 b: Nat
-  965:37 a: Nat
-  965:45 b: Nat
+  937:28 a: Nat
+  937:36 b: Nat
+  941:35 a: Nat
+  941:43 b: Nat
+  945:31 a: Nat
+  945:39 b: Nat
+  949:38 a: Nat
+  949:46 b: Nat
+  953:30 a: Nat
+  953:38 b: Nat
+  957:37 a: Nat
+  957:45 b: Nat
+  961:31 a: Nat
+  961:39 b: Nat
+  965:38 a: Nat
+  965:46 b: Nat
   969:31 a: Nat
-  969:39 b: Nat
-  973:38 a: Nat
-  973:46 b: Nat
-  977:31 a: Nat
 std/prim/u32.prvb:
   172:25 self: u32
   172:35 r: u32
@@ -1924,130 +2162,131 @@ std/prim/u32.prvb:
   448:24 x: <i64 as Model>::M
   458:24 x: <i128 as Model>::M
   468:24 x: <isize as Model>::M
-  482:12 self: u32, held by `&`
-  482:18 other: u32, held by `&`
-  482:36 r: bool
-  490:21 self: u32, held by `&`
-  490:27 other: u32, held by `&`
-  502:13 self: u32, held by `&`
-  502:19 other: u32, held by `&`
-  502:37 r: Ordering
-  533:21 a: Nat
-  533:29 b: Nat
-  546:28 a: Nat
-  546:36 b: Nat
-  550:38 self: u32, held by `&mut`
-  550:44 rhs: u32
-  551:26 bound: @(..)
-  554:13 ok: @(..)
-  555:13 op: @(..)
-  565:21 a: Nat
-  565:29 b: Nat
-  578:28 a: Nat
-  578:36 b: Nat
-  582:38 self: u32, held by `&mut`
-  582:44 rhs: u32
-  583:26 bound: @(..)
-  586:13 ok: @(..)
-  587:13 op: @(..)
-  597:21 a: Nat
-  597:29 b: Nat
-  610:28 a: Nat
-  610:36 b: Nat
-  614:38 self: u32, held by `&mut`
-  614:44 rhs: u32
-  615:26 bound: @(..)
-  618:13 ok: @(..)
-  619:13 op: @(..)
-  629:21 a: Nat
-  629:29 b: Nat
-  642:28 a: Nat
-  642:36 b: Nat
-  646:38 self: u32, held by `&mut`
-  646:44 rhs: u32
-  647:26 bound: @(..)
-  650:13 ok: @(..)
-  651:13 op: @(..)
-  661:21 a: Nat
-  661:29 b: Nat
-  674:28 a: Nat
-  674:36 b: Nat
-  678:38 self: u32, held by `&mut`
-  678:44 rhs: u32
-  679:26 bound: @(..)
-  682:13 ok: @(..)
-  683:13 op: @(..)
-  693:21 a: Nat
-  693:29 b: Nat
-  706:28 a: Nat
-  706:36 b: Nat
-  710:38 self: u32, held by `&mut`
-  710:44 rhs: u32
-  711:26 bound: @(..)
-  714:13 ok: @(..)
-  715:13 op: @(..)
-  725:21 a: Nat
-  725:29 b: Nat
-  729:26 self: u32
-  729:32 rhs: u32
-  729:46 r: u32
-  730:26 bound: @(..)
-  741:28 a: Nat
-  741:36 b: Nat
-  745:38 self: u32, held by `&mut`
-  745:44 rhs: u32
-  746:26 bound: @(..)
-  759:24 a: Nat
-  759:32 b: Nat
-  763:29 self: u32
-  763:35 rhs: u32
-  763:49 r: u32
-  764:26 bound: @(..)
-  775:31 a: Nat
-  775:39 b: Nat
-  779:41 self: u32, held by `&mut`
-  779:47 rhs: u32
-  780:26 bound: @(..)
-  795:23 a: Nat
-  795:31 b: Nat
-  799:28 self: u32
-  799:34 rhs: u32
-  799:48 r: u32
-  800:26 bound: @(..)
-  811:30 a: Nat
-  811:38 b: Nat
-  815:40 self: u32, held by `&mut`
-  815:46 rhs: u32
-  816:26 bound: @(..)
-  831:24 a: Nat
-  831:32 b: Nat
-  835:29 self: u32
-  835:35 rhs: u32
-  835:49 r: u32
-  836:26 bound: @(..)
-  847:31 a: Nat
-  847:39 b: Nat
-  851:41 self: u32, held by `&mut`
-  851:47 rhs: u32
-  852:26 bound: @(..)
-  867:21 a: Nat
-  872:24 a: Nat
-  876:26 self: u32
-  876:36 r: u32
-  877:26 bound: @(..)
-  883:13 value: @(..)
-  893:28 a: Nat
-  893:36 b: Nat
-  897:35 a: Nat
-  897:43 b: Nat
+  482:21 self: u32, held by `&`
+  482:27 other: u32, held by `&`
+  494:13 self: u32, held by `&`
+  494:19 other: u32, held by `&`
+  494:37 r: Ordering
+  525:21 a: Nat
+  525:29 b: Nat
+  538:28 a: Nat
+  538:36 b: Nat
+  542:38 self: u32, held by `&mut`
+  542:44 rhs: u32
+  543:26 bound: @(..)
+  546:13 ok: @(..)
+  547:13 op: @(..)
+  557:21 a: Nat
+  557:29 b: Nat
+  570:28 a: Nat
+  570:36 b: Nat
+  574:38 self: u32, held by `&mut`
+  574:44 rhs: u32
+  575:26 bound: @(..)
+  578:13 ok: @(..)
+  579:13 op: @(..)
+  589:21 a: Nat
+  589:29 b: Nat
+  602:28 a: Nat
+  602:36 b: Nat
+  606:38 self: u32, held by `&mut`
+  606:44 rhs: u32
+  607:26 bound: @(..)
+  610:13 ok: @(..)
+  611:13 op: @(..)
+  621:21 a: Nat
+  621:29 b: Nat
+  634:28 a: Nat
+  634:36 b: Nat
+  638:38 self: u32, held by `&mut`
+  638:44 rhs: u32
+  639:26 bound: @(..)
+  642:13 ok: @(..)
+  643:13 op: @(..)
+  653:21 a: Nat
+  653:29 b: Nat
+  666:28 a: Nat
+  666:36 b: Nat
+  670:38 self: u32, held by `&mut`
+  670:44 rhs: u32
+  671:26 bound: @(..)
+  674:13 ok: @(..)
+  675:13 op: @(..)
+  685:21 a: Nat
+  685:29 b: Nat
+  698:28 a: Nat
+  698:36 b: Nat
+  702:38 self: u32, held by `&mut`
+  702:44 rhs: u32
+  703:26 bound: @(..)
+  706:13 ok: @(..)
+  707:13 op: @(..)
+  717:21 a: Nat
+  717:29 b: Nat
+  721:26 self: u32
+  721:32 rhs: u32
+  721:46 r: u32
+  722:26 bound: @(..)
+  733:28 a: Nat
+  733:36 b: Nat
+  737:38 self: u32, held by `&mut`
+  737:44 rhs: u32
+  738:26 bound: @(..)
+  751:24 a: Nat
+  751:32 b: Nat
+  755:29 self: u32
+  755:35 rhs: u32
+  755:49 r: u32
+  756:26 bound: @(..)
+  767:31 a: Nat
+  767:39 b: Nat
+  771:41 self: u32, held by `&mut`
+  771:47 rhs: u32
+  772:26 bound: @(..)
+  787:23 a: Nat
+  787:31 b: Nat
+  791:28 self: u32
+  791:34 rhs: u32
+  791:48 r: u32
+  792:26 bound: @(..)
+  803:30 a: Nat
+  803:38 b: Nat
+  807:40 self: u32, held by `&mut`
+  807:46 rhs: u32
+  808:26 bound: @(..)
+  823:24 a: Nat
+  823:32 b: Nat
+  827:29 self: u32
+  827:35 rhs: u32
+  827:49 r: u32
+  828:26 bound: @(..)
+  839:31 a: Nat
+  839:39 b: Nat
+  843:41 self: u32, held by `&mut`
+  843:47 rhs: u32
+  844:26 bound: @(..)
+  859:21 a: Nat
+  864:24 a: Nat
+  868:26 self: u32
+  868:36 r: u32
+  869:26 bound: @(..)
+  875:13 value: @(..)
+  885:28 a: Nat
+  885:36 b: Nat
+  889:35 a: Nat
+  889:43 b: Nat
+  895:28 a: Nat
+  895:36 b: Nat
+  899:35 a: Nat
+  899:43 b: Nat
   903:28 a: Nat
   903:36 b: Nat
   907:35 a: Nat
   907:43 b: Nat
-  911:28 a: Nat
-  911:36 b: Nat
-  915:35 a: Nat
-  915:43 b: Nat
+  913:28 a: Nat
+  913:36 b: Nat
+  917:35 a: Nat
+  917:43 b: Nat
   921:28 a: Nat
   921:36 b: Nat
   925:35 a: Nat
@@ -2056,27 +2295,23 @@ std/prim/u32.prvb:
   929:36 b: Nat
   933:35 a: Nat
   933:43 b: Nat
-  937:28 a: Nat
-  937:36 b: Nat
-  941:35 a: Nat
-  941:43 b: Nat
-  947:28 a: Nat
-  947:36 b: Nat
-  951:35 a: Nat
-  951:43 b: Nat
-  955:31 a: Nat
-  955:39 b: Nat
-  959:38 a: Nat
-  959:46 b: Nat
-  963:30 a: Nat
-  963:38 b: Nat
-  967:37 a: Nat
-  967:45 b: Nat
+  939:28 a: Nat
+  939:36 b: Nat
+  943:35 a: Nat
+  943:43 b: Nat
+  947:31 a: Nat
+  947:39 b: Nat
+  951:38 a: Nat
+  951:46 b: Nat
+  955:30 a: Nat
+  955:38 b: Nat
+  959:37 a: Nat
+  959:45 b: Nat
+  963:31 a: Nat
+  963:39 b: Nat
+  967:38 a: Nat
+  967:46 b: Nat
   971:31 a: Nat
-  971:39 b: Nat
-  975:38 a: Nat
-  975:46 b: Nat
-  979:31 a: Nat
 std/prim/u64.prvb:
   172:25 self: u64
   172:35 r: u64
@@ -2108,130 +2343,131 @@ std/prim/u64.prvb:
   451:24 x: <i64 as Model>::M
   461:24 x: <i128 as Model>::M
   477:24 x: <isize as Model>::M
-  491:12 self: u64, held by `&`
-  491:18 other: u64, held by `&`
-  491:36 r: bool
-  499:21 self: u64, held by `&`
-  499:27 other: u64, held by `&`
-  511:13 self: u64, held by `&`
-  511:19 other: u64, held by `&`
-  511:37 r: Ordering
-  542:21 a: Nat
-  542:29 b: Nat
-  555:28 a: Nat
-  555:36 b: Nat
-  559:38 self: u64, held by `&mut`
-  559:44 rhs: u64
-  560:26 bound: @(..)
-  563:13 ok: @(..)
-  564:13 op: @(..)
-  574:21 a: Nat
-  574:29 b: Nat
-  587:28 a: Nat
-  587:36 b: Nat
-  591:38 self: u64, held by `&mut`
-  591:44 rhs: u64
-  592:26 bound: @(..)
-  595:13 ok: @(..)
-  596:13 op: @(..)
-  606:21 a: Nat
-  606:29 b: Nat
-  619:28 a: Nat
-  619:36 b: Nat
-  623:38 self: u64, held by `&mut`
-  623:44 rhs: u64
-  624:26 bound: @(..)
-  627:13 ok: @(..)
-  628:13 op: @(..)
-  638:21 a: Nat
-  638:29 b: Nat
-  651:28 a: Nat
-  651:36 b: Nat
-  655:38 self: u64, held by `&mut`
-  655:44 rhs: u64
-  656:26 bound: @(..)
-  659:13 ok: @(..)
-  660:13 op: @(..)
-  670:21 a: Nat
-  670:29 b: Nat
-  683:28 a: Nat
-  683:36 b: Nat
-  687:38 self: u64, held by `&mut`
-  687:44 rhs: u64
-  688:26 bound: @(..)
-  691:13 ok: @(..)
-  692:13 op: @(..)
-  702:21 a: Nat
-  702:29 b: Nat
-  715:28 a: Nat
-  715:36 b: Nat
-  719:38 self: u64, held by `&mut`
-  719:44 rhs: u32
-  720:26 bound: @(..)
-  723:13 ok: @(..)
-  724:13 op: @(..)
-  734:21 a: Nat
-  734:29 b: Nat
-  738:26 self: u64
-  738:32 rhs: u32
-  738:46 r: u64
-  739:26 bound: @(..)
-  750:28 a: Nat
-  750:36 b: Nat
-  754:38 self: u64, held by `&mut`
-  754:44 rhs: u32
-  755:26 bound: @(..)
-  768:24 a: Nat
-  768:32 b: Nat
-  772:29 self: u64
-  772:35 rhs: u64
-  772:49 r: u64
-  773:26 bound: @(..)
-  784:31 a: Nat
-  784:39 b: Nat
-  788:41 self: u64, held by `&mut`
-  788:47 rhs: u64
-  789:26 bound: @(..)
-  804:23 a: Nat
-  804:31 b: Nat
-  808:28 self: u64
-  808:34 rhs: u64
-  808:48 r: u64
-  809:26 bound: @(..)
-  820:30 a: Nat
-  820:38 b: Nat
-  824:40 self: u64, held by `&mut`
-  824:46 rhs: u64
-  825:26 bound: @(..)
-  840:24 a: Nat
-  840:32 b: Nat
-  844:29 self: u64
-  844:35 rhs: u64
-  844:49 r: u64
-  845:26 bound: @(..)
-  856:31 a: Nat
-  856:39 b: Nat
-  860:41 self: u64, held by `&mut`
-  860:47 rhs: u64
-  861:26 bound: @(..)
-  876:21 a: Nat
-  881:24 a: Nat
-  885:26 self: u64
-  885:36 r: u64
-  886:26 bound: @(..)
-  892:13 value: @(..)
-  902:28 a: Nat
-  902:36 b: Nat
-  906:35 a: Nat
-  906:43 b: Nat
+  491:21 self: u64, held by `&`
+  491:27 other: u64, held by `&`
+  503:13 self: u64, held by `&`
+  503:19 other: u64, held by `&`
+  503:37 r: Ordering
+  534:21 a: Nat
+  534:29 b: Nat
+  547:28 a: Nat
+  547:36 b: Nat
+  551:38 self: u64, held by `&mut`
+  551:44 rhs: u64
+  552:26 bound: @(..)
+  555:13 ok: @(..)
+  556:13 op: @(..)
+  566:21 a: Nat
+  566:29 b: Nat
+  579:28 a: Nat
+  579:36 b: Nat
+  583:38 self: u64, held by `&mut`
+  583:44 rhs: u64
+  584:26 bound: @(..)
+  587:13 ok: @(..)
+  588:13 op: @(..)
+  598:21 a: Nat
+  598:29 b: Nat
+  611:28 a: Nat
+  611:36 b: Nat
+  615:38 self: u64, held by `&mut`
+  615:44 rhs: u64
+  616:26 bound: @(..)
+  619:13 ok: @(..)
+  620:13 op: @(..)
+  630:21 a: Nat
+  630:29 b: Nat
+  643:28 a: Nat
+  643:36 b: Nat
+  647:38 self: u64, held by `&mut`
+  647:44 rhs: u64
+  648:26 bound: @(..)
+  651:13 ok: @(..)
+  652:13 op: @(..)
+  662:21 a: Nat
+  662:29 b: Nat
+  675:28 a: Nat
+  675:36 b: Nat
+  679:38 self: u64, held by `&mut`
+  679:44 rhs: u64
+  680:26 bound: @(..)
+  683:13 ok: @(..)
+  684:13 op: @(..)
+  694:21 a: Nat
+  694:29 b: Nat
+  707:28 a: Nat
+  707:36 b: Nat
+  711:38 self: u64, held by `&mut`
+  711:44 rhs: u32
+  712:26 bound: @(..)
+  715:13 ok: @(..)
+  716:13 op: @(..)
+  726:21 a: Nat
+  726:29 b: Nat
+  730:26 self: u64
+  730:32 rhs: u32
+  730:46 r: u64
+  731:26 bound: @(..)
+  742:28 a: Nat
+  742:36 b: Nat
+  746:38 self: u64, held by `&mut`
+  746:44 rhs: u32
+  747:26 bound: @(..)
+  760:24 a: Nat
+  760:32 b: Nat
+  764:29 self: u64
+  764:35 rhs: u64
+  764:49 r: u64
+  765:26 bound: @(..)
+  776:31 a: Nat
+  776:39 b: Nat
+  780:41 self: u64, held by `&mut`
+  780:47 rhs: u64
+  781:26 bound: @(..)
+  796:23 a: Nat
+  796:31 b: Nat
+  800:28 self: u64
+  800:34 rhs: u64
+  800:48 r: u64
+  801:26 bound: @(..)
+  812:30 a: Nat
+  812:38 b: Nat
+  816:40 self: u64, held by `&mut`
+  816:46 rhs: u64
+  817:26 bound: @(..)
+  832:24 a: Nat
+  832:32 b: Nat
+  836:29 self: u64
+  836:35 rhs: u64
+  836:49 r: u64
+  837:26 bound: @(..)
+  848:31 a: Nat
+  848:39 b: Nat
+  852:41 self: u64, held by `&mut`
+  852:47 rhs: u64
+  853:26 bound: @(..)
+  868:21 a: Nat
+  873:24 a: Nat
+  877:26 self: u64
+  877:36 r: u64
+  878:26 bound: @(..)
+  884:13 value: @(..)
+  894:28 a: Nat
+  894:36 b: Nat
+  898:35 a: Nat
+  898:43 b: Nat
+  904:28 a: Nat
+  904:36 b: Nat
+  908:35 a: Nat
+  908:43 b: Nat
   912:28 a: Nat
   912:36 b: Nat
   916:35 a: Nat
   916:43 b: Nat
-  920:28 a: Nat
-  920:36 b: Nat
-  924:35 a: Nat
-  924:43 b: Nat
+  922:28 a: Nat
+  922:36 b: Nat
+  926:35 a: Nat
+  926:43 b: Nat
   930:28 a: Nat
   930:36 b: Nat
   934:35 a: Nat
@@ -2240,27 +2476,23 @@ std/prim/u64.prvb:
   938:36 b: Nat
   942:35 a: Nat
   942:43 b: Nat
-  946:28 a: Nat
-  946:36 b: Nat
-  950:35 a: Nat
-  950:43 b: Nat
-  956:28 a: Nat
-  956:36 b: Nat
-  960:35 a: Nat
-  960:43 b: Nat
-  964:31 a: Nat
-  964:39 b: Nat
-  968:38 a: Nat
-  968:46 b: Nat
-  972:30 a: Nat
-  972:38 b: Nat
-  976:37 a: Nat
-  976:45 b: Nat
+  948:28 a: Nat
+  948:36 b: Nat
+  952:35 a: Nat
+  952:43 b: Nat
+  956:31 a: Nat
+  956:39 b: Nat
+  960:38 a: Nat
+  960:46 b: Nat
+  964:30 a: Nat
+  964:38 b: Nat
+  968:37 a: Nat
+  968:45 b: Nat
+  972:31 a: Nat
+  972:39 b: Nat
+  976:38 a: Nat
+  976:46 b: Nat
   980:31 a: Nat
-  980:39 b: Nat
-  984:38 a: Nat
-  984:46 b: Nat
-  988:31 a: Nat
 std/prim/u8.prvb:
   161:25 self: u8
   161:35 r: u8
@@ -2292,130 +2524,131 @@ std/prim/u8.prvb:
   429:24 x: <i64 as Model>::M
   438:24 x: <i128 as Model>::M
   448:24 x: <isize as Model>::M
-  461:12 self: u8, held by `&`
-  461:18 other: u8, held by `&`
-  461:36 r: bool
-  469:21 self: u8, held by `&`
-  469:27 other: u8, held by `&`
-  481:13 self: u8, held by `&`
-  481:19 other: u8, held by `&`
-  481:37 r: Ordering
-  512:21 a: Nat
-  512:29 b: Nat
-  525:28 a: Nat
-  525:36 b: Nat
-  529:38 self: u8, held by `&mut`
-  529:44 rhs: u8
-  530:26 bound: @(..)
-  533:13 ok: @(..)
-  534:13 op: @(..)
-  544:21 a: Nat
-  544:29 b: Nat
-  557:28 a: Nat
-  557:36 b: Nat
-  561:38 self: u8, held by `&mut`
-  561:44 rhs: u8
-  562:26 bound: @(..)
-  565:13 ok: @(..)
-  566:13 op: @(..)
-  576:21 a: Nat
-  576:29 b: Nat
-  589:28 a: Nat
-  589:36 b: Nat
-  593:38 self: u8, held by `&mut`
-  593:44 rhs: u8
-  594:26 bound: @(..)
-  597:13 ok: @(..)
-  598:13 op: @(..)
-  608:21 a: Nat
-  608:29 b: Nat
-  621:28 a: Nat
-  621:36 b: Nat
-  625:38 self: u8, held by `&mut`
-  625:44 rhs: u8
-  626:26 bound: @(..)
-  629:13 ok: @(..)
-  630:13 op: @(..)
-  640:21 a: Nat
-  640:29 b: Nat
-  653:28 a: Nat
-  653:36 b: Nat
-  657:38 self: u8, held by `&mut`
-  657:44 rhs: u8
-  658:26 bound: @(..)
-  661:13 ok: @(..)
-  662:13 op: @(..)
-  672:21 a: Nat
-  672:29 b: Nat
-  685:28 a: Nat
-  685:36 b: Nat
-  689:38 self: u8, held by `&mut`
-  689:44 rhs: u32
-  690:26 bound: @(..)
-  693:13 ok: @(..)
-  694:13 op: @(..)
-  704:21 a: Nat
-  704:29 b: Nat
-  708:26 self: u8
-  708:32 rhs: u32
-  708:46 r: u8
-  709:26 bound: @(..)
-  720:28 a: Nat
-  720:36 b: Nat
-  724:38 self: u8, held by `&mut`
-  724:44 rhs: u32
-  725:26 bound: @(..)
-  738:24 a: Nat
-  738:32 b: Nat
-  742:29 self: u8
-  742:35 rhs: u8
-  742:48 r: u8
-  743:26 bound: @(..)
-  754:31 a: Nat
-  754:39 b: Nat
-  758:41 self: u8, held by `&mut`
-  758:47 rhs: u8
-  759:26 bound: @(..)
-  774:23 a: Nat
-  774:31 b: Nat
-  778:28 self: u8
-  778:34 rhs: u8
-  778:47 r: u8
-  779:26 bound: @(..)
-  790:30 a: Nat
-  790:38 b: Nat
-  794:40 self: u8, held by `&mut`
-  794:46 rhs: u8
-  795:26 bound: @(..)
-  810:24 a: Nat
-  810:32 b: Nat
-  814:29 self: u8
-  814:35 rhs: u8
-  814:48 r: u8
-  815:26 bound: @(..)
-  826:31 a: Nat
-  826:39 b: Nat
-  830:41 self: u8, held by `&mut`
-  830:47 rhs: u8
-  831:26 bound: @(..)
-  846:21 a: Nat
-  851:24 a: Nat
-  855:26 self: u8
-  855:36 r: u8
-  856:26 bound: @(..)
-  862:13 value: @(..)
-  872:28 a: Nat
-  872:36 b: Nat
-  876:35 a: Nat
-  876:43 b: Nat
+  461:21 self: u8, held by `&`
+  461:27 other: u8, held by `&`
+  473:13 self: u8, held by `&`
+  473:19 other: u8, held by `&`
+  473:37 r: Ordering
+  504:21 a: Nat
+  504:29 b: Nat
+  517:28 a: Nat
+  517:36 b: Nat
+  521:38 self: u8, held by `&mut`
+  521:44 rhs: u8
+  522:26 bound: @(..)
+  525:13 ok: @(..)
+  526:13 op: @(..)
+  536:21 a: Nat
+  536:29 b: Nat
+  549:28 a: Nat
+  549:36 b: Nat
+  553:38 self: u8, held by `&mut`
+  553:44 rhs: u8
+  554:26 bound: @(..)
+  557:13 ok: @(..)
+  558:13 op: @(..)
+  568:21 a: Nat
+  568:29 b: Nat
+  581:28 a: Nat
+  581:36 b: Nat
+  585:38 self: u8, held by `&mut`
+  585:44 rhs: u8
+  586:26 bound: @(..)
+  589:13 ok: @(..)
+  590:13 op: @(..)
+  600:21 a: Nat
+  600:29 b: Nat
+  613:28 a: Nat
+  613:36 b: Nat
+  617:38 self: u8, held by `&mut`
+  617:44 rhs: u8
+  618:26 bound: @(..)
+  621:13 ok: @(..)
+  622:13 op: @(..)
+  632:21 a: Nat
+  632:29 b: Nat
+  645:28 a: Nat
+  645:36 b: Nat
+  649:38 self: u8, held by `&mut`
+  649:44 rhs: u8
+  650:26 bound: @(..)
+  653:13 ok: @(..)
+  654:13 op: @(..)
+  664:21 a: Nat
+  664:29 b: Nat
+  677:28 a: Nat
+  677:36 b: Nat
+  681:38 self: u8, held by `&mut`
+  681:44 rhs: u32
+  682:26 bound: @(..)
+  685:13 ok: @(..)
+  686:13 op: @(..)
+  696:21 a: Nat
+  696:29 b: Nat
+  700:26 self: u8
+  700:32 rhs: u32
+  700:46 r: u8
+  701:26 bound: @(..)
+  712:28 a: Nat
+  712:36 b: Nat
+  716:38 self: u8, held by `&mut`
+  716:44 rhs: u32
+  717:26 bound: @(..)
+  730:24 a: Nat
+  730:32 b: Nat
+  734:29 self: u8
+  734:35 rhs: u8
+  734:48 r: u8
+  735:26 bound: @(..)
+  746:31 a: Nat
+  746:39 b: Nat
+  750:41 self: u8, held by `&mut`
+  750:47 rhs: u8
+  751:26 bound: @(..)
+  766:23 a: Nat
+  766:31 b: Nat
+  770:28 self: u8
+  770:34 rhs: u8
+  770:47 r: u8
+  771:26 bound: @(..)
+  782:30 a: Nat
+  782:38 b: Nat
+  786:40 self: u8, held by `&mut`
+  786:46 rhs: u8
+  787:26 bound: @(..)
+  802:24 a: Nat
+  802:32 b: Nat
+  806:29 self: u8
+  806:35 rhs: u8
+  806:48 r: u8
+  807:26 bound: @(..)
+  818:31 a: Nat
+  818:39 b: Nat
+  822:41 self: u8, held by `&mut`
+  822:47 rhs: u8
+  823:26 bound: @(..)
+  838:21 a: Nat
+  843:24 a: Nat
+  847:26 self: u8
+  847:36 r: u8
+  848:26 bound: @(..)
+  854:13 value: @(..)
+  864:28 a: Nat
+  864:36 b: Nat
+  868:35 a: Nat
+  868:43 b: Nat
+  874:28 a: Nat
+  874:36 b: Nat
+  878:35 a: Nat
+  878:43 b: Nat
   882:28 a: Nat
   882:36 b: Nat
   886:35 a: Nat
   886:43 b: Nat
-  890:28 a: Nat
-  890:36 b: Nat
-  894:35 a: Nat
-  894:43 b: Nat
+  892:28 a: Nat
+  892:36 b: Nat
+  896:35 a: Nat
+  896:43 b: Nat
   900:28 a: Nat
   900:36 b: Nat
   904:35 a: Nat
@@ -2424,27 +2657,23 @@ std/prim/u8.prvb:
   908:36 b: Nat
   912:35 a: Nat
   912:43 b: Nat
-  916:28 a: Nat
-  916:36 b: Nat
-  920:35 a: Nat
-  920:43 b: Nat
-  926:28 a: Nat
-  926:36 b: Nat
-  930:35 a: Nat
-  930:43 b: Nat
-  934:31 a: Nat
-  934:39 b: Nat
-  938:38 a: Nat
-  938:46 b: Nat
-  942:30 a: Nat
-  942:38 b: Nat
-  946:37 a: Nat
-  946:45 b: Nat
+  918:28 a: Nat
+  918:36 b: Nat
+  922:35 a: Nat
+  922:43 b: Nat
+  926:31 a: Nat
+  926:39 b: Nat
+  930:38 a: Nat
+  930:46 b: Nat
+  934:30 a: Nat
+  934:38 b: Nat
+  938:37 a: Nat
+  938:45 b: Nat
+  942:31 a: Nat
+  942:39 b: Nat
+  946:38 a: Nat
+  946:46 b: Nat
   950:31 a: Nat
-  950:39 b: Nat
-  954:38 a: Nat
-  954:46 b: Nat
-  958:31 a: Nat
 std/prim/usize.prvb:
   172:25 self: usize
   172:35 r: usize
@@ -2476,130 +2705,131 @@ std/prim/usize.prvb:
   451:24 x: <i64 as Model>::M
   461:24 x: <i128 as Model>::M
   477:24 x: <isize as Model>::M
-  491:12 self: usize, held by `&`
-  491:18 other: usize, held by `&`
-  491:36 r: bool
-  499:21 self: usize, held by `&`
-  499:27 other: usize, held by `&`
-  511:13 self: usize, held by `&`
-  511:19 other: usize, held by `&`
-  511:37 r: Ordering
-  542:21 a: Nat
-  542:29 b: Nat
-  555:28 a: Nat
-  555:36 b: Nat
-  559:38 self: usize, held by `&mut`
-  559:44 rhs: usize
-  560:26 bound: @(..)
-  563:13 ok: @(..)
-  564:13 op: @(..)
-  575:21 a: Nat
-  575:29 b: Nat
-  588:28 a: Nat
-  588:36 b: Nat
-  592:38 self: usize, held by `&mut`
-  592:44 rhs: usize
-  593:26 bound: @(..)
-  596:13 ok: @(..)
-  597:13 op: @(..)
-  608:21 a: Nat
-  608:29 b: Nat
-  621:28 a: Nat
-  621:36 b: Nat
-  625:38 self: usize, held by `&mut`
-  625:44 rhs: usize
-  626:26 bound: @(..)
-  629:13 ok: @(..)
-  630:13 op: @(..)
-  641:21 a: Nat
-  641:29 b: Nat
-  654:28 a: Nat
-  654:36 b: Nat
-  658:38 self: usize, held by `&mut`
-  658:44 rhs: usize
-  659:26 bound: @(..)
-  662:13 ok: @(..)
-  663:13 op: @(..)
-  674:21 a: Nat
-  674:29 b: Nat
-  687:28 a: Nat
-  687:36 b: Nat
-  691:38 self: usize, held by `&mut`
-  691:44 rhs: usize
-  692:26 bound: @(..)
-  695:13 ok: @(..)
-  696:13 op: @(..)
-  707:21 a: Nat
-  707:29 b: Nat
-  720:28 a: Nat
-  720:36 b: Nat
-  724:38 self: usize, held by `&mut`
-  724:44 rhs: u32
-  725:26 bound: @(..)
-  728:13 ok: @(..)
-  729:13 op: @(..)
-  740:21 a: Nat
-  740:29 b: Nat
-  744:26 self: usize
-  744:32 rhs: u32
-  744:46 r: usize
-  745:26 bound: @(..)
-  756:28 a: Nat
-  756:36 b: Nat
-  760:38 self: usize, held by `&mut`
-  760:44 rhs: u32
-  761:26 bound: @(..)
-  774:24 a: Nat
-  774:32 b: Nat
-  778:29 self: usize
-  778:35 rhs: usize
-  778:51 r: usize
-  779:26 bound: @(..)
-  790:31 a: Nat
-  790:39 b: Nat
-  794:41 self: usize, held by `&mut`
-  794:47 rhs: usize
-  795:26 bound: @(..)
-  810:23 a: Nat
-  810:31 b: Nat
-  814:28 self: usize
-  814:34 rhs: usize
-  814:50 r: usize
-  815:26 bound: @(..)
-  826:30 a: Nat
-  826:38 b: Nat
-  830:40 self: usize, held by `&mut`
-  830:46 rhs: usize
-  831:26 bound: @(..)
-  846:24 a: Nat
-  846:32 b: Nat
-  850:29 self: usize
-  850:35 rhs: usize
-  850:51 r: usize
-  851:26 bound: @(..)
-  862:31 a: Nat
-  862:39 b: Nat
-  866:41 self: usize, held by `&mut`
-  866:47 rhs: usize
-  867:26 bound: @(..)
-  882:21 a: Nat
-  887:24 a: Nat
-  891:26 self: usize
-  891:36 r: usize
-  892:26 bound: @(..)
-  898:13 value: @(..)
-  908:28 a: Nat
-  908:36 b: Nat
-  912:35 a: Nat
-  912:43 b: Nat
+  491:21 self: usize, held by `&`
+  491:27 other: usize, held by `&`
+  503:13 self: usize, held by `&`
+  503:19 other: usize, held by `&`
+  503:37 r: Ordering
+  534:21 a: Nat
+  534:29 b: Nat
+  547:28 a: Nat
+  547:36 b: Nat
+  551:38 self: usize, held by `&mut`
+  551:44 rhs: usize
+  552:26 bound: @(..)
+  555:13 ok: @(..)
+  556:13 op: @(..)
+  567:21 a: Nat
+  567:29 b: Nat
+  580:28 a: Nat
+  580:36 b: Nat
+  584:38 self: usize, held by `&mut`
+  584:44 rhs: usize
+  585:26 bound: @(..)
+  588:13 ok: @(..)
+  589:13 op: @(..)
+  600:21 a: Nat
+  600:29 b: Nat
+  613:28 a: Nat
+  613:36 b: Nat
+  617:38 self: usize, held by `&mut`
+  617:44 rhs: usize
+  618:26 bound: @(..)
+  621:13 ok: @(..)
+  622:13 op: @(..)
+  633:21 a: Nat
+  633:29 b: Nat
+  646:28 a: Nat
+  646:36 b: Nat
+  650:38 self: usize, held by `&mut`
+  650:44 rhs: usize
+  651:26 bound: @(..)
+  654:13 ok: @(..)
+  655:13 op: @(..)
+  666:21 a: Nat
+  666:29 b: Nat
+  679:28 a: Nat
+  679:36 b: Nat
+  683:38 self: usize, held by `&mut`
+  683:44 rhs: usize
+  684:26 bound: @(..)
+  687:13 ok: @(..)
+  688:13 op: @(..)
+  699:21 a: Nat
+  699:29 b: Nat
+  712:28 a: Nat
+  712:36 b: Nat
+  716:38 self: usize, held by `&mut`
+  716:44 rhs: u32
+  717:26 bound: @(..)
+  720:13 ok: @(..)
+  721:13 op: @(..)
+  732:21 a: Nat
+  732:29 b: Nat
+  736:26 self: usize
+  736:32 rhs: u32
+  736:46 r: usize
+  737:26 bound: @(..)
+  748:28 a: Nat
+  748:36 b: Nat
+  752:38 self: usize, held by `&mut`
+  752:44 rhs: u32
+  753:26 bound: @(..)
+  766:24 a: Nat
+  766:32 b: Nat
+  770:29 self: usize
+  770:35 rhs: usize
+  770:51 r: usize
+  771:26 bound: @(..)
+  782:31 a: Nat
+  782:39 b: Nat
+  786:41 self: usize, held by `&mut`
+  786:47 rhs: usize
+  787:26 bound: @(..)
+  802:23 a: Nat
+  802:31 b: Nat
+  806:28 self: usize
+  806:34 rhs: usize
+  806:50 r: usize
+  807:26 bound: @(..)
+  818:30 a: Nat
+  818:38 b: Nat
+  822:40 self: usize, held by `&mut`
+  822:46 rhs: usize
+  823:26 bound: @(..)
+  838:24 a: Nat
+  838:32 b: Nat
+  842:29 self: usize
+  842:35 rhs: usize
+  842:51 r: usize
+  843:26 bound: @(..)
+  854:31 a: Nat
+  854:39 b: Nat
+  858:41 self: usize, held by `&mut`
+  858:47 rhs: usize
+  859:26 bound: @(..)
+  874:21 a: Nat
+  879:24 a: Nat
+  883:26 self: usize
+  883:36 r: usize
+  884:26 bound: @(..)
+  890:13 value: @(..)
+  900:28 a: Nat
+  900:36 b: Nat
+  904:35 a: Nat
+  904:43 b: Nat
+  910:28 a: Nat
+  910:36 b: Nat
+  914:35 a: Nat
+  914:43 b: Nat
   918:28 a: Nat
   918:36 b: Nat
   922:35 a: Nat
   922:43 b: Nat
-  926:28 a: Nat
-  926:36 b: Nat
-  930:35 a: Nat
-  930:43 b: Nat
+  928:28 a: Nat
+  928:36 b: Nat
+  932:35 a: Nat
+  932:43 b: Nat
   936:28 a: Nat
   936:36 b: Nat
   940:35 a: Nat
@@ -2608,27 +2838,23 @@ std/prim/usize.prvb:
   944:36 b: Nat
   948:35 a: Nat
   948:43 b: Nat
-  952:28 a: Nat
-  952:36 b: Nat
-  956:35 a: Nat
-  956:43 b: Nat
-  962:28 a: Nat
-  962:36 b: Nat
-  966:35 a: Nat
-  966:43 b: Nat
-  970:31 a: Nat
-  970:39 b: Nat
-  974:38 a: Nat
-  974:46 b: Nat
-  978:30 a: Nat
-  978:38 b: Nat
-  982:37 a: Nat
-  982:45 b: Nat
+  954:28 a: Nat
+  954:36 b: Nat
+  958:35 a: Nat
+  958:43 b: Nat
+  962:31 a: Nat
+  962:39 b: Nat
+  966:38 a: Nat
+  966:46 b: Nat
+  970:30 a: Nat
+  970:38 b: Nat
+  974:37 a: Nat
+  974:45 b: Nat
+  978:31 a: Nat
+  978:39 b: Nat
+  982:38 a: Nat
+  982:46 b: Nat
   986:31 a: Nat
-  986:39 b: Nat
-  990:38 a: Nat
-  990:46 b: Nat
-  994:31 a: Nat
 std/result/result.prvb:
   13:19 self: Result<T, E>, held by `&`
   13:29 r: bool
@@ -2677,736 +2903,515 @@ std/test/test.prvb:
   59:24 failure: TestFailure
   64:15 condition: bool
 std/tuple/tuple.prvb:
-  13:20 a: ()
-  13:29 b: ()
-  19:12 self: (), held by `&`
-  19:18 other: (), held by `&`
-  19:36 r: bool
-  29:21 self: (), held by `&`
-  29:27 other: (), held by `&`
-  35:13 self: (), held by `&`
-  35:19 other: (), held by `&`
-  35:37 r: Ordering
-  50:20 a: (A0,)
-  50:29 b: (A0,)
-  56:12 self: (A0,), held by `&`
-  56:18 other: (A0,), held by `&`
-  56:36 r: bool
-  58:14 a0: A0, held by `&`
-  59:18 b0: A0, held by `&`
-  70:21 self: (A0,), held by `&`
-  70:27 other: (A0,), held by `&`
-  72:14 a0: A0, held by `&`
-  73:18 b0: A0, held by `&`
-  80:13 self: (A0,), held by `&`
-  80:19 other: (A0,), held by `&`
-  80:37 r: Ordering
-  91:14 a0: A0, held by `&`
-  92:18 b0: A0, held by `&`
-  99:20 a: (A0, A1)
-  99:29 b: (A0, A1)
-  105:12 self: (A0, A1), held by `&`
-  105:18 other: (A0, A1), held by `&`
-  105:36 r: bool
-  107:14 a0: A0, held by `&`
-  107:18 a1: A1, held by `&`
-  108:18 b0: A0, held by `&`
-  108:22 b1: A1, held by `&`
-  119:21 self: (A0, A1), held by `&`
-  119:27 other: (A0, A1), held by `&`
-  121:14 a0: A0, held by `&`
-  121:18 a1: A1, held by `&`
-  122:18 b0: A0, held by `&`
-  122:22 b1: A1, held by `&`
-  124:21 c: Option<Ordering>
-  132:13 self: (A0, A1), held by `&`
-  132:19 other: (A0, A1), held by `&`
-  132:37 r: Ordering
-  143:14 a0: A0, held by `&`
-  143:18 a1: A1, held by `&`
-  144:18 b0: A0, held by `&`
-  144:22 b1: A1, held by `&`
-  146:21 c: Ordering
-  158:20 a: (A0, A1, A2)
-  158:29 b: (A0, A1, A2)
-  168:12 self: (A0, A1, A2), held by `&`
-  168:18 other: (A0, A1, A2), held by `&`
-  168:36 r: bool
-  170:14 a0: A0, held by `&`
-  170:18 a1: A1, held by `&`
-  170:22 a2: A2, held by `&`
-  171:18 b0: A0, held by `&`
-  171:22 b1: A1, held by `&`
-  171:26 b2: A2, held by `&`
-  186:21 self: (A0, A1, A2), held by `&`
-  186:27 other: (A0, A1, A2), held by `&`
-  188:14 a0: A0, held by `&`
-  188:18 a1: A1, held by `&`
-  188:22 a2: A2, held by `&`
-  189:18 b0: A0, held by `&`
-  189:22 b1: A1, held by `&`
-  189:26 b2: A2, held by `&`
-  192:25 c: Option<Ordering>
-  194:21 c: Option<Ordering>
-  202:13 self: (A0, A1, A2), held by `&`
-  202:19 other: (A0, A1, A2), held by `&`
-  202:37 r: Ordering
-  213:14 a0: A0, held by `&`
-  213:18 a1: A1, held by `&`
-  213:22 a2: A2, held by `&`
-  214:18 b0: A0, held by `&`
-  214:22 b1: A1, held by `&`
-  214:26 b2: A2, held by `&`
-  217:25 c: Ordering
-  219:21 c: Ordering
-  232:20 a: (A0, A1, A2, A3)
-  232:29 b: (A0, A1, A2, A3)
-  243:12 self: (A0, A1, A2, A3), held by `&`
-  243:18 other: (A0, A1, A2, A3), held by `&`
-  243:36 r: bool
-  245:14 a0: A0, held by `&`
-  245:18 a1: A1, held by `&`
-  245:22 a2: A2, held by `&`
-  245:26 a3: A3, held by `&`
-  246:18 b0: A0, held by `&`
-  246:22 b1: A1, held by `&`
-  246:26 b2: A2, held by `&`
-  246:30 b3: A3, held by `&`
-  272:21 self: (A0, A1, A2, A3), held by `&`
-  272:27 other: (A0, A1, A2, A3), held by `&`
-  274:14 a0: A0, held by `&`
-  274:18 a1: A1, held by `&`
-  274:22 a2: A2, held by `&`
-  274:26 a3: A3, held by `&`
-  275:18 b0: A0, held by `&`
-  275:22 b1: A1, held by `&`
-  275:26 b2: A2, held by `&`
-  275:30 b3: A3, held by `&`
-  279:29 c: Option<Ordering>
-  281:25 c: Option<Ordering>
-  283:21 c: Option<Ordering>
-  296:13 self: (A0, A1, A2, A3), held by `&`
-  296:19 other: (A0, A1, A2, A3), held by `&`
-  296:37 r: Ordering
-  307:14 a0: A0, held by `&`
-  307:18 a1: A1, held by `&`
-  307:22 a2: A2, held by `&`
-  307:26 a3: A3, held by `&`
-  308:18 b0: A0, held by `&`
-  308:22 b1: A1, held by `&`
-  308:26 b2: A2, held by `&`
-  308:30 b3: A3, held by `&`
-  312:29 c: Ordering
-  314:25 c: Ordering
-  316:21 c: Ordering
-  330:20 a: (A0, A1, A2, A3, A4)
-  330:29 b: (A0, A1, A2, A3, A4)
-  342:12 self: (A0, A1, A2, A3, A4), held by `&`
-  342:18 other: (A0, A1, A2, A3, A4), held by `&`
-  342:36 r: bool
-  344:14 a0: A0, held by `&`
-  344:18 a1: A1, held by `&`
-  344:22 a2: A2, held by `&`
-  344:26 a3: A3, held by `&`
-  344:30 a4: A4, held by `&`
-  345:18 b0: A0, held by `&`
-  345:22 b1: A1, held by `&`
-  345:26 b2: A2, held by `&`
-  345:30 b3: A3, held by `&`
-  345:34 b4: A4, held by `&`
-  374:21 self: (A0, A1, A2, A3, A4), held by `&`
-  374:27 other: (A0, A1, A2, A3, A4), held by `&`
-  376:14 a0: A0, held by `&`
-  376:18 a1: A1, held by `&`
-  376:22 a2: A2, held by `&`
-  376:26 a3: A3, held by `&`
-  376:30 a4: A4, held by `&`
-  377:18 b0: A0, held by `&`
-  377:22 b1: A1, held by `&`
-  377:26 b2: A2, held by `&`
-  377:30 b3: A3, held by `&`
-  377:34 b4: A4, held by `&`
-  382:33 c: Option<Ordering>
-  384:29 c: Option<Ordering>
-  386:25 c: Option<Ordering>
-  388:21 c: Option<Ordering>
-  402:13 self: (A0, A1, A2, A3, A4), held by `&`
-  402:19 other: (A0, A1, A2, A3, A4), held by `&`
-  402:37 r: Ordering
-  413:14 a0: A0, held by `&`
-  413:18 a1: A1, held by `&`
-  413:22 a2: A2, held by `&`
-  413:26 a3: A3, held by `&`
-  413:30 a4: A4, held by `&`
-  414:18 b0: A0, held by `&`
-  414:22 b1: A1, held by `&`
-  414:26 b2: A2, held by `&`
-  414:30 b3: A3, held by `&`
-  414:34 b4: A4, held by `&`
-  419:33 c: Ordering
-  421:29 c: Ordering
-  423:25 c: Ordering
-  425:21 c: Ordering
-  440:20 a: (A0, A1, A2, A3, A4, A5)
-  440:29 b: (A0, A1, A2, A3, A4, A5)
-  453:12 self: (A0, A1, A2, A3, A4, A5), held by `&`
-  453:18 other: (A0, A1, A2, A3, A4, A5), held by `&`
-  453:36 r: bool
-  455:14 a0: A0, held by `&`
-  455:18 a1: A1, held by `&`
-  455:22 a2: A2, held by `&`
-  455:26 a3: A3, held by `&`
-  455:30 a4: A4, held by `&`
-  455:34 a5: A5, held by `&`
-  456:18 b0: A0, held by `&`
-  456:22 b1: A1, held by `&`
-  456:26 b2: A2, held by `&`
-  456:30 b3: A3, held by `&`
-  456:34 b4: A4, held by `&`
-  456:38 b5: A5, held by `&`
-  489:21 self: (A0, A1, A2, A3, A4, A5), held by `&`
-  489:27 other: (A0, A1, A2, A3, A4, A5), held by `&`
-  491:14 a0: A0, held by `&`
-  491:18 a1: A1, held by `&`
-  491:22 a2: A2, held by `&`
-  491:26 a3: A3, held by `&`
-  491:30 a4: A4, held by `&`
-  491:34 a5: A5, held by `&`
-  492:18 b0: A0, held by `&`
-  492:22 b1: A1, held by `&`
-  492:26 b2: A2, held by `&`
-  492:30 b3: A3, held by `&`
-  492:34 b4: A4, held by `&`
-  492:38 b5: A5, held by `&`
-  498:37 c: Option<Ordering>
-  500:33 c: Option<Ordering>
-  502:29 c: Option<Ordering>
-  504:25 c: Option<Ordering>
-  506:21 c: Option<Ordering>
-  521:13 self: (A0, A1, A2, A3, A4, A5), held by `&`
-  521:19 other: (A0, A1, A2, A3, A4, A5), held by `&`
-  521:37 r: Ordering
-  532:14 a0: A0, held by `&`
-  532:18 a1: A1, held by `&`
-  532:22 a2: A2, held by `&`
-  532:26 a3: A3, held by `&`
-  532:30 a4: A4, held by `&`
-  532:34 a5: A5, held by `&`
-  533:18 b0: A0, held by `&`
-  533:22 b1: A1, held by `&`
-  533:26 b2: A2, held by `&`
-  533:30 b3: A3, held by `&`
-  533:34 b4: A4, held by `&`
-  533:38 b5: A5, held by `&`
-  539:37 c: Ordering
-  541:33 c: Ordering
-  543:29 c: Ordering
-  545:25 c: Ordering
-  547:21 c: Ordering
-  563:20 a: (A0, A1, A2, A3, A4, A5, A6)
-  563:29 b: (A0, A1, A2, A3, A4, A5, A6)
-  578:12 self: (A0, A1, A2, A3, A4, A5, A6), held by `&`
-  578:18 other: (A0, A1, A2, A3, A4, A5, A6), held by `&`
-  578:36 r: bool
-  580:14 a0: A0, held by `&`
-  580:18 a1: A1, held by `&`
-  580:22 a2: A2, held by `&`
-  580:26 a3: A3, held by `&`
-  580:30 a4: A4, held by `&`
-  580:34 a5: A5, held by `&`
-  580:38 a6: A6, held by `&`
-  581:18 b0: A0, held by `&`
-  581:22 b1: A1, held by `&`
-  581:26 b2: A2, held by `&`
-  581:30 b3: A3, held by `&`
-  581:34 b4: A4, held by `&`
-  581:38 b5: A5, held by `&`
-  581:42 b6: A6, held by `&`
-  619:21 self: (A0, A1, A2, A3, A4, A5, A6), held by `&`
-  619:27 other: (A0, A1, A2, A3, A4, A5, A6), held by `&`
-  621:14 a0: A0, held by `&`
-  621:18 a1: A1, held by `&`
-  621:22 a2: A2, held by `&`
-  621:26 a3: A3, held by `&`
-  621:30 a4: A4, held by `&`
-  621:34 a5: A5, held by `&`
-  621:38 a6: A6, held by `&`
-  622:18 b0: A0, held by `&`
-  622:22 b1: A1, held by `&`
-  622:26 b2: A2, held by `&`
-  622:30 b3: A3, held by `&`
-  622:34 b4: A4, held by `&`
-  622:38 b5: A5, held by `&`
-  622:42 b6: A6, held by `&`
-  629:41 c: Option<Ordering>
-  631:37 c: Option<Ordering>
-  633:33 c: Option<Ordering>
-  635:29 c: Option<Ordering>
-  637:25 c: Option<Ordering>
-  639:21 c: Option<Ordering>
-  655:13 self: (A0, A1, A2, A3, A4, A5, A6), held by `&`
-  655:19 other: (A0, A1, A2, A3, A4, A5, A6), held by `&`
-  655:37 r: Ordering
-  666:14 a0: A0, held by `&`
-  666:18 a1: A1, held by `&`
-  666:22 a2: A2, held by `&`
-  666:26 a3: A3, held by `&`
-  666:30 a4: A4, held by `&`
-  666:34 a5: A5, held by `&`
-  666:38 a6: A6, held by `&`
-  667:18 b0: A0, held by `&`
-  667:22 b1: A1, held by `&`
-  667:26 b2: A2, held by `&`
-  667:30 b3: A3, held by `&`
-  667:34 b4: A4, held by `&`
-  667:38 b5: A5, held by `&`
-  667:42 b6: A6, held by `&`
-  674:41 c: Ordering
-  676:37 c: Ordering
-  678:33 c: Ordering
-  680:29 c: Ordering
-  682:25 c: Ordering
-  684:21 c: Ordering
-  701:20 a: (A0, A1, A2, A3, A4, A5, A6, A7)
-  701:29 b: (A0, A1, A2, A3, A4, A5, A6, A7)
-  718:12 self: (A0, A1, A2, A3, A4, A5, A6, A7), held by `&`
-  718:18 other: (A0, A1, A2, A3, A4, A5, A6, A7), held by `&`
-  718:36 r: bool
-  720:14 a0: A0, held by `&`
-  720:18 a1: A1, held by `&`
-  720:22 a2: A2, held by `&`
-  720:26 a3: A3, held by `&`
-  720:30 a4: A4, held by `&`
-  720:34 a5: A5, held by `&`
-  720:38 a6: A6, held by `&`
-  720:42 a7: A7, held by `&`
-  721:18 b0: A0, held by `&`
-  721:22 b1: A1, held by `&`
-  721:26 b2: A2, held by `&`
-  721:30 b3: A3, held by `&`
-  721:34 b4: A4, held by `&`
-  721:38 b5: A5, held by `&`
-  721:42 b6: A6, held by `&`
-  721:46 b7: A7, held by `&`
-  763:21 self: (A0, A1, A2, A3, A4, A5, A6, A7), held by `&`
-  763:27 other: (A0, A1, A2, A3, A4, A5, A6, A7), held by `&`
-  765:14 a0: A0, held by `&`
-  765:18 a1: A1, held by `&`
-  765:22 a2: A2, held by `&`
-  765:26 a3: A3, held by `&`
-  765:30 a4: A4, held by `&`
-  765:34 a5: A5, held by `&`
-  765:38 a6: A6, held by `&`
-  765:42 a7: A7, held by `&`
-  766:18 b0: A0, held by `&`
-  766:22 b1: A1, held by `&`
-  766:26 b2: A2, held by `&`
-  766:30 b3: A3, held by `&`
-  766:34 b4: A4, held by `&`
-  766:38 b5: A5, held by `&`
-  766:42 b6: A6, held by `&`
-  766:46 b7: A7, held by `&`
-  774:45 c: Option<Ordering>
-  776:41 c: Option<Ordering>
-  778:37 c: Option<Ordering>
-  780:33 c: Option<Ordering>
-  782:29 c: Option<Ordering>
-  784:25 c: Option<Ordering>
-  786:21 c: Option<Ordering>
-  803:13 self: (A0, A1, A2, A3, A4, A5, A6, A7), held by `&`
-  803:19 other: (A0, A1, A2, A3, A4, A5, A6, A7), held by `&`
-  803:37 r: Ordering
-  814:14 a0: A0, held by `&`
-  814:18 a1: A1, held by `&`
-  814:22 a2: A2, held by `&`
-  814:26 a3: A3, held by `&`
-  814:30 a4: A4, held by `&`
-  814:34 a5: A5, held by `&`
-  814:38 a6: A6, held by `&`
-  814:42 a7: A7, held by `&`
-  815:18 b0: A0, held by `&`
-  815:22 b1: A1, held by `&`
-  815:26 b2: A2, held by `&`
-  815:30 b3: A3, held by `&`
-  815:34 b4: A4, held by `&`
-  815:38 b5: A5, held by `&`
-  815:42 b6: A6, held by `&`
-  815:46 b7: A7, held by `&`
-  823:45 c: Ordering
-  825:41 c: Ordering
-  827:37 c: Ordering
-  829:33 c: Ordering
-  831:29 c: Ordering
-  833:25 c: Ordering
-  835:21 c: Ordering
-  853:20 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8)
-  853:29 b: (A0, A1, A2, A3, A4, A5, A6, A7, A8)
-  872:12 self: (A0, A1, A2, A3, A4, A5, A6, A7, A8), held by `&`
-  872:18 other: (A0, A1, A2, A3, A4, A5, A6, A7, A8), held by `&`
-  872:36 r: bool
-  874:14 a0: A0, held by `&`
-  874:18 a1: A1, held by `&`
-  874:22 a2: A2, held by `&`
-  874:26 a3: A3, held by `&`
-  874:30 a4: A4, held by `&`
-  874:34 a5: A5, held by `&`
-  874:38 a6: A6, held by `&`
-  874:42 a7: A7, held by `&`
-  874:46 a8: A8, held by `&`
-  875:18 b0: A0, held by `&`
-  875:22 b1: A1, held by `&`
-  875:26 b2: A2, held by `&`
-  875:30 b3: A3, held by `&`
-  875:34 b4: A4, held by `&`
-  875:38 b5: A5, held by `&`
-  875:42 b6: A6, held by `&`
-  875:46 b7: A7, held by `&`
-  875:50 b8: A8, held by `&`
-  921:21 self: (A0, A1, A2, A3, A4, A5, A6, A7, A8), held by `&`
-  921:27 other: (A0, A1, A2, A3, A4, A5, A6, A7, A8), held by `&`
-  923:14 a0: A0, held by `&`
-  923:18 a1: A1, held by `&`
-  923:22 a2: A2, held by `&`
-  923:26 a3: A3, held by `&`
-  923:30 a4: A4, held by `&`
-  923:34 a5: A5, held by `&`
-  923:38 a6: A6, held by `&`
-  923:42 a7: A7, held by `&`
-  923:46 a8: A8, held by `&`
-  924:18 b0: A0, held by `&`
-  924:22 b1: A1, held by `&`
-  924:26 b2: A2, held by `&`
-  924:30 b3: A3, held by `&`
-  924:34 b4: A4, held by `&`
-  924:38 b5: A5, held by `&`
-  924:42 b6: A6, held by `&`
-  924:46 b7: A7, held by `&`
-  924:50 b8: A8, held by `&`
-  933:49 c: Option<Ordering>
-  935:45 c: Option<Ordering>
-  937:41 c: Option<Ordering>
-  939:37 c: Option<Ordering>
-  941:33 c: Option<Ordering>
-  943:29 c: Option<Ordering>
-  945:25 c: Option<Ordering>
-  947:21 c: Option<Ordering>
-  965:13 self: (A0, A1, A2, A3, A4, A5, A6, A7, A8), held by `&`
-  965:19 other: (A0, A1, A2, A3, A4, A5, A6, A7, A8), held by `&`
-  965:37 r: Ordering
-  976:14 a0: A0, held by `&`
-  976:18 a1: A1, held by `&`
-  976:22 a2: A2, held by `&`
-  976:26 a3: A3, held by `&`
-  976:30 a4: A4, held by `&`
-  976:34 a5: A5, held by `&`
-  976:38 a6: A6, held by `&`
-  976:42 a7: A7, held by `&`
-  976:46 a8: A8, held by `&`
-  977:18 b0: A0, held by `&`
-  977:22 b1: A1, held by `&`
-  977:26 b2: A2, held by `&`
-  977:30 b3: A3, held by `&`
-  977:34 b4: A4, held by `&`
-  977:38 b5: A5, held by `&`
-  977:42 b6: A6, held by `&`
-  977:46 b7: A7, held by `&`
-  977:50 b8: A8, held by `&`
-  986:49 c: Ordering
-  988:45 c: Ordering
-  990:41 c: Ordering
-  992:37 c: Ordering
-  994:33 c: Ordering
-  996:29 c: Ordering
-  998:25 c: Ordering
-  1000:21 c: Ordering
-  1019:20 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9)
-  1019:29 b: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9)
-  1040:12 self: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9), held by `&`
-  1040:18 other: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9), held by `&`
-  1040:36 r: bool
-  1042:14 a0: A0, held by `&`
-  1042:18 a1: A1, held by `&`
-  1042:22 a2: A2, held by `&`
-  1042:26 a3: A3, held by `&`
-  1042:30 a4: A4, held by `&`
-  1042:34 a5: A5, held by `&`
-  1042:38 a6: A6, held by `&`
-  1042:42 a7: A7, held by `&`
-  1042:46 a8: A8, held by `&`
-  1042:50 a9: A9, held by `&`
-  1043:18 b0: A0, held by `&`
-  1043:22 b1: A1, held by `&`
-  1043:26 b2: A2, held by `&`
-  1043:30 b3: A3, held by `&`
-  1043:34 b4: A4, held by `&`
-  1043:38 b5: A5, held by `&`
-  1043:42 b6: A6, held by `&`
-  1043:46 b7: A7, held by `&`
-  1043:50 b8: A8, held by `&`
-  1043:54 b9: A9, held by `&`
-  1094:21 self: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9), held by `&`
-  1094:27 other: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9), held by `&`
-  1096:14 a0: A0, held by `&`
-  1096:18 a1: A1, held by `&`
-  1096:22 a2: A2, held by `&`
-  1096:26 a3: A3, held by `&`
-  1096:30 a4: A4, held by `&`
-  1096:34 a5: A5, held by `&`
-  1096:38 a6: A6, held by `&`
-  1096:42 a7: A7, held by `&`
-  1096:46 a8: A8, held by `&`
-  1096:50 a9: A9, held by `&`
-  1097:18 b0: A0, held by `&`
-  1097:22 b1: A1, held by `&`
-  1097:26 b2: A2, held by `&`
-  1097:30 b3: A3, held by `&`
-  1097:34 b4: A4, held by `&`
-  1097:38 b5: A5, held by `&`
-  1097:42 b6: A6, held by `&`
-  1097:46 b7: A7, held by `&`
-  1097:50 b8: A8, held by `&`
-  1097:54 b9: A9, held by `&`
-  1107:53 c: Option<Ordering>
-  1109:49 c: Option<Ordering>
-  1111:45 c: Option<Ordering>
-  1113:41 c: Option<Ordering>
-  1115:37 c: Option<Ordering>
-  1117:33 c: Option<Ordering>
-  1119:29 c: Option<Ordering>
-  1121:25 c: Option<Ordering>
-  1123:21 c: Option<Ordering>
-  1142:13 self: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9), held by `&`
-  1142:19 other: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9), held by `&`
-  1142:37 r: Ordering
-  1153:14 a0: A0, held by `&`
-  1153:18 a1: A1, held by `&`
-  1153:22 a2: A2, held by `&`
-  1153:26 a3: A3, held by `&`
-  1153:30 a4: A4, held by `&`
-  1153:34 a5: A5, held by `&`
-  1153:38 a6: A6, held by `&`
-  1153:42 a7: A7, held by `&`
-  1153:46 a8: A8, held by `&`
-  1153:50 a9: A9, held by `&`
-  1154:18 b0: A0, held by `&`
-  1154:22 b1: A1, held by `&`
-  1154:26 b2: A2, held by `&`
-  1154:30 b3: A3, held by `&`
-  1154:34 b4: A4, held by `&`
-  1154:38 b5: A5, held by `&`
-  1154:42 b6: A6, held by `&`
-  1154:46 b7: A7, held by `&`
-  1154:50 b8: A8, held by `&`
-  1154:54 b9: A9, held by `&`
-  1164:53 c: Ordering
-  1166:49 c: Ordering
-  1168:45 c: Ordering
-  1170:41 c: Ordering
-  1172:37 c: Ordering
-  1174:33 c: Ordering
-  1176:29 c: Ordering
-  1178:25 c: Ordering
-  1180:21 c: Ordering
-  1200:20 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10)
-  1200:29 b: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10)
-  1223:12 self: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10), held by `&`
-  1223:18 other: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10), held by `&`
-  1223:36 r: bool
-  1225:14 a0: A0, held by `&`
-  1225:18 a1: A1, held by `&`
-  1225:22 a2: A2, held by `&`
-  1225:26 a3: A3, held by `&`
-  1225:30 a4: A4, held by `&`
-  1225:34 a5: A5, held by `&`
-  1225:38 a6: A6, held by `&`
-  1225:42 a7: A7, held by `&`
-  1225:46 a8: A8, held by `&`
-  1225:50 a9: A9, held by `&`
-  1225:54 a10: A10, held by `&`
-  1226:18 b0: A0, held by `&`
-  1226:22 b1: A1, held by `&`
-  1226:26 b2: A2, held by `&`
-  1226:30 b3: A3, held by `&`
-  1226:34 b4: A4, held by `&`
-  1226:38 b5: A5, held by `&`
-  1226:42 b6: A6, held by `&`
-  1226:46 b7: A7, held by `&`
-  1226:50 b8: A8, held by `&`
-  1226:54 b9: A9, held by `&`
-  1226:58 b10: A10, held by `&`
-  1281:21 self: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10), held by `&`
-  1281:27 other: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10), held by `&`
-  1283:14 a0: A0, held by `&`
-  1283:18 a1: A1, held by `&`
-  1283:22 a2: A2, held by `&`
-  1283:26 a3: A3, held by `&`
-  1283:30 a4: A4, held by `&`
-  1283:34 a5: A5, held by `&`
-  1283:38 a6: A6, held by `&`
-  1283:42 a7: A7, held by `&`
-  1283:46 a8: A8, held by `&`
-  1283:50 a9: A9, held by `&`
-  1283:54 a10: A10, held by `&`
-  1284:18 b0: A0, held by `&`
-  1284:22 b1: A1, held by `&`
-  1284:26 b2: A2, held by `&`
-  1284:30 b3: A3, held by `&`
-  1284:34 b4: A4, held by `&`
-  1284:38 b5: A5, held by `&`
-  1284:42 b6: A6, held by `&`
-  1284:46 b7: A7, held by `&`
-  1284:50 b8: A8, held by `&`
-  1284:54 b9: A9, held by `&`
-  1284:58 b10: A10, held by `&`
-  1297:57 c: Option<Ordering>
-  1299:53 c: Option<Ordering>
-  1301:49 c: Option<Ordering>
-  1303:45 c: Option<Ordering>
-  1305:41 c: Option<Ordering>
-  1307:37 c: Option<Ordering>
-  1309:33 c: Option<Ordering>
-  1311:29 c: Option<Ordering>
-  1313:25 c: Option<Ordering>
-  1315:21 c: Option<Ordering>
-  1335:13 self: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10), held by `&`
-  1335:19 other: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10), held by `&`
-  1335:37 r: Ordering
-  1346:14 a0: A0, held by `&`
-  1346:18 a1: A1, held by `&`
-  1346:22 a2: A2, held by `&`
-  1346:26 a3: A3, held by `&`
-  1346:30 a4: A4, held by `&`
-  1346:34 a5: A5, held by `&`
-  1346:38 a6: A6, held by `&`
-  1346:42 a7: A7, held by `&`
-  1346:46 a8: A8, held by `&`
-  1346:50 a9: A9, held by `&`
-  1346:54 a10: A10, held by `&`
-  1347:18 b0: A0, held by `&`
-  1347:22 b1: A1, held by `&`
-  1347:26 b2: A2, held by `&`
-  1347:30 b3: A3, held by `&`
-  1347:34 b4: A4, held by `&`
-  1347:38 b5: A5, held by `&`
-  1347:42 b6: A6, held by `&`
-  1347:46 b7: A7, held by `&`
-  1347:50 b8: A8, held by `&`
-  1347:54 b9: A9, held by `&`
-  1347:58 b10: A10, held by `&`
-  1358:57 c: Ordering
-  1360:53 c: Ordering
-  1362:49 c: Ordering
-  1364:45 c: Ordering
-  1366:41 c: Ordering
-  1368:37 c: Ordering
-  1370:33 c: Ordering
-  1372:29 c: Ordering
-  1374:25 c: Ordering
-  1376:21 c: Ordering
-  1397:20 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11)
-  1397:29 b: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11)
-  1422:12 self: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11), held by `&`
-  1422:18 other: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11), held by `&`
-  1422:36 r: bool
-  1424:14 a0: A0, held by `&`
-  1424:18 a1: A1, held by `&`
-  1424:22 a2: A2, held by `&`
-  1424:26 a3: A3, held by `&`
-  1424:30 a4: A4, held by `&`
-  1424:34 a5: A5, held by `&`
-  1424:38 a6: A6, held by `&`
-  1424:42 a7: A7, held by `&`
-  1424:46 a8: A8, held by `&`
-  1424:50 a9: A9, held by `&`
-  1424:54 a10: A10, held by `&`
-  1424:59 a11: A11, held by `&`
-  1425:18 b0: A0, held by `&`
-  1425:22 b1: A1, held by `&`
-  1425:26 b2: A2, held by `&`
-  1425:30 b3: A3, held by `&`
-  1425:34 b4: A4, held by `&`
-  1425:38 b5: A5, held by `&`
-  1425:42 b6: A6, held by `&`
-  1425:46 b7: A7, held by `&`
-  1425:50 b8: A8, held by `&`
-  1425:54 b9: A9, held by `&`
-  1425:58 b10: A10, held by `&`
-  1425:63 b11: A11, held by `&`
-  1485:21 self: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11), held by `&`
-  1485:27 other: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11), held by `&`
-  1487:14 a0: A0, held by `&`
-  1487:18 a1: A1, held by `&`
-  1487:22 a2: A2, held by `&`
-  1487:26 a3: A3, held by `&`
-  1487:30 a4: A4, held by `&`
-  1487:34 a5: A5, held by `&`
-  1487:38 a6: A6, held by `&`
-  1487:42 a7: A7, held by `&`
-  1487:46 a8: A8, held by `&`
-  1487:50 a9: A9, held by `&`
-  1487:54 a10: A10, held by `&`
-  1487:59 a11: A11, held by `&`
-  1488:18 b0: A0, held by `&`
-  1488:22 b1: A1, held by `&`
-  1488:26 b2: A2, held by `&`
-  1488:30 b3: A3, held by `&`
-  1488:34 b4: A4, held by `&`
-  1488:38 b5: A5, held by `&`
-  1488:42 b6: A6, held by `&`
-  1488:46 b7: A7, held by `&`
-  1488:50 b8: A8, held by `&`
-  1488:54 b9: A9, held by `&`
-  1488:58 b10: A10, held by `&`
-  1488:63 b11: A11, held by `&`
-  1503:61 c: Option<Ordering>
-  1505:57 c: Option<Ordering>
-  1507:53 c: Option<Ordering>
-  1509:49 c: Option<Ordering>
-  1511:45 c: Option<Ordering>
-  1513:41 c: Option<Ordering>
-  1515:37 c: Option<Ordering>
-  1517:33 c: Option<Ordering>
-  1519:29 c: Option<Ordering>
-  1521:25 c: Option<Ordering>
-  1523:21 c: Option<Ordering>
-  1544:13 self: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11), held by `&`
-  1544:19 other: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11), held by `&`
-  1544:37 r: Ordering
-  1555:14 a0: A0, held by `&`
-  1555:18 a1: A1, held by `&`
-  1555:22 a2: A2, held by `&`
-  1555:26 a3: A3, held by `&`
-  1555:30 a4: A4, held by `&`
-  1555:34 a5: A5, held by `&`
-  1555:38 a6: A6, held by `&`
-  1555:42 a7: A7, held by `&`
-  1555:46 a8: A8, held by `&`
-  1555:50 a9: A9, held by `&`
-  1555:54 a10: A10, held by `&`
-  1555:59 a11: A11, held by `&`
-  1556:18 b0: A0, held by `&`
-  1556:22 b1: A1, held by `&`
-  1556:26 b2: A2, held by `&`
-  1556:30 b3: A3, held by `&`
-  1556:34 b4: A4, held by `&`
-  1556:38 b5: A5, held by `&`
-  1556:42 b6: A6, held by `&`
-  1556:46 b7: A7, held by `&`
-  1556:50 b8: A8, held by `&`
-  1556:54 b9: A9, held by `&`
-  1556:58 b10: A10, held by `&`
-  1556:63 b11: A11, held by `&`
-  1568:61 c: Ordering
-  1570:57 c: Ordering
-  1572:53 c: Ordering
-  1574:49 c: Ordering
-  1576:45 c: Ordering
-  1578:41 c: Ordering
-  1580:37 c: Ordering
-  1582:33 c: Ordering
-  1584:29 c: Ordering
-  1586:25 c: Ordering
-  1588:21 c: Ordering
+  12:21 self: (), held by `&`
+  12:27 other: (), held by `&`
+  18:13 self: (), held by `&`
+  18:19 other: (), held by `&`
+  18:37 r: Ordering
+  33:21 self: (A0,), held by `&`
+  33:27 other: (A0,), held by `&`
+  35:14 a0: A0, held by `&`
+  36:18 b0: A0, held by `&`
+  43:13 self: (A0,), held by `&`
+  43:19 other: (A0,), held by `&`
+  43:37 r: Ordering
+  54:14 a0: A0, held by `&`
+  55:18 b0: A0, held by `&`
+  62:21 self: (A0, A1), held by `&`
+  62:27 other: (A0, A1), held by `&`
+  64:14 a0: A0, held by `&`
+  64:18 a1: A1, held by `&`
+  65:18 b0: A0, held by `&`
+  65:22 b1: A1, held by `&`
+  67:21 c: Option<Ordering>
+  75:13 self: (A0, A1), held by `&`
+  75:19 other: (A0, A1), held by `&`
+  75:37 r: Ordering
+  86:14 a0: A0, held by `&`
+  86:18 a1: A1, held by `&`
+  87:18 b0: A0, held by `&`
+  87:22 b1: A1, held by `&`
+  89:21 c: Ordering
+  101:21 self: (A0, A1, A2), held by `&`
+  101:27 other: (A0, A1, A2), held by `&`
+  103:14 a0: A0, held by `&`
+  103:18 a1: A1, held by `&`
+  103:22 a2: A2, held by `&`
+  104:18 b0: A0, held by `&`
+  104:22 b1: A1, held by `&`
+  104:26 b2: A2, held by `&`
+  107:25 c: Option<Ordering>
+  109:21 c: Option<Ordering>
+  117:13 self: (A0, A1, A2), held by `&`
+  117:19 other: (A0, A1, A2), held by `&`
+  117:37 r: Ordering
+  128:14 a0: A0, held by `&`
+  128:18 a1: A1, held by `&`
+  128:22 a2: A2, held by `&`
+  129:18 b0: A0, held by `&`
+  129:22 b1: A1, held by `&`
+  129:26 b2: A2, held by `&`
+  132:25 c: Ordering
+  134:21 c: Ordering
+  147:21 self: (A0, A1, A2, A3), held by `&`
+  147:27 other: (A0, A1, A2, A3), held by `&`
+  149:14 a0: A0, held by `&`
+  149:18 a1: A1, held by `&`
+  149:22 a2: A2, held by `&`
+  149:26 a3: A3, held by `&`
+  150:18 b0: A0, held by `&`
+  150:22 b1: A1, held by `&`
+  150:26 b2: A2, held by `&`
+  150:30 b3: A3, held by `&`
+  154:29 c: Option<Ordering>
+  156:25 c: Option<Ordering>
+  158:21 c: Option<Ordering>
+  171:13 self: (A0, A1, A2, A3), held by `&`
+  171:19 other: (A0, A1, A2, A3), held by `&`
+  171:37 r: Ordering
+  182:14 a0: A0, held by `&`
+  182:18 a1: A1, held by `&`
+  182:22 a2: A2, held by `&`
+  182:26 a3: A3, held by `&`
+  183:18 b0: A0, held by `&`
+  183:22 b1: A1, held by `&`
+  183:26 b2: A2, held by `&`
+  183:30 b3: A3, held by `&`
+  187:29 c: Ordering
+  189:25 c: Ordering
+  191:21 c: Ordering
+  205:21 self: (A0, A1, A2, A3, A4), held by `&`
+  205:27 other: (A0, A1, A2, A3, A4), held by `&`
+  207:14 a0: A0, held by `&`
+  207:18 a1: A1, held by `&`
+  207:22 a2: A2, held by `&`
+  207:26 a3: A3, held by `&`
+  207:30 a4: A4, held by `&`
+  208:18 b0: A0, held by `&`
+  208:22 b1: A1, held by `&`
+  208:26 b2: A2, held by `&`
+  208:30 b3: A3, held by `&`
+  208:34 b4: A4, held by `&`
+  213:33 c: Option<Ordering>
+  215:29 c: Option<Ordering>
+  217:25 c: Option<Ordering>
+  219:21 c: Option<Ordering>
+  233:13 self: (A0, A1, A2, A3, A4), held by `&`
+  233:19 other: (A0, A1, A2, A3, A4), held by `&`
+  233:37 r: Ordering
+  244:14 a0: A0, held by `&`
+  244:18 a1: A1, held by `&`
+  244:22 a2: A2, held by `&`
+  244:26 a3: A3, held by `&`
+  244:30 a4: A4, held by `&`
+  245:18 b0: A0, held by `&`
+  245:22 b1: A1, held by `&`
+  245:26 b2: A2, held by `&`
+  245:30 b3: A3, held by `&`
+  245:34 b4: A4, held by `&`
+  250:33 c: Ordering
+  252:29 c: Ordering
+  254:25 c: Ordering
+  256:21 c: Ordering
+  271:21 self: (A0, A1, A2, A3, A4, A5), held by `&`
+  271:27 other: (A0, A1, A2, A3, A4, A5), held by `&`
+  273:14 a0: A0, held by `&`
+  273:18 a1: A1, held by `&`
+  273:22 a2: A2, held by `&`
+  273:26 a3: A3, held by `&`
+  273:30 a4: A4, held by `&`
+  273:34 a5: A5, held by `&`
+  274:18 b0: A0, held by `&`
+  274:22 b1: A1, held by `&`
+  274:26 b2: A2, held by `&`
+  274:30 b3: A3, held by `&`
+  274:34 b4: A4, held by `&`
+  274:38 b5: A5, held by `&`
+  280:37 c: Option<Ordering>
+  282:33 c: Option<Ordering>
+  284:29 c: Option<Ordering>
+  286:25 c: Option<Ordering>
+  288:21 c: Option<Ordering>
+  303:13 self: (A0, A1, A2, A3, A4, A5), held by `&`
+  303:19 other: (A0, A1, A2, A3, A4, A5), held by `&`
+  303:37 r: Ordering
+  314:14 a0: A0, held by `&`
+  314:18 a1: A1, held by `&`
+  314:22 a2: A2, held by `&`
+  314:26 a3: A3, held by `&`
+  314:30 a4: A4, held by `&`
+  314:34 a5: A5, held by `&`
+  315:18 b0: A0, held by `&`
+  315:22 b1: A1, held by `&`
+  315:26 b2: A2, held by `&`
+  315:30 b3: A3, held by `&`
+  315:34 b4: A4, held by `&`
+  315:38 b5: A5, held by `&`
+  321:37 c: Ordering
+  323:33 c: Ordering
+  325:29 c: Ordering
+  327:25 c: Ordering
+  329:21 c: Ordering
+  345:21 self: (A0, A1, A2, A3, A4, A5, A6), held by `&`
+  345:27 other: (A0, A1, A2, A3, A4, A5, A6), held by `&`
+  347:14 a0: A0, held by `&`
+  347:18 a1: A1, held by `&`
+  347:22 a2: A2, held by `&`
+  347:26 a3: A3, held by `&`
+  347:30 a4: A4, held by `&`
+  347:34 a5: A5, held by `&`
+  347:38 a6: A6, held by `&`
+  348:18 b0: A0, held by `&`
+  348:22 b1: A1, held by `&`
+  348:26 b2: A2, held by `&`
+  348:30 b3: A3, held by `&`
+  348:34 b4: A4, held by `&`
+  348:38 b5: A5, held by `&`
+  348:42 b6: A6, held by `&`
+  355:41 c: Option<Ordering>
+  357:37 c: Option<Ordering>
+  359:33 c: Option<Ordering>
+  361:29 c: Option<Ordering>
+  363:25 c: Option<Ordering>
+  365:21 c: Option<Ordering>
+  381:13 self: (A0, A1, A2, A3, A4, A5, A6), held by `&`
+  381:19 other: (A0, A1, A2, A3, A4, A5, A6), held by `&`
+  381:37 r: Ordering
+  392:14 a0: A0, held by `&`
+  392:18 a1: A1, held by `&`
+  392:22 a2: A2, held by `&`
+  392:26 a3: A3, held by `&`
+  392:30 a4: A4, held by `&`
+  392:34 a5: A5, held by `&`
+  392:38 a6: A6, held by `&`
+  393:18 b0: A0, held by `&`
+  393:22 b1: A1, held by `&`
+  393:26 b2: A2, held by `&`
+  393:30 b3: A3, held by `&`
+  393:34 b4: A4, held by `&`
+  393:38 b5: A5, held by `&`
+  393:42 b6: A6, held by `&`
+  400:41 c: Ordering
+  402:37 c: Ordering
+  404:33 c: Ordering
+  406:29 c: Ordering
+  408:25 c: Ordering
+  410:21 c: Ordering
+  427:21 self: (A0, A1, A2, A3, A4, A5, A6, A7), held by `&`
+  427:27 other: (A0, A1, A2, A3, A4, A5, A6, A7), held by `&`
+  429:14 a0: A0, held by `&`
+  429:18 a1: A1, held by `&`
+  429:22 a2: A2, held by `&`
+  429:26 a3: A3, held by `&`
+  429:30 a4: A4, held by `&`
+  429:34 a5: A5, held by `&`
+  429:38 a6: A6, held by `&`
+  429:42 a7: A7, held by `&`
+  430:18 b0: A0, held by `&`
+  430:22 b1: A1, held by `&`
+  430:26 b2: A2, held by `&`
+  430:30 b3: A3, held by `&`
+  430:34 b4: A4, held by `&`
+  430:38 b5: A5, held by `&`
+  430:42 b6: A6, held by `&`
+  430:46 b7: A7, held by `&`
+  438:45 c: Option<Ordering>
+  440:41 c: Option<Ordering>
+  442:37 c: Option<Ordering>
+  444:33 c: Option<Ordering>
+  446:29 c: Option<Ordering>
+  448:25 c: Option<Ordering>
+  450:21 c: Option<Ordering>
+  467:13 self: (A0, A1, A2, A3, A4, A5, A6, A7), held by `&`
+  467:19 other: (A0, A1, A2, A3, A4, A5, A6, A7), held by `&`
+  467:37 r: Ordering
+  478:14 a0: A0, held by `&`
+  478:18 a1: A1, held by `&`
+  478:22 a2: A2, held by `&`
+  478:26 a3: A3, held by `&`
+  478:30 a4: A4, held by `&`
+  478:34 a5: A5, held by `&`
+  478:38 a6: A6, held by `&`
+  478:42 a7: A7, held by `&`
+  479:18 b0: A0, held by `&`
+  479:22 b1: A1, held by `&`
+  479:26 b2: A2, held by `&`
+  479:30 b3: A3, held by `&`
+  479:34 b4: A4, held by `&`
+  479:38 b5: A5, held by `&`
+  479:42 b6: A6, held by `&`
+  479:46 b7: A7, held by `&`
+  487:45 c: Ordering
+  489:41 c: Ordering
+  491:37 c: Ordering
+  493:33 c: Ordering
+  495:29 c: Ordering
+  497:25 c: Ordering
+  499:21 c: Ordering
+  517:21 self: (A0, A1, A2, A3, A4, A5, A6, A7, A8), held by `&`
+  517:27 other: (A0, A1, A2, A3, A4, A5, A6, A7, A8), held by `&`
+  519:14 a0: A0, held by `&`
+  519:18 a1: A1, held by `&`
+  519:22 a2: A2, held by `&`
+  519:26 a3: A3, held by `&`
+  519:30 a4: A4, held by `&`
+  519:34 a5: A5, held by `&`
+  519:38 a6: A6, held by `&`
+  519:42 a7: A7, held by `&`
+  519:46 a8: A8, held by `&`
+  520:18 b0: A0, held by `&`
+  520:22 b1: A1, held by `&`
+  520:26 b2: A2, held by `&`
+  520:30 b3: A3, held by `&`
+  520:34 b4: A4, held by `&`
+  520:38 b5: A5, held by `&`
+  520:42 b6: A6, held by `&`
+  520:46 b7: A7, held by `&`
+  520:50 b8: A8, held by `&`
+  529:49 c: Option<Ordering>
+  531:45 c: Option<Ordering>
+  533:41 c: Option<Ordering>
+  535:37 c: Option<Ordering>
+  537:33 c: Option<Ordering>
+  539:29 c: Option<Ordering>
+  541:25 c: Option<Ordering>
+  543:21 c: Option<Ordering>
+  561:13 self: (A0, A1, A2, A3, A4, A5, A6, A7, A8), held by `&`
+  561:19 other: (A0, A1, A2, A3, A4, A5, A6, A7, A8), held by `&`
+  561:37 r: Ordering
+  572:14 a0: A0, held by `&`
+  572:18 a1: A1, held by `&`
+  572:22 a2: A2, held by `&`
+  572:26 a3: A3, held by `&`
+  572:30 a4: A4, held by `&`
+  572:34 a5: A5, held by `&`
+  572:38 a6: A6, held by `&`
+  572:42 a7: A7, held by `&`
+  572:46 a8: A8, held by `&`
+  573:18 b0: A0, held by `&`
+  573:22 b1: A1, held by `&`
+  573:26 b2: A2, held by `&`
+  573:30 b3: A3, held by `&`
+  573:34 b4: A4, held by `&`
+  573:38 b5: A5, held by `&`
+  573:42 b6: A6, held by `&`
+  573:46 b7: A7, held by `&`
+  573:50 b8: A8, held by `&`
+  582:49 c: Ordering
+  584:45 c: Ordering
+  586:41 c: Ordering
+  588:37 c: Ordering
+  590:33 c: Ordering
+  592:29 c: Ordering
+  594:25 c: Ordering
+  596:21 c: Ordering
+  615:21 self: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9), held by `&`
+  615:27 other: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9), held by `&`
+  617:14 a0: A0, held by `&`
+  617:18 a1: A1, held by `&`
+  617:22 a2: A2, held by `&`
+  617:26 a3: A3, held by `&`
+  617:30 a4: A4, held by `&`
+  617:34 a5: A5, held by `&`
+  617:38 a6: A6, held by `&`
+  617:42 a7: A7, held by `&`
+  617:46 a8: A8, held by `&`
+  617:50 a9: A9, held by `&`
+  618:18 b0: A0, held by `&`
+  618:22 b1: A1, held by `&`
+  618:26 b2: A2, held by `&`
+  618:30 b3: A3, held by `&`
+  618:34 b4: A4, held by `&`
+  618:38 b5: A5, held by `&`
+  618:42 b6: A6, held by `&`
+  618:46 b7: A7, held by `&`
+  618:50 b8: A8, held by `&`
+  618:54 b9: A9, held by `&`
+  628:53 c: Option<Ordering>
+  630:49 c: Option<Ordering>
+  632:45 c: Option<Ordering>
+  634:41 c: Option<Ordering>
+  636:37 c: Option<Ordering>
+  638:33 c: Option<Ordering>
+  640:29 c: Option<Ordering>
+  642:25 c: Option<Ordering>
+  644:21 c: Option<Ordering>
+  663:13 self: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9), held by `&`
+  663:19 other: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9), held by `&`
+  663:37 r: Ordering
+  674:14 a0: A0, held by `&`
+  674:18 a1: A1, held by `&`
+  674:22 a2: A2, held by `&`
+  674:26 a3: A3, held by `&`
+  674:30 a4: A4, held by `&`
+  674:34 a5: A5, held by `&`
+  674:38 a6: A6, held by `&`
+  674:42 a7: A7, held by `&`
+  674:46 a8: A8, held by `&`
+  674:50 a9: A9, held by `&`
+  675:18 b0: A0, held by `&`
+  675:22 b1: A1, held by `&`
+  675:26 b2: A2, held by `&`
+  675:30 b3: A3, held by `&`
+  675:34 b4: A4, held by `&`
+  675:38 b5: A5, held by `&`
+  675:42 b6: A6, held by `&`
+  675:46 b7: A7, held by `&`
+  675:50 b8: A8, held by `&`
+  675:54 b9: A9, held by `&`
+  685:53 c: Ordering
+  687:49 c: Ordering
+  689:45 c: Ordering
+  691:41 c: Ordering
+  693:37 c: Ordering
+  695:33 c: Ordering
+  697:29 c: Ordering
+  699:25 c: Ordering
+  701:21 c: Ordering
+  721:21 self: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10), held by `&`
+  721:27 other: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10), held by `&`
+  723:14 a0: A0, held by `&`
+  723:18 a1: A1, held by `&`
+  723:22 a2: A2, held by `&`
+  723:26 a3: A3, held by `&`
+  723:30 a4: A4, held by `&`
+  723:34 a5: A5, held by `&`
+  723:38 a6: A6, held by `&`
+  723:42 a7: A7, held by `&`
+  723:46 a8: A8, held by `&`
+  723:50 a9: A9, held by `&`
+  723:54 a10: A10, held by `&`
+  724:18 b0: A0, held by `&`
+  724:22 b1: A1, held by `&`
+  724:26 b2: A2, held by `&`
+  724:30 b3: A3, held by `&`
+  724:34 b4: A4, held by `&`
+  724:38 b5: A5, held by `&`
+  724:42 b6: A6, held by `&`
+  724:46 b7: A7, held by `&`
+  724:50 b8: A8, held by `&`
+  724:54 b9: A9, held by `&`
+  724:58 b10: A10, held by `&`
+  737:57 c: Option<Ordering>
+  739:53 c: Option<Ordering>
+  741:49 c: Option<Ordering>
+  743:45 c: Option<Ordering>
+  745:41 c: Option<Ordering>
+  747:37 c: Option<Ordering>
+  749:33 c: Option<Ordering>
+  751:29 c: Option<Ordering>
+  753:25 c: Option<Ordering>
+  755:21 c: Option<Ordering>
+  775:13 self: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10), held by `&`
+  775:19 other: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10), held by `&`
+  775:37 r: Ordering
+  786:14 a0: A0, held by `&`
+  786:18 a1: A1, held by `&`
+  786:22 a2: A2, held by `&`
+  786:26 a3: A3, held by `&`
+  786:30 a4: A4, held by `&`
+  786:34 a5: A5, held by `&`
+  786:38 a6: A6, held by `&`
+  786:42 a7: A7, held by `&`
+  786:46 a8: A8, held by `&`
+  786:50 a9: A9, held by `&`
+  786:54 a10: A10, held by `&`
+  787:18 b0: A0, held by `&`
+  787:22 b1: A1, held by `&`
+  787:26 b2: A2, held by `&`
+  787:30 b3: A3, held by `&`
+  787:34 b4: A4, held by `&`
+  787:38 b5: A5, held by `&`
+  787:42 b6: A6, held by `&`
+  787:46 b7: A7, held by `&`
+  787:50 b8: A8, held by `&`
+  787:54 b9: A9, held by `&`
+  787:58 b10: A10, held by `&`
+  798:57 c: Ordering
+  800:53 c: Ordering
+  802:49 c: Ordering
+  804:45 c: Ordering
+  806:41 c: Ordering
+  808:37 c: Ordering
+  810:33 c: Ordering
+  812:29 c: Ordering
+  814:25 c: Ordering
+  816:21 c: Ordering
+  837:21 self: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11), held by `&`
+  837:27 other: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11), held by `&`
+  839:14 a0: A0, held by `&`
+  839:18 a1: A1, held by `&`
+  839:22 a2: A2, held by `&`
+  839:26 a3: A3, held by `&`
+  839:30 a4: A4, held by `&`
+  839:34 a5: A5, held by `&`
+  839:38 a6: A6, held by `&`
+  839:42 a7: A7, held by `&`
+  839:46 a8: A8, held by `&`
+  839:50 a9: A9, held by `&`
+  839:54 a10: A10, held by `&`
+  839:59 a11: A11, held by `&`
+  840:18 b0: A0, held by `&`
+  840:22 b1: A1, held by `&`
+  840:26 b2: A2, held by `&`
+  840:30 b3: A3, held by `&`
+  840:34 b4: A4, held by `&`
+  840:38 b5: A5, held by `&`
+  840:42 b6: A6, held by `&`
+  840:46 b7: A7, held by `&`
+  840:50 b8: A8, held by `&`
+  840:54 b9: A9, held by `&`
+  840:58 b10: A10, held by `&`
+  840:63 b11: A11, held by `&`
+  855:61 c: Option<Ordering>
+  857:57 c: Option<Ordering>
+  859:53 c: Option<Ordering>
+  861:49 c: Option<Ordering>
+  863:45 c: Option<Ordering>
+  865:41 c: Option<Ordering>
+  867:37 c: Option<Ordering>
+  869:33 c: Option<Ordering>
+  871:29 c: Option<Ordering>
+  873:25 c: Option<Ordering>
+  875:21 c: Option<Ordering>
+  896:13 self: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11), held by `&`
+  896:19 other: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11), held by `&`
+  896:37 r: Ordering
+  907:14 a0: A0, held by `&`
+  907:18 a1: A1, held by `&`
+  907:22 a2: A2, held by `&`
+  907:26 a3: A3, held by `&`
+  907:30 a4: A4, held by `&`
+  907:34 a5: A5, held by `&`
+  907:38 a6: A6, held by `&`
+  907:42 a7: A7, held by `&`
+  907:46 a8: A8, held by `&`
+  907:50 a9: A9, held by `&`
+  907:54 a10: A10, held by `&`
+  907:59 a11: A11, held by `&`
+  908:18 b0: A0, held by `&`
+  908:22 b1: A1, held by `&`
+  908:26 b2: A2, held by `&`
+  908:30 b3: A3, held by `&`
+  908:34 b4: A4, held by `&`
+  908:38 b5: A5, held by `&`
+  908:42 b6: A6, held by `&`
+  908:46 b7: A7, held by `&`
+  908:50 b8: A8, held by `&`
+  908:54 b9: A9, held by `&`
+  908:58 b10: A10, held by `&`
+  908:63 b11: A11, held by `&`
+  920:61 c: Ordering
+  922:57 c: Ordering
+  924:53 c: Ordering
+  926:49 c: Ordering
+  928:45 c: Ordering
+  930:41 c: Ordering
+  932:37 c: Ordering
+  934:33 c: Ordering
+  936:29 c: Ordering
+  938:25 c: Ordering
+  940:21 c: Ordering
 app/main.prvb:
   4:5 input: Share<R, key, value>
   10:5 input: Share<R, key, value>

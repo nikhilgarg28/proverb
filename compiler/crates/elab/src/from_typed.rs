@@ -436,7 +436,7 @@ pub type LogicalCtor = (String, Vec<(String, c::TmTree)>);
 /// supertrait asks nothing of a type, and the trait and its
 /// implementations have only logical members: none of them reaches Core
 /// as a trait. Named by its path until language items (RFC 0018) name it.
-pub const MODEL: &str = "std::logical::Model";
+pub const MODEL: &str = "foundation::logical::Model";
 
 /// The name of the drop primitive in an elaborated program
 /// (`core.ctx.drop`); `$` keeps it apart from every source name.
@@ -10449,7 +10449,7 @@ impl<'a> Body<'a> {
         } else {
             tr::app(tr::c("Nat.succ", &[]), tr::var(PRED))
         };
-        let limit = tr::app(tr::c("std::logical::pow2", &[]), exponent);
+        let limit = tr::app(tr::c("foundation::logical::pow2", &[]), exponent);
         let Some(required) = c::check::prim_bound_with_limit(i, &ins, ret, size.then_some(&limit))
         else {
             return unsupported(p.node, "a primitive without a proof obligation");

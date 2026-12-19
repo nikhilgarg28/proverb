@@ -134,10 +134,22 @@ pub fn parse_module(text: &str) -> Parsed {
     parse_file(text, true)
 }
 
+/// Parse a file of a standard crate (`std` or `foundation`) loaded without
+/// its module roots: one source file, whose `pub use` re-exports a basic
+/// from the crate below (RFC 0085 `mod.foundation.basics`).
+pub fn parse_library(text: &str) -> Parsed {
+    parse_with(text, false, true)
+}
+
 fn parse_file(text: &str, explicit_modules: bool) -> Parsed {
+    parse_with(text, explicit_modules, explicit_modules)
+}
+
+fn parse_with(text: &str, explicit_modules: bool, reexports: bool) -> Parsed {
     let lexed = lex::lex(text);
     let mut p = parser::P::new(text, &lexed.toks, lexed.diags);
     p.explicit_modules = explicit_modules;
+    p.reexports = reexports;
     p.file();
     let (tree, mut diags) = p.finish();
     diags.sort_by_key(|d| d.primary.span.start);

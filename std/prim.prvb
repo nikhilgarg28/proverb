@@ -27,7 +27,7 @@ use std::ops::{
     BitOrAssign,
     BitXorAssign,
 };
-use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};
+use std::cmp::{PartialOrd, Ord, Ordering};
 
 impl i128 {
     pub const MIN: i128 = -170141183460469231731687303715884105728i128;
@@ -643,18 +643,10 @@ impl Truncate<isize> for i128 {
     fn truncate(x: isize) -> (r: i128) gives(@(r === x));
 }
 
-// The comparison traits for `i128` (`gen.std`), so that code generic in
-// `T: PartialEq` or `T: Ord` runs at `T = i128`. Each body is the primitive
-// comparison (`ops.trait.compare`): `a == b` or `a < b` on two `i128`s never
-// calls these.
-impl PartialEq for i128 {
-    fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
-        self == other
-    }
-}
-
-impl Eq for i128 {}
-
+// The orders for `i128` (`gen.std`), so that code generic in `T: Ord` runs
+// at `T = i128` (its equality impls are in `foundation::cmp`). Each body is
+// the primitive comparison (`ops.trait.compare`): `a < b` on two `i128`s
+// never calls these.
 impl PartialOrd for i128 {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
         if self < other {
@@ -1749,18 +1741,10 @@ impl Truncate<isize> for i16 {
     fn truncate(x: isize) -> (r: i16) gives(@(r === ((x + 32768) % 65536 + 65536) % 65536 - 32768));
 }
 
-// The comparison traits for `i16` (`gen.std`), so that code generic in
-// `T: PartialEq` or `T: Ord` runs at `T = i16`. Each body is the primitive
-// comparison (`ops.trait.compare`): `a == b` or `a < b` on two `i16`s never
-// calls these.
-impl PartialEq for i16 {
-    fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
-        self == other
-    }
-}
-
-impl Eq for i16 {}
-
+// The orders for `i16` (`gen.std`), so that code generic in `T: Ord` runs
+// at `T = i16` (its equality impls are in `foundation::cmp`). Each body is
+// the primitive comparison (`ops.trait.compare`): `a < b` on two `i16`s
+// never calls these.
 impl PartialOrd for i16 {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
         if self < other {
@@ -2881,18 +2865,10 @@ impl Truncate<isize> for i32 {
         gives(@(r === ((x + 2147483648) % 4294967296 + 4294967296) % 4294967296 - 2147483648));
 }
 
-// The comparison traits for `i32` (`gen.std`), so that code generic in
-// `T: PartialEq` or `T: Ord` runs at `T = i32`. Each body is the primitive
-// comparison (`ops.trait.compare`): `a == b` or `a < b` on two `i32`s never
-// calls these.
-impl PartialEq for i32 {
-    fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
-        self == other
-    }
-}
-
-impl Eq for i32 {}
-
+// The orders for `i32` (`gen.std`), so that code generic in `T: Ord` runs
+// at `T = i32` (its equality impls are in `foundation::cmp`). Each body is
+// the primitive comparison (`ops.trait.compare`): `a < b` on two `i32`s
+// never calls these.
 impl PartialOrd for i32 {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
         if self < other {
@@ -4031,18 +4007,10 @@ impl Truncate<isize> for i64 {
     fn truncate(x: isize) -> (r: i64) gives(@(r === x));
 }
 
-// The comparison traits for `i64` (`gen.std`), so that code generic in
-// `T: PartialEq` or `T: Ord` runs at `T = i64`. Each body is the primitive
-// comparison (`ops.trait.compare`): `a == b` or `a < b` on two `i64`s never
-// calls these.
-impl PartialEq for i64 {
-    fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
-        self == other
-    }
-}
-
-impl Eq for i64 {}
-
+// The orders for `i64` (`gen.std`), so that code generic in `T: Ord` runs
+// at `T = i64` (its equality impls are in `foundation::cmp`). Each body is
+// the primitive comparison (`ops.trait.compare`): `a < b` on two `i64`s
+// never calls these.
 impl PartialOrd for i64 {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
         if self < other {
@@ -5110,18 +5078,10 @@ impl Truncate<isize> for i8 {
     fn truncate(x: isize) -> (r: i8) gives(@(r === ((x + 128) % 256 + 256) % 256 - 128));
 }
 
-// The comparison traits for `i8` (`gen.std`), so that code generic in
-// `T: PartialEq` or `T: Ord` runs at `T = i8`. Each body is the primitive
-// comparison (`ops.trait.compare`): `a == b` or `a < b` on two `i8`s never
-// calls these.
-impl PartialEq for i8 {
-    fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
-        self == other
-    }
-}
-
-impl Eq for i8 {}
-
+// The orders for `i8` (`gen.std`), so that code generic in `T: Ord` runs
+// at `T = i8` (its equality impls are in `foundation::cmp`). Each body is
+// the primitive comparison (`ops.trait.compare`): `a < b` on two `i8`s
+// never calls these.
 impl PartialOrd for i8 {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
         if self < other {
@@ -6260,18 +6220,10 @@ impl Truncate<isize> for isize {
     fn truncate(x: isize) -> (r: isize) gives(@(r === x));
 }
 
-// The comparison traits for `isize` (`gen.std`), so that code generic in
-// `T: PartialEq` or `T: Ord` runs at `T = isize`. Each body is the primitive
-// comparison (`ops.trait.compare`): `a == b` or `a < b` on two `isize`s never
-// calls these.
-impl PartialEq for isize {
-    fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
-        self == other
-    }
-}
-
-impl Eq for isize {}
-
+// The orders for `isize` (`gen.std`), so that code generic in `T: Ord` runs
+// at `T = isize` (its equality impls are in `foundation::cmp`). Each body is
+// the primitive comparison (`ops.trait.compare`): `a < b` on two `isize`s
+// never calls these.
 impl PartialOrd for isize {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
         if self < other {
@@ -7299,18 +7251,10 @@ impl Truncate<isize> for u128 {
         );
 }
 
-// The comparison traits for `u128` (`gen.std`), so that code generic in
-// `T: PartialEq` or `T: Ord` runs at `T = u128`. Each body is the primitive
-// comparison (`ops.trait.compare`): `a == b` or `a < b` on two `u128`s never
-// calls these.
-impl PartialEq for u128 {
-    fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
-        self == other
-    }
-}
-
-impl Eq for u128 {}
-
+// The orders for `u128` (`gen.std`), so that code generic in `T: Ord` runs
+// at `T = u128` (its equality impls are in `foundation::cmp`). Each body is
+// the primitive comparison (`ops.trait.compare`): `a < b` on two `u128`s
+// never calls these.
 impl PartialOrd for u128 {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
         if self < other {
@@ -8255,18 +8199,10 @@ impl Truncate<isize> for u16 {
     fn truncate(x: isize) -> (r: u16) gives(@(r === integer_bits(18446744073709551616, x) % 65536));
 }
 
-// The comparison traits for `u16` (`gen.std`), so that code generic in
-// `T: PartialEq` or `T: Ord` runs at `T = u16`. Each body is the primitive
-// comparison (`ops.trait.compare`): `a == b` or `a < b` on two `u16`s never
-// calls these.
-impl PartialEq for u16 {
-    fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
-        self == other
-    }
-}
-
-impl Eq for u16 {}
-
+// The orders for `u16` (`gen.std`), so that code generic in `T: Ord` runs
+// at `T = u16` (its equality impls are in `foundation::cmp`). Each body is
+// the primitive comparison (`ops.trait.compare`): `a < b` on two `u16`s
+// never calls these.
 impl PartialOrd for u16 {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
         if self < other {
@@ -9204,18 +9140,10 @@ impl Truncate<isize> for u32 {
         gives(@(r === integer_bits(18446744073709551616, x) % 4294967296));
 }
 
-// The comparison traits for `u32` (`gen.std`), so that code generic in
-// `T: PartialEq` or `T: Ord` runs at `T = u32`. Each body is the primitive
-// comparison (`ops.trait.compare`): `a == b` or `a < b` on two `u32`s never
-// calls these.
-impl PartialEq for u32 {
-    fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
-        self == other
-    }
-}
-
-impl Eq for u32 {}
-
+// The orders for `u32` (`gen.std`), so that code generic in `T: Ord` runs
+// at `T = u32` (its equality impls are in `foundation::cmp`). Each body is
+// the primitive comparison (`ops.trait.compare`): `a < b` on two `u32`s
+// never calls these.
 impl PartialOrd for u32 {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
         if self < other {
@@ -10162,18 +10090,10 @@ impl Truncate<isize> for u64 {
         gives(@(r === integer_bits(18446744073709551616, x) % 18446744073709551616));
 }
 
-// The comparison traits for `u64` (`gen.std`), so that code generic in
-// `T: PartialEq` or `T: Ord` runs at `T = u64`. Each body is the primitive
-// comparison (`ops.trait.compare`): `a == b` or `a < b` on two `u64`s never
-// calls these.
-impl PartialEq for u64 {
-    fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
-        self == other
-    }
-}
-
-impl Eq for u64 {}
-
+// The orders for `u64` (`gen.std`), so that code generic in `T: Ord` runs
+// at `T = u64` (its equality impls are in `foundation::cmp`). Each body is
+// the primitive comparison (`ops.trait.compare`): `a < b` on two `u64`s
+// never calls these.
 impl PartialOrd for u64 {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
         if self < other {
@@ -11090,18 +11010,10 @@ impl Truncate<isize> for u8 {
     fn truncate(x: isize) -> (r: u8) gives(@(r === integer_bits(18446744073709551616, x) % 256));
 }
 
-// The comparison traits for `u8` (`gen.std`), so that code generic in
-// `T: PartialEq` or `T: Ord` runs at `T = u8`. Each body is the primitive
-// comparison (`ops.trait.compare`): `a == b` or `a < b` on two `u8`s never
-// calls these.
-impl PartialEq for u8 {
-    fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
-        self == other
-    }
-}
-
-impl Eq for u8 {}
-
+// The orders for `u8` (`gen.std`), so that code generic in `T: Ord` runs
+// at `T = u8` (its equality impls are in `foundation::cmp`). Each body is
+// the primitive comparison (`ops.trait.compare`): `a < b` on two `u8`s
+// never calls these.
 impl PartialOrd for u8 {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
         if self < other {
@@ -12048,18 +11960,10 @@ impl Truncate<isize> for usize {
         gives(@(r === integer_bits(18446744073709551616, x) % 18446744073709551616));
 }
 
-// The comparison traits for `usize` (`gen.std`), so that code generic in
-// `T: PartialEq` or `T: Ord` runs at `T = usize`. Each body is the primitive
-// comparison (`ops.trait.compare`): `a == b` or `a < b` on two `usize`s never
-// calls these.
-impl PartialEq for usize {
-    fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
-        self == other
-    }
-}
-
-impl Eq for usize {}
-
+// The orders for `usize` (`gen.std`), so that code generic in `T: Ord` runs
+// at `T = usize` (its equality impls are in `foundation::cmp`). Each body is
+// the primitive comparison (`ops.trait.compare`): `a < b` on two `usize`s
+// never calls these.
 impl PartialOrd for usize {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
         if self < other {

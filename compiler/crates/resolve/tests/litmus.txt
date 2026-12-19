@@ -35,6 +35,11 @@ gen-trait/supertrait-bounds-generic-callers-variant-3.reject.prvb: P0103 Read Ra
 life-alive/contract-checks-lifetime-index-variant-2.reject.prvb: std::lifetime
 life-alive/lifetime-charter-same-asset.reject.prvb: std::lifetime
 life-alive/lifetime-contract-live-stake.reject.prvb: std::lifetime
+logic-call-infer/helper-type-from-proof.accept.prvb: std::logical
+logic-call-infer/nested-call.accept.prvb: std::logical std
+logic-call-infer/partly-written.accept.prvb: std::logical
+logic-call-infer/written-and-found-differ.reject.prvb: std::logical x y
+logic-call-infer/written-argument-wins.accept.prvb: std::logical x y
 logic-prop/std-propositions.reject.prvb: P0103 Fact
 logic-prop/visible-proposition-arms-variant-2.reject.prvb: P0102
 machine/assign-replace-then-drop.accept.prvb: P0103 New alloc init take free
