@@ -7,7 +7,8 @@ r[lowering.dispatch]
 Before publishing executable code or reusable lowered code, the compiler
 must validate that each generic dispatch operation it emits realizes the
 application selected by checked Core in the current instance. This includes
-the evidence supplied by an ordinary call to a bounded generic function.
+the target of every generic call, even with no bounds, and the evidence
+supplied by an ordinary call to a bounded generic function.
 A mismatch is a compiler failure. It cannot change the source verdict.
 
 ## What constitutes a match
@@ -20,6 +21,14 @@ Apply `elab.generic.identity` before discarding logical information.
 Preserve the selected implementation, its substitution and its ordered
 runtime requirements. Equal layouts, logical images or table types alone
 cannot establish a match.
+
+Check the actual destination declaration, ordered substitution, strategy
+permitted at this use, calling convention and argument modes. Bind the
+entry to the checked body or authorized template for that instance,
+including at roots, exports and function addresses. For a trait value,
+check the static tables and record at construction. The payload and
+each binder's record and tables must originate from the same opening
+and corresponding position of that value (`gen.any.compile`).
 
 For an abstract application, the operand must originate from the formal
 bound for that receiver, trait and arguments, following checked supertrait
@@ -46,6 +55,10 @@ and all inputs to their checks remain unchanged. A changed link must
 validate the new bindings before use.
 
 ## Boundary examples
+
+In `direct.accept.prvb`, both targets have the same type. Binding the
+call of `first<bool>` to the checked body of `second<bool>` fails even
+when the linker and planner agree on a label for the wrong body.
 
 In `forward.accept.prvb`, take the formal tables in declaration order.
 The following are alternatives for the same valid source program.

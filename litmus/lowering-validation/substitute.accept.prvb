@@ -7,11 +7,11 @@ impl Read<u32> for bool { fn read(&self) -> u32 { 11 } }
 impl Read<bool> for bool { fn read(&self) -> u32 { 29 } }
 fn fetch<A, T: Read<A>>(t: &T) -> u32 { t.read() }
 fn both<A, B, T: Read<A> + Read<B>>(t: &T) -> u32 {
-    fetch<B, T>(&t).wrapping_add(fetch<A, T>(&t))
+    fetch<B, T>(&t).wrapping_mul(2).wrapping_add(fetch<A, T>(&t))
 }
 fn main() -> u32 {
     let b = true;
     both<bool, u32, bool>(&b).wrapping_add(both<u32, u32, bool>(&b))
 }
 
-//~ run: main() => 62
+//~ run: main() => 84

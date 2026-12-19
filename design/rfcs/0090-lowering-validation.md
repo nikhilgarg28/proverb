@@ -50,6 +50,12 @@ A search algorithm may propose a plan. A fixed policy is equally valid.
 For example, given a closed call the policy may choose a specialized
 body or an adapter to a shared body where the compilation rules allow
 either. It need never justify profitability or report failed attempts.
+The builder checks strategy eligibility first. Preserve the specialization
+of generic function addresses in development builds
+([D56](../decisions/unfold-generated-open-fn-pointers-specialise.md)),
+the static tables and records, closed parameters and shared openings of
+`gen.any.compile`, and the primitive binding of `core.check.intrinsic`.
+No new strategy is authorized here.
 
 Keep the source traversal trusted. It visits each runtime use in checked
 Core, creates the required positions for that use, and owns their order.
@@ -114,6 +120,7 @@ certificate format is required.
 
 | Operation | Local check |
 |---|---|
+| Call any generic function | Check the destination declaration, ordered substitution, permitted strategy and calling convention even when it takes zero dictionaries. |
 | Bind a shared input | Read the declaration's ordered formal applications. Compare each caller operand with the corresponding instantiated requirement. |
 | Use or forward a table | Check its origin and the member or projection position against the checked declaration. Construct the load from that operand and index. |
 | Call a concrete member | Compare the selected declaration and full instance, including member arguments and child bindings, with the checked selection. |
@@ -133,9 +140,14 @@ projections or bound adapter arguments. An arbitrary pointer, a cast
 with an asserted origin or an opaque merge of different origins cannot
 enter it. Where an existing representation uses raw pointers, perform
 the check at the last symbolic operation and let trusted code materialize
-the pointer. Dynamic existential packages require checked construction
-and opening under a fresh abstract binder. Their hidden type is never
-guessed. Calls through ordinary runtime function pointers retain the
+the pointer. When building a trait value, check each static record and table
+against its witness. When opening one, create a fresh origin for the
+actual package occurrence and binder position. Extract the payload,
+record and tables together. Keep them tied to that origin, including
+during cleanup. Even two packages of identical public type cannot
+exchange their records or tables.
+
+Calls through ordinary runtime function pointers retain the
 existing indirect-call rules. Check generic address formation, without
 attempting to predict the value of a mutable function pointer.
 
@@ -145,8 +157,14 @@ Chapter 13 lowering already uses body-local callee and data references
 in `erase/src/chapter13/body.rs`. Check those references before sealing
 a local body. The linker owns the binding from each local reference to
 a concrete definition, including each table initializer. Compare the
-actual destination identity before installing its dense index. Recursive
-calls refer to declared signatures. Check each reachable definition once
+actual destination identity before installing its dense index.
+Each definition carries the identity of the checked body the builder
+traversed or the template and bindings it used. Derive this identity
+inside the builder. Compare it with the requested instance even for
+roots, exports and address-taken entries. A mutable label on an
+unrelated body cannot authorize a binding.
+
+Recursive calls refer to declared signatures. Check each reachable definition once
 and require all references to resolve before publishing the unit.
 Recursion in the call graph never requires recursive proof search.
 
@@ -172,6 +190,10 @@ Use dense local references to interned, structurally compared identities.
 A hash is an accelerator. Equality requires exact identity. Project
 checked evidence once per distinct substitution and share common
 subgraphs. Check child references locally after validating their nodes.
+For example, validate a supertrait step once per distinct parent and
+edge. Memoize the resulting application and share its path.
+Require finite checked derivations for evidence. A cycle of evidence
+references cannot justify itself by the rule for recursive functions.
 Do not expand proof terms, enumerate paths through a diamond, walk the
 call graph per call or search for an alternative implementation.
 
@@ -196,7 +218,13 @@ different policy.
 
 | Rule | Examples |
 |---|---|
-| `lowering.dispatch` | `litmus/lowering-validation/forward.accept.prvb`, `litmus/lowering-validation/substitute.accept.prvb` |
+| `lowering.dispatch` | `litmus/lowering-validation/direct.accept.prvb`, `litmus/lowering-validation/forward.accept.prvb`, `litmus/lowering-validation/substitute.accept.prvb` |
+
+The three programs returned 51, 29 and 84 respectively on C, Cranelift
+and LLVM in both profiles with the compiler from #325. Exchanging the
+first pair of actual type arguments in the last example changed its
+result to 102 on C in both profiles. These runs exercise today's
+dispatch. The rejection cases below are requirements for a future build.
 
 The [proposed chapter](../../spec/90-proposed-lowering-validation.md)
 pairs valid and invalid lowerings of the same accepted source. A source
@@ -257,7 +285,9 @@ value flow, ownership or optimization needs a separate decision.
    addresses and live reuse before enabling mandatory enforcement.
 3. Mutate a single choice at a time. Swap equal-layout tables, forge a
    correct label on a wrong operand, change a child, omit a position,
-   substitute a different default, redirect a relocation and replay a
+   swap two same-signature generic bodies with no bounds, substitute a
+   different default, exchange records between two trait values with
+   identical public types, redirect a relocation and replay a
    body after changing a bound. Each must fail at its first invalid
    boundary. Reverse declaration order consistently, share a diamond,
    use equal actual arguments and compile a recursive call as controls.
