@@ -1408,7 +1408,7 @@ partial def itemContents (n : Nat) (vis : Vis) (origin : DeclarationOrigin) : M 
             let item := c.w.items[i]!
             let file := c.w.files[item.file]!
             if c.w.isLibrary file.pkg &&
-                ["logic.partial_equiv", "logic.equiv"].contains ((file.src.langAttr item.node).getD "") then
+                ["logic.partial_equiv", "logic.equiv", "logic.exact_equiv"].contains ((file.src.langAttr item.node).getD "") then
               let args := (f.nodes tp).filterMap (fun seg => f.child seg "GenericArgs")
               if let some inner := args.back?.bind (fun a => f.child a "PathType") then
                 if let some seg := ((f.nodes inner).filter (fun t => f.kind t == "PathSeg")).back? then

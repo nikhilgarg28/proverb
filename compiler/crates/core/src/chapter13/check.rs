@@ -4861,6 +4861,26 @@ fn impls_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> {
                     fail!(Rule::CheckTrait, "{} is its own supertrait", t.name)
                 }
             }
+            // the dictionaries its interface takes are of its supertraits
+            let me = Ty::Param {
+                name: "Self".to_string(),
+            };
+            let closure: Vec<String> = t
+                .supers
+                .iter()
+                .flat_map(|s| k.impls().closure_at(st, &me, s))
+                .map(|b| b.r#trait)
+                .collect();
+            for s in &t.super_dicts {
+                if !closure.contains(&s.r#trait) {
+                    fail!(
+                        Rule::CheckTrait,
+                        "{}'s interface takes a dictionary of {}, which is not its supertrait",
+                        t.name,
+                        s.r#trait
+                    )
+                }
+            }
             Ok(())
         })(st)
         .map_err(|e| e.or_decl(&t.name))?;
@@ -4991,8 +5011,21 @@ fn impls_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> {
                 .map(|n| under.model_image(st, lookup(&i.assoc_tys, n.as_str()).unwrap_or(&Ty::Never)))
                 .collect();
             let args = i.args.iter().map(|u| under.model_image(st, u)).collect();
+            let mut dicts = vec![];
+            for s in super::kernel::super_dicts_at(t, &i.ty, &i.args) {
+                let image = |st: &mut Store, u: &Ty| under.image(st, u);
+                let Some(w) = under.witness_of(st, &image, true, &i.ty, &s.r#trait, &s.args) else {
+                    fail!(
+                        Rule::CheckTrait,
+                        "the implementation of {} has no implementation of its supertrait {}",
+                        i.r#trait,
+                        s.r#trait
+                    )
+                };
+                dicts.push(w);
+            }
             let me = under.model_image(st, &i.ty);
-            let want = super::kernel::dict_ty(st, t, me, args, assocs);
+            let want = super::kernel::dict_ty(st, t, me, args, assocs, dicts);
             let scope = under.scope_context(st);
             if under
                 .check(st, &scope, &i.witness, &LogicalTy::Ty { r#type: want })

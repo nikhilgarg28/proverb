@@ -39,6 +39,7 @@ fn listed_core(ls: Vec<(String, String)>) -> Vec<c::Listed> {
 }
 mod fuel;
 mod holes;
+mod laws;
 
 /// Whether the hole `id` stands for a written proof met along the rewrites
 /// in force (the diagnostic reports it as that proof's mismatch).
@@ -274,6 +275,15 @@ pub struct OwnModel {
 }
 
 impl Env {
+    /// The name Core gives the trait `path`: the prelude's, for one bound
+    /// to it by language item.
+    pub fn core_trait(&self, path: &str) -> String {
+        self.bound
+            .get(path)
+            .cloned()
+            .unwrap_or_else(|| path.to_string())
+    }
+
     /// The theorem `forall n, pow(2, n) = pow2(n)` ([`pow2_lemma`]), where
     /// the standard library's power is known.
     pub fn pow2_lemma(&self) -> Option<String> {
@@ -373,6 +383,13 @@ pub struct Interface {
     /// fields [`where_field`] lead `members`, and their traits' associated
     /// types are the last of `assocs`.
     pub wheres: Vec<Where>,
+    /// The supertraits whose dictionaries the interface takes after its
+    /// associated types (`TraitDecl::super_dicts`, `core.check.trait`), in
+    /// order: each one's path and its dictionary's type over the parameters
+    /// before it. Their variables, [`k::dict_name`] of `Self`, are the last
+    /// of `params`.
+    #[serde(default)]
+    pub supers: Vec<(String, c::TmTree)>,
 }
 
 /// A trait's bound `where X: J<..>` on a type that is not one of its
@@ -391,6 +408,10 @@ pub struct Where {
     pub assocs: Vec<String>,
     /// Whether `J` has an interface: then [`where_field`] is a field.
     pub field: bool,
+    /// The dictionaries of `J`'s supertraits that its interface takes at
+    /// `X`, over the interface's parameters (`core.check.trait`).
+    #[serde(default)]
+    pub dicts: Vec<c::TmTree>,
 }
 
 /// The field of a trait's interface holding the witness of its `k`th
@@ -406,18 +427,45 @@ pub fn where_assoc(k: usize, n: &str) -> String {
 }
 
 impl Interface {
+    /// Its parameters with their types, which name the parameters before
+    /// them: each type in `Type`, then each supertrait's dictionary.
+    pub fn param_domains(&self) -> Vec<(String, c::TmTree)> {
+        let types = self.params.len() - self.supers.len();
+        self.params
+            .iter()
+            .enumerate()
+            .map(|(j, x)| match j.checked_sub(types) {
+                Some(s) => (x.clone(), self.supers[s].1.clone()),
+                None => (x.clone(), c::TmTree::Sort { u: 1 }),
+            })
+            .collect()
+    }
+
     /// The interface as Core's family of types: a function of its
-    /// parameters, each in `Type`, to the structure at them.
+    /// parameters to the structure at them.
     fn family(&self) -> c::TmTree {
-        let n = self.params.len() as u32;
         let whole = c::tree::apps(
             c::tree::c(&self.name, &[]),
-            (0..n).map(|j| c::TmTree::Bound { i: n - 1 - j }),
+            self.params.iter().map(|x| c::TmTree::Var { x: x.clone() }),
         );
-        (0..n).fold(whole, |body, _| c::TmTree::Lam {
-            domain: Box::new(c::TmTree::Sort { u: 1 }),
-            body: Box::new(body),
-        })
+        self.param_domains()
+            .into_iter()
+            .rev()
+            .fold(whole, |body, (x, domain)| c::TmTree::Lam {
+                domain: Box::new(domain),
+                body: Box::new(search::abstract_var(&body, &x, 0).unwrap_or(body)),
+            })
+    }
+
+    /// The values of its supertraits' dictionaries at the type parameter
+    /// `a` (`core.check.trait`): the variables Core gives `a`'s bounds.
+    fn super_dicts_at(&self, env: &Env, a: &str) -> Vec<c::TmTree> {
+        self.supers
+            .iter()
+            .map(|(s, _)| c::TmTree::Var {
+                x: c::kernel::dict_name(a, &env.core_trait(s)),
+            })
+            .collect()
     }
 }
 
@@ -1931,7 +1979,11 @@ fn elaborate_with_reads(
             let inductive = match iface {
                 Some(i) => {
                     let fields = i.members.clone();
-                    Some(tys.inductive_from(&i.name, &i.params, vec![("mk".into(), fields)])?)
+                    Some(tys.inductive_with(
+                        &i.name,
+                        &i.param_domains(),
+                        vec![("mk".into(), fields)],
+                    )?)
                 }
                 None => None,
             };
@@ -1953,9 +2005,18 @@ fn elaborate_with_reads(
                     }
                 }
             }
+            let super_dicts = iface
+                .map(|i| {
+                    i.supers
+                        .iter()
+                        .map(|(s, _)| c::Bound::new(env.core_trait(s)))
+                        .collect()
+                })
+                .unwrap_or_default();
             let trait_decl = c::TraitDecl {
                 assoc_bounds,
                 supers,
+                super_dicts,
                 name: bound.clone().unwrap_or(name),
                 interface,
                 params: tr.type_params.iter().map(|p| p.name.clone()).collect(),
@@ -2180,6 +2241,7 @@ fn build_interface(
         laws: BTreeSet::new(),
         contract_calls: BTreeMap::new(),
         wheres: vec![],
+        supers: vec![],
     };
     let built = (|| -> Option<()> {
         for (k, (w, (j, js, field))) in tr.wheres.iter().zip(bounds).enumerate() {
@@ -2194,15 +2256,22 @@ fn build_interface(
                 .map(|a| tys.image(d.node, *a))
                 .collect::<R<Vec<_>>>()
                 .ok()?;
+            let mut dicts = vec![];
             if field {
                 let ji = &env.interfaces[&j];
+                dicts = ji
+                    .supers
+                    .iter()
+                    .map(|(s, _)| where_super_dict(env, &path, &iface, &at, s))
+                    .collect::<Option<Vec<_>>>()?;
                 let ty = c::tree::apps(
                     c::tree::c(&ji.name, &[]),
                     std::iter::once(at.clone())
                         .chain(args.iter().cloned())
                         .chain(js.iter().map(|n| c::TmTree::Var {
                             x: model(&where_assoc(k, n)),
-                        })),
+                        }))
+                        .chain(dicts.iter().cloned()),
                 );
                 iface.members.push((where_field(k), ty));
             }
@@ -2212,6 +2281,7 @@ fn build_interface(
                 args,
                 assocs: js,
                 field,
+                dicts,
             });
         }
         env.interfaces.insert(path.clone(), iface.clone());
@@ -2282,10 +2352,129 @@ fn build_interface(
                     iface.params.push(q.name.clone());
                 }
             }
+            iface_supers(env, &path, &mut iface)?;
             Some(iface)
         }
         _ => None,
     }
+}
+
+/// The dictionary of the trait `s` at `at` that a `where` field of the
+/// trait `path` passes to its own trait's interface (`core.check.trait`):
+/// an earlier `where` field of `iface` for `s` at `at`, else the field for
+/// `s` at `at` of a supertrait's interface, projected from that
+/// supertrait's dictionary (which `iface_supers` then makes a parameter).
+/// `None` when neither has one.
+fn where_super_dict(
+    env: &Env,
+    path: &str,
+    iface: &Interface,
+    at: &c::TmTree,
+    s: &str,
+) -> Option<c::TmTree> {
+    let own = |w: &Where| w.field && w.r#trait == s && w.at == *at && w.args.is_empty();
+    if let Some(k) = iface.wheres.iter().position(own) {
+        return Some(c::TmTree::Var {
+            x: logic::field_var(&where_field(k)),
+        });
+    }
+    let mut seen: Vec<String> = vec![];
+    let mut todo: Vec<String> = env.simple_supers.get(path).cloned().unwrap_or_default();
+    while let Some(t) = todo.pop() {
+        if seen.contains(&t) {
+            continue;
+        }
+        todo.extend(env.simple_supers.get(&t).cloned().unwrap_or_default());
+        seen.push(t.clone());
+        let Some(ti) = env.interfaces.get(&t) else {
+            continue;
+        };
+        let Some(k) = ti.wheres.iter().position(own) else {
+            continue;
+        };
+        let field = where_field(k);
+        let idx = ti.members.iter().position(|(n, _)| *n == field)?;
+        let laws: Vec<bool> = ti
+            .members
+            .iter()
+            .map(|(n, _)| ti.laws.contains(n))
+            .collect();
+        // the supertrait's parameters are the same variables here
+        let vals: Vec<c::TmTree> = ti
+            .params
+            .iter()
+            .map(|x| c::TmTree::Var { x: x.clone() })
+            .collect();
+        return Some(logic::project_field(
+            &ti.name,
+            &ti.params,
+            &ti.members,
+            &laws,
+            &vals,
+            idx,
+            c::TmTree::Var {
+                x: c::kernel::dict_name("Self", &env.core_trait(&t)),
+            },
+        ));
+    }
+    None
+}
+
+/// The supertraits of the trait `path` whose dictionaries a member type of
+/// `iface` names, added to it after its associated types
+/// (`core.check.trait`): each after the supertraits its own interface
+/// takes, with its dictionary's type over `Self`'s model and theirs.
+/// `None` for a supertrait whose interface has other parameters.
+fn iface_supers(env: &Env, path: &str, iface: &mut Interface) -> Option<()> {
+    // every supertrait with an interface, transitively
+    let mut closure: Vec<String> = vec![];
+    let mut todo: Vec<String> = env.simple_supers.get(path).cloned().unwrap_or_default();
+    while let Some(s) = todo.pop() {
+        if closure.contains(&s) {
+            continue;
+        }
+        todo.extend(env.simple_supers.get(&s).cloned().unwrap_or_default());
+        closure.push(s);
+    }
+    fn add(env: &Env, s: &str, chosen: &mut Vec<String>) {
+        if chosen.iter().any(|c| c == s) {
+            return;
+        }
+        if let Some(si) = env.interfaces.get(s) {
+            for (t, _) in &si.supers {
+                add(env, t, chosen);
+            }
+        }
+        chosen.push(s.to_string());
+    }
+    let mut chosen = vec![];
+    for s in closure
+        .iter()
+        .filter(|s| env.interfaces.contains_key(s.as_str()))
+    {
+        let x = c::kernel::dict_name("Self", &env.core_trait(s));
+        if iface.members.iter().any(|(_, ty)| ty.any_var(&|v| v == x)) {
+            add(env, s, &mut chosen);
+        }
+    }
+    let me = c::TmTree::Var {
+        x: c::kernel::model_name("Self"),
+    };
+    for s in chosen {
+        let si = &env.interfaces[&s];
+        if si.params.len() != 1 + si.supers.len() {
+            return None;
+        }
+        let ty = c::tree::apps(
+            c::tree::c(&si.name, &[]),
+            std::iter::once(me.clone()).chain(si.super_dicts_at(env, "Self")),
+        );
+        iface
+            .params
+            .push(c::kernel::dict_name("Self", &env.core_trait(&s)));
+        iface.supers.push((s, ty));
+    }
+    Some(())
 }
 
 /// The logical family of a trait with no logical members or laws: over the
@@ -2742,17 +2931,31 @@ fn fill_definitions(
         .map(|d| d.name.as_str())
         .chain(pending.iter().map(|d| d.name.as_str()));
     let mut order = order::AdmissionOrder::new(names, ready.len());
+    let owned = |name: &str, used: BTreeSet<&str>| {
+        (
+            name.to_owned(),
+            used.into_iter()
+                .map(str::to_owned)
+                .collect::<BTreeSet<String>>(),
+        )
+    };
+    let mut uses: Vec<(String, BTreeSet<String>)> = vec![];
     for d in &ready {
         let mut used = constants(&d.r#type);
         used.extend(constants(&d.value));
         used.remove(d.name.as_str());
-        order.push(used);
+        uses.push(owned(&d.name, used));
     }
     for d in &pending {
         let mut used = holes::constants(&d.def.ty);
         used.extend(holes::constants(&d.def.value));
         used.remove(d.name.as_str());
-        order.push(used);
+        uses.push(owned(&d.name, used));
+    }
+    let impls: Vec<&c::Impl> = p.impls.iter().collect();
+    laws::order_after_laws(&mut uses, &laws::law_groups(st, &impls));
+    for (_, used) in &uses {
+        order.push(used.iter().map(String::as_str).collect());
     }
     let mut ready: Vec<_> = ready.into_iter().map(Some).collect();
     let mut pending: Vec<_> = pending.into_iter().map(Some).collect();
@@ -3800,10 +4003,7 @@ impl Types<'_> {
 
     /// [`Self::path`] of a declaration by its path.
     fn core_name(&self, path: &str) -> String {
-        match self.env.bound.get(path) {
-            Some(core) => core.clone(),
-            None => path.to_string(),
-        }
+        self.env.core_trait(path)
     }
 
     /// `a` stands for a logical type, its own model: a type parameter of
@@ -3955,7 +4155,11 @@ impl Types<'_> {
         interface: t::PathId,
     ) -> R<c::Ty> {
         if self.d.langs.iter().any(|(id, name)| {
-            *id == interface && matches!(name.as_str(), "logic.partial_equiv" | "logic.equiv")
+            *id == interface
+                && matches!(
+                    name.as_str(),
+                    "logic.partial_equiv" | "logic.equiv" | "logic.exact_equiv"
+                )
         }) {
             match self.d.ty(id) {
                 t::Ty::Assoc { r#trait, args, .. }

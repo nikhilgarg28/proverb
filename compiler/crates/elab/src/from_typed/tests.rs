@@ -1928,6 +1928,7 @@ fn a_trait_and_its_implementation_reach_core() {
             type_params: vec![],
             wheres: vec![],
             where_impls: vec![],
+            super_impls: vec![],
             r#trait: Some(t::TraitRef {
                 indices: vec![],
                 r#trait: size_trait,
@@ -2439,6 +2440,7 @@ fn a_model_supertrait_or_bound_asks_nothing() {
             type_params: vec![],
             wheres: vec![],
             where_impls: vec![],
+            super_impls: vec![],
             r#trait: Some(t::TraitRef {
                 indices: vec![],
                 r#trait: eqish,

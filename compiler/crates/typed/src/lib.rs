@@ -421,6 +421,12 @@ pub struct ImplDecl {
     /// arguments.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub where_impls: Vec<ImplRef>,
+    /// What meets each supertrait with logical members of the implemented
+    /// trait at this implementation's type and arguments, by the
+    /// supertrait's path: the witness of an interface that takes its
+    /// dictionary takes it too (`core.check.trait`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub super_impls: Vec<(PathId, ImplRef)>,
     pub r#trait: Option<TraitRef>,
     pub self_ty: TyId,
     pub assoc_tys: Vec<(String, TyId)>,
