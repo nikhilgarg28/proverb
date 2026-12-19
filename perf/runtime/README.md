@@ -1,6 +1,6 @@
 # Runtime comparison
 
-Reproducible single-threaded integer benchmarks. See [the CPU and LLVM
+Reproducible single-threaded integer benchmarks. See [proof-directed code generation](PROOFS.md), [the CPU and LLVM
 comparison](TARGETS.md), [the fixed-array and
 proved arithmetic results](ARRAYS.md), [the comparison after
 integer operations](INTEGER-OPERATIONS.md) for the earlier kernels and
@@ -65,7 +65,7 @@ They run on main without that branch’s compiler changes.
 
 | Workload | Timed input | Idiomatic | Optimized | Additional control |
 |---|---|---|---|---|
-| sieve | 32,768 | Eratosthenes | Skip even candidates and multiples | `odd` stores one byte per odd number and separates counting |
+| sieve | 32,768 | Eratosthenes | Skip even candidates and multiples | `odd` stores one byte per odd number and separates counting. `usize` uses pointer-width indices in all three languages |
 | matmul | seed | 32 × 32, i-j-k | i-k-j for contiguous updates | `pairs` updates two rows per pass |
 | dot | seed | 1,024 products | Two accumulators | |
 | quicksort | seed | 512 keys, last pivot | Insertion sort for up to 12 keys | |
@@ -124,7 +124,7 @@ checksums, build logs, source hashes, host data and compilation commands are
 retained. Results report median time per kernel call and interquartile range.
 Very small optimized kernels can be dominated by call/harness overhead.
 
-Run from the repository root (requires Python 3, cc, rustc and LLVM 19 or 23):
+Run from the repository root (requires Python 3, cc, rustc and [LLVM 23 or an explicit LLVM 19 library](../../compiler/crates/backend_llvm/README.md)):
 
 ```sh
 source /workspace/proverb-env.sh  # only in the managed development workspace
@@ -277,7 +277,7 @@ The default hosted runner provides exploratory data, not a performance gate.
 To use a dedicated machine, set repository variables `RUNTIME_BENCH_RUNNER` to
 a JSON runner label/list, for example `["self-hosted","linux","x64","proverb-bench"]`,
 and `RUNTIME_BENCH_RUNNER_ID` to its stable name. Provision Python 3.10+, a C
-compiler, Rust, LLVM 19 and optional perf/Valgrind there. PR code always runs
+compiler, Rust with rustup and optional perf/Valgrind there. CI selects LLVM 23 from Rust. PR code always runs
 on a hosted runner; only trusted main-branch measurements use that setting.
 No dedicated runner or repository settings are provisioned by this PR.
 

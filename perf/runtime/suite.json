@@ -682,7 +682,8 @@
       "legacy"
     ],
     "sieve": [
-      "odd"
+      "odd",
+      "usize"
     ],
     "matmul": [
       "pairs"

@@ -8,10 +8,7 @@ fn length(cache: &[u32; 100001], start: u32) -> u32 needs(@(start >= 2), @(start
             x >>= 1;
         } else {
             // Combine the odd step and the following division by two.
-            let (delta, carry) = (x >> 1).overflowing_add(1);
-            if carry {
-                return 4294967295;
-            }
+            let delta = (x >> 1) + 1;
             let (next, over) = x.overflowing_add(delta);
             if over {
                 return 4294967295;
