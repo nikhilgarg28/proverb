@@ -236,6 +236,31 @@ def Fields.anyVar (p : String → Bool) : Fields → Bool
 end
 
 mutual
+/-- Each variable of the term, once per occurrence, left to right. -/
+def KTm.vars : KTm → List String
+  | .var x => [x]
+  | .app f a => f.vars ++ a.vars
+  | .lam d b | .pi d b => d.vars ++ b.vars
+  | .letE A v b => A.vars ++ v.vars ++ b.vars
+  | .field t _ | .isBool t _ => t.vars
+  | .setField t _ v => t.vars ++ v.vars
+  | .record s vs | .variant s _ vs => s.vars ++ vs.vars
+  | .shapeTy s => s.vars
+  | .cases s t R arms => s.vars ++ t.vars ++ R.vars ++ arms.vars
+  | .model t R => t.vars ++ R.vars
+  | _ => []
+def KTms.vars : KTms → List String
+  | .nil => []
+  | .cons t rest => t.vars ++ rest.vars
+def Shape.vars : Shape → List String
+  | .scalar A | .proof A => A.vars
+  | .record _ fs | .enum _ fs => fs.vars
+def Fields.vars : Fields → List String
+  | .nil => []
+  | .cons _ s rest => s.vars ++ rest.vars
+end
+
+mutual
 /-- A bound variable of the term points outside it, from `d` binders in. -/
 def KTm.loose (d : Nat) : KTm → Bool
   | .bound i => i ≥ d
@@ -3046,6 +3071,23 @@ partial def tyParamsOf : Ty → List String
   | .fnPtr _ Ts R | .externFn Ts R => (R :: Ts).flatMap tyParamsOf
   | _ => []
 
+/-- The parameters among `vars` a type mentions, once per occurrence, as
+`tyParamsOf` does, and also in a logical type, where a parameter `a`
+stands as its snapshot type `a`, its model type `a::model` or its model
+function `a::model_of` (`core.check.impl.founded`). -/
+partial def tyParamsIn (vars : List String) : Ty → List String
+  | .param a => [a]
+  | .ptr T | .slice T | .array T _ => tyParamsIn vars T
+  | .tuple Ts .. | .named _ Ts _ | .assoc _ _ Ts _ => Ts.flatMap (tyParamsIn vars)
+  | .fnPtr _ Ts R | .externFn Ts R => (R :: Ts).flatMap (tyParamsIn vars)
+  | .logical A =>
+    let xs := match A with
+      | .ty t => t.vars
+      | .snap s => s.vars
+      | _ => []
+    xs.filterMap fun x => vars.find? fun a => x == a || x == modelName a || x == modelFnName a
+  | _ => []
+
 mutual
 /-- A most general substitution of `vars` that makes two types equal, or
 `none` (first-order unification, with the occurs check). -/
@@ -3135,28 +3177,30 @@ def entriesConvert (P : Program) (sig other : FnSig KTm KTy)
 
 /-- The size of a type (`core.check.impl.founded`): each name and type
 parameter written in it, each occurrence counted; pointers, arrays,
-slices, tuples and function types count as names; logical types and
-indices count nothing. -/
-partial def tySize : Ty → Nat
-  | .ptr T | .slice T | .array T _ => 1 + tySize T
-  | .tuple Ts .. | .named _ Ts _ | .assoc _ _ Ts _ => 1 + (Ts.map tySize).sum
-  | .fnPtr _ Ts R | .externFn Ts R => 1 + ((R :: Ts).map tySize).sum
-  | .logical _ => 0
+slices, tuples and function types count as names; indices count nothing.
+A logical type counts as one name and the type parameters among `vars` its
+term names (`tyParamsIn`), each occurrence counted. -/
+partial def tySize (vars : List String) : Ty → Nat
+  | .ptr T | .slice T | .array T _ => 1 + tySize vars T
+  | .tuple Ts .. | .named _ Ts _ | .assoc _ _ Ts _ => 1 + (Ts.map (tySize vars)).sum
+  | .fnPtr _ Ts R | .externFn Ts R => 1 + ((R :: Ts).map (tySize vars)).sum
+  | T@(.logical _) => 1 + (tyParamsIn vars T).length
   | _ => 1
 
 /-- `goal` is smaller (`strict`) or not larger than `head`: its size is
 less (not more), and no type parameter occurs in it more often. -/
-def sizedBelow (strict : Bool) (goal head : List Ty) : Bool :=
-  let size (Ts : List Ty) := (Ts.map tySize).sum
-  let occ (Ts : List Ty) (a : String) := ((Ts.flatMap tyParamsOf).filter (· == a)).length
+def sizedBelow (vars : List String) (strict : Bool) (goal head : List Ty) : Bool :=
+  let size (Ts : List Ty) := (Ts.map (tySize vars)).sum
+  let occ (Ts : List Ty) (a : String) := ((Ts.flatMap (tyParamsIn vars)).filter (· == a)).length
   (if strict then size goal < size head else size goal ≤ size head) &&
-    (goal.flatMap tyParamsOf).all fun a => occ goal a ≤ occ head a
+    (goal.flatMap (tyParamsIn vars)).all fun a => occ goal a ≤ occ head a
 
 /-- A goal `X, B..` is below the head `H, A..`: `X` is smaller than `H`, or
 not larger and the whole goal smaller (`core.check.impl.founded`). -/
-def goalBelow (goal head : List Ty) : Bool :=
+def goalBelow (vars : List String) (goal head : List Ty) : Bool :=
   match goal, head with
-  | X :: _, H :: _ => sizedBelow true [X] [H] || (sizedBelow false [X] [H] && sizedBelow true goal head)
+  | X :: _, H :: _ =>
+    sizedBelow vars true [X] [H] || (sizedBelow vars false [X] [H] && sizedBelow vars true goal head)
   | _, _ => false
 
 partial def namesAssoc : Ty → Bool
@@ -3190,28 +3234,29 @@ def Program.foundedOk (P : Program) : Chk Unit := do
       throw ((err rule s!"the implementation of {i.trait}: {detail}").orDecl owner)
     if head.any namesAssoc then
       bad "core.check.impl.founded" "its type or arguments name an associated type"
-    let inHead := head.flatMap tyParamsOf
+    let vars := i.typeParams.map (·.name)
+    let inHead := head.flatMap (tyParamsIn vars)
     for q in i.typeParams do
       for b in q.bounds do
         let goal := (CTy.param q.name : Ty) :: b.args
         if b.args.any namesAssoc then
           bad "core.check.impl.founded" s!"the bound {q.name}: {b.trait} names an associated type"
-        unless (goal.flatMap tyParamsOf).all inHead.contains do
+        unless (goal.flatMap (tyParamsIn vars)).all inHead.contains do
           bad "core.check.impl.founded" s!"the bound {q.name}: {b.trait} names a parameter not in its type or arguments"
-        unless goalBelow goal head do
+        unless goalBelow vars goal head do
           bad "core.check.impl.founded" s!"the bound {q.name}: {b.trait} is not below the implemented type"
         -- a binding `N = U` names no associated type, and only parameters
         -- of the head
         for (n, u) in b.bindings do
           if namesAssoc u then
             bad "core.check.impl.founded" s!"the binding {n} of {q.name}: {b.trait} names an associated type"
-          unless (tyParamsOf u).all inHead.contains do
+          unless (tyParamsIn vars u).all inHead.contains do
             bad "core.check.impl.founded" s!"the binding {n} of {q.name}: {b.trait} names a parameter not in its type or arguments"
     for (N, T) in i.assocTys do
       for g in assocGoals T do
         if g.any namesAssoc then
           bad "core.check.impl.founded.assoc" s!"{N} names an associated type of an associated type"
-        unless goalBelow g head do
+        unless goalBelow vars g head do
           bad "core.check.impl.founded.assoc" s!"{N} names an associated type of a type not below the implemented type"
 
 /-- No struct or enum holds a value of its own type inline
@@ -3300,7 +3345,7 @@ def Program.implsOk (P : Program) : Chk Unit := do
       let some t := P.traits.find? (·.name == i.trait)
         | throw (err "core.check.trait" s!"no trait {i.trait}")
       let vars := i.typeParams.map (·.name)
-      let head := (i.ty :: i.args).flatMap tyParamsOf
+      let head := (i.ty :: i.args).flatMap (tyParamsIn vars)
       unless vars.all head.contains do
         throw (err "core.check.trait" s!"a parameter of an implementation of {i.trait} is not in its type or arguments")
       if i.traitIndices.length != t.indices.length then

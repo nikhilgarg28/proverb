@@ -807,6 +807,24 @@ fn any_var_in(
     found
 }
 
+/// Each variable of `t`, once per occurrence, left to right
+/// (`KTm.vars`). Unlike [`any_var`], a part the term shares is walked
+/// each time it occurs.
+pub fn var_occurrences(st: &Store, t: TmId, out: &mut Vec<String>) {
+    fn go(st: &Store, id: Id, out: &mut Vec<String>) {
+        if !st.info(id).has_var() {
+            return;
+        }
+        let n = st.node(id);
+        if n.tag == tag::VAR {
+            out.push(st.name(Sym(n.ops[0])).to_string());
+            return;
+        }
+        st.children(id, &mut |c| go(st, c, out));
+    }
+    go(st, t.0, out)
+}
+
 /// `t` rebuilt from its parts, each part `p` replaced by `f(st, p,
 /// under)`, `under` whether `p` is the body of a binder of `t` (a `Lam`,
 /// `Pi` or `LetE` body). The parts are visited left to right; the first

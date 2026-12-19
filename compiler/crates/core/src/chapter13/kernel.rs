@@ -1526,6 +1526,42 @@ pub fn ty_params_of(t: &Ty, out: &mut Vec<String>) {
     }
 }
 
+/// The parameters among `vars` a type mentions, once per occurrence, as
+/// [`ty_params_of`] does, and also in a logical type, where a parameter `a`
+/// stands as its snapshot type `a`, its model type `a::model` or its model
+/// function `a::model_of` (`Kernel.tyParamsIn`, `core.check.impl.founded`).
+pub fn ty_params_in(st: &Store, vars: &[String], t: &Ty, out: &mut Vec<String>) {
+    let each =
+        |ts: &[Ty], out: &mut Vec<String>| ts.iter().for_each(|t| ty_params_in(st, vars, t, out));
+    match t {
+        Ty::Param { name } => out.push(name.clone()),
+        Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => {
+            ty_params_in(st, vars, t, out)
+        }
+        Ty::Tuple { elems: ts, .. } | Ty::Named { args: ts, .. } | Ty::Assoc { args: ts, .. } => {
+            each(ts, out)
+        }
+        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+            ty_params_in(st, vars, ret, out);
+            each(params, out)
+        }
+        Ty::Logical { ty } => {
+            let mut xs = vec![];
+            match ty {
+                LogicalTy::Ty { r#type } => super::terms::var_occurrences(st, *r#type, &mut xs),
+                LogicalTy::Snap { s } => super::terms::var_occurrences(st, TmId(s.0), &mut xs),
+                LogicalTy::None | LogicalTy::Defined { .. } => {}
+            }
+            out.extend(xs.iter().filter_map(|x| {
+                vars.iter()
+                    .find(|a| *x == **a || *x == model_name(a) || *x == model_fn_name(a))
+                    .cloned()
+            }))
+        }
+        _ => {}
+    }
+}
+
 /// A most general substitution of `vars` making two types equal
 /// (`Kernel.unifyTy`, first-order unification with the occurs check).
 pub fn unify_ty(vars: &[String], s: &mut Vec<(String, Ty)>, a: &Ty, b: &Ty) -> Option<()> {

@@ -4847,7 +4847,7 @@ fn impls_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> {
         let vars: Vec<String> = i.type_params.iter().map(|q| q.name.clone()).collect();
         let mut head = vec![];
         for t in std::iter::once(&i.ty).chain(&i.args) {
-            super::kernel::ty_params_of(t, &mut head);
+            super::kernel::ty_params_in(st, &vars, t, &mut head);
         }
         if !vars.iter().all(|a| head.contains(a)) {
             fail!(
@@ -7230,7 +7230,7 @@ fn check_foreign(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()> {
 fn declaration_checks(k: &Kernel<'_>, st: &mut Store) -> Chk<()> {
     let p = k.program;
     // termination by form (RFC 0044) and finite types (RFC 0045)
-    super::founded::founded_ok(p)?;
+    super::founded::founded_ok(st, p)?;
     super::founded::finite_ok(p)?;
     bound_ok(p)?;
     copy_decls_ok(p, k.functions())?;
