@@ -175,7 +175,7 @@ impl<T: ?Discard + Eq> Equiv for ModelOf<Option<T>> {
             Some(x) => {
                 rewrite (a == a) => unfold!(<Self as PartialEquiv>::equiv(a, a));
                 <ModelOf<T> as Equiv>::refl(x)
-            }
+            },
         }
     }
 }

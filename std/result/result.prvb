@@ -182,7 +182,7 @@ impl<T: ?Discard + Eq, E: ?Discard + Eq> Equiv for ModelOf<Result<T, E>> {
             Err(x) => {
                 rewrite (a == a) => unfold!(<Self as PartialEquiv>::equiv(a, a));
                 <ModelOf<E> as Equiv>::refl(x)
-            }
+            },
         }
     }
 }
