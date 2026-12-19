@@ -65,7 +65,8 @@ fn c_types(files: &mut [(String, String)], c: proverb_target::CModel) {
 }
 
 /// Target specialization preserves source file/declaration names.
-/// Size-typed declarations stay nominal; native byte contracts follow endian.
+/// Size-typed declarations stay nominal; native byte contracts follow endian,
+/// and every integer type's `Truncate` impls follow the pointer width.
 pub fn specialize(files: &mut [(String, String)], target: proverb_target::Target) {
     use proverb_target::{Endian, PointerWidth};
     c_types(files, target.c);
@@ -84,9 +85,6 @@ pub fn specialize(files: &mut [(String, String)], target: proverb_target::Target
         };
         let signed = name.starts_with('i');
         let sized = matches!(name, "usize" | "isize");
-        if target.endian == Endian::Little && !sized {
-            continue;
-        }
         let width = if sized {
             target.pointer_width.bits()
         } else {
@@ -108,6 +106,7 @@ pub fn specialize(files: &mut [(String, String)], target: proverb_target::Target
                 width,
                 signed,
                 target.endian == Endian::Little,
+                target.pointer_width.bits(),
             );
         }
     }
