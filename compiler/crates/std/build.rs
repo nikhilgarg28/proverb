@@ -1,5 +1,6 @@
 //! Embed the source of the standard library, `std/` at the top of the
-//! repository, so that the compiler carries the library it was built with.
+//! repository, and of the crate below it, `foundation/`, so that the
+//! compiler carries the libraries it was built with.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -21,19 +22,17 @@ fn visit(dir: &Path, prefix: &str, out: &mut Vec<(String, PathBuf)>) {
     }
 }
 
-fn main() {
-    let here = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("set by cargo"));
-    let root = here.join("../../../std");
-    let root = root.canonicalize().unwrap_or_else(|e| {
-        panic!(
-            "cannot find the standard library at {}: {e}",
-            root.display()
-        )
-    });
+/// The `.prvb` files under `dir` at the top of the repository, as a static
+/// table named `name`.
+fn embed(here: &Path, dir: &str, name: &str, out: &mut String) {
+    let root = here.join("../../..").join(dir);
+    let root = root
+        .canonicalize()
+        .unwrap_or_else(|e| panic!("cannot find {dir} at {}: {e}", root.display()));
     println!("cargo:rerun-if-changed={}", root.display());
     let mut files = Vec::new();
     visit(&root, "", &mut files);
-    let mut out = String::from("pub static FILES: &[(&str, &str)] = &[\n");
+    writeln!(out, "pub static {name}: &[(&str, &str)] = &[").expect("writing to a string");
     for (rel, path) in &files {
         writeln!(
             out,
@@ -43,6 +42,14 @@ fn main() {
         .expect("writing to a string");
     }
     out.push_str("];\n");
+}
+
+fn main() {
+    let here = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("set by cargo"));
+    let mut out = String::new();
+    embed(&here, "std", "FILES", &mut out);
+    // `foundation` (RFC 0082), the crate below `std`.
+    embed(&here, "foundation", "FOUNDATION_FILES", &mut out);
     let dest = PathBuf::from(std::env::var("OUT_DIR").expect("set by cargo")).join("files.rs");
     std::fs::write(&dest, out).unwrap_or_else(|e| panic!("cannot write {}: {e}", dest.display()));
 }

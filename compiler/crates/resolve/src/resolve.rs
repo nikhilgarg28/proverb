@@ -420,11 +420,17 @@ pub fn to_come(block: Node<'_>) -> bool {
     }
 }
 
-/// `mod.std`: no package but the standard library is named `std`.
+/// `mod.std`: no package but the standard library is named `std`, and
+/// none but the crate below it is named `foundation` (RFC 0082).
 fn named_std(w: &World) -> Vec<(FileId, Diagnostic)> {
     let mut out = Vec::new();
     for (i, p) in w.packages.iter().enumerate() {
-        if p.name != "std" || w.std == Some(crate::PackageId(i as u32)) {
+        let library = match p.name.as_str() {
+            "std" => "the standard library",
+            "foundation" => "the standard library's foundation crate",
+            _ => continue,
+        };
+        if w.is_library(crate::PackageId(i as u32)) {
             continue;
         }
         // at the first declaration of the package, or the start of its first file
@@ -449,11 +455,11 @@ fn named_std(w: &World) -> Vec<(FileId, Diagnostic)> {
             file,
             Diagnostic::new(
                 codes::NAMED_STD,
-                "only the standard library is the package `std`",
+                format!("only {library} is the package `{}`", p.name),
                 at,
-                "in a package named `std`",
+                format!("in a package named `{}`", p.name),
             )
-            .note("every package may use the standard library, as `std`; a package of the program with the same name could not be told apart from it")
+            .note(format!("every package may use {library}, as `{}`; a package of the program with the same name could not be told apart from it", p.name))
             .help("give the package another name"),
         ));
     }
@@ -1147,7 +1153,7 @@ impl<'w> R<'w> {
                 .enumerate()
                 .map(|(i, p)| {
                     (
-                        self.w.std == Some(crate::PackageId(i as u32)),
+                        self.w.is_library(crate::PackageId(i as u32)),
                         format!("`{}`", p.name),
                     )
                 })

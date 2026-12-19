@@ -38,12 +38,12 @@ logic-prop/witness-as-logical-result.accept.prvb P0300
 logic-prop/witness-used-in-proof.accept.prvb P0300
 logic-rewrite/snapshot-rewrite-dependent-fields.accept.prvb P0300
 machine/assign-replace-then-drop.accept.prvb P0103
-machine/birth-corp-binding.accept.prvb P0103
+machine/birth-corp-binding.accept.prvb P0100
 machine/birth-own-permission.accept.prvb P0100
 machine/halves-read.accept.prvb P0103
 machine/heap-cycle.accept.prvb P0103
 machine/nested-grant-halves.accept.prvb P0103
-machine/place-own-wrapper.accept.prvb P0103
+machine/place-own-wrapper.accept.prvb P0100
 machine/struct-roundtrip.accept.prvb P0103
 machine/via-read-write.accept.prvb P0103
 mem-cell/nested-ownership.accept.prvb P0100

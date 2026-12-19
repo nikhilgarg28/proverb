@@ -1,0 +1,5 @@
+// Module roots of the foundation crate.
+//
+// `foundation` (RFC 0082) is the crate below `std`: the machine model's
+// typed memory, Corps, places and pointer access. `std` depends on it;
+// it depends on nothing.
