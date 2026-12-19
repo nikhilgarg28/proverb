@@ -2,6 +2,8 @@
 //! from another lane. Only the reducer observes completion order, and it
 //! publishes in input order, including the first error.
 pub mod graph;
+mod indexed;
+pub use indexed::{map_items, try_for_each_index};
 mod requests;
 pub use requests::{Positions, Priority, Requests, Schedule, Ticket};
 use std::collections::VecDeque;

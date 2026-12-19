@@ -37,6 +37,13 @@ statements, invalid IDs, duplicate or out-of-scope loop labels, mismatched call
 modes/types, bad projections and nonexhaustive cases are rejected. The check
 covers all definitions, even ones unused by the selected entry point.
 
+Runtime body verification uses the fixed-size worker loop in
+`proverb-work`. Only failures need publication. Workers claim indices
+in ascending order, stop dispatch on failure and finish earlier jobs.
+The lowest failing index determines the diagnostic. The same loop
+collects ordered outputs for parallel backend emission. Serial emission
+writes the result vector directly.
+
 Foreign publication and the five model memory bindings are shared backend
 policy. C spelling and header rendering stay in `proverb-backend-c`. No wrapper
 synthesizes proofs or performs automatic runtime contract checks.

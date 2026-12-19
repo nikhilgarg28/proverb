@@ -362,7 +362,7 @@ fn verify_program(
             .map(|old| std::borrow::Cow::Owned(changed_bodies(old, p)))
     };
     let jobs = dirty.as_ref().map_or(p.functions.len(), |ids| ids.len());
-    for result in map_items(jobs, threads, |job| {
+    proverb_work::try_for_each_index(jobs, threads, |job| {
         let id = dirty.as_ref().map_or(job, |d| d[job]);
         let f = &p.functions[id];
         Verify {
@@ -372,9 +372,7 @@ fn verify_program(
         }
         .body()
         .map_err(|e| format!("{}: {e}", f.name))
-    }) {
-        result?;
-    }
+    })?;
     Ok((p.functions.len() - jobs, types))
 }
 struct Verify<'a> {

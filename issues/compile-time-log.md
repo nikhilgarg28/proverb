@@ -1574,3 +1574,32 @@ Median combined test-erase time on signature edits fell from 8.96 to
 from 0.061 to 0.070 ms and 0.064 to 0.073 ms respectively. That small
 increase only accounts for part of the observed mixed slowdown. AOT
 p95 increased in both workloads. Track both in future session runs.
+
+### M2-05 · Cold runtime verification and fixed-size jobs
+
+A discarded prototype kept the production image for comparison with
+the test target. With one helper it reused 559 of 566 body checks. With
+1,000 helpers it reused 1,558 of 1,565. For ten one-worker
+`test --timings --verify-incremental -- --list` requests per size, median
+fresh serial interface validation took 0.132 and 0.323 ms respectively.
+Comparison and publication took 0.204 and 0.410 ms even after fresh
+verification had warmed the inputs. The comparison also extended the
+production image lifetime. Keep fresh one-shot verification.
+
+The fixed-size scheduler used by verification and emission now avoids
+per-item synchronization on serial runs and only publishes errors from
+parallel verification. The normal ordered result vector remains for
+parallel code generation.
+
+The two M2-05 rows in `perf/backends.jsonl` use 100 functions, one
+worker and three runs for each profile and backend. The before binary
+was the retained release xtask from earlier in this branch. It uses
+the original per-item locks. The recorded commit field describes the
+checkout at measurement time, not that binary's exact build revision.
+The after binary was rebuilt with the driver and Jitter feature set.
+Median backend preparation including runtime verification, publication
+and binding across 18 samples was 0.262 ms before and 0.261 ms after.
+Overall median total time was 169.86 and 169.31 ms. Individual backend
+medians varied in both directions. This does not establish a speedup.
+A separate 32-function three-worker run compiled and linked all six
+backend/profile combinations.

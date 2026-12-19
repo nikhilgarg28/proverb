@@ -988,6 +988,7 @@ dependencies = [
  "proverb-core",
  "proverb-erase",
  "proverb-target",
+ "proverb-work",
 ]
 
 [[package]]

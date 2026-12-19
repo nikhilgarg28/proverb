@@ -867,3 +867,19 @@ fn relink_retains_only_bodies_with_stable_imports() {
     p.functions.pop();
     assert_eq!(publish(p).unwrap().1, 2);
 }
+
+#[test]
+fn parallel_body_errors_keep_the_first_invalid_declaration() {
+    let mut p = program();
+    let mut invalid = p.functions[0].clone();
+    invalid.statements[0] = Stmt::Return(Operand::Bool(true));
+    for name in ["first", "middle", "last"] {
+        invalid.name = name.into();
+        p.functions.push(invalid.clone());
+    }
+    let serial = verify(&p, 1).unwrap_err();
+    assert!(serial.contains("first"), "{serial}");
+    for threads in [2, 4, 8] {
+        assert_eq!(verify(&p, threads).unwrap_err(), serial);
+    }
+}
