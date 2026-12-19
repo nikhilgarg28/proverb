@@ -118,7 +118,9 @@ private def kernelError {α : Type} : Except Kernel.Exception α → Except Stri
 The only axioms the kernel admits, and only from this fixed list: no
 request can declare one. `Val` is one small type, `Plain` and `Store` are
 predicates on the first universe, `Val.of` encodes a value of a storable
-type and `Val.of_inj` says the encoding is injective at each type. The
+type, `Val.decode` reads one back (given a default of the type) and
+`Val.decode_of` says decoding inverts encoding, so the encoding is
+injective (proved, not assumed). The
 closure facts are the only way to prove `Plain` or `Store`. RFC 0085 gives
 their model (`lean/Proverb/Machine/ValModel.lean` builds it inside Lean),
 and `design/TRUST.md` lists them as `trusted.val-encoding`. -/
@@ -129,6 +131,8 @@ private def cStore (t : Term) : Term := .app (.constant "Store" []) t
 private def cVal : Term := .constant "Val" []
 private def cEq (ty a b : Term) : Term := .app (.app (.app (.constant "Eq" [1]) ty) a) b
 private def cOf (t s v : Term) : Term := .app (.app (.app (.constant "Val.of" []) t) s) v
+private def cDecode (t s d v : Term) : Term :=
+  .app (.app (.app (.app (.constant "Val.decode" []) t) s) d) v
 
 /-- `cls A → (∀ x : A, cls' (B x)) → res (former A B)`, over `A : Type` and
 `B : A → Type`. -/
@@ -148,9 +152,11 @@ def memoryPrelude : List (String × Term) :=
     ("Plain", .pi tType (.sort 0)),
     ("Store", .pi tType (.sort 0)),
     ("Val.of", .pi tType (.pi (cStore (.bound 0)) (.pi (.bound 1) cVal))),
-    ("Val.of_inj", .pi tType (.pi (cStore (.bound 0)) (.pi (.bound 1) (.pi (.bound 2)
-      (.pi (cEq cVal (cOf (.bound 3) (.bound 2) (.bound 1)) (cOf (.bound 3) (.bound 2) (.bound 0)))
-        (cEq (.bound 4) (.bound 2) (.bound 1))))))),
+    ("Val.decode", .pi tType (.pi (cStore (.bound 0)) (.pi (.bound 1) (.pi cVal (.bound 3))))),
+    ("Val.decode_of", .pi tType (.pi (cStore (.bound 0)) (.pi (.bound 1) (.pi (.bound 2)
+      (cEq (.bound 3)
+        (cDecode (.bound 3) (.bound 2) (.bound 1) (cOf (.bound 3) (.bound 2) (.bound 0)))
+        (.bound 0)))))),
     ("Store.val", cStore cVal),
     ("Plain.store", .pi tType (.pi (cPlain (.bound 0)) (cStore (.bound 1)))),
     ("Plain.prop", cPlain (.sort 0)),

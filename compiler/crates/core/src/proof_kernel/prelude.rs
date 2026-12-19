@@ -95,7 +95,9 @@ fn close(t: &T, ctx: &mut Vec<&'static str>) -> Term {
 /// The memory prelude (RFC 0085 `logic.val`, `logic.store`), as in the Lean
 /// model's `memoryPrelude`: `Val` is one small type, `Plain` and `Store`
 /// predicates on the first universe, `Val.of` encodes a value of a storable
-/// type and `Val.of_inj` says the encoding is injective at each type. The
+/// type, `Val.decode` reads one back (given a default of the type) and
+/// `Val.decode_of` says decoding inverts encoding, so the encoding is
+/// injective (proved, not assumed). The
 /// closure facts are the only way to prove `Plain` or `Store`, with the
 /// per-inductive facts `Plain[T]` and `Store[T]` added at admission.
 /// `design/TRUST.md` lists them as `trusted.val-encoding`.
@@ -104,7 +106,8 @@ pub(super) const MEMORY: &[&str] = &[
     "Plain",
     "Store",
     "Val.of",
-    "Val.of_inj",
+    "Val.decode",
+    "Val.decode_of",
     "Store.val",
     "Plain.store",
     "Plain.prop",
@@ -129,6 +132,7 @@ fn memory_signature(name: &str) -> T {
     let store: fn(T) -> T = |t| app(c("Store"), t);
     let val = c("Val");
     let of = |x: T| apps(c("Val.of"), [v("T"), v("s"), x]);
+    let decode = |d: T, x: T| apps(c("Val.decode"), [v("T"), v("s"), d, x]);
     let eq = |ty: T, a: T, b: T| apps(cu("Eq", 1), [ty, a, b]);
     // `class A -> (forall x : A, class' (B x)) -> res (former A B)`, over
     // `A : Type` and `B : A -> Type`
@@ -152,20 +156,21 @@ fn memory_signature(name: &str) -> T {
         "Val" => ty,
         "Plain" | "Store" => arrow(ty, T::Sort(0)),
         "Val.of" => pi("T", ty, pi("s", store(v("T")), arrow(v("T"), val))),
-        "Val.of_inj" => pi(
+        "Val.decode" => pi(
+            "T",
+            ty,
+            pi("s", store(v("T")), arrow(v("T"), arrow(val, v("T")))),
+        ),
+        "Val.decode_of" => pi(
             "T",
             ty,
             pi(
                 "s",
                 store(v("T")),
                 pi(
-                    "a",
+                    "d",
                     v("T"),
-                    pi(
-                        "b",
-                        v("T"),
-                        arrow(eq(val, of(v("a")), of(v("b"))), eq(v("T"), v("a"), v("b"))),
-                    ),
+                    pi("x", v("T"), eq(v("T"), decode(v("d"), of(v("x"))), v("x"))),
                 ),
             ),
         ),
