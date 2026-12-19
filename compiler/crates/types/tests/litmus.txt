@@ -36,7 +36,7 @@ gen-assoc/logical-assoc-outputs-variant-4.reject.prvb: P0200 P0200
 gen-assoc/permission-head-associated-type.reject.prvb: P0200
 gen-assoc/two-bounds-two-types.reject.prvb: P0200
 gen-equiv-laws/symm-missing.reject.prvb: P0225
-gen-exact-equiv/derive-inexact-field.reject.prvb: P0203
+gen-exact-equiv/derive-inexact-field.reject.prvb: P0225
 gen-exact-equiv/refl-missing.reject.prvb: P0225
 gen-impl/concrete-equality-conditional-impls.reject.prvb: P0225
 gen-impl/identity-differs.reject.prvb: P0225
@@ -82,9 +82,6 @@ logic-eq/equivalence-builtin-scalars-variant-4.reject.prvb: P0206
 logic-eq/equivalence-builtin-scalars-variant-9.reject.prvb: P0206
 logic-eq/equivalence-not-sameness-variant-2.reject.prvb: P0206
 logic-eq/equivalence-partial-eq-model-variant-2.reject.prvb: P0206
-logic-eq/equivalence-selected-relation-variant-2.reject.prvb: P0225
-logic-eq/equivalence-selected-relation.accept.prvb: P0225
-logic-eq/equivalence-structural-model.accept.prvb: P0225 P0225
 logic-eq/exact-disequality-variant-4.reject.prvb: P0200
 logic-facts/conditional-proof-values-variant-10.reject.prvb: P0255
 logic-facts/conditional-proof-values-variant-22.reject.prvb: P0255

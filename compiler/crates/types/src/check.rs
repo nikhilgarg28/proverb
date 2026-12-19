@@ -7279,6 +7279,30 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.call_trait_member(n, name, fid, args, &actual)
     }
 
+    /// Whether `t` is a type with no parameter, projection or unknown in
+    /// it, so that the implementations of a trait for it are all known.
+    fn known_exactly(&mut self, t: Ty) -> bool {
+        let t = self.shallow(t);
+        match self.tys.kind(t) {
+            Kind::Int(_)
+            | Kind::Float(_)
+            | Kind::Bool
+            | Kind::Char
+            | Kind::Str
+            | Kind::Nat
+            | Kind::LogicInt
+            | Kind::Never => true,
+            Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => {
+                (0..self.tys.len(l)).all(|i| {
+                    let e = self.tys.at(l, i);
+                    self.known_exactly(e)
+                })
+            }
+            Kind::Array(e, _) | Kind::Slice(e) => self.known_exactly(e),
+            _ => false,
+        }
+    }
+
     fn qualified_call(&mut self, n: Node<'r>, callee: Node<'r>, args: &[Node<'r>]) -> Ty {
         let types = callee
             .children()
@@ -7312,6 +7336,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             ));
             return self.error_ty();
         };
+        let receiver_node = *receiver;
         let receiver = self.lower(*receiver);
         let receiver = self.projections_resolved(receiver);
         let Some(arguments) =
@@ -7387,6 +7412,28 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 candidates > 1,
             )
             .unwrap_or(false);
+        // a member of a trait the receiver, known exactly, does not
+        // implement: the missing implementation is the error
+        if member.is_some()
+            && !explicit
+            && !inherited
+            && candidates == 0
+            && self.known_exactly(receiver)
+        {
+            let shown = self.show(receiver);
+            let trait_name = self.cx.reader.item(interface).name.clone();
+            self.report(
+                Diagnostic::new(
+                    codes::GENERIC_REQUIREMENT,
+                    format!("`{shown}` does not implement `{trait_name}`"),
+                    receiver_node.span(),
+                    format!("`{shown}: {trait_name}` is not satisfied"),
+                )
+                .help("implement the trait for the type, or call a member it implements"),
+            );
+            self.unchecked_args(args);
+            return self.error_ty();
+        }
         if member.is_none() || (!explicit && !inherited && candidates != 1) {
             self.report(
                 Diagnostic::new(
@@ -12204,17 +12251,47 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Some(Def::Item(id)) if self.cx.sigs.adts.get(&id).is_some_and(|a| a.tuple) => {
                 let (args, model) = self.adt_arguments(id, Some(ty));
                 let adt = &self.cx.sigs.adts[&id];
-                let mut fields: Vec<Ty> = adt
-                    .fields
-                    .iter()
-                    .map(|f| {
-                        if f.logical {
-                            self.unknown()
-                        } else {
-                            self.tys.subst(f.ty, &args)
-                        }
+                // as for a struct pattern by name: each field keeps its
+                // declared carrier, a field written as a later field's
+                // type argument being what its position binds
+                // (`types.param.index`)
+                let binder = |s: &Node<'r>| {
+                    (s.kind() == K::IdentPat)
+                        .then(|| s.child(K::Ident).map(|n| n.index()))
+                        .flatten()
+                };
+                // the binder at each field's position, those after a `..`
+                // counted from the end
+                let mut bound: Vec<Option<u32>> = vec![None; adt.fields.len()];
+                let rest = subs.iter().position(|s| s.kind() == K::RestPat);
+                for (i, s) in subs.iter().enumerate() {
+                    let at = match rest {
+                        Some(r) if i > r => (adt.fields.len() + i).checked_sub(subs.len()),
+                        Some(r) if i == r => None,
+                        _ => Some(i),
+                    };
+                    if let Some(slot) = at.and_then(|at| bound.get_mut(at)) {
+                        *slot = binder(s);
+                    }
+                }
+                let positions: Vec<String> = adt.fields.iter().map(|f| f.name.clone()).collect();
+                let field_values = self.field_values(adt, |field, s| {
+                    let at = positions.iter().position(|n| *n == field.name);
+                    match at.and_then(|i| bound.get(i).copied().flatten()) {
+                        Some(decl) => s.mk(Kind::LocalTerm(decl)),
+                        None => s.fresh(VarKind::Any),
+                    }
+                });
+                let adt = &self.cx.sigs.adts[&id];
+                let declared: Vec<Ty> = adt.fields.iter().map(|f| f.ty).collect();
+                let mut fields: Vec<Ty> = declared
+                    .into_iter()
+                    .map(|t| {
+                        let t = self.tys.subst(t, &args);
+                        self.tys.subst_fields(t, &field_values)
                     })
                     .collect();
+                let adt = &self.cx.sigs.adts[&id];
                 if let Some(view) = model {
                     fields = fields
                         .into_iter()
