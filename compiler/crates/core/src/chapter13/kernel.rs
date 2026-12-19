@@ -1087,7 +1087,7 @@ impl LibraryKernel {
     }
 }
 
-use super::functions::{Function, Functions};
+use super::functions::Functions;
 
 struct Declarations<'p> {
     functions: Functions<'p>,
@@ -4122,8 +4122,8 @@ impl<'p> Kernel<'p> {
                 indices,
             } => return self.member_sig(st, r#trait, args, m, indices),
         };
-        let (index, row) = self.functions().get(g)?;
-        if matches!(row, Function::Ordinary(..))
+        let row = self.functions().get(g)?;
+        if let Some(index) = row.signature
             && let Some(reads) = &self.signature_reads
         {
             let mut reads = reads.borrow_mut();
@@ -4131,7 +4131,7 @@ impl<'p> Kernel<'p> {
                 reads.push(index);
             }
         }
-        Some(row.signature().1.clone())
+        Some(row.sig.clone())
     }
 
     pub(super) fn functions(&self) -> &Functions<'p> {
