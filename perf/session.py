@@ -138,14 +138,14 @@ def edits(args):
     if args.edit_body:
         rest = "".join(f"fn unused_{i}() -> u32 {{ {i}u32 }}\n"
                        for i in range(args.functions - 5))
-        rest += ("fn left(x: u32) -> u32 { x }\n"
-                 "fn right(x: u32) -> u32 { x }\n"
+        rest += ("fn left(x: u32, _y: u32) -> u32 { x }\n"
+                 "fn right(_x: u32, y: u32) -> u32 { y }\n"
                  "fn caller() -> u32 { leaf() }\n"
                  "#[test] fn report() -> Result<(),u32> { Err(caller()) }\n")
         for i in range(args.samples + 1):
             value = 10000 + i
-            body = (f"let x = {value}u32; if true {{ right(x) }} else {{ 0u32 }}"
-                    if i % 2 else f"left({value}u32)")
+            body = (f"let x = {value}u32; if true {{ right(0u32, x) }} else {{ 0u32 }}"
+                    if i % 2 else f"left({value}u32, 0u32)")
             yield f"fn leaf() -> u32 {{ {body} }}\n" + rest, value, None
         return
     if args.edit_width:
