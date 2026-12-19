@@ -13,7 +13,7 @@ only the current rules; the history lives here.
   form of `e by p` (`ops.by`): a postfix proof, `_`, `compute` or
   `linear`. A `by` after the right side is the rewrite's, even when the
   right side ends in a `prove!`, a quantifier or a closure.
-- `rewrite .. using p;` is a syntax error, P0024, whose fix-it writes `by`.
+- `rewrite .. using p;` is a syntax error, P0017 (a spelling Proverb no longer has), whose fix-it writes `by`.
   There is no period in which both are accepted.
 
 ### Equivalence laws as checked members, and `ExactEquiv` (RFC 0084, accepted, not yet built)

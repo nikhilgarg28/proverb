@@ -17,8 +17,10 @@ After this RFC, `by` always introduces a proof and `using` always enters a
 scope (`ops.using`, RFC 0030). The proof after a rewrite's `by` has the
 form of RFC 0036's `e by p` (`ops.by`): a postfix proof, `_`, `compute` or
 `linear`. The old spelling, `rewrite t => u using p;`, becomes a syntax
-error, P0024, whose fix-it writes `by`. There is no period in which both
-are accepted.
+error, P0017, whose fix-it writes `by`. There is no period in which both
+are accepted. P0017 is the parser's existing code for a spelling Proverb no
+longer has (`interface`, `import`); the owner chose it over a new code on
+2026-12-19, while the build began.
 
 Accepting this RFC changes the accepted rule `logic.rewrite` (RFC 0080), the
 statement production of `syntax.stmt` and the `by` line of
@@ -133,7 +135,7 @@ side, and it removes the question for every other operation.
 
 ### The old spelling
 
-`using` after the right side of a rewrite is an error, P0024, reported by
+`using` after the right side of a rewrite is an error, P0017, reported by
 the parser. Its fix-it replaces `using` with `by`. To recover, the parser
 reads the proof after `using` as any expression, as it does today, so the
 statement gets no second error (one mistake, one error). When that proof
@@ -141,7 +143,7 @@ is not of the form of `ops.by`, the fix-it also puts it in parentheses
 (`using a && b` becomes `by (a && b)`), so the fixed statement parses.
 
 ```
-rewrite (a <= b) => p using e;   //~ error[P0024]: a rewrite takes its proof after `by`
+rewrite (a <= b) => p using e;   //~ error[P0017]: a rewrite takes its proof after `by`
 ```
 
 `using` stays a reserved keyword; only its place after a rewrite goes.
@@ -179,7 +181,7 @@ then the two chapters disagree, as they already do for `e by p`.
 The cases are package cases because today's parser reads both
 `rewrite t => u by p;` (as `u by p`) and `rewrite t => u using p;`, so
 single-file examples would be checked against the wrong parse. The two
-rejections are the parser's, P0024 and P0021; they gain `"stage": "syntax"`
+rejections are the parser's, P0017 and P0021; they gain `"stage": "syntax"`
 in the build PR, once the parser reports them. Until then no case's
 verdict has run. In the `linear`, is-the-rewrites and quantifier cases the
 final hole would hold without the rewrite too; those cases test the
@@ -213,7 +215,7 @@ Which change edits what, since a build PR may not touch `spec/` or
 | Change | Edits |
 |---|---|
 | Acceptance (design) | `spec/05-logic.md` (`logic.rewrite` and its examples, joined by `logic.rewrite.by`), `spec/30-proposed-surface-grammar.md` line 315, `spec/39-proposed-logical-matches.md` line 64, `spec/84-proposed-exact-equivalence.md` line 89, chapter 22's mention, open `issues/*` that show the old form, `CHANGELOG.md`, chapter 86 removed |
-| Build | Rust parser, Lean reference parser, formatter (a break before `by`, with a test on each side of it), `compiler/crates/syntax/GRAMMAR.md` (lines 157 and 514), `compiler/crates/elab/ELABORATION.md`, the message at `compiler/crates/types/src/check.rs` that says "`using` gives a proof", the P0312 page's checked examples, the P0024 page (no longer planned), every `.prvb`, `.rs` and `.json` source above, std included, and `"stage": "syntax"` on the two parser rejections |
+| Build | Rust parser, Lean reference parser, formatter (a break before `by`, with a test on each side of it), `compiler/crates/syntax/GRAMMAR.md` (lines 157 and 514), `compiler/crates/elab/ELABORATION.md`, the message at `compiler/crates/types/src/check.rs` that says "`using` gives a proof", the P0312 page's checked examples, the P0017 page (no longer planned), every `.prvb`, `.rs` and `.json` source above, std included, and `"stage": "syntax"` on the two parser rejections |
 
 `DECISIONS.md`, dated issue log entries and accepted RFCs, including RFC
 0039, are records and keep `using`.
@@ -234,7 +236,7 @@ The `CHANGELOG.md` entry records the change.
 | Erasure and runtime behavior | None |
 | Modules, compilation and caching | None; the syntax tree keeps one `RewriteStmt` node, with `by` in place of `using` |
 | C interoperability | None |
-| Diagnostics | New P0024 (parser), with a fix-it. P0021 covers a `by` after a rewrite's proof and a proof on the left side. After the build, no message uses `using` for a proof (the one in `types/src/check.rs` changes with it) |
+| Diagnostics | P0017 (the parser's code for a spelling Proverb no longer has), with a fix-it. P0021 covers a `by` after a rewrite's proof and a proof on the left side. After the build, no message uses `using` for a proof (the one in `types/src/check.rs` changes with it) |
 | Trust model and Lean model | None in the core. The Lean reference parser (`lean/Reference/Parse/Grammar.lean`) changes with the Rust one, and the parse comparison checks that they agree |
 
 `ops.using` and RFC 0030's `using` blocks are untouched. A `using` block
@@ -282,10 +284,9 @@ Implementation sequence, after acceptance:
    the table above.
 2. One build PR: the Rust parser (`rewrite`'s right side parsed with `by`
    reserved for the statement, also against `prove!`, quantifier and
-   closure bodies and range ends; a `prove!` proof that is postfix; P0024
+   closure bodies and range ends; a `prove!` proof that is postfix; P0017
    with its fix-it), the Lean reference
-   parser, the formatter's break before `by`, `GRAMMAR.md`, the P0024 page
-   (planned until then), and the migration of every `.prvb` and test
+   parser, the formatter's break before `by`, `GRAMMAR.md`, a section on the P0017 page, and the migration of every `.prvb` and test
    source, std included. Verified by `cargo test -p proverb-syntax -p
    proverb-fmt`, the parse comparison against Lean, the litmus marks test,
    and the full workspace tests, which must pass unchanged except for the

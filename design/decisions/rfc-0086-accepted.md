@@ -1,4 +1,4 @@
-# RFC 0086 accepted: a rewrite takes its proof after `by` (`rewrite t => u by p;`); `using` after a rewrite is P0024
+# RFC 0086 accepted: a rewrite takes its proof after `by` (`rewrite t => u by p;`); `using` after a rewrite is P0017
 
 - **Aliases:** —
 - **Date (UTC):** 2026-12-19 16:08Z

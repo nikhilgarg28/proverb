@@ -49,3 +49,10 @@ name (added). All fixed in RFC 0086.
 
 The owner accepted RFC 0086 (16:08 UTC) and asked for the build. R3 is
 decided: accept. Every question is decided, and the issue closes.
+
+### 2026-12-19, the error's code
+
+Starting the build, P0017 was found: the parser's code for a spelling
+Proverb no longer has. The owner chose it for `rewrite .. using p;` in
+place of a new P0024 (16:27 UTC). RFC 0086 says P0017, and the planned
+P0024 page is gone.
