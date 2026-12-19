@@ -136,3 +136,26 @@ passed on both builds. Current scheduling still admits complete revisions
 before execution and discovers a runtime closure before demand packing.
 Future work on removing global scans, late materialization and tail
 latency has separate performance objectives.
+
+## M7 — live declaration reuse
+
+The workload is a same-width leaf value edit in one selected source file.
+The exit criteria are independent of the number of unrelated functions.
+
+- Run `python3 perf/scale.py /path/to/proverb` with 100, 1,000 and 10,000
+  functions, ten warm edits after cold start, both AOT and Jitter. Require
+  the edited result every time. Both targets must reuse resolution and
+  declaration tables, with exactly one typed export, elaboration, body
+  check and erasure recomputed in each target on every edit.
+- A change to names, headers or positions must safely fall back. Invalid
+  edits outside the selected test must prevent execution. Run the live
+  driver tests and 70 mixed edits per mode against fresh checking.
+- Compare with the merged M1–M6 compiler in alternating order. Require
+  lower median report latency at 10,000 functions in both modes. Record
+  cold start, warm median, p95 and peak RSS at all three sizes. Investigate
+  repeatable regressions above 5%.
+
+This closes reuse of declaration tables for this class of edit. It leaves
+a separate scaling problem. Fresh source selection and comparison,
+per-body validation, whole-target admission and runtime publication
+still visit unchanged data. This gate makes no constant-time claim.
