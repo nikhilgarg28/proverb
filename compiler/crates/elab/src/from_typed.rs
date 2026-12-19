@@ -5299,15 +5299,18 @@ fn ordered_entries(entries: &[t::Entry]) -> impl Iterator<Item = (usize, &t::Ent
 }
 
 impl Types<'_> {
-    /// Two types of the declaration are the same: one type, or a struct,
-    /// enum or permission of one path whose arguments are the same and
-    /// whose index terms are written alike (`Alive(k)` twice).
+    /// Compare tuple elements recursively. For a struct,
+    /// enum or permission, require the same path and arguments and
+    /// matching index terms (for example, two uses of `Alive<k>`).
     fn same_ty(&self, a: t::TyId, b: t::TyId) -> bool {
         if a == b {
             return true;
         }
         let d = self.d;
         match (d.ty(a), d.ty(b)) {
+            (t::Ty::Tuple(xs), t::Ty::Tuple(ys)) => {
+                xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| self.same_ty(*x, *y))
+            }
             (
                 t::Ty::Adt {
                     path: p,

@@ -1333,6 +1333,18 @@ fn an_erased_call_can_supply_the_owned_return_directly() {
 }
 
 #[test]
+fn shared_tuple_lookup_compares_each_nested_lifetime_index() {
+    let source = "use std::lifetime::{Alive, Lifetime};
+        fn pair<k: Lifetime, j: Lifetime>() needs(&(Alive<k>, (Alive<j>, ()))) {}
+        fn gather<k: Lifetime, j: Lifetime, h: Lifetime>() needs(&(Alive<k>, (Alive<j>, ()))) {
+            pair<k, j>();
+        }";
+    expect_accepted(source);
+    expect_source_error(&source.replace("pair<k, j>();", "pair<k, h>();"), "P0224");
+    expect_source_error(&source.replace(", ()", ", u32"), "P0266");
+}
+
+#[test]
 fn unit_permission_steps_work_as_statements_and_tail_expressions() {
     // 7f29c8, with Abort borrowed explicitly by the helper and caller.
     let source = include_str!("../../elab/tests/permission-match-arms.prvb");
