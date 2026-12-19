@@ -110,7 +110,7 @@ pub struct Chapter13Source {
     /// The library's logical declarations, admitted once.
     pub library_kernel: Option<std::sync::Arc<proverb_core::chapter13::kernel::LibraryKernel>>,
     /// Where each function's statements come from in the source.
-    pub origins: Vec<proverb_elab::from_typed::FnOrigins>,
+    pub origins: proverb_core::layered::LayeredVec<proverb_elab::from_typed::FnOrigins>,
     /// The name of the root package's `main`, when it has one.
     pub main: Option<String>,
     /// The name of std's `start`, which grants the roots to an entry.
@@ -838,6 +838,7 @@ pub fn load_in(
                 "retained_bytes": next.bytes, "source_bytes": next.source_bytes(),
                 "signature_hits": next.signature_hits,
                 "declarations_reused": next.declarations_reused,
+                "visited":next.visited,"sparse":next.sparse,
             }));
             cache.end_session(&mut state.bodies, next);
         }
@@ -874,7 +875,7 @@ pub fn load_in(
     let warnings: Vec<(usize, Diagnostic)> = resolved
         .files
         .iter()
-        .zip(&checked.files)
+        .zip(checked.files.iter())
         .enumerate()
         .flat_map(|(i, (a, b))| a.diags.iter().chain(&b.diags).map(move |d| (i, d)))
         .filter(|(_, d)| d.is_warning())
@@ -993,7 +994,7 @@ pub fn load_in(
         }
     }
     let elaborated = timings.measure("chapter13-frontend", || match &library {
-        Some(library) => proverb_elab::from_source::chapter13_program_parallel(
+        Some(library) => proverb_elab::from_source::chapter13_revision(
             st,
             &resolved,
             checked,
@@ -1006,7 +1007,7 @@ pub fn load_in(
             replay.as_deref_mut(),
         ),
         None => proverb_elab::from_source::chapter13_program(st, &resolved, &checked, width)
-            .map(|(p, origins)| (p.after(proverb_core::chapter13::prelude()), origins)),
+            .map(|(p, origins)| (p.after(proverb_core::chapter13::prelude()), origins.into())),
     });
     // Rebuild typed trees serially from the resolved package, bypassing
     // both worker exports and the live declaration cache. Intern into the
@@ -1034,7 +1035,7 @@ pub fn load_in(
                 &library.env,
                 &library.program,
             );
-            if elaborated != reference {
+            if elaborated != reference.map(|(p, o)| (p, o.into())) {
                 return Err(Failure::mismatch("elaboration"));
             }
             Ok(())
@@ -1073,7 +1074,8 @@ pub fn load_in(
         timings.reuse("elaborated-decl", hits, misses);
         timings.stages.push(serde_json::json!({
             "stage": "elaboration-ready", "ms": 0.0, "jobs": cache.streamed(),
-            "fresh": cache.early(), "environment_reused": cache.environment_reused()
+            "fresh": cache.early(), "environment_reused": cache.environment_reused(),
+            "sparse": cache.sparse(), "visited": if cache.sparse() { misses } else { hits+misses }, "materialized":if cache.sparse(){misses}else{hits+misses}
         }));
     }
     // The language rejects unbounded instantiation even for an
@@ -1103,7 +1105,7 @@ pub fn load_in(
         return Err(Failure::mismatch("generic growth"));
     }
     if let Some(growth) = growth {
-        let (file, d) = proverb_elab::diagnostics::growth(growth, &origins, &resolved)?;
+        let (file, d) = proverb_elab::diagnostics::growth(growth, &origins.to_vec(), &resolved)?;
         report_source(&resolved, file as usize, &d, options.json);
         return Err(Failure::reported());
     }

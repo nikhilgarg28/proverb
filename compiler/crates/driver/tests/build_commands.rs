@@ -6830,6 +6830,12 @@ fn chapter13_live_exports_track_alternating_edits_in_one_file() {
                     assert_eq!(s["signature_hits"], signature_hit, "{one} {two} {call}");
                     assert_eq!(s["declarations_reused"], signature_hit == 1 && !verify);
                 })
+                .inspect(|s| {
+                    if !verify && let Some(n) = misses {
+                        assert_eq!(s["sparse"], true, "{s}");
+                        assert_eq!(s["visited"], n, "{s}");
+                    }
+                })
                 .map(|s| s["source_bytes"].as_u64().unwrap())
                 .collect();
             assert_eq!(bytes.len(), 2);
