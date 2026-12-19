@@ -22,6 +22,7 @@ pub struct Elem {
 
 #[derive(Clone)]
 pub struct Tree {
+    pub(crate) directory: Arc<OnceLock<Directory>>,
     pub(crate) elems: Arc<Vec<Elem>>,
     pub(crate) body_parent: Option<Arc<BodyParent>>,
     pub(crate) slots: Option<Arc<Vec<u32>>>,
@@ -83,19 +84,80 @@ impl TokenEdit {
     }
 }
 
-/// A small bounded map from the immutable array to the current text.
-/// Keep only a weak reference to the immediate predecessor. Repeated
-/// edits of the same literal collapse into one translation.
+/// The base tree and its address directory are immutable. Every replaced
+/// function has one current, declaration-relative slice. No patch points
+/// to an older slice or requires walking a chain of revisions.
+#[derive(Clone)]
+struct Region {
+    base: u32,
+    start: u32,
+    byte: u32,
+    elems: Arc<[Elem]>,
+    nodes_after: i64,
+    bytes_after: i64,
+}
+
+pub(crate) struct Directory {
+    functions: Vec<(u32, Option<[u32; 2]>)>,
+    starts: Option<Arc<Vec<u32>>>,
+}
+
 pub(crate) struct Offsets {
     parent: Option<Weak<Offsets>>,
-    last: TokenEdit,
-    changes: Vec<TokenEdit>,
+    last: Option<TokenEdit>,
+    regions: Vec<Region>,
     flat: OnceLock<Vec<Elem>>,
 }
 
+fn moved(n: u32, delta: i64) -> u32 {
+    // Projection validates both ends of the file before publication.
+    u32::try_from(i64::from(n) + delta).expect("position within validated layout")
+}
+
 impl Offsets {
-    fn map(&self, p: u32) -> u32 {
-        self.changes.iter().fold(p, |p, edit| edit.map(p))
+    fn after(&self, base: u32) -> (i64, i64) {
+        let n = self.regions.partition_point(|r| r.base < base);
+        self.regions[..n]
+            .last()
+            .map_or((0, 0), |r| (r.nodes_after, r.bytes_after))
+    }
+    fn base_index(&self, index: u32) -> u32 {
+        let n = self.regions.partition_point(|r| r.start <= index);
+        match self.regions[..n].last() {
+            Some(r) if index - r.start < r.elems.len() as u32 => r.base,
+            Some(r) => moved(index, -r.nodes_after),
+            None => index,
+        }
+    }
+    fn element(&self, base: &[Elem], index: u32) -> Elem {
+        let n = self.regions.partition_point(|r| r.start <= index);
+        let (nodes, bytes) = if let Some(r) = self.regions[..n].last() {
+            if let Some(e) = r.elems.get((index - r.start) as usize) {
+                return Elem {
+                    start: r.byte + e.start,
+                    end: r.byte + e.end,
+                    next: r.start + e.next,
+                    ..*e
+                };
+            }
+            (r.nodes_after, r.bytes_after)
+        } else {
+            (0, 0)
+        };
+        let e = base[moved(index, -nodes) as usize];
+        // An enclosing impl, member list or file can straddle many
+        // replacements. Its end follows the last enclosed region.
+        let (end_nodes, end_bytes) = if self.regions.get(n).is_some_and(|r| r.base < e.next) {
+            self.after(e.next)
+        } else {
+            (nodes, bytes)
+        };
+        Elem {
+            start: moved(e.start, bytes),
+            end: moved(e.end, end_bytes),
+            next: moved(e.next, end_nodes),
+            ..e
+        }
     }
 }
 
@@ -154,7 +216,7 @@ impl Tree {
     }
 
     /// Splice into a selection or generated suffix of the same previous
-    /// source. Only the top-level function and root enclose this block.
+    /// source. Selection can change the header and the list of siblings.
     pub fn project_body(&self, old: &Tree, target: &Tree) -> Option<Tree> {
         let change = self.body_since(old)?;
         if self.addressed() || old.addressed() || target.addressed() {
@@ -163,7 +225,7 @@ impl Tree {
         if old.shares_layout(target) {
             return Some(self.clone());
         }
-        let (item, parents) = target.function_at(change.bytes.old.start)?;
+        let (item, _) = target.function_at(change.bytes.old.start)?;
         let block = item.child(Kind::Block)?;
         if item.kind() != Kind::FnItem
             || block.span() != change.bytes.old
@@ -172,44 +234,28 @@ impl Tree {
             return None;
         }
         let start = block.index();
-        let stop = block.end_index();
         let next = start.checked_add(change.next - change.start)?;
-        let len = next.checked_add(target.root().end_index() - stop)?;
-        let shift = |n: u32| {
-            n.checked_sub(change.bytes.old.end)?
-                .checked_add(change.bytes.end)
-        };
-        let mut elems = Vec::with_capacity(len as usize);
-        let prior = target.flat();
-        elems.extend_from_slice(&prior[..start as usize]);
-        for i in [0, item.index()]
-            .into_iter()
-            .chain(parents.into_iter().flatten())
-        {
-            let i = i as usize;
-            elems[i].end = shift(elems[i].end)?;
-            elems[i].next = next + (elems[i].next - stop);
+        let mut elems = Vec::with_capacity((next - item.index()) as usize);
+        for i in item.index()..start {
+            let e = target.element(i);
+            elems.push(if i == item.index() {
+                Elem {
+                    next,
+                    end: change.bytes.end,
+                    ..e
+                }
+            } else {
+                e
+            });
         }
-        for e in &self.flat()[change.start as usize..change.next as usize] {
+        for i in change.start..change.next {
+            let e = self.element(i);
             elems.push(Elem {
                 next: start + (e.next - change.start),
-                ..*e
+                ..e
             });
         }
-        for e in &prior[stop as usize..] {
-            elems.push(Elem {
-                start: shift(e.start)?,
-                end: shift(e.end)?,
-                next: next + (e.next - stop),
-                kind: e.kind,
-            });
-        }
-        let mut tree = Tree {
-            elems: elems.into(),
-            offsets: None,
-            slots: None,
-            body_parent: None,
-        };
+        let mut tree = target.replace(item, elems, None)?;
         tree.record_body(target, block, next, change.bytes.end);
         Some(tree)
     }
@@ -220,118 +266,216 @@ impl Tree {
             return None;
         }
         match (&offsets.parent, &old.offsets) {
-            (None, None) => Some(offsets.last),
-            (Some(p), Some(o)) if p.as_ptr() == Arc::as_ptr(o) => Some(offsets.last),
+            (None, None) => offsets.last,
+            (Some(p), Some(o)) if p.as_ptr() == Arc::as_ptr(o) => offsets.last,
             _ => None,
         }
     }
 
-    /// Apply the same physical change to a projection of the same source.
-    /// The caller checks configuration and generated suffix identity.
+    /// Project a validated integer edit onto a selected declaration.
     pub fn project_edit(&self, edit: TokenEdit) -> Option<Self> {
-        let mut changes = self
+        let Some((item, _)) = self.function_at(edit.old.start) else {
+            // Selection can remove the edited declaration completely.
+            // There is then no function to anchor a replacement to. Keep
+            // the selected structure but give the result a new identity.
+            let mut tree = self.clone();
+            tree.elems = Arc::new(
+                self.flat()
+                    .iter()
+                    .map(|e| Elem {
+                        start: edit.map(e.start),
+                        end: edit.map(e.end),
+                        ..*e
+                    })
+                    .collect(),
+            );
+            tree.directory = Default::default();
+            tree.offsets = None;
+            tree.body_parent = None;
+            tree.slots = None;
+            return Some(tree);
+        };
+        if edit.old.end > item.span().end {
+            return None;
+        }
+        let elems = item
+            .subtree()
+            .map(|n| {
+                let e = n.elem();
+                Elem {
+                    start: edit.map(e.start),
+                    end: edit.map(e.end),
+                    ..e
+                }
+            })
+            .collect();
+        self.replace(item, elems, Some(edit))
+    }
+
+    /// Take a single complete function in current file coordinates.
+    pub(crate) fn replace(
+        &self,
+        item: Node<'_>,
+        mut elems: Vec<Elem>,
+        last: Option<TokenEdit>,
+    ) -> Option<Self> {
+        let start = item.index;
+        let byte = item.span().start;
+        let base = self.offsets.as_ref().map_or(start, |m| m.base_index(start));
+        let original = self.elems[base as usize];
+        if original.kind != Kind::FnItem {
+            return None;
+        }
+        let mut regions = self
             .offsets
             .as_ref()
-            .map(|m| m.changes.clone())
+            .map(|m| m.regions.clone())
             .unwrap_or_default();
-        if let Some(last) = changes.last_mut()
-            && last.old.start == edit.old.start
-            && last.end == edit.old.end
-        {
-            last.end = edit.end;
+        for e in &mut elems {
+            e.next = e.next.checked_sub(start)?;
+            e.start = e.start.checked_sub(byte)?;
+            e.end = e.end.checked_sub(byte)?;
+        }
+        let i = regions.partition_point(|r| r.base < base);
+        let region = Region {
+            base,
+            start,
+            byte,
+            elems: elems.into(),
+            nodes_after: 0,
+            bytes_after: 0,
+        };
+        if regions.get(i).is_some_and(|r| r.base == base) {
+            regions[i] = region;
         } else {
-            if changes.len() >= 16 {
-                return None;
-            }
-            changes.push(edit);
+            regions.insert(i, region);
         }
-        let end = self.root().span().end;
-        if end >= edit.old.end {
-            (end - edit.old.end).checked_add(edit.end)?;
+        let (mut nodes, mut bytes) = regions[..i]
+            .last()
+            .map_or((0, 0), |p| (p.nodes_after, p.bytes_after));
+        for r in &mut regions[i..] {
+            let old = self.elems[r.base as usize];
+            r.start = moved(r.base, nodes);
+            r.byte = moved(old.start, bytes);
+            nodes += r.elems.len() as i64 - i64::from(old.next - r.base);
+            bytes += i64::from(r.elems[0].end) - i64::from(old.end - old.start);
+            r.nodes_after = nodes;
+            r.bytes_after = bytes;
         }
+        u32::try_from(self.elems.len() as i64 + nodes).ok()?;
+        u32::try_from(i64::from(self.elems[0].end) + bytes).ok()?;
         Some(Self {
             elems: self.elems.clone(),
-            slots: self.slots.clone(),
+            directory: self.directory.clone(),
+            slots: None,
             body_parent: None,
             offsets: Some(Arc::new(Offsets {
                 parent: self.offsets.as_ref().map(Arc::downgrade),
-                last: edit,
-                changes,
+                last,
+                regions,
                 flat: OnceLock::new(),
             })),
         })
     }
 
-    /// Bulk consumers (serialization, formatting and structural rewrites)
-    /// require contiguous elements. Ordinary node reads translate on demand.
+    fn element(&self, i: u32) -> Elem {
+        match &self.offsets {
+            None => self.elems[i as usize],
+            Some(m) => m.element(&self.elems, i),
+        }
+    }
+
+    fn packed(&self, base: u32) -> u32 {
+        self.offsets
+            .as_ref()
+            .map_or(base, |m| moved(base, m.after(base).0))
+    }
+
+    /// Number of retained replacement functions and whether a bulk
+    /// consumer has already requested a packed copy of this revision.
+    pub fn region_work(&self) -> (usize, bool) {
+        self.offsets
+            .as_ref()
+            .map_or((0, false), |m| (m.regions.len(), m.flat.get().is_some()))
+    }
+
+    /// Only bulk consumers need a contiguous copy.
     pub(crate) fn flat(&self) -> &[Elem] {
         let Some(map) = &self.offsets else {
             return &self.elems;
         };
-        map.flat.get_or_init(|| {
-            self.elems
-                .iter()
-                .map(|e| Elem {
-                    start: map.map(e.start),
-                    end: map.map(e.end),
-                    ..*e
-                })
-                .collect()
+        map.flat
+            .get_or_init(|| (0..self.len() as u32).map(|i| self.element(i)).collect())
+    }
+
+    fn directory(&self) -> &Directory {
+        self.directory.get_or_init(|| {
+            // Always describe the original array, including when the first
+            // lookup is on a selected projection of a later revision.
+            let base = Self {
+                offsets: None,
+                slots: None,
+                ..self.clone()
+            };
+            let mut starts = Vec::new();
+            let mut functions = Vec::new();
+            let mut eligible = true;
+            for item in base.root().children() {
+                starts.push(item.index);
+                match item.kind() {
+                    Kind::FnItem => functions.push((item.index, None)),
+                    Kind::ImplItem => {
+                        let Some(list) = item.child(Kind::ItemList) else {
+                            eligible = false;
+                            continue;
+                        };
+                        for n in list.children() {
+                            starts.push(n.index);
+                            if n.kind() == Kind::FnItem {
+                                functions.push((n.index, Some([item.index, list.index])));
+                            }
+                        }
+                    }
+                    Kind::StructItem | Kind::EnumItem => {}
+                    _ => eligible = false,
+                }
+            }
+            eligible &= starts.len() <= ((u32::MAX - 1) / STRIDE) as usize
+                && starts.iter().enumerate().all(|(i, &s)| {
+                    starts
+                        .get(i + 1)
+                        .copied()
+                        .unwrap_or(self.elems.len() as u32)
+                        - s
+                        <= STRIDE
+                });
+            Directory {
+                functions,
+                starts: eligible.then(|| Arc::new(starts)),
+            }
         })
     }
 
-    /// Function containing a byte, and enclosing impl/list addresses for a method.
+    /// Find a top-level function or direct method in source order.
     pub fn function_at(&self, byte: u32) -> Option<(Node<'_>, Option<[u32; 2]>)> {
-        let covers = |n: &Node<'_>| n.span().start <= byte && byte < n.span().end;
-        let top = self.root().children().find(covers)?;
-        let (item, parents) = if top.kind() == Kind::ImplItem {
-            let list = top.child(Kind::ItemList)?;
-            (
-                list.children().find(covers)?,
-                Some([top.index(), list.index()]),
-            )
-        } else {
-            (top, None)
-        };
-        (item.kind() == Kind::FnItem).then_some((item, parents))
+        let functions = &self.directory().functions;
+        let i =
+            functions.partition_point(|&(base, _)| self.element(self.packed(base)).start <= byte);
+        let &(base, parents) = functions[..i].last()?;
+        let address = |i| self.address(self.packed(i));
+        let item = self.node(address(base));
+        (byte < item.span().end).then(|| (item, parents.map(|p| p.map(address))))
     }
 
-    /// Finalize a selected module after all structural rewrites. Local
-    /// preorder numbers stay contiguous within each declaration, but edits
-    /// no longer renumber its siblings. Node handles remain revision-local.
     pub fn address_functions(&mut self) {
-        if self.slots.is_some() {
-            return;
-        }
-        let mut starts = Vec::new();
-        for item in self.root().children() {
-            starts.push(item.index);
-            match item.kind() {
-                Kind::FnItem => {}
-                Kind::ImplItem => {
-                    let Some(list) = item.child(Kind::ItemList) else {
-                        return;
-                    };
-                    // Give the closing brace its own region too.
-                    starts.extend(list.children().map(|n| n.index));
-                }
-                Kind::StructItem | Kind::EnumItem => {}
-                _ => return,
-            }
-        }
-        if starts.len() > ((u32::MAX - 1) / STRIDE) as usize
-            || starts.iter().enumerate().any(|(i, &start)| {
-                starts
-                    .get(i + 1)
-                    .copied()
-                    .unwrap_or(self.elems.len() as u32)
-                    - start
-                    > STRIDE
-            })
+        if self.slots.is_none()
+            && self
+                .offsets
+                .as_ref()
+                .is_none_or(|m| m.regions.iter().all(|r| r.elems.len() <= STRIDE as usize))
         {
-            return;
+            self.slots = self.directory().starts.clone();
         }
-        self.slots = Some(Arc::new(starts));
     }
 
     pub fn addressed(&self) -> bool {
@@ -346,8 +490,9 @@ impl Tree {
         if dense == 0 {
             return 0;
         }
-        let slot = starts.partition_point(|&i| i <= dense) - 1;
-        1 + slot as u32 * STRIDE + (dense - starts[slot])
+        let base = self.offsets.as_ref().map_or(dense, |m| m.base_index(dense));
+        let slot = starts.partition_point(|&i| i <= base) - 1;
+        1 + slot as u32 * STRIDE + (dense - self.packed(starts[slot]))
     }
 
     pub fn root(&self) -> Node<'_> {
@@ -363,19 +508,20 @@ impl Tree {
         let index = match &self.slots {
             Some(starts) if address != 0 => {
                 let slot = ((address - 1) / STRIDE) as usize;
-                let start = starts[slot];
+                let start = self.packed(starts[slot]);
                 let i = start + (address - 1) % STRIDE;
                 assert!(
                     i < starts
                         .get(slot + 1)
                         .copied()
-                        .unwrap_or(self.elems.len() as u32)
+                        .map(|s| self.packed(s))
+                        .unwrap_or(self.len() as u32)
                 );
                 i
             }
             _ => address,
         };
-        assert!((index as usize) < self.elems.len());
+        assert!((index as usize) < self.len());
         Node {
             tree: self,
             index,
@@ -385,7 +531,7 @@ impl Tree {
 
     /// How many nodes and tokens the tree has.
     pub fn len(&self) -> usize {
-        self.elems.len()
+        self.packed(self.elems.len() as u32) as usize
     }
 
     pub fn is_empty(&self) -> bool {
@@ -430,6 +576,7 @@ impl Tree {
         }
         elems[0].next = elems.len() as u32;
         Tree {
+            directory: Default::default(),
             slots: None,
             body_parent: None,
             offsets: None,
@@ -440,6 +587,15 @@ impl Tree {
     /// Append separately parsed declarations to a module. Original indices
     /// and source spans stay stable. The suffix is placed at `offset` in text.
     pub fn append_items(&mut self, suffix: &Tree, offset: u32) {
+        self.directory = Default::default();
+        if self.offsets.is_some() {
+            self.slots = self
+                .slots
+                .as_ref()
+                .map(|starts| Arc::new(starts.iter().map(|&s| self.packed(s)).collect()));
+            self.elems = Arc::new(self.flat().to_vec());
+            self.offsets = None;
+        }
         // Comparison derives run after name collection. Preserve all
         // published addresses and give the generated suffix a contiguous
         // tail, even for a generated implementation larger than a slot.
@@ -458,10 +614,7 @@ impl Tree {
         }
         self.body_parent = None;
         let base = self.elems.len() as u32 - 1;
-        if self.offsets.is_some() {
-            self.elems = Arc::new(self.flat().to_vec());
-            self.offsets = None;
-        }
+
         let elems = std::sync::Arc::make_mut(&mut self.elems);
         elems.extend(suffix.flat()[1..].iter().map(|elem| Elem {
             start: elem.start + offset,
@@ -519,7 +672,7 @@ impl<'t> Node<'t> {
     /// Stable exclusive bound for classifying dependencies on a top-level body.
     pub fn declaration_limit(self) -> u32 {
         if self.tree.addressed() && self.index != 0 {
-            if self.elem().next == self.tree.elems.len() as u32 {
+            if self.elem().next == self.tree.len() as u32 {
                 self.tree.root().end_index()
             } else {
                 self.tree.address(self.elem().next)
@@ -545,8 +698,9 @@ impl<'t> Node<'t> {
         move |index| {
             if let Some(starts) = regions {
                 while let Some(&start) = starts.get(slot)
-                    && start <= index
+                    && self.tree.packed(start) <= index
                 {
+                    let start = self.tree.packed(start);
                     bias = 1 + slot as u32 * STRIDE - start;
                     slot += 1;
                 }
@@ -564,8 +718,8 @@ impl<'t> Node<'t> {
         (self.index..self.elem().next).map(self.cursor())
     }
 
-    fn elem(self) -> &'t Elem {
-        &self.tree.elems[self.index as usize]
+    fn elem(self) -> Elem {
+        self.tree.element(self.index)
     }
 
     pub(crate) fn elements(self) -> &'t [Elem] {
@@ -593,10 +747,7 @@ impl<'t> Node<'t> {
 
     pub fn span(self) -> Span {
         let e = self.elem();
-        match &self.tree.offsets {
-            None => Span::new(e.start, e.end),
-            Some(m) => Span::new(m.map(e.start), m.map(e.end)),
-        }
+        Span::new(e.start, e.end)
     }
 
     pub fn is_token(self) -> bool {
@@ -694,6 +845,9 @@ impl<'t> Node<'t> {
 
     /// Whether an `Error` node is this node or inside it.
     pub fn has_error(self) -> bool {
+        if self.tree.offsets.is_some() {
+            return self.subtree().any(|n| n.kind() == Kind::Error);
+        }
         let range = self.index as usize..self.elem().next as usize;
         self.tree.elems[range].iter().any(|e| e.kind == Kind::Error)
     }

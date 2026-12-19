@@ -48,7 +48,7 @@ fn configuration_and_filesystem_remain_inputs_to_a_reused_root() {
         let a = session
             .read(&path, root, "root", &cfg, &mut parser)
             .unwrap();
-        assert_eq!(session.reused(), hit);
+        assert_eq!(session.reused(), hit, "{enabled} {value}");
         let b = read_crate(&path, root, "root", &cfg).unwrap();
         assert_eq!(a.source.files, b.source.files);
         assert!(a.modules == b.modules);
