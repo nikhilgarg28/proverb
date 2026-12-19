@@ -45,7 +45,7 @@ fn rewrite(t: &mut Tm, depth: u32, index: &dyn Fn(&Tm) -> Option<u32>) -> Option
             shape(s, depth, index)?;
             values.iter_mut().try_for_each(go)
         }
-        Tm::Cases { s, t, r, arms } => {
+        Tm::Cases { s, t, r, arms, .. } => {
             shape(s, depth, index)?;
             go(t)?;
             go(r)?;
@@ -138,7 +138,7 @@ pub(super) fn visit(t: &Tm, depth: u32, matched: &mut dyn FnMut(&Tm, u32) -> boo
             visit_shape(s, 0, &mut go)?;
             values.iter().try_for_each(|u| go(u, 0))
         }
-        Tm::Cases { s, t, r, arms } => {
+        Tm::Cases { s, t, r, arms, .. } => {
             visit_shape(s, 0, &mut go)?;
             go(t, 0)?;
             go(r, 0)?;
@@ -213,6 +213,7 @@ mod tests {
     #[test]
     fn cases_include_payload_shapes_and_arm_binders() {
         let term = |ty, argument, result, arm| Tm::Cases {
+            u: 1,
             s: Shape::Enum {
                 name: "E".into(),
                 variants: vec![(

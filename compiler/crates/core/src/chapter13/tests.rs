@@ -457,7 +457,11 @@ fn enum_cases_reduce_on_a_variant() {
     let cases = |t: Tm| Tm::Cases {
         s: shape.clone(),
         t: Box::new(t),
-        r: Box::new(nat.clone()),
+        r: Box::new(Tm::Lam {
+            domain: Box::new(Tm::ShapeTy { s: shape.clone() }),
+            body: Box::new(nat.clone()),
+        }),
+        u: 1,
         arms: vec![
             num("0"),
             Tm::Lam {
@@ -488,6 +492,37 @@ fn enum_cases_reduce_on_a_variant() {
     let l = vec![("o".to_string(), snap(&mut st, &shape))];
     let on_var = cases(Tm::Var { x: "o".into() });
     assert_eq!(check(&k, &mut st, &l, &on_var, &nat), Ok(()));
+
+    // The motive mentions the scrutinee. Each arm must prove the
+    // proposition at its own constructor, even for an unknown value.
+    let ty = Tm::ShapeTy { s: shape.clone() };
+    let at = |x: Tm| app(app(app(con("Eq", &[1]), ty.clone()), x.clone()), x);
+    let witness = |x: Tm| app(app(con("Eq.refl", &[1]), ty.clone()), x);
+    let o = Tm::Var { x: "o".into() };
+    let proof = |u, some| Tm::Cases {
+        s: shape.clone(),
+        t: Box::new(o.clone()),
+        r: Box::new(Tm::Lam {
+            domain: Box::new(ty.clone()),
+            body: Box::new(at(Tm::Bound { i: 0 })),
+        }),
+        u,
+        arms: vec![
+            witness(variant("None", vec![])),
+            Tm::Lam {
+                domain: Box::new(nat.clone()),
+                body: Box::new(witness(some)),
+            },
+        ],
+    };
+    let right = variant("Some", vec![Tm::Bound { i: 0 }]);
+    let goal = at(o.clone());
+    assert_eq!(
+        check(&k, &mut st, &l, &proof(0, right.clone()), &goal),
+        Ok(())
+    );
+    assert!(check(&k, &mut st, &l, &proof(0, variant("None", vec![])), &goal).is_err());
+    assert!(check(&k, &mut st, &l, &proof(1, right), &goal).is_err());
 }
 
 /// `model t : r` of a struct or enum value reduces to the constructor of

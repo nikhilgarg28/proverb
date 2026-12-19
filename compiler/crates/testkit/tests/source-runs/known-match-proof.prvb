@@ -1,0 +1,12 @@
+//~ exit 1
+// Once the constructor is known, a conjunction in its arm supplies
+// either fact directly. The other arm would not establish the goal.
+#[derive(Logical)]
+enum Side { Left, Right }
+
+logic fn known(s: Side, n: Nat, h: @(match s {
+    Side::Left => n >= 1 && n <= 2,
+    Side::Right => n === 3,
+}), left: @(s === Side::Left)) -> @(n <= 2) { _ }
+
+fn main() -> u32 { 1 }
