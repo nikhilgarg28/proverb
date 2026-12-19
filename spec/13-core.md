@@ -133,7 +133,7 @@ s ::= var x: T; s                             declare a place, uninitialized
     | pack p using (t..); s                   close it; t.. prove the dependent fields' index equalities;
                                               or close an open trait value place (core.any.close)
     | open p: T as <S.., a..> { s }           open a trait value place of type T for a block (core.any.open)
-    | case o of { V(x..) => s | .. }          branch on an enum tag or a bool, by value
+    | case o of { V(x..) => s | V => s | .. } branch on an enum tag or a bool, by value
     | case M p of { V => s | .. }             branch on the tag of a place; payload is p@V in each arm
     | select p as V using t; s                fix the variant of a union place; t proves it
     | select o as V(x..) using t as h; s      move a union whose variant t proves; x.. take its payload
@@ -732,8 +732,14 @@ for each i:  D; J; G[p@Vi -> ti.payload]; L, h: @(t === Vi(..)) |- si : R
 D; J; G; L |- case M p of { Vi => si } : R
 ```
 
-By value, the scrutinee operand is moved only in arms that bind a payload
-field by value.
+By value, the scrutinee operand is moved only in arms written with a
+binder list, `V(x..) => s`, which names each runtime payload field of
+`V` once. For a variant with no runtime payload the list is empty,
+`V() => s`, and the arm still moves the operand. An arm written
+`V => s` binds nothing and leaves the operand as it was. A moving arm
+also adds each permission field of the payload to `L` as a permission
+variable named by its payload name. An arm on a `bool` has no list. A
+list on a `copy` operand moves nothing.
 
 `p@Vi` stays usable in an arm until the arm writes a place that `p` may be
 part of. Two paths may meet where they take equal steps up to a step that

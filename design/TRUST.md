@@ -4,6 +4,19 @@ What must be believed for a checked Proverb program to mean what its
 contracts say. This page changes only with an accepted
 [design record](README.md).
 
+## What each stage establishes
+
+The [compiler design](compiler.md) separates these claims. Each row
+assumes the relevant trusted rules and external contracts below.
+
+| Stage | Claim | Limit or independent check |
+|---|---|---|
+| Parse, resolve and type-check | The front end assigns a meaning to source names, types and calls. | A different well-typed interpretation can pass Core. Parser tests and Lean comparisons check source fidelity. |
+| Elaborate and search | The compiler supplies explicit moves, permission choices and proof terms. | Search can miss a proof. [Replay without search](../compiler/crates/core/tests/program_admission.rs) checks a serialized, filled erased body in a fresh store. |
+| Admit and check Core | Declarations and bodies satisfy the implemented Core rules. The kernel checks logical terms in their contexts. | This relies on `trusted.core-checker`, `trusted.kernel` and `trusted.core-format`. [Model comparisons](../compiler/crates/core/src/chapter13/tests.rs) cover examples. |
+| Erase | Runtime operations preserve the meaning of checked Core after logical data is removed. | `trusted.erasure` includes preservation of foreign entry and layout information. |
+| Generate and link | The executable implements the erased program for the selected target. | `trusted.backend` includes external compilers and the linker. Foreign code and callers must uphold their contracts. |
+
 ## Not trusted
 
 The parser, name resolution, type checking, elaboration and proof search.

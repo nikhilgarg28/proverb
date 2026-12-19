@@ -1,8 +1,8 @@
-# 80. Proposed: permissions as ordinary structs (RFC 0080)
+# 80. Permissions as ordinary structs (RFC 0080)
 
 **Every rule in this chapter is from
 [RFC 0080](../design/rfcs/0080-permissions-as-structs.md), which the owner
-accepted on 2026-12-16. None is implemented yet.** The build follows the
+accepted on 2026-12-16.** The build follows the
 RFC's order: a Lean prototype, then the Lean model, then the compiler. When
 it lands, these rules join chapters 2, 5, 8 and 13, and the permission
 rules the RFC lists under Rules are removed or revised. Until then the

@@ -1,8 +1,8 @@
 # 18. Contracts, fungibility and capabilities (RFC 0003)
 
-**Every rule in this chapter is accepted by
-[RFC 0003](../design/rfcs/0003-fungible-contracts.md) and none is
-implemented yet.** When the build lands, `perm.fungible`,
+**[RFC 0003](../design/rfcs/0003-fungible-contracts.md) is accepted.**
+[RFC 0080](../design/rfcs/0080-permissions-as-structs.md) adds the
+selection order in `fn.contract.find.choice`. When the build lands, `perm.fungible`,
 `perm.fungible.builtin` and `perm.root` move to chapter 8, the
 `fn.contract.` rules and `fn.entry.roots` move to chapter 4,
 `ops.abort.authority`, `ops.no-test`, `ops.as.value` and `ops.assurance`

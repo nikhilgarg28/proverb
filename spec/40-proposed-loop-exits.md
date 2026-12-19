@@ -1,8 +1,8 @@
-# 40. Proposed: what a loop's exits prove (RFC 0040)
+# 40. What a loop's exits prove (RFC 0040)
 
 **Every rule in this chapter is from
 [RFC 0040](../design/rfcs/0040-loop-exits.md), which the owner accepted on
-2026-12-09. None is implemented yet.** When it is built, `ops.loop.named`
+2026-12-09.** When it is built, `ops.loop.named`
 and `ops.loop.gives` move to chapter 6 after `ops.loop`, `ops.for.place`
 after `ops.for.iter`, and `logic.facts.loop-exit`, `ops.match.while-let`,
 `ops.for.kept`, `ops.for.facts`, `syntax.expr` and

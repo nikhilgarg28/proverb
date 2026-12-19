@@ -1,8 +1,8 @@
-# 41. Proposed: range loops through `Range<T>` (RFC 0041)
+# 41. Range loops through `Range<T>` (RFC 0041)
 
 **Every rule in this chapter is from
 [RFC 0041](../design/rfcs/0041-range-loops.md), which the owner accepted on
-2026-12-09. None is implemented yet.** When it is built, `ops.range` moves to chapter 6 in
+2026-12-09.** When it is built, `ops.range` moves to chapter 6 in
 place of `ops.for`, which is removed; `gen.std.iter.within` moves to
 chapter 7 after `gen.std.iter`; `gen.trait.contract.restate` moves to
 chapter 7 after `gen.trait.contract`; and the rules listed at the end of this

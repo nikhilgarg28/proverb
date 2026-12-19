@@ -1,4 +1,4 @@
-# 30. Proposed: the surface grammar (RFC 0028)
+# 30. The surface grammar (RFC 0028)
 
 **Every rule in this chapter is from
 [RFC 0028](../design/rfcs/0028-surface-grammar.md), which the owner accepted

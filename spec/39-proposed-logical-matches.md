@@ -1,8 +1,8 @@
-# 39. Proposed: `matches!` in logic (RFC 0039)
+# 39. `matches!` in logic (RFC 0039)
 
 **Every rule in this chapter is from
 [RFC 0039](../design/rfcs/0039-logical-matches.md), which the owner
-accepted on 2026-12-09, including `ops.match.named.let`; the guard of a named arm awaits his word. None is implemented yet.** When it is built, `logic.matches` and
+accepted on 2026-12-09, including `ops.match.named.let`; the guard of a named arm awaits his word.** When it is built, `logic.matches` and
 `logic.matches.use` move to chapter 5 after `logic.forms`,
 `ops.matches` moves to chapter 6 after `ops.match.while-let`, and
 `logic.match.refine`, `ops.match.named`, `ops.match.facts`,

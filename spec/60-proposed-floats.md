@@ -1,8 +1,8 @@
-# 60. Proposed: floating-point numbers (RFC 0060)
+# 60. Floating-point numbers (RFC 0060)
 
 **Every rule in this chapter is from
 [RFC 0060](../design/rfcs/0060-floats.md), which the owner accepted on
-2026-12-18. None is implemented yet.** When it is built, the `types.`
+2026-12-18.** When it is built, the `types.`
 rules join chapter 2, the `ops.` rules join chapter 6, the `gen.` rules
 join chapter 7, `logic.eq.equiv` replaces its namesake in chapter 5, and
 the `core.` rules join chapter 13. Revised rules are marked "revised" and

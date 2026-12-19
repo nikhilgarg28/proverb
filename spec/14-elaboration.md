@@ -43,7 +43,7 @@ r[elab.table]
 | Explicit by-value struct destructuring | `destruct`, then each field's binding and cleanup |
 | `p = e;` on an initialized place | The drop of `p`'s old value, then `p := r`; for an element of a built-in array or slice, [elab.element](#rules-that-need-more-than-a-table-row) |
 | A place going out of scope | Its drop, then `end x` |
-| A drop of a value of type `T` | Nothing if `T` is plain; a call of `T`'s `drop` and then the drops of its fields in order if `T` implements `Drop`; a call of the drop function passed for `T` if `T` is a type parameter not marked `?Discard`; otherwise the drops of its fields. An error if `T` is linear or is a parameter marked `?Discard` |
+| A drop of a value of type `T` | Nothing if `T` is plain; if `T` implements `Drop`, call its `drop` before the field or enum cleanup below; a call of the drop function passed for `T` if `T` is a type parameter not marked `?Discard`; otherwise drop the fields of a struct or tuple in order. For an enum, use the consuming `case` below. An error if `T` is linear or is a parameter marked `?Discard` |
 | A move of, or assignment to, a field of a whole place | `unpack p` first |
 | A use of an open place as a whole | `pack p using (..)` first, with a hole for each index equality |
 | `x.m(args)` | `m<..>(M x, args)` for the implementation chosen by type, or `I::m<T, ..>(M x, args)` where the type `T` of `x` is a type parameter bounded by `I`; `M` is the mode of `self` |
@@ -58,7 +58,7 @@ r[elab.table]
 | An unnamed logical result | Bound to a fresh name; it is then a known fact or an available permission |
 | A named result `-> (r: T)` | A local `r` returned at the end |
 | `move \|x\| body` | A struct declaration with one field for each capture, a value of it, and an implementation of the trait its bound names |
-| `match e { .. }` | `case` by the scrutinee's mode; nested patterns become nested cases |
+| `match e { .. }` | `case` by the scrutinee's mode; nested patterns become nested cases. When [values.match.move](03-values-and-places.md) moves a non-plain scrutinee in every arm, give every arm a binder list, even if empty, and drop unbound payloads as the arm ends |
 | `match` on a union | `select p as V using t` for the one live arm; every other arm must elaborate to `unreachable` |
 | `if c { a } else { b }` followed by more code | `case` with both arms jumping to a join point |
 | `while c { body }` | `loop` whose body tests `c` and breaks. The loop's exit carries the negated condition when the body has no `break` of its own |
@@ -81,6 +81,13 @@ r[elab.table]
 | An accessor | A core function whose result has a mode |
 | `final!(x)` in a `gives` block | `final x` |
 | `snap!(x)`, `model!(x)`, a place named in logical code | The content term of the place, or its model |
+
+To drop an enum, emit a `case` on the moved value. Every arm names all
+runtime payload fields in a binder list, including `V()` for an empty
+payload ([core.check.case](13-core.md)). Drop the bound fields and the
+permissions the arm takes in order, end each bound local, then jump to
+the join point where the enclosing block continues. For an enum `self`,
+the fields still initialized are those of the variant the arm binds.
 
 ### Recursion with a measure
 
@@ -115,7 +122,11 @@ r[elab.perm-search]
 A permission entry not given explicitly is resolved by comparing its
 required type, with parameters replaced by arguments, against the type of
 each permission variable in scope. Types are compared syntactically after
-evaluation. Exactly one must match.
+evaluation. Reserve places used by explicit arguments first. For each
+omitted entry in declaration order, take the newest eligible unnamed
+match, or the newest eligible named match if all matches have names.
+Reject a missing match without revisiting earlier choices
+([fn.contract.find.choice](18-proposed-fungible-contracts.md)).
 
 r[elab.index-eq]
 Where a named permission of type `K(t1, ..)` is used at type `K(u1, ..)`,
