@@ -7066,10 +7066,25 @@ impl Snapshot {
         defined: Vec<bool>,
         admission: crate::proof_kernel::CheckedLogicEnv,
     ) -> Self {
-        let mut environment = p.clone();
-        let bodies = std::mem::take(&mut environment.bodies)
-            .into_suffix(prefix)
-            .collect();
+        // Each body lives in the name index, each logical definition in
+        // the admitted environment. Keep only the frozen layer's identity
+        // to skip comparisons of a shared prefix.
+        let environment = Program {
+            pointer_width: p.pointer_width,
+            inductives: p.inductives.clone(),
+            definitions: p.definitions.frozen_prefix(),
+            structs: p.structs.clone(),
+            enums: p.enums.clone(),
+            traits: p.traits.clone(),
+            impls: p.impls.clone(),
+            fns: p.fns.clone(),
+            erased_fns: p.erased_fns.clone(),
+            bodies: Default::default(),
+            statics: p.statics.clone(),
+            bound: p.bound.clone(),
+            reserved: p.reserved.clone(),
+        };
+        let bodies = p.bodies.iter().skip(prefix).cloned().collect();
         Self {
             lineage: st.lineage(),
             environment,
@@ -7095,11 +7110,7 @@ impl Snapshot {
             && self.environment.reserved == p.reserved
     }
 
-    fn environment_changes(
-        &self,
-        p: &Program,
-        admission_reused: bool,
-    ) -> Option<EnvironmentChanges> {
+    fn environment_changes(&self, p: &Program, same_logic: bool) -> Option<EnvironmentChanges> {
         // Compare borrowed declarations. The exhaustive pattern makes
         // adding a Program field without deciding its role a build error.
         macro_rules! same_environment {
@@ -7168,11 +7179,7 @@ impl Snapshot {
         Some(EnvironmentChanges {
             signatures,
             initializers,
-            definitions: !admission_reused
-                && !self.environment.definitions.same_by(
-                    &p.definitions,
-                    crate::proof_kernel::Definition::same_interface,
-                ),
+            definitions: !same_logic,
         })
     }
 }
@@ -7438,28 +7445,16 @@ fn check_program_bodies(
         .as_deref()
         .and_then(|s| s.previous.as_ref())
         .filter(|old| old.same_base(st, p));
-    // Admission reads even opaque proof values. Do not substitute the
-    // weaker client visibility comparison in environment_changes here.
     let pinned = base.map_or(0, |lib| lib.definitions.len());
-    let definition_prefix = old.map_or(pinned, |old| {
-        old.environment
+    let retained = old.map(|old| {
+        let shared = old
+            .environment
             .definitions
-            .common_prefix_len(&p.definitions)
+            .shared_prefix_len(&p.definitions);
+        (&old.admission, pinned.max(shared))
     });
-    let admission_reused = old.is_some_and(|old| {
-        definition_prefix == old.environment.definitions.len()
-            && definition_prefix == p.definitions.len()
-    });
-    let retained = old
-        .filter(|_| {
-            admission_reused
-                || definition_prefix > pinned
-                || p.definitions
-                    .get(definition_prefix)
-                    .is_some_and(|d| d.opaque_body)
-        })
-        .map(|old| (&old.admission, definition_prefix));
-    let (k, reused_definitions) = Kernel::new_over(st, p, library, retained, functions);
+    let (k, logic) = Kernel::new_over(st, p, library, retained, functions);
+    let admission_reused = logic.exact;
     if let Some(e) = k.admission_error() {
         let mut error = CoreError::new(Rule::SyntaxDecls, e.why).in_decl(&e.decl);
         if let Some(binding) = e.binding {
@@ -7475,7 +7470,7 @@ fn check_program_bodies(
     // Publish only if every remaining check succeeds.
     let admission = (session.is_some() && !admission_reused).then(|| k.fork_logic());
     let changes = old.and_then(|old| {
-        let delta = old.environment_changes(p, admission_reused)?;
+        let delta = old.environment_changes(p, logic.same_interface)?;
         // A signature change can change erased status or call expansion.
         // Recheck declarations and cycles even if no body reads the edit.
         let same_set = old.defined == defined;
@@ -7554,7 +7549,7 @@ fn check_program_bodies(
             let mut edits = std::collections::HashSet::new();
             if let Some(logic) = admission {
                 old.admission = logic;
-                old.environment.definitions = p.definitions.clone();
+                old.environment.definitions = p.definitions.frozen_prefix();
             }
             let previous_signatures = delta
                 .signatures
@@ -7640,10 +7635,7 @@ fn check_program_bodies(
                 .insert(slot.name(p).to_owned(), terms.clone());
         }
         session.admission_reused = admission_reused;
-        session.definition_reuse = (
-            reused_definitions - pinned,
-            p.definitions.len() - reused_definitions,
-        );
+        session.definition_reuse = (logic.count - pinned, p.definitions.len() - logic.count);
         session.reused = reused;
         fills.append(&mut replay);
         return Ok(fills);

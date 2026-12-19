@@ -79,11 +79,20 @@ pub struct Definition {
     #[serde(default, rename = "opaqueBody")]
     pub opaque_body: bool,
 }
+/// Counts include the pinned library. Clients can reuse judgments after
+/// an opaque edit, but only an exact hit can retain the old environment.
+#[derive(Default)]
+pub(crate) struct AdmissionReuse {
+    pub count: usize,
+    pub exact: bool,
+    pub same_interface: bool,
+}
+
 impl Definition {
     /// Inference reads the statement. Conversion and explicit reduction
     /// can read the value only when transparent. An exported unfolding
     /// equation is a separate declaration with its own statement.
-    pub(crate) fn same_interface(&self, other: &Self) -> bool {
+    fn same_interface(&self, other: &Self) -> bool {
         let Self {
             name,
             r#type,
@@ -1832,10 +1841,28 @@ impl CheckedLogicEnv {
     pub(crate) fn revise<'a>(
         &self,
         st: &mut Store,
-        prefix: usize,
+        mut prefix: usize,
         suffix: impl Iterator<Item = &'a Definition>,
-    ) -> std::result::Result<(Self, usize), (&'a str, String, Option<FailedBinding>)> {
+    ) -> std::result::Result<(Self, AdmissionReuse), (&'a str, String, Option<FailedBinding>)> {
+        let mut suffix = suffix.peekable();
+        while let Some(old) = self.definitions.get(prefix) {
+            if suffix.next_if(|d| *d == old.as_ref()).is_none() {
+                break;
+            }
+            prefix += 1;
+        }
         let mut next = self.fork_prefix(prefix);
+        if suffix.peek().is_none() {
+            let exact = prefix == self.definitions.len();
+            return Ok((
+                next,
+                AdmissionReuse {
+                    count: prefix,
+                    exact,
+                    same_interface: exact,
+                },
+            ));
+        }
         let mut reused = prefix;
         let mut same = true;
         next.with_store(st, |env| {
@@ -1856,14 +1883,22 @@ impl CheckedLogicEnv {
             }
             Ok(())
         })?;
-        Ok((next, reused))
+        let same_interface = same && next.definitions.len() == self.definitions.len();
+        Ok((
+            next,
+            AdmissionReuse {
+                count: reused,
+                exact: false,
+                same_interface,
+            },
+        ))
     }
 
     /// Restore the environment just after an ordered prefix. Only syntax
     /// tables are independent of the discarded declarations. In particular
     /// even an unchanged term may now have a different type or normal form.
     /// The caller must use the same store or a descendant, as for fork.
-    pub(crate) fn fork_prefix(&self, count: usize) -> Self {
+    fn fork_prefix(&self, count: usize) -> Self {
         let k = &self.kernel;
         let mut kernel = Kernel {
             names: k.names.clone(),

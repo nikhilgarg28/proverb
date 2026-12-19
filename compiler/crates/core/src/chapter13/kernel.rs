@@ -18,7 +18,7 @@ use super::{
     TyParam,
 };
 use crate::layered::LayeredVec;
-use crate::proof_kernel::{CheckedLogicEnv, Definition, Inductive, Term};
+use crate::proof_kernel::{AdmissionReuse, CheckedLogicEnv, Definition, Inductive, Term};
 use crate::runtime_model;
 use crate::runtime_model::ModelOrigin;
 use proverb_store::terms::{Store, Sym};
@@ -2272,17 +2272,16 @@ impl<'p> Kernel<'p> {
         library: Option<&LibraryKernel>,
         retained: Option<(&CheckedLogicEnv, usize)>,
         functions: Callables<'p>,
-    ) -> (Kernel<'p>, usize) {
-        let mut reused = library.map_or(0, |l| l.prefix.definitions.len());
+    ) -> (Kernel<'p>, AdmissionReuse) {
+        let mut reused = AdmissionReuse {
+            count: library.map_or(0, |l| l.prefix.definitions.len()),
+            ..Default::default()
+        };
         let env = match (retained, library) {
-            (Some((logic, count)), _) if count == program.definitions.len() => {
-                reused = count;
-                Ok(logic.fork_prefix(count))
-            }
             (Some((logic, count)), _) => logic
                 .revise(st, count, program.definitions.iter().skip(count))
-                .map(|(env, n)| {
-                    reused = n;
+                .map(|(env, result)| {
+                    reused = result;
                     env
                 })
                 .map_err(|(name, why, binding)| Unadmitted {

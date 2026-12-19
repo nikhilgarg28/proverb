@@ -439,36 +439,20 @@ impl<T: Clone> LayeredVec<T> {
                 .eq(current.own.iter().filter(|row| select(row)))
     }
 
-    /// Compare under an equivalence relation. As with exact equality,
-    /// an immutable prefix shared by both revisions compares to itself.
-    pub fn same_by(&self, other: &Self, same: impl Fn(&T, &T) -> bool) -> bool {
-        if self.len() != other.len() {
-            return false;
-        }
-        if Arc::ptr_eq(&self.base, &other.base) {
-            self.own.iter().zip(&other.own).all(|(a, b)| same(a, b))
-        } else {
-            self.iter().zip(other.iter()).all(|(a, b)| same(a, b))
+    /// Retain just the frozen layer for identity comparisons. The client
+    /// rows can live in their consumer's own admitted representation.
+    pub fn frozen_prefix(&self) -> Self {
+        Self {
+            base: self.base.clone(),
+            own: Vec::new(),
         }
     }
 
-    pub fn common_prefix_len(&self, other: &Self) -> usize
-    where
-        T: Eq,
-    {
+    pub fn shared_prefix_len(&self, other: &Self) -> usize {
         if Arc::ptr_eq(&self.base, &other.base) {
             self.base.len()
-                + self
-                    .own
-                    .iter()
-                    .zip(&other.own)
-                    .take_while(|(a, b)| a == b)
-                    .count()
         } else {
-            self.iter()
-                .zip(other.iter())
-                .take_while(|(a, b)| a == b)
-                .count()
+            0
         }
     }
 

@@ -261,6 +261,43 @@ fn opaque_values_must_pass_admission_before_reusing_their_clients() {
 }
 
 #[test]
+fn logical_replay_tracks_the_visible_tail_across_storage_changes() {
+    use c::tree::{c as constant, lower_closed};
+    use proverb_core::proof_kernel::Definition;
+    let mut st = c::new_store();
+    let mut session = c::check::Session::default();
+    let term = |name| lower_closed(&constant(name, &[])).unwrap();
+    let mut p = read(&mut st, two_bool_functions()).after(c::prelude());
+    let first = p.definitions.len();
+    for name in ["hidden", "tail"] {
+        p.definitions.push(Definition {
+            name: name.into(),
+            r#type: term("Bool"),
+            value: term("Bool.true"),
+            opaque_body: true,
+        });
+    }
+    let mut run = |p: &c::Program, exact, visible| {
+        c::check::check_program(&mut st, p).unwrap();
+        let reused = session.check(&mut st, p, 1).unwrap();
+        assert_eq!(session.admission_reused(), exact);
+        assert_eq!(reused > 0, visible);
+    };
+    run(&p, false, false);
+    p.definitions.freeze();
+    run(&p, true, true);
+    let original = p.clone();
+    p.definitions.make_mut()[first].value = term("Bool.false");
+    run(&p, false, true);
+    p.definitions.make_mut().pop();
+    run(&p, false, false);
+    run(&original, false, false);
+    p.definitions.make_mut()[first].value = term("Bool.false");
+    run(&p, false, false);
+    run(&p, true, true);
+}
+
+#[test]
 fn runtime_interfaces_and_reserved_logic_names_have_different_dependencies() {
     let mut st = c::new_store();
     let mut session = c::check::Session::default();

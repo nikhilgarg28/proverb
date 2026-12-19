@@ -1728,3 +1728,13 @@ The ordinary small Core controls were 96.61 to 92.40 ms serial and
 This workload measures the cost of discarding valid admissions. It
 still scans the suffix, compares definitions and reconstructs the
 environment. It does not measure source compilation or test latency.
+
+### M4-19, one snapshot of logical definitions
+
+Repeating the M4-18 experiment against c7b279856 with the same 184
+warm edits per build, median admission fell from 9.387 to 3.000 ms.
+Both retained 1,330 definitions including the prelude and checked one.
+The remaining work includes comparing the client definitions and
+rebuilding the kernel environment. Small generated Core controls moved
+from 102.84 to 88.33 ms serial and 69.86 to 74.69 ms automatic. They do
+not use live admission.
