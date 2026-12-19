@@ -3999,6 +3999,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     continue;
                 }
                 crate::queries::Picked::Impl(id) => *id,
+                // evidence a built-in implementation gives is not
+                // represented in a call yet
+                crate::queries::Picked::Builtin => return None,
             };
             let imp = &sigs.impls[id.0 as usize];
             let fresh = self.fresh_args(imp.generics.len());
