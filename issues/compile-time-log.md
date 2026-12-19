@@ -1779,3 +1779,21 @@ outlier. Treat the AOT increase as a signal to remeasure. This shows
 a change in dispatch order without establishing a latency win.
 The small Core control, outside the scheduling path, went from 98.19
 to 90.31 ms serial and 71.30 to 70.24 ms automatic.
+
+Follow-up against 67321dce9 with alternating requests. Sharing a
+sysroot rebuilt the library when changing drivers. The first 60 pairs
+favored the candidate by 3.15 ms AOT and 0.40 ms Jitter, but several
+first requests took 15–17 seconds. Giving each driver its own sysroot
+and warming both reduced first requests to 201–231 ms. Exclude first
+requests and use the separate warmed directories for comparisons.
+
+| Mode | Pairs | Parent median ms | Candidate median ms | Median paired change ms | Candidate faster |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| AOT | 60 | 42.38 | 42.46 | +0.35 | 26 |
+| Jitter | 60 | 24.74 | 25.13 | +0.58 | 23 |
+| AOT | 120 | 43.32 | 43.01 | +0.14 | 58 |
+| Jitter | 120 | 25.19 | 25.59 | +0.46 | 56 |
+
+The initial AOT increase did not reproduce. Neither mode showed a
+consistent improvement. Use `--baseline` and `--baseline-sysroot`
+with the same callback workload. Compare the second and later runs.
