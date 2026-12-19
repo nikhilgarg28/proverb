@@ -169,7 +169,9 @@ struct Builder<'a, 'r, S> {
     sigs: &'a Sigs,
     store: &'a S,
     program: model::Declarations,
-    impl_sources: Vec<ImplId>,
+    /// The source implementation each of `program.impls` encodes, in
+    /// order; none for one the compiler provides.
+    impl_sources: Vec<Option<ImplId>>,
     pending: Vec<Dependency>,
     seen: Vec<Dependency>,
 }
@@ -770,7 +772,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                     value: self.encode(*value, false)?,
                 });
             }
-            self.impl_sources.push(*selected);
+            self.impl_sources.push(Some(*selected));
             self.program.impls.push(model::ImplDecl {
                 name: numbered("source implementation ", selected.0),
                 parameters: ps,
@@ -816,6 +818,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             componentwise("Inside", true),
             componentwise("Held", true),
         ];
+        self.impl_sources.push(None);
         self.program.impls.push(model::ImplDecl {
             name: format!("source tuple scope {n}"),
             parameters: ps
@@ -847,6 +850,40 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 })
                 .collect(),
             associated,
+        });
+    }
+    /// The compiler's implementation of `Fungible` for a tuple of `n`
+    /// types, each `Fungible` (`perm.fungible.builtin`).
+    fn tuple_fungible(&mut self, fungible: ItemId, n: usize) {
+        let ps: Vec<String> = (0..n as u32).map(|i| parameter(false, i)).collect();
+        let application = |receiver| model::TraitApplication {
+            name: trait_name(fungible),
+            receiver,
+            types: vec![],
+            indices: vec![],
+        };
+        self.impl_sources.push(None);
+        self.program.impls.push(model::ImplDecl {
+            name: format!("source tuple fungible {n}"),
+            parameters: ps
+                .iter()
+                .map(|p| model::TypeParameter {
+                    name: p.clone(),
+                    copy: false,
+                    discard: false,
+                })
+                .collect(),
+            indices: vec![],
+            application: application(model::Ty::Apply(
+                format!("source tuple {n}"),
+                ps.iter().map(|p| model::Ty::Param(p.clone())).collect(),
+                vec![],
+            )),
+            bounds: ps
+                .iter()
+                .map(|p| application(model::Ty::Param(p.clone())))
+                .collect(),
+            associated: vec![],
         });
     }
     fn data_decl(&mut self, id: ItemId) -> Result<()> {
@@ -947,27 +984,31 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
     }
     fn declaration(&mut self, d: Dependency) -> Result<()> {
         // a tuple of scopes is a scope, by the compiler's own
-        // implementation (`gen.scope.tuple`), wherever both are present
-        let scope = self.reader.unrecorded().world.lang_item("scope");
-        let tuples: Vec<usize> = match &d {
-            Dependency::Trait(id) if Some(*id) == scope => self
-                .seen
-                .iter()
-                .filter_map(|s| match s {
-                    Dependency::Tuple(n) => Some(*n),
-                    _ => None,
-                })
-                .collect(),
-            Dependency::Tuple(n)
-                if scope.is_some_and(|id| self.seen.contains(&Dependency::Trait(id))) =>
-            {
-                vec![*n]
-            }
-            _ => vec![],
-        };
-        if let Some(id) = scope {
+        // implementation (`gen.scope.tuple`), and a tuple of `Fungible`
+        // types is `Fungible` (`perm.fungible.builtin`), wherever the trait
+        // and the tuple are both present
+        for item in ["scope", "fungible"] {
+            let Some(id) = self.reader.unrecorded().world.lang_item(item) else {
+                continue;
+            };
+            let tuples: Vec<usize> = match &d {
+                Dependency::Trait(t) if *t == id => self
+                    .seen
+                    .iter()
+                    .filter_map(|s| match s {
+                        Dependency::Tuple(n) => Some(*n),
+                        _ => None,
+                    })
+                    .collect(),
+                Dependency::Tuple(n) if self.seen.contains(&Dependency::Trait(id)) => vec![*n],
+                _ => vec![],
+            };
             for n in tuples.into_iter().filter(|n| *n >= 2) {
-                self.tuple_scope(id, n);
+                if item == "scope" {
+                    self.tuple_scope(id, n);
+                } else {
+                    self.tuple_fungible(id, n);
+                }
             }
         }
         match d {
@@ -1673,6 +1714,9 @@ pub(crate) enum Picked {
     Bound,
     /// this implementation, at arguments the caller finds by matching
     Impl(ImplId),
+    /// one the compiler provides (`gen.scope.tuple`,
+    /// `perm.fungible.builtin`)
+    Builtin,
 }
 
 /// Only validated metadata can answer a requirement query. Unsupported metadata
@@ -1809,7 +1853,10 @@ pub(crate) fn parameter_requirements(
                 Err(_) => return Ok(CallEvidence::Missing(RequirementFailure::Bound(i))),
                 Ok(Evidence::Bound) => picked.push(Picked::Bound),
                 Ok(Evidence::Implementation(selected, _)) => {
-                    picked.push(Picked::Impl(source_implementation(&b, selected)))
+                    picked.push(match source_implementation(&b, selected) {
+                        Some(id) => Picked::Impl(id),
+                        None => Picked::Builtin,
+                    })
                 }
             }
         }
@@ -1944,7 +1991,10 @@ pub(crate) fn default_requirements(
     Ok(None)
 }
 
-fn source_implementation<S>(builder: &Builder<'_, '_, S>, selected: &model::ImplDecl) -> ImplId {
+fn source_implementation<S>(
+    builder: &Builder<'_, '_, S>,
+    selected: &model::ImplDecl,
+) -> Option<ImplId> {
     let index = builder
         .program
         .impls
@@ -1957,8 +2007,9 @@ fn source_implementation<S>(builder: &Builder<'_, '_, S>, selected: &model::Impl
 fn source_implementations<S>(builder: &Builder<'_, '_, S>, env: &Environment<'_>) -> Vec<ImplId> {
     let mut implementations = Vec::new();
     for selected in env.selected_implementations() {
-        let source = source_implementation(builder, selected);
-        if !implementations.contains(&source) {
+        if let Some(source) = source_implementation(builder, selected)
+            && !implementations.contains(&source)
+        {
             implementations.push(source);
         }
     }
