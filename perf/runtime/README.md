@@ -1,6 +1,7 @@
 # Runtime comparison
 
-Reproducible single-threaded integer benchmarks. See [the fixed-array and
+Reproducible single-threaded integer benchmarks. See [the CPU and LLVM
+comparison](TARGETS.md), [the fixed-array and
 proved arithmetic results](ARRAYS.md), [the comparison after
 integer operations](INTEGER-OPERATIONS.md) for the earlier kernels and
 [the original comparison](REPORT.md) for the compiler at PR #62.
@@ -123,7 +124,7 @@ checksums, build logs, source hashes, host data and compilation commands are
 retained. Results report median time per kernel call and interquartile range.
 Very small optimized kernels can be dominated by call/harness overhead.
 
-Run from the repository root (requires Python 3, cc, rustc and LLVM 19):
+Run from the repository root (requires Python 3, cc, rustc and LLVM 19 or 23):
 
 ```sh
 source /workspace/proverb-env.sh  # only in the managed development workspace
