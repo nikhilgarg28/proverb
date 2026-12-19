@@ -3,9 +3,10 @@
 // The methods of `u128`, a 128-bit integer (`types.primitive`). `u128` itself
 // is declared by `mod.std.builtin`.
 
-use std::logical::{pow, pow_int, pow2, shl, shr, count_finite, widen};
+use std::logical::{pow, pow_int, pow2, shl, shr, count_finite, widen, integer_bits, ModelOf};
 use std::ops::{
     Assurance,
+    Truncate,
     Add,
     Sub,
     Mul,
@@ -361,6 +362,166 @@ impl u128 {
     }
 }
 
+// `u128::truncate(x)` from every integer type (`ops.int.convert`, T20): the
+// value modulo 2^128, read as a `u128`, so widening a signed source extends
+// its sign. The impls are written by `cargo xtask std`, since their
+// contracts differ by the source's width.
+impl Truncate<u8> for u128 {
+    logic fn truncated(x: ModelOf<u8>) -> Nat {
+        x
+    }
+
+    #[attr(Lang { item: "intrinsic.convert.wrapping.u8.u128" })]
+    fn truncate(x: u8) -> (r: u128) gives(@(r === x));
+}
+
+impl Truncate<u16> for u128 {
+    logic fn truncated(x: ModelOf<u16>) -> Nat {
+        x
+    }
+
+    #[attr(Lang { item: "intrinsic.convert.wrapping.u16.u128" })]
+    fn truncate(x: u16) -> (r: u128) gives(@(r === x));
+}
+
+impl Truncate<u32> for u128 {
+    logic fn truncated(x: ModelOf<u32>) -> Nat {
+        x
+    }
+
+    #[attr(Lang { item: "intrinsic.convert.wrapping.u32.u128" })]
+    fn truncate(x: u32) -> (r: u128) gives(@(r === x));
+}
+
+impl Truncate<u64> for u128 {
+    logic fn truncated(x: ModelOf<u64>) -> Nat {
+        x
+    }
+
+    #[attr(Lang { item: "intrinsic.convert.wrapping.u64.u128" })]
+    fn truncate(x: u64) -> (r: u128) gives(@(r === x));
+}
+
+impl Truncate<u128> for u128 {
+    logic fn truncated(x: ModelOf<u128>) -> Nat {
+        x
+    }
+
+    #[attr(Lang { item: "intrinsic.convert.wrapping.u128.u128" })]
+    fn truncate(x: u128) -> (r: u128) gives(@(r === x));
+}
+
+impl Truncate<usize> for u128 {
+    logic fn truncated(x: ModelOf<usize>) -> Nat {
+        x
+    }
+
+    #[attr(Lang { item: "intrinsic.convert.wrapping.usize.u128" })]
+    fn truncate(x: usize) -> (r: u128) gives(@(r === x));
+}
+
+impl Truncate<i8> for u128 {
+    logic fn truncated(x: ModelOf<i8>) -> Nat {
+        integer_bits(340282366920938463463374607431768211456, x)
+            % 340282366920938463463374607431768211456
+    }
+
+    #[attr(Lang { item: "intrinsic.convert.wrapping.i8.u128" })]
+    fn truncate(x: i8) -> (r: u128)
+        gives(
+            @(
+                r
+                    === integer_bits(340282366920938463463374607431768211456, x)
+                        % 340282366920938463463374607431768211456
+            ),
+        );
+}
+
+impl Truncate<i16> for u128 {
+    logic fn truncated(x: ModelOf<i16>) -> Nat {
+        integer_bits(340282366920938463463374607431768211456, x)
+            % 340282366920938463463374607431768211456
+    }
+
+    #[attr(Lang { item: "intrinsic.convert.wrapping.i16.u128" })]
+    fn truncate(x: i16) -> (r: u128)
+        gives(
+            @(
+                r
+                    === integer_bits(340282366920938463463374607431768211456, x)
+                        % 340282366920938463463374607431768211456
+            ),
+        );
+}
+
+impl Truncate<i32> for u128 {
+    logic fn truncated(x: ModelOf<i32>) -> Nat {
+        integer_bits(340282366920938463463374607431768211456, x)
+            % 340282366920938463463374607431768211456
+    }
+
+    #[attr(Lang { item: "intrinsic.convert.wrapping.i32.u128" })]
+    fn truncate(x: i32) -> (r: u128)
+        gives(
+            @(
+                r
+                    === integer_bits(340282366920938463463374607431768211456, x)
+                        % 340282366920938463463374607431768211456
+            ),
+        );
+}
+
+impl Truncate<i64> for u128 {
+    logic fn truncated(x: ModelOf<i64>) -> Nat {
+        integer_bits(340282366920938463463374607431768211456, x)
+            % 340282366920938463463374607431768211456
+    }
+
+    #[attr(Lang { item: "intrinsic.convert.wrapping.i64.u128" })]
+    fn truncate(x: i64) -> (r: u128)
+        gives(
+            @(
+                r
+                    === integer_bits(340282366920938463463374607431768211456, x)
+                        % 340282366920938463463374607431768211456
+            ),
+        );
+}
+
+impl Truncate<i128> for u128 {
+    logic fn truncated(x: ModelOf<i128>) -> Nat {
+        integer_bits(340282366920938463463374607431768211456, x)
+            % 340282366920938463463374607431768211456
+    }
+
+    #[attr(Lang { item: "intrinsic.convert.wrapping.i128.u128" })]
+    fn truncate(x: i128) -> (r: u128)
+        gives(
+            @(
+                r
+                    === integer_bits(340282366920938463463374607431768211456, x)
+                        % 340282366920938463463374607431768211456
+            ),
+        );
+}
+
+impl Truncate<isize> for u128 {
+    logic fn truncated(x: ModelOf<isize>) -> Nat {
+        integer_bits(340282366920938463463374607431768211456, x)
+            % 340282366920938463463374607431768211456
+    }
+
+    #[attr(Lang { item: "intrinsic.convert.wrapping.isize.u128" })]
+    fn truncate(x: isize) -> (r: u128)
+        gives(
+            @(
+                r
+                    === integer_bits(340282366920938463463374607431768211456, x)
+                        % 340282366920938463463374607431768211456
+            ),
+        );
+}
+
 // The comparison traits for `u128` (`gen.std`), so that code generic in
 // `T: PartialEq` or `T: Ord` runs at `T = u128`. Each body is the primitive
 // comparison (`ops.trait.compare`): `a == b` or `a < b` on two `u128`s never
@@ -624,7 +785,7 @@ impl Shr<u32> for u128 {
     {
         rewrite Self::shr_ok(self, rhs)
             => unfold!(Self::shr_ok(self, rhs))
-            using prove!(Self::shr_ok(self, rhs) === unfold!(Self::shr_ok(self, rhs)));
+            by prove!(Self::shr_ok(self, rhs) === unfold!(Self::shr_ok(self, rhs)));
         self >> rhs
     }
 }
@@ -640,9 +801,7 @@ impl ShrAssign<u32> for u128 {
     {
         rewrite Self::shr_assign_ok(self, rhs)
             => unfold!(Self::shr_assign_ok(self, rhs))
-            using prove!(
-                Self::shr_assign_ok(self, rhs) === unfold!(Self::shr_assign_ok(self, rhs))
-            );
+            by prove!(Self::shr_assign_ok(self, rhs) === unfold!(Self::shr_assign_ok(self, rhs)));
         self = self >> rhs;
     }
 }
@@ -660,7 +819,7 @@ impl BitAnd<u128> for u128 {
     {
         rewrite Self::bitand_ok(self, rhs)
             => unfold!(Self::bitand_ok(self, rhs))
-            using prove!(Self::bitand_ok(self, rhs) === unfold!(Self::bitand_ok(self, rhs)));
+            by prove!(Self::bitand_ok(self, rhs) === unfold!(Self::bitand_ok(self, rhs)));
         self & rhs
     }
 }
@@ -676,7 +835,7 @@ impl BitAndAssign<u128> for u128 {
     {
         rewrite Self::bitand_assign_ok(self, rhs)
             => unfold!(Self::bitand_assign_ok(self, rhs))
-            using prove!(
+            by prove!(
                 Self::bitand_assign_ok(self, rhs) === unfold!(Self::bitand_assign_ok(self, rhs))
             );
         self = self & rhs;
@@ -696,7 +855,7 @@ impl BitOr<u128> for u128 {
     {
         rewrite Self::bitor_ok(self, rhs)
             => unfold!(Self::bitor_ok(self, rhs))
-            using prove!(Self::bitor_ok(self, rhs) === unfold!(Self::bitor_ok(self, rhs)));
+            by prove!(Self::bitor_ok(self, rhs) === unfold!(Self::bitor_ok(self, rhs)));
         self | rhs
     }
 }
@@ -712,7 +871,7 @@ impl BitOrAssign<u128> for u128 {
     {
         rewrite Self::bitor_assign_ok(self, rhs)
             => unfold!(Self::bitor_assign_ok(self, rhs))
-            using prove!(
+            by prove!(
                 Self::bitor_assign_ok(self, rhs) === unfold!(Self::bitor_assign_ok(self, rhs))
             );
         self = self | rhs;
@@ -732,7 +891,7 @@ impl BitXor<u128> for u128 {
     {
         rewrite Self::bitxor_ok(self, rhs)
             => unfold!(Self::bitxor_ok(self, rhs))
-            using prove!(Self::bitxor_ok(self, rhs) === unfold!(Self::bitxor_ok(self, rhs)));
+            by prove!(Self::bitxor_ok(self, rhs) === unfold!(Self::bitxor_ok(self, rhs)));
         self ^ rhs
     }
 }
@@ -748,7 +907,7 @@ impl BitXorAssign<u128> for u128 {
     {
         rewrite Self::bitxor_assign_ok(self, rhs)
             => unfold!(Self::bitxor_assign_ok(self, rhs))
-            using prove!(
+            by prove!(
                 Self::bitxor_assign_ok(self, rhs) === unfold!(Self::bitxor_assign_ok(self, rhs))
             );
         self = self ^ rhs;
@@ -773,7 +932,7 @@ impl Not for u128 {
     {
         rewrite Self::not_ok(self)
             => unfold!(Self::not_ok(self))
-            using prove!(Self::not_ok(self) === unfold!(Self::not_ok(self)));
+            by prove!(Self::not_ok(self) === unfold!(Self::not_ok(self)));
         let value = prove!(Self::not_value(self) === unfold!(Self::not_value(self)));
         !self
     }

@@ -305,6 +305,13 @@ fn input(cases_in: &[Case], resolved: &[Resolved], stage: Stage) -> Value {
                     .iter()
                     .all(|p| !p["standard"].as_bool().unwrap_or(false));
                 case["names"] = names_json(answer_of(r, !shared));
+                let unresolved: Vec<_> = r.files.iter().enumerate()
+                    .filter(|(_, f)| f.diags.iter().any(|d| !d.is_warning()))
+                    .map(|(i, _)| {
+                        let (pkg, path) = file_key(&r.world, FileId(i as u32));
+                        format!("{pkg}/{path}")
+                    }).collect();
+                case["unresolved"] = json!(unresolved);
             }
             case
         })
@@ -847,7 +854,10 @@ fn compare_target(
             eprintln!("error: cannot write {}: {e}", inp.display());
             return false;
         }
+        // Lean can otherwise return an inhabited fallback after a panic
+        // and write a plausible answer with a successful exit status.
         let status = Command::new(&exe)
+            .env("LEAN_ABORT_ON_PANIC", "1")
             .arg(stage.name())
             .arg(&inp)
             .arg(&outp)

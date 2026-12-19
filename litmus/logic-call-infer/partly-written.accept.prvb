@@ -1,0 +1,8 @@
+//~ question: May a call write its first generic arguments and have the proofs find the rest?
+//~ spec: logic.call.infer
+//~ rfc: 0088
+
+use std::logical::exact;
+logic fn f(x: Nat, y: Nat, h: @(x == y)) -> @(x === y) {
+    exact<Nat>(h)
+}

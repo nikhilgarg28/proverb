@@ -104,6 +104,7 @@ def typesCase (kinds : Array String) (tokens : Array Bool) (foundation std : SPa
     | .error _ => pure (pkgs.isEmpty || pkgs.all (·.standard))
     | .ok value => value.getBool?
   let names ← namesOf c
+  let unresolved := (c.getObjValAs? (Array String) "unresolved").toOption.getD #[]
   -- the shipped library's names are given once, beside the cases
   let shared := !pkgs.any (·.standard)
   let nameOf (key : String) :=
@@ -112,7 +113,7 @@ def typesCase (kinds : Array String) (tokens : Array Bool) (foundation std : SPa
     | none => if shared then stdNames[key]?.getD {} else {}
   let files := all.flatMap fun p => p.files.map fun f =>
     ({ pkg := p.name, path := f.path, standard := p.standard, src := f,
-       names := nameOf s!"{p.name}/{f.path}" } : Types.TFile)
+       names := nameOf s!"{p.name}/{f.path}", unresolved := unresolved.contains s!"{p.name}/{f.path}" } : Types.TFile)
   let (results, unsupported) := Types.checkAll files alone pointerBits
   let files := results.map fun r => Json.mkObj
     [("package", jstr r.pkg), ("path", jstr r.path),

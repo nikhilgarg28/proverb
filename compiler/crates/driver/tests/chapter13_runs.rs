@@ -541,7 +541,7 @@ fn computation_uses_scoped_rewrites_and_checks_disjunctions() {
     for (name, before, after) in [
         (
             "opaque",
-            "rewrite identity(n) => n using prove!(identity(n) === unfold!(identity(n)));",
+            "rewrite identity(n) => n by prove!(identity(n) === unfold!(identity(n)));",
             "",
         ),
         ("false-alternatives", "2 <= 3", "4 <= 3"),
@@ -575,7 +575,8 @@ fn dependent_permission_results_erase_after_checking() {
 /// per input id in `tests/frozen` (their litmus copies may be migrated).
 fn frozen_source(id: &str) -> String {
     let path = format!("{}/tests/frozen/{id}.prvb", env!("CARGO_MANIFEST_DIR"));
-    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
+    let source = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    proverb_testkit::archived::rewrite_proofs_after_by(&source)
 }
 
 /// Every frozen program in `tests/frozen`, with its id.
@@ -731,6 +732,26 @@ fn main() -> u32 { let _ = consume<bool>(); consume<()>() }
 "#,
     );
     let failures = run_source("associated-drop", source, 42, scratch);
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+#[test]
+fn private_types_in_sibling_files_have_distinct_paths() {
+    let files = [
+        (
+            "a.prvb",
+            "struct State { a: u32 }\npub fn a() -> u32 { let s = State { a: 9 }; s.a }\n",
+        ),
+        (
+            "b.prvb",
+            "struct State { b: u32 }\npub fn b() -> u32 { let s = State { b: 9 }; s.b }\n",
+        ),
+        (
+            "main.prvb",
+            "fn main() -> u32 { if a() == b() { 42 } else { 0 } }\n",
+        ),
+    ];
+    let failures = run_files("private_types", &files, 42, &Workspace::new().0);
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 

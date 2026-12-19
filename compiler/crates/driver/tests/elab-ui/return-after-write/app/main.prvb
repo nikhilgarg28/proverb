@@ -1,0 +1,5 @@
+fn enable(flag: &mut bool)
+    gives(@(model!(final!(flag)) === model!(flag)))
+{
+    flag = true;
+}

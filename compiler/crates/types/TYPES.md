@@ -50,6 +50,22 @@ is checked against the signatures alone, never against another body
 (`mod.check`). Bodies do not depend on each other, so they are checked in
 parallel, and so are the files whose signatures are read.
 
+A resident session keeps one decoded portable signature shard per
+file after its first successful decode. A subsequent hit requires the
+same file identity and signature inputs, the same answers to its
+recorded queries, and the same current number for every file and item
+in the portable name table. Number changes take the ordinary remapping
+path. No older revision's identity index is retained. Class arguments
+are checked again after copying the decoded shard. File merging and
+all checks across declarations run on every request.
+
+The item-to-function index belongs to the merged signatures. File
+workers collect functions in declaration order. Once their numbers
+are final, the merger looks up the item at each declaration node
+in the current revision. This covers foreign and top-level functions.
+Methods and block locals keep their own lookup rules. The standard
+library prefix shares its identity table with its merged signatures.
+
 A signature containing `unfold!` has a separate visibility check
 (`logic.unfold.privacy`). Workers report the selected openings in signatures
 and direct references to restricted fields and helpers in logic bodies.
@@ -58,12 +74,21 @@ audience of the signature and its receiver. A replayed opening refers to
 the current definition by identity, so a change in that definition can
 invalidate the signature even when the caller's types are reused.
 
-With a checked standard library, `check_for_export` exports each client
-declaration on its worker. An implementation checks and exports its
+A `TypesPrefix` freezes the function and implementation tables after the
+standard library's signatures and reports are complete. Each target appends
+its own rows to the same immutable prefix. The ordinary signature passes
+mutate only the appended rows. Folding a module spec can renumber
+implementations and may detach the table. Numbered reads still record
+the same dependencies. Serialization writes one sequence in declaration
+order, independent of how it was assembled. The shared collection lives
+in `proverb-layered`, so typing can use it independently of Core.
+
+With a checked standard library, `check_for_export` checks and exports
+client declarations together. An implementation checks and exports its
 associated type values together. Each method has its own job. An aggregate
 checks its fields before exporting their logical evidence. Statics, traits,
 propositions and opaque permissions can proceed from sealed signatures.
-`ExportRequests::check` lets a consumer receive each provisional tree there. The
+`ExportRequests::check` lets a consumer receive each provisional tree. The
 `indexed` callback sees the revision's declaration identities before
 dispatch. A consumer can request a declaration by its RFC 0056 identity
 and pass the same `proverb_work::Requests` to elaboration and Core
@@ -73,7 +98,10 @@ the priority of an existing job. Dropping the last ticket at that priority
 withdraws the hint. Jobs already dispatched run to completion.
 
 With a source cache, a pull uses the existing identity and replay indices
-to locate the declaration. A binary search of the sorted export jobs finds
+to locate the declaration. Portable replay, dependency queries and pulls
+share one lazily built location table per declaration kind within the
+typing pass. An ambiguous location cannot supply a cached reference.
+A binary search of the sorted export jobs finds
 its pending slot, even when the prefix or a filter excluded earlier jobs.
 The scheduler checks the slot's identity before dispatch. Without a source
 cache the scheduler searches pending jobs on demand.
@@ -83,6 +111,25 @@ another declaration. Its exported path includes the full 32-byte identity
 as hexadecimal. This path is used for linking and cache keys. A module
 declaration keeps its path across moves between files when its head is
 unique in the module.
+
+After priority selection, the dispatcher can fill a publication slot
+directly from a live export. This requires an unchanged numbered
+namespace, matching declaration content and a valid read set. A hit
+still delivers the provisional tree and all summaries for diagnostics.
+A miss goes to the worker, as do portable decoding, storage access and
+differential checking. Hits count against the same speculation limit as
+worker results. The reducer can drain a full window of hits without
+waiting for a worker message.
+
+The namespace already covers each client file's selected tree shape,
+spans, resolved bindings and trait imports. For the same declaration
+identity at the same file and node, an exact comparison of the source
+range covers the remaining input to its portable content fingerprint.
+The live export holds the candidate that produced it. Before sharing
+the tree the dispatcher validates that candidate's archive and every
+recorded dependency against the current target. A miss takes the full
+portable path. Differential checking recomputes the content fingerprint
+and checks it against the candidate as well as comparing the trees.
 
 Callbacks can enqueue more work. Waiting for that work inside a callback
 could block the only worker. The ordered collector still checks the whole

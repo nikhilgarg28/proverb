@@ -103,12 +103,15 @@ pub enum TmTree {
         s: ShapeTree,
     },
     /// `cases t : R`, case analysis of `t`, a value of the enum shape `s`,
-    /// into the type `r`: each arm, in variant order, a function of its
-    /// variant's payload to `r`.
+    /// into `r`, a function of the shape's snapshots to types in `Sort u`:
+    /// each arm, in variant order, a function of its variant's payload to
+    /// `r` at the snapshot made of it; the analysis is of type `r t`.
     Cases {
         s: ShapeTree,
         t: Box<TmTree>,
         r: Box<TmTree>,
+        #[serde(default = "terms::sort_one", skip_serializing_if = "terms::omit_one")]
+        u: u32,
         arms: Vec<TmTree>,
     },
     /// `model t : r`, the model of `t`, a snapshot of a struct or enum

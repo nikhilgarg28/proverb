@@ -126,6 +126,16 @@ pub(crate) fn call_output(
     t
 }
 
+/// Build the same projection as an explicit `ModelOf<T>`. Its caller
+/// chooses the normalization context (body inference or a trait header).
+pub(crate) fn model_projection(sigs: &Sigs, store: &mut impl Store, t: Ty) -> Option<Ty> {
+    let model = sigs.model_trait?;
+    let member = sigs.traits.get(&model)?.associated.first()?.token;
+    let args = store.mk_list(&[t]);
+    let none = store.mk_list(&[]);
+    Some(store.mk(Kind::Associated(model, member, args, none)))
+}
+
 /// Each projection in `t` whose implementation is a single non-generic
 /// implementation, a declaration-wide model replacement, or `own` (the
 /// implementation being checked) reduces to its associated value.

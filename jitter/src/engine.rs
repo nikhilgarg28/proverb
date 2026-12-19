@@ -8,7 +8,7 @@ use std::{
     collections::HashMap,
     sync::{
         Arc,
-        atomic::{AtomicU64, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
     },
     thread,
     time::Duration,
@@ -66,6 +66,13 @@ struct Job {
     reply: Reply,
     trace: Trace,
 }
+struct Pending {
+    replies: Vec<Reply>,
+    // Only prefetches can be promoted. The shard and its task share this
+    // one-way signal until compiler dispatch, never across revisions.
+    promote: Option<Arc<AtomicBool>>,
+}
+
 struct Mailbox {
     demand: mpsc::Sender<Job>,
     prefetch: mpsc::Sender<Job>,
@@ -251,7 +258,11 @@ async fn shard(
 ) {
     let mut tasks = JoinSet::<Answer>::new();
     let mut keys = HashMap::new();
-    let mut pending = HashMap::<Key, Vec<Reply>>::new();
+    let mut pending = HashMap::<Key, Pending>::new();
+    // Inspect the head demand even at capacity. Joining an existing
+    // artifact needs no worker. Hold at most one distinct demand here
+    // so a full shard still applies backpressure in FIFO order.
+    let mut held = None;
     let mut draining = false;
     loop {
         let room = tasks.len() < workers.cfg.concurrent_per_shard;
@@ -266,31 +277,51 @@ async fn shard(
                     Err(e)=>(e.id(),Err(Arc::from(e.to_string()))),
                 };
                 let key=keys.remove(&id).unwrap();
-                for waiter in pending.remove(&key).unwrap(){let _=waiter.send(result.clone());}
+                for waiter in pending.remove(&key).unwrap().replies {
+                    let _ = waiter.send(result.clone());
+                }
                 continue;
             }
-            Some(job)=demand.recv(),if room=>job,
+            _=std::future::ready(()),if room && held.is_some()=>held.take().unwrap(),
+            Some(job)=demand.recv(),if held.is_none()=>job,
             Some(job)=prefetch.recv(),if room=>job,
             else=>break,
         };
-        if let Some(probe) = &job.trace {
-            probe.dequeue();
-        }
         let (ir, key) = job
             .function
             .keys(workers.compiler.identity(), workers.backend.identity());
+        if !room && !pending.contains_key(&key) {
+            held = Some(job);
+            continue;
+        }
+        if let Some(probe) = &job.trace {
+            probe.dequeue();
+        }
         if let Some(waiters) = pending.get_mut(&key) {
             if let Some(probe) = &job.trace {
                 probe.source(Source::Joined);
             }
+            if job.priority == Priority::Demand
+                && let Some(promote) = &waiters.promote
+            {
+                promote.store(true, Relaxed);
+            }
             workers.stats.joined.fetch_add(1, Relaxed);
-            waiters.push(job.reply);
+            waiters.replies.push(job.reply);
             continue;
         }
-        pending.insert(key, vec![job.reply]);
+        let promote =
+            (job.priority == Priority::Prefetch).then(|| Arc::new(AtomicBool::new(false)));
+        pending.insert(
+            key,
+            Pending {
+                replies: vec![job.reply],
+                promote: promote.clone(),
+            },
+        );
         let w = workers.clone();
         let task = tasks.spawn(async move {
-            let work = w.materialize(job.function, job.priority, ir, key, job.trace);
+            let work = w.materialize(job.function, promote, ir, key, job.trace);
             match timeout(w.cfg.timeout, work).await {
                 Ok(Ok(bytes)) => Ok(bytes),
                 Ok(Err(err)) => Err(format!("{err:#}").into()),
@@ -316,7 +347,7 @@ impl Workers {
     async fn materialize(
         &self,
         f: Function,
-        p: Priority,
+        promote: Option<Arc<AtomicBool>>,
         slot: crate::IrSlot,
         key: Key,
         trace: Trace,
@@ -358,7 +389,13 @@ impl Workers {
         self.stats.compiles.fetch_add(1, Relaxed);
         let ir = {
             let _compile = Stage::start(&trace, |s| &mut s.compiler_ns);
-            self.compiler.compile(f.clone(), p).await?
+            // A demand may have joined during either lookup or while
+            // validating stale IR. Never restart an already dispatched job.
+            let priority = match promote {
+                Some(flag) if !flag.load(Relaxed) => Priority::Prefetch,
+                _ => Priority::Demand,
+            };
+            self.compiler.compile(f.clone(), priority).await?
         };
         {
             let _write = Stage::start(&trace, |s| &mut s.cache_write_ns);

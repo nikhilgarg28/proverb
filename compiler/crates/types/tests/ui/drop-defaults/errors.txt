@@ -1,0 +1,18 @@
+error[P0259]: a `Drop` implementation is for `All` at the type's own parameters
+ --> app/main.prvb:2:15
+  |
+2 | impl Drop for All { fn drop(&mut self) { } }
+  |               ^^^ `All` names other arguments
+  |
+  = every value of a type is dropped by the same `drop`, so it is written for the type's parameters, in order, each with exactly the bounds the type declares
+help: write the implementation's parameters and bounds as `All` declares them
+
+error[P0259]: a `Drop` implementation is for `Tail` at the type's own parameters
+ --> app/main.prvb:5:18
+  |
+5 | impl<X> Drop for Tail<X> { fn drop(&mut self) { } }
+  |                  ^^^^^^^ `Tail<X>` names other arguments
+  |
+  = every value of a type is dropped by the same `drop`, so it is written for the type's parameters, in order, each with exactly the bounds the type declares
+help: write the implementation's parameters and bounds as `Tail` declares them
+

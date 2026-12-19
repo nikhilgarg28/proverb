@@ -9,7 +9,7 @@ fn both<T: ?Discard>(x:T,a:bool,b:bool)->(r:T)
     let mut a=a;
     while a && b { a=false; }
     prove(a === false || b === false); //~ error[P0312]: cannot prove `(a === false || b === false)`
-    rewrite same<ModelOf<T>>(x,x) => x === x using h;
+    rewrite same<ModelOf<T>>(x,x) => x === x by h;
     x
 }
 fn either<T: ?Discard>(x:T,a:bool,b:bool)->(r:T)
@@ -19,7 +19,7 @@ fn either<T: ?Discard>(x:T,a:bool,b:bool)->(r:T)
     let mut b=b;
     while a || b { a=false; b=false; }
     prove(a === false && b === false);
-    rewrite same<ModelOf<T>>(x,x) => x === x using h;
+    rewrite same<ModelOf<T>>(x,x) => x === x by h;
     x
 }
 fn mixed<T: ?Discard>(x:T,flag:bool,limit:u32)->(r:T)
@@ -28,7 +28,7 @@ fn mixed<T: ?Discard>(x:T,flag:bool,limit:u32)->(r:T)
     let mut count=0u32;
     while flag && count < limit { count=limit; }
     prove(flag === false || limit <= count);
-    rewrite same<ModelOf<T>>(x,x) => x === x using h;
+    rewrite same<ModelOf<T>>(x,x) => x === x by h;
     x
 }
 fn main()->u32 {

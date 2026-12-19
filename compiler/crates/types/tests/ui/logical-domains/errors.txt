@@ -1,0 +1,21 @@
+error[P0200]: expected `<Other as Model>::M`, found `<Pair as Model>::M`
+ --> app/main.prvb:7:54
+  |
+7 | logic fn wrong(p: ModelOf<Pair>) -> ModelOf<Other> { p }
+  |                                     -------------- the function returns `<Other as Model>::M`
+  |                                                      ^ this is `<Pair as Model>::M`
+
+error[P0200]: expected `<Other as Model>::M`, found `<Pair as Model>::M`
+ --> app/main.prvb:9:29
+  |
+9 |     let q: ModelOf<Other> = p;
+  |            -------------- annotated as `<Other as Model>::M`
+  |                             ^ this is `<Pair as Model>::M`
+
+error[P0200]: expected `A`, found `B`
+  --> app/main.prvb:14:78
+   |
+14 | logic fn bad<A: Logical + Copy, B: Logical + Copy>(f: A -> B, x: B) -> B { f(x) }
+   |                                                                              ^ this is `B`
+   |                                                                              - the function's parameter type
+

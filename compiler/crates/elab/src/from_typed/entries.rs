@@ -1,22 +1,26 @@
 //! The entries of a contract that are values (`fn.contract.entries`).
 use super::*;
 
+/// A `needs` or `gives` entry that is a value: an ordinary parameter
+/// or part of the result, erased only when its type is. A
+/// proposition is not.
+pub(super) fn value_entry(d: &t::TypedDecl, ty: t::TyId) -> bool {
+    !t::is_evidence(&d.tys, ty)
+        && !matches!(
+            d.ty(ty),
+            t::Ty::Arrow { .. }
+                | t::Ty::Nat
+                | t::Ty::IntLogic
+                | t::Ty::Prop
+                | t::Ty::Proof(_)
+                | t::Ty::Snap(_)
+                | t::Ty::Infer
+        )
+}
+
 impl Types<'_> {
-    /// A `needs` or `gives` entry that is a value: an ordinary parameter
-    /// or part of the result, erased only when its type is. A
-    /// proposition is not.
     pub(super) fn value_entry(&self, ty: t::TyId) -> bool {
-        !t::is_evidence(&self.d.tys, ty)
-            && !matches!(
-                self.d.ty(ty),
-                t::Ty::Arrow { .. }
-                    | t::Ty::Nat
-                    | t::Ty::IntLogic
-                    | t::Ty::Prop
-                    | t::Ty::Proof(_)
-                    | t::Ty::Snap(_)
-                    | t::Ty::Infer
-            )
+        value_entry(self.d, ty)
     }
 
     /// Whether `ty` is the unit, which a call supplies when its entry is

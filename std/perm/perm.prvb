@@ -96,6 +96,12 @@ pub struct Share<C: ?Discard + Charter, asset: Asset<C>, stake: C> {
     _seal: (),
 }
 
+impl<C: ?Discard + Charter, asset: Asset<C>, stake: C> Fungible for Share<C, asset, stake> {
+    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) {
+        _
+    }
+}
+
 impl<C: ?Discard + Charter, prior: Asset<C>, old: C> Share<C, prior, old> {
     #[attr(Erase)]
     pub trusted "Create supplies a fresh asset"

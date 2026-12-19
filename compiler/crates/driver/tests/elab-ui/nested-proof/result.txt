@@ -1,0 +1,8 @@
+exit: 1
+error[P0200]: this proof does not establish the stated proposition
+  --> example/main.prvb:10:44
+   |
+10 |             prove(x === Reading::Empty) by h;
+   |                                            ^ here
+help: Check that the proof after `by` proves the proposition inside `prove`.
+

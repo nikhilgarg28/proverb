@@ -516,11 +516,15 @@ pub fn load(
     protected: &mut Vec<PathBuf>,
     package: Option<PackageInput<'_>>,
 ) -> Result<Loaded> {
-    load_in(options, timings, protected, package, None)
+    load_in(options, timings, protected, package, None, None)
 }
 
 #[derive(Default)]
 pub struct FrontendSession {
+    growth: proverb_core::generics::chapter13::GrowthSession,
+    // TypedDecl owns its local terms. The cache rechecks the target
+    // context, numbered namespace and dependencies even after a reset.
+    pub(super) bodies: crate::cache::SessionBodies,
     pub(super) terms: Option<proverb_store::terms::Store>,
     elaboration: proverb_elab::from_typed::ElaborationCache,
 }
@@ -534,7 +538,8 @@ pub fn load_in(
     timings: &mut Timings,
     protected: &mut Vec<PathBuf>,
     package: Option<PackageInput<'_>>,
-    session: Option<(&crate::testing::HarnessOptions, &mut FrontendSession)>,
+    mut session: Option<(&crate::testing::HarnessOptions, &mut FrontendSession)>,
+    sibling: Option<&mut proverb_core::generics::chapter13::GrowthSession>,
 ) -> Result<Loaded> {
     if options.core {
         let path = &options.paths[0];
@@ -671,10 +676,12 @@ pub fn load_in(
         flags.launch_roots(&report_wrappers, &resolved.world)
     });
     let requests = (!roots.is_empty() && prefix.is_some()).then(proverb_work::Requests::default);
+    if let (Some(cache), Some((_, state))) = (cache.as_mut(), session.as_mut()) {
+        cache.begin_session(&mut state.bodies);
+    }
     let export = |prefix: &proverb_types::TypesPrefix, cache| {
-        // With no subscriber the ordered reducer can compare the same
-        // inputs directly, without allocating or populating worker slots.
-        let Some((priorities, (_, state))) = requests.as_ref().zip(session.as_ref()) else {
+        // A one-shot build has no future revision to consume these results.
+        let Some((_, state)) = session.as_ref() else {
             let (checked, reuse) = proverb_types::check_for_export(
                 prefix,
                 &resolved,
@@ -684,16 +691,35 @@ pub fn load_in(
             );
             return (proverb_elab::from_typed::Exported::from(checked), reuse);
         };
+        let launch = std::sync::OnceLock::new();
         let stream = proverb_types::ExportRequests {
-            priorities,
+            priorities: requests.as_ref(),
             indexed: Some(&|ids| {
-                for &(file, node) in &roots {
-                    if let Some(key) = ids.of(file, node) {
-                        priorities.add(key, proverb_work::Priority::Launch);
-                    }
+                let Some(priorities) = &requests else { return };
+                let keys = launch.get_or_init(|| {
+                    roots
+                        .iter()
+                        .filter_map(|&(file, node)| ids.of(file, node))
+                        .collect::<std::collections::HashSet<_>>()
+                });
+                for &key in keys {
+                    priorities.add(key, proverb_work::Priority::Launch);
                 }
             }),
-            ready: &|_, _| {},
+            ready: &|slot, _| {
+                let Some(priorities) = &requests else { return };
+                let keys = launch.get().expect("roots indexed before typing");
+                // Only follow one edge from the original roots. A pull must
+                // never depend on which worker happened to finish first.
+                if keys.contains(&slot.key) {
+                    let mut seen = std::collections::HashSet::new();
+                    for key in slot.callees() {
+                        if !keys.contains(&key) && seen.insert(key) {
+                            priorities.add(key, proverb_work::Priority::Launch);
+                        }
+                    }
+                }
+            },
         };
         state.elaboration.export(
             stream,
@@ -704,7 +730,7 @@ pub fn load_in(
             cache,
         )
     };
-    let checked = if let Some(cache) = cache.as_ref().filter(|_| frontend_key.is_some()) {
+    let checked = if let Some(cache) = cache.as_mut().filter(|_| frontend_key.is_some()) {
         let (checked, reuse) = timings.measure("typecheck", || {
             if let Some(prefix) = &prefix {
                 return export(&prefix.types, Some((cache, options.verify_incremental)));
@@ -753,6 +779,14 @@ pub fn load_in(
             reuse.signatures.recomputed,
         );
         timings.reuse("typed-body", reuse.bodies.reused, reuse.bodies.recomputed);
+        if let (Some(next), Some((_, state))) = (reuse.resident, session.as_mut()) {
+            timings.stages.push(serde_json::json!({
+                "stage": "resident-bodies", "ms": 0.0, "hits": next.hits,
+                "retained_bytes": next.bytes, "source_bytes": next.source_bytes(),
+                "signature_hits": next.signature_hits,
+            }));
+            cache.end_session(&mut state.bodies, next);
+        }
         checked
     } else {
         timings.measure("typecheck", || match &prefix {
@@ -764,7 +798,8 @@ pub fn load_in(
         })
     };
     if checked.exported_functions() != 0 {
-        timings.reuse("typed-export", 0, checked.exported_functions());
+        let hits = checked.reused_exports();
+        timings.reuse("typed-export", hits, checked.exported_functions() - hits);
     }
     if options.types {
         print!("{}", checked.dump(&resolved));
@@ -857,9 +892,9 @@ pub fn load_in(
         Some(timings.measure("std-load", || crate::sysroot::load(options.target))?)
     };
     let mut fresh = None;
-    let (terms, mut replay) = match session {
-        Some((_, s)) => (&mut s.terms, Some(&mut s.elaboration)),
-        None => (&mut fresh, None),
+    let (terms, mut replay, growth_session) = match session {
+        Some((_, s)) => (&mut s.terms, Some(&mut s.elaboration), Some(&mut s.growth)),
+        None => (&mut fresh, None, None),
     };
     let st = terms.get_or_insert_with(|| {
         library
@@ -977,14 +1012,37 @@ pub fn load_in(
         let (hits, misses) = cache.counts();
         timings.reuse("elaborated-decl", hits, misses);
         timings.stages.push(serde_json::json!({
-            "stage": "elaboration-ready", "ms": 0.0, "jobs": cache.streamed()
+            "stage": "elaboration-ready", "ms": 0.0, "jobs": cache.streamed(),
+            "fresh": cache.early(), "environment_reused": cache.environment_reused()
         }));
     }
     // The language rejects unbounded instantiation even for an
     // unreachable function or a profile using shared bodies.
-    if let Some(growth) = timings.measure("generic-growth", || {
-        proverb_core::generics::chapter13::growing_call(&program)
-    }) {
+    let tracked = growth_session.is_some() || sibling.is_some();
+    let (growth, reused) = timings.measure("generic-growth", || match (growth_session, sibling) {
+        (Some(session), peer) => session.check_with(&program, peer),
+        (None, Some(batch)) => batch.check(&program),
+        (None, None) => (
+            proverb_core::generics::chapter13::growing_call(&program),
+            false,
+        ),
+    });
+    if tracked {
+        timings.reuse(
+            "finite-instantiation",
+            usize::from(reused),
+            usize::from(!reused),
+        );
+    }
+    if reused
+        && options.verify_incremental
+        && timings.measure("verify-growth", || {
+            proverb_core::generics::chapter13::growing_call(&program).is_some()
+        })
+    {
+        return Err(Failure::mismatch("generic growth"));
+    }
+    if let Some(growth) = growth {
         let (file, d) = proverb_elab::diagnostics::growth(growth, &origins, &resolved)?;
         report_source(&resolved, file as usize, &d, options.json);
         return Err(Failure::reported());
