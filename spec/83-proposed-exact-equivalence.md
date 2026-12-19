@@ -1,7 +1,7 @@
 # 83. Proposed: exact equivalence (RFC 0083)
 
 **Every rule in this chapter is from
-[RFC 0083](../design/rfcs/0083-exact-equivalence.md), a draft.** None is
+[RFC 0083](../design/rfcs/0083-exact-equivalence.md), proposed.** None is
 accepted or implemented. It depends on RFC 0063 (accepted, not yet on
 main). On acceptance `gen.std.logical.refl`, `gen.std.exact-equiv` and
 its helper and `gen.derive.exact-equiv` join chapter 7, the `Equiv` row of `gen.std.logical` gains "named by `refl`",
