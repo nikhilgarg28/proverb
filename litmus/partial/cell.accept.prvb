@@ -1,0 +1,9 @@
+//~ question: May exclusive ownership change views?
+//~ spec: partial.cell
+//~ rfc: 0076
+
+use std::mem::{Ptr, PointsTo, open_cell};
+use std::partial::Slot;
+logic fn f(p: Ptr<u32>) needs(PointsTo<u32>(p.addr, 1)) gives(PointsTo<Slot<u32>>(p.addr, 1)) {
+    open_cell<Slot<u32>, u32>(p)
+}

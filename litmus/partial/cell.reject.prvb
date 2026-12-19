@@ -1,0 +1,9 @@
+//~ question: May a read fraction change the stored type?
+//~ spec: partial.cell
+//~ rfc: 0076
+
+use std::mem::{Ptr, PointsTo, open_cell, Frac};
+use std::partial::Slot;
+logic fn f(p: Ptr<u32>) needs(PointsTo<u32>(p.addr, Frac::half())) gives(PointsTo<Slot<u32>>(p.addr, 1)) {
+    open_cell<Slot<u32>, u32>(p) //~ error[P0224]: the fraction must be one
+}

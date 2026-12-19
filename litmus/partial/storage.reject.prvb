@@ -1,0 +1,9 @@
+//~ question: May empty storage be borrowed as a live value?
+//~ spec: partial.storage
+//~ rfc: 0076
+
+use std::mem::{Ptr, Uninit, cell_ref};
+fn read(x: &u32) -> u32 { x }
+fn f(p: Ptr<u32>) -> u32 needs(&Uninit<u32>(p.addr)) {
+    read(&cell_ref<u32, 1>(p)) //~ error[P0224]: initialized storage is required
+}

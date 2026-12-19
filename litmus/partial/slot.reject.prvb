@@ -1,0 +1,9 @@
+//~ question: May an empty slot be read?
+//~ spec: partial.slot
+//~ rfc: 0075
+
+use std::partial::Slot;
+fn f() -> u32 {
+    let mut s: Slot<u32> = Slot::Empty;
+    s.take() //~ error[P0312]: the slot is empty
+}

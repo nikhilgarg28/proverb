@@ -1,0 +1,12 @@
+//~ question: May another file name a private field of the companion?
+//~ spec: partial.partible
+//~ rfc: 0075
+
+// file: app/owner.prvb
+use std::partial::Partible;
+#[derive(Partible)]
+pub(mod) struct Seal { key: u32 }
+// file: app/client.prvb
+fn f(p: &mut std::partial::Partial<Seal>) {
+    let k = &p.key; //~ error[P0204]: visible only
+}
