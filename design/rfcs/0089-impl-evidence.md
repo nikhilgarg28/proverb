@@ -1,6 +1,6 @@
 # RFC 0089: Elaboration names the implementation evidence; Core only checks it
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/impl-evidence.md
 - **Supersedes:** none
 
@@ -17,22 +17,23 @@ is resolution, and it runs in the checker, which the owner decided on
 This RFC moves that search out of Core. Elaboration writes, for every
 trait requirement Core checks, the *evidence* that meets it: which
 implementation, at which type and index arguments, with the evidence of
-that implementation's own bounds; or which bound in scope; or which
-built-in class. Core checks each piece of evidence by substitution and
+that implementation's own bounds; or which bound in scope. Core checks each piece of evidence by substitution and
 equality only. It never matches an implementation head against a type,
 and the functions that do so leave the checker.
 
-The type checker already computes this evidence (`ImplRef` in the typed
-tree: `Callee.impls`, `ImplDecl.where_impls`, `ImplDecl.super_impls`).
-Elaboration lowers it instead of dropping it.
+The type checker already finds this evidence to type the program, and
+records part of it (`ImplRef` in the typed tree: `Callee.impls`,
+`ImplDecl.where_impls`). Elaboration lowers that record, and computes
+what it lacks, instead of dropping it.
 
 The RFC also carries a small change to RFC 0044's sizes, which the owner
 chose on 2026-12-19 15:38Z: a logical type in an implementation head
 counts as one name plus the type parameters its term names.
 
 Accepting it authorizes: a Core syntax change (evidence on calls, trait
-value constructions, bounded type instances and
-implementations, and a name on each implementation); the checker rule
+value constructions, bounded type instances, implementations and
+projections at concrete receivers; substitutions that carry evidence;
+and a name on each implementation); the checker rule
 `core.check.evidence` and revisions of `core.check.trait`,
 `core.check.call`, `core.check.instance`, `core.check.impl`,
 `core.ty.assoc` and `core.any.construct`; the elaboration rule
@@ -81,98 +82,147 @@ Evidence that `X: I<B..; t..>` holds is one of:
 ```
 e ::= impl m <T..; u..> (e..)     an implementation by name
     | bound a I <B..; t..> via p   a bound in scope, through supertraits
-    | builtin I T                  a class the compiler provides
 ```
 
 - `impl m <T..; u..> (e..)`: the implementation named `m`, its type
-  parameters at `T..`, its logical indices at `u..`, and `e..` the evidence
-  of its bounds, one for each bound of each of its type parameters in
-  declaration order (as `ImplRef::Impl` lists them).
-- `bound a I <B..; t..> via p`: the bound `a: J<..>` the declaration in
-  scope gives its type parameter `a` (or an associated type of one), and
-  the path `p` of supertraits from `J` to `I` (empty when `J` is `I`).
-- `builtin I T`: a tuple's classes, a tuple scope (RFC 0030), a closure
-  type's trait (RFC 0024): the cases `ImplRef::Builtin` covers.
+  parameters at `T..`, all its logical indices at `u..`, and `e..` the
+  evidence of its requirements: first each bound of each of its type
+  parameters in declaration order, then each of its `where` bounds on
+  other types in order.
+- `bound a I <B..; t..> via p`: a bound `a: J<..>` that the declaration
+  in scope gives its type parameter `a` (or an associated type of one),
+  and the path `p` of supertraits from `J` to `I`, empty when `J` is `I`.
 
-Implementations get names. Elaboration names each the way it names
-functions (its source path, unique in the program), and Core rejects two
-implementations of one name.
+Implementations get names. Elaboration names each by its source path,
+unique in the program, and Core rejects two implementations of one name
+(G5).
+
+Requirements the type checker meets by a class the compiler provides
+(`ImplRef::Builtin`: a tuple's classes, a tuple scope, a closure type's
+trait) carry no evidence. Those that are Copy or Discard are checked by
+Core's class rules, as today; the others are refused by elaboration, as
+they are today (G7).
+
+### Canonical evidence
+
+A requirement on a type parameter, or on an associated type of one, is
+met only by `bound` evidence: `impl` evidence is rejected there, even
+for a blanket implementation that would apply (a derived trait's, for
+example). And the dictionary of `bound a I .. via p` is `a`'s one
+dictionary variable for `I`, as today, whatever the path: the path is
+checked, not used. With the overlap test of `core.check.impl`, which
+stays, this makes evidence canonical: every requirement has at most one
+dictionary, whichever evidence elaboration wrote, so no proof depends on
+the choice (G6).
+
+### Substitution carries evidence
+
+Core substitutes types for type parameters in many places: a callee's
+signature at a call, an implementation's members at its receiver, a
+supertrait at an implementation's type, a struct's fields and an enum's
+variants at type arguments, their classes, shapes and models, and the
+dictionaries and associated types `type_terms` builds. Today each such
+substitution is a list of types, and a projection it creates at a
+concrete receiver is resolved by searching.
+
+Here a substitution is a list of types each with the evidence of the
+parameter's bounds, `a := (T, e..)`, and the evidence moves with the
+type: substituting it into `bound a I .. via p` gives `e` followed along
+`p` (the supertrait evidence an implementation carries, below), and
+substituting it into `a::N` (`<a as I>::N`) gives `<T as I>::N[e]`.
+Every place above takes its evidence from where the substitution comes
+from: a call's evidence, an implementation's own (below), a type
+instance's, a trait value's.
+
+### Associated types
+
+An associated type at a receiver that is not a type parameter or an
+associated type of one is written with its evidence,
+`<X as I<B..>>::N[e]`. With `e = impl m <T..; u..> (..)`, it is `m`'s
+definition of `N` at `T..` and `u..`; with `e` a bound, it stays
+abstract as `a::N` does. That is normalization, and the only one: Core
+normalizes associated types by their evidence and never by a search.
+Normalization ends: each step goes from `<X as I>::N[e]` to a definition
+of an implementation the founded check accepts, below its head
+(`core.check.impl.founded.assoc`), and a `seen` guard stays, as in
+today's `norm_in`. Type equality is equality after this normalization;
+evidence itself takes no part in it, being canonical. Associated types
+with their own logical arguments (`I::N<T, U..; u..; t..>`) carry
+evidence the same way (G4).
+
+A Core example that writes a concrete projection, such as
+`litmus-chapter13/trait-members-an-associated-type-is-the-implementation-s.accept.core`,
+keeps its outcome with its evidence written. The build updates the
+corpus's Core files to the new syntax; no verdict changes.
 
 ### What carries evidence
-
-Each place where Core checks today that a bound holds now carries its
-evidence, in the order the declaration lists the bounds:
 
 | Where | Evidence for |
 |---|---|
 | A call `f<T..; t..>` | each bound of `f`'s type parameters at `T..`, and for a trait member `I::m` the receiver's `Self: I<..>` first |
 | A trait value construction (`core.any.construct`) | each bound of each binder at its witness type |
-| An implementation | each supertrait of its trait, each `where` bound of its trait, each bound required of an associated type it gives |
-| A type instance `S<T..>` of a struct or enum with bounds | each bound of `S`'s type parameters at `T..` |
+| An implementation `m` | each supertrait of its trait at `m`'s head, and each bound its trait requires of an associated type `m` gives |
+| A type instance `S<T..>` of a struct or enum with bounds | each bound of `S`'s type parameters at `T..` (G3) |
+| A projection at a concrete receiver | `<X as I>::N[e]`, the receiver's `X: I` |
 
-An associated type of a type parameter, `a::N` or `<a as I>::N`, keeps
-the form it has now and needs no evidence: the bound in scope is its
-evidence, as today. Elaboration writes no associated type at any other
-receiver: it writes the type the implementation defines, which the type
-checker already knows (G4). Core still meets such a projection inside its
-own work, when a call substitutes a type for a parameter in the callee's
-signature; it resolves it from the evidence that came with the type.
+An implementation `m` is checked under its own evidence: `Self: I` at
+its head is `impl m <a..; i..> (bound ..)`, its parameters standing for
+themselves and its requirements met by its own bounds. Its members'
+signatures, its defaults and its associated types are checked with
+`Self` at its head and that evidence. The supertrait evidence it carries
+is what `bound a I .. via p` follows when a caller's evidence for `a` is
+`impl m ..`.
 
 ### Checking evidence
 
-`core.check.evidence`: evidence proves `X: I<B..; t..>` under the
-declarations in scope when
+`core.check.evidence`: under the declarations in scope, evidence proves
+`X: I<B..; t..>`, with bindings `N = U..`, when
 
-- `impl m <T..; u..> (e..)`: `m` implements `I`; its head with its
-  parameters at `T..` and its indices at `u..` is `X, B..` and its trait
-  indices are `t..`, as types and terms are equal today (after
-  resolving the associated types the substitution makes, by their evidence); its index constraints
-  hold; and each `e` proves the matching bound of `m` with `T..`
-  substituted.
-- `bound a I .. via p`: `a` has a bound `a: J<..>` in scope, `p` is a
-  path of supertraits from `J` to `I`, and the bound at the end of the
-  path, instantiated along it, is `I<B..; t..>`.
-- `builtin I T`: `T` has the class by the existing rule for it.
+- `impl m <T..; u..> (e..)`: the receiver isn't a type parameter or an
+  associated type of one; `m` implements `I`; its head with its
+  parameters at `T..` and its indices at `u..` is `X, B..`, and its trait
+  indices are `t..`; its index constraints hold; each of `e..` proves the
+  requirement of `m` it stands for, at `T..`, with that substitution
+  carrying `e..`; and each binding `N = U` is `m`'s definition of `N`
+  there.
+- `bound a I .. via p`: `a` has a bound `a: J<..>` in scope; `p` is a
+  path of supertraits from `J` to `I`, and the bound at its end,
+  instantiated along it, is `I<B..; t..>`; and each binding `N = U`
+  follows from the bindings in scope, as today.
 
-That is a finite check per piece of evidence, by substitution and the
-equality Core already has. No implementation head is matched against a
-type; nothing is chosen.
+Each piece of evidence is checked once, by substitution and the equality
+above; checking ends with the size of the evidence. No implementation
+head is matched against a type; nothing is chosen.
 
-Where today Core finds a dictionary (`witness_of`) or an associated type
-(`norm_ty`) by searching, it reads it off the evidence: the dictionary of
-`impl m <T..> (e..)` is `m`'s witness with its parameters' logical
-variables replaced by the images of `T..` and its bounds' dictionaries by
-those of `e..`; when a call substitutes `T` for a type parameter `a`,
-the evidence for `a`'s bounds goes with it, so that `a::N` in the callee's
-signature becomes the definition of `N` in the implementation the
-evidence names, at its arguments.
-
-### Coherence stays
-
-The overlap test of `core.check.impl` stays: two implementations of one
-trait whose heads unify are still rejected, once per program. It is a
-check of declarations, not a search, and it keeps evidence canonical:
-any two pieces of evidence for one requirement name the same
-implementation, so the dictionaries they give are equal and no proof
-depends on which one elaboration wrote.
+The dictionary of `impl m <T..; u..> (e..)` is `m`'s witness with its
+parameters' logical variables at the images of `T..`, its indices at
+`u..` and its bounds' dictionaries those of `e..`.
 
 ### Elaboration
 
-`elab.evidence`: elaboration lowers each `ImplRef` of the typed tree to
-evidence, and writes evidence at every place the table lists. It writes
-the type an associated type at a concrete receiver stands for, never the
-projection. Evidence the typed
-tree does not give (a type instance of a bounded struct, the bounds of
-an associated type an implementation gives) is computed in elaboration
-by the type checker's solver, which already finds it to type the
-program.
+`elab.evidence`: elaboration writes the evidence for every place in the
+table. The typed tree gives part of it today (`ImplRef` in
+`Callee.impls` and `ImplDecl.where_impls`), but not all: `ImplRef::Bound`
+carries no supertrait path and `ImplRef::Impl` only the opaque indices,
+and the typed tree records no evidence for supertraits of
+implementations, type instances, trait values or projections.
+Elaboration computes what is missing with the type checker's solver,
+which already finds it to type the program, and the type checker may
+record more of it (a build choice). Elaboration also stops refusing a
+bound met through a supertrait in logic
+(`elab/src/from_typed/logic.rs`), which evidence makes checkable.
 
 ### Erasure and the evaluator
 
-Erasure monomorphizes by evidence: a call's evidence names the
-implementation each trait member resolves to at the call's types, so
-`impl_at_types` goes. The Lean evaluator (`Run.lean`) dispatches the
-same way.
+Erasure and the Lean evaluator dispatch by evidence. A frame of a
+generic function holds, beside its type arguments, their evidence; a
+trait member call in its body names `bound a I .. via p`, which the
+frame's evidence for `a`, followed along `p`, turns into
+`impl m <T..> (..)`, and `m` names the function. Erasure monomorphizes
+the same way and normalizes projections by evidence. The sites are
+Rust `erase/src/chapter13/ty.rs` (`impl_at`, `norm`, `fixed`) and
+`body.rs`, and Lean `Run.lean` and `Erase.lean`; none searches after
+this.
 
 ### Proof search
 
@@ -190,43 +240,54 @@ model function `a::model_of`. Its other names and its logical variables
 count nothing. So `LG<T>`, written `LG T::model`, has size 2 and mentions
 `T`, and `impl<T: Tr> Tr for LG<T>` meets the rule as `Wrap<T>` does.
 The check that every parameter of an implementation occurs in its head
-reads logical types the same way. Built in Rust and Lean on 2026-12-19
-(not yet pushed); its unit tests pass.
+reads logical types the same way.
+
+This is what the owner chose (G1), and it is coarser than the type
+checker's sizes: `LG<List<T>>` has size 2 here and 3 there. With Core no
+longer searching, its founded check no longer guards a search of its
+own; it guards normalization by evidence, and it must accept what the
+type checker accepts, or a correct program fails in Core. Counting each
+constant in the term as a name too (`LG<List<T>>` size 3) agrees with
+the type checker except where an index term holds a constant. G1a asks
+whether to refine G1 that way. The rule as chosen is built in Rust and
+Lean on the RFC 0084 build (not yet pushed), with unit tests.
 
 ## Rules
 
 | Rule | Examples |
 |---|---|
-| `core.check.evidence` | `litmus/impl-evidence/generic-logical-supertrait.accept.prvb`, `litmus/impl-evidence/derived-generic-logical-relations.accept.prvb`, `litmus/impl-evidence/bound-through-supertrait.accept.prvb`, `litmus/impl-evidence/concrete-call-bound.accept.prvb`, `litmus/impl-evidence/missing-implementation.reject.prvb` |
+| `core.check.evidence` | `litmus/impl-evidence/generic-logical-supertrait.accept.prvb`, `litmus/impl-evidence/derived-generic-logical-relations.accept.prvb`, `litmus/impl-evidence/bound-through-supertrait.accept.prvb`, `litmus/impl-evidence/diamond-bounds.accept.prvb`, `litmus/impl-evidence/concrete-call-bound.accept.prvb`, `litmus/impl-evidence/binding-by-evidence.accept.prvb`, `litmus/impl-evidence/missing-implementation.reject.prvb` |
 | `core.check.trait` | `litmus/impl-evidence/generic-logical-supertrait.accept.prvb`, `litmus/impl-evidence/derived-generic-logical-relations.accept.prvb` |
 | `core.check.call` | `litmus/impl-evidence/concrete-call-bound.accept.prvb`, `litmus/impl-evidence/missing-implementation.reject.prvb` |
-| `core.ty.assoc` | `litmus/impl-evidence/associated-type-by-evidence.accept.prvb` |
-| `core.check.impl.founded` | `litmus/impl-evidence/generic-logical-supertrait.accept.prvb` |
+| `core.check.instance` | `litmus/impl-evidence/bounded-struct-instance.accept.prvb` |
+| `core.ty.assoc` | `litmus/impl-evidence/associated-type-by-evidence.accept.prvb`, `litmus/impl-evidence/binding-by-evidence.accept.prvb` |
+| `core.check.impl.founded` | `litmus/impl-evidence/generic-logical-supertrait.accept.prvb`, `litmus/impl-evidence/logical-head-growing-bound.reject.prvb` |
 | `elab.evidence` | `litmus/impl-evidence/concrete-call-bound.accept.prvb`, `litmus/impl-evidence/associated-type-by-evidence.accept.prvb` |
 
-The source examples show programs that must check end to end. Run on
-2026-12-19 with the RFC 0084 build plus the sizing change and a probe of
-the rejected alternative (term matching in Core): the five accept cases
-check there; on that build without the probe, the two generic logical
-ones fail in Core. `missing-implementation.reject` reports P0300 ("could
-not find yet") today, a type checker gap; the RFC expects the type
-checker's P0225. Core-level
-rejections, evidence a correct elaborator never writes, are Lean
-`CoreSpecKernelTests` cases exported to `litmus-chapter13/` in the build:
-evidence naming an implementation of another trait; at arguments that do
-not give the required head; with a missing or wrong bound evidence; a
-`bound` with no such bound in scope or a broken supertrait path; a call,
-trait value or bounded type with too few pieces; two implementations of
-one name; an associated type written at a concrete receiver.
-Rejections of `core.check.trait`, `core.ty.assoc` and
-`core.check.impl.founded` are of the same kind (a program elaboration
-would not produce) and are Core cases; `elab.evidence` has no source
-rejection, since a program the type checker accepts always has its
-evidence. `core.check.impl.founded`'s existing rejection fixtures keep
-their outcomes.
-`core.check.instance`, `core.check.impl` and `core.any.construct` change
-only in where their bounds' evidence comes from; their existing examples
-keep their outcomes.
+The source examples are programs that must check end to end; most
+already do today, and they guard the build against regressions. The two
+generic logical ones fail in Core today; they passed on 2026-12-19 only
+on the RFC 0084 build with the sizing change and a probe of the rejected
+alternative (term matching in Core), so nothing yet shows this design
+working. `missing-implementation.reject` is the type checker's
+rejection, and today reports P0300 ("could not find yet"), a type
+checker gap; the RFC expects P0225. A program the type checker accepts
+always has its evidence, so `elab.evidence` and the evidence rules have
+no other source rejection.
+
+Their rejections are Core cases, evidence a correct elaborator never
+writes, added as Lean `CoreSpecKernelTests` cases exported to
+`litmus-chapter13/` in the build: evidence naming an implementation of
+another trait; at arguments that do not give the required head; with a
+missing or wrong requirement's evidence; `impl` evidence at a type
+parameter (a blanket implementation); a `bound` with no such bound in
+scope or a broken supertrait path; a binding the evidence does not give;
+a call, trait value, type instance or implementation with too few
+pieces; two implementations of one name; a projection at a concrete
+receiver without evidence. `core.check.impl` and `core.any.construct`
+change only in where their bounds' evidence comes from; their existing
+examples keep their outcomes, and the corpus's Core files gain the new
+syntax with no verdict changed.
 
 ## Interactions
 
@@ -263,11 +324,20 @@ MIR, by contrast, still resolves impls during codegen (`Instance::resolve`).
 
 ## Unresolved questions
 
+A fresh adversarial review on 2026-12-19 found 14 problems in the first
+draft. The main ones (type equality still searched through
+normalization; evidence was not canonical under bounds and diamonds;
+bindings were unchecked; the first G4 reversed a Core example) are fixed
+above by substitutions that carry evidence, normalization by evidence,
+the canonical-evidence rules and the binding clause. Its point on sizes
+is G1a.
+
 The decisions are in [issues/impl-evidence.md](../../issues/impl-evidence.md).
 
 Build sequence: (1) Lean `CoreSpec`: evidence syntax, `checkEvidence`,
-every site in the table, `implAt`/`implMatch`/`witnessOf` search removed
-from the checker and `Run.lean`, kernel test cases including the
+substitutions with evidence, normalization by evidence, every site in
+the table, `implAt`/`implMatch`/`witnessOf` search removed from the
+checker, `Run.lean` and `Erase.lean`, kernel test cases including the
 rejections above; (2) Rust Core to match, compared against Lean on the
 `litmus-chapter13` corpus; (3) elaboration lowers `ImplRef` and computes
 the evidence the typed tree lacks; (4) erasure by evidence; (5) the RFC
