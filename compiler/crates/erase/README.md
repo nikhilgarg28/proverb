@@ -29,6 +29,10 @@ its slot. Calls, member thunks and function pointer types must all follow
 this convention. Exclusive tuples still split only at the outer level.
 
 Permission state and proof-field invariants are checked before erasure.
+A Core `absurd` carries a checked proof of False at that program point.
+Erasure preserves it as `Stmt::Unreachable`. Explicit aborts and defensive
+fallbacks retain `Stmt::Abort`. The Lean erasure and interpreter distinguish
+these exits in the same way.
 Unit, empty structs, all-erased structs and arrays of zero-sized elements
 have no payload. The typed IR retains their logical component positions;
 the backend omits their physical fields and storage. Calls still execute.

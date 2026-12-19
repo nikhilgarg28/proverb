@@ -96,6 +96,7 @@ pub fn emit_for_cpu(
 @stderr = external global ptr\n\
 declare i32 @fputs(ptr, ptr)\n\
 declare void @abort() noreturn\n\
+declare void @llvm.assume(i1)\n\
 declare ptr @malloc(i64)\n\
 declare void @free(ptr)\n\
 declare ptr @aligned_alloc(i64, i64)\n\
