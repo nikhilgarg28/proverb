@@ -6776,11 +6776,11 @@ fn chapter13_live_exports_track_alternating_edits_in_one_file() {
         let mut retained = None;
         for (one, two, call, expected, misses, signature_hit) in [
             (11, 21, "one", 11, None, 0),
-            (12, 21, "one", 12, Some(1), 0),
+            (12, 21, "one", 12, Some(1), 1),
             (12, 22, "one", 12, Some(1), 1),
             (11, 22, "one", 11, Some(1), 1),
             (11, 22, "two", 22, None, 0),
-            (11, 21, "two", 21, Some(1), 0),
+            (11, 21, "two", 21, Some(1), 1),
             (11, 21, "two", 21, Some(0), 1),
         ] {
             w.write(
@@ -6802,7 +6802,7 @@ fn chapter13_live_exports_track_alternating_edits_in_one_file() {
                 .iter()
                 .filter(|s| s["stage"] == "resident-bodies")
                 .inspect(|s| {
-                    // The first portable hit seeds the decoded file.
+                    // Fresh collection already populated the live file.
                     // A same-width call edit changes a resolved binding.
                     assert_eq!(s["signature_hits"], signature_hit, "{one} {two} {call}");
                 })

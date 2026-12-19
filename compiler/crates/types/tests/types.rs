@@ -1141,6 +1141,37 @@ impl SourceCache for Memory {
 }
 
 #[test]
+fn decoded_file_signatures_survive_eviction_after_collection() {
+    let (std, types) = prefix();
+    let mut cache = Memory(Default::default(), Some(Default::default()));
+    for (workers, hits) in [(1, 0), (4, 1)] {
+        let sources = PackageSource::from_example(
+            "struct Token {}
+             trait Read { fn read(self) -> u32; }
+             impl Read for Token { fn read(self) -> u32 { 3u32 } }
+             fn run(x: Token) -> u32 { x.read() }",
+        );
+        let parsed = parse_all(&sources, workers);
+        let resolved = proverb_resolve::resolve_beside(std, sources, parsed, workers);
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let (checked, reuse) = proverb_types::check_for_export(
+            types,
+            &resolved,
+            workers,
+            proverb_target::Target::host(),
+            Some((&cache, true)),
+        );
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        assert!(reuse.signatures_differ.is_empty());
+        assert_eq!(reuse.signatures.reused, hits);
+        cache.1 = reuse.resident;
+        assert_eq!(cache.1.as_ref().unwrap().signature_hits, hits);
+        // No portable directory or payload can satisfy the next request.
+        cache.0.lock().unwrap().clear();
+    }
+}
+
+#[test]
 fn decoded_file_signatures_follow_numbering_and_external_aliases() {
     let (std, types) = prefix();
     let mut cache = Memory(Default::default(), Some(Default::default()));
@@ -1149,13 +1180,13 @@ fn decoded_file_signatures_follow_numbering_and_external_aliases() {
     let mut prior = None;
     for (extra, word, hits) in [
         (false, "u32", 0),
-        (false, "u32", 0),
+        (false, "u32", 2),
         (false, "u32", 2),
         (true, "u32", 0),
-        (true, "u32", 1),
+        (true, "u32", 2),
         (true, "u32", 2),
         (true, "u64", 0),
-        (true, "u64", 0),
+        (true, "u64", 2),
         (true, "u64", 2),
         (false, "u64", 0),
     ] {

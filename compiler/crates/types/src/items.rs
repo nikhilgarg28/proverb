@@ -535,6 +535,26 @@ pub struct Sigs {
 }
 
 impl Sigs {
+    /// Save only the columns of a portable file shard. In particular,
+    /// never pin the revision's short-head index or derived lookup tables.
+    pub(crate) fn for_replay(&self) -> Self {
+        Self {
+            self_requiring_traits: self.self_requiring_traits.clone(),
+            target: self.target,
+            interner: self.interner.for_replay(),
+            adts: self.adts.clone(),
+            fns: self.fns.clone(),
+            traits: self.traits.clone(),
+            fn_of_item: self.fn_of_item.clone(),
+            local_fns: self.local_fns.clone(),
+            impls: self.impls.clone(),
+            values: self.values.clone(),
+            props: self.props.clone(),
+            interface_fns: self.interface_fns.clone(),
+            ..Self::default()
+        }
+    }
+
     /// `unreachable(p)` is the only runtime call with a logical result
     /// (`logic.unreachable.logic`). Identify it by its language item.
     pub(crate) fn is_unreachable(&self, fid: FnId) -> bool {
@@ -3051,11 +3071,13 @@ fn collect_merged(
             let ((), deps) = crate::record::scoped(|| {
                 collect_file(&mut sigs, resolved, &aliases, &items_of[start], file);
             });
-            if sigs.diags.is_empty() {
-                shard.store(cache, &sigs, &deps);
-            }
+            let saved = if sigs.diags.is_empty() {
+                shard.store(cache, &sigs, &deps)
+            } else {
+                None
+            };
             check_class_arguments(&mut sigs, &Reader::new(resolved), file);
-            return (sigs, false, false, None);
+            return (sigs, false, false, saved);
         }
         for (i, items) in items_of.iter().enumerate().skip(start).take(per) {
             collect_file(&mut sigs, resolved, &aliases, items, FileId(i as u32));

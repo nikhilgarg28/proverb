@@ -1490,7 +1490,8 @@ pub(crate) fn decode_body(
     })
 }
 
-/// The decoded portable payload, before class checks and before merging.
+/// The portable payload, retained at collection or decoded on a disk hit,
+/// before class checks and before merging.
 /// Keep only the mappings used by this file, never a past world's index.
 pub(crate) struct DecodedShard {
     archive: Identity,
@@ -1585,13 +1586,32 @@ impl<'a> Shard<'a> {
         })
     }
 
-    pub(crate) fn store(&self, cache: &dyn SourceCache, sigs: &Sigs, deps: &[crate::record::Dep]) {
-        let Some(keys) = self.current.file_keys(deps, self.file) else {
-            return;
-        };
-        let (Some(revision), Some(wire)) = (self.current.list(&keys), self.encode(sigs)) else {
-            return;
-        };
+    pub(crate) fn store(
+        &self,
+        cache: &dyn SourceCache,
+        sigs: &Sigs,
+        deps: &[crate::record::Dep],
+    ) -> Option<std::sync::Arc<DecodedShard>> {
+        let keys = self.current.file_keys(deps, self.file)?;
+        let revision = self.current.list(&keys)?;
+        let (wire, writer) = self.encode_with_ids(sigs)?;
+        // Only live targets retain a local copy. Use the exact file and
+        // item numbers observed by serialization, before any remapping.
+        let saved = cache.resident().map(|_| {
+            let numbers = writer
+                .index
+                .into_iter()
+                .map(|((file, key), (_, id))| (file, key, id))
+                .collect();
+            std::sync::Arc::new(DecodedShard {
+                archive: self.archive,
+                content: self.content,
+                keys: keys.clone(),
+                revision,
+                numbers,
+                sigs: sigs.for_replay(),
+            })
+        });
         let mut lists = cache
             .read(STAGE, self.archive, self.archive, lists_at(self.content))
             .and_then(|wire| crate::keys::decode_lists(&wire))
@@ -1615,9 +1635,14 @@ impl<'a> Shard<'a> {
             entry_at(self.content, revision),
             wire,
         );
+        saved
     }
 
     pub(crate) fn encode(&self, sigs: &Sigs) -> Option<Vec<u8>> {
+        Some(self.encode_with_ids(sigs)?.0)
+    }
+
+    fn encode_with_ids(&self, sigs: &Sigs) -> Option<(Vec<u8>, IdWriter)> {
         let writer = IdWriter {
             identities: self.identities.clone(),
             table: Vec::new(),
@@ -1625,7 +1650,8 @@ impl<'a> Shard<'a> {
         };
         let (payload, writer) =
             proverb_resolve::package::codec::with(writer, || postcard::to_allocvec(sigs).ok());
-        postcard::to_allocvec(&(writer.table, payload?)).ok()
+        let wire = postcard::to_allocvec(&(&writer.table, payload?)).ok()?;
+        Some((wire, writer))
     }
 
     fn decode(&self, wire: &[u8]) -> Option<(Sigs, Vec<(bool, Identity)>)> {
@@ -1646,16 +1672,19 @@ impl<'a> Shard<'a> {
 struct IdWriter {
     identities: std::sync::Arc<Identities>,
     table: Vec<(bool, Identity)>,
-    index: FastMap<(bool, Identity), u32>,
+    // Portable slot and the number used in this revision.
+    index: FastMap<(bool, Identity), (u32, u32)>,
 }
 
 impl IdWriter {
-    fn add(&mut self, entry: (bool, Identity)) -> u32 {
+    fn add(&mut self, entry: (bool, Identity), id: u32) -> Option<u32> {
         let next = self.table.len() as u32;
-        *self.index.entry(entry).or_insert_with(|| {
+        let (slot, first) = *self.index.entry(entry).or_insert_with(|| {
             self.table.push(entry);
-            next
-        })
+            (next, id)
+        });
+        // An ambiguous mapping cannot be replayed by identity.
+        (first == id).then_some(slot)
     }
 }
 
@@ -1665,11 +1694,11 @@ impl proverb_resolve::package::codec::Codec for IdWriter {
     }
     fn write_file(&mut self, file: FileId) -> Option<u32> {
         let identity = self.identities.file(file);
-        Some(self.add((true, identity)))
+        self.add((true, identity), file.0)
     }
     fn write_item(&mut self, item: ItemId) -> Option<u32> {
         let identity = self.identities.item_identity(item)?;
-        Some(self.add((false, identity)))
+        self.add((false, identity), item.0)
     }
     fn read_file(&mut self, _: u32) -> Option<FileId> {
         None
@@ -1744,6 +1773,22 @@ fn ordered_header_bindings_match_independent_ranges() {
     assert_eq!(local.take(7, 8)[0].at, 7);
     assert_eq!(local.take(8, 9)[0].at, 8);
     assert!(local.take(12, 13).is_empty());
+}
+
+#[test]
+fn portable_slots_require_unambiguous_numbers_within_each_namespace() {
+    let mut writer = IdWriter {
+        identities: Default::default(),
+        table: Vec::new(),
+        index: FastMap::default(),
+    };
+    let key = [7; 32];
+    assert_eq!(writer.add((true, key), 5), Some(0));
+    assert_eq!(writer.add((true, key), 5), Some(0));
+    assert_eq!(writer.add((false, key), 12), Some(1));
+    assert_eq!(writer.add((true, key), 8), None);
+    assert_eq!(writer.add((false, key), 13), None);
+    assert_eq!(writer.table, [(true, key), (false, key)]);
 }
 
 #[test]

@@ -1654,3 +1654,32 @@ from 161,329,285 to 160,748,239 instructions (−0.36%). Both runs
 reported the brk limit warning. The measured change is in session
 orchestration outside the standalone Core benchmark. The differential
 control used 18 functions and four repeat samples in each mode.
+
+### M4-17 · Retain signatures on first collection
+
+Compare c0f1aeca2 with the live signature change. One-worker AOT
+Callgrind dumps cover a 1,000-function filtered test request and its
+first unchanged repeat. Use separate prepared sysroots, start counting
+after session startup and an empty package request, then dump after each
+request. Both runs printed a brk limit warning.
+
+| Request | Before | After | Driver instruction change |
+|---|---:|---:|---:|
+| First populated request | 1,093,482,044 | 1,094,170,544 | +0.06% |
+| First repeat | 160,856,854 | 154,933,599 | −3.68% |
+
+In `perf/session.py --functions 1000 --unchanged --samples 6`, production
+and test signature hits on sample 1 changed from [0, 0] to [1, 1] in
+both AOT and Jitter. Sample 2 already hit in both versions. Median
+latencies over six repeat requests went from 34.25 to 36.91 ms for
+AOT and 35.97 to 36.13 ms for Jitter. The first Jitter repeat alone took
+74.23 and 237.44 ms. These timings do not establish a latency gain.
+Both modes also passed 70 mixed edits plus the initial request with
+18 functions and differential checking.
+
+The two `bench --record --only small` controls use generated Core and
+do not exercise file signatures. Single-worker checks went from 112.01
+to 116.01 ms and automatic checks from 77.18 to 97.16 ms. The second
+run overlapped profiling. Repeating just `bench-one` on that same file
+with six alternating pairs in isolation gave medians of 94.22 to
+90.87 ms single-worker and 70.16 to 71.70 ms automatic.
