@@ -21,11 +21,16 @@ impl DeclarationEpoch {
 /// previous syntax or the chain of earlier revisions.
 #[derive(Clone)]
 pub struct BodyRevision {
+    relocated: bool,
     id: Arc<()>,
     parent: Option<Arc<()>>,
     edits: Arc<[(super::FileId, u32)]>,
 }
 impl BodyRevision {
+    pub fn positions_changed(&self) -> bool {
+        self.relocated
+    }
+
     pub fn changes_since(&self, previous: &Self) -> Option<&[(super::FileId, u32)]> {
         Arc::ptr_eq(self.parent.as_ref()?, &previous.id).then_some(&self.edits)
     }
@@ -118,6 +123,7 @@ impl ResolutionSession {
                 id: Arc::new(()),
                 parent: old.revision.as_ref().map(|r| r.id.clone()),
                 edits: edits.into(),
+                relocated: false,
             });
             return (snapshot.resolved.clone(), true);
         }
@@ -141,11 +147,17 @@ impl ResolutionSession {
                     && names.diags.is_empty()
             });
         if clean {
-            resolved.revision = Some(BodyRevision {
-                id: Arc::new(()),
-                parent: None,
-                edits: Arc::default(),
-            });
+            resolved.revision = Some(
+                self.0
+                    .as_ref()
+                    .and_then(|snapshot| shifted_parent(snapshot, std, &inputs, &resolved, start))
+                    .unwrap_or_else(|| BodyRevision {
+                        id: Arc::new(()),
+                        parent: None,
+                        edits: Arc::default(),
+                        relocated: false,
+                    }),
+            );
             resolved.epoch = Some(DeclarationEpoch(Arc::new(())));
         }
         let resolved = Arc::new(resolved);
@@ -156,6 +168,116 @@ impl ResolutionSession {
         });
         (resolved, false)
     }
+}
+
+/// A fresh resolution can preserve declaration and node numbers while
+/// moving byte positions. Require identical input organization, the same
+/// selected node sequence and exactly one integer expression replacement.
+/// Neither the old resolver nor its absolute spans are reused.
+fn shifted_parent(
+    old: &Snapshot,
+    std: &StdPrefix,
+    inputs: &Inputs,
+    fresh: &Resolved,
+    start: usize,
+) -> Option<BodyRevision> {
+    if !Arc::ptr_eq(&old.prefix, &std.identity)
+        || old.inputs != *inputs
+        || old.resolved.world.files.len() != fresh.world.files.len()
+    {
+        return None;
+    }
+    let mut edit = None;
+    for (i, (a, b)) in old
+        .resolved
+        .world
+        .files
+        .iter()
+        .zip(&fresh.world.files)
+        .enumerate()
+        .skip(start)
+    {
+        if a.path != b.path
+            || a.parsed.ordinals != b.parsed.ordinals
+            || !a.parsed.diags.is_empty()
+            || !b.parsed.diags.is_empty()
+        {
+            return None;
+        }
+        if a.text == b.text {
+            if !a.parsed.tree.shares_layout(&b.parsed.tree)
+                && (a.parsed.tree.len() != b.parsed.tree.len()
+                    || !a.parsed.tree.all().zip(b.parsed.tree.all()).all(|(x, y)| {
+                        x.kind() == y.kind()
+                            && x.span() == y.span()
+                            && x.end_index() == y.end_index()
+                    }))
+            {
+                return None;
+            }
+            continue;
+        }
+        if edit.is_some() {
+            return None;
+        }
+        let node = shifted_integer(&a.parsed, &a.text, &b.parsed, &b.text)?;
+        edit = Some((super::FileId(i as u32), node));
+    }
+    Some(BodyRevision {
+        id: Arc::new(()),
+        parent: Some(old.resolved.revision.as_ref()?.id.clone()),
+        edits: Arc::from([edit?]),
+        relocated: true,
+    })
+}
+
+fn shifted_integer(old: &Parsed, before: &str, new: &Parsed, after: &str) -> Option<u32> {
+    if before.len() == after.len() || old.tree.len() != new.tree.len() {
+        return None;
+    }
+    let first = before
+        .bytes()
+        .zip(after.bytes())
+        .position(|(a, b)| a != b)?;
+    let item = old
+        .tree
+        .root()
+        .children()
+        .find(|n| n.span().end as usize > first)?;
+    if item.kind() != Kind::FnItem {
+        return None;
+    }
+    let body = item.child(Kind::Block)?;
+    let int = (body.index()..body.end_index()).find_map(|i| {
+        let lit = old.tree.node(i);
+        if lit.kind() != Kind::Lit {
+            return None;
+        }
+        let token = lit.child(Kind::Int)?;
+        let span = token.span();
+        ((span.start as usize) <= first && first <= span.end as usize).then_some(token)
+    })?;
+    let a = int.span();
+    let b = new.tree.node(int.index()).span();
+    if a.start != b.start || before.get(a.end as usize..)? != after.get(b.end as usize..)? {
+        return None;
+    }
+    let shift = |pos: u32| {
+        if pos <= a.start {
+            Some(pos)
+        } else {
+            pos.checked_sub(a.end)?.checked_add(b.end)
+        }
+    };
+    if !old.tree.all().zip(new.tree.all()).all(|(x, y)| {
+        x.kind() == y.kind()
+            && x.end_index() == y.end_index()
+            && shift(x.span().start) == Some(y.span().start)
+            && shift(x.span().end) == Some(y.span().end)
+    }) {
+        return None;
+    }
+    Some(item.index())
 }
 
 fn compatible(
@@ -231,6 +353,32 @@ fn compatible(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn numeric_width_changes_preserve_nodes_but_not_offsets() {
+        let before = "fn f() -> u32 { 123u32 } fn g() -> u32 { 9u32 }";
+        let accepted = |after: &str| {
+            super::shifted_integer(
+                &proverb_syntax::parse_module(before),
+                before,
+                &proverb_syntax::parse_module(after),
+                after,
+            )
+            .is_some()
+        };
+        for n in ["1", "1234", "123456"] {
+            assert!(accepted(&before.replace("123", n)));
+        }
+        for after in [
+            before.replace("123", "12 + 3"),
+            before.replace("123", "name"),
+            before.replace("123", "12").replace("9u32", "8u32"),
+            before.replace("fn g", "fn longer"),
+            before.replace("123", " 123"),
+        ] {
+            assert!(!accepted(&after), "{after}");
+        }
+    }
+
     fn accepts(a: &str, b: &str) -> bool {
         compatible(
             &proverb_syntax::parse_module(a),
