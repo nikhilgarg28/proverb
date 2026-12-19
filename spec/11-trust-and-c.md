@@ -5,7 +5,7 @@
 r[trust.base]
 The trusted base of a Proverb program is: the kernel that checks proof terms;
 the compiler; the `Static` fact of literals and constants
-([text.static](15-text.md)) and `debug` ([text.debug](15-text.md)); the deed rules ([perm.rules](08-permissions.md)); `acquire` and
+([text.static](15-text.md)) and `debug` ([text.debug](15-text.md)); the share rules ([perm.rules](08-permissions.md)); `acquire` and
 `release` of a `static mut` ([static.mut](03-values-and-places.md)); the
 memory primitives ([mem.trusted](09-memory.md)); the lifetime rules
 ([life.rules](10-lifetimes.md)) if the program uses that library; and the

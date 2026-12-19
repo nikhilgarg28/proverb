@@ -136,7 +136,7 @@ trait LendMut { fn lend_mut(&mut self) -> &mut LendingMut<Self>; }
 impl<T: ?Discard> Scope for Lending<T> {
     type Key = Lifetime;
     type Inside<k> = Ref<k, T>;
-    type Deed<k> = Alive(k);
+    type Share<k> = Alive(k);
 
     fn enter(&self) -> (k: Lifetime, r: Ref<k, T>) gives(Alive(k));
     fn exit<k: Lifetime>(&self) needs(alive: Alive(k)) { end(alive); }

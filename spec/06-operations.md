@@ -412,10 +412,10 @@ block. `e` is a place whose type implements `Scope`. The statement
 trait Scope {
     type Key: Logical;                 // names one entry
     type Inside<k: Key>;               // what the name is bound to
-    type Deed<k: Key>;                // the permission held while inside
+    type Share<k: Key>;                // the permission held while inside
 
-    fn enter(&self) -> (k: Key, x: Inside<k>) gives(Deed<k>);
-    fn exit<k: Key>(&self) needs(Deed<k>);
+    fn enter(&self) -> (k: Key, x: Inside<k>) gives(Share<k>);
+    fn exit<k: Key>(&self) needs(Share<k>);
 }
 ```
 
