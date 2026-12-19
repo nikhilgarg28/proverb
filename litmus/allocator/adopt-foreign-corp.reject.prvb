@@ -1,0 +1,20 @@
+//~ question: Is adopting a block into a Corp from another module rejected?
+//~ spec: corp.adopt
+//~ rfc: 0090
+
+use foundation::corp::adopt;
+use foundation::mem::Fresh;
+use std::heap::Heap;
+
+use "pool.h" {
+    trusted "pool_get: 64 fresh bytes"
+    fn pool_get() -> (a: Addr, f: Fresh<a>);
+}
+
+fn main() -> u32 {
+    let (a, f) = pool_get();
+    let (c, s, share) = adopt<Heap, a>(f); //~ error[P0290]: `Heap`
+    0
+}
+
+//~ if-run: this module would hold a raw Share of the Heap's books, and could turn it into Grants the Heap never checked

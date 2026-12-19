@@ -1,0 +1,19 @@
+//~ question: May a module that implements no Corp bind a C function that gives a fresh block?
+//~ spec: env.fresh, env.birth
+//~ rfc: 0090
+
+use foundation::mem::Fresh;
+
+use "sys/mman.h" {
+    trusted "mmap: n fresh bytes, page aligned"
+    fn mmap_anon(n: usize) -> (r: Option<(a: Addr, p: Ptr<u8>, f: Fresh<a>)>) needs(@(n > 0));
+    trusted "munmap: returns a block mmap gave"
+    fn munmap<a: Addr>(p: Ptr<u8>, f: Fresh<a>) needs(@(p.addr === a));
+}
+
+fn main() -> u32 {
+    match mmap_anon(4096) {
+        Some((a, p, f)) => { munmap(p, f); 0 }
+        None => 1,
+    }
+}

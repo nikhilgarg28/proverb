@@ -1,0 +1,30 @@
+//~ question: Is a trusted declaration that gives a Corp's Share rejected, even in the Corp's own module?
+//~ spec: env.birth
+//~ rfc: 0090
+
+use foundation::{Corp, Mem, Owned, Share, corp_asset};
+
+pub struct Pool { _seal: () }
+
+impl Corp for Pool {
+    type Stake = Owned;
+    logic fn books(m: Snap<Mem<Self>>, x: Owned) -> Prop { Owned::covers(m, x) }
+    logic fn born(a: Addr, n: Nat, al: Nat) -> Owned { Owned::range(a, n) }
+    // the obligations, proved as in litmus/machine/birth-corp-binding.accept.prvb
+}
+
+#[derive(Phantom, !Discard)]
+pub struct Chunk<a: Addr> {
+    c: Asset<Owned>, ct: @(c === corp_asset<Pool>()),
+    s: Owned,        st: @(s === Owned::range(a, 64)),
+    share: Share<Owned, c, s>,
+}
+
+use "pool.h" {
+    trusted "pool_get: 64 bytes, born into Pool"
+    fn pool_get() -> (a: Addr, k: Chunk<a>); //~ error[P0290]: `Share`
+}
+
+fn main() -> u32 { 0 }
+
+//~ if-run: the C side would state facts about Pool's books. Under RFC 0090 it gives a Fresh block and the module adopts it

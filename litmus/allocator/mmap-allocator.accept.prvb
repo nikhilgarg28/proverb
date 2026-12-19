@@ -1,0 +1,33 @@
+//~ question: May an allocator over mmap pages hand out Heap memory through the Allocator trait?
+//~ spec: mem.alloc.trait
+//~ rfc: 0090
+
+use foundation::mem::Fresh;
+use std::alloc::{Allocator, AllocId, Raw, Block};
+use std::heap::Heap;
+
+use "sys/mman.h" {
+    trusted "mmap: n fresh bytes, page aligned"
+    fn mmap_anon(n: usize) -> (r: Option<(a: Addr, p: Ptr<u8>, f: Fresh<a>, b: Block<a>)>) needs(@(n > 0))
+        gives(@(match r { Some((_, _, f, b)) => f.n === n && b.by === MMAP && b.size === n, None => true }));
+    trusted "munmap: returns a block mmap gave"
+    fn munmap<a: Addr>(p: Ptr<u8>, f: Fresh<a>, b: Block<a>) needs(@(p.addr === a && b.by === MMAP));
+}
+
+const MMAP: AllocId = AllocId::named("mmap");
+
+pub struct Pages;
+
+impl Allocator for Pages {
+    logic fn id(self: Snap<Self>) -> AllocId { MMAP }
+    fn alloc(&self, size: usize, align: usize) -> Option<(a: Loc, r: Raw<a>)> {
+        let (a0, ptr, fresh, block) = mmap_anon(size)?;
+        let (a, bytes) = Heap::adopt(fresh);
+        Some((a, Raw { ptr, at: _, size, align, block, bytes, aligned: _ }))
+    }
+    fn free<a: Loc>(&self, r: Raw<a>) {
+        munmap(r.ptr, Heap::release(r.bytes), r.block)
+    }
+}
+
+fn main() -> u32 { 0 }

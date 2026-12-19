@@ -1,0 +1,31 @@
+//~ question: Is releasing a block with a stake other than its whole born stake rejected?
+//~ spec: corp.adopt
+//~ rfc: 0090
+
+use foundation::corp::{adopt, release};
+use foundation::mem::Fresh;
+use foundation::{Corp, Mem, Owned, Share, corp_asset};
+
+pub struct Pool { _seal: () }
+
+impl Corp for Pool {
+    type Stake = Owned;
+    logic fn books(m: Snap<Mem<Self>>, x: Owned) -> Prop { Owned::covers(m, x) }
+    logic fn born(a: Addr, n: Nat, al: Nat) -> Owned { Owned::range(a, n) }
+    // the obligations, proved as in litmus/machine/birth-corp-binding.accept.prvb
+}
+
+use "pool.h" {
+    trusted "pool_get: 64 fresh bytes"
+    fn pool_get() -> (a: Addr, f: Fresh<a>) gives(@(f.n === 64 && f.al === 8));
+}
+
+pub fn shrink() -> u32 {
+    let (a, f) = pool_get();
+    let (c, s, share) = adopt<Pool, a>(f);
+    // the block was born with 64 bytes; this claims 32
+    let f = release<Pool, a, 32, 8, c, s>(share); //~ error[P0312]: cannot prove
+    0
+}
+
+//~ if-run: the C side would get back a Fresh of 32 bytes for a 64-byte block, so the other 32 bytes would leave every Corp's books while the block stays live

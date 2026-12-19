@@ -1,0 +1,11 @@
+//~ question: Does whole Bytes with room for a T become an empty Grant of T?
+//~ spec: heap.bytes
+//~ rfc: 0090
+
+use std::heap::{Bytes, Grant, ready};
+
+fn cell<a: Loc>(b: Bytes<a, 8>) -> Grant<u64, a, 1> needs(@(aligned(a, 8))) {
+    b.into_grant<u64>()
+}
+
+fn main() -> u32 { 0 }

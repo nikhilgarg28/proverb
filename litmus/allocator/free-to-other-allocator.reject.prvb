@@ -1,0 +1,13 @@
+//~ question: Is giving memory back to an allocator it did not come from rejected?
+//~ spec: mem.alloc.trait
+//~ rfc: 0090
+
+use std::alloc::{Allocator, Raw, System};
+
+fn swap<A: Allocator, a: Loc>(other: &A, r: Raw<a>) needs(@(r.block.by === SYS)) {
+    other.free(r) //~ error[P0312]: cannot prove
+}
+
+fn main() -> u32 { 0 }
+
+//~ if-run: memory from malloc would be handed to another allocator's free, which would corrupt both

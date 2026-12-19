@@ -1,0 +1,13 @@
+//~ question: Is a Fresh block made outside a trusted declaration rejected?
+//~ spec: env.fresh
+//~ rfc: 0090
+
+use foundation::mem::Fresh;
+
+fn forge<a: Addr>() -> Fresh<a> {
+    Fresh { n: 64, al: 8, _seal: () } //~ error[P0204]: `_seal`
+}
+
+fn main() -> u32 { 0 }
+
+//~ if-run: any address would become a block the program owns, and adopting it would let the Heap hand out memory nobody allocated
