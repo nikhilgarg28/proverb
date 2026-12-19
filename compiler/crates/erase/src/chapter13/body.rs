@@ -2421,7 +2421,7 @@ impl Fx<'_, '_> {
     /// and `&mut LendingMut<T>` (the derived `Lend` and `LendMut`). The
     /// declaration selects it, by its module and signature.
     fn lend_view(&self, name: &str) -> Result<bool> {
-        let Some(sig) = self.cx.sig(name) else {
+        let Some(sig) = self.cx.signature(name) else {
             return Ok(false);
         };
         if !name.starts_with("std::lifetime::")
@@ -2460,7 +2460,7 @@ impl Fx<'_, '_> {
             CMode::Val => return Ok(false),
         };
         Ok(view == wanted
-            && *exclusive == (*mode == CMode::Mut)
+            && *exclusive == (mode == &CMode::Mut)
             && *x == t.name
             && matches!(args.as_slice(), [Ty::Param { name: a, .. }] if *a == t.name))
     }
