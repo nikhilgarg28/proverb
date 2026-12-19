@@ -92,6 +92,7 @@ when it is out of date.
 | [Exclude float values from patterns.](float-values-excluded-from-patterns.md) | 2026-12-12 16:15Z | `ops.float.pattern` | D143 |
 | [Floats end to end (RFC 0060)](floats-end-to-end.md) | 2026-12-11 08:16Z | all | D55 |
 | [The trusted memory core is a separate crate, Rust `core`'s counterpart, named `foundation`](foundation-crate.md) | 2026-12-16 18:01Z-18:31Z | `corp.trait`, `place.trait` | D151 |
+| [`foundation` is its own built-in crate from the start (not a `std` module first): the compiler ships it beside `std`, loads it before `std`, and `std` depends on it](foundation-is-its-own-crate.md) | 2026-12-19 01:00Z | `mach.model`, packages | — |
 | [Fractions stay in the Heap's cell permission, with `Ref`/`RefMut` on top](fractions-in-heap-cell-permission.md) | 2026-12-18 03:04Z | `heap.grant` | D156 |
 | [Generated impls in the same file's tree, own text buffer and origin table](generated-impls-in-same-file-tree.md) | 2026-12-15 19:06Z | diagnostics | D84 |
 | [Decision 2: generic defaults — infer first, then defaults, resolved in the frontend](generic-defaults-infer-first.md) | 2026-12-15 | ch07 | D88 |
@@ -195,6 +196,7 @@ when it is out of date.
 | [Tuple comparison impls written in std for a fixed arity range; no per-build generation (RFC 0064)](tuple-comparisons-written-in-std.md) | 2026-12-12 07:05Z | std | D62 |
 | [Std tuple `partial_cmp` impls carry written proofs; **search not extended**; keep search simple and fast](tuple-partial-cmp-written-proofs.md) | 2026-12-13 17:34Z | search, std | D78 |
 | [Type records (Swift-style) for drop glue](type-records-for-drop-glue.md) | 2026-12-09 | erase | D17 |
+| [The typed-memory layer of the machine model is written as definitions in Proverb logic inside `foundation`, and its laws are proved there; no memory lemma is trusted](typed-memory-in-proverb-logic.md) | 2026-12-19 01:00Z | `mach.model`, `corp.trait`, `place.trait` | — |
 | [`unfold!` = generated `f.open`; fn pointers at generics specialise in dev (RFC 0062)](unfold-generated-open-fn-pointers-specialise.md) | 2026-12-11 16:38Z | ch22, dyn | D56 |
 | [`unfold!(f(x))` is a term (one layer), usable in signatures (RFC 0046)](unfold-is-a-term.md) | 2026-12-10 | ch22 | D43 |
 | [Decision 4 reading A (uniform); `&T` non-receiver params allowed; by-value `self` like `&self`](uniform-receivers-reading-a.md) | 2026-12-15 17:29Z | ch05 | D81 |
