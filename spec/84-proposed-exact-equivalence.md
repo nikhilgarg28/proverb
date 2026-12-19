@@ -1,8 +1,8 @@
 # 84. Proposed: the equivalence laws as members, and exact equivalence (RFC 0084)
 
 **Every rule in this chapter is from
-[RFC 0084](../design/rfcs/0084-exact-equivalence.md), proposed.** None is
-accepted or implemented. It depends on RFC 0063 (accepted, not yet on
+[RFC 0084](../design/rfcs/0084-exact-equivalence.md), which the owner
+accepted on 2026-12-19. None is implemented yet.** It depends on RFC 0063 (accepted, not yet on
 main). On acceptance `gen.std.logical.laws`, `gen.std.logical.refl`,
 `gen.std.exact-equiv`, its helper and `gen.derive.exact-equiv` join
 chapter 7, whose `gen.std.logical` table then names the members, and

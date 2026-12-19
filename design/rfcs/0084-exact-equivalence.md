@@ -1,6 +1,6 @@
 # RFC 0084: The equivalence laws as checked members, and `ExactEquiv`
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/exact-equivalence.md
 - **Supersedes:** none
 
