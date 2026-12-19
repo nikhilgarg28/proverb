@@ -58,7 +58,7 @@ pub struct ResidentBodies {
     pub(crate) exports: proverb_layered::Pages<Option<std::sync::Arc<Export>>>,
     // One snapshot per exporting file in this revision. Never attach a
     // whole file to an export: survivors could pin every prior revision.
-    sources: FastMap<FileId, std::sync::Arc<str>>,
+    sources: FastMap<FileId, proverb_syntax::SourceText>,
     pub(crate) signatures: FastMap<FileId, std::sync::Arc<DecodedShard>>,
     pub signature_hits: usize,
     pub hits: usize,
@@ -280,10 +280,8 @@ impl ResidentBodies {
         }
     }
     pub(crate) fn update_source(&mut self, resolved: &Resolved, id: FileId) {
-        let text = resolved.world.file(id).text.as_str();
-        if self.sources.get(&id).map(AsRef::as_ref) != Some(text) {
-            self.sources.insert(id, text.into());
-        }
+        self.sources
+            .insert(id, resolved.world.file(id).text.clone());
     }
 
     /// Selected source bytes held alongside portable records in this revision.
@@ -294,7 +292,6 @@ impl ResidentBodies {
     pub(crate) fn retain_export(
         &mut self,
         resolved: &Resolved,
-        prior: Option<&Self>,
         index: usize,
         export: std::sync::Arc<Export>,
     ) {
@@ -304,14 +301,7 @@ impl ResidentBodies {
         if self.namespace.is_none() || resolved.world.in_std(file.module) {
             return;
         }
-        self.sources.entry(id).or_insert_with(|| {
-            let text = file.text.as_str();
-            prior
-                .and_then(|p| p.sources.get(&id))
-                .filter(|s| s.as_ref() == text)
-                .cloned()
-                .unwrap_or_else(|| text.into())
-        });
+        self.sources.entry(id).or_insert_with(|| file.text.clone());
         self.exports[index] = Some(export);
     }
 
@@ -338,7 +328,7 @@ impl ResidentBodies {
         let text = self
             .sources
             .get(&at.0)?
-            .get(span.start as usize..span.end as usize)?;
+            .slice(span.start as usize..span.end as usize)?;
         if text != decl.text(&file.text) || old.entry.archive != ids.file(at.0) {
             return None;
         }

@@ -2114,7 +2114,7 @@ mod tests {
                 "main.prvb".into(),
                 format!(
                     "{source} struct Plain {{}} type Alias=Plain(7); impl Family for char {{ type Out=Alias; }}"
-                ),
+                ).into(),
             )],
         }]);
         let sigs = crate::items::collect(&resolved, 1);

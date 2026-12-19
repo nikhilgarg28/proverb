@@ -293,7 +293,7 @@ pub struct File {
     pub module: ModuleId,
     /// the path as given, for messages
     pub path: String,
-    pub text: String,
+    pub text: proverb_syntax::SourceText,
     pub parsed: Parsed,
     /// What derives generated after the written text, and where each
     /// generated item comes from.
@@ -328,7 +328,7 @@ pub struct PackageSource {
     /// what to put before a file's path in a message, so that it is a
     /// path the reader can open; empty for none
     pub shown_under: String,
-    pub files: Vec<(String, String)>,
+    pub files: Vec<(String, proverb_syntax::SourceText)>,
 }
 
 impl PackageSource {
@@ -386,7 +386,7 @@ impl PackageSource {
                     packages.len() - 1
                 }
             };
-            packages[at].files.push((rest.to_string(), body));
+            packages[at].files.push((rest.to_string(), body.into()));
         }
         packages
     }
@@ -443,14 +443,14 @@ impl PackageSource {
                 name: stem(path),
                 standard: false,
                 shown_under: dir,
-                files: vec![(name, std::fs::read_to_string(path)?)],
+                files: vec![(name, std::fs::read_to_string(path)?.into())],
             });
         }
         let mut files = Vec::new();
         fn visit(
             dir: &std::path::Path,
             prefix: &str,
-            files: &mut Vec<(String, String)>,
+            files: &mut Vec<(String, proverb_syntax::SourceText)>,
         ) -> std::io::Result<()> {
             let mut entries: Vec<_> = std::fs::read_dir(dir)?.collect::<Result<_, _>>()?;
             entries.sort_by_key(|e| e.file_name());
@@ -460,7 +460,10 @@ impl PackageSource {
                 if path.is_dir() {
                     visit(&path, &format!("{prefix}{name}/"), files)?;
                 } else if path.extension().is_some_and(|e| e == "prvb") {
-                    files.push((format!("{prefix}{name}"), std::fs::read_to_string(&path)?));
+                    files.push((
+                        format!("{prefix}{name}"),
+                        std::fs::read_to_string(&path)?.into(),
+                    ));
                 }
             }
             Ok(())
@@ -1408,7 +1411,10 @@ pub fn erase_attr(decl: proverb_syntax::Node<'_>, text: &str) -> bool {
     })
 }
 
-pub fn lang_attr(decl: proverb_syntax::Node<'_>, text: &str) -> Option<String> {
+pub fn lang_attr(
+    decl: proverb_syntax::Node<'_>,
+    text: &(impl std::ops::Index<std::ops::Range<usize>, Output = str> + ?Sized),
+) -> Option<String> {
     use proverb_syntax::Kind as K;
     decl.children()
         .filter(|c| c.kind() == K::Attr)
