@@ -135,6 +135,8 @@ class History(unittest.TestCase):
                 for suffix in ('c', 'rs', 'prvb'):
                     path = root / name / f'{variant}.{suffix}'
                     self.assertTrue(path.is_file(), path)
+        self.assertIn('proved', run.variants(suite, 'fibonacci'))
+        self.assertEqual(run.comparison('fibonacci', 'proved'), 'matched-variant')
         self.assertIn('legacy', run.variants(suite, 'collatz'))
         self.assertEqual(run.comparison('collatz', 'legacy'), 'historical-different-algorithms')
         self.assertEqual(run.comparison('collatz', 'optimized'), 'same-algorithm-different-overflow-policy')
