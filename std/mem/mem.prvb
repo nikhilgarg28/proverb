@@ -25,9 +25,7 @@ pub fn replace<T: ?Discard>(dest: &mut T, value: T) -> (old: T)
 }
 
 // Exchanges the values of two places.
-pub fn swap<T: ?Discard>(a: &mut T, b: &mut T)
-    gives(@(final!(a) === b), @(final!(b) === a))
-{
+pub fn swap<T: ?Discard>(a: &mut T, b: &mut T) gives(@(final!(a) === b), @(final!(b) === a)) {
     let x = a;
     a = b;
     b = x;

@@ -11,63 +11,86 @@ struct VecIn<a: AllocId, T: ?Discard> {
     len: usize,
     cap: usize,
     block: Block(a, buf.addr, cap * size_of<T>()),
-    init:  Range<T>(buf.addr, 0, len, 1),
+    init: Range<T>(buf.addr, 0, len, 1),
     spare: UninitRange<T>(buf.addr, len, cap),
 }
 
 // The model of a vector is the sequence of its elements' models.
 impl<a: AllocId, T: ?Discard> Model for VecIn<a, T> {
     type M = Seq<ModelOf<T>>;
-    logic fn model(s: Snap<VecIn<a, T>>) -> M { s.init.values.map(model_of) }
+
+    logic fn model(s: Snap<VecIn<a, T>>) -> M {
+        s.init.values.map(model_of)
+    }
 }
 
 impl<a: AllocId, T: ?Discard> VecIn<a, T> {
-    fn new() -> (v: VecIn<a, T>)
-        gives(@(v === Seq::empty()))
-    {
+    fn new() -> (v: VecIn<a, T>) gives(@(v === Seq::empty())) {
         let buf = Ptr::dangling();
-        VecIn { buf, len: 0, cap: 0,
-                block: Block::none(buf.addr),              // Block(a, buf.addr, 0): no allocation
-                init:  Range::empty(buf.addr, 0),
-                spare: UninitRange::empty(buf.addr, 0) }
+        VecIn {
+            buf,
+            len: 0,
+            cap: 0,
+            block: Block::none(buf.addr), // Block(a, buf.addr, 0): no allocation
+            init: Range::empty(buf.addr, 0),
+            spare: UninitRange::empty(buf.addr, 0),
+        }
     }
 
-    fn len(&self) -> (n: usize)
-        gives(@(n === self.len()))
-    { self.len }
+    fn len(&self) -> (n: usize) gives(@(n === self.len())) {
+        self.len
+    }
 
-    fn at(&self, i: usize) -> (e: &T)
-        needs(@(i < self.len()))
-        gives(@(e === self[i]))
-    { range_at(self.buf, i) # (&self.init) }
+    fn at(&self, i: usize) -> (e: &T) needs(@(i < self.len())) gives(@(e === self[i])) {
+        range_at(self.buf, i) # (&self.init)
+    }
 
     fn at_mut(&mut self, i: usize) -> (e: &mut T)
         needs(@(i < self.len()))
-        gives(@(e === self[i]),
-              @(final!(self) === self.update(i, final!(e))))
-    { range_at_mut(self.buf, i) # (&mut self.init) }
+        gives(@(e === self[i]), @(final!(self) === self.update(i, final!(e))))
+    {
+        range_at_mut(self.buf, i) # (&mut self.init)
+    }
 
     fn push<A: Allocator<a>>(&mut self, alloc: &mut A, x: T) -> (r: Result<(), T>)
-        gives(@(match r { Ok(_) => final!(self) === self.push(x), Err(_) => final!(self) === self }))
+        gives(
+            @(
+                match r {
+                    Ok(_) => final!(self) === self.push(x),
+                    Err(_) => final!(self) === self,
+                }
+            ),
+        )
     {
         if self.len == self.cap {
-            if !self.grow(alloc) { return Err(x); }
+            if !self.grow(alloc) {
+                return Err(x);
+            }
         }
         let n = self.len;
-        let (cell, rest) = split_first(self.spare);       // self opens
+        let (cell, rest) = split_first(self.spare); // self opens
         let () # filled = init(self.buf.offset(n), x) # (cell);
-        let grown = append(self.init, filled);            // Range(buf.addr, 0, n + 1, 1)
+        let grown = append(self.init, filled); // Range(buf.addr, 0, n + 1, 1)
         self.len = n + 1;
-        self.init = grown;                                // n + 1 === self.len, by the hole
-        self.spare = rest;                                // self is whole
+        self.init = grown; // n + 1 === self.len, by the hole
+        self.spare = rest; // self is whole
         Ok(())
     }
 
-    fn pop(&mut self) -> (r: Option<T>)                   // needs no allocator
-        gives(@(if self.len() == 0 { r === None && final!(self) === self }
-                else { r === Some(self.last()) && final!(self) === self.drop_last() }))
+    fn pop(&mut self) -> (r: Option<T>) // needs no allocator
+        gives(
+            @(
+                if self.len() == 0 {
+                    r === None && final!(self) === self
+                } else {
+                    r === Some(self.last()) && final!(self) === self.drop_last()
+                }
+            ),
+        )
     {
-        if self.len == 0 { return None; }
+        if self.len == 0 {
+            return None;
+        }
         let n = self.len - 1;
         let (front, last) = split_last(self.init);
         let x # empty = take(self.buf.offset(n)) # (last);
@@ -80,15 +103,18 @@ impl<a: AllocId, T: ?Discard> VecIn<a, T> {
 
     // Returns false, with self unchanged, if the allocator has no room.
     fn grow<A: Allocator<a>>(&mut self, alloc: &mut A) -> (ok: bool)
-        gives(@(final!(self) === self),
-              @(ok ==> snap!(final!(self)).len < snap!(final!(self)).cap))
+        gives(@(final!(self) === self), @(ok ==> snap!(final!(self)).len < snap!(final!(self)).cap))
     {
-        let new_cap = if self.cap == 0 { 4 } else { self.cap * 2 };
-        let Raw { ptr, block, bytes, aligned, .. } =
-            match alloc.alloc(new_cap * size_of<T>(), align_of<T>()) {
-                Some(m) => m,
-                None => return false,
-            };
+        let new_cap = if self.cap == 0 {
+            4
+        } else {
+            self.cap * 2
+        };
+        let Raw { ptr, block, bytes, aligned, .. } = match alloc
+            .alloc(new_cap * size_of<T>(), align_of<T>()) {
+            Some(m) => m,
+            None => return false,
+        };
         let new_buf: Ptr<T> = ptr.cast();
         let cells = as_cells<T>(ptr, new_cap) # (bytes, aligned);
         let (dst, rest) = split_at(cells, self.len);
@@ -104,11 +130,13 @@ impl<a: AllocId, T: ?Discard> VecIn<a, T> {
 
     // Returns a buffer of `cap` cells, all uninitialized, to the allocator.
     fn give_back<A: Allocator<a>>(alloc: &mut A, buf: Ptr<T>, cap: usize)
-        needs(block: Block(a, buf.addr, cap * size_of<T>()),
-              empty: UninitRange<T>(buf.addr, 0, cap))
+        needs(
+            block: Block(a, buf.addr, cap * size_of<T>()),
+            empty: UninitRange<T>(buf.addr, 0, cap),
+        )
     {
         if cap == 0 {
-            Block::discard_none(block);                   // there was no allocation
+            Block::discard_none(block); // there was no allocation
             UninitRange::discard_empty(empty);
         } else {
             let bytes = as_bytes<T>(buf, cap) # (empty);
@@ -118,9 +146,7 @@ impl<a: AllocId, T: ?Discard> VecIn<a, T> {
 
     // The only way to end a vector. It must be empty: the vector cannot end
     // elements it does not know how to consume.
-    fn deinit<A: Allocator<a>>(self, alloc: &mut A)
-        needs(@(self.len == 0))
-    {
+    fn deinit<A: Allocator<a>>(self, alloc: &mut A) needs(@(self.len == 0)) {
         let VecIn { buf, cap, block, init, spare, .. } = self;
         Range::discard_empty(init);
         Self::give_back(alloc, buf, cap) # (block, spare);
@@ -129,22 +155,20 @@ impl<a: AllocId, T: ?Discard> VecIn<a, T> {
 
 // For plain elements, emptying is free: nothing is read and nothing runs.
 impl<a: AllocId, T: Copy> VecIn<a, T> {
-    fn reset(&mut self)
-        gives(@(final!(self).len == 0))
-    {
+    fn reset(&mut self) gives(@(final!(self).len == 0)) {
         let n = self.len;
         let cells = vacate(self.buf, 0, n) # (self.init);
         self.len = 0;
         self.init = Range::empty(self.buf.addr, 0);
-        self.spare = UninitRange::append(cells, self.spare);     // 0..n then n..cap
+        self.spare = UninitRange::append(cells, self.spare); // 0..n then n..cap
     }
 }
 
 // Available only when elements may be let go.
 impl<a: AllocId, T> VecIn<a, T> {
-    fn clear(&mut self)
-        gives(@(final!(self).len == 0))
-    {
-        while self.len > 0 { self.pop(); }                // each popped value is dropped here
+    fn clear(&mut self) gives(@(final!(self).len == 0)) {
+        while self.len > 0 {
+            self.pop();
+        } // each popped value is dropped here
     }
 }

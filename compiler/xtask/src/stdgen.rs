@@ -77,6 +77,12 @@ pub fn render(root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
     generated.push((root.join("std/prim.prvb"), combined));
     generated.push(each_integer(root, "std/ops/range")?);
     generated.push((root.join("std/tuple/tuple.prvb"), tuples()));
+    // Format only finished files, after all template substitutions. The
+    // compiler's target-specific expansion stays independent of the printer.
+    for (path, source) in &mut generated {
+        *source = proverb_fmt::format_source(source, proverb_fmt::SourceKind::Module)
+            .map_err(|e| format!("cannot format {}: {e:?}", path.display()))?;
+    }
     Ok(generated)
 }
 
@@ -353,4 +359,21 @@ pub fn prelude_differs(root: &Path) -> Vec<String> {
         ));
     }
     out
+}
+
+#[test]
+fn formatted_integer_modules_mix_with_target_specializations() {
+    use proverb_target::{Endian, PointerWidth, Target};
+    // On a little-endian 32-bit target only usize/isize are regenerated.
+    // Their imports must agree byte-for-byte with the shipped instances.
+    for endian in [Endian::Little, Endian::Big] {
+        let mut files: Vec<_> = proverb_std::FILES
+            .iter()
+            .map(|&(p, s)| (p.to_owned(), s.to_owned()))
+            .collect();
+        proverb_std::specialize(&mut files, Target::new(PointerWidth::W32, endian));
+        let (_, combined) = files.iter().find(|(p, _)| p == "prim.prvb").unwrap();
+        assert!(combined.contains("4294967295usize"));
+        assert!(proverb_syntax::parse_module(combined).diags.is_empty());
+    }
 }

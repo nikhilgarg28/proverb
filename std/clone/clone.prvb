@@ -1,6 +1,5 @@
 // `Clone`: a copy whose model is the original's (`gen.std`).
 
 pub trait Clone: Model {
-    fn clone(&self) -> (r: Self)
-        gives(@(r === self));
+    fn clone(&self) -> (r: Self) gives(@(r === self));
 }
