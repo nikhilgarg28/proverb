@@ -1,42 +1,65 @@
-// Combine each odd step with the guaranteed following even step.
-pub extern fn bench(n: u32) -> u32 {
-    if n > 100000 {
-        return 4294967295;
-    }
-    let mut total = 0u32;
-    let mut start = 1u32;
-    while start <= n {
-        let mut x = start;
-        while x > 1 {
-            if (x & 1) == 0 {
-                x >>= 1;
-                let (next_total, over_total) = total.overflowing_add(1);
-                if over_total {
-                    return 4294967295;
-                }
-                total = next_total;
-            } else {
-                let (delta, carry) = (x >> 1).overflowing_add(1);
-                if carry {
-                    return 4294967295;
-                }
-                let (next_x, over_x) = x.overflowing_add(delta);
-                if over_x {
-                    return 4294967295;
-                }
-                x = next_x;
-                let (next_total, over_total) = total.overflowing_add(2);
-                if over_total {
-                    return 4294967295;
-                }
-                total = next_total;
+// Stop at a smaller start, whose complete length is already in the table.
+fn length(cache: &[u32; 100001], start: u32) -> u32 needs(@(start >= 2), @(start <= 100000)) {
+    let mut x = start;
+    let mut steps = 0u32;
+    while x >= start {
+        let mut cost = 1u32;
+        if (x & 1) == 0 {
+            x >>= 1;
+        } else {
+            // Combine the odd step and the following division by two.
+            let (delta, carry) = (x >> 1).overflowing_add(1);
+            if carry {
+                return 4294967295;
             }
+            let (next, over) = x.overflowing_add(delta);
+            if over {
+                return 4294967295;
+            }
+            x = next;
+            cost = 2;
         }
-        let (next_start, over_start) = start.overflowing_add(1);
-        if over_start {
+        let (count, over) = steps.overflowing_add(cost);
+        if over {
             return 4294967295;
         }
-        start = next_start;
+        steps = count;
+    } else {
+        let (result, over) = steps.overflowing_add(cache[x as usize]);
+        if over {
+            4294967295
+        } else {
+            result
+        }
     }
-    total
+}
+
+pub extern fn bench(n: u32) -> u32 {
+    if n < 2 {
+        return 0;
+    }
+    if n <= 100000 {
+        let mut cache = [0u32; 100001];
+        let mut total = 0u32;
+        let mut start = 2u32;
+        while start <= n {
+            if start < 2 {
+                return 4294967295;
+            }
+            let len = length(&cache, start);
+            if len == 4294967295 {
+                return len;
+            }
+            cache[start as usize] = len;
+            let (sum, over) = total.overflowing_add(len);
+            if over {
+                return 4294967295;
+            }
+            total = sum;
+            start = start + 1;
+        }
+        total
+    } else {
+        4294967295
+    }
 }

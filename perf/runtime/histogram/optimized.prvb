@@ -1,0 +1,31 @@
+fn bump(bins: &mut [u32; 256], word: u32) {
+    let slot = u8::truncate(word) as usize;
+    bins[slot] = bins[slot].wrapping_add(1);
+}
+
+// Independent bins for each byte position avoid dependencies between lanes.
+pub extern fn bench(n: u32) -> u32 {
+    let mut bins_a = [0u32; 256];
+    let mut bins_b = [0u32; 256];
+    let mut bins_c = [0u32; 256];
+    let mut bins_d = [0u32; 256];
+    let mut seed = n;
+    let mut i = 0usize;
+    while i < 4096 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        bump(&mut bins_a, seed);
+        bump(&mut bins_b, seed >> 8);
+        bump(&mut bins_c, seed >> 16);
+        bump(&mut bins_d, seed >> 24);
+        i = i + 1;
+    }
+    let mut sum = 0u32;
+    i = 0;
+    while i < 256 {
+        let ab = bins_a[i].wrapping_add(bins_b[i]);
+        let cd = bins_c[i].wrapping_add(bins_d[i]);
+        sum = sum.wrapping_mul(31).wrapping_add(ab.wrapping_add(cd));
+        i = i + 1;
+    }
+    sum
+}
