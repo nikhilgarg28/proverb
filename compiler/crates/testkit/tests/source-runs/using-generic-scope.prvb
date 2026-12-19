@@ -1,0 +1,10 @@
+//~ exit 3
+// A scope of a type parameter: its key, what is inside and its deed are
+// the parameter's associated types (`ops.using`, `gen.scope.tuple`).
+use std::lifetime::Scope;
+
+fn generic<S: Scope<Inside = u32>>(s: &S) -> u32 {
+    using s as v { v }
+}
+
+fn main() -> u32 { 3u32 }

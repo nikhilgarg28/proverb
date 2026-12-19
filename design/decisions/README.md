@@ -89,6 +89,7 @@ when it is out of date.
 | [Impls on structural models (`ModelOf<Option<T>>`); `Maybe<T>` a separate logical type (RFC 0072)](impls-on-structural-models.md) | 2026-12-13 03:58Z | ch07 | D72 |
 | [Impls may restate contracts with their own logic fns unfolded (same contract); concrete callers see it](impls-restate-contracts-unfolded.md) | 2026-12-09 | ch41 | D33 |
 | [Impls restate full trait signatures, contracts included](impls-restate-full-trait-signatures.md) | 2026-12-09 | ch07 | D22 |
+| [PROVISIONAL (agent): an indexed associated type of a type parameter (`type Inside<k: Self::Key>`) is a family over its indices' model types, as the trait's interface and a logical result of that type take them; an implementation's witness is checked the same way](indexed-associated-indices-at-models.md) | 2026-12-19 | Core `core.check.trait`, `Kernel.scopeContext`; RFC 0030 `gen.scope.tuple`, `ops.using` |  |
 | [Initial design: places, modes, deeds, the logic layer, trust](initial-design.md) | before 2026-12-08 | whole language | D1 |
 | [Decision 6: common facts at joins by structural equality; filling pass writes explicit parameters](join-facts-by-structural-equality.md) | 2026-12-15 | ch14 | D91 |
 | [**Keep Lean simple, no performance work; it is the oracle**](keep-lean-simple-oracle.md) | 2026-12-12 05:30Z | Lean | D59 |
@@ -96,6 +97,7 @@ when it is out of date.
 | [Every stage has a full Lean model and an independent differential test; no internal terms in errors (CI banned words); per-declaration parallelism](lean-model-and-differential-test-per-stage.md) | 2026-12-09 | all | D11 |
 | [Left side of `&&`, `\|\|`, `==>` is a fact for the right side (RFC 0042); operand names visible only within the condition](left-operand-is-fact-for-right.md) | 2026-12-09 | ch42 | D34 |
 | [Legacy tests that would need a new decision are migrated and logged; cards only for real gaps, one proposal per topic](legacy-tests-migrated-and-logged.md) | 2026-12-16 07:42Z | process | D113 |
+| [PROVISIONAL (agent): the run time of std's trusted `Lend::lend` and `LendMut::lend_mut` is the held place's own address, selected by the declaration (a bodyless function of `std::lifetime` taking `&T` and yielding `&Lending<T>`, or `&mut T` and `&mut LendingMut<T>`), never by the caller's syntax](lend-view-bound-by-declaration.md) | 2026-12-19 | ch10 `life.lend`; erasure's run-time bindings of `std::lifetime` |  |
 | [A let binds only the outermost operation’s outputs, so `let x # known = f()?;` names the continuing proof from `Try::branch` and a separate let can name what `f` gives.](let-binds-outermost-operation-outputs.md) | 2026-12-18 09:08Z | `fn.contract.explicit`, `ops.try.fact`, `elab.table` | D134 |
 | [Library functions have kernel-checked bodies; no binding std fns to prelude definitions](library-fns-have-kernel-checked-bodies.md) | 2026-12-09 | std | D24 |
 | [Logic fns sealed everywhere unless `open logic fn`; `open` a qualifier dictated by the trait; `unfold E;` = `rewrite E => unfold!(E);` (RFC 0063)](logic-fns-sealed-unless-open.md) | 2026-12-12 08:2xZ | ch05, ch22 | D61 |
@@ -161,6 +163,7 @@ when it is out of date.
 | [RFC 0008 (explicit unfolding) and RFC 0011 (local proof assumptions) proposed, never accepted; ch11/ch16/ch22 cite them](rfcs-0008-0011-proposed-not-accepted.md) | before 2026-12-08 | ch11, 16, 22 | D3 |
 | [RFCs 0028 (grammar), 0029 (patterns), 0035 (comparison chains), 0031 (recursive logical types), 0036 (proof slots), 0038 accepted](rfcs-0028-0029-0031-0035-0036-0038-accepted.md) | 2026-12-09 | ch30, 31, 33, 36, 37, 13 | D12 |
 | [The root permission `Heap` and the Heap Corp are one type: the root's meaning (may obtain blocks from the system allocator) is the Corp's](root-heap-is-the-heap-corp.md) | 2026-12-18 21:26Z | `heap.grant` | D169 |
+| [PROVISIONAL (agent): `std::lifetime::Scope`'s `Deed<k>` is `?Discard + Fungible`, and `Alive<k>` implements `Fungible`, so a deed can be the permission `enter` gives under RFC 0080](scope-deed-is-fungible.md) | 2026-12-19 | ch10 `life.lend`, `perm.fungible`; RFC 0030 `ops.using.deed` |  |
 | [Scope: `lend` via trusted bodyless accessors; Core finds `Scope` by language item; smallest Core, then fewest trusted fns](scope-lend-via-trusted-accessors.md) | 2026-12-13 | ch32, Core | D77 |
 | [Search splits cases on enum/struct values (outermost, ≤3 deep); dependent Core `cases` (RFC 0076)](search-splits-cases-on-values.md) | 2026-12-13 06:03Z, 09:20Z | search, Core | D74 |
 | [`union Slot<T> { Uninit, Init(T) }`; one cell permission `Grant<T, a, f>` with `slot: Snap<Slot<T>>`; the memset operation is `write_bytes`](slot-union-and-grant.md) | 2026-12-18 04:58Z-06:08Z | `heap.grant`, `mach.model` | D157 |
