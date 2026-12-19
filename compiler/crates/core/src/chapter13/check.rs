@@ -28,7 +28,7 @@ use super::{
 
 use super::error::{Cause, FieldIndex};
 pub use super::error::{CoreError, Rule};
-use super::functions::{Body, Function, Functions, Slot};
+use super::functions::{Body, Functions, Slot};
 
 /// A rejection, with the rule that rejects.
 pub type Chk<T> = Result<T, CoreError>;
@@ -6623,7 +6623,11 @@ fn copy_decls_ok(p: &Program, functions: &Functions) -> Chk<()> {
         if plain {
             return bad("a type with a Drop implementation is declared with no cleanup");
         }
-        let Some((_, Function::Ordinary(_, sig, _))) = functions.get(f) else {
+        let Some(sig) = functions
+            .get(f)
+            .filter(|r| r.signature.is_some())
+            .map(|r| r.sig)
+        else {
             return bad("its drop is not a function of the program");
         };
         let this = Ty::Named {

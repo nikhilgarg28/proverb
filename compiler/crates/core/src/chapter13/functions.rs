@@ -5,17 +5,13 @@ use super::{FnSig, Program, Stmt};
 use crate::intern::FxMap;
 use std::collections::hash_map::Entry;
 
-pub(super) enum Function<'p> {
-    Ordinary(&'p str, &'p FnSig, Option<(usize, &'p Stmt)>),
-    Erased(&'p str, &'p FnSig, Option<&'p Stmt>),
-}
-
-impl Function<'_> {
-    pub fn signature(&self) -> (&str, &FnSig) {
-        match self {
-            Self::Ordinary(n, s, _) | Self::Erased(n, s, _) => (n, s),
-        }
-    }
+pub(super) struct Function<'p> {
+    name: &'p str,
+    pub sig: &'p FnSig,
+    /// Ordinary signatures are tracked individually by incremental replay.
+    /// Inline declarations are part of the frozen environment instead.
+    pub signature: Option<usize>,
+    pub body: Option<(Slot, &'p Stmt)>,
 }
 
 /// Rows are in signature order. Body order is independent and determines
@@ -32,23 +28,31 @@ pub(super) struct Functions<'p> {
 impl<'p> Functions<'p> {
     pub fn new(p: &'p Program) -> Self {
         let mut rows = Vec::with_capacity(p.fns.len() + p.erased_fns.len());
-        rows.extend(p.fns.iter().map(|(n, s)| Function::Ordinary(n, s, None)));
+        rows.extend(p.fns.iter().enumerate().map(|(i, (name, sig))| Function {
+            name,
+            sig,
+            signature: Some(i),
+            body: None,
+        }));
         let ordinary_end = rows.len();
         rows.extend(
             p.erased_fns
                 .iter()
-                .map(|(n, (s, b))| Function::Erased(n, s, b.as_ref())),
+                .enumerate()
+                .map(|(i, (name, (sig, b)))| Function {
+                    name,
+                    sig,
+                    signature: None,
+                    body: b.as_ref().map(|b| (Slot::Erased(i), b)),
+                }),
         );
         let mut names = FxMap::default();
         names.reserve(rows.len());
         let mut duplicate = None;
         for (i, row) in rows.iter().enumerate() {
-            let name = match row {
-                Function::Ordinary(n, ..) | Function::Erased(n, ..) => *n,
-            };
             // Keep the first match for provisional search. Final checking
             // reports the first collision before any body error.
-            match names.entry(name) {
+            match names.entry(row.name) {
                 Entry::Vacant(e) => {
                     e.insert(i);
                 }
@@ -64,14 +68,12 @@ impl<'p> Functions<'p> {
                 body_error.get_or_insert((n.as_str(), "a body with no signature"));
                 continue;
             };
-            let Function::Ordinary(_, _, slot) = &mut rows[id] else {
-                unreachable!()
-            };
+            let slot = &mut rows[id].body;
             if slot.is_some() {
                 body_error.get_or_insert((n.as_str(), "duplicate function body"));
                 continue;
             }
-            *slot = Some((i, b));
+            *slot = Some((Slot::Ordinary(i), b));
             order.push(id);
         }
         Self {
@@ -83,66 +85,59 @@ impl<'p> Functions<'p> {
             body_error,
         }
     }
-    pub fn get(&self, name: &str) -> Option<(usize, &Function<'p>)> {
-        let &id = self.names.get(name)?;
-        Some((id, &self.rows[id]))
+    pub fn get(&self, name: &str) -> Option<&Function<'p>> {
+        self.names.get(name).map(|&id| &self.rows[id])
     }
+
     pub fn ordinary(&self) -> impl Iterator<Item = (&'p str, &'p FnSig, bool)> + '_ {
-        self.rows[..self.ordinary_end].iter().map(|r| match r {
-            Function::Ordinary(n, s, b) => (*n, *s, b.is_some()),
-            _ => unreachable!(),
-        })
+        self.rows[..self.ordinary_end]
+            .iter()
+            .map(|r| (r.name, r.sig, r.body.is_some()))
     }
+
     pub fn signatures(&self) -> impl Iterator<Item = (&str, &FnSig)> {
-        self.rows.iter().map(Function::signature)
+        self.rows.iter().map(|r| (r.name, r.sig))
     }
+
     pub fn erased(&self) -> impl Iterator<Item = (&'p str, &'p FnSig, Option<&'p Stmt>)> + '_ {
-        self.rows[self.ordinary_end..].iter().map(|r| match r {
-            Function::Erased(n, s, b) => (*n, *s, *b),
-            _ => unreachable!(),
-        })
+        self.rows[self.ordinary_end..]
+            .iter()
+            .map(|r| (r.name, r.sig, r.body.map(|(_, b)| b)))
     }
-    fn ordinary_bodies(&self) -> impl Iterator<Item = Body<'p>> + '_ {
-        self.order.iter().map(|&id| match self.rows[id] {
-            Function::Ordinary(name, sig, Some((i, body))) => Body {
-                signature: Some(id),
-                slot: Slot::Ordinary(i),
-                name,
-                sig,
-                body,
-                checked: false,
-            },
-            _ => unreachable!(),
-        })
+
+    fn ordinary_bodies(&self) -> impl Iterator<Item = &Function<'p>> {
+        self.order.iter().map(|&id| &self.rows[id])
     }
-    fn inline_bodies(&self) -> impl Iterator<Item = Body<'p>> + '_ {
-        self.erased().enumerate().filter_map(|(i, (name, sig, b))| {
-            Some(Body {
-                signature: None,
-                slot: Slot::Erased(i),
-                name,
-                sig,
-                body: b?,
-                checked: false,
-            })
-        })
+
+    fn inline_bodies(&self) -> impl Iterator<Item = &Function<'p>> {
+        self.rows[self.ordinary_end..].iter()
     }
+
     /// Preserve the model's order of trait value constants.
     pub fn bodies(&self) -> impl Iterator<Item = &'p Stmt> + '_ {
         self.ordinary_bodies()
             .chain(self.inline_bodies())
-            .map(|b| b.body)
+            .filter_map(|r| Some(r.body?.1))
     }
+
     /// The diagnostic order starts with inline bodies.
     pub fn jobs<'a>(&'a self, base: Option<&'a Program>) -> impl Iterator<Item = Body<'p>> + 'a {
         self.inline_bodies()
             .chain(self.ordinary_bodies())
-            .map(move |mut b| {
-                b.checked = base.is_some_and(|p| match b.slot {
+            .filter_map(move |r| {
+                let (slot, body) = r.body?;
+                let checked = base.is_some_and(|p| match slot {
                     Slot::Erased(i) => i < p.erased_fns.len(),
                     Slot::Ordinary(i) => i < p.bodies.len(),
                 });
-                b
+                Some(Body {
+                    signature: r.signature,
+                    slot,
+                    name: r.name,
+                    sig: r.sig,
+                    body,
+                    checked,
+                })
             })
     }
 }
@@ -190,19 +185,5 @@ impl Program {
                 .iter_mut()
                 .filter_map(|(n, (_, b))| Some((n.as_str(), b.as_mut()?))),
         )
-    }
-    pub(super) fn body_slots(&self) -> impl Iterator<Item = (&str, Slot)> {
-        self.bodies
-            .iter()
-            .enumerate()
-            .map(|(i, (n, _))| (n.as_str(), Slot::Ordinary(i)))
-            .chain(
-                self.erased_fns
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(i, (n, (_, b)))| {
-                        b.as_ref().map(|_| (n.as_str(), Slot::Erased(i)))
-                    }),
-            )
     }
 }

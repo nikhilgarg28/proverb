@@ -1329,7 +1329,7 @@ pub struct StructDecl {
     #[serde(default, skip_serializing_if = "terms::omit_false")]
     pub phantom: bool,
     /// The module whose code sees the type and every field (`mod.vis.default`), when
-    /// some field is not visible everywhere: only a body of that module or
+    /// the type or a field is not visible everywhere: only a body of that module or
     /// of one of its descendants builds, unpacks or destructs the struct
     /// (`core.check.sealed`).
     #[serde(default, skip_serializing_if = "terms::omit_none")]
@@ -1523,14 +1523,12 @@ impl Program {
         }
         // Resolve before mutation so a library prefix stays shared when
         // every requested body belongs to the client.
-        let mut slots = crate::intern::FxMap::default();
-        for (name, slot) in self.body_slots() {
-            slots.entry(name).or_insert(slot);
-        }
+        let functions = functions::Functions::new(&self);
         let writes: Vec<_> = fills
             .iter()
-            .filter_map(|(n, fs)| Some((*slots.get(n.as_str())?, fs)))
+            .filter_map(|(n, fs)| Some((functions.get(n)?.body?.0, fs)))
             .collect();
+        drop(functions);
         for (slot, fs) in writes {
             slot.body_mut(&mut self).fill(st, fs);
         }
