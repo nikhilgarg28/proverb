@@ -28,6 +28,16 @@ jobs:
         run: bash .github/scripts/llvm23.sh >> "$GITHUB_ENV"
       - name: Test benchmark tooling and negative controls
         run: python3 -m unittest discover -s perf/runtime -p 'test_*.py'
+      - name: Keep proof search out of erasure and code generation
+        working-directory: compiler
+        run: |
+          cargo tree --locked --edges normal,build --prefix none \
+            -p proverb-erase -p proverb-codegen -p proverb-backend-llvm \
+            -p proverb-backend-c -p proverb-backend-cranelift > "$RUNNER_TEMP/backends"
+          if grep -E '^proverb-elab ' "$RUNNER_TEMP/backends"; then
+            echo 'A post-verification stage depends on the elaborator.'
+            exit 1
+          fi
       - name: Build compiler
         working-directory: compiler
         run: cargo build -p proverb-driver

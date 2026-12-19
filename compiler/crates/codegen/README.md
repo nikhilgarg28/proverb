@@ -1,5 +1,27 @@
 # Backend preparation
 
+## Invariant after Core verification
+
+**No proof search or proof generation after Core verification.** This
+covers erasure, specialization, preparation, optimization and every
+backend in both profiles. No calls back into elaboration, synthesis of
+proof terms, new proof obligations or solver queries. See
+[D16](../../../design/decisions/elaboration-searches-checker-only-checks.md)
+and the [compile-time policy](../../../design/performance.md).
+
+Consume checked facts at the operation they justify. Fixed, deterministic
+consequences of those facts, types, control flow and construction invariants
+are allowed. For example, erasure can mark a generated increment safe inside
+a loop guarded by i < n. Document why each such rule is valid once, test
+its boundary and retain ordinary lowering if any premise is missing.
+A successful pattern match alone grants no arithmetic or alias promises.
+LLVM's own analyses and structural IR verification remain enabled.
+
+CI checks the production Cargo dependency graph for a path back to the
+elaborator. Review new rules for locally implemented search as well.
+
+## Runtime IR verification
+
 `verify` checks the structural and runtime typing invariants of erased IR.
 `Prepared::new` additionally validates foreign publication and the signatures
 of directly called or addressed trusted bindings. Its immutable borrow lets a
