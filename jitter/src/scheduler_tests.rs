@@ -56,6 +56,68 @@ async fn coalesce_and_cancel_one_waiter_without_cancelling_shared_work() {
 }
 
 #[tokio::test]
+async fn demand_during_a_packed_lookup_promotes_the_single_compiler_request() -> Result<()> {
+    use tokio::sync::Notify;
+    struct Paused {
+        ir: crate::Key,
+        reading: Notify,
+        release: Notify,
+    }
+    #[async_trait]
+    impl crate::store::Store for Paused {
+        async fn get(&self, key: crate::Key) -> Result<Option<Bytes>> {
+            if key == self.ir {
+                self.reading.notify_one();
+                self.release.notified().await;
+            }
+            Ok(None)
+        }
+        async fn put(&self, _: crate::Key, _: Bytes) -> Result<()> {
+            Ok(())
+        }
+    }
+    let (compiler, mut queue) = ChannelCompiler::channel("controlled".into(), 1);
+    let store = Arc::new(Paused {
+        ir: one().ir_slot(compiler.identity()).key(),
+        reading: Notify::new(),
+        release: Notify::new(),
+    });
+    let service = Service::start(
+        Config {
+            shards: 1,
+            concurrent_per_shard: 1,
+            ..Default::default()
+        },
+        store.clone(),
+        Arc::new(compiler),
+        Arc::new(demo::Llvm),
+    )?;
+    let c = service.client();
+    let demand = async {
+        store.reading.notified().await;
+        c.request(one(), Demand).await
+    };
+    let dispatch = async {
+        while c.stats().joined.load(Relaxed) == 0 {
+            tokio::task::yield_now().await;
+        }
+        store.release.notify_one();
+        let job = queue.recv().await.unwrap();
+        assert_eq!(job.priority, Demand);
+        let ir = demo::compiler().compile(job.function, job.priority).await;
+        job.reply.send(ir).unwrap();
+    };
+    let (a, b, ()) = timeout(Duration::from_secs(3), async {
+        tokio::join!(c.request(one(), Prefetch), demand, dispatch)
+    })
+    .await?;
+    assert_eq!(a?, b?);
+    assert_eq!(c.stats().compiles.load(Relaxed), 1);
+    assert_eq!(c.stats().emits.load(Relaxed), 1);
+    service.shutdown().await
+}
+
+#[tokio::test]
 async fn demand_joins_a_full_shard_and_shares_prefetch_failure() {
     let cfg = Config {
         shards: 1,

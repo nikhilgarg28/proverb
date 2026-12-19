@@ -94,7 +94,9 @@ slot on a shard is busy, the next demand can still join an in-flight
 request for the same artifact, including a prefetch. Both callers receive
 the same success or failure. A distinct demand waits at the head of the
 queue until a slot opens. This holds at most one additional job per shard
-outside the bounded channels. Running work keeps its original priority.
+outside the bounded channels. If demand joins before a compiler request
+is dispatched, a cache miss goes to the compiler at demand priority.
+An already dispatched compiler request keeps its priority and runs once.
 
 A test that exhausts its budget returns an error carrying
 [`isolate::TestTimeout`](src/isolate/mod.rs). The budget starts after
