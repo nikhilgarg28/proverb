@@ -1,6 +1,5 @@
 //~ question: Do shared reference reads export the captured value's model, and is it rejected as the model of another loan (variant 3)?
 //~ spec: life.shared-model, logic.capture
-//~ rfc: 0080
 
 
         use std::lifetime::{Alive, Lifetime, Ref};

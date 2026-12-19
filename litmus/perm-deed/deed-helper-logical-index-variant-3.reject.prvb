@@ -1,6 +1,5 @@
 //~ question: Does a deed helper pass its logical generic index through (the returned deed keeps its asset)?
 //~ spec: perm.deed, types.param.logical
-//~ rfc: 0080
 
 use std::perm::Charter;
 
