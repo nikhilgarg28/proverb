@@ -20,6 +20,55 @@ LLVM's own analyses and structural IR verification remain enabled.
 CI checks the production Cargo dependency graph for a path back to the
 elaborator. Review new rules for locally implemented search as well.
 
+## Planning optimizations on verified runtime IR
+
+[Prepared::optimization](src/optimize/mod.rs) analyzes one selected function
+before lowering. It returns an immutable plan indexed by the original
+statement and local IDs. It never changes the verified arena. A backend can
+decline every candidate and still lower the original body.
+
+1. [Shared facts](src/optimize/facts.rs) describe an unsigned 64-bit counter,
+   a constant exclusive limit, the exact exit and backedge, and an increment
+   carrying the existing `Overflow::Proved` marker. The starting index and
+   effects of the body remain separate obligations. Only `End` is ignored.
+   A mask or defined logical shift supplies a conservative unsigned upper
+   bound. The byte projection requires an upper bound of 255.
+2. [Affine fills](src/optimize/affine.rs) match every producer operation,
+   require distinct private slots and record the recurrence and outputs.
+   A fill has no fixed vector width. A direct wrapping helper is accepted
+   only after inspecting its complete body.
+3. [Closed reductions](src/optimize/reduce.rs) check the entire use chain,
+   including initialization, aliasing, control flow and return. A fused dot
+   refers to the original producer by statement ID. Both candidates survive
+   so a backend can still accelerate the fill if it declines fusion.
+4. [LLVM selection](../backend_llvm/src/tuning.rs) checks target features,
+   profitable sizes and exact coverage for paths without a scalar remainder.
+   [Emission](../backend_llvm/src/lower.rs) consumes the selected strategy.
+   The current consumer is optimized LLVM on x86-64-v4 and native AVX-512F.
+   Metadata-only unroll hints and recursive cost heuristics remain separate.
+
+Loop-free bodies and functions above 512 statements or 128 parameters
+skip planning. The scan allows 16 loop nodes, including control-flow
+loops introduced by erasure. Each block flattening follows at most 96
+child edges, even with shared subtrees. Closed reductions additionally
+require at most 128 statements and three parameters. A budget miss
+preserves ordinary lowering.
+
+A live `VerifiedProgram` owns a sparse per-function cache, including
+negative results. Each entry is initialized once outside the directory
+lock. A verified patch with stable types, imports and publication names
+can retain completed entries. Drop edits, in-flight entries and every
+direct caller of an edited function, even on a body-only change.
+An unchanged wrapper signature says nothing about its arithmetic.
+Direct wrapping helpers are the only other bodies the rules read.
+Any new cross-function rule must extend dependency tracking. There is
+no persistent cache across CLI processes.
+
+The driver reports `runtime-ir-optimize.work_ms` inside `--timings-json`.
+This sums worker time for the eligibility scan, plan construction or lookup,
+and target selection. The wall time is already included in `codegen-llvm`.
+See the [measurements and next candidates](../../../perf/runtime/OPTIMIZATION.md).
+
 ## Runtime IR verification
 
 `verify` checks the structural and runtime typing invariants of erased IR.

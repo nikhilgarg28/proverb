@@ -10078,7 +10078,20 @@ fn llvm_closed_reductions_require_the_full_data_flow() {
             "--emit=llvm-ir",
             "-o",
             "reduce.ll",
+            "--timings-json=cost.json",
         ]));
+        let report: serde_json::Value =
+            serde_json::from_slice(&fs::read(w.0.join("cost.json")).unwrap()).unwrap();
+        let analysis = report["stages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["stage"] == "runtime-ir-optimize");
+        assert_eq!(analysis.is_some(), cpu == "x86-64-v4");
+        if let Some(stage) = analysis {
+            assert_eq!(stage["ms"], 0.0);
+            assert!(stage["work_ms"].as_f64().unwrap() > 0.0);
+        }
         fs::read_to_string(w.0.join("reduce.ll")).unwrap()
     };
     // Vary constants, lengths, names and shifts from the benchmark.
@@ -10107,6 +10120,7 @@ pub extern fn variation(scale: u32) -> u32 {
     assert!(emit(edges, "x86-64-v4").contains(sad));
     assert!(!emit(edges, "x86-64-v3").contains(sad));
     for changed in [
+        edges.replace("320", "192").replace("319", "191"),
         edges.replace(">> 24", ">> 23"),
         edges.replace(">> 8", ">> 7"),
         edges.replace("319", "318"),
@@ -10148,6 +10162,7 @@ pub extern fn score(n: u32) -> u32 {
     };
     assert!(fused(dot));
     for changed in [
+        dot.replace("1088", "960"),
         dot.replace("1088", "1089"),
         dot.replace("wrapping_mul(b[i])", "wrapping_mul(a[i])"),
         dot.replace("total\n}", "total ^ state\n}"),

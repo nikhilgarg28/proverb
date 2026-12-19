@@ -26,8 +26,6 @@ def command(*args, **options):
 def adapter(dest, before=None, debug=False):
     # Reuse the locked dependencies of the current workspace. For A/B
     # measurements only the backend source changes. No edits to the checkout.
-    artifacts = command("cargo", "build", "--locked", *([] if debug else ["--release"]), "-p", "proverb-driver",
-                        "--message-format=json", cwd=ROOT / "compiler")
     if before:
         dest.mkdir()
         paths = command("git", "ls-tree", "-r", "--name-only", before, "--", BACKEND,
@@ -46,8 +44,15 @@ def adapter(dest, before=None, debug=False):
     original = original.replace(".chain(entry)", ".chain(entry).chain([kernel(p).0])")
     src.write_text(original.replace(anchor, "expose(&mut ir, p);\n    " + anchor)
                    + "\n" + (HERE / "adapter.rs").read_text())
-    exe = dest / "adapter"
+    return compile_probe(src, dest / "adapter", debug)
+
+
+def compile_probe(src, exe, debug=False):
+    artifacts = command("cargo", "build", "--locked", *([] if debug else ["--release"]), "-p", "proverb-driver",
+                        "--message-format=json", cwd=ROOT / "compiler")
     cmd = ["rustc", "--edition=2024", src, "-o", exe]
+    if not debug:
+        cmd.append("-O")
     deps = {"libloading", "proverb_codegen", "proverb_target", "proverb_erase", "serde_json"}
     for item in map(json.loads, artifacts.splitlines()):
         if item["reason"] != "compiler-artifact":

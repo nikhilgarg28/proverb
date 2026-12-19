@@ -1,10 +1,8 @@
 //! Direct lowering of verified runtime IR to LLVM, with checked arithmetic.
 mod abi;
-mod affine;
 mod facts;
 mod llvm;
 mod lower;
-mod reduce;
 mod tuning;
 use proverb_codegen::{Options, Prepared, Result, native_layout::layouts};
 use proverb_erase::*;
@@ -54,6 +52,8 @@ pub struct Output {
     pub ir: Option<String>,
     pub target: String,
     pub lower_ms: f64,
+    /// Summed worker time inside lowering, including lookups and selection.
+    pub analysis_ms: f64,
     pub verify_ms: f64,
     pub optimize_ms: f64,
     pub object_ms: f64,
@@ -334,17 +334,31 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
         BTreeMap::new()
     };
     let results = map_items(ids.len(), prepared.options().threads, |i| {
-        lower::function(
-            prepared,
-            &layouts,
-            &type_ids,
-            ids[i],
-            &ranks,
-            native.optimize,
-            loops,
+        // Plan and emit on the same worker. No extra pool or module barrier.
+        let start = avx512.then(Instant::now);
+        let analysis = if avx512 {
+            prepared.optimization(ids[i])
+        } else {
+            None
+        };
+        let strategy = tuning::select(loops, analysis.as_ref().map(|a| a.plan.as_ref()));
+        let work = start.map_or(0.0, |t| t.elapsed().as_secs_f64() * 1000.0);
+        (
+            work,
+            lower::function(
+                prepared,
+                &layouts,
+                &type_ids,
+                ids[i],
+                &ranks,
+                native.optimize,
+                strategy,
+            ),
         )
     });
-    for result in results {
+    let mut analysis_ms = 0.0;
+    for (work, result) in results {
+        analysis_ms += work;
         ir.push_str(&result?);
     }
     if let Some(id) = entry {
@@ -364,6 +378,7 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
         ir: out.ir,
         target: "x86_64-unknown-linux-gnu".into(),
         lower_ms,
+        analysis_ms,
         verify_ms: out.verify_ms,
         optimize_ms: out.optimize_ms,
         object_ms: out.object_ms,

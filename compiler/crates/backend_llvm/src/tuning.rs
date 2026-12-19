@@ -4,6 +4,75 @@ use proverb_codegen::native_layout::Layout;
 use proverb_erase::*;
 use std::collections::BTreeMap;
 
+use super::lower::LoopPolicy;
+use proverb_codegen::optimize::{Fill, Plan, Reduction, Sad};
+
+pub(super) const WIDTH: usize = 64;
+#[derive(Clone, Copy)]
+pub(super) enum Chosen<'a> {
+    Dot {
+        fill: &'a Fill,
+        seed: LocalId,
+    },
+    Sad(&'a Sad),
+    ByteProduct {
+        x: LocalId,
+        y: LocalId,
+        count: u64,
+        vnni: bool,
+    },
+}
+pub(super) struct Strategy<'a> {
+    pub policy: LoopPolicy,
+    plan: Option<&'a Plan>,
+    pub reduction: Option<Chosen<'a>>,
+}
+impl<'a> Strategy<'a> {
+    // A prefix may fall through into the original scalar loop for its tail.
+    pub fn prefix(&self, site: StmtId) -> Option<&'a Fill> {
+        let LoopPolicy::Avx512 { .. } = self.policy else {
+            return None;
+        };
+        self.plan?.fill(site).filter(|f| f.limit >= 1024)
+    }
+    // Closed replacements have no scalar remainder. Check exact coverage
+    // independently of profitability, even for a previously cached plan.
+    fn choose(&self) -> Option<Chosen<'a>> {
+        let LoopPolicy::Avx512 { bytes, vnni } = self.policy else {
+            return None;
+        };
+        match self.plan?.reduction.as_ref()? {
+            Reduction::Dot(dot) => {
+                let fill = self.prefix(dot.producer)?;
+                fill.limit
+                    .is_multiple_of(WIDTH as u64)
+                    .then_some(Chosen::Dot {
+                        fill,
+                        seed: dot.seed,
+                    })
+            }
+            Reduction::Sad(sad) if bytes && sad.count >= 256 && sad.count.is_multiple_of(64) => {
+                Some(Chosen::Sad(sad))
+            }
+            &Reduction::ByteProduct { x, y, count }
+                if bytes && count >= 256 && count.is_multiple_of(128) =>
+            {
+                Some(Chosen::ByteProduct { x, y, count, vnni })
+            }
+            _ => None,
+        }
+    }
+}
+pub(super) fn select(policy: LoopPolicy, plan: Option<&Plan>) -> Strategy<'_> {
+    let mut s = Strategy {
+        policy,
+        plan,
+        reduction: None,
+    };
+    s.reduction = s.choose();
+    s
+}
+
 // Keep both the analysis and the copies small. All clones are private, take
 // the original arguments and preserve every check. Even an imprecise match
 // (e.g. a parameter reassigned through a borrow) can only affect cost.
@@ -190,8 +259,8 @@ pub(super) fn affine_fill(p: &Program, f: &Function, block: &[StmtId]) -> bool {
     };
     if state.as_local().is_none()
         || next != sum
-        || super::affine::constant(p, mul, Op::Mul, state).is_none()
-        || super::affine::constant(p, add, Op::Add, product).is_none()
+        || proverb_codegen::optimize::wrapping_constant(p, mul, Op::Mul, state).is_none()
+        || proverb_codegen::optimize::wrapping_constant(p, add, Op::Add, product).is_none()
     {
         return false;
     }
@@ -333,6 +402,53 @@ pub(super) fn strided_fill(
 mod tests {
     use super::*;
     use proverb_codegen::native_layout::layouts;
+
+    #[test]
+    fn byte_products_require_full_blocks_and_target_support_on_every_use() {
+        let choose = |count, policy| {
+            let mut plan = Plan::default();
+            plan.reduction = Some(Reduction::ByteProduct {
+                x: LocalId(0),
+                y: LocalId(1),
+                count,
+            });
+            select(policy, Some(&plan)).reduction.map(|chosen| {
+                let Chosen::ByteProduct { vnni, .. } = chosen else {
+                    panic!("unexpected reduction")
+                };
+                vnni
+            })
+        };
+        let bw = LoopPolicy::Avx512 {
+            bytes: true,
+            vnni: false,
+        };
+        for n in [0, 128, 255, 257, 320, 383] {
+            assert_eq!(choose(n, bw), None);
+        }
+        assert_eq!(choose(256, LoopPolicy::Default), None);
+        assert_eq!(
+            choose(
+                256,
+                LoopPolicy::Avx512 {
+                    bytes: false,
+                    vnni: false
+                }
+            ),
+            None
+        );
+        assert_eq!(choose(256, bw), Some(false));
+        assert_eq!(
+            choose(
+                384,
+                LoopPolicy::Avx512 {
+                    bytes: true,
+                    vnni: true
+                }
+            ),
+            Some(true)
+        );
+    }
 
     #[test]
     fn only_expand_two_different_proved_offsets_in_one_block() {

@@ -1,6 +1,7 @@
 # Runtime comparison
 
 Reproducible single-threaded integer benchmarks. See the
+[shared optimization stage, planning cost and next patterns](OPTIMIZATION.md),
 [external arrays, fused loops and narrowed reductions](external/README.md),
 [hand-written assembly comparison and LLVM vector lowering](hand/README.md),
 [34-program comparison, search alternatives and frontend latency](STREAMING.md),

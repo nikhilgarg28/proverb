@@ -14,8 +14,8 @@ nor `llvm-config`; the small C API boundary is isolated in `src/llvm.rs`.
 
 For release x86-64-v4 and native AVX-512F, a complete counted loop
 that fills one or two fixed arrays with shifted words from a wrapping
-affine recurrence can use a vector prefix. The exact matcher in
-`src/affine.rs` requires distinct local slots and a proved unit increment.
+affine recurrence can use a vector prefix. The [shared matcher](../codegen/src/optimize/affine.rs)
+requires distinct local slots and a proved unit increment.
 The lowering preserves the original scalar loop for nonzero starts and
 the tail. See the [derivation, measurements and costs](../../../perf/runtime/hand/README.md).
 
@@ -39,7 +39,7 @@ binding. Publication eligibility remains shared backend policy.
 Development uses LLVM's `default<O0>` pass pipeline and no machine optimization;
 release uses `default<O3>` and aggressive machine optimization. There is no
 fast math, LTO, source debug information, unwind
-information, incremental cache or cross compilation. The x86-64 baseline CPU
+information, incremental LLVM object cache or cross compilation. The x86-64 baseline CPU
 makes output independent of the build machine's optional instructions.
 Use `--target-cpu x86-64-v2`, `x86-64-v3`, or `x86-64-v4` for a fixed
 deployment level. `--target-cpu native` asks LLVM for the build host's CPU
@@ -87,8 +87,9 @@ builds keep all bodies for inspection.
 ### Closed reductions
 
 The [post-verification invariant](../codegen/README.md) applies here.
-No search, new proof terms or new assumptions are permitted. Release
-lowering matches a bounded statement tree in [reduce.rs](src/reduce.rs).
+No search, new proof terms or new assumptions are permitted. The
+[shared planning stage](../codegen/README.md#planning-optimizations-on-verified-runtime-ir)
+matches a bounded statement tree in [reduce.rs](../codegen/src/optimize/reduce.rs).
 It checks the entire function, including the return, loop exits, index
 updates, uses of temporaries and both branches of absolute difference.
 It recognizes pure wrapping wrappers by body. The matcher ignores only
