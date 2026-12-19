@@ -1669,7 +1669,10 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
     let tf := files[fi]!
     for n in tf.src.nodes 0 do
       if adtKinds.contains (tf.src.kind n) then
-        let a : Adt := { (default : Adt) with key := keyOf tf n, generics := genericsIn tf.src n }
+        -- Implementation heads already read omitted arguments. Default
+        -- nodes are relative to this declaration's file.
+        let a : Adt := { (default : Adt) with
+          key := keyOf tf n, file := fi, node := n, generics := genericsIn tf.src n }
         w := { w with adts := w.adts.insert (keyOf tf n) a }
   -- All implementation heads precede type/signature reading. In particular,
   -- `S::Out` is not affected by whether its implementation occurs later.

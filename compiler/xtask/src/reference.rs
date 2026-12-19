@@ -843,7 +843,10 @@ fn compare_target(
             eprintln!("error: cannot write {}: {e}", inp.display());
             return false;
         }
+        // Lean can otherwise return an inhabited fallback after a panic
+        // and write a plausible answer with a successful exit status.
         let status = Command::new(&exe)
+            .env("LEAN_ABORT_ON_PANIC", "1")
             .arg(stage.name())
             .arg(&inp)
             .arg(&outp)
