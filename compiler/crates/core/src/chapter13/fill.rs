@@ -164,6 +164,7 @@ impl RVal {
                 witnesses,
                 logical,
                 o,
+                ..
             } => {
                 m.ty(ty);
                 types(witnesses, m);

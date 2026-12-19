@@ -427,6 +427,13 @@ pub struct ImplDecl {
     /// dictionary takes it too (`core.check.trait`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub super_impls: Vec<(PathId, ImplRef)>,
+    /// What meets each bound the implemented trait declares on each of its
+    /// associated types, at the type this implementation gives it: each
+    /// such associated type with each bound's trait and evidence, in the
+    /// trait's order, none where what meets it is structural (a permission
+    /// class, say) and has no evidence (`core.check.evidence`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assoc_impls: Vec<(String, Vec<(PathId, Option<ImplRef>)>)>,
     pub r#trait: Option<TraitRef>,
     pub self_ty: TyId,
     pub assoc_tys: Vec<(String, TyId)>,

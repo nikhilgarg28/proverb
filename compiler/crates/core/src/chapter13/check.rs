@@ -894,16 +894,28 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         ls: &[LogicalTy],
         cs: &[Ty],
         ts: &[Tm],
+        evs: &[super::Ev],
     ) -> Chk<()> {
         let k = self.k;
+        // one piece of evidence for each bound of each binder, which proves
+        // it at the binder's witness (`core.check.evidence`)
+        let mut bs = vec![];
+        for (b, c) in binders.iter().zip(cs) {
+            for bound in super::any::bounds_at(self.st, cs, ts, &b.0) {
+                bs.push((c, bound));
+            }
+        }
         need!(
-            binders.iter().zip(cs).all(|(b, c)| {
-                super::any::bounds_at(self.st, cs, ts, &b.0)
-                    .iter()
-                    .all(|bound| k.meets(self.st, c, bound))
-            }),
-            Rule::AnyConstruct,
-            "a witness does not meet its binder's bound"
+            evs.len() == bs.len(),
+            Rule::CheckEvidence,
+            "a trait value gives the wrong number of pieces of evidence"
+        );
+        need!(
+            bs.iter()
+                .zip(evs)
+                .all(|((c, b), e)| k.impls().check_evidence(self.st, e, c, b)),
+            Rule::CheckEvidence,
+            "the evidence for a witness's bound does not prove it"
         );
         need!(
             binders.iter().zip(cs).all(|(b, c)| b.1 || !k.linear(c)),
@@ -3072,6 +3084,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 ty: t,
                 witnesses: cs,
                 logical: ts,
+                evidence: evs,
                 o,
             } => {
                 let Ty::Any {
@@ -3100,7 +3113,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     Rule::AnyConstruct,
                     "the value is not of the body's type at the witnesses"
                 );
-                self.witnesses_ok(s, t, binders, ls, cs, ts)?;
+                self.witnesses_ok(s, t, binders, ls, cs, ts, evs)?;
                 let x = self.fresh(&s1)?;
                 let snap = k.snap(self.st, t);
                 Ok((t.clone(), var(self.st, &x), s1.add_logic([(x, snap)])))
@@ -5008,10 +5021,17 @@ fn impls_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> {
                 Rule::CheckTrait,
                 "the associated type {}::{n} requires Copy", i.r#trait
             );
-            for b in under.impls().assoc_requirements(st, t, n, &i.ty, &i.args, &i.trait_indices) {
-                let actual = under.norm_ty(st, value);
-                need!(under.meets(st, &actual, &b), Rule::CheckTrait,
-                    "the associated type {}::{n} requires {}", i.r#trait, b.r#trait);
+            let reqs = under.impls().assoc_requirements(st, t, n, &i.ty, &i.args, &i.trait_indices);
+            let evs = lookup(&i.assoc_evidence, n.as_str()).map(|v| v.as_slice()).unwrap_or(&[]);
+            need!(
+                evs.len() == reqs.len(),
+                Rule::CheckEvidence,
+                "the implementation of {} gives the wrong number of pieces of evidence for {n}",
+                i.r#trait
+            );
+            for (b, e) in reqs.iter().zip(evs) {
+                need!(under.impls().check_evidence(st, e, value, b), Rule::CheckEvidence,
+                    "the associated type {}::{n} requires {}, which its evidence does not prove", i.r#trait, b.r#trait);
             }
         }
         // The witness has the trait's interface type at the implementation's

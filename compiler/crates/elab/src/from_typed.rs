@@ -2163,10 +2163,31 @@ fn elaborate_with_reads(
                 };
                 supers.push(tys.evidence(st, d.node, r)?);
             }
+            // the evidence that each associated type meets the bounds its
+            // trait declares on it that Core sees, in order
+            let mut assoc_evidence = vec![];
+            for (n, refs) in &i.assoc_impls {
+                let mut evs = vec![];
+                for (tr, r) in refs {
+                    if tys.path(*tr) != MODEL && env.fungible.as_deref() != Some(d.path_of(*tr)) {
+                        let Some(r) = r else {
+                            return unsupported(
+                                d.node,
+                                "an associated type not known to meet its bounds",
+                            );
+                        };
+                        evs.push(tys.evidence(st, d.node, r)?);
+                    }
+                }
+                if !evs.is_empty() {
+                    assoc_evidence.push((n.clone(), evs));
+                }
+            }
             Ok(Elaborated::Impl(c::Impl {
                 // evidence names it by its path (`core.check.evidence`)
                 name: name.clone(),
                 supers,
+                assoc_evidence,
                 type_params: tys.ty_params(st, d.node, &i.type_params)?,
                 indices: i
                     .indices

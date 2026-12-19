@@ -295,6 +295,7 @@ pub fn emit_impl(
     let mut store = crate::ty::Types::new(&sigs.interner);
     let evidence = crate::founded::where_evidence(sigs, &mut store, id);
     let supers = crate::founded::super_evidence(sigs, &mut store, id);
+    let assoc_met = crate::founded::assoc_evidence(sigs, &mut store, id);
     let empty = Body {
         local: store.into_local(),
         ..Body::default()
@@ -415,6 +416,19 @@ pub fn emit_impl(
         let at = e.path(item_path(resolved, *interface));
         super_impls.push((at, e.impl_ref(decl, found)?));
     }
+    let mut assoc_impls = Vec::new();
+    for (name, met) in &assoc_met {
+        let mut refs = Vec::new();
+        for (interface, found) in met {
+            let at = e.path(item_path(resolved, *interface));
+            let found = match found {
+                Some(found) => Some(e.impl_ref(decl, found)?),
+                None => None,
+            };
+            refs.push((at, found));
+        }
+        assoc_impls.push((name.clone(), refs));
+    }
     let locals = std::mem::take(&mut e.locals);
     let kind = t::DeclKind::Impl(t::ImplDecl {
         type_params,
@@ -423,6 +437,7 @@ pub fn emit_impl(
         wheres,
         where_impls,
         super_impls,
+        assoc_impls,
         r#trait,
         self_ty,
         assoc_tys,

@@ -587,12 +587,16 @@ pub enum RVal {
         ty: Ty,
         proofs: Vec<Tm>,
     },
-    /// `Any<..>[C..; t..](o)`, a trait value built from the payload `o`
-    /// with the witnesses given (`core.any.construct`).
+    /// `Any<..>[C..; t..; e..](o)`, a trait value built from the payload
+    /// `o` with the witnesses given and the evidence that each type witness
+    /// meets each bound of its binder, binder by binder
+    /// (`core.any.construct`, `core.check.evidence`).
     AnyMk {
         ty: Ty,
         witnesses: Vec<Ty>,
         logical: Vec<Tm>,
+        #[serde(default)]
+        evidence: Vec<Ev>,
         o: Operand,
     },
 }
@@ -1481,6 +1485,11 @@ pub struct Impl {
     /// bounds (`core.check.evidence`).
     #[serde(default)]
     pub supers: Vec<Ev>,
+    /// For each associated type it gives, the evidence that its definition
+    /// meets each bound the trait declares on it, in the trait's order
+    /// (`core.check.evidence`).
+    #[serde(default)]
+    pub assoc_evidence: Vec<(String, Vec<Ev>)>,
 }
 
 /// The kernel's prelude as the Lean model exports it

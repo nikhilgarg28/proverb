@@ -1052,6 +1052,58 @@ pub(crate) fn where_evidence(
         .collect()
 }
 
+/// What meets each bound the trait an implementation implements declares
+/// on each of its associated types, at the type the implementation gives
+/// it, under its bounds: the implementation carries that evidence
+/// (`core.check.evidence`). Each associated type with bounds, in the
+/// trait's order, with each bound's trait and evidence, `None` where it is
+/// not met.
+pub(crate) fn assoc_evidence(
+    sigs: &Sigs,
+    store: &mut crate::ty::Types<'_>,
+    id: crate::items::ImplId,
+) -> Vec<(String, Vec<(ItemId, Option<crate::check::CallImpl>)>)> {
+    let imp = &sigs.impls[id.0 as usize];
+    let Some(app) = imp.application() else {
+        return Vec::new();
+    };
+    let Some(tr) = sigs.traits.get(&app.interface) else {
+        return Vec::new();
+    };
+    let head: Vec<Ty> = std::iter::once(app.receiver)
+        .chain(app.arguments.iter().copied())
+        .collect();
+    let mut solver = Solver {
+        sigs,
+        own: Some(id),
+        assumed: Vec::new(),
+    };
+    solver.assume(store, &imp.bounds);
+    let mut out = vec![];
+    for a in &tr.associated {
+        if a.bounds.is_empty() || a.logical {
+            continue;
+        }
+        let Some(value) = imp.associated_value(&a.name) else {
+            continue;
+        };
+        let met = a
+            .bounds
+            .iter()
+            .map(|r| {
+                let goal = TraitApplication {
+                    interface: r.interface,
+                    receiver: value,
+                    arguments: r.arguments.iter().map(|t| store.subst(*t, &head)).collect(),
+                };
+                (r.interface, solver.evidence(store, &goal, 0))
+            })
+            .collect();
+        out.push((a.name.clone(), met));
+    }
+    out
+}
+
 /// What meets each supertrait, transitively, of the trait an
 /// implementation implements, at its receiver and arguments, under its
 /// bounds: the implementation carries that evidence

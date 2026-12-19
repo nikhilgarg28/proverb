@@ -594,6 +594,7 @@ pub fn rval(st: &Store, r: &RVal) -> String {
             witnesses,
             logical,
             o,
+            ..
         } => format!(
             "{}({})",
             any_built(st, t, witnesses, logical),
