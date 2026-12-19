@@ -4957,7 +4957,7 @@ fn impls_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> {
                     let u = lookup(&i.assoc_tys, n.as_str()).unwrap_or(&Ty::Never);
                     let as_: Vec<Tm> = super::kernel::assoc_index_tys(t, n, &i.ty)
                         .iter()
-                        .map(|a| under.image(st, a))
+                        .map(|a| under.model_image(st, a))
                         .collect();
                     let bs = lookup(&i.assoc_binders, n.as_str()).cloned().unwrap_or_default();
                     let sigma: Vec<(String, Tm)> = bs
