@@ -588,7 +588,40 @@ impl proverb_backend_cranelift::FunctionCache for NativeStencils<'_> {
     }
 }
 
+#[cfg(feature = "kv")]
+impl proverb_types::replay::BodyReader for TargetCache {
+    fn read_bodies(&self, rows: &[(Identity, Identity, Digest)]) -> Option<Vec<Option<Vec<u8>>>> {
+        let db = self.db?;
+        let stage = "typed-body";
+        debug_assert!(Self::SEVERAL_STAGES.contains(&stage));
+        // Pending local writes take precedence, just as for single reads.
+        {
+            let groups = self.source.lock().unwrap();
+            if rows.iter().any(|&(archive, slot, revision)| {
+                groups
+                    .get(&(stage, archive))
+                    .is_some_and(|a| a.pending.contains_key(&(slot, revision)))
+            }) {
+                return None;
+            }
+        }
+        let keys = rows
+            .iter()
+            .map(|(archive, slot, revision)| {
+                crate::kv::key(&self.item_context, stage, archive, slot, revision)
+            })
+            .collect::<Vec<_>>();
+        db.runtime.block_on(db.gravel()?.read_many(&keys)).ok()
+    }
+}
+
 impl proverb_types::replay::SourceCache for TargetCache {
+    #[cfg(feature = "kv")]
+    fn body_reader(&self) -> Option<&dyn proverb_types::replay::BodyReader> {
+        self.db?.gravel()?;
+        Some(self)
+    }
+
     fn resident(&self) -> Option<&proverb_types::replay::ResidentBodies> {
         self.prior.as_ref()
     }

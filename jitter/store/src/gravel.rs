@@ -15,6 +15,7 @@ use tokio::sync::RwLock;
 pub struct Gravel {
     // Only shutdown takes the write side. Reads and publications share it.
     db: RwLock<Option<ShardedDB>>,
+    read_batches: AtomicU64,
     reads: AtomicU64,
     hits: AtomicU64,
     puts: AtomicU64,
@@ -26,6 +27,7 @@ pub struct Gravel {
 
 #[derive(Debug, Default)]
 pub struct GravelStats {
+    pub read_batches: u64,
     pub reads: u64,
     pub hits: u64,
     pub puts: u64,
@@ -51,6 +53,7 @@ impl Gravel {
         let db = ShardedDB::open(options).await?;
         Ok(Self {
             db: RwLock::new(Some(db)),
+            read_batches: 0.into(),
             reads: 0.into(),
             hits: 0.into(),
             puts: 0.into(),
@@ -64,6 +67,7 @@ impl Gravel {
     /// Consume counters at a quiescent request boundary. Work can overlap.
     pub fn take_stats(&self) -> GravelStats {
         GravelStats {
+            read_batches: self.read_batches.swap(0, Relaxed),
             reads: self.reads.swap(0, Relaxed),
             hits: self.hits.swap(0, Relaxed),
             puts: self.puts.swap(0, Relaxed),
@@ -119,6 +123,51 @@ impl Gravel {
         }
         result
     }
+    /// Submit one request per owner. A bad envelope invalidates only its
+    /// row. A failed transport leaves the caller free to retry point reads.
+    pub async fn read_many(&self, keys: &[Key]) -> Result<Vec<Option<Vec<u8>>>> {
+        if keys.is_empty() {
+            return Ok(Vec::new());
+        }
+        let start = Instant::now();
+        self.read_batches.fetch_add(1, Relaxed);
+        self.reads.fetch_add(keys.len() as u64, Relaxed);
+        let result = async {
+            let points = keys
+                .iter()
+                .map(|k| (Buffer::copy_from_slice(k), 0))
+                .collect::<Vec<_>>();
+            let guard = self.db.read().await;
+            let records = guard
+                .as_ref()
+                .context("Gravel cache closed")?
+                .get_many(&points)
+                .await?;
+            ensure!(records.len() == keys.len(), "incomplete Gravel response");
+            Ok(keys
+                .iter()
+                .zip(records)
+                .map(|(k, r)| match decode_record(k, &r?) {
+                    Ok(data) => {
+                        self.hits.fetch_add(1, Relaxed);
+                        Some(data)
+                    }
+                    Err(_) => {
+                        self.errors.fetch_add(1, Relaxed);
+                        None
+                    }
+                })
+                .collect())
+        }
+        .await;
+        self.read_ns
+            .fetch_add(start.elapsed().as_nanos() as u64, Relaxed);
+        if result.is_err() {
+            self.errors.fetch_add(1, Relaxed);
+        }
+        result
+    }
+
     /// Decode directly into the caller's owned buffer (Vec or Arc).
     pub async fn read<T: for<'a> From<&'a [u8]>>(&self, key: Key) -> Result<Option<T>> {
         let start = Instant::now();
@@ -214,6 +263,14 @@ mod tests {
             .put_many([(Buffer::copy_from_slice(&key), record.into())])
             .await?;
         assert!(cache.get(key).await.is_err());
+        cache.put(other, Bytes::from(&b"valid"[..])).await?;
+        cache.take_stats();
+        assert_eq!(
+            cache.read_many(&[other, key, [9; 32], other]).await?,
+            [Some(b"valid".to_vec()), None, None, Some(b"valid".to_vec())]
+        );
+        let s = cache.take_stats();
+        assert_eq!((s.read_batches, s.reads, s.hits, s.errors), (1, 4, 2, 1));
         cache.shutdown().await
     }
 }

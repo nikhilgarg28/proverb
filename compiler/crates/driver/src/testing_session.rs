@@ -14,7 +14,16 @@ use std::process::ExitCode;
 use std::sync::{Arc, OnceLock, Weak};
 
 pub(super) fn serve(options: &Options, flags: &HarnessOptions) -> ExitCode {
-    let library = match crate::sysroot::load(options.target) {
+    // Read and hash the running executable once, in parallel with loading
+    // the standard library. Never trust path, size or timestamp as identity.
+    let library = match std::thread::scope(|scope| {
+        if options.standard.is_none() {
+            let _ = std::thread::Builder::new()
+                .name("compiler-identity".into())
+                .spawn_scoped(scope, crate::cache::compiler);
+        }
+        crate::sysroot::load(options.target)
+    }) {
         Ok(lib) => lib,
         Err(err) => {
             pipeline::render_failure(&err, options);

@@ -783,7 +783,7 @@ fn run(
             Some((old.clone(), true)),
         ))
     };
-    let compute = |index: usize, publish: bool| {
+    let compute = |index: usize, publish: bool, mut batch: Option<replay::Prefetched>| {
         let i = match jobs[index] {
             Job::Header(header) => {
                 let mut result = check::FnResult::default();
@@ -838,7 +838,10 @@ fn run(
             let Some(block) = decl.child(proverb_syntax::Kind::Block) else {
                 return (check::check_fn(&cx, id), None);
             };
-            let content = revisions.content(resolved, signature.file, decl);
+            let content = batch.as_ref().map_or_else(
+                || revisions.content(resolved, signature.file, decl),
+                |r| r.content,
+            );
             text = Some(content);
             // the key of the stages still keyed by numbering
             // what the stages after this one find the body by
@@ -896,18 +899,27 @@ fn run(
                     Some((body, BodyKeys::Resident(entry.clone(), true)))
                 })
                 .or_else(|| {
-                    lists = cache
-                        .read("typed-body", archive, slot, replay::lists_at(content))
-                        .and_then(|wire| postcard::from_bytes(&wire).ok())
-                        .unwrap_or_default();
+                    let mut first = None;
+                    if let Some(row) = batch.take() {
+                        lists = row.lists;
+                        first = row.first;
+                    } else {
+                        lists = cache
+                            .read("typed-body", archive, slot, replay::lists_at(content))
+                            .and_then(|wire| postcard::from_bytes(&wire).ok())
+                            .unwrap_or_default();
+                    }
                     lists.iter().find_map(|list| {
                         let revision = current.list(list)?;
-                        let wire = cache.read(
-                            "typed-body",
-                            archive,
-                            slot,
-                            replay::entry_at(content, revision),
-                        )?;
+                        let wire = match first.take() {
+                            Some((expected, wire)) if expected == revision => wire,
+                            _ => cache.read(
+                                "typed-body",
+                                archive,
+                                slot,
+                                replay::entry_at(content, revision),
+                            ),
+                        }?;
                         let body = decode(&wire)?;
                         Some((
                             body,
@@ -1116,7 +1128,7 @@ fn run(
                 return None;
             };
             let prior = old.exports[i].as_ref()?;
-            let (result, status, used, text, tree, output) = compute(index, false);
+            let (result, status, used, text, tree, output) = compute(index, false, None);
             let (key, outcome) = status?;
             let (export, _) = output?;
             if !prior.same_interface(&result)
@@ -1192,7 +1204,51 @@ fn run(
             },
         );
     }
-    let work = |index| compute(index, true);
+    // Only a cold traversal batches. Keep the sparse dispatcher and live
+    // replay free of group allocation or speculative dependency lookups.
+    const WIDTH: usize = 32;
+    let batches = incremental.and_then(|(cache, revisions)| {
+        if prior.is_some_and(|p| !p.entries.is_empty()) || jobs.len() < 2 {
+            return None;
+        }
+        let reader = cache.body_reader()?;
+        let groups = jobs
+            .chunks(WIDTH)
+            .map(|_| std::sync::OnceLock::new())
+            .collect::<Vec<_>>();
+        Some((reader, revisions, current.as_ref()?, groups))
+    });
+    let work = |index: usize| {
+        let row = batches
+            .as_ref()
+            .and_then(|(reader, revisions, current, groups)| {
+                if !matches!(jobs[index], Job::Function(_)) {
+                    return None;
+                }
+                let group = groups[index / WIDTH].get_or_init(|| {
+                    let start = index / WIDTH * WIDTH;
+                    let keys = jobs[start..jobs.len().min(start + WIDTH)]
+                        .iter()
+                        .map(|job| {
+                            let Job::Function(i) = *job else {
+                                return None;
+                            };
+                            let f = &sigs.fns[i];
+                            let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
+                            decl.child(proverb_syntax::Kind::Block)?;
+                            Some((
+                                revisions.identities.file(f.file),
+                                revisions.identities.of(f.file, f.node)?,
+                                revisions.content(resolved, f.file, decl),
+                            ))
+                        })
+                        .collect::<Vec<_>>();
+                    replay::prefetch(*reader, current, &keys).map(std::sync::Mutex::new)
+                });
+                group.as_ref()?.lock().unwrap()[index % WIDTH].take()
+            });
+        compute(index, true, row)
+    };
     let count = sigs.fns.len();
     let slots = if export { 0 } else { count };
     let mut bodies: Vec<_> = (0..slots).map(|_| None).collect();
