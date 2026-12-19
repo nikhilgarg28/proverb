@@ -84,6 +84,43 @@ builds keep all bodies for inspection.
   The wrapping arithmetic recognizer in proverb-codegen is shared with
   Cranelift and checks the wrapper body independently of its name.
 
+### Closed reductions
+
+The [post-verification invariant](../codegen/README.md) applies here.
+No search, new proof terms or new assumptions are permitted. Release
+lowering matches a bounded statement tree in [reduce.rs](src/reduce.rs).
+It checks the entire function, including the return, loop exits, index
+updates, uses of temporaries and both branches of absolute difference.
+It recognizes pure wrapping wrappers by body. The matcher ignores only
+runtime no-ops. Any extra operation, unmatched use or unsupported shape
+keeps ordinary lowering. No source names or benchmark constants select a rule.
+
+* AVX-512F permits direct accumulation of products from two affine streams.
+  The entire producer and consumer must start at zero, cover the same
+  multiple of 64 and have no observable result except the wrapping sum.
+  The scalar tail of a standalone fill remains mandatory in other cases.
+* With AVX-512BW, two unsigned byte streams can feed a sum of products
+  through signed 16-bit lanes. Each input fits exactly, each pair sum
+  is at most 130,050 and the final sum wraps in 32 bits. The length
+  must be at least 256 and divisible by 128. Native AVX-512 VNNI can
+  instead compute dot(x, y − 128) − dot(x, −128) using the unsigned
+  times signed byte instruction. Both partial sums wrap modulo 2³².
+  Fixed x86-64-v4 makes no VNNI assumption.
+* Byte absolute differences can use a byte reduction under the same
+  CPU requirements. Inputs are shared byte arrays, unsigned words
+  masked to at most 255 or logically shifted right by 24–31. Keep
+  both operands in the same layout. The other bytes in a projected
+  word are zero. Accumulate in 64 bits and truncate once. The input
+  count must be at least 256 and divisible by 64.
+* For neighboring samples the private array may disappear when only
+  the reduction uses it. Carry the last sample into the next block.
+  Duplicating the first sample contributes zero. For a wrapping
+  index-times-stride source, advance by adding one vector's stride
+  modulo 2³². A right shift by at least eight followed by XOR with
+  the original word cannot affect the high byte.
+
+See [external input tests and assembly](../../../perf/runtime/external/README.md).
+
 ### Proofs and integer lowering
 
 Core's `prim_bound` checks the obligation on a primitive. Chapter 13 erasure

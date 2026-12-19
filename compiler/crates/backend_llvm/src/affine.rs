@@ -23,7 +23,7 @@ impl Step {
 pub(super) struct Fill {
     pub index: LocalId,
     pub state: LocalId,
-    pub prefix: u64,
+    pub limit: u64,
     pub step: Step,
     pub outputs: Vec<(LocalId, u32)>,
 }
@@ -222,14 +222,11 @@ pub(super) fn recognize(p: &Program, f: &Function, id: usize, body: StmtId) -> O
     {
         return None;
     }
-    // Leave at least one complete scalar iteration so every temporary,
-    // including the replaced element, has its exact final value.
-    let prefix = (limit - 1) / WIDTH as u64 * WIDTH as u64;
     Some(Fill {
         index,
         state,
         step,
-        prefix,
+        limit,
         outputs,
     })
 }
@@ -251,7 +248,7 @@ mod tests {
                 let fill = Fill {
                     index: LocalId(0),
                     state: LocalId(1),
-                    prefix: 1024,
+                    limit: 1024,
                     step: Step { mul, add },
                     outputs: (0..count).map(|i| (LocalId(2 + i), 13)).collect(),
                 };

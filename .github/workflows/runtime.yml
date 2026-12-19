@@ -51,6 +51,8 @@ jobs:
           done
           echo "Checking hand-written assembly with $mode"
           python3 perf/runtime/proofs/hand.py compiler/target/debug/proverb "$mode"
+          if [[ "$mode" == --assemble-only ]]; then mode=--compile-only; fi
+          python3 perf/runtime/external/run.py compiler/target/debug/proverb "$mode"
       - name: Validate range and index probes
         run: python3 perf/runtime/proofs/ranges.py compiler/target/debug/proverb
       - name: Check matched release probes against independent answers

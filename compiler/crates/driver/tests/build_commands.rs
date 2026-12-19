@@ -10126,3 +10126,127 @@ fn llvm_specialization_keeps_dynamic_calls_and_multiple_exports() {
         }
     }
 }
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn llvm_closed_reductions_require_the_full_data_flow() {
+    let w = Workspace::new();
+    let emit = |source: &str, cpu: &str| {
+        w.write("reduce.prvb", source);
+        success(w.run(&[
+            "build",
+            "reduce.prvb",
+            "--profile=release",
+            "--backend=llvm",
+            "--target-cpu",
+            cpu,
+            "--emit=llvm-ir",
+            "-o",
+            "reduce.ll",
+        ]));
+        fs::read_to_string(w.0.join("reduce.ll")).unwrap()
+    };
+    // Vary constants, lengths, names and shifts from the benchmark.
+    let edges = r#"
+pub extern fn variation(scale: u32) -> u32 {
+    let mut gray = [0u32; 320];
+    let mut i = 0usize;
+    while i < 320 {
+        let x = (i as u32).wrapping_mul(scale);
+        gray[i] = (x ^ (x >> 8)) >> 24;
+        i = i + 1;
+    }
+    let mut total = 0u32;
+    i = 0;
+    while i < 319 {
+        let a = gray[i];
+        let b = gray[i + 1];
+        let d = if a >= b { a - b } else { b - a };
+        total = total.wrapping_add(d);
+        i = i + 1;
+    }
+    total
+}
+"#;
+    let sad = "call <8 x i64> @llvm.x86.avx512.psad.bw.512";
+    assert!(emit(edges, "x86-64-v4").contains(sad));
+    assert!(!emit(edges, "x86-64-v3").contains(sad));
+    for changed in [
+        edges.replace(">> 24", ">> 23"),
+        edges.replace(">> 8", ">> 7"),
+        edges.replace("319", "318"),
+        edges.replace("320", "321").replace("319", "320"),
+        edges.replace("gray[i + 1]", "gray[i]"),
+        edges.replace("b - a", "b - b"),
+        edges.replace("0u32;\n    i =", "1u32;\n    i ="),
+        edges.replace("wrapping_add(d)", "wrapping_sub(d)"),
+    ] {
+        assert_ne!(changed, edges);
+        assert!(!emit(&changed, "x86-64-v4").contains(sad), "{changed}");
+    }
+    let dot = r#"
+pub extern fn score(n: u32) -> u32 {
+    let mut a = [7u32; 1088];
+    let mut b = [9u32; 1088];
+    let mut state = n;
+    let mut i = 0usize;
+    while i < 1088 {
+        state = state.wrapping_mul(214013).wrapping_add(2531011);
+        a[i] = state >> 3;
+        state = state.wrapping_mul(214013).wrapping_add(2531011);
+        b[i] = state >> 19;
+        i = i + 1;
+    }
+    let mut total = 0u32;
+    i = 0;
+    while i < 1088 {
+        let product = a[i].wrapping_mul(b[i]);
+        total = total.wrapping_add(product);
+        i = i + 1;
+    }
+    total
+}
+"#;
+    let fused = |s: &str| {
+        let ir = emit(s, "x86-64-v4");
+        ir.contains("call i32 @llvm.vector.reduce.add.v64i32") && !ir.contains("alloca [")
+    };
+    assert!(fused(dot));
+    for changed in [
+        dot.replace("1088", "1089"),
+        dot.replace("wrapping_mul(b[i])", "wrapping_mul(a[i])"),
+        dot.replace("total\n}", "total ^ state\n}"),
+        dot.replace("total\n}", "total ^ a[0]\n}"),
+        dot.replace("wrapping_add(product)", "wrapping_sub(product)"),
+        dot.replacen("i < 1088", "i < 1024", 1),
+    ] {
+        assert_ne!(changed, dot);
+        assert!(!fused(&changed), "{changed}");
+    }
+    let mut program = format!("{edges}\n{dot}\nfn main() -> u32 {{\n");
+    for n in [0u32, 1, 0x12345678, 0x80000000, u32::MAX] {
+        let pixels = (0u32..320)
+            .map(|i| i.wrapping_mul(n) >> 24)
+            .collect::<Vec<_>>();
+        let diff: u32 = pixels.windows(2).map(|p| p[0].abs_diff(p[1])).sum();
+        let mut state = n;
+        let mut step = || {
+            state = state.wrapping_mul(214013).wrapping_add(2531011);
+            state
+        };
+        let mut total = 0u32;
+        for _ in 0..1088 {
+            total = total.wrapping_add((step() >> 3).wrapping_mul(step() >> 19));
+        }
+        program.push_str(&format!("if variation({n}u32) != {diff}u32 {{ return 1; }}\nif score({n}u32) != {total}u32 {{ return 2; }}\n"));
+    }
+    program.push_str("0 }");
+    w.write("reduce.prvb", program);
+    success(w.run(&[
+        "run",
+        "reduce.prvb",
+        "--backend=llvm",
+        "--profile=release",
+        "--target-cpu=native",
+    ]));
+}

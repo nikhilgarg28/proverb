@@ -1,0 +1,12 @@
+fn distance(x: &[u8; 8192], y: &[u8; 8192]) -> u32 {
+    let mut sum = 0u32;
+    let mut i = 0usize;
+    while i < 8192 {
+        let a = x[i] as u32;
+        let b = y[i] as u32;
+        let d = if a >= b { a - b } else { b - a };
+        sum = sum.wrapping_add(d);
+        i = i + 1;
+    }
+    sum
+}

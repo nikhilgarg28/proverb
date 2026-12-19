@@ -4,6 +4,7 @@ mod affine;
 mod facts;
 mod llvm;
 mod lower;
+mod reduce;
 mod tuning;
 use proverb_codegen::{Options, Prepared, Result, native_layout::layouts};
 use proverb_erase::*;
@@ -299,9 +300,27 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
     let avx512 = false;
     let loops = if avx512 {
         ir.push_str("!0 = distinct !{!0, !1}\n!1 = !{!\"llvm.loop.vectorize.enable\", i1 false}\n");
+        ir.push_str("declare i32 @llvm.vector.reduce.add.v64i32(<64 x i32>)\n");
         // Each affine prefix iteration already carries 64 independent words.
         ir.push_str("!4 = distinct !{!4, !5}\n!5 = !{!\"llvm.loop.unroll.disable\"}\n");
-        lower::LoopPolicy::Avx512
+        #[cfg(target_arch = "x86_64")]
+        let bytes = cpu == TargetCpu::V4 || std::is_x86_feature_detected!("avx512bw");
+        #[cfg(not(target_arch = "x86_64"))]
+        let bytes = false;
+        // x86-64-v4 does not require VNNI.
+        #[cfg(target_arch = "x86_64")]
+        let vnni = bytes && cpu == TargetCpu::Native && std::is_x86_feature_detected!("avx512vnni");
+        #[cfg(not(target_arch = "x86_64"))]
+        let vnni = false;
+        if vnni {
+            ir.push_str("declare <16 x i32> @llvm.x86.avx512.vpdpbusd.512(<16 x i32>, <16 x i32>, <16 x i32>)\n");
+        }
+        if bytes {
+            ir.push_str("declare <16 x i32> @llvm.x86.avx512.pmaddw.d.512(<32 x i16>, <32 x i16>)\ndeclare i32 @llvm.vector.reduce.add.v16i32(<16 x i32>)\n");
+            ir.push_str("declare <8 x i64> @llvm.x86.avx512.psad.bw.512(<64 x i8>, <64 x i8>)\ndeclare i64 @llvm.vector.reduce.add.v8i64(<8 x i64>)\n");
+            ir.push_str("!6 = distinct !{!6, !7}\n!7 = !{!\"llvm.loop.unroll.count\", i32 4}\n");
+        }
+        lower::LoopPolicy::Avx512 { bytes, vnni }
     } else if native.optimize && cpu == TargetCpu::X86_64 {
         ir.push_str("!2 = distinct !{!2, !3}\n!3 = !{!\"llvm.loop.unroll.count\", i32 16}\n");
         lower::LoopPolicy::UnrollFills
