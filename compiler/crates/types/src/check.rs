@@ -7971,9 +7971,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.unify(*v, *t);
             }
         }
+        // whether every proof argument was read: one whose stated
+        // proposition this stage does not read yet may still determine a
+        // parameter, which elaboration then finds
+        let mut all_read = true;
         if f.logic {
             let first = usize::from(receiver.is_none() && f.receiver.is_some());
-            self.find_from_proofs(n, f, &mut targs, args.get(first..).unwrap_or_default());
+            all_read =
+                self.find_from_proofs(n, f, &mut targs, args.get(first..).unwrap_or_default());
         }
         // A dot selects a method on an owner, but the value passed as self
         // must also satisfy any explicit receiver type in its signature.
@@ -8057,7 +8062,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
         }
         self.unchecked_args(args.get(params.len()..).unwrap_or_default());
-        if self.f.logic && f.logic {
+        if self.f.logic && f.logic && all_read {
             self.undetermined(n, f, &targs);
         }
         self.record_input_indices(n, f, &targs);
@@ -8088,7 +8093,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// proposition, as written here. A logical parameter left open is
     /// found as the term at its place; its type, and so the type
     /// parameters in it, by unifying with that term's.
-    fn find_from_proofs(&mut self, n: Node<'r>, f: &FnSig, targs: &mut [Ty], args: &[Node<'r>]) {
+    fn find_from_proofs(
+        &mut self,
+        n: Node<'r>,
+        f: &FnSig,
+        targs: &mut [Ty],
+        args: &[Node<'r>],
+    ) -> bool {
         let open: Vec<bool> = f
             .generics
             .iter()
@@ -8102,8 +8113,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             })
             .collect();
         if !open.contains(&true) {
-            return;
+            return true;
         }
+        let mut all_read = true;
         let mut found: Vec<Option<Node<'r>>> = vec![None; open.len()];
         let mut agreements = Vec::new();
         for (j, (p, &arg)) in f.params.iter().zip(args).enumerate() {
@@ -8111,6 +8123,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 continue;
             };
             let Some(stated) = self.stated_proposition(arg) else {
+                all_read &= unparen(arg).kind() == K::Hole;
                 continue;
             };
             let due = self.cx.reader.node(f.file, due);
@@ -8148,6 +8161,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if !agreements.is_empty() {
             self.call_agreements.insert(n.index(), agreements);
         }
+        all_read
     }
 
     /// Whether two terms written in this body are the same as written.

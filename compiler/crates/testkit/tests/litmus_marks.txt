@@ -157,7 +157,7 @@ gen-equiv-laws/two-steps.reject.prvb:8 P0312: reported
 gen-exact-equiv/derive-inexact-field.reject.prvb:26 P0225: reported
 gen-exact-equiv/float-not-exact.reject.prvb:7 P0225: not yet: a call whose implementations the compiler could not find
 gen-exact-equiv/generic-equiv-only.reject.prvb:6 P0312: reported
-gen-exact-equiv/helper-needs-exact.reject.prvb:7 P0225: not yet: a call whose implementations the compiler could not find
+gen-exact-equiv/helper-needs-exact.reject.prvb:7 P0225: reported
 gen-exact-equiv/key-only.reject.prvb:28 P0312: reported
 gen-exact-equiv/refl-missing.reject.prvb:22 P0225: reported
 gen-exact-equiv/rewrite-equiv.reject.prvb:7 P0312: reported
@@ -275,12 +275,12 @@ life-lend/shared-scope-key-variant-2.reject.prvb:4 P0234: reported
 life-lend/shared-scope-key-variant-3.reject.prvb:4 P0234: reported
 life-lend/shared-scope-key-variant-4.reject.prvb:4 P0307: reported
 life-lend/shared-scope-key.reject.prvb:4 P0234: reported
-logic-call-infer/bound-variable.reject.prvb:7 P0281: not yet: a logical argument its arguments do not determine
-logic-call-infer/disagreeing-proofs.reject.prvb:7 P0312: wrong: reported on line 6
-logic-call-infer/expected-type-unused.reject.prvb:7 P0281: not yet: a logical argument its arguments do not determine
-logic-call-infer/hole-argument-finds-nothing.reject.prvb:7 P0281: not yet: a logical argument its arguments do not determine
+logic-call-infer/bound-variable.reject.prvb:7 P0281: reported
+logic-call-infer/disagreeing-proofs.reject.prvb:7 P0312: reported
+logic-call-infer/expected-type-unused.reject.prvb:7 P0281: reported
+logic-call-infer/hole-argument-finds-nothing.reject.prvb:7 P0281: reported
 logic-call-infer/written-and-found-differ.reject.prvb:7 P0312: reported
-logic-call-infer/written-form-only.reject.prvb:9 P0281: not yet: a logical argument its arguments do not determine
+logic-call-infer/written-form-only.reject.prvb:9 P0281: reported
 logic-decide/proposition-condition.reject.prvb:5 P0200: reported
 logic-eq/equivalence-builtin-scalars-variant-10.reject.prvb:6 P0312: reported
 logic-eq/equivalence-builtin-scalars-variant-2.reject.prvb:4 P0206: reported
