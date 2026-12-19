@@ -942,6 +942,8 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             K::NeverType => self.mk(Kind::Never),
             K::PathType => self.path(n),
             K::QualifiedType => self.qualified_type(n),
+            // `(T)` is `T` (`syntax.type.tuple.dependent`)
+            K::TupleType if let Some(inner) = n.paren_type() => self.ty(inner),
             K::TupleType => {
                 // each component's type sees the components before it
                 // (`types.tuple.dependent`)

@@ -2883,6 +2883,9 @@ impl Types<'_> {
             // parameter) is its content, which is its own snapshot and
             // model (`types.logical.snapshot`): logic moves nothing.
             K::Use { place, .. } if self.logical_value(e.ty) => self.snapshot(place, s),
+            // A read of a proof field of a run-time place is the proof its
+            // snapshot holds (`types.logical.snapshot`): logic moves nothing.
+            K::Use { place, .. } if t::is_evidence(&self.d.tys, e.ty) => self.snapshot(place, s),
             K::ByProof(proof) => {
                 let t::Ty::Proof(p) = self.d.ty(e.ty) else {
                     return unsupported(e.node, "an explicit proof without its proposition");
@@ -2998,7 +3001,10 @@ impl Types<'_> {
                 // variable, projected (`core.check.place`)
                 Some(t) if self.logical_value(e.ty) => Ok(t),
                 Some(t) => self.model_of(e.node, e.ty, t),
-                None if self.logical_value(e.ty) => self.snapshot(e, s),
+                // a proof field: the proof the place's snapshot holds
+                None if self.logical_value(e.ty) || t::is_evidence(&self.d.tys, e.ty) => {
+                    self.snapshot(e, s)
+                }
                 // a field of a logical value (a `bind` binder's) is that
                 // value's field; its model is no snapshot to take
                 None if logical_place(e, s) => match &e.kind {
@@ -3216,7 +3222,11 @@ impl Types<'_> {
     /// it. A written `prove!(P)` is already read along the rewrites, and a
     /// proof in scope is bound again along each one.
     fn lemma_call(&self, e: &t::Expr) -> bool {
-        matches!(self.d.ty(e.ty), t::Ty::Proof(_)) && matches!(e.kind, t::ExprKind::Call { .. })
+        // `unreachable(p)` proves what is due where it stands, not a
+        // result of its own (`logic.unreachable.logic`)
+        matches!(self.d.ty(e.ty), t::Ty::Proof(_))
+            && matches!(&e.kind, t::ExprKind::Call { callee, .. }
+                if !self.env.unreachable_fns.contains(self.d.path_of(callee.item)))
     }
 
     /// `value`, a proof of `actual`, as a proof of `due`, the two compared
