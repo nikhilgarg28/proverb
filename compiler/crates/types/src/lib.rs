@@ -119,6 +119,7 @@ pub struct Replacement {
 }
 #[derive(Default)]
 struct ExportRevision {
+    relocated: bool,
     version: ExportVersion,
     parent: Option<ExportVersion>,
     changes: Vec<Replacement>,
@@ -127,6 +128,11 @@ struct ExportRevision {
 impl Checked {
     pub fn export_version(&self) -> ExportVersion {
         self.export_revision.version.clone()
+    }
+    /// Byte-position consumers require a stronger guarantee than consumers
+    /// of declaration and syntax node IDs.
+    pub fn retains_positions(&self, parent: &ExportVersion) -> bool {
+        !self.export_revision.relocated && self.replacements(parent).is_some()
     }
     pub fn replacements(&self, parent: &ExportVersion) -> Option<&[Replacement]> {
         Arc::ptr_eq(&self.export_revision.parent.as_ref()?.0, &parent.0)
@@ -1006,18 +1012,62 @@ fn run(
     // A change set is usable only against its direct parent. If any
     // summary changed, run ordinary reduction before publishing anything.
     let patch = || {
-        let base = parent?;
         let source = resolved.body_revision()?;
-        let edits = source.changes_since(&base.source)?;
-        let old = previous?;
         let current = current.as_ref()?;
+        let shifted = source.positions_changed();
+        let old = if shifted { prior? } else { previous? };
+        let base = old.snapshot.as_ref()?;
+        let edits = source.changes_since(&base.source)?;
+        if shifted {
+            // Keep fresh file signatures and absolute diagnostics. Typed
+            // trees refer to syntax by node number. Recheck the identity,
+            // content and dependency answers of every retained export.
+            let (_, prefix) = scope?;
+            let declarations = old.declarations.as_ref()?;
+            if verify
+                || !emit
+                || declarations.sigs.target != target
+                || !Arc::ptr_eq(&prefix.identities, &declarations.prefix)
+                || jobs != base.jobs
+                || files.iter().any(|f| !f.diags.is_empty())
+                || base.files.iter().any(|f| !f.locals.is_empty())
+                || layouts != base.incremental.layouts
+                || cx.impl_equalities != base.incremental.impl_equalities
+            {
+                return None;
+            }
+            for (index, job) in jobs.iter().enumerate() {
+                let Job::Function(i) = *job else { return None };
+                let f = &sigs.fns[i];
+                let at = (f.file, f.node);
+                if base.positions.get(&at) != Some(&index) {
+                    return None;
+                }
+                let retained = old.exports.get(i)?.as_ref()?;
+                if identities.of(f.file, f.node) != Some(retained.entry.slot)
+                    || identities.file(f.file) != retained.entry.archive
+                {
+                    return None;
+                }
+                if !edits.contains(&at) && !retained.relocatable(current, f, resolved) {
+                    return None;
+                }
+            }
+        } else {
+            parent?;
+        }
         let mut next = base.clone();
+        if shifted {
+            next.incremental.revisions = table.as_ref()?.clone();
+        }
         let mut export_revision = ExportRevision {
+            relocated: shifted,
             parent: Some(base.version.clone()),
             ..Default::default()
         };
         next.version = export_revision.version.clone();
         let mut memo = old.fork();
+        memo.namespace = namespace;
         let mut reused = 0;
         for at in edits {
             let index = *base.positions.get(at)?;
@@ -1052,6 +1102,7 @@ fn run(
         let hits = functions - edits.len();
         memo.hits = hits + reused;
         memo.visited = edits.len();
+        memo.relocated_exports = if shifted { hits } else { 0 };
         memo.sparse = true;
         memo.snapshot = Some(next.clone());
         Some((
@@ -1083,7 +1134,7 @@ fn run(
         memo.declarations = initial.declarations;
         memo.signatures = initial.signatures;
         memo.signature_hits = initial.signature_hits;
-        memo.declarations_reused = true;
+        memo.declarations_reused = initial.declarations_reused;
         return (
             checked,
             SourceReuse {

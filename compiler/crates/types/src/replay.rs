@@ -44,6 +44,7 @@ pub trait SourceCache: Sync {
 pub struct ResidentBodies {
     pub(crate) snapshot: Option<crate::Snapshot>,
     pub visited: usize,
+    pub relocated_exports: usize,
     pub sparse: bool,
     pub(crate) declarations: Option<Declarations>,
     pub declarations_reused: bool,
@@ -87,6 +88,20 @@ pub(crate) struct Export {
 }
 
 impl Export {
+    pub(crate) fn relocatable(
+        &self,
+        current: &crate::keys::Current<'_>,
+        f: &crate::items::FnSig,
+        resolved: &Resolved,
+    ) -> bool {
+        self.locals.is_empty()
+            && self.at == (f.file, f.node)
+            && current.header_reads(&self.entry.keys)
+            && current.list(&self.entry.keys) == Some(self.entry.revision)
+            && current.content(f.file, resolved.world.file(f.file).parsed.tree.node(f.node))
+                == self.entry.content
+    }
+
     pub fn capture(
         entry: &std::sync::Arc<Candidate>,
         signature: &crate::items::FnSig,

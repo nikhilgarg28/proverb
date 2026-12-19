@@ -1117,7 +1117,7 @@ pub fn load_in(
                 "retained_bytes": next.bytes, "source_bytes": next.source_bytes(),
                 "signature_hits": next.signature_hits,
                 "declarations_reused": next.declarations_reused,
-                "visited":next.visited,"sparse":next.sparse,
+                "relocated_exports":next.relocated_exports, "visited":next.visited,"sparse":next.sparse,
             }));
             cache.end_session(&mut state.bodies, next);
         }
@@ -1228,7 +1228,7 @@ pub fn load_in(
             old.target == options.target
                 && old.executable == executable
                 && !options.verify_incremental
-                && checked.replacements(&old.version).is_some()
+                && checked.retains_positions(&old.version)
         });
     let reused = previous.is_some();
     let interface = if let Some(old) = previous {
@@ -1304,7 +1304,7 @@ pub fn load_in(
     let previous = location_cache
         .as_deref()
         .and_then(Option::as_ref)
-        .filter(|(parent, _)| checked.replacements(parent).is_some());
+        .filter(|(parent, _)| checked.retains_positions(parent));
     let elaborated = timings.measure("chapter13-frontend", || match &library {
         Some(library) => proverb_elab::from_source::chapter13_revision(
             st,
