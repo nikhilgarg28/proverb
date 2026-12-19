@@ -683,7 +683,7 @@ fn read_manifest_sources(
             .as_deref_mut()
             .filter(|_| !script)
             .map(|s| &mut s.roots[index]);
-        let mut restart = cache
+        let restart = cache
             .take()
             .filter(|_| {
                 graph.units.len() == 1
@@ -697,31 +697,63 @@ fn read_manifest_sources(
             })
             .and_then(|(c, consumer)| Some((c.component_key(options, consumer)?, c)));
         let mut work = None;
+        let mut builder = crate::restart::Builder::default();
         let mut crate_input = timings
             .measure("load-modules", || {
+                if let Some((key, cache)) = &restart
+                    && let Some(record) = cache.components(*key)
+                    && let Some(slice) = crate::restart::restore(&record, |path| {
+                        if !path.starts_with(dir) {
+                            return None;
+                        }
+                        raw.as_ref()
+                            .map_or_else(
+                                || std::fs::read_to_string(path).map(Into::into),
+                                |raw| raw.source(path),
+                            )
+                            .ok()
+                    })
+                {
+                    // Re-run normal package boundary, module visibility and
+                    // topology checks against the exact revisions we compared.
+                    let mut fresh = proverb_resolve::organization::RootProjection::default();
+                    let projected = fresh.read_with(
+                        dir,
+                        &selected.root,
+                        &selected.name,
+                        &selected.configuration,
+                        |path| {
+                            slice
+                                .files
+                                .get(path)
+                                .map(|(text, _)| text.clone())
+                                .ok_or(std::io::ErrorKind::NotFound.into())
+                        },
+                        |path, _| slice.files[path].1.clone(),
+                    );
+                    if let Ok(input) = projected
+                        && input.modules.len() == slice.files.len()
+                    {
+                        work = Some((slice.omitted, slice.restored, record.len(), slice.lookups));
+                        if let Some(raw) = &raw {
+                            let mut state = raw.0.borrow_mut();
+                            for (path, (text, parsed)) in slice.files {
+                                state.modules.insert(
+                                    path,
+                                    RawModule {
+                                        partial: true,
+                                        used: true,
+                                        text,
+                                        parsed,
+                                    },
+                                );
+                            }
+                        }
+                        return Ok(input);
+                    }
+                }
                 let parse = |file: &Path, text: &proverb_syntax::SourceText| {
                     let root = &package.resolution.cache_root;
-                    // Only the root callback may consume the index. A
-                    // projected tree must never seed a full module parse.
-                    let restart = restart.take();
-                    if let Some((key, cache)) = &restart
-                        && let Some(record) = cache.components(*key)
-                        && let Some(slice) = crate::restart::restore(&record, text)
-                    {
-                        work = Some((slice.omitted, slice.restored, record.len()));
-                        if let Some(raw) = &raw {
-                            raw.0.borrow_mut().modules.insert(
-                                file.to_owned(),
-                                RawModule {
-                                    partial: true,
-                                    used: true,
-                                    text: text.clone(),
-                                    parsed: slice.parsed.clone(),
-                                },
-                            );
-                        }
-                        return slice.parsed;
-                    }
                     let (parsed, hit) = if let Some(raw) = &raw {
                         let pair = raw.read(root, file, text, &mut splices);
                         if options.verify_incremental && pair.0.diags.is_empty() {
@@ -732,9 +764,10 @@ fn read_manifest_sources(
                     } else {
                         crate::cache::parse(root, file, text)
                     };
-                    if let Some((key, cache)) = restart {
-                        cache.pending_components =
-                            crate::restart::index(&parsed, text).map(|record| (key, record));
+                    if restart.is_some() {
+                        builder
+                            .0
+                            .insert(file.to_owned(), (text.clone(), parsed.clone()));
                     }
                     parse_reused += usize::from(hit);
                     parse_recomputed += usize::from(!hit);
@@ -773,11 +806,15 @@ fn read_manifest_sources(
                 }
             })
             .map_err(|e| Failure::io(&dir.join(&selected.root), e))?;
-        if let Some((omitted, restored, bytes)) = work {
+        if let Some((omitted, restored, bytes, lookups)) = work {
             timings
                 .stages
                 .push(serde_json::json!({"stage":"checked-components","ms":0.0,
-                "omitted":omitted,"restored":restored,"record_bytes":bytes}));
+                "omitted":omitted,"restored":restored,"record_bytes":bytes,"interface_lookups":lookups,"modules":crate_input.modules.len()}));
+        } else if let Some((key, cache)) = restart
+            && builder.0.len() == crate_input.modules.len()
+        {
+            cache.pending_components = builder.record().map(|record| (key, record));
         }
         let tests = index == 0 && options.test_build;
         if let Some(state) = root.filter(|_| !options.verify_incremental) {

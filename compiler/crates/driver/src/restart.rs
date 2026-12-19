@@ -1,14 +1,13 @@
-//! Reuse disconnected parts of an already checked, closed library.
-//!
-//! A private free runtime function with no attributes introduces only its
-//! explicit name. Keep *every* other declaration in the root component.
-//! Join a private function to every item containing its identifier, even
-//! in patterns, types and shadowing bindings. Thus no edge crosses the cut
-//! in either direction. Shared types and method tables remain in view and
-//! cannot change on a body edit. New references activate their entire old
-//! component. No cached addresses, terms or evidence enter the new check.
-use proverb_syntax::{Kind, Parsed, parse_module, reparse_module};
+//! Checked source revisions for closed libraries. A runtime caller observes
+//! the declared signature of a monomorphic function. Following the outgoing
+//! references of reachable declarations is sufficient when only a body
+//! changed. Keep types, implementations, module declarations, annotated
+//! functions and generic functions in the active environment. Conservatively
+//! demand every homonym across modules, including shadowed bindings.
+use proverb_syntax::{Kind, Parsed, SourceText, parse_module, reparse_module};
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
 fn supported(parsed: &Parsed, text: &str) -> bool {
     parsed.diags.is_empty()
@@ -38,187 +37,262 @@ fn supported(parsed: &Parsed, text: &str) -> bool {
         })
 }
 
-// Each component is a circular list of source rows. Row zero is the
-// synthetic root. The second table maps sorted identifier spans to rows.
-// Both tables stay packed during lookup, even for a very large module.
-type Row = [u32; 3];
+type Inputs = BTreeMap<PathBuf, (SourceText, Parsed)>;
 
-fn find(parent: &mut [u32], mut i: u32) -> u32 {
-    while parent[i as usize] != i {
-        parent[i as usize] = parent[parent[i as usize] as usize];
-        i = parent[i as usize];
-    }
-    i
+#[derive(Serialize, Deserialize)]
+struct Module {
+    path: PathBuf,
+    first: usize,
+    end: usize,
+    source: usize,
+    len: usize,
 }
 
-pub(super) fn index(parsed: &Parsed, text: &str) -> Option<Vec<u8>> {
-    if !supported(parsed, text) {
-        return None;
-    }
-    let mut names = BTreeMap::new();
-    // Calls into the retained environment can carry generic obligations
-    // in either direction. Count homonyms as edges, even field accesses.
-    let mut retained = BTreeSet::new();
-    let mut rows = vec![[0, 0, 0]];
-    let mut parent = vec![0];
-    for item in parsed.tree.root().children() {
-        let id = u32::try_from(rows.len()).ok()?;
-        let s = item.span();
-        rows.push([s.start, s.end, id]);
-        let private = match item.kind() {
-            Kind::FnItem => item.child(Kind::Vis).is_none() && item.child(Kind::Attr).is_none(),
-            Kind::StructItem | Kind::EnumItem | Kind::ImplItem => false,
-            _ => return None,
+#[derive(Serialize, Deserialize)]
+struct Directory {
+    modules: Vec<Module>,
+    roots: Vec<usize>,
+    names: usize,
+    count: usize,
+}
+
+// Both ordered tables use fixed-width rows. The interface and body
+// intervals refer to the same immutable source revision. A declaration
+// slot is private to that revision and never becomes a compiler identity.
+const WIDTH: usize = 12;
+fn name_key(name: &str) -> u64 {
+    u64::from_le_bytes(
+        blake3::hash(name.as_bytes()).as_bytes()[..8]
+            .try_into()
+            .unwrap(),
+    )
+}
+
+#[derive(Default)]
+pub(crate) struct Builder(pub Inputs);
+impl Builder {
+    pub fn record(self) -> Option<Vec<u8>> {
+        let mut dir = Directory {
+            modules: vec![],
+            roots: vec![],
+            names: 0,
+            count: 0,
         };
-        if private {
-            let name = item.child(Kind::Ident)?;
-            let s = name.span();
-            if names
-                .insert(name.text(text), [s.start, s.end, id])
-                .is_some()
+        let mut names = Vec::new();
+        let mut data = Vec::new();
+        let mut sources = Vec::new();
+        for (path, (text, parsed)) in self.0 {
+            if !supported(&parsed, &text) {
+                return None;
+            }
+            let first = dir.count;
+            for item in parsed.tree.root().children() {
+                let slot = dir.count;
+                let s = item.span();
+                let mut body = s.end;
+                match item.kind() {
+                    Kind::FnItem
+                        if item.child(Kind::Attr).is_none()
+                            && item.child(Kind::Generics).is_none() =>
+                    {
+                        body = item.child(Kind::Block)?.span().start;
+                        names.push((
+                            name_key(item.child(Kind::Ident)?.text(&text)),
+                            u32::try_from(slot).ok()?,
+                        ));
+                    }
+                    Kind::ModItem if item.child(Kind::ItemList).is_none() => dir.roots.push(slot),
+                    Kind::ImplItem | Kind::EnumItem | Kind::StructItem | Kind::FnItem => {
+                        dir.roots.push(slot)
+                    }
+                    _ => return None,
+                }
+                for value in [s.start, body, s.end] {
+                    data.extend(value.to_le_bytes())
+                }
+                dir.count += 1;
+            }
+            dir.modules.push(Module {
+                path,
+                first,
+                end: dir.count,
+                source: sources.len(),
+                len: text.len(),
+            });
+            sources.extend_from_slice(text.as_bytes());
+        }
+        if names.is_empty() {
+            return None;
+        }
+        names.sort_unstable();
+        dir.names = names.len();
+        for (key, slot) in names {
+            data.extend(key.to_le_bytes());
+            data.extend(slot.to_le_bytes())
+        }
+        let mut out = Vec::new();
+        let meta = serde_json::to_vec(&dir).ok()?;
+        out.extend(u32::try_from(meta.len()).ok()?.to_le_bytes());
+        out.extend(meta);
+        out.extend(data);
+        out.extend(sources);
+        Some(out)
+    }
+}
+
+pub(crate) struct Projection {
+    pub files: Inputs,
+    pub restored: usize,
+    pub omitted: usize,
+    pub lookups: usize,
+}
+struct Index<'a> {
+    dir: Directory,
+    items: &'a [[u8; WIDTH]],
+    names: &'a [[u8; WIDTH]],
+    sources: &'a [u8],
+}
+fn word(bytes: &[u8]) -> usize {
+    u32::from_le_bytes(bytes.try_into().unwrap()) as usize
+}
+fn key(row: &[u8; WIDTH]) -> u64 {
+    u64::from_le_bytes(row[..8].try_into().unwrap())
+}
+impl<'a> Index<'a> {
+    fn decode(record: &'a [u8]) -> Option<Self> {
+        let (len, rest) = record.split_first_chunk::<4>()?;
+        let (meta, data) = rest.split_at_checked(word(len))?;
+        let dir: Directory = serde_json::from_slice(meta).ok()?;
+        let (table, sources) =
+            data.split_at_checked(dir.count.checked_add(dir.names)?.checked_mul(WIDTH)?)?;
+        let (items, names) = table.as_chunks::<WIDTH>().0.split_at_checked(dir.count)?;
+        let last = dir.modules.last()?;
+        if last.source.checked_add(last.len)? != sources.len() {
+            return None;
+        }
+        Some(Self {
+            dir,
+            items,
+            names,
+            sources,
+        })
+    }
+    fn row(&self, i: usize) -> Option<[usize; 3]> {
+        let r = self.items.get(i)?;
+        Some([word(&r[..4]), word(&r[4..8]), word(&r[8..])])
+    }
+    fn demand(&self, name: &str, pending: &mut BTreeSet<usize>) {
+        let hash = name_key(name);
+        let first = self.names.partition_point(|r| key(r) < hash);
+        for row in self.names[first..].iter().take_while(|r| key(r) == hash) {
+            pending.insert(word(&row[8..]));
+        }
+    }
+}
+
+pub(crate) fn restore(
+    record: &[u8],
+    mut read: impl FnMut(&Path) -> Option<SourceText>,
+) -> Option<Projection> {
+    let index = Index::decode(record)?;
+    let dir = &index.dir;
+    let mut files = Inputs::new();
+    let mut edit = None;
+    for module in &dir.modules {
+        let text = read(&module.path)?;
+        u32::try_from(text.len()).ok()?;
+        let old = index
+            .sources
+            .get(module.source..module.source.checked_add(module.len)?)?;
+        if old != text.as_bytes() {
+            if edit.is_some() {
+                return None;
+            }
+            let first = old.iter().zip(text.as_bytes()).position(|(a, b)| a != b)?;
+            let rows = index.items.get(module.first..module.end)?;
+            let changed = module.first
+                + rows
+                    .partition_point(|r| word(&r[..4]) <= first)
+                    .checked_sub(1)?;
+            let [start, header, stop] = index.row(changed)?;
+            let delta = isize::try_from(text.len()).ok()? - isize::try_from(module.len).ok()?;
+            let end = stop.checked_add_signed(delta)?;
+            if old.get(stop..)? != text.as_bytes().get(end..)? || (header < stop && first <= header)
             {
                 return None;
             }
-        } else if item.kind() == Kind::ImplItem {
-            for method in item.declarations() {
-                retained.insert(method.child(Kind::Ident)?.text(text));
+            let before = std::str::from_utf8(old.get(start..stop)?).ok()?;
+            let after = text.get(start..end)?;
+            let new = reparse_module(before, &parse_module(before), after)?;
+            if !supported(&new, after) {
+                return None;
             }
-        } else if item.kind() == Kind::FnItem {
-            retained.insert(item.child(Kind::Ident)?.text(text));
+            edit = Some((changed, delta, new));
         }
-        parent.push(if private { id } else { 0 });
+        files.insert(module.path.clone(), (text, parse_module("")));
     }
-    if names.is_empty() {
-        return None;
-    }
-    for (i, item) in parsed.tree.root().children().enumerate() {
-        for node in item.subtree() {
-            if node.kind() != Kind::Ident {
-                continue;
-            }
-            let name = node.text(text);
-            let to = if retained.contains(name) {
-                0
-            } else if let Some(&[_, _, to]) = names.get(name) {
-                to
-            } else {
-                continue;
-            };
-            let a = find(&mut parent, i as u32 + 1);
-            let b = find(&mut parent, to);
-            parent[a.max(b) as usize] = a.min(b);
-        }
-    }
-    for i in 1..rows.len() {
-        let group = find(&mut parent, i as u32) as usize;
-        if group != i {
-            rows[i][2] = rows[group][2];
-            rows[group][2] = i as u32;
-        }
-    }
-    let mut out = Vec::new();
-    out.extend(u32::try_from(text.len()).ok()?.to_le_bytes());
-    out.extend(text.as_bytes());
-    out.extend((rows.len() as u32).to_le_bytes());
-    out.extend((names.len() as u32).to_le_bytes());
-    for row in rows.into_iter().chain(names.into_values()) {
-        for field in row {
-            out.extend(field.to_le_bytes());
-        }
-    }
-    Some(out)
-}
-
-fn row(bytes: &[u8; 12]) -> Row {
-    bytes
-        .as_chunks::<4>()
-        .0
-        .try_into()
-        .map(|fields: [[u8; 4]; 3]| fields.map(u32::from_le_bytes))
-        .unwrap()
-}
-
-pub(super) struct Projection {
-    pub parsed: Parsed,
-    pub omitted: usize,
-    pub restored: usize,
-}
-
-pub(super) fn restore(bytes: &[u8], text: &str) -> Option<Projection> {
-    u32::try_from(text.len()).ok()?;
-    let (len, rest) = bytes.split_first_chunk::<4>()?;
-    let (source, rest) = rest.split_at_checked(u32::from_le_bytes(*len) as usize)?;
-    let before = std::str::from_utf8(source).ok()?;
-    let (count, rest) = rest.split_first_chunk::<4>()?;
-    let (name_count, rest) = rest.split_first_chunk::<4>()?;
-    let (table, tail) = rest.as_chunks::<12>();
-    if !tail.is_empty() {
-        return None;
-    }
-    let (rows, names) = table.split_at_checked(u32::from_le_bytes(*count) as usize)?;
-    if names.len() != u32::from_le_bytes(*name_count) as usize {
-        return None;
-    }
-    let first = source
-        .iter()
-        .zip(text.as_bytes())
-        .position(|(a, b)| a != b)?;
-    let changed = rows
-        .partition_point(|r| row(r)[0] as usize <= first)
-        .checked_sub(1)?;
-    let [lo, hi, _] = row(rows.get(changed)?);
-    let delta = isize::try_from(text.len()).ok()? - isize::try_from(before.len()).ok()?;
-    let shift = |offset: u32| (offset as usize).checked_add_signed(delta);
-    let end = shift(hi)?;
-    if before.get(hi as usize..)? != text.get(end..)? {
-        return None;
-    }
-    let old = before.get(lo as usize..hi as usize)?;
-    let new = text.get(lo as usize..end)?;
-    let edited = reparse_module(old, &parse_module(old), new)?;
-    if !supported(&edited, new) {
-        return None;
-    }
-
-    let mut active = BTreeSet::new();
-    let mut activate = |mut i: usize| -> Option<()> {
-        while active.insert(i) {
-            i = row(rows.get(i)?)[2] as usize;
-        }
-        Some(())
-    };
-    activate(0)?;
-    activate(changed)?;
-    for token in edited.tree.tokens().filter(|t| t.kind == Kind::Ident) {
-        let name = new.get(token.start as usize..token.end as usize)?;
-        if let Ok(i) = names.binary_search_by(|r| {
-            let [a, b, _] = row(r);
-            before.get(a as usize..b as usize).cmp(&Some(name))
-        }) {
-            activate(row(&names[i])[2] as usize)?;
-        }
-    }
-    let omitted = rows.len() - active.len();
-    if omitted == 0 {
-        return None;
-    }
-    active.remove(&0);
-    let restored = active.len();
-    let mut parsed = parse_module("");
+    let (changed, delta, edited) = edit?;
+    let mut pending: BTreeSet<_> = dir.roots.iter().copied().collect();
+    pending.insert(changed);
+    let mut active = BTreeMap::new();
+    let mut lookups = 0;
     let mut edited = Some(edited);
-    for i in active {
-        let [a, b, _] = row(&rows[i]);
-        let start = if i > changed { shift(a)? } else { a as usize };
-        let stop = if i >= changed { shift(b)? } else { b as usize };
-        let item = if i == changed {
+    while let Some(slot) = pending.pop_first() {
+        if active.contains_key(&slot) {
+            continue;
+        }
+        let module = dir
+            .modules
+            .get(dir.modules.partition_point(|m| m.end <= slot))?;
+        let [a, _, b] = index.row(slot)?;
+        let shift = if module.first <= changed && changed < module.end {
+            delta
+        } else {
+            0
+        };
+        let start = if slot > changed {
+            a.checked_add_signed(shift)?
+        } else {
+            a
+        };
+        let end = if slot >= changed {
+            b.checked_add_signed(shift)?
+        } else {
+            b
+        };
+        let source = files.get(&module.path)?.0.get(start..end)?;
+        let item = if slot == changed {
             edited.take()?
         } else {
-            parse_module(text.get(start..stop)?)
+            parse_module(source)
         };
         if !item.diags.is_empty() || item.tree.root().children().count() != 1 {
             return None;
         }
-        let offset = u32::try_from(start).ok()?;
+        // A declaration's own identifier is not a dependency on its
+        // homonyms. All other occurrences, including header uses, count.
+        let node = item.tree.root().children().next()?;
+        let own = node
+            .child(Kind::Ident)
+            .filter(|_| node.kind() == Kind::FnItem)
+            .map(|n| n.span());
+        for token in item
+            .tree
+            .all()
+            .filter(|n| n.kind() == Kind::Ident && Some(n.span()) != own)
+        {
+            lookups += 1;
+            index.demand(token.text(source), &mut pending);
+        }
+        active.insert(slot, (&module.path, start as u32, item));
+    }
+    let restored = active.len();
+    let omitted = dir.count.checked_sub(restored)?;
+    if omitted == 0 {
+        return None;
+    }
+    for (path, offset, item) in active.into_values() {
+        let parsed = &mut files.get_mut(path)?.1;
         parsed.tree.append_items(&item.tree, offset);
         parsed
             .comments
@@ -229,15 +303,25 @@ pub(super) fn restore(bytes: &[u8], text: &str) -> Option<Projection> {
             }));
     }
     Some(Projection {
-        parsed,
+        files,
         omitted,
         restored,
+        lookups,
     })
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn index(parsed: &Parsed, text: &str) -> Option<Vec<u8>> {
+        Builder(BTreeMap::from([(
+            PathBuf::from("lib"),
+            (text.into(), parsed.clone()),
+        )]))
+        .record()
+    }
+    fn restore(record: &[u8], text: &str) -> Option<Projection> {
+        super::restore(record, |_| Some(text.into()))
+    }
 
     #[test]
     fn activates_transitive_calls_and_preserves_source_positions() {
@@ -247,7 +331,11 @@ mod tests {
         let slice = restore(&record, &text).unwrap();
         assert_eq!(slice.omitted, 1);
         let items = slice
-            .parsed
+            .files
+            .values()
+            .next()
+            .unwrap()
+            .1
             .tree
             .root()
             .children()
