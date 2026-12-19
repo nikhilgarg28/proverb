@@ -120,6 +120,7 @@ impl<'a> Formatter<'a> {
         if level > 256 {
             return Err(FormatError::Depth);
         }
+        let tail = super::commas::list_tail(n);
         let mut clause = false;
         let mut after_attribute = false;
         let mut continuation = false;
@@ -128,6 +129,23 @@ impl<'a> Formatter<'a> {
         self.doc.start();
         for c in n.children() {
             let cur = c.kind();
+            if !self.fixed
+                && !self.suppressed
+                && let Some((close, comma)) = tail
+            {
+                if comma == Some(c.index()) {
+                    // Do not move a comma across a comment.
+                    if self.source[self.pos..c.span().start as usize]
+                        .trim()
+                        .is_empty()
+                    {
+                        self.pos = c.span().end as usize;
+                        continue;
+                    }
+                } else if close == c.index() && prev != Some(Comma) {
+                    self.doc.trailing_comma();
+                }
+            }
             let closing = inside && closes(k, cur);
             let opening = !inside && opens(k, cur);
             let mut d = depth + usize::from(inside && !closing);

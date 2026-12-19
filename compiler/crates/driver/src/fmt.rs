@@ -2,7 +2,7 @@
 use proverb_fmt::{FormatError, SourceKind, format_source};
 use proverb_syntax::{Source, render_text};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
@@ -14,7 +14,7 @@ const HELP: &str = "usage: proverb fmt [--check | --diff] [--loose] [--all | <pa
        proverb fmt [--check | --diff] [--loose] [--stdin-filename <path>] -
 
 With no paths, format the nearest package. --all includes workspace members.
-Directories skip generated and //~ fixture files. Use --loose for legacy source.
+Directory scans honor .proverbfmtignore and skip generated and //~ fixtures. Use --loose for legacy source.
 --check lists changed files, --diff shows changes. Neither writes files.
 Exit status 1 means changes are needed, 2 means an error occurred.";
 
@@ -76,14 +76,15 @@ fn execute(args: &[String]) -> io::Result<u8> {
     if filename.is_some() || paths.iter().any(|p| p == Path::new("-")) {
         return Err(io::Error::other(HELP));
     }
-    let implicit = paths.is_empty();
-    if implicit {
+    let mut package = false;
+    if paths.is_empty() {
         let cwd = std::env::current_dir()?;
         if let Some(m) = cwd
             .ancestors()
             .map(|p| p.join("Proverb.toml"))
             .find(|p| p.is_file())
         {
+            package = true;
             paths =
                 crate::manifest::format_roots(&m, all).map_err(|e| io::Error::other(e.message))?;
         } else {
@@ -92,7 +93,7 @@ fn execute(args: &[String]) -> io::Result<u8> {
     }
     let mut files = BTreeMap::new();
     for root in paths {
-        collect(&root, implicit, true, &mut files)
+        collect(&root, package, true, &mut BTreeSet::new(), &mut files)
             .map_err(|e| io::Error::other(format!("{}: {e}", root.display())))?;
     }
     let files: Vec<_> = files.into_iter().collect();
@@ -137,6 +138,7 @@ fn collect(
     path: &Path,
     package: bool,
     explicit: bool,
+    excluded: &mut BTreeSet<PathBuf>,
     files: &mut BTreeMap<PathBuf, bool>,
 ) -> io::Result<()> {
     let ty = path.symlink_metadata()?.file_type();
@@ -146,9 +148,32 @@ fn collect(
             .and_modify(|e| *e |= explicit)
             .or_insert(explicit);
     } else if ty.is_dir() {
+        // Literal paths are relative to the directory containing the file.
+        // A file passed on the command line always bypasses discovery.
+        let ignore = path.join(".proverbfmtignore");
+        if ignore
+            .symlink_metadata()
+            .map(|m| m.is_file())
+            .or_else(|e| {
+                if e.kind() == io::ErrorKind::NotFound {
+                    Ok(false)
+                } else {
+                    Err(e)
+                }
+            })?
+        {
+            for line in fs::read_to_string(ignore)?.lines().map(str::trim) {
+                if !line.is_empty() && !line.starts_with('#') {
+                    excluded.insert(path.join(line));
+                }
+            }
+        }
         for entry in fs::read_dir(path)? {
             let entry = entry?;
             let child = entry.path();
+            if excluded.contains(&child) {
+                continue;
+            }
             let kind = entry.file_type()?;
             if kind.is_dir() {
                 if matches!(
@@ -161,7 +186,7 @@ fn collect(
             } else if !kind.is_file() || child.extension().is_none_or(|e| e != "prvb") {
                 continue;
             }
-            collect(&child, package, false, files)?;
+            collect(&child, package, false, excluded, files)?;
         }
     } else {
         return Err(io::Error::other(

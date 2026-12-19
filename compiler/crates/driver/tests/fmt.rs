@@ -85,3 +85,38 @@ fn workspace_selection() {
     assert_eq!(read("b"), "fn x() {}\n");
     assert_eq!(read("other"), "fn x(){}");
 }
+
+#[test]
+fn repository_scan_obeys_relative_exclusions_but_checks_new_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    fs::create_dir_all(dir.join("cases/ui")).unwrap();
+    fs::write(
+        dir.join(".proverbfmtignore"),
+        "# known invalid inputs\ncases/ui\nlegacy.prvb\n",
+    )
+    .unwrap();
+    for name in ["cases/ui/bad.prvb", "legacy.prvb"] {
+        fs::write(dir.join(name), "fn invalid(").unwrap();
+    }
+    fs::write(dir.join("cases/Proverb.toml"), "[package]\nname='cases'").unwrap();
+    fs::write(dir.join("cases/new.prvb"), "fn f(){}").unwrap();
+    assert_eq!(
+        fmt(dir).arg("--check").output().unwrap().status.code(),
+        Some(1)
+    );
+    assert!(fmt(dir).status().unwrap().success());
+    assert_eq!(
+        fs::read_to_string(dir.join("cases/new.prvb")).unwrap(),
+        "fn f() {}\n"
+    );
+    assert_eq!(
+        fmt(dir).arg("legacy.prvb").output().unwrap().status.code(),
+        Some(2)
+    );
+    fs::write(dir.join("unexpected.prvb"), "fn invalid(").unwrap();
+    assert_eq!(
+        fmt(dir).arg("--check").output().unwrap().status.code(),
+        Some(2)
+    );
+}
