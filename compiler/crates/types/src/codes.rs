@@ -39,6 +39,8 @@ pub const FN_POINTER: Code = Code(226);
 pub const STATIC_LINEAR: Code = Code(227);
 /// a C function called with nothing `trusted` to vouch for it
 /// (`trust.abi.call`)
+/// a runtime function called from logical code, erased ones included
+pub const RUNTIME_CALL_IN_LOGIC: Code = Code(230);
 pub const UNTRUSTED_FOREIGN: Code = Code(231);
 /// `by` after an operation that owes no proof (`ops.by.ops`)
 pub const NO_PROOF_SLOT: Code = Code(323);

@@ -631,6 +631,9 @@ struct Fcx<'c, 'r> {
     /// each `unfold!` of the body, by its call's node, for the access
     /// rules once the call's types are known (`logic.unfold.lookup`)
     unfolds: Vec<(u32, Span)>,
+    /// The call `unfold!` names, being checked: its callee's kind is
+    /// `unfold!`'s to report (P0249), not the call's (P0230).
+    unfolding: Option<u32>,
     /// Prefix of the openings which appear in the signature.
     signature_unfolds: usize,
     /// First body call of a logical definition, after its signature.
@@ -943,6 +946,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             arm_scope: None,
             by_types: Vec::new(),
             unfolds: Vec::new(),
+            unfolding: None,
             signature_unfolds: 0,
             definition_calls: None,
             exposure: Vec::new(),
@@ -2645,7 +2649,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.logical(|s| s.check(c, None));
             return self.error_ty();
         }
+        let was = self.unfolding.replace(c.index());
         let t = self.logical(|s| s.check(c, exp));
+        self.unfolding = was;
         if !matches!(c.kind(), K::CallExpr | K::MethodCall) {
             self.report(
                 Diagnostic::new(
@@ -7751,6 +7757,26 @@ impl<'c, 'r> Fcx<'c, 'r> {
     ) -> Ty {
         let sigs = self.cx.sigs;
         let f = &sigs.fns[fid.0 as usize];
+        // logical code calls no runtime function, whatever its arguments
+        // (P0230): the call is reported for its callee, before its
+        // arguments, which a logical body could not write to fit anyway.
+        // `unreachable(p)` is the one it calls (`logic.unreachable.logic`).
+        if self.logic
+            && !f.logic
+            && self.unfolding != Some(n.index())
+            && sigs.unreachable.and_then(|id| sigs.fn_of_item.get(&id)) != Some(&fid)
+        {
+            self.report(
+                Diagnostic::new(
+                    codes::RUNTIME_CALL_IN_LOGIC,
+                    "logical code cannot call a runtime function",
+                    n.span(),
+                    "called from logical code",
+                )
+                .help("Call a logic fn here, or compute the value in runtime code and pass it in."),
+            );
+            return self.unchecked_args(args);
+        }
         let targs = self.call_types(n, f);
         if let Some(application) = application {
             for (v, t) in targs.iter().zip(application) {
