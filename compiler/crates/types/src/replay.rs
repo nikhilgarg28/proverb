@@ -42,6 +42,8 @@ pub trait SourceCache: Sync {
 /// live exports have separate guards for revision-local numbering.
 #[derive(Default)]
 pub struct ResidentBodies {
+    pub(crate) declarations: Option<Declarations>,
+    pub declarations_reused: bool,
     pub(crate) entries: FastMap<Identity, std::sync::Arc<Candidate>>,
     // Separate from the portable entries. These use current node and call
     // numbers and can only be consumed after validating the entire index.
@@ -54,6 +56,16 @@ pub struct ResidentBodies {
     pub signature_hits: usize,
     pub hits: usize,
     pub bytes: usize,
+}
+
+/// The numbered inputs shared by resolution, checking and export. Body
+/// contents and dependency answers are deliberately outside this record.
+pub(crate) struct Declarations {
+    pub epoch: proverb_resolve::DeclarationEpoch,
+    pub prefix: std::sync::Arc<Identities>,
+    pub sigs: std::sync::Arc<crate::items::Sigs>,
+    pub revisions: std::sync::Arc<Revisions>,
+    pub files: usize,
 }
 
 /// An exported function and the observations that still have to

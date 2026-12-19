@@ -521,6 +521,7 @@ pub fn load(
 
 #[derive(Default)]
 pub struct FrontendSession {
+    resolution: proverb_resolve::ResolutionSession,
     growth: proverb_core::generics::chapter13::GrowthSession,
     // TypedDecl owns its local terms. The cache rechecks the target
     // context, numbered namespace and dependencies even after a reset.
@@ -563,6 +564,7 @@ pub fn load_in(
     let mut report_wrappers = Vec::new();
     let mut cache = None;
     let mut frontend_key = None;
+    let mut independent = None;
     // the shipped library resolved and its signatures, once per process,
     // that a program loaded beside it starts from; not for a library that
     // `--std` names
@@ -595,16 +597,54 @@ pub fn load_in(
             }));
         }
         prefix = manifest_prefix(options, timings);
-        let resolved = timings.measure("resolve", || {
-            resolve_manifest_sources(
-                options,
-                prefix.as_deref(),
-                sources,
-                parsed,
-                organization,
-                graph.edges,
-            )
-        })?;
+        let resolved = if let (Some((_, state)), Some(std)) = (session.as_mut(), prefix.as_deref())
+        {
+            if options.verify_incremental {
+                independent = Some(timings.measure("verify-resolution", || {
+                    proverb_resolve::resolve_organized_beside(
+                        &std.resolved,
+                        sources.clone(),
+                        parsed.clone(),
+                        organization.clone(),
+                        graph.edges.clone(),
+                        1,
+                    )
+                }));
+            }
+            let (resolved, reused) = timings.measure("resolve", || {
+                state.resolution.resolve(
+                    &std.resolved,
+                    sources,
+                    parsed,
+                    organization,
+                    graph.edges,
+                    options.threads,
+                )
+            });
+            timings.reuse(
+                "resolved-environment",
+                usize::from(reused),
+                usize::from(!reused),
+            );
+            if let Some(check) = &independent
+                && reused
+                && (check.errors() != 0 || check.warnings() != 0 || check.dump() != resolved.dump())
+            {
+                return Err(Failure::mismatch("resolution"));
+            }
+            resolved
+        } else {
+            std::sync::Arc::new(timings.measure("resolve", || {
+                resolve_manifest_sources(
+                    options,
+                    prefix.as_deref(),
+                    sources,
+                    parsed,
+                    organization,
+                    graph.edges,
+                )
+            })?)
+        };
         (resolved, inputs)
     } else {
         let sources = timings.measure("read-input", || -> Result<_> {
@@ -656,7 +696,7 @@ pub fn load_in(
             }
             None => proverb_resolve::resolve_parsed(sources, parsed, options.threads),
         });
-        (resolved, inputs)
+        (std::sync::Arc::new(resolved), inputs)
     };
     for (i, f) in resolved.files.iter().enumerate() {
         for d in &f.diags {
@@ -783,7 +823,7 @@ pub fn load_in(
             timings.stages.push(serde_json::json!({
                 "stage": "resident-bodies", "ms": 0.0, "hits": next.hits,
                 "retained_bytes": next.bytes, "source_bytes": next.source_bytes(),
-                "signature_hits": next.signature_hits,
+                "signature_hits": next.signature_hits, "declarations_reused":next.declarations_reused,
             }));
             cache.end_session(&mut state.bodies, next);
         }
@@ -962,14 +1002,20 @@ pub fn load_in(
         && let (Some(prefix), Some(library)) = (&prefix, &library)
     {
         timings.measure("verify-elaboration", || {
-            let fresh =
-                proverb_types::check_with_prefix(&prefix.types, &resolved, 1, true, options.target);
+            let reference_source = independent.as_ref().unwrap_or(&resolved);
+            let fresh = proverb_types::check_with_prefix(
+                &prefix.types,
+                reference_source,
+                1,
+                true,
+                options.target,
+            );
             if fresh.errors() != 0 {
                 return Err(Failure::mismatch("type check"));
             }
             let reference = proverb_elab::from_source::chapter13_program_after(
                 st,
-                &resolved,
+                reference_source,
                 &fresh,
                 &library.env,
                 &library.program,
@@ -1099,10 +1145,12 @@ pub fn load_in(
     })
 }
 
-fn source_files(resolved: proverb_resolve::Resolved) -> Vec<SourceFile> {
-    resolved
-        .world
-        .files
+fn source_files(resolved: std::sync::Arc<proverb_resolve::Resolved>) -> Vec<SourceFile> {
+    let files = match std::sync::Arc::try_unwrap(resolved) {
+        Ok(owned) => owned.world.files,
+        Err(shared) => shared.world.files.clone(),
+    };
+    files
         .into_iter()
         .map(|f| SourceFile {
             path: f.path,

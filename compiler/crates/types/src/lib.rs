@@ -56,7 +56,7 @@ pub struct Checked {
     /// one per file of the resolved world
     pub files: Vec<FileTypes>,
     /// the signatures every body was checked against
-    pub sigs: Sigs,
+    pub sigs: std::sync::Arc<Sigs>,
     /// one per function of `sigs`: the types found in its body, if they
     /// were kept and it has a body that was checked. Empty when the
     /// workers exported function trees directly.
@@ -94,7 +94,7 @@ pub struct Checked {
 /// The revisions of this build and, for each function, the keys its typed
 /// body's stored entry recorded.
 pub struct Incremental {
-    revisions: replay::Revisions,
+    revisions: std::sync::Arc<replay::Revisions>,
     layouts: replay::Revision,
     impl_equalities: bool,
     body_keys: Vec<Option<BodyKeys>>,
@@ -470,33 +470,76 @@ fn run(
     // every declaration's identity: what stored results are filed under
     // and what keeps the names of nested functions and implementations
     // apart (RFC 0056)
-    let identities = std::sync::Arc::new(match prefix {
-        Some(p) => {
-            let mut identities = (*p.identities).clone();
-            identities.extend(&resolved.world);
-            identities
-        }
-        None => identity::Identities::new(&resolved.world),
+    let prior = cache.and_then(|c| c.resident());
+    let mut resident = prior.map(|_| replay::ResidentBodies::default());
+    let scope = resolved
+        .declaration_epoch()
+        .zip(prefix)
+        .filter(|_| export && prior.is_some());
+    let saved = scope.and_then(|(epoch, prefix)| {
+        let saved = prior?.declarations.as_ref()?;
+        (!verify
+            && epoch.same(&saved.epoch)
+            && target == saved.sigs.target
+            && std::sync::Arc::ptr_eq(&prefix.identities, &saved.prefix))
+        .then_some(saved)
     });
+    let identities = match saved {
+        Some(saved) => saved.revisions.identities.clone(),
+        None => std::sync::Arc::new(match prefix {
+            Some(p) => {
+                let mut identities = (*p.identities).clone();
+                identities.extend(&resolved.world);
+                identities
+            }
+            None => identity::Identities::new(&resolved.world),
+        }),
+    };
     if let Some(indexed) = stream.and_then(|s| s.indexed) {
         indexed(&identities);
     }
-    let table = cache.map(|_| replay::Revisions::new(resolved, target, identities.clone()));
-    let incremental = cache.zip(table.as_ref());
-    let prior = cache.and_then(|c| c.resident());
-    let mut resident = prior.map(|_| replay::ResidentBodies::default());
-    let (mut sigs, signatures, signatures_differ) = items::collect_with_cache(
-        resolved,
-        identities.clone(),
-        threads,
-        incremental,
-        verify,
-        prefix.map(|p| &p.merged),
-        resident.as_mut(),
-    );
-    sigs.target = target;
+    let table = cache.map(|_| match saved {
+        Some(saved) => saved.revisions.clone(),
+        None => std::sync::Arc::new(replay::Revisions::new(resolved, target, identities.clone())),
+    });
+    let incremental = cache.zip(table.as_deref());
     let reader = Reader::new(resolved);
-    derive(&reader, &mut sigs);
+    let (sigs, signatures, signatures_differ) = if let Some(saved) = saved {
+        let next = resident.as_mut().unwrap();
+        next.signatures = prior.unwrap().signatures.clone();
+        next.signature_hits = saved.files;
+        next.declarations_reused = true;
+        (
+            saved.sigs.clone(),
+            replay::Reuse {
+                reused: saved.files,
+                recomputed: 0,
+            },
+            Vec::new(),
+        )
+    } else {
+        let (mut sigs, signatures, signatures_differ) = items::collect_with_cache(
+            resolved,
+            identities.clone(),
+            threads,
+            incremental,
+            verify,
+            prefix.map(|p| &p.merged),
+            resident.as_mut(),
+        );
+        sigs.target = target;
+        derive(&reader, &mut sigs);
+        (std::sync::Arc::new(sigs), signatures, signatures_differ)
+    };
+    if let (Some((epoch, prefix)), Some(next), Some(revisions)) = (scope, &mut resident, &table) {
+        next.declarations = Some(replay::Declarations {
+            epoch: epoch.clone(),
+            prefix: prefix.identities.clone(),
+            sigs: sigs.clone(),
+            revisions: revisions.clone(),
+            files: signatures.reused + signatures.recomputed,
+        });
+    }
     let foreign = foreign::Values::new(&sigs);
     let cx = body_context(reader, &sigs, &foreign, locals);
     let layouts = keys::layouts(&identities, &resolved.world, &foreign);
@@ -617,10 +660,11 @@ fn run(
     let has_errors =
         |files: &[FileTypes]| files.iter().flat_map(|f| &f.diags).any(|d| !d.is_warning());
     let emit = export && !has_errors(&files);
-    let namespace = prior
-        .filter(|_| emit)
-        .and(table.as_ref())
-        .map(|table| table.export_namespace(resolved, &sigs));
+    let namespace = prior.filter(|_| emit).and(table.as_ref()).map(|table| {
+        saved
+            .and_then(|_| prior?.namespace)
+            .unwrap_or_else(|| table.export_namespace(resolved, &sigs))
+    });
     let previous = prior.filter(|p| namespace.is_some() && p.namespace == namespace);
     // Only a fully validated live export avoids the worker. Portable
     // decoding, storage and differential checks stay off the dispatcher.

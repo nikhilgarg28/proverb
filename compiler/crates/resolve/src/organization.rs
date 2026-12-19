@@ -8,7 +8,7 @@ use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ModuleInput {
     pub logical_path: Vec<String>,
     pub physical_path: PathBuf,
@@ -29,7 +29,7 @@ pub enum BlockKind {
 }
 
 /// A `spec mod` or `impl mod` declaration, as the loader found it.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SpecBlock {
     pub kind: BlockKind,
     /// the entry (of `OrganizedCrate::modules`) whose item list declares it
