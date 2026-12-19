@@ -175,9 +175,11 @@ fn compatible(
         return false;
     }
     // Token positions alone do not prove equal grouping or cfg selection.
-    if !old.tree.all().zip(new.tree.all()).all(|(a, b)| {
-        a.kind() == b.kind() && a.span() == b.span() && a.end_index() == b.end_index()
-    }) {
+    if !old.tree.shares_layout(&new.tree)
+        && !old.tree.all().zip(new.tree.all()).all(|(a, b)| {
+            a.kind() == b.kind() && a.span() == b.span() && a.end_index() == b.end_index()
+        })
+    {
         return false;
     }
     if before == after {
