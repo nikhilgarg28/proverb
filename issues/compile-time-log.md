@@ -1738,3 +1738,25 @@ The remaining work includes comparing the client definitions and
 rebuilding the kernel environment. Small generated Core controls moved
 from 102.84 to 88.33 ms serial and 69.86 to 74.69 ms automatic. They do
 not use live admission.
+
+### M1-957–959, proof graphs and search through cc51da827
+
+Compared a426ed871 with the integrated release build. Use a single
+named variable x in a telescope containing x. At each depth construct
+one application of the previous term to itself. Check that lowering
+yields the same graph starting at bound variable zero. Time ten calls
+to lower_id at each depth and take the median per-call time across
+eight processes per build (four old/new/new/old blocks).
+
+| Depth | Before (µs) | Integrated (µs) |
+| --- | ---: | ---: |
+| 14 | 1,023 | 1.23 |
+| 15 | 2,165 | 0.92 |
+| 16 | 3,813 | 0.96 |
+| 17 | 8,258 | 1.07 |
+| 18 | 17,415 | 1.04 |
+
+The graph has depth + 1 nodes. This isolates the pathological cost of
+revisiting each occurrence in the expanded tree. It does not estimate
+typical compiler performance. Small Core controls during other builds
+moved from 93.60 to 94.96 ms serial and 103.22 to 79.10 ms automatic.

@@ -548,11 +548,20 @@ impl Kernel {
     /// reservation of a constructor. Only a successful read since the
     /// last reservation can stand in for visiting its children again.
     fn take(&mut self, id: Id) -> Result<Id> {
+        self.take_node(id, &mut HashMap::default())
+    }
+
+    fn take_node(&mut self, id: Id, rewritten: &mut HashMap<Id, Id>) -> Result<Id> {
         let at = id.0 as usize;
         if self.read_back.get(at) == Some(&true) {
             return Ok(id);
         }
-        let result = self.read_node(id)?;
+        if !rewritten.is_empty()
+            && let Some(&out) = rewritten.get(&id)
+        {
+            return Ok(out);
+        }
+        let result = self.read_node(id, rewritten)?;
         // A noncanonical numeral can change every enclosing node. Never
         // return the original id on a later visit in that case.
         if result == id {
@@ -560,14 +569,19 @@ impl Kernel {
                 self.read_back.resize(at + 1, false);
             }
             self.read_back[at] = true;
+        } else {
+            // Preserve sharing even for a noncanonical numeral below a
+            // repeated subgraph. Rewritten IDs belong only to this read.
+            rewritten.insert(id, result);
         }
         Ok(result)
     }
 
-    fn read_node(&mut self, id: Id) -> Result<Id> {
+    fn read_node(&mut self, id: Id, rewritten: &mut HashMap<Id, Id>) -> Result<Id> {
         let Some(view) = self.store.kernel_view(id) else {
             return Err("a term of the logic that is not of the kernel".into());
         };
+        let mut child = |id| self.take_node(id, rewritten);
         let node = match view {
             View::Sort { level } => Node::Sort(level),
             View::Bound { index } => Node::Bound(index),
@@ -580,14 +594,14 @@ impl Kernel {
                 let text = text.to_owned();
                 Node::Constant(self.name(&text), levels)
             }
-            View::App { r#fn, arg } => Node::App(self.take(r#fn)?, self.take(arg)?),
-            View::Lam { domain, body } => Node::Lam(self.take(domain)?, self.take(body)?),
-            View::Pi { domain, body } => Node::Pi(self.take(domain)?, self.take(body)?),
+            View::App { r#fn, arg } => Node::App(child(r#fn)?, child(arg)?),
+            View::Lam { domain, body } => Node::Lam(child(domain)?, child(body)?),
+            View::Pi { domain, body } => Node::Pi(child(domain)?, child(body)?),
             View::LetE {
                 r#type,
                 value,
                 body,
-            } => Node::Let(self.take(r#type)?, self.take(value)?, self.take(body)?),
+            } => Node::Let(child(r#type)?, child(value)?, child(body)?),
             View::Nat { value } => {
                 if self.taken(id) {
                     return Ok(id);
@@ -3054,6 +3068,22 @@ mod take_tests {
     }
 
     #[test]
+    fn a_rewritten_graph_keeps_one_result_per_distinct_node() {
+        let mut k = Kernel::default();
+        let digits = k.store.sym("007");
+        let mut raw = k.store.mk(View::Nat { value: digits });
+        let mut expected = k.mk_nat(7u32.into());
+        for _ in 0..18 {
+            raw = k.store.app(raw, raw);
+            expected = k.store.app(expected, expected);
+        }
+        let mut rewritten = HashMap::default();
+        assert_eq!(k.take_node(raw, &mut rewritten), Ok(expected));
+        assert_eq!(rewritten.len(), 19);
+        assert_eq!(k.take(raw), Ok(expected));
+    }
+
+    #[test]
     fn taking_a_stored_numeral_uses_the_tree_literal_grammar() {
         let mut k = Kernel::default();
         for value in ["+1", "1_0", "", "00", "42"] {
@@ -3066,6 +3096,36 @@ mod take_tests {
                 })
             );
         }
+    }
+
+    #[test]
+    fn a_previously_seen_constructor_can_become_reserved() {
+        let name = "Marker".to_string();
+        let marker = Inductive {
+            name: name.clone(),
+            params: 0,
+            r#type: Term::Sort { level: 1 },
+            ctors: vec![Ctor {
+                name: "Marker.mk".into(),
+                r#type: Term::Constant {
+                    name: name.clone(),
+                    levels: vec![],
+                },
+            }],
+        };
+        let mut env = CheckedLogicEnv::with_inductives(&[marker], vec![]).unwrap();
+        let ctor = Term::Constant {
+            name: "Marker.mk".into(),
+            levels: vec![],
+        };
+        let term = Term::Lam {
+            domain: Box::new(Term::Sort { level: 1 }),
+            body: Box::new(ctor),
+        };
+        let id = env.input_here(&term).unwrap();
+        env.reserve([&name]);
+        let err = env.input_here(&term).unwrap_err();
+        assert_eq!(env.take_here(|_| Ok(id)), Err(err));
     }
 
     /// A term made in the store outside the kernel is taken in: checked as

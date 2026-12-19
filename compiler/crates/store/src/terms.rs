@@ -190,7 +190,7 @@ impl Info {
     const VAR: u32 = 1 << 31;
     const HOLE: u32 = 1 << 30;
     const NOW: u32 = 1 << 29;
-    const CORE: u32 = 1 << 28;
+    const OTHER_CORE: u32 = 1 << 28;
     const RANGE: u32 = (1 << 28) - 1;
 
     /// Whether a Core variable occurs.
@@ -208,7 +208,13 @@ impl Info {
     /// Whether a node of Core occurs (a tag the kernel does not have): a
     /// term with none is a kernel term as it stands.
     pub fn has_core(self) -> bool {
-        self.0 & Info::CORE != 0
+        self.has_var() || self.has_other_core()
+    }
+    /// Core syntax apart from named variables. A graph with only kernel
+    /// nodes and variables can be lowered at a given binder depth without
+    /// consulting the shapes of those binders.
+    pub fn has_other_core(self) -> bool {
+        self.0 & Info::OTHER_CORE != 0
     }
     /// The loose bound range, capped at 2^28 - 1.
     pub fn loose(self) -> u32 {
@@ -234,10 +240,10 @@ impl Info {
     /// The information of node `n`, from that of its children.
     fn of(n: &Node, child: impl Fn(u32) -> Info, items: impl Fn(u32) -> Vec<u32>) -> Info {
         let i = Info::of_parts(n, child, items);
-        if kernel_tag(n.tag) {
+        if kernel_tag(n.tag) || n.tag == tag::VAR {
             i
         } else {
-            Info(i.0 | Info::CORE)
+            Info(i.0 | Info::OTHER_CORE)
         }
     }
 
@@ -1490,6 +1496,16 @@ mod tests {
             ops: [3, 0, 0],
         });
         let with_hole = s.app(under, hole);
+        let x = s.sym("x");
+        let var = s.mk_node(Node {
+            tag: tag::VAR,
+            ops: [x.0, 0, 0],
+        });
+        let named = s.app(var, var);
+        assert!(s.info(named).has_var() && s.info(named).has_core());
+        assert!(!s.info(named).has_other_core());
+        let mixed = s.app(named, with_hole);
+        assert!(s.info(mixed).has_var() && s.info(mixed).has_other_core());
         // closed, with nothing of Core
         assert_eq!(s.info(a), Info::default());
         assert!(s.info(c).has_var() && !s.info(c).has_hole() && s.info(c).closed());

@@ -44,12 +44,12 @@ fn go(
     t: TmId,
 ) -> Result<Id, String> {
     let info = st.info(t.0);
-    if !info.has_var() && !info.has_core() {
+    if !info.has_core() {
         return Ok(t.0);
     }
     let depth = bound.len() as u32;
     let key = (t.0, depth);
-    if !info.has_core()
+    if !info.has_other_core()
         && let Some(&r) = memo.get(&key)
     {
         return Ok(r);
@@ -88,7 +88,7 @@ fn go(
             stored::intern(st, &k)?
         }
     };
-    if !info.has_core() {
+    if !info.has_other_core() {
         memo.insert(key, r);
     }
     Ok(r)
