@@ -273,8 +273,9 @@ implementation, at any depth of nesting. Its `Key` is
 `(A1::Key, .., An::Key)`; its `Inside<k>` is
 `(A1::Inside<k.0>, .., An::Inside<k.(n-1)>)`; its `Held<k>` is the tuple of
 what the components hold at those keys, a tuple of permissions under
-[perm.tuple](08-permissions.md). Its `enter` enters each component in order
-and gives what each holds; its `exit` exits each in reverse order with
+[perm.tuple](08-permissions.md); its `entered(s, x)` holds when each
+component's holds of the matching parts of `s` and `x`. Its `enter` enters each component in order
+and gives what each holds and states; its `exit` exits each in reverse order with
 what it holds. A program does not declare this implementation and cannot declare
 another. It may be used wherever a `Scope` bound is required, including by
 a generic function whose body enters a scope of its type parameter.

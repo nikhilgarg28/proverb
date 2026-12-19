@@ -406,7 +406,7 @@ expression of type `&S` or `&mut S` names the place it refers to, of type
 2. holds the place shared for `body`, as `let _ = &e;` would
    ([values.alias](03-values-and-places.md));
 3. calls `enter` on it, binds `PAT` to the value `enter` returns, and
-   brings the key and the permission `enter` gives into scope;
+   brings the key, the permission and the fact `enter` gives into scope;
 4. calls `exit` on the place at the end of `body` and before every
    `return`, `break`, `continue` and `?` that leaves it, after the locals
    declared in `body` have been dropped, and then releases the hold.
@@ -421,12 +421,21 @@ has a body: there is no statement form, and `using e as x;` and
 trait Scope {
     type Key: Logical;                 // names one entry
     type Inside<k: Key>;               // what the pattern is bound to
-    type Held<k: Key>;                 // the permission held while inside
+    type Held<k: Key>: ?Discard + Fungible;  // the permission held while inside
 
-    fn enter(&self) -> (k: Key, x: Inside<k>) gives(Held<k>);
+    // what entering states about the value it gave
+    logic fn entered<k: Key>(s: ModelOf<Self>, x: ModelOf<Inside<k>>) -> Prop;
+
+    fn enter(&self) -> (k: Key, x: Inside<k>) gives(Held<k>, @(Self::entered::<k>(self, x)));
     fn exit<k: Key>(&self) needs(Held<k>);
 }
 ```
+
+The fact names its scope and its value, so a block over a scope of
+unknown type knows `entered(s, x)` and nothing more. An implementation
+defines `entered` and may restate `enter`'s contract with it unfolded
+([gen.trait.contract.restate](41-proposed-range-loops.md)); a block over a scope of known type
+then knows the unfolded fact, as `x === n` for a lend of `n`.
 
 r[ops.using.as]
 In the head of a `using` block, an `as` that is not inside parentheses,

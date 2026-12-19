@@ -49,6 +49,12 @@ Reading the storage through the reference still needs `&Alive(k)`.
 Equal models provide no address, lifetime-key or permission equality.
 The captured model erases.
 
+The model of `RefMut<k, T>` is likewise the referent's model at the time
+the reference was made, and writes through the reference do not change
+it: after `*r = 7`, `model!(r)` is still the earlier value. The value in
+the place now is read through the reference, and the value when the
+borrow ends is `final!(r)` ([life.final](#rules)).
+
 ## Trusted rules
 
 r[life.rules]
@@ -137,13 +143,15 @@ impl<T: ?Discard> Scope for Lending<T> {
     type Key = Lifetime;
     type Inside<k> = Ref<k, T>;
     type Held<k> = Alive(k);
+    logic fn entered<k: Lifetime>(s: ModelOf<Self>, r: ModelOf<Ref<k, T>>) -> Prop { r === s.value }
 
-    fn enter(&self) -> (k: Lifetime, r: Ref<k, T>) gives(Alive(k));
+    fn enter(&self) -> (k: Lifetime, r: Ref<k, T>) gives(Alive(k), @(r === self.value));
     fn exit<k: Lifetime>(&self) needs(alive: Alive(k)) { end(alive); }
 }
 
 let mut n = 5u32;
 using n.lend_mut() as r {                  // r: RefMut<k, u32>; n cannot be touched
+    prove!(r === n);                       // the fact entering gives
     bump(r);
 }                                          // k ends; n is whatever r last held
 ```
