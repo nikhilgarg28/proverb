@@ -36,6 +36,18 @@ fn named<T: Add<T, Output = T> + Copy>(x: T, h: @(<T as Add<T>>::add_ok(x, x))) 
     x.add(x) # {bound: h}
 }
 
+// The right operand selects both the output type and the proof obligation.
+fn small<T: Add<u64, Output = u64> + Add<u32, Output = u32>>(x: T, y: u32) -> u32
+    needs(h: @(<T as Add<u32>>::add_ok(x, y)))
+{
+    x + y
+}
+fn large<T: Add<u64, Output = u64> + Add<u32, Output = u32>>(x: T, y: u64) -> u64
+    needs(h: @(<T as Add<u64>>::add_ok(x, y)))
+{
+    x + y
+}
+
 // Execute a real operator body whose output differs from its receiver.
 // Forward its second postcondition by name.
 pub struct Flag { n: u32 }
