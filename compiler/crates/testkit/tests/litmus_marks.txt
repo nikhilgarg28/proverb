@@ -274,6 +274,12 @@ life-lend/shared-scope-key-variant-2.reject.prvb:4 P0234: reported
 life-lend/shared-scope-key-variant-3.reject.prvb:4 P0234: reported
 life-lend/shared-scope-key-variant-4.reject.prvb:4 P0307: reported
 life-lend/shared-scope-key.reject.prvb:4 P0234: reported
+logic-call-infer/bound-variable.reject.prvb:7 P0281: not yet: a logical argument its arguments do not determine
+logic-call-infer/disagreeing-proofs.reject.prvb:7 P0312: wrong: reported on line 6
+logic-call-infer/expected-type-unused.reject.prvb:7 P0281: not yet: a logical argument its arguments do not determine
+logic-call-infer/hole-argument-finds-nothing.reject.prvb:7 P0281: not yet: a logical argument its arguments do not determine
+logic-call-infer/written-and-found-differ.reject.prvb:7 P0312: wrong: reports P0100
+logic-call-infer/written-form-only.reject.prvb:9 P0281: wrong: accepted
 logic-decide/proposition-condition.reject.prvb:5 P0200: reported
 logic-eq/equivalence-builtin-scalars-variant-10.reject.prvb:6 P0312: reported
 logic-eq/equivalence-builtin-scalars-variant-2.reject.prvb:4 P0206: reported
