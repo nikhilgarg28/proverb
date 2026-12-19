@@ -2658,6 +2658,34 @@ def layoutCases : List TraitCase :=
    case "the layout's body is not seen" (eqN size (.nat 0)) (refl (c "Nat") size) "core.check.join",
    case "the alignment's value is not seen" (eqN align (.nat 1)) (refl (c "Nat") align) "core.check.join"]
 
+/-- The memory prelude (RFC 0085 `logic.val`, `logic.store`): storability
+is proved only from the closure facts, and the encoding's injectivity is
+the prelude's lemma. -/
+def valCases : List TraitCase :=
+  let nat := c "Nat"
+  let val := c "Val"
+  let store (t : KTm) := apps (c "Store") [t]
+  let plain (t : KTm) := apps (c "Plain") [t]
+  let case (name : String) (fact proof : KTm) (expect : String) : TraitCase :=
+    { name, sig := { params := [], ret := .owned .bool, gives := [("pf", .ty fact)] }
+      body := .ret (.const (.bool true)) [.term proof], expect }
+  -- `Store (Nat → Val)`: a function from a plain type into a storable one
+  let natToVal := apps (c "Store.pi") [nat, .lam nat val, c "Plain.nat", .lam nat (c "Store.val")]
+  -- `Plain (Nat → Prop)`: a set of naturals
+  let natSet := apps (c "Plain.pi") [nat, .lam nat (.sort 0), c "Plain.nat", .lam nat (c "Plain.prop")]
+  let ofInj := .pi (.sort 1) (.pi (store (.bound 0)) (.pi (.bound 1) (.pi (.bound 2)
+    (.pi (apps (c "Eq" [1]) [val, apps (c "Val.of") [.bound 3, .bound 2, .bound 1], apps (c "Val.of") [.bound 3, .bound 2, .bound 0]])
+      (apps (c "Eq" [1]) [.bound 4, .bound 2, .bound 1])))))
+  [case "a function from a plain type into Val is storable" (store (.pi nat val)) natToVal "ok",
+   case "a set of naturals is plain" (plain (.pi nat (.sort 0))) natSet "ok",
+   case "a plain type is storable" (store (.pi nat (.sort 0)))
+     (apps (c "Plain.store") [.pi nat (.sort 0), natSet]) "ok",
+   case "the encoding is injective at one type" ofInj (c "Val.of_inj") "ok",
+   case "Val is not plain, so a predicate over Val is not storable" (store (.pi val (.sort 0)))
+     (apps (c "Store.pi") [val, .lam val (.sort 0), c "Store.val", .lam val (apps (c "Plain.store") [.sort 0, c "Plain.prop"])])
+     "core.check.join",
+   case "storability is not assumed" (store (.pi val (.sort 0))) (c "Store.val") "core.check.join"]
+
 /-- The library's `Charter` bound to the prelude's (`core.check.bound`). -/
 def boundCases : List TraitCase :=
   let arr : Ty := .array u8 (.lit 2)
@@ -2895,6 +2923,7 @@ def programs (base : Program) : List (String × Program) :=
   dropDefCases.map (fun t => (s!"drop definitions, {t.name}", traitProgram P t)) ++
   listCases.map (fun t => (s!"array contents, {t.name}", traitProgram P t)) ++
   layoutCases.map (fun t => (s!"layout, {t.name}", traitProgram P t)) ++
+  valCases.map (fun t => (s!"memory prelude, {t.name}", traitProgram P t)) ++
   boundCases.map (fun t => (s!"bound declarations, {t.name}", traitProgram P t)) ++
   seqCases.map (fun t => (s!"sequence contents, {t.name}", traitProgram P t)) ++
   replaceCases.map (fun t => (s!"replace, {t.name}", traitProgram P t)) ++

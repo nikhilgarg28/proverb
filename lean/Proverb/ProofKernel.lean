@@ -113,14 +113,80 @@ private def kernelError {α : Type} : Except Kernel.Exception α → Except Stri
   | .ok a => .ok a
   | .error _ => .error "Lean kernel rejected the declaration, term, or type"
 
+/-! ### The memory prelude (RFC 0085 `logic.val`, `logic.store`)
+
+The only axioms the kernel admits, and only from this fixed list: no
+request can declare one. `Val` is one small type, `Plain` and `Store` are
+predicates on the first universe, `Val.of` encodes a value of a storable
+type and `Val.of_inj` says the encoding is injective at each type. The
+closure facts are the only way to prove `Plain` or `Store`. RFC 0085 gives
+their model (`lean/Proverb/Machine/ValModel.lean` builds it inside Lean),
+and `design/TRUST.md` lists them as `trusted.val-encoding`. -/
+
+private def tType : Term := .sort 1
+private def cPlain (t : Term) : Term := .app (.constant "Plain" []) t
+private def cStore (t : Term) : Term := .app (.constant "Store" []) t
+private def cVal : Term := .constant "Val" []
+private def cEq (ty a b : Term) : Term := .app (.app (.app (.constant "Eq" [1]) ty) a) b
+private def cOf (t s v : Term) : Term := .app (.app (.app (.constant "Val.of" []) t) s) v
+
+/-- `cls A → (∀ x : A, cls' (B x)) → res (former A B)`, over `A : Type` and
+`B : A → Type`. -/
+private def former (hA hB res : Term → Term) (build : Term → Term → Term) : Term :=
+  .pi tType (.pi (.pi (.bound 0) tType)
+    (.pi (hA (.bound 1))
+      (.pi (.pi (.bound 2) (hB (.app (.bound 2) (.bound 0))))
+        (res (build (.bound 3) (.bound 2))))))
+
+/-- The memory prelude, in admission order. -/
+def memoryPrelude : List (String × Term) :=
+  let sigma (A B : Term) : Term := .app (.app (.constant "PSigma" [1, 1]) A) B
+  -- `(x : A) → B x`, with `A` and `B` the binders `#3` and `#2` of `former`
+  -- seen from inside the new binder
+  let pi (_A _B : Term) : Term := .pi (.bound 3) (.app (.bound 3) (.bound 0))
+  [ ("Val", tType),
+    ("Plain", .pi tType (.sort 0)),
+    ("Store", .pi tType (.sort 0)),
+    ("Val.of", .pi tType (.pi (cStore (.bound 0)) (.pi (.bound 1) cVal))),
+    ("Val.of_inj", .pi tType (.pi (cStore (.bound 0)) (.pi (.bound 1) (.pi (.bound 2)
+      (.pi (cEq cVal (cOf (.bound 3) (.bound 2) (.bound 1)) (cOf (.bound 3) (.bound 2) (.bound 0)))
+        (cEq (.bound 4) (.bound 2) (.bound 1))))))),
+    ("Store.val", cStore cVal),
+    ("Plain.store", .pi tType (.pi (cPlain (.bound 0)) (cStore (.bound 1)))),
+    ("Plain.prop", cPlain (.sort 0)),
+    ("Plain.nat", cPlain (.constant "Nat" [])),
+    ("Plain.int", cPlain (.constant "Int" [])),
+    ("Plain.bool", cPlain (.constant "Bool" [])),
+    ("Plain.unit", cPlain (.constant "PUnit" [1])),
+    ("Plain.pi", former cPlain cPlain cPlain pi),
+    ("Store.pi", former cPlain cStore cStore pi),
+    ("Plain.sigma", former cPlain cPlain cPlain sigma),
+    ("Store.sigma", former cStore cStore cStore sigma) ]
+
+/-- The memory prelude's names: no request may declare one. -/
+def memoryNames : List String := memoryPrelude.map (·.1)
+
+private def withMemoryPrelude (initial : Environment) : Except String (Environment × List String) := do
+  let mut env := initial
+  let mut known := []
+  for (n, t) in memoryPrelude do
+    let ty ← expression known t
+    let decl := Declaration.axiomDecl { name := declName n, levelParams := [], type := ty, isUnsafe := false }
+    env ← match env.addDeclCore 0 0 decl none with
+      | .ok e => pure e
+      | .error _ => throw s!"the memory prelude's `{n}` is not admitted"
+    known := known ++ [n]
+  return (env, known)
+
 /-- The inductive types, each checked by Lean's kernel as it is added, with
 the names admission adds that may be named: the type, its constructors and
 `T.rec`, but of a reserved type only the type; and every name it adds. -/
 private def admittedInductives (initial : Environment) (inductives : List Inductive)
     (reserved : List String) : Except String (Environment × List String × List String) := do
-  let mut env := initial
-  let mut known := []
-  let mut taken := []
+  let (env0, known0) ← withMemoryPrelude initial
+  let mut env := env0
+  let mut known := known0
+  let mut taken := known0
   for i in inductives do
     let names := i.name :: (i.ctors.map (·.name))
     for n in names ++ [i.name ++ ".rec"] do
