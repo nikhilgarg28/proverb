@@ -1411,6 +1411,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         ));
     }
     out.extend(inductive_requests());
+    out.extend(closure_fact_requests());
     out
 }
 
@@ -1466,6 +1467,144 @@ fn with(inductives: Vec<Inductive>, term: Term, r#type: Term) -> Request {
         term,
         r#type,
     }
+}
+
+/// The memory prelude's per-inductive closure facts (RFC 0085
+/// `logic.store`), as `lean/ClosureFactTests.lean` states them.
+fn closure_fact_requests() -> Vec<(String, Request, bool)> {
+    let ty = || s(1);
+    let one_field = |name: &str, field: Term| Inductive {
+        name: name.into(),
+        params: 1,
+        r#type: pi(ty(), ty()),
+        ctors: vec![Ctor {
+            name: format!("{name}.mk"),
+            r#type: pi(ty(), pi(field, a(c(name), b(1)))),
+        }],
+    };
+    let plain_nat = || c("Plain.nat");
+    let store_nat = || apps(c("Plain.store"), [c("Nat"), plain_nat()]);
+    let fact = |f: &str, t: &str, h: Term| apps(c(&format!("{f}[{t}]")), [c("Nat"), h]);
+    let of = |f: &str, t: &str| a(c(f), a(c(t), c("Nat")));
+    let boxed = one_field("Box", b(0));
+    let cell = one_field("Cell", c("Val"));
+    let pred = one_field("Pred", pi(c("Val"), s(0)));
+    let set = one_field("Set", pi(b(0), s(0)));
+    let list = Inductive {
+        name: "L".into(),
+        params: 1,
+        r#type: pi(ty(), ty()),
+        ctors: vec![
+            Ctor {
+                name: "L.nil".into(),
+                r#type: pi(ty(), a(c("L"), b(0))),
+            },
+            Ctor {
+                name: "L.cons".into(),
+                r#type: pi(ty(), pi(b(0), pi(a(c("L"), b(1)), a(c("L"), b(2))))),
+            },
+        ],
+    };
+    let clash = Inductive {
+        name: "Plain[Box]".into(),
+        ctors: vec![],
+        ..boxed.clone()
+    };
+    vec![
+        (
+            "a box of a plain type is plain",
+            with(
+                vec![boxed.clone()],
+                fact("Plain", "Box", plain_nat()),
+                of("Plain", "Box"),
+            ),
+            true,
+        ),
+        (
+            "a box of a storable type is storable",
+            with(
+                vec![boxed.clone()],
+                fact("Store", "Box", store_nat()),
+                of("Store", "Box"),
+            ),
+            true,
+        ),
+        (
+            "a cell of Val is storable",
+            with(
+                vec![cell.clone()],
+                fact("Store", "Cell", store_nat()),
+                of("Store", "Cell"),
+            ),
+            true,
+        ),
+        (
+            "a cell of Val is not plain",
+            with(
+                vec![cell],
+                fact("Plain", "Cell", plain_nat()),
+                of("Plain", "Cell"),
+            ),
+            false,
+        ),
+        (
+            "a predicate over Val is not storable",
+            with(
+                vec![pred],
+                fact("Store", "Pred", store_nat()),
+                of("Store", "Pred"),
+            ),
+            false,
+        ),
+        (
+            "a set of A is plain when A is",
+            with(
+                vec![set.clone()],
+                fact("Plain", "Set", plain_nat()),
+                of("Plain", "Set"),
+            ),
+            true,
+        ),
+        (
+            "a set of A is storable when A is plain",
+            with(
+                vec![set],
+                fact("Store", "Set", plain_nat()),
+                of("Store", "Set"),
+            ),
+            true,
+        ),
+        (
+            "a list of a plain type is plain",
+            with(
+                vec![list.clone()],
+                fact("Plain", "L", plain_nat()),
+                of("Plain", "L"),
+            ),
+            true,
+        ),
+        (
+            "a list of a storable type is storable",
+            with(
+                vec![list],
+                fact("Store", "L", store_nat()),
+                of("Store", "L"),
+            ),
+            true,
+        ),
+        (
+            "a fact name can't be declared",
+            with(
+                vec![boxed.clone(), clash],
+                fact("Plain", "Box", plain_nat()),
+                of("Plain", "Box"),
+            ),
+            false,
+        ),
+    ]
+    .into_iter()
+    .map(|(n, r, ok)| (format!("closure facts: {n}"), r, ok))
+    .collect()
 }
 
 /// Inductive types admitted by a request (RFC 0031).
