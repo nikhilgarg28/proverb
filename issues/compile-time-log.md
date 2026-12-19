@@ -2270,3 +2270,65 @@ Disk space limited the pre-generated Core control to small. The one-worker
 and default times were 111.69 and 93.50 ms before, 105.59 and 87.78 ms
 at the intermediate measurement and 92.96 and 79.78 ms after. This control
 bypasses the changed frontend.
+
+## M19 — Gravel and wall time from edit to result
+
+Release driver with Jitter, two jobs, one method edit per request. For p100,
+p1000 and p10000 run the following with N set to the function count. Use
+the same binary and sysroot for both arms and separate cache directories.
+The harness alternates order and excludes sample zero. For cold use
+`--fresh` in place of `--ranges`, N=100 and five pairs. This restarts the
+process with the disk cache retained. For version substitute the M18
+binary (f8ca1e282) and its sysroot via `--baseline` and
+`--baseline-sysroot`, omit `--baseline-backend lmdb` and run ten pairs
+at N=10000. The version comparison includes all driver changes.
+
+```sh
+python perf/session.py "$bin" --baseline "$bin" --baseline-backend lmdb \
+    --edit-method --ranges --samples 12 --jobs 2 --functions "$N" > rows
+python perf/latency.py < rows
+```
+
+Medians in ms. The first two columns of times measure receipt of the
+result. Delta is the median of paired Gravel minus LMDB times. Remaining
+columns measure the Gravel run. Prepare includes lookup, runtime closure
+and object generation or Jitter catalog and service. Outside measures
+client time through completion less all server phases, including startup
+for fresh processes. Cleanup and summary follow the result. Medians
+are computed independently and do not sum to the total.
+
+| Run | Mode | LMDB | Gravel | Paired delta | Preflight | Load + check | Prepare | Link or image | Children | Finish + report | Outside |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| p100 | aot | 37.67 | 40.66 | 2.60 | 1.01 | 3.14 | 4.62 | 25.43 | 5.88 | 0.07 | 0.16 |
+| p100 | jitter | 17.57 | 14.77 | -2.28 | 0.93 | 2.75 | 1.56 | 3.31 | 5.44 | 0.44 | 0.15 |
+| p1000 | aot | 38.18 | 36.26 | -2.89 | 0.96 | 3.29 | 5.09 | 19.84 | 5.81 | 0.07 | 0.18 |
+| p1000 | jitter | 22.43 | 18.59 | -2.40 | 1.12 | 3.11 | 1.87 | 3.47 | 8.56 | 0.29 | 0.14 |
+| p10000 | aot | 35.40 | 34.11 | -1.10 | 0.57 | 3.22 | 7.30 | 17.07 | 5.56 | 0.06 | 0.13 |
+| p10000 | jitter | 17.07 | 14.93 | -1.49 | 0.72 | 3.22 | 1.58 | 2.97 | 5.62 | 0.42 | 0.13 |
+| cold | aot | 305.71 | 310.47 | 12.22 | 1.06 | 190.04 | 4.76 | 21.99 | 5.66 | 0.05 | 76.60 |
+| cold | jitter | 278.00 | 302.36 | 2.89 | 1.22 | 192.79 | 1.73 | 21.38 | 6.62 | 0.63 | 74.74 |
+| version | aot | 49.85 | 41.37 | -2.75 | 0.99 | 3.63 | 9.69 | 20.30 | 5.92 | 0.07 | 0.17 |
+| version | jitter | 24.83 | 17.23 | -5.65 | 1.13 | 3.48 | 1.76 | 3.47 | 6.71 | 0.23 | 0.14 |
+
+Warm Jitter used 15 reads (12 hits) and four puts in three batches at
+all sizes. Warm AOT used ten reads (eight hits) and three puts in two
+batches. At 10k, Jitter read and write work totaled about 1.18 ms and
+AOT about 0.75 ms. These are nested worker times and can overlap. Jitter
+completed in 15.78 ms and AOT in 35.27 ms. The separate final session
+exit took 143 and 132 ms respectively, once per session. That includes
+teardown of retained compiler state and WAL shutdown. This does not
+establish size independence for exit or for arbitrary edits.
+
+For warm Jitter, split child execution and image setup further before
+tuning store routing. For warm AOT, linking is the largest cost. In a
+fresh Jitter process 415 reads (408 hits) consumed 25.12 ms of work,
+with 192.79 ms in loading and checking and 74.74 ms outside the server
+phases. Measure grouped reads across independent compiler requests
+and isolate startup before changing shard counts. The fresh measurements
+give no evidence of a Gravel speedup. Differences across the two 10k
+runs also show why absolute times should stay out of CI gates.
+
+Small generated Core control, one run on each revision with
+`xtask bench-run --only small --record`. Single-thread check went from
+119.88 to 95.22 ms and default from 82.64 to 80.03 ms. This control
+does not exercise either store. No checker speedup is inferred.
