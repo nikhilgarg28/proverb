@@ -6745,6 +6745,68 @@ fn chapter13_live_second_generic_caller_relocates_only_itself() {
 
 #[cfg(feature = "kv")]
 #[test]
+fn chapter13_kv_revision_pages_recheck_content_signatures_and_proofs() {
+    for verify in [false, true] {
+        let w = Workspace::new();
+        fs::create_dir(w.0.join("src")).unwrap();
+        w.write("Proverb.toml", "[package]\nname = \"restart\"\n");
+        let restart = |ty: &str, value: &str, expected: Option<&str>| {
+            w.write(
+                "src/lib.prvb",
+                format!(
+                    "logic fn zero() -> {ty} {{ {value} }}
+                 logic fn law() -> @(zero() === 0) {{ prove!(zero() === unfold!(zero())) }}
+                 fn stable() -> u32 {{ 23u32 }}
+                 #[test] fn report() {{}}"
+                ),
+            );
+            let mut command = w.command(&["test", "--session", "--timings"]);
+            command.env("PROVERB_KV_DIR", w.0.join("db"));
+            if verify {
+                command.arg("--verify-incremental");
+            }
+            let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+            let (events, done) = request();
+            drop(request);
+            assert_eq!(
+                child.wait().unwrap().success(),
+                expected.is_none(),
+                "{events:?}"
+            );
+            assert_eq!(done["success"], expected.is_none(), "{events:?}");
+            if let Some(code) = expected {
+                assert!(events.iter().any(|e| e["code"] == code), "{events:?}");
+            }
+            done["stages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|s| s["stage"] == "resident-bodies")
+                .unwrap()
+                .clone()
+        };
+        let first = restart("Nat", "0", None);
+        let gravel = std::env::var_os("PROVERB_KV_BACKEND").is_none_or(|v| v == "gravel");
+        assert_eq!(first["restart_writes"], u64::from(gravel));
+        let stale = restart("Nat", "1", Some("P0312"));
+        if gravel {
+            assert_eq!(stale["restart_matches"], 2, "{stale}");
+            assert_eq!(stale["restart_writes"], 0);
+        }
+        let repaired = restart("Nat", "0", None);
+        if gravel {
+            assert_eq!(repaired["restart_matches"], 3);
+        }
+        let invalid = restart("bool", "true", Some("P0200"));
+        if gravel {
+            assert_eq!(invalid["restart_matches"], 1);
+        }
+        restart("Nat", "0", None);
+    }
+}
+
+#[cfg(feature = "kv")]
+#[test]
 fn chapter13_live_sibling_replay_rechecks_test_only_equations() {
     for verify in [false, true] {
         let w = Workspace::new();
