@@ -13,6 +13,7 @@ use crate::ty::{IntTy, Kind, Std, Store, Ty};
 use environment::{Environment, Evidence, Scope};
 use proverb_resolve::{Def, FileId, ItemId, ItemKind};
 use proverb_syntax::Kind as K;
+use std::sync::Arc;
 
 type Result<T> = std::result::Result<T, String>;
 trait ReadTypes {
@@ -131,6 +132,9 @@ pub(crate) struct CheckedPrograms(
 /// The verdicts [`CheckedPrograms`] keeps by name.
 #[derive(Clone, Default)]
 pub(crate) struct CheckedParts {
+    /// The same complete candidate set can be needed by many different
+    /// callers. Only declaration metadata belongs here, never their evidence.
+    large: std::collections::HashMap<ItemId, Arc<CheckedTrait>>,
     /// each implementation's own check, by its name
     impls: std::collections::HashMap<String, std::result::Result<(), String>>,
     /// the traits whose implementations, these names, do not overlap
@@ -158,12 +162,29 @@ fn impls_by_trait(impls: &[model::ImplDecl]) -> Vec<(String, Vec<String>)> {
     out
 }
 
+/// A trait, every implementation and their transitive declarations. The
+/// enclosing Sigs owns this cache and drops it when extending a package.
+/// An unsupported declaration is a property of that same input too.
+struct CheckedTrait {
+    result: Result<Arc<Shared>>,
+    reads: Vec<crate::record::Dep>,
+}
+
+struct Shared {
+    program: model::Declarations,
+    closure: std::collections::HashSet<Dependency>,
+    structs: std::collections::HashMap<String, usize>,
+    by_receiver: std::collections::HashMap<String, Vec<usize>>,
+}
+
+// Amortize recording and indexing only for high fan-out queries.
+const SHARE_AT: usize = 8;
+
 struct Builder<'a, 'r, S> {
     reader: &'a Reader<'r>,
     sigs: &'a Sigs,
     store: &'a S,
     program: model::Declarations,
-    impl_sources: Vec<ImplId>,
     pending: Vec<Dependency>,
     seen: Vec<Dependency>,
 }
@@ -183,7 +204,7 @@ fn structure(
 fn parameters(ps: &[Generic], trait_scope: bool) -> Result<Vec<model::TypeParameter>> {
     let mut parameters = Vec::new();
     for (index, p) in ps.iter().enumerate() {
-        if p.opaque_index.is_some() {
+        if p.kind == GenericKind::Logical {
             continue;
         }
         if p.kind != GenericKind::Type {
@@ -205,7 +226,6 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             sigs,
             store,
             program: model::Declarations::default(),
-            impl_sources: vec![],
             pending: vec![],
             seen: vec![],
         }
@@ -247,7 +267,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         };
         let mut out = vec![];
         for (index, p) in generics.iter().enumerate() {
-            if p.opaque_index.is_some() || p.kind != GenericKind::Type {
+            if p.kind != GenericKind::Type {
                 continue;
             }
             self.require(Dependency::Trait(model));
@@ -347,10 +367,12 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 let mut indices = Vec::new();
                 for (i, binder) in declaration.generics.iter().enumerate() {
                     let argument = self.store.read_at(l, i);
-                    if let Some(opaque) = binder.opaque_index {
+                    if binder.kind == GenericKind::Logical {
                         indices.push(match self.store.read_kind(argument) {
                             Kind::Param(index) => model::Term::Var(parameter(trait_scope, index)),
-                            Kind::ScopedIndex(scope, actual) if opaque == actual => {
+                            Kind::ScopedIndex(scope, actual)
+                                if binder.opaque_index == Some(actual) =>
+                            {
                                 scope_term(scope, actual)
                             }
                             _ => return Err("unrepresented source logical index".into()),
@@ -483,10 +505,15 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             .collect()
     }
     fn written_bound(&self, file: FileId, node: u32) -> Result<()> {
-        self.written_bound_at(file, node, None)
+        self.written_bound_at(file, node, || false)
     }
 
-    fn written_bound_at(&self, file: FileId, node: u32, actual: Option<Ty>) -> Result<()> {
+    fn written_bound_at(
+        &self,
+        file: FileId,
+        node: u32,
+        logical_evidence: impl FnOnce() -> bool,
+    ) -> Result<()> {
         let bound = self.reader.node(file, node);
         let path = bound
             .child(K::PathType)
@@ -499,7 +526,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         let logical = matches!(std_name(def), Some(("Logical", _, true)))
             && bound.child(K::Question).is_none()
             && bound.child(K::Bang).is_none()
-            && actual.is_some_and(|ty| structurally_logical(self.store, ty));
+            && logical_evidence();
         if logical || matches!(std_name(def), Some(("Copy" | "Discard", _, _))) {
             if path
                 .children()
@@ -530,15 +557,47 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
 
     fn generic_bounds_at(&self, file: FileId, ps: &[Generic], actual: &[Ty]) -> Result<()> {
         for (i, p) in ps.iter().enumerate() {
-            if p.opaque_index.is_some() {
+            if p.kind == GenericKind::Logical {
                 continue;
             }
+            let logical = || {
+                actual
+                    .get(i)
+                    .is_some_and(|&ty| known_logical(self.sigs, self.store, ty))
+            };
             for &n in &p.bound_nodes {
-                self.written_bound_at(file, n, actual.get(i).copied())?;
+                self.written_bound_at(file, n, logical)?;
             }
         }
         Ok(())
     }
+    fn check_where_bounds(&self, imp: &crate::items::ImplSig) -> Result<()> {
+        let node = self.reader.node(imp.file, imp.node);
+        // Signature collection puts ordinary trait predicates from
+        // both spellings in imp.bounds. A class in a where clause
+        // has no corresponding TraitApplication, so it must not be
+        // silently dropped from the selection query.
+        if let Some(clause) = node.child(K::WhereClause) {
+            for pred in clause.children().filter(|p| p.kind() == K::WherePred) {
+                let bounds = pred
+                    .child(K::Bounds)
+                    .ok_or("unrepresented where predicate")?;
+                for bound in bounds.children().filter(|b| b.kind() == K::Bound) {
+                    self.written_bound(imp.file, bound.index())?;
+                    let def = bound
+                        .child(K::PathType)
+                        .and_then(last_segment)
+                        .and_then(|n| self.reader.def(imp.file, n.index()));
+                    if !matches!(def, Some(Def::Item(id)) if self.reader.item(id).kind == ItemKind::Interface)
+                    {
+                        return Err("unrepresented implementation class requirement".into());
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn trait_decl(&mut self, id: ItemId) -> Result<()> {
         let t = self
             .sigs
@@ -549,27 +608,21 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         crate::record::record(crate::record::Dep::At(t.file, t.node));
         // Private selection queries have no logical witnesses. A Logical
         // requirement on Self can still be checked here if every candidate
-        // has a structurally logical receiver, before encoding its head.
+        // has a known logical receiver, before encoding its head.
         // Keep the trait and all associated obligations in the query.
         let logical_self = unsupported_supertrait(self.reader.unrecorded(), t, false).is_some();
         if logical_self && unsupported_supertrait(self.reader.unrecorded(), t, true).is_some() {
             return Err("unrepresented trait Self requirement".into());
         }
         self.generic_bounds(t.file, &t.generics)?;
-        // an opaque logical parameter (`trait Tagged<by: AllocId>`) is an
-        // index of the trait, outside selection; no other is represented
-        if t.generics
-            .iter()
-            .any(|p| p.kind != GenericKind::Type && p.opaque_index.is_none())
-        {
-            return Err("unrepresented indexed trait declaration".into());
-        }
+        // Logical binders occupy index slots, including those with a
+        // dependent domain. Each actual must still encode as an index.
         let ps = parameters(&t.generics, false)?;
         let trait_indices = t
             .generics
             .iter()
             .enumerate()
-            .filter(|(_, p)| p.opaque_index.is_some())
+            .filter(|(_, p)| p.kind == GenericKind::Logical)
             .map(|(i, _)| parameter(false, i as u32))
             .collect();
         // every type has a model (`types.logical.model.structural`), so
@@ -640,28 +693,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             let i = selected.0 as usize;
             let imp = &self.sigs.impls[i];
             let node = self.reader.node(imp.file, imp.node);
-            // Signature collection puts ordinary trait predicates from
-            // both spellings in imp.bounds. A class in a where clause
-            // has no corresponding TraitApplication, so it must not be
-            // silently dropped from the selection query.
-            if let Some(clause) = node.child(K::WhereClause) {
-                for pred in clause.children().filter(|p| p.kind() == K::WherePred) {
-                    let bounds = pred
-                        .child(K::Bounds)
-                        .ok_or("unrepresented where predicate")?;
-                    for bound in bounds.children().filter(|b| b.kind() == K::Bound) {
-                        self.written_bound(imp.file, bound.index())?;
-                        let def = bound
-                            .child(K::PathType)
-                            .and_then(last_segment)
-                            .and_then(|n| self.reader.def(imp.file, n.index()));
-                        if !matches!(def, Some(Def::Item(id)) if self.reader.item(id).kind == ItemKind::Interface)
-                        {
-                            return Err("unrepresented implementation class requirement".into());
-                        }
-                    }
-                }
-            }
+            self.check_where_bounds(imp)?;
             if node
                 .children()
                 .any(|n| n.kind() == K::PathType && n.child(K::ValueArgs).is_some())
@@ -669,28 +701,18 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 return Err("unrepresented implementation requirements".into());
             }
             self.generic_bounds(imp.file, &imp.generics)?;
-            // an opaque logical parameter, as `k: Lifetime`, is an index of
-            // the implementation, as of a struct; no other logical or
-            // constant parameter is represented
-            if imp
-                .generics
-                .iter()
-                .any(|p| p.kind != GenericKind::Type && p.opaque_index.is_none())
-            {
-                return Err("unrepresented indexed trait declaration".into());
-            }
             let ps = parameters(&imp.generics, false)?;
             let indices = imp
                 .generics
                 .iter()
                 .enumerate()
-                .filter(|(_, p)| p.opaque_index.is_some())
+                .filter(|(_, p)| p.kind == GenericKind::Logical)
                 .map(|(i, _)| parameter(false, i as u32))
                 .collect();
             let app = imp
                 .application()
                 .ok_or("unrepresented implementation head")?;
-            if logical_self && !structurally_logical(self.store, app.receiver) {
+            if logical_self && !known_logical(self.sigs, self.store, app.receiver) {
                 return Err("unrepresented logical receiver".into());
             }
             let mut app = self.application(&app, false)?;
@@ -733,8 +755,8 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                     value: self.encode(*value, false)?,
                 });
             }
-            self.impl_sources.push(*selected);
             self.program.impls.push(model::ImplDecl {
+                source: *selected,
                 name: numbered("source implementation ", selected.0),
                 parameters: ps,
                 indices,
@@ -759,10 +781,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         let holds_nothing = |f: &crate::items::FieldSig| {
             f.logical && !f.proof && self.sigs.logical_value(self.store.read_kind(f.ty))
         };
-        if a.kind == AdtKind::Union
-            || a.logical
-            || a.fields.iter().any(|f| f.logical && !holds_nothing(f))
-        {
+        if a.kind == AdtKind::Union || a.fields.iter().any(|f| f.logical && !holds_nothing(f)) {
             return Err("unrepresented data class dependencies".into());
         }
         if self.sigs.drop_impl(id).is_some() {
@@ -792,7 +811,12 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             if matches!(std_name(def), Some(("Phantom", _, _))) && b.child(K::Bang).is_none() {
                 continue;
             }
-            self.written_bound(class_file, b.index())?;
+            // Validate the marker's spelling even when this declaration
+            // already supplies the logical evidence.
+            self.written_bound_at(class_file, b.index(), || a.logical)?;
+            if a.logical && matches!(std_name(def), Some(("Logical", _, true))) {
+                continue;
+            }
             if let Some(Def::Item(interface)) = def
                 && self
                     .reader
@@ -822,7 +846,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 .generics
                 .iter()
                 .enumerate()
-                .filter(|(_, p)| p.opaque_index.is_some())
+                .filter(|(_, p)| p.kind == GenericKind::Logical)
                 .map(|(i, _)| parameter(false, i as u32))
                 .collect(),
             bounds,
@@ -830,10 +854,52 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         });
         Ok(())
     }
-    fn assemble(&mut self) -> Result<()> {
+    fn large(&self, id: ItemId) -> bool {
+        Some(id) != self.sigs.model_trait
+            && self
+                .sigs
+                .impls_of_trait
+                .get(&id)
+                .is_some_and(|v| v.len() >= SHARE_AT)
+    }
+    fn assemble(&mut self, share: bool) -> Result<()> {
+        let mut visited = std::collections::HashSet::new();
         while let Some(d) = self.pending.pop() {
-            if self.seen.contains(&d) {
+            if self
+                .program
+                .base
+                .as_ref()
+                .is_some_and(|base| base.closure.contains(&d))
+            {
                 continue;
+            }
+            // A declaration can itself introduce a large prerequisite.
+            // Reuse its validation, including unsupported metadata, even
+            // if earlier declarations prevent sharing its storage.
+            if share
+                && let Dependency::Trait(id) = d
+                && self.large(id)
+            {
+                let base = self.shared(id)?;
+                if self.program.base.is_none()
+                    && self.seen.iter().all(|d| !base.closure.contains(d))
+                {
+                    self.program.base = Some(base);
+                    self.seen.push(d);
+                    continue;
+                }
+            }
+            if self.seen.len() < 32 {
+                if self.seen.contains(&d) {
+                    continue;
+                }
+            } else {
+                if visited.is_empty() {
+                    visited.extend(self.seen.iter().cloned());
+                }
+                if !visited.insert(d.clone()) {
+                    continue;
+                }
             }
             self.seen.push(d.clone());
             self.declaration(d)?;
@@ -884,7 +950,72 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         Ok(())
     }
     fn finish(&mut self) -> Result<()> {
-        self.assemble()?;
+        // Start with at most one closed program. All remaining names are
+        // disjoint, and no local declaration can add candidates to a trait
+        // in the base. Its root therefore identifies the entire base in
+        // the validation key. A later finish (iteration) extends that view.
+        if self.seen.is_empty()
+            && let Some(id) = self.pending.iter().find_map(|d| match *d {
+                Dependency::Trait(id) if self.large(id) => Some(id),
+                _ => None,
+            })
+        {
+            self.program.base = Some(self.shared(id)?);
+            self.seen.push(Dependency::Trait(id));
+        }
+        self.validate(true)
+    }
+    fn shared(&self, id: ItemId) -> Result<Arc<Shared>> {
+        let cache = &self.sigs.checked_programs.1;
+        let hit = cache.lock().ok().and_then(|c| c.large.get(&id).cloned());
+        if let Some(hit) = hit {
+            crate::record::replay(&hit.reads);
+            return hit.result.clone();
+        }
+        let (result, reads) = crate::record::scoped(|| self.build_shared(id));
+        if let Ok(mut c) = cache.lock() {
+            c.large.entry(id).or_insert_with(|| {
+                Arc::new(CheckedTrait {
+                    result: result.clone(),
+                    reads,
+                })
+            });
+        }
+        result
+    }
+    fn build_shared(&self, id: ItemId) -> Result<Arc<Shared>> {
+        let mut b = Builder::new(self.reader, self.sigs, self.store);
+        b.require(Dependency::Trait(id));
+        // Do not recursively populate the cache when traits depend on
+        // one another. Validate this entire closure as an ordinary query.
+        b.validate(false)?;
+        let structs = b
+            .program
+            .structs
+            .iter()
+            .enumerate()
+            .map(|(i, d)| (d.definition.name.clone(), i))
+            .collect();
+        // Only nominal heads admit this index. If even one candidate
+        // has another shape, keep the full selection path.
+        let mut by_receiver = std::collections::HashMap::<_, Vec<usize>>::new();
+        for (i, d) in b.program.impls.iter().enumerate() {
+            let model::Ty::Apply(name, ..) = &d.application.receiver else {
+                by_receiver.clear();
+                break;
+            };
+            by_receiver.entry(name.clone()).or_default().push(i);
+        }
+        let shared = Arc::new(Shared {
+            program: b.program,
+            closure: b.seen.into_iter().collect(),
+            structs,
+            by_receiver,
+        });
+        Ok(shared)
+    }
+    fn validate(&mut self, share: bool) -> Result<()> {
+        self.assemble(share)?;
         let mut key = self.seen.clone();
         key.sort_by(|a, b| a.rank().cmp(&b.rank()));
         let checked = &self.sigs.checked_programs.0;
@@ -1061,14 +1192,17 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &model::Ty, trait_scope: bool)
             let (mut args, mut indices) = (args.iter(), indices.iter());
             let mut ts = Vec::with_capacity(declaration.generics.len());
             for binder in &declaration.generics {
-                let t = match binder.opaque_index {
-                    None => decode(
+                let t = match binder.kind {
+                    GenericKind::Type => decode(
                         store,
                         sigs,
                         args.next().ok_or("wrong source arity")?,
                         trait_scope,
                     )?,
-                    Some(_) => decode_index(
+                    GenericKind::Const => {
+                        return Err("unrepresented constant query parameter".into());
+                    }
+                    GenericKind::Logical => decode_index(
                         store,
                         sigs,
                         indices.next().ok_or("wrong source arity")?,
@@ -1273,13 +1407,16 @@ pub(crate) enum RequirementFailure {
     Bound(usize),
 }
 
-/// The part of `types.logical` that follows from the type itself. This
-/// includes the empty tuple. An abstract parameter or nominal type would
-/// require further evidence.
-fn structurally_logical(store: &impl ReadTypes, ty: Ty) -> bool {
+/// Logical primitives, tuples and declarations carry their own evidence.
+/// Abstract parameters still require a witness outside this query.
+fn known_logical(sigs: &Sigs, store: &impl ReadTypes, ty: Ty) -> bool {
     match store.read_kind(ty) {
         Kind::Tuple(l) => {
-            (0..store.read_len(l)).all(|i| structurally_logical(store, store.read_at(l, i)))
+            (0..store.read_len(l)).all(|i| known_logical(sigs, store, store.read_at(l, i)))
+        }
+        Kind::Adt(id, _) => {
+            crate::record::record(crate::record::Dep::Item(id));
+            sigs.adts.get(&id).is_some_and(|a| a.logical)
         }
         kind => kind.logical(),
     }
@@ -1467,6 +1604,46 @@ pub(crate) enum Picked {
     Impl(ImplId),
 }
 
+/// Check class requirements throughout the selected evidence. Matching
+/// an implementation head establishes only its type arguments.
+pub(crate) fn contract_classes(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    store: &crate::ty::Types<'_>,
+    scope: &FnSig,
+    root: crate::check::CallImpl,
+) -> bool {
+    use crate::check::CallImpl;
+    let mut pending = vec![root];
+    while let Some(evidence) = pending.pop() {
+        let CallImpl::Impl { id, args, nested } = evidence else {
+            continue;
+        };
+        let imp = &sigs.impls[id.0 as usize];
+        if !imp.equalities.is_empty()
+            || Builder::new(reader, sigs, store)
+                .check_where_bounds(imp)
+                .is_err()
+            || !matches!(
+                parameter_requirements(
+                    reader,
+                    sigs,
+                    store,
+                    scope,
+                    (imp.file, &imp.generics),
+                    &args,
+                    &[]
+                ),
+                Ok(CallEvidence::Satisfied(..))
+            )
+        {
+            return false;
+        }
+        pending.extend(nested);
+    }
+    true
+}
+
 /// Only validated metadata can answer a requirement query. Unsupported metadata
 /// remains an error, separate from a genuine missing requirement.
 pub(crate) fn call_requirements(
@@ -1601,12 +1778,12 @@ pub(crate) fn parameter_requirements(
                 Err(_) => return Ok(CallEvidence::Missing(RequirementFailure::Bound(i))),
                 Ok(Evidence::Bound) => picked.push(Picked::Bound),
                 Ok(Evidence::Implementation(selected, _)) => {
-                    picked.push(Picked::Impl(source_implementation(&b, selected)))
+                    picked.push(Picked::Impl(selected.source))
                 }
             }
         }
         Ok(CallEvidence::Satisfied(
-            source_implementations(&b, &env),
+            source_implementations(&env),
             picked,
         ))
     };
@@ -1736,20 +1913,10 @@ pub(crate) fn default_requirements(
     Ok(None)
 }
 
-fn source_implementation<S>(builder: &Builder<'_, '_, S>, selected: &model::ImplDecl) -> ImplId {
-    let index = builder
-        .program
-        .impls
-        .iter()
-        .position(|candidate| std::ptr::eq(candidate, selected))
-        .expect("selected implementation belongs to this query");
-    builder.impl_sources[index]
-}
-
-fn source_implementations<S>(builder: &Builder<'_, '_, S>, env: &Environment<'_>) -> Vec<ImplId> {
+fn source_implementations(env: &Environment<'_>) -> Vec<ImplId> {
     let mut implementations = Vec::new();
     for selected in env.selected_implementations() {
-        let source = source_implementation(builder, selected);
+        let source = selected.source;
         if !implementations.contains(&source) {
             implementations.push(source);
         }
@@ -1764,6 +1931,9 @@ mod tests {
     use proverb_resolve::{PackageSource, resolve};
 
     fn query(text: &str) -> Result<Kind> {
+        queries(text, &["query"], false).remove(0)
+    }
+    fn queries(text: &str, names: &[&str], verify_shared: bool) -> Vec<Result<Kind>> {
         let resolved = resolve(vec![PackageSource {
             name: "query".into(),
             standard: false,
@@ -1776,16 +1946,90 @@ mod tests {
         let founded = crate::founded::check(&Reader::new(&resolved), &sigs);
         sigs.invalid_associated_traits = founded.rejected;
         sigs.self_requiring_traits = founded.self_requiring;
-        let scope = sigs.fns.iter().find(|f| f.name == "query").unwrap();
-        let mut types = Types::new(&sigs.interner);
-        let normalized = normalize(&Reader::new(&resolved), &sigs, &mut types, scope, scope.ret)?;
-        Ok(types.kind(normalized))
+        names
+            .iter()
+            .map(|&name| {
+                let scope = sigs.fns.iter().find(|f| f.name == name).unwrap();
+                let ask = || {
+                    let mut types = Types::new(&sigs.interner);
+                    let normalized =
+                        normalize(&Reader::new(&resolved), &sigs, &mut types, scope, scope.ret)?;
+                    Ok(types.kind(normalized))
+                };
+                let first = crate::record::scoped(ask);
+                if verify_shared {
+                    assert_eq!(first, crate::record::scoped(ask));
+                    assert_eq!(sigs.checked_programs.1.lock().unwrap().large.len(), 1);
+                }
+                first.0
+            })
+            .collect()
     }
+
+    #[test]
+    fn shared_trait_replays_reads_and_selects_each_receiver_independently() {
+        let mut source = String::from("trait Family { type Out; } ");
+        for i in 0..SHARE_AT {
+            source.push_str(&format!(
+                "struct R{i} {{}} impl Family for R{i} {{ type Out=bool; }} "
+            ));
+        }
+        source.push_str(
+            "struct Other {} impl Family for Other { type Out=u32; }
+            struct Missing {} struct Boxed<T> { value:T }
+            fn first() -> <R0 as Family>::Out;
+            fn second() -> <Other as Family>::Out;
+            fn absent() -> <Missing as Family>::Out;
+            fn local() -> Boxed<<Other as Family>::Out>;",
+        );
+        let results = queries(&source, &["first", "second", "absent", "local"], true);
+        assert_eq!(results[0], Ok(Kind::Bool));
+        assert_eq!(results[1], Ok(Kind::Int(IntTy::U32)));
+        assert!(results[2].is_err());
+        assert!(matches!(results[3], Ok(Kind::Adt(..))));
+        source.push_str("impl Family for Other { type Out=u64; }");
+        let invalid = queries(&source, &["first", "second"], true);
+        assert!(
+            invalid
+                .iter()
+                .all(|v| matches!(v,Err(e) if e.contains("overlap")))
+        );
+    }
+    #[test]
+    fn indirect_trait_validation_preserves_mixed_receiver_heads() {
+        let mut source = String::from("trait Family { type Out; } ");
+        for i in 0..SHARE_AT {
+            source.push_str(&format!(
+                "struct R{i} {{}} impl Family for R{i} {{ type Out=bool; }} "
+            ));
+        }
+        source.push_str(
+            "impl Family for u32 { type Out=char; }
+            struct Wrapper<T: Family> { inner:T }
+            fn indirect() -> Wrapper<R0>;
+            fn scalar() -> <u32 as Family>::Out;",
+        );
+        let results = queries(&source, &["indirect", "scalar"], true);
+        assert!(matches!(results[0], Ok(Kind::Adt(..))));
+        assert_eq!(results[1], Ok(Kind::Char));
+    }
+
     #[test]
     fn selection_requires_a_logical_receiver_for_every_candidate() {
         let source = "trait Family: Logical { type Out; } impl Family for () { type Out = bool; }";
         let ask = "fn query() -> <() as Family>::Out;";
         assert_eq!(query(&format!("{source} {ask}")), Ok(Kind::Bool));
+        let nominal = "enum State { Empty } impl Family for State { type Out = bool; }";
+        assert_eq!(
+            query(&format!(
+                "{source} #[derive(Logical, Copy)] {nominal} {ask}"
+            )),
+            Ok(Kind::Bool)
+        );
+        assert_eq!(
+            query(&format!("{source} #[derive(Copy)] {nominal} {ask}")),
+            Err("unrepresented logical receiver".into())
+        );
         // The result of the selected unit implementation cannot certify the
         // other candidate's receiver, even though it has the same output.
         for receiver in ["u32", "((), u32)"] {

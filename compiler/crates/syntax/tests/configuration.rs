@@ -122,3 +122,67 @@ fn a_gate_inside_a_signature_is_an_error() {
         );
     }
 }
+
+#[test]
+fn ordinary_subtrees_keep_their_spans_and_rebase_after_selection() {
+    let prefix = "#[cfg(false)] fn removed() {} ";
+    let ordinary = "fn keep(n: u32) -> u32 { let m = n; m } struct S { x: u32 }";
+    let plain = format!("{}{ordinary}", " ".repeat(prefix.len()));
+    let mixed = format!("{prefix}{ordinary}");
+    let expected = parse_module(&plain);
+    let shape = |tree: &proverb_syntax::tree::Tree| {
+        tree.all()
+            .skip(1)
+            .map(|n| (n.kind(), n.span(), n.end_index()))
+            .collect::<Vec<_>>()
+    };
+    let before = shape(&expected.tree);
+    assert!(!before.is_empty());
+    for source in [&plain, &mixed] {
+        let got = select(parse_module(source), source, &configuration(&[]));
+        assert!(got.diags.is_empty(), "{:?}", got.diags);
+        assert_eq!(shape(&got.tree), before);
+    }
+}
+
+#[test]
+fn an_ordinary_neighbor_does_not_hide_a_nested_configuration() {
+    let text = "fn first() {} fn flag() -> bool { cfg!(test) } fn last() {}";
+    for (enabled, kind) in [
+        (vec![], Kind::False),
+        (vec![Atom::Flag("test".into())], Kind::True),
+    ] {
+        let got = select(parse_module(text), text, &configuration(&enabled));
+        assert!(got.diags.is_empty());
+        assert_eq!(got.tree.tokens().filter(|t| t.kind == kind).count(), 1);
+        assert_eq!(
+            got.tree
+                .root()
+                .children()
+                .filter(|n| n.kind() == Kind::FnItem)
+                .count(),
+            3
+        );
+    }
+}
+
+#[test]
+fn raw_parse_cache_cannot_drop_a_selected_declarations_ordinal() {
+    let text = "#[cfg(false)] fn same() {} fn same() {}";
+    let bytes = parse_module(text).encode_clean().unwrap();
+    let raw = proverb_syntax::Parsed::decode_clean(text, &bytes).unwrap();
+    let selected = select(raw, text, &configuration(&[]));
+    assert!(selected.diags.is_empty());
+    let start = selected
+        .tree
+        .root()
+        .child(Kind::FnItem)
+        .unwrap()
+        .span()
+        .start;
+    assert_eq!(
+        proverb_syntax::identity::ordinal(selected.ordinals.as_ref().unwrap(), start),
+        1
+    );
+    assert!(selected.encode_clean().is_none());
+}

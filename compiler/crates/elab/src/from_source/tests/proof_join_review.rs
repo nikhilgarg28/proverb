@@ -97,3 +97,140 @@ fn unused_shared_proof_is_checked_at_the_join() {
     }
     assert!(c::check::check_program(&mut st, &program).is_err());
 }
+
+fn join_with_common_fact() -> (super::Store, super::c::Program) {
+    let source = format!(
+        "{PRELUDE}
+        fn example(b: bool, n: u32) -> u32 {{
+            let x = if b {{ keep(n) }} else {{ keep(n) }};
+            prove(x === model(n)); x
+        }}"
+    );
+    super::unfilled_example(&source)
+}
+
+#[test]
+fn shared_placeholder_cannot_turn_a_jump_proof_into_a_proposition() {
+    use super::c;
+    use c::terms::{Terms, View};
+    let (mut st, mut program) = join_with_common_fact();
+    let original = program.clone();
+    let mut valid = program.clone();
+    crate::from_typed::fill_holes(&mut st, &mut valid).unwrap();
+    c::check::check_program(&mut st, &valid).unwrap();
+
+    // Simulate an elaborator reusing the join parameter's ID for a jump.
+    let mut param = None;
+    let mut changed = false;
+    let last = program.bodies.len() - 1;
+    program.bodies[last].1.each_mut(&mut |stmt| match stmt {
+        c::Stmt::Join { params, .. } => {
+            param = params.iter().find_map(|(_, a)| match a {
+                c::LogicalTy::Ty { r#type } if matches!(st.tm_view(*r#type), View::Hole { .. }) => {
+                    Some(*r#type)
+                }
+                _ => None,
+            });
+        }
+        c::Stmt::Jump { args, .. } if !changed => {
+            for arg in args {
+                if let c::LArg::Term { t } = arg
+                    && matches!(st.tm_view(*t), View::Hole { .. })
+                {
+                    *t = param.unwrap();
+                    changed = true;
+                    break;
+                }
+            }
+        }
+        _ => {}
+    });
+    assert!(changed);
+    let before = program.clone();
+    let err = crate::from_typed::fill_holes(&mut st, &mut program).unwrap_err();
+    assert_eq!(err.rule, c::error::Rule::CheckJoin);
+    assert_eq!(before, program);
+
+    // A failed parallel check must not publish a replayable solution.
+    let mut live = c::check::FillingSession::new(crate::from_typed::FactSearch, None);
+    for workers in [3, 1] {
+        let err = live
+            .check_and_fill(&mut st, &mut program, workers)
+            .unwrap_err();
+        assert_eq!(err.rule, c::error::Rule::CheckJoin);
+        assert_eq!(before, program);
+    }
+    let mut repaired = original.clone();
+    live.check_and_fill(&mut st, &mut repaired, 3).unwrap();
+    assert_eq!(repaired, valid);
+    let mut replay = original;
+    assert!(live.check_and_fill(&mut st, &mut replay, 1).unwrap() > 0);
+    assert_eq!(replay, valid);
+}
+
+#[test]
+fn a_search_cannot_supply_the_proposition_as_its_own_jump_proof() {
+    use super::{Store, c};
+    use crate::from_typed::FactSearch;
+    use c::check::{Common, CommonJoin, Search, SearchContext};
+
+    struct WrongProof;
+    impl Search for WrongProof {
+        fn solve(
+            &self,
+            context: SearchContext<'_, '_>,
+            st: &mut Store,
+            logic: &[(String, c::LogicalTy)],
+            goal: &c::LogicalTy,
+        ) -> Option<c::Tm> {
+            FactSearch.solve(context, st, logic, goal)
+        }
+
+        fn common(
+            &self,
+            context: SearchContext<'_, '_>,
+            st: &mut Store,
+            join: &CommonJoin<'_>,
+        ) -> Common {
+            let mut result = FactSearch.common(context, st, join);
+            if let Some((prop, proofs)) = result.facts.first_mut() {
+                proofs[0] = *prop;
+            }
+            result
+        }
+    }
+
+    let (mut st, mut p) = join_with_common_fact();
+    let err = c::check::check_and_fill(&mut st, &mut p, &WrongProof, None, 1).unwrap_err();
+    assert_eq!(err.rule, c::error::Rule::CheckJoin);
+    crate::from_typed::fill_holes(&mut st, &mut p).unwrap();
+}
+
+#[test]
+fn listed_place_reads_in_join_parameters_require_filling() {
+    use super::c;
+    let (mut st, mut p) = join_with_common_fact();
+    crate::from_typed::fill_holes(&mut st, &mut p).unwrap();
+    let valid = p.clone();
+    let last = p.bodies.len() - 1;
+    p.bodies[last].1.each_mut(&mut |stmt| {
+        if let c::Stmt::Join { listed, params, .. } = stmt {
+            for item in listed {
+                let now = c::terms::mk::now(&mut st, 0, &item.place);
+                for (_, ty) in &mut *params {
+                    let changed = ty.subst(&mut st, &[(item.var.clone(), now)]);
+                    if changed != *ty {
+                        *ty = changed;
+                        return;
+                    }
+                }
+            }
+        }
+    });
+    assert_ne!(p, valid);
+    let err = c::check::check_program(&mut st, &p).unwrap_err();
+    assert_eq!(err.rule, c::error::Rule::SyntaxTerms);
+    crate::from_typed::fill_holes(&mut st, &mut p).unwrap();
+    assert_eq!(p, valid);
+    c::check::check_program(&mut st, &p).unwrap();
+}

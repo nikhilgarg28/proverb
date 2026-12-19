@@ -14,6 +14,17 @@ pub struct Lmdb {
 }
 
 impl Lmdb {
+    /// Single-key read for synchronous callers already on a blocking thread.
+    /// Copy the checked payload before closing the transaction. Async callers
+    /// should use Kv::read_many to keep page faults off the executor.
+    pub fn read_blocking(&self, key: &Key) -> Result<Option<Vec<u8>>> {
+        let txn = self.env.read_txn()?;
+        self.db
+            .get(&txn, key)?
+            .map(|record| decode_record(key, record))
+            .transpose()
+    }
+
     /// Open once per process and share clones. The map reserves address space
     /// on demand. The disk file grows as pages are committed.
     ///
@@ -86,7 +97,7 @@ impl Kv for Lmdb {
                 let current = this
                     .db
                     .get(&txn, &key)?
-                    .map(|r| decode_record(&key, r))
+                    .map(|r| decode_record::<Bytes>(&key, r))
                     .transpose()?;
                 if current != expected {
                     return Ok(false);
@@ -108,6 +119,26 @@ mod tests {
     use crate::Store;
 
     #[tokio::test]
+    async fn blocking_read_observes_only_committed_batches() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let db = unsafe { Lmdb::open(dir.path()).await? };
+        let key = [1; 32];
+        assert_eq!(db.read_blocking(&key)?, None);
+        db.put(key, Bytes::from([1])).await?;
+        let first = db.read_blocking(&key)?;
+        let batch = Batch {
+            guard: Some((key, None)),
+            puts: vec![(key, Bytes::from([2]))],
+        };
+        assert!(!db.commit(batch).await?);
+        assert_eq!(db.read_blocking(&key)?, Some(vec![1]));
+        db.put(key, Bytes::from([3])).await?;
+        assert_eq!(db.read_blocking(&key)?, Some(vec![3]));
+        assert_eq!(first, Some(vec![1]));
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn damaged_or_misplaced_records_are_rejected_and_repairable() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let db = unsafe { Lmdb::open(dir.path()).await? };
@@ -121,8 +152,10 @@ mod tests {
         }
         for k in [[1; 32], [2; 32]] {
             assert!(db.get(k).await.is_err());
+            assert!(db.read_blocking(&k).is_err());
             db.put(k, Bytes::from([5])).await?;
             assert_eq!(db.get(k).await?, Some(Bytes::from([5])));
+            assert_eq!(db.read_blocking(&k)?, Some(vec![5]));
         }
         Ok(())
     }
