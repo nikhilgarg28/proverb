@@ -1,0 +1,8 @@
+//~ question: Does search chain transitivity over two steps?
+//~ spec: logic.hole.laws
+//~ rfc: 0083
+
+use std::logical::PartialEquiv;
+use std::marker::Copy;
+logic fn two<T: Copy + PartialEquiv>(a: T, b: T, c: T, d: T,
+    h: @(a == b), g: @(b == c), k: @(c == d)) -> @(a == d) { _ } //~ error[P0312]: no fact in scope proves

@@ -1,5 +1,5 @@
 //~ question: Does a known a == b on a tuple of naturals prove a === b?
-//~ spec: logic.hole.exact
+//~ spec: logic.hole.laws
 //~ rfc: 0083
 
 logic fn pair(a: (Nat, Nat), b: (Nat, Nat), h: @(a == b)) -> @(a === b) { _ }

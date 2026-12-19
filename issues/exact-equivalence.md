@@ -1,29 +1,31 @@
-# Should a type be able to state that its `==` is `===`?
+# How are the equivalence laws established, and can a type state that its `==` is `===`?
 
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** acceptance of RFC 0083
-- **Rules:** `gen.std.exact-equiv`, `gen.std.exact-equiv.helper`, `logic.hole.exact`, `gen.std.logical`, `logic.eq.equiv`, `logic.hole.fact`
+- **Rules:** `gen.std.logical.laws`, `gen.std.logical.refl`, `gen.derive.exact-equiv`, `gen.std.exact-equiv`, `gen.std.exact-equiv.helper`, `logic.hole.laws`, `gen.std.logical`, `logic.eq.equiv`, `logic.hole.fact`
 
-RFC 0083 proposes `std::logical::ExactEquiv`. The owner decided D1-D7 on
-2026-12-19; the RFC text follows each decision. Acceptance of the RFC as
-a whole is still open.
+RFC 0083 proposes the equivalence laws as checked members and
+`std::logical::ExactEquiv`. On 2026-12-19 the owner asked for a single RFC,
+so the RFC 0084 draft (PR #296, thread "Kernel-check equivalence relation
+laws", whose issue was issues/equivalence-laws.md on that branch) is
+folded in here. The owner decided E0 and D1-D7; E1-E3 are open and the
+text follows their recommendations. Acceptance of the RFC as a whole is
+still open.
 
 | # | Question | Options | Recommendation |
 |---|---|---|---|
+| E0 | How the laws are established | laws as kernel-checked members (Lean's split); form check that emits proofs; keep today's check | **Decided 2026-12-19 02:07Z: members** ([record](../design/decisions/equivalence-laws-as-members.md)) |
+| E1 | `PartialEquiv` member signatures | `symm(a, b, h: @(a == b)) -> @(b == a)` and `trans(a, b, c, h1: @(a == b), h2: @(b == c)) -> @(a == c)` (Lean's `PartialEquivBEq`); one member stating both | Lean's two members |
+| E2 | Default bodies for the members | none, every impl writes them; trait defaults `{ _ }` | none |
+| E3 | What search does with `symm`/`trans` | goal `b == a` from fact `a == b` (S), and goal `a == c` from facts relating `a`-`b` and `b`-`c` in either direction, one step (T); S only; nothing | S and T, goal-directed, one step |
 | D1 | Supertrait | `Equiv`; `PartialEquiv` | **Decided 2026-12-19: `Equiv`** ([record](../design/decisions/exact-equiv-requires-equiv.md)), as Lean's `LawfulBEq` extends `ReflBEq` |
 | D2 | Form of the law | Lean's split: `ExactEquiv::exact(a, b, h: @(a == b)) -> @(a === b)` plus a new `Equiv::refl(a) -> @(a == a)`; one `<==>` member; marker checked by the relation's shape (PR #253) | **Decided 2026-12-19: Lean's split** ([record](../design/decisions/exact-equiv-law-lean-split.md)) |
-| D3 | What search does | four rules (exact: fact `a == b` gives `a === b`, fact `!(a === b)` gives `!(a == b)`; Equiv: goal `a == b` from `a === b`, fact `!(a == b)` gives `!(a === b)`); exact fact rules only; nothing | **Decided 2026-12-19: all four** ([record](../design/decisions/exact-equiv-search-rules.md)), each once, no chaining |
+| D3 | What search does with `refl`/`exact` | four rules (exact: fact `a == b` gives `a === b`, fact `!(a === b)` gives `!(a == b)`; Equiv: goal `a == b` from `a === b`, fact `!(a == b)` gives `!(a === b)`); exact fact rules only; nothing | **Decided 2026-12-19: all four** ([record](../design/decisions/exact-equiv-search-rules.md)), each once, no chaining |
 | D4 | Rewriting | `rewrite` unchanged plus std helper `exact(h)`; `rewrite` accepts `==` proofs at exact types | **Decided 2026-12-19: unchanged plus helper** ([record](../design/decisions/exact-equiv-rewrite-unchanged.md)) |
 | D5 | std implementations | Nat, Int, bool, (), tuples, List, Option/Result models, integer and char models; floats never; `Total<F>` once built | **Decided 2026-12-19: full list in the first build** ([record](../design/decisions/exact-equiv-std-impls.md)) |
 | D6 | Derive | macro derive on structural relations, proof emitted and checked; no derive | **Decided 2026-12-19: macro derive** ([record](../design/decisions/exact-equiv-macro-derive.md)) |
 | D7 | Runtime trait | none, bound `where ModelOf<T>: ExactEquiv`; a runtime `ExactEq: Eq` | **Decided 2026-12-19: none** ([record](../design/decisions/exact-equiv-no-runtime-trait.md)) |
-
-Not decided here: `PartialEquiv`'s symmetry and transitivity are still
-checked by the shape of the relation (`crates/types/src/founded.rs`) and
-have no names. A companion RFC from the equivalence-laws thread proposes
-members `symm` and `trans` (Lean's `PartialEquivBEq`) and reuses this
-RFC's `Equiv::refl` as defined here.
 
 ## Log
 
@@ -64,3 +66,14 @@ Owner chose the macro derive (card).
 ### 2026-12-19, D7
 
 Owner chose no runtime trait (card). All of D1-D7 decided.
+
+### 2026-12-19, single RFC
+
+Owner asked for one RFC covering this and the kernel-checked laws
+(02:32Z, project chat). The RFC 0084 draft and its fresh review were
+folded in; review findings addressed: a law cannot prove itself through
+its own impl's evidence, S/T are goal-directed, helper relations unfold
+the helper, the migration list is complete, there is no Lean model of
+elaboration's search. History from that thread: the form check came from
+PR #254 (12-14), was widened by M1-404 and mirrored in Lean by M1-411; no
+unsound program was found. RFC back to draft until E1-E3 are decided.
