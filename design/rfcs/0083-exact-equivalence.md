@@ -2,8 +2,7 @@
 
 - **Status:** draft
 - **Issue:** issues/exact-equivalence.md
-- **Supersedes:** none (replaces the unmerged RFC 0075 draft of PR #253,
-  whose number is taken by the accepted wrapping-conversions RFC 0075)
+- **Supersedes:** none
 
 ## Summary
 
@@ -37,7 +36,8 @@ Accepting this RFC authorizes the trait, the search rule
 `logic.hole.exact`, the std implementations and the derive. It changes no
 existing decision: `==` still permits no substitution by itself
 (`logic.eq`), and a relation that compares a subset of fields stays a
-valid `Equiv`. Nothing here has been run; the examples are paper
+valid `Equiv`. It replaces the unmerged RFC 0075 draft of PR #253 (that
+number belongs to the wrapping-conversions RFC). Nothing here has been run; the examples are paper
 examples with the outcomes this RFC proposes.
 
 ## Motivation
