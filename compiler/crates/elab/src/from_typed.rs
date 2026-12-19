@@ -2453,13 +2453,6 @@ fn elaborate_program_over(
                     sig_holes,
                     unwritten,
                 } = *f;
-                if !sig_holes.is_empty() {
-                    sigs.push(PendingSig {
-                        slot: p.fns.len(),
-                        file: d.file,
-                        holes: sig_holes,
-                    });
-                }
                 prims.extend(ps);
                 for (name, value) in strings {
                     p.statics.push(c::StaticDecl {
@@ -2486,6 +2479,14 @@ fn elaborate_program_over(
                     let (signature, body) = *pair;
                     p.fns.push((restate::name(&name), signature));
                     p.bodies.push((restate::name(&name), body));
+                }
+                // A restatement adapter occupies the preceding slot.
+                if !sig_holes.is_empty() {
+                    sigs.push(PendingSig {
+                        slot: p.fns.len(),
+                        file: d.file,
+                        holes: sig_holes,
+                    });
                 }
                 p.fns.push((name, sig));
             }

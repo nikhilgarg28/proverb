@@ -140,6 +140,12 @@ fn check_corpus(parallel: bool) {
                     Err(_) => whole.clone(),
                 };
                 assert_eq!(direct, expected, "{}", fixture.name);
+                if status.is_ok() {
+                    // A successful search must produce independently checkable
+                    // Core, even for current-value and index substitutions.
+                    super::check::check_program(&mut st, &direct)
+                        .unwrap_or_else(|e| panic!("{}: {e}", fixture.name));
+                }
                 let mut session = super::check::FillingSession::new(NewestFact, None);
                 for threads in [2, 1] {
                     let mut live = whole.clone();

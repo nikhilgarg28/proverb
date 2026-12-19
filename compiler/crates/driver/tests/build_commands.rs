@@ -100,6 +100,29 @@ fn root() -> PathBuf {
 }
 
 #[test]
+fn a_pending_std_body_can_be_checked_but_cannot_be_linked() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "fn main() { let _result = 1u32.checked_add(2u32); }",
+    );
+    success(w.run(&["check", "main.prvb"]));
+    w.write("app", "previous");
+    let out = w.run(&["build", "main.prvb", "--backend=c", "-o", "app", "--json"]);
+    assert!(!out.status.success());
+    let d: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(d["code"], "P0300", "{d}");
+    let message = d["message"].as_str().unwrap();
+    assert!(
+        message.contains("checked_add") && !message.contains("impl#"),
+        "{d}"
+    );
+    assert_eq!(d["file"], "std/prim.prvb", "{d}");
+    assert_eq!(d["primary"]["column"], 12, "{d}");
+    assert_eq!(fs::read_to_string(w.0.join("app")).unwrap(), "previous");
+}
+
+#[test]
 fn float_abi_limitation_is_reported_at_the_declaration() {
     let w = Workspace::new();
     for (source, label) in [

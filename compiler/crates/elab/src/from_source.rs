@@ -955,6 +955,34 @@ mod tests {
     }
 
     #[test]
+    fn destruct_uses_the_defining_scope_of_the_body() {
+        let (mut st, mut p) = checked_example(
+            "#[derive(!Discard)] struct Ticket { pub id: u32 }
+            fn redeem(t: Ticket) -> u32 { let Ticket { id } = t; id }",
+        )
+        .unwrap();
+        let scope = p
+            .structs
+            .iter()
+            .find(|d| d.name.ends_with("::Ticket"))
+            .unwrap()
+            .sealed
+            .clone();
+        let sig = &mut p
+            .fns
+            .find_mut(|(name, _)| name.ends_with("::redeem"))
+            .unwrap()
+            .1;
+        assert!(scope.is_some());
+        assert_eq!(sig.module, scope);
+        sig.module = Some("unrelated".into());
+        let err = c::check::check_program(&mut st, &p)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("perm.struct"), "{err}");
+    }
+
+    #[test]
     fn loop_proof_reassignment_on_every_backedge() {
         let source = r#"logic fn same(n: Nat) -> Prop { n === n }
 fn learn(n: u32) -> (r: u32) gives(@(same(r))) {

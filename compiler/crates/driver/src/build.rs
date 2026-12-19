@@ -15,6 +15,32 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
+pub(crate) fn preparation_error(
+    error: proverb_codegen::PreparationError,
+    loaded: &Metadata,
+    options: &Options,
+) -> Failure {
+    if let proverb_codegen::PreparationError::MissingBinding(instance) = &error {
+        // Erasure appends displayed type arguments to a generic path.
+        let path = instance
+            .split_once('<')
+            .map_or(instance.as_str(), |(path, _)| path);
+        if let Some(&(file, span)) = loaded.pending_std.get(path) {
+            let name = &loaded.files[file].text[span.start as usize..span.end as usize];
+            let diagnostic = proverb_syntax::Diagnostic::new(
+                proverb_elab::codes::NOT_YET,
+                format!("the standard library function `{name}` has no implementation yet"),
+                span,
+                "declared with a pending body `{ .. }`",
+            )
+            .help("use `proverb check` to check the declaration, or avoid this call when building");
+            pipeline::diagnostic(&loaded.files[file], &diagnostic, options.json);
+            return Failure::reported();
+        }
+    }
+    backend_error(error.to_string())
+}
+
 pub(crate) fn backend_error(message: String) -> Failure {
     if message.starts_with("invalid runtime IR:") || message.starts_with("compiler bug:") {
         Failure::new(
@@ -496,9 +522,9 @@ fn emit(
             }
             let prepared = timings
                 .measure("backend-prepare", || {
-                    proverb_codegen::Prepared::new(ir, &bindings)
+                    proverb_codegen::Prepared::whole_program(ir, &bindings)
                 })
-                .map_err(backend_error)?;
+                .map_err(|error| preparation_error(error, loaded, options))?;
             let gcc = |flags: &[&str], input: &Path, output: &Path, stage| {
                 let paths = if toolchain.is_some() {
                     [input.file_name().unwrap(), output.file_name().unwrap()]

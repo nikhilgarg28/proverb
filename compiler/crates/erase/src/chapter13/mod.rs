@@ -145,6 +145,11 @@ impl<'p> Checked13<'p> {
     }
 }
 
+struct RuntimeFunction<'p> {
+    sig: &'p c::FnSig,
+    body: Option<&'p c::Stmt>,
+}
+
 /// The declarations of a program, by name: the frozen input every work item
 /// reads.
 pub(crate) struct Cx<'p> {
@@ -155,8 +160,7 @@ pub(crate) struct Cx<'p> {
     pub(crate) structs: FxMap<&'p str, &'p c::StructDecl>,
     pub(crate) enums: FxMap<&'p str, &'p c::EnumDecl>,
     /// The runtime functions: those of `fns` not marked erased.
-    pub(crate) fns: FxMap<&'p str, &'p c::FnSig>,
-    pub(crate) bodies: FxMap<&'p str, &'p c::Stmt>,
+    functions: FxMap<&'p str, RuntimeFunction<'p>>,
     /// The runtime statics, in declaration order: an IR static's index is
     /// its position here.
     pub(crate) statics: Vec<RuntimeStatic<'p>>,
@@ -176,6 +180,13 @@ pub(crate) struct RuntimeStatic<'p> {
 }
 
 impl<'p> Cx<'p> {
+    fn signature(&self, name: &str) -> Option<&'p c::FnSig> {
+        self.functions.get(name).map(|f| f.sig)
+    }
+    fn body(&self, name: &str) -> Option<&'p c::Stmt> {
+        self.functions.get(name)?.body
+    }
+
     /// `usize` of the target: the type of sizes, offsets and indexes.
     pub(crate) fn usize_rty(&self) -> ty::RTy {
         ty::RTy::Size {
@@ -208,17 +219,23 @@ impl<'p> Cx<'p> {
             target,
             structs: p.structs.iter().map(|d| (d.name.as_str(), d)).collect(),
             enums: p.enums.iter().map(|d| (d.name.as_str(), d)).collect(),
-            fns: p
+            functions: p
                 .fns
                 .iter()
                 .filter(|(_, s)| !s.erased)
-                .map(|(n, s)| (n.as_str(), s))
+                .map(|(n, sig)| (n.as_str(), RuntimeFunction { sig, body: None }))
                 .collect(),
-            bodies: p.bodies.iter().map(|(n, b)| (n.as_str(), b)).collect(),
             statics: vec![],
             static_ids: FxMap::default(),
             constraints: Default::default(),
         };
+        // Admission has already rejected orphan and duplicate bodies.
+        // An erased body in ordinary storage has no runtime declaration.
+        for (name, body) in &p.bodies {
+            if let Some(f) = cx.functions.get_mut(name.as_str()) {
+                f.body = Some(body);
+            }
+        }
         for decl in &p.statics {
             let storage = match &decl.init {
                 c::Const::Str { value } => ty::RTy::Array(
@@ -441,7 +458,7 @@ impl Specialization {
         match self {
             Specialization::AlwaysSpecialize => Compile::Specialized,
             Specialization::AlwaysShare => Compile::Shared,
-            Specialization::Threshold(n) => match cx.bodies.get(name) {
+            Specialization::Threshold(n) => match cx.body(name) {
                 Some(body) if statement_count(body) > n => Compile::Shared,
                 _ => Compile::Specialized,
             },

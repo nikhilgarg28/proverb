@@ -514,7 +514,7 @@ structure Decls (Tm LT : Type) where
   (`values.open.dependent`). -/
   dependedOn : CTy Tm LT → String → Prop
   /-- The fields may be taken apart here (`core.check.destruct`). -/
-  destructible : CTy Tm LT → Prop
+  destructible : CTy Tm LT → Option String → Prop
   /-- Declared `!Discard`: an open place of it keeps an enclosing obligation
   until `destruct` consumes it (`core.ctx.own`, `core.check.destruct`). -/
   linear : CTy Tm LT → Bool := fun _ => false

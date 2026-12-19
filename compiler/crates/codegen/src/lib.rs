@@ -299,8 +299,17 @@ pub struct Prepared<'p> {
 }
 impl<'p> Prepared<'p> {
     pub fn new(program: &'p Program, options: &'p Options) -> Result<Self> {
-        Self::prepare(Interface::new(program, options.threads)?, options, None)
-            .map_err(|e| e.to_string())
+        Self::whole_program(program, options).map_err(|e| e.to_string())
+    }
+
+    /// Preserve missing binding identities for source diagnostics.
+    pub fn whole_program(
+        program: &'p Program,
+        options: &'p Options,
+    ) -> std::result::Result<Self, PreparationError> {
+        let interface =
+            Interface::new(program, options.threads).map_err(PreparationError::Invalid)?;
+        Self::prepare(interface, options, None)
     }
 
     /// Verify the runtime program before selecting executable roots. Keep

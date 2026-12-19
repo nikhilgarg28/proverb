@@ -28,6 +28,7 @@ use super::{
 
 use super::error::{Cause, FieldIndex};
 pub use super::error::{CoreError, Rule};
+use super::functions::{Body, Function, Functions, Slot};
 
 /// A rejection, with the rule that rejects.
 pub type Chk<T> = Result<T, CoreError>;
@@ -477,21 +478,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     /// built, unpacked and destructed only by the bodies of the module
     /// that sees every field and of its descendants (`mod.vis.default`).
     fn unsealed(&self, t: &Ty, what: &str) -> Chk<()> {
-        let Ty::Named { name, .. } = t else {
-            return Ok(());
-        };
-        let Some(d) = self.k.program.structs.iter().find(|d| &d.name == name) else {
-            return Ok(());
-        };
-        let Some(m) = &d.sealed else {
-            return Ok(());
-        };
-        let inside = self.module.as_deref().is_some_and(|b| {
-            b == m
-                || b.strip_prefix(m.as_str())
-                    .is_some_and(|rest| rest.starts_with("::"))
-        });
-        need!(inside, Rule::PermStruct, "{}", what);
+        need!(
+            self.k.destructible(t, self.module.as_deref()),
+            Rule::PermStruct,
+            "{}",
+            what
+        );
         Ok(())
     }
 
@@ -3678,11 +3670,6 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     fail!(Rule::CheckDestruct, "not a struct")
                 };
                 self.unsealed(&t, OPENED_SEALED)?;
-                need!(
-                    k.destructible(&t),
-                    Rule::CheckDestruct,
-                    "the fields may not be taken apart here"
-                );
                 let owned = match &rp.root {
                     Root::Loc(x) => s.lookup(x).is_some_and(|l| l.access == Access::Owned),
                     Root::Stat(_) => false,
@@ -6597,7 +6584,7 @@ fn phantom_decls_ok(k: &Kernel<'_>, st: &mut Store) -> Chk<()> {
     Ok(())
 }
 
-fn copy_decls_ok(p: &Program) -> Chk<()> {
+fn copy_decls_ok(p: &Program, functions: &Functions) -> Chk<()> {
     let cleanup = |name: &str| {
         Err(CoreError::new(Rule::CheckCopy, "a type declared Copy has cleanup").in_decl(name))
     };
@@ -6636,7 +6623,7 @@ fn copy_decls_ok(p: &Program) -> Chk<()> {
         if plain {
             return bad("a type with a Drop implementation is declared with no cleanup");
         }
-        let Some(sig) = lookup(&p.fns, f.as_str()) else {
+        let Some((_, Function::Ordinary(_, sig, _))) = functions.get(f) else {
             return bad("its drop is not a function of the program");
         };
         let this = Ty::Named {
@@ -6672,10 +6659,9 @@ fn copy_decls_ok(p: &Program) -> Chk<()> {
     let params = p
         .structs
         .iter()
-        .map(|d| (&d.name, &d.type_params))
-        .chain(p.enums.iter().map(|d| (&d.name, &d.type_params)))
-        .chain(p.fns.iter().map(|(n, s)| (n, &s.type_params)))
-        .chain(p.erased_fns.iter().map(|(n, (s, _))| (n, &s.type_params)));
+        .map(|d| (d.name.as_str(), &d.type_params))
+        .chain(p.enums.iter().map(|d| (d.name.as_str(), &d.type_params)))
+        .chain(functions.signatures().map(|(n, s)| (n, &s.type_params)));
     for (name, ps) in params {
         if ps.iter().any(|q| q.copy && q.maybe_linear) {
             return Err(CoreError::new(
@@ -6755,23 +6741,7 @@ pub fn check_parallel<'a>(
     Ok(named(p, fills))
 }
 
-// Positions are local to this exact input. They never cross the checker
-// API. Only callers asking for the external format need owned names.
-#[derive(Clone, Copy)]
-enum Slot {
-    Ordinary(usize),
-    Erased(usize),
-}
 type Answers = Vec<(Slot, BodyFills)>;
-
-impl Slot {
-    fn name(self, p: &Program) -> &str {
-        match self {
-            Self::Ordinary(i) => &p.bodies[i].0,
-            Self::Erased(i) => &p.erased_fns[i].0,
-        }
-    }
-}
 
 fn named(p: &Program, fills: Answers) -> super::Fills {
     fills
@@ -6803,30 +6773,14 @@ pub fn check_and_fill(
 
 fn apply_fills(st: &mut Store, p: &mut Program, fills: Answers) {
     for (slot, terms) in fills {
-        let body = match slot {
-            Slot::Ordinary(i) => &mut p.bodies[i].1,
-            Slot::Erased(i) => {
-                let (_, (_, body)) = &mut p.erased_fns[i];
-                body.as_mut().expect("admitted erased function has a body")
-            }
-        };
+        let body = slot.body_mut(p);
         body.fill(st, &terms.terms);
         body.splice(st, &terms.splices, &terms.defines);
     }
 }
 
-/// Normalize the two serialized body representations before checking any
-/// calls. No declaration can shadow another source of callable signatures.
-struct Body<'a> {
-    signature: Option<usize>,
-    slot: Slot,
-    name: &'a str,
-    sig: &'a FnSig,
-    body: &'a Stmt,
-    checked: bool,
-}
-
 struct BodyIndex<'a> {
+    functions: Functions<'a>,
     jobs: Vec<Body<'a>>,
     /// One bit per ordinary signature, in declaration order.
     defined: Vec<bool>,
@@ -6838,26 +6792,14 @@ fn function_bodies<'a>(p: &'a Program, base: Option<&Program>) -> Chk<BodyIndex<
         Rule::SyntaxDecls,
         "unsupported pointer width"
     );
-    // Only ordinary declarations admit a separately supplied body.
-    // All four sources share one namespace. Preserve diagnostic order
-    // even for programs with both duplicates and malformed signatures.
-    let mut names = crate::intern::FxMap::default();
-    for (name, slot) in p
-        .fns
-        .iter()
-        .enumerate()
-        .map(|(i, (name, _))| (name, Some(i)))
-        .chain(p.erased_fns.iter().map(|e| (&e.0, None)))
-    {
-        if names.insert(name, slot).is_some() {
-            return Err(
-                CoreError::new(Rule::SyntaxFunctions, "duplicate function signature").in_decl(name),
-            );
-        }
+    let functions = Functions::new(p);
+    if let Some(name) = &functions.duplicate {
+        return Err(
+            CoreError::new(Rule::SyntaxFunctions, "duplicate function signature").in_decl(name),
+        );
     }
-    let mut defined = vec![false; p.fns.len()];
-    let mut bodies = Vec::with_capacity(p.erased_fns.len() + p.bodies.len());
-    for (i, (name, (sig, body))) in p.erased_fns.iter().enumerate() {
+    let defined = functions.ordinary().map(|(_, _, b)| b).collect();
+    for (name, sig, body) in functions.erased() {
         if !sig.erased {
             return Err(CoreError::new(
                 Rule::SyntaxFunctions,
@@ -6865,44 +6807,20 @@ fn function_bodies<'a>(p: &'a Program, base: Option<&Program>) -> Chk<BodyIndex<
             )
             .in_decl(name));
         }
-        let Some(body) = body else {
+        if body.is_none() {
             return Err(CoreError::new(
                 Rule::SyntaxFunctions,
                 "no body, and not a trusted declaration",
             )
             .in_decl(name));
-        };
-        bodies.push(Body {
-            signature: None,
-            slot: Slot::Erased(i),
-            name,
-            sig,
-            body,
-            checked: base.is_some_and(|b| i < b.erased_fns.len()),
-        });
-    }
-    for (i, (name, body)) in p.bodies.iter().enumerate() {
-        let Some(&Some(slot)) = names.get(name) else {
-            return Err(
-                CoreError::new(Rule::SyntaxFunctions, "a body with no signature").in_decl(name),
-            );
-        };
-        if std::mem::replace(&mut defined[slot], true) {
-            return Err(
-                CoreError::new(Rule::SyntaxFunctions, "duplicate function body").in_decl(name),
-            );
         }
-        let sig = &p.fns[slot].1;
-        bodies.push(Body {
-            signature: Some(slot),
-            slot: Slot::Ordinary(i),
-            name,
-            sig,
-            body,
-            checked: base.is_some_and(|b| i < b.bodies.len()),
-        });
     }
+    if let Some((name, message)) = functions.body_error {
+        return Err(CoreError::new(Rule::SyntaxFunctions, message).in_decl(name));
+    }
+    let bodies = functions.jobs(base).collect();
     Ok(BodyIndex {
+        functions,
         jobs: bodies,
         defined,
     })
@@ -7187,7 +7105,11 @@ impl Snapshot {
 
 /// Validate the complete type, including fields that erasure removes.
 /// The memo also rejects a by-value cycle without revisiting a subtree.
-fn foreign_value(p: &Program, t: &Ty, known: &mut std::collections::HashMap<String, bool>) -> bool {
+pub(super) fn foreign_value(
+    p: &Program,
+    t: &Ty,
+    known: &mut std::collections::HashMap<String, bool>,
+) -> bool {
     match t {
         Ty::Int { width, .. } => matches!(width, 8 | 16 | 32 | 64 | 128),
         Ty::Float { width } => matches!(width, 32 | 64),
@@ -7272,15 +7194,15 @@ fn check_foreign(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()> {
 /// Checks decided by the declaration environment, initializers and
 /// body-presence bits. Ordinary body contents must never be consulted
 /// here: their judgments and the erased call graph have separate inputs.
-fn declaration_checks(k: &Kernel<'_>, st: &mut Store, defined: &[bool]) -> Chk<()> {
+fn declaration_checks(k: &Kernel<'_>, st: &mut Store) -> Chk<()> {
     let p = k.program;
     // termination by form (RFC 0044) and finite types (RFC 0045)
     super::founded::founded_ok(p)?;
     super::founded::finite_ok(p)?;
     bound_ok(p)?;
-    copy_decls_ok(p)?;
+    copy_decls_ok(p, k.functions())?;
     phantom_decls_ok(k, st)?;
-    for (slot, (name, sig)) in p.fns.iter().enumerate() {
+    for (name, sig, defined) in k.functions().ordinary() {
         if let Some(i) = sig.intrinsic {
             if !intrinsic_ok(i, sig) {
                 return Err(CoreError::new(
@@ -7289,7 +7211,7 @@ fn declaration_checks(k: &Kernel<'_>, st: &mut Store, defined: &[bool]) -> Chk<(
                 )
                 .in_decl(name));
             }
-            if defined[slot] {
+            if defined {
                 return Err(
                     CoreError::new(Rule::CheckPrim, "a primitive operation has a body")
                         .in_decl(name),
@@ -7349,8 +7271,8 @@ fn declaration_checks(k: &Kernel<'_>, st: &mut Store, defined: &[bool]) -> Chk<(
         }
     }
     // `core.check.logical-results`: the logical results are among the gives
-    for (slot, (name, sig)) in p.fns.iter().enumerate() {
-        if sig.c_abi && defined[slot] {
+    for (name, sig, defined) in k.functions().ordinary() {
+        if sig.c_abi && defined {
             check_foreign(k, st, sig).map_err(|e| e.in_decl(name))?;
         }
         if sig.results > sig.gives.len() {
@@ -7389,11 +7311,12 @@ fn check_program_bodies(
         })?),
     };
     let BodyIndex {
+        functions,
         jobs: mut bodies,
         defined,
     } = function_bodies(p, base)?;
     // `core.any.kernel`: the constants of the trait value types it writes
-    let p = &*super::any::with_any_types(st, p);
+    let p = &*super::any::with_functions(st, p, &functions);
     // Match only after generating the trait-value declarations: a
     // body edit can change that set without changing a written signature.
     let old = session
@@ -7406,7 +7329,7 @@ fn check_program_bodies(
         .filter(|old| old.environment.definitions == p.definitions)
         .map(|old| &old.admission);
     let admission_reused = retained.is_some();
-    let k = Kernel::new_over(st, p, library, retained);
+    let k = Kernel::new_over(st, p, library, retained, functions);
     if let Some(e) = k.admission_error() {
         let mut error = CoreError::new(Rule::SyntaxDecls, e.why).in_decl(&e.decl);
         if let Some(index) = e.binding {
@@ -7436,7 +7359,7 @@ fn check_program_bodies(
     });
     let declarations_reused = changes.as_ref().is_some_and(|(_, reuse, _)| *reuse);
     if !declarations_reused {
-        declaration_checks(&k, st, &defined)?;
+        declaration_checks(&k, st)?;
     }
     let erased_graph_reused = changes.as_ref().is_some_and(|(_, _, graph)| *graph);
     if !erased_graph_reused {
