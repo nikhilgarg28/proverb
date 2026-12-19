@@ -27,18 +27,13 @@ lemma that its encoding is injective at each storable type.
 
 ## Open
 
-- **Q1. Which basics move.** Recommended: the owner's list (the marker
-  classes, `Option`, the logical basics), plus what that list's own
-  declarations need: `Model` and `False`; the comparison traits, which
-  `Option`'s implementations use; references (`foundation::lifetime`),
-  which every `&self` needs; `Asset`; `Ptr`, `size_of` and `align_of`,
-  which RFC 0082's `via` and typed memory need; and the implementations and
-  language items that come with them (RFC 0085's table). RFC 0082 already
-  places `Charter` and `Share` in `foundation`. Alternative: move only the
-  owner's list, and implement the comparison traits for `Option` in `std`,
-  which owns those traits, so the orphan rule allows it. That leaves
-  `foundation` unable to compare two `Option`s or take `&self`, so its own
-  code could not be written. Blocks the move.
+- **Q1. Which basics move.** Decided 2026-12-19 19:24Z (owner, card):
+  move the minimum now and more as needed: the marker classes, the logical
+  basics with `Model`, `PartialEquiv`, `Equiv` and the tuple equivalence
+  impls, `Option`, the permission types, `Ptr`, `size_of` and `align_of`.
+  At 19:38Z (card) also `PartialEq` and `Eq` with their impls, because
+  `Option`'s model equivalence needs `T: PartialEq`. The orders, operator
+  traits, lifetimes and primitive inherent methods stay in `std`.
 - **Q2. Spelling.** Recommended: `Val`, `Val::of(v)`, the lemma
   `Val::of_inj`, and the classes `Plain` and `Store`. Alternatives: `Code`
   or `Univ` for `Val`, `Storable` for `Store`. `lean/Proverb/Dyn.lean`

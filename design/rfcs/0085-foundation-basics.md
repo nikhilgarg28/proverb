@@ -89,32 +89,37 @@ fn pick(o: Base<u32>) -> Option<u32> { o }   // one declaration, two paths
 ```
 
 `mod.foundation.basics` lists what moves. Its test is what `foundation`'s
-own code needs: what Option's and the comparison traits' signatures
-mention, references for `&self`, and `Ptr` for RFC 0082's `via`.
+own code needs now (the owner's Q1 decision, 2026-12-19: move the minimum,
+and more as needed): what `Option`'s signatures and impls mention, the
+permission types, and `Ptr` for RFC 0082's `via`.
 
 | From | To | Items |
 |---|---|---|
 | `std::marker` | `foundation::marker` | `Copy`, `Discard`, `Logical`, `Closed`, `Phantom`, `Drop` |
 | `std::logical` | `foundation::logical` | `Nat`, `Int`, `Seq`, `Set`, `Prop`, `Snap`, `Held`, `List`, `False`, `Model`, `ModelOf`, `PartialEquiv`, `Equiv` |
 | `std::option` | `foundation::option` | `Option` |
-| `std::cmp` | `foundation::cmp` | `PartialEq`, `Eq`, `PartialOrd`, `Ord`, `Ordering` |
-| `std::lifetime` | `foundation::lifetime` | `Lifetime`, the reference types, the lifetime rules |
-| `std::perm` | `foundation::perm` | `Asset` (RFC 0082 already places `Charter` and `Share` there) |
+| `std::cmp` | `foundation::cmp` | `PartialEq`, `Eq` |
+| `std::perm` | `foundation::perm` | `Fungible`, `Charter`, `Asset`, `Share` |
 | `std::mem` | `foundation::mem` | `Ptr`, `size_of`, `align_of` |
 
 The following move with the declarations they serve:
 
 - every implementation of a moved trait for a moved type, including the
   generated ones for `()` and tuples;
-- the language items elaboration inserts, such as `unreachable`, the list
-  items, `int.to_nat`, `logic.pow`, and the operator traits with `Widen`.
+- the language items declared in the moved modules, such as `logic.pow`
+  and the model's.
 
-The primitive types and their inherent methods stay in `std`. The
-implementations of moved traits for primitive types (comparison, the
-operator traits, `Widen`) move to `foundation`, which owns those traits,
-so that `foundation`'s own code can compare an `Option<u32>`. Arithmetic
-on primitives is Core's and needs no trait. The root permissions (`Abort`, `Heap`, `Globals`) also stay
-in `std`.
+`PartialEq` and `Eq` move because `Option`'s model equivalence is bounded
+by `T: PartialEq` (bounding `ModelOf<T>` instead names an associated type,
+which `core.check.impl.founded` refuses), and an impl of a `foundation`
+trait for `Option` must be in `foundation` (`mod.coherence`). Their impls
+for `bool`, `char`, the integer types, `()` and tuples move with them, so
+that `foundation`'s own code can compare an `Option<u32>`. The orders
+(`PartialOrd`, `Ord`, `Ordering`), the operator traits, `Widen`, the
+lifetime module, the primitive types and their inherent methods stay in
+`std`, and so do the impls of those traits for moved types: `std` owns the
+trait. The root permissions (`Abort`, `Heap`, `Globals`) also stay in
+`std`. Later moves follow the same test.
 
 Each `std` module keeps a `pub use` of what left it, variants included.
 Re-exports preserve identity (`mod.coherence`), so an `impl` written

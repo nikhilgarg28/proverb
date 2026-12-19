@@ -18,21 +18,18 @@ re-exported by `std` at the paths they have today, variants included:
   `List` and `False`, the trait `Model` with `ModelOf`, and `PartialEquiv`
   and `Equiv` (`foundation::logical`);
 - `Option` (`foundation::option`);
-- the comparison traits and `Ordering` (`foundation::cmp`);
-- `Lifetime`, the reference types and the lifetime rules
-  (`foundation::lifetime`);
-- `Asset` (`foundation::perm`), beside `Charter` and `Share`, which RFC 0082
-  already places there;
+- the equality traits `PartialEq` and `Eq` (`foundation::cmp`);
+- the permission types `Fungible`, `Charter`, `Asset` and `Share`
+  (`foundation::perm`);
 - `Ptr`, `size_of` and `align_of` (`foundation::mem`).
 
 Every implementation of a moved trait for a moved type moves with them,
-including those for `()` and tuples. So does each language item that
-elaboration inserts into code that uses a moved declaration: `unreachable`,
-the list items `list.len` and `list.get`, `int.to_nat`, `logic.pow`, and
-the operator traits with `Widen`. The implementations of moved traits
-for primitive types move to `foundation`, which owns those traits
-(`mod.coherence.orphan`). The primitive types and their inherent methods
-stay in `std`. A basic's `foundation` path and its `std` path name one
+including those for `()` and tuples, and so does each language item
+declared in a moved module. The implementations of `PartialEq` and `Eq`
+for `bool`, `char` and the integer types move to `foundation`, which owns
+those traits (`mod.coherence.orphan`). The orders, the operator traits,
+the lifetime module, the primitive types and their inherent methods stay
+in `std`, with `std`'s implementations of its own traits for moved types. A basic's `foundation` path and its `std` path name one
 declaration. For `mod.coherence`, `mod.method.own` and
 `gen.impl.coherence`, that declaration is in `foundation`, so two `impl`
 blocks written for it through its two paths overlap. Language items and
