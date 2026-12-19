@@ -99,7 +99,10 @@ and Proverb release at LLVM O3. A Rust O3 build with overflow checks enabled
 is an additional control. The original three Proverb workloads retain
 explicit overflow handling in both profiles. Their valid inputs are
 overflow-free. The new workloads include intentional modular arithmetic. Compiler versions and exact commands
-are recorded. Release targets use baseline x86-64 and Cranelift selects host features; no LTO, PGO or parallelism.
+are recorded. Release targets default to baseline x86-64. Add `--target-cpu native` to
+compile all the release kernels for the build host, including both Rust
+controls. The common harness stays portable and Cranelift always selects
+host features. There is no LTO, PGO or parallel execution.
 
 Exported Proverb kernels cannot request the root permission to abort.
 The three original workloads reserve `4294967295` for out-of-domain inputs and arithmetic failure.
@@ -220,7 +223,7 @@ start. Unavailable data is `null`; observed MHz is a snapshot, not an average of
 the timed interval. Observed frequency, runner identity and job-specific cgroup directory names
 are excluded from the configuration fingerprint. Kernel, affinity, quotas and other recorded
 configuration changes alter it. Compilation target features are separate from
-host-supported ISA features; this suite currently builds baseline x86-64 Linux.
+host-supported ISA features; the runner supports portable and native x86-64 Linux.
 
 ## Counters
 
@@ -254,8 +257,8 @@ python3 perf/runtime/report.py --machine <configuration-fingerprint> \
 Reports are standalone HTML with charts and tables. Metrics are `time`, `ratio`
 and `compile`. Series separate machine identity/configuration, workload and
 source hashes, harness, target/build settings and C/Rust toolchain versions.
-Compiler revisions vary within a series; changing LLVM as part of a compiler
-upgrade is intentionally visible. A single observation produces one point,
+Compiler revisions vary within a series. The release CPU selection and
+Proverb LLVM version separate series. A single observation produces one point,
 not an invented trend. Report files can be generated from any saved log.
 
 `.github/workflows/runtime.yml` validates all configurations on pull requests.

@@ -99,7 +99,8 @@ class History(unittest.TestCase):
         key = report.series_key(run, job)
         run['proverb_revision'] = 'rev2'
         self.assertEqual(key, report.series_key(run, job))
-        for field, value in [('cc','gcc2'), ('machine', {'runner_id':'one','configuration_fingerprint':'b'})]:
+        for field, value in [('targets', {'proverb': {'cpu': 'native'}}), ('proverb_llvm', '23.1.5'),
+                             ('cc','gcc2'), ('machine', {'runner_id':'one','configuration_fingerprint':'b'})]:
             changed = copy.deepcopy(run); changed[field] = value
             self.assertNotEqual(key, report.series_key(changed, job))
         for field in ['source_sha256', 'workload_sha256']:
