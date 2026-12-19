@@ -1,0 +1,7 @@
+//~ question: Does `linear` read a primitive operation's result as its value?
+//~ spec: logic.hole.linear.facts
+//~ rfc: 0076
+
+fn neg(x: u32) -> i64 { -(x as i64) }
+
+fn main() {}

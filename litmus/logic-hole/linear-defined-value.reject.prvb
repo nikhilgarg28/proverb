@@ -1,0 +1,7 @@
+//~ question: Does `linear` know the value of a signed parameter that no operation defined?
+//~ spec: logic.hole.linear.facts
+//~ rfc: 0076
+
+fn neg(x: i64) -> i64 { -x } //~ error[P0312]: no fact in scope proves
+
+fn main() {}
