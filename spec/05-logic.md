@@ -318,7 +318,12 @@ A fact is known when it follows from the facts in scope by their logical
 form: a part of a `&&` fact; a side of a `||` goal; the conclusion of a
 `==>` fact whose premise is known; and a goal that holds in each case of a
 `||` fact, or in each value of a `bool` atom that a fact mentions, each
-case with the facts it decides (a `bool` equation and a `||` goal included).
+case with the facts it decides (a `bool` equation and a `||` goal included);
+and a goal that holds in each variant of an enum or struct value that a
+`match` fact matches on, the facts that mention the value taken at each
+variant. Such a split on a value is tried only once the goal is not
+otherwise known, and inside such a split at most three deep (a nested
+pattern's payload); a recursive type's value is not split.
 An equation between two values of an enum or struct model, after evaluation,
 is read by their constructors: between different constructors it is a
 contradiction, which proves any goal; between one constructor it gives each
@@ -330,6 +335,9 @@ logic fn either(p: bool, q: bool, r: bool,
                 h: @(p || q), hp: @(p ==> r), hq: @(q ==> r)) -> @(r) { _ }
 
 logic fn range(x: Nat, h: @(x === 1 || x === 2)) -> @(x <= 2) { _ }
+
+logic fn some(o: Option<Nat>, h: @(match o { Some(v) => v > 0, None => false }))
+    -> @(!(o === None)) { _ }
 ```
 
 r[logic.hole.length]
@@ -373,7 +381,11 @@ mentions a reached atom is taken, and its atoms are reached in turn, until
 nothing new is reached. A conjunction in scope is read as its parts, a
 comparison decided by its decider (`Nat.ble x y === true`) as the
 comparison, and a negated comparison as its opposite. No other connective
-is read. Each `Nat` atom also has the fact `0 <= x`. A power of two
+is read. Each `Nat` atom also has the fact `0 <= x`. An atom that is
+the value of a primitive operation's result, which the core names with its
+value ([core.ctx](13-core.md)), equals that value, read one result at a
+time: `-(x as i64)` on `x: u32` is not `i64::MIN`, since `x as i64` is
+`x`. A power of two
 `pow2(e)` (the kernel prelude's, which the core states shifts with) whose
 exponent is a numeral is that numeral's power: as a factor it is a
 coefficient, so `x * pow2(4)` is `16 * x`, and as an atom it also has its
