@@ -27,192 +27,192 @@ std/cmp/cmp.prvb:
   145:19 other: char, held by `&`
   145:37 r: Ordering
 std/lifetime/lifetime.prvb:
-  22:20 s: Snap<Ref<k, T>>
-  41:16 self: Ref<k, T>
-  41:26 value: T
-  99:20 a: State
-  99:30 predicate: State -> Prop
-  100:9 empty: @(..)
-  100:44 live: @(..)
-  101:9 ended: @(..)
-  101:44 conflict: @(..)
-  104:13 arm: @(..)
-  108:13 arm: @(..)
+  28:20 s: Snap<Ref<k, T>>
+  51:16 self: Ref<k, T>
+  51:26 value: T
+  104:9 a: State
+  105:9 predicate: State -> Prop
+  106:9 empty: @(..)
+  107:9 live: @(..)
+  108:9 ended: @(..)
+  109:9 conflict: @(..)
   112:13 arm: @(..)
   116:13 arm: @(..)
-  124:25 b: State
-  127:26 a: State
-  128:26 candidate: State
-  135:28 b: State
-  138:29 a: State
-  139:26 candidate: State
-  160:24 b: State
-  161:26 candidate: State
-  186:25 b: State
-  187:26 candidate: State
-  214:28 a: State
-  214:38 b: State
-  214:48 c: State
-  214:58 ab: State
-  214:69 bc: State
-  214:80 result: State
-  215:9 left_inner: @(..)
-  215:50 right_inner: @(..)
-  216:9 left: @(..)
-  216:49 right: @(..)
-  224:30 c: State
-  226:26 candidate: State
-  259:31 c: State
-  261:26 candidate: State
-  294:25 b: State
-  294:35 c: State
-  296:26 candidate: State
-  319:31 c: State
-  321:26 candidate: State
-  354:32 c: State
-  356:26 candidate: State
-  389:26 b: State
-  389:36 c: State
-  391:26 candidate: State
-  416:29 f: State
-  416:39 live: @(..)
-  419:13 arm: @(..)
-  427:13 arm: @(..)
-  433:21 impossible: @(..)
-  436:13 arm: @(..)
-  442:21 impossible: @(..)
-  445:13 arm: @(..)
-  451:21 impossible: @(..)
-  456:39 f: State
-  458:10 f: State
-  458:13 live: @(..)
-  468:19 a: State
-  468:28 b: State
-  480:20 a: State
-  486:19 a: State
-  486:28 b: State
-  487:26 candidate: State
-  506:20 a: State
-  506:29 b: State
-  506:38 c: State
-  508:26 candidate: State
-  529:19 a: State
-  534:25 a: State
-  534:34 b: State
-  534:43 v: @(..)
-  536:13 arm: @(..)
-  542:13 arm: @(..)
-  548:13 arm: @(..)
-  554:13 arm: @(..)
-  560:21 impossible: @(..)
-  580:10 asset: Asset<State>
-  580:17 live: Deed<State, asset, State::Live>
-  584:23 s: State
-  584:33 is_live: @(..)
-  584:77 f: State
-  591:44 live: Deed<State, asset, s>
-  591:73 is_live: @(..)
-  592:9 e: State
-  592:19 ended: Deed<State, asset, a tuple component>
-  594:9 ended: Deed<State, asset, State::Ended>
+  120:13 arm: @(..)
+  124:13 arm: @(..)
+  132:25 b: State
+  136:26 a: State
+  139:14 candidate: State
+  159:28 b: State
+  163:29 a: State
+  166:14 candidate: State
+  214:24 b: State
+  217:14 candidate: State
+  250:25 b: State
+  255:14 candidate: State
+  290:9 a: State
+  291:9 b: State
+  292:9 c: State
+  293:9 ab: State
+  294:9 bc: State
+  295:9 result: State
+  296:9 left_inner: @(..)
+  297:9 right_inner: @(..)
+  298:9 left: @(..)
+  299:9 right: @(..)
+  308:30 c: State
+  314:14 candidate: State
+  368:31 c: State
+  374:14 candidate: State
+  428:25 b: State
+  428:35 c: State
+  433:14 candidate: State
+  462:31 c: State
+  468:14 candidate: State
+  522:32 c: State
+  528:14 candidate: State
+  582:26 b: State
+  582:36 c: State
+  588:14 candidate: State
+  618:29 f: State
+  618:39 live: @(..)
+  622:13 arm: @(..)
+  634:13 arm: @(..)
+  644:21 impossible: @(..)
+  647:13 arm: @(..)
+  657:21 impossible: @(..)
+  660:13 arm: @(..)
+  670:21 impossible: @(..)
+  677:17 f: State
+  680:10 f: State
+  680:13 live: @(..)
+  692:19 a: State
+  692:28 b: State
+  708:20 a: State
+  719:19 a: State
+  719:28 b: State
+  722:14 candidate: State
+  742:20 a: State
+  742:29 b: State
+  742:38 c: State
+  747:14 candidate: State
+  773:19 a: State
+  780:25 a: State
+  780:34 b: State
+  780:43 v: @(..)
+  784:13 arm: @(..)
+  793:13 arm: @(..)
+  800:13 arm: @(..)
+  809:13 arm: @(..)
+  819:21 impossible: @(..)
+  841:10 asset: Asset<State>
+  841:17 live: Deed<State, asset, State::Live>
+  845:23 s: State
+  845:33 is_live: @(..)
+  846:13 f: State
+  854:5 live: Deed<State, asset, s>
+  855:5 is_live: @(..)
+  856:7 e: State
+  856:17 ended: Deed<State, asset, a tuple component>
+  857:9 ended: Deed<State, asset, State::Ended>
 std/logical/mod.prvb:
-  21:44 a: Nat
-  21:52 b: Nat
-  22:44 a: Int
-  22:52 b: Int
-  23:45 a: bool
-  23:54 b: bool
-  42:18 b: Nat
-  42:26 e: Nat
-  45:19 n: Nat
-  48:22 b: Int
-  48:30 e: Nat
-  57:22 a: Nat
-  57:30 b: Nat
-  58:21 a: Nat
-  58:29 b: Nat
-  59:22 a: Nat
-  59:30 b: Nat
-  62:22 a: Nat
-  62:30 w: Nat
-  65:18 a: Nat
-  65:26 n: Nat
-  67:18 a: Nat
-  67:26 n: Nat
-  69:18 n: Nat
-  69:26 i: Nat
-  75:27 a: Int
-  75:35 w: Nat
-  171:59 a: A
-  173:42 a: Nat
-  174:42 a: Int
-  175:42 a: Nat
-  179:52 a: Nat
-  179:60 b: Nat
-  180:66 a: Nat
-  180:74 b: Nat
-  181:60 a: Nat
-  181:68 b: Nat
-  182:62 a: Nat
-  182:70 b: Nat
-  183:64 a: Nat
-  183:72 b: Nat
-  184:70 a: Nat
-  184:78 b: Nat
-  185:56 a: Nat
-  185:64 b: Nat
-  186:85 a: Nat
-  186:93 b: Nat
-  188:65 a: Nat
-  188:73 n: Nat
-  190:67 a: Nat
-  190:75 n: Nat
-  193:52 a: Int
-  193:60 b: Int
-  194:66 a: Int
-  194:74 b: Int
-  195:60 a: Int
-  195:68 b: Int
-  196:62 a: Int
-  196:70 b: Int
-  197:64 a: Int
-  197:72 b: Int
-  198:62 a: Int
-  199:70 a: Int
-  199:78 b: Int
-  200:56 a: Int
-  200:64 b: Int
-  201:85 a: Int
-  201:93 b: Int
-  202:70 a: Int
-  202:78 n: Nat
-  203:72 a: Int
-  203:80 n: Nat
-  205:66 a: Int
-  220:38 a: List<T>
-  220:50 b: List<T>
-  223:20 x: T
-  223:23 xs: List<T>
-  225:24 y: T
-  225:27 ys: List<T>
-  231:20 a: List<T>
-  231:29 b: List<T>
-  238:37 l: List<T>
-  241:23 rest: List<T>
-  247:37 l: List<T>
-  247:49 i: Nat
-  253:17 z: @(..)
-  256:20 x: T
-  256:23 rest: List<T>
-  258:17 e: @(..)
-  266:42 e: @(..)
-  271:50 e: @(..)
-  271:65 f: @(..)
-  276:56 e: @(..)
-  276:71 f: A -> B
-  281:44 e: @(..)
-  281:59 p: A -> Prop
-  281:73 h: @(..)
+  23:20 a: Nat
+  23:28 b: Nat
+  29:20 a: Int
+  29:28 b: Int
+  35:20 a: bool
+  35:29 b: bool
+  59:18 b: Nat
+  59:26 e: Nat
+  67:19 n: Nat
+  73:22 b: Int
+  73:30 e: Nat
+  89:22 a: Nat
+  89:30 b: Nat
+  93:21 a: Nat
+  93:29 b: Nat
+  97:22 a: Nat
+  97:30 b: Nat
+  103:22 a: Nat
+  103:30 w: Nat
+  118:18 a: Nat
+  118:26 n: Nat
+  123:18 a: Nat
+  123:26 n: Nat
+  128:18 n: Nat
+  128:26 i: Nat
+  140:27 a: Int
+  140:35 w: Nat
+  263:59 a: A
+  268:20 a: Nat
+  274:20 a: Int
+  280:20 a: Nat
+  290:18 a: Nat
+  290:26 b: Nat
+  298:25 a: Nat
+  298:33 b: Nat
+  306:22 a: Nat
+  306:30 b: Nat
+  314:23 a: Nat
+  314:31 b: Nat
+  322:24 a: Nat
+  322:32 b: Nat
+  330:27 a: Nat
+  330:35 b: Nat
+  338:20 a: Nat
+  338:28 b: Nat
+  346:35 a: Nat
+  346:43 b: Nat
+  355:25 a: Nat
+  355:33 n: Nat
+  364:26 a: Nat
+  364:34 n: Nat
+  373:18 a: Int
+  373:26 b: Int
+  381:25 a: Int
+  381:33 b: Int
+  389:22 a: Int
+  389:30 b: Int
+  397:23 a: Int
+  397:31 b: Int
+  405:24 a: Int
+  405:32 b: Int
+  413:23 a: Int
+  421:27 a: Int
+  421:35 b: Int
+  429:20 a: Int
+  429:28 b: Int
+  437:35 a: Int
+  437:43 b: Int
+  445:25 a: Int
+  445:33 n: Nat
+  453:26 a: Int
+  453:34 n: Nat
+  462:25 a: Int
+  480:38 a: List<T>
+  480:50 b: List<T>
+  486:20 x: T
+  486:23 xs: List<T>
+  488:24 y: T
+  488:27 ys: List<T>
+  494:20 a: List<T>
+  494:29 b: List<T>
+  503:37 l: List<T>
+  506:23 rest: List<T>
+  512:37 l: List<T>
+  512:49 i: Nat
+  516:17 z: @(..)
+  519:20 x: T
+  519:23 rest: List<T>
+  521:17 e: @(..)
+  533:42 e: @(..)
+  538:50 e: @(..)
+  538:65 f: @(..)
+  543:56 e: @(..)
+  543:71 f: A -> B
+  550:44 e: @(..)
+  550:59 p: A -> Prop
+  550:73 h: @(..)
 std/mem/mem.prvb:
   19:29 dest: T, held by `&mut`
   19:43 value: T
@@ -223,17 +223,17 @@ std/mem/mem.prvb:
   29:9 x: T
 std/ops/ops.prvb:
   24:20 p: @(..)
-  37:15 c: bool
-  67:20 p: Prop
-  71:39 b: @(..)
-  71:61 h: @(..)
-  75:22 b: @(..)
-  75:44 h: @(..)
-  87:20 p: Prop
-  91:39 b: @(..)
-  91:61 h: @(..)
-  95:22 b: @(..)
-  95:44 h: @(..)
+  36:15 c: bool
+  66:20 p: Prop
+  70:39 b: @(..)
+  70:61 h: @(..)
+  74:22 b: @(..)
+  74:44 h: @(..)
+  86:20 p: Prop
+  90:39 b: @(..)
+  90:61 h: @(..)
+  94:22 b: @(..)
+  94:44 h: @(..)
 std/ops/range.prvb:
   33:19 b: <Range<u8> as Model>::M
   33:37 item: <Option<u8> as Model>::M
@@ -457,14 +457,14 @@ std/option/option.prvb:
   129:18 a: T, held by `&`
   131:22 b: T, held by `&`
 std/perm/perm.prvb:
-  33:19 a: Snap<()>
-  33:34 b: Snap<()>
-  37:19 a: Snap<Abort>
-  37:34 b: Snap<Abort>
-  41:19 a: Snap<Heap>
-  41:34 b: Snap<Heap>
-  45:19 a: Snap<Globals>
-  45:34 b: Snap<Globals>
+  40:19 a: Snap<()>
+  40:34 b: Snap<()>
+  46:19 a: Snap<Abort>
+  46:34 b: Snap<Abort>
+  52:19 a: Snap<Heap>
+  52:34 b: Snap<Heap>
+  58:19 a: Snap<Globals>
+  58:34 b: Snap<Globals>
 std/prim/i128.prvb:
   338:24 self: i128
   338:30 n: u32
