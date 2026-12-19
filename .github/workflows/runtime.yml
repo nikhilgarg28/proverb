@@ -37,6 +37,8 @@ jobs:
         run: python3 perf/runtime/proofs/ranges.py compiler/target/debug/proverb
       - name: Check matched release probes against independent answers
         run: python3 perf/runtime/proofs/opportunities.py compiler/target/debug/proverb --validate-only
+      - name: Check recurrence, stride and arithmetic probes
+        run: python3 perf/runtime/proofs/assembly.py compiler/target/debug/proverb --validate-only
 
   record:
     # Never run pull-request code on a persistent self-hosted machine or publish it.

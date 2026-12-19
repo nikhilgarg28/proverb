@@ -1,5 +1,8 @@
 # Where proofs help Proverb compete with C and Rust
 
+The [next round](ASSEMBLY.md) changes the recursive Fibonacci and native
+sieve results and revisits all ten original programs.
+
 Three changes pay for themselves on focused programs. Preserve the range of
 a proved signed conversion, expose a dynamic slice bound at both widths
 LLVM uses, and lower repeated bytes directly to a fill. The 25 existing

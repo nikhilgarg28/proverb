@@ -1,0 +1,20 @@
+// A(1,n) increments A(1,0) = 2 exactly n times. Keep the sentinel.
+fn ack(m: u32, n: u32) -> u32 {
+    if m == 0 {
+        if n == 4294967295 { return 4294967295; }
+        return n + 1;
+    }
+    if m == 1 {
+        if n > 4294967293 { return 4294967295; }
+        return n + 2;
+    }
+    if n == 0 { return ack(m - 1, 1); }
+    let inner = ack(m, n - 1);
+    if inner == 4294967295 { return inner; }
+    ack(m - 1, inner)
+}
+
+pub extern fn bench(n: u32) -> u32 {
+    if n > 12 { return 4294967295; }
+    ack(3, n)
+}
