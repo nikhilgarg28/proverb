@@ -50,10 +50,12 @@ Equal models provide no address, lifetime-key or permission equality.
 The captured model erases.
 
 The model of `RefMut<k, T>` is likewise the referent's model at the time
-the reference was made, and writes through the reference do not change
-it: after `*r = 7`, `model!(r)` is still the earlier value. The value in
-the place now is read through the reference, and the value when the
-borrow ends is `final!(r)` ([life.final](#rules)).
+the reference was made. It is not the place's current value: no rule
+relates `model!(r)` to the place after a write through `r`, or after any
+call that takes `r` by `&mut`. The value in the place now is read through
+the reference, and the value when the borrow ends is `final!(r)`
+([life.final](#rules)). Freeze and Split give references whose models no
+rule states.
 
 ## Trusted rules
 
@@ -83,7 +85,7 @@ values, so the names prove nothing about distinctness.
 | Project | A `Ref<k, T>` gives a `Ref<k, U>` with the model of the selected subplace |
 | Split | A `RefMut<k, T>` gives `RefMut`s to disjoint parts |
 | Final value | When a `RefMut` is given up, its final value is the value then in the place |
-| Lend held | A place held by `&` gives a `Ref<k, T>` with the held value's model for a fresh `k`, and one held by `&mut` a `RefMut<k, T>`, provided `Alive(k)` is consumed while the place is still held |
+| Lend held | A place held by `&` gives a `Ref<k, T>` with the held value's model for a fresh `k`, and one held by `&mut` a `RefMut<k, T>` with the held value's model as its starting model, provided `Alive(k)` is consumed while the place is still held |
 
 The rules are stated over any permission, not only memory.
 
@@ -133,11 +135,11 @@ over a lent place. The body is ordinary code of the enclosing function, so
 `return`, `break` and `?` behave as usual.
 
 ```
-struct Lending<T: ?Discard> { .. }         // T, seen as something to lend
-struct LendingMut<T: ?Discard> { .. }
+struct Lending<T: ?Discard> { value: T }   // T, seen as something to lend, at T's address
+struct LendingMut<T: ?Discard> { value: T }
 
-trait Lend    { fn lend(&self) -> &Lending<Self>; }            // one implementation, for every type
-trait LendMut { fn lend_mut(&mut self) -> &mut LendingMut<Self>; }
+trait Lend    { fn lend(&self) -> (view: &Lending<Self>) gives(@(view.value === self)); }                // one implementation, for every type
+trait LendMut { fn lend_mut(&mut self) -> (view: &mut LendingMut<Self>) gives(@(view.value === self)); }
 
 impl<T: ?Discard> Scope for Lending<T> {
     type Key = Lifetime;
@@ -149,9 +151,19 @@ impl<T: ?Discard> Scope for Lending<T> {
     fn exit<k: Lifetime>(&self) needs(alive: Alive(k)) { end(alive); }
 }
 
+impl<T: ?Discard> Scope for LendingMut<T> {
+    type Key = Lifetime;
+    type Inside<k> = RefMut<k, T>;
+    type Held<k> = Alive(k);
+    logic fn entered<k: Lifetime>(s: ModelOf<Self>, r: ModelOf<RefMut<k, T>>) -> Prop { r === s.value }
+
+    fn enter(&self) -> (k: Lifetime, r: RefMut<k, T>) gives(Alive(k), @(r === self.value));
+    fn exit<k: Lifetime>(&self) needs(alive: Alive(k)) { end(alive); }
+}
+
 let mut n = 5u32;
 using n.lend_mut() as r {                  // r: RefMut<k, u32>; n cannot be touched
-    prove!(r === n);                       // the fact entering gives
+    prove!(model!(r) === n);               // the fact entering gives
     bump(r);
 }                                          // k ends; n is whatever r last held
 ```

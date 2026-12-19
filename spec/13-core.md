@@ -724,9 +724,11 @@ The implementation of [gen.scope.tuple](07-generics.md) is built in: its
 `enter` and `exit` have no core body. `enter v := f(&x) -> (ys)` with `f`
 its `enter` is checked as the `enter` of each component of `x`, in order,
 on the component places of the hold `x`; `v` is the tuple of their results
-and `ys` the tuple of their keys and the tuple of their deeds. Its `exit`
+and `ys` the tuple of their keys, the tuple of what they hold, and the
+facts each component's `enter` gives, in order, which together are the
+tuple's `entered` ([gen.scope.tuple](07-generics.md)). Its `exit`
 is checked as each component's `exit`, in reverse order, with the
-component of the deed. A tuple deed is pinned to `x` as one deed
+component of what is held. What a tuple scope holds is pinned to `x` as one permission
 (`core.check.enter.pinned`). When types are known, elaboration may emit
 the components' enters and exits directly, which this rule makes
 equivalent.
@@ -744,7 +746,7 @@ A helper that takes it by value and gives it back is rejected; a helper
 that borrows it is accepted. That is deliberate: the checker never follows
 the permission through calls, fields or other values, and `exit` is the
 only function that can consume it. The core does not know what the
-permission is; for a lifetime scope it is a share
+permission is; for a lifetime scope it is `Alive(k)`
 ([ops.using.deed](06-operations.md)).
 
 r[core.check.case]
@@ -801,14 +803,6 @@ about which nothing is known; a loop's exit takes no such shape
 (`core.check.loop`). The checker finds the shape from the jumps, as it
 finds the locals that merge as unavailable, so the statement does not
 write it.
-
-The holds in force agree across the jumps, and so do the permissions kept
-with them: each permission a parameter lends, and each pinned to a hold in
-force (`core.check.enter.pinned`). A kept permission is in `L` in `s1` as at
-the `join` statement, each jump requires it unchanged, and it is not a
-permission left behind at the jump. So a scope's deed stays with its hold
-through every branch of the scope's body, and only `exit` takes it. The
-same holds at a loop's head and its exit.
 
 r[core.check.loop]
 A loop is a join point that its own body may jump to. On entry and at each
@@ -1267,7 +1261,7 @@ contract; `acquire` and `release` of each `static mut` give out its
 permission at most once at a time; and each trusted declaration of the
 lifetime library ([life.rules](10-lifetimes.md)) satisfies its contract in
 a model of lifetimes over the ledger, given that a hold lasts until its
-`release` and that the share a scope's `enter` gives is passed to its
+`release` and that the permission a scope's `enter` gives is passed to its
 `exit` before then ([core.check.enter.pinned](#checking-statements)). Among
 those contracts, *New* and the lending scopes' `enter` must give a lifetime
 distinct from every existing one on each run of the call.

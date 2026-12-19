@@ -1,5 +1,5 @@
 //~ question: Does a write through a `RefMut` change its model?
-//~ spec: life.shared-model
+//~ spec: life.shared-model, life.rules
 //~ rfc: 0087
 
 fn after_write() -> u32 {
@@ -12,4 +12,4 @@ fn after_write() -> u32 {
 }
 
 fn main() {}
-//~ if-run: the model is the value when the lend began, 5, not the value written
+//~ if-run: no rule relates the starting model to the place after a write

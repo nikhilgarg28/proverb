@@ -1,5 +1,5 @@
 //~ question: Is the model of a `RefMut` the lent place's model when the lend began?
-//~ spec: life.shared-model, life.lend, core.check.join
+//~ spec: life.shared-model, life.rules, life.lend
 //~ rfc: 0087
 
 fn starting() -> u32 {
@@ -7,7 +7,6 @@ fn starting() -> u32 {
     using n.lend_mut() as r {
         prove!(model!(r) === 5u32);
         *r += 2;
-        prove!(model!(r) === 5u32);
     }
     n
 }

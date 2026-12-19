@@ -1,5 +1,5 @@
 //~ question: Is a tuple of values that are no scopes a scope?
-//~ spec: gen.scope.tuple, core.check.enter.tuple, perm.tuple
+//~ spec: gen.scope.tuple
 //~ rfc: 0087
 
 use std::lifetime::Scope;
