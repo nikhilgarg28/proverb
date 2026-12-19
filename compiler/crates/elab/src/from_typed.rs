@@ -4695,8 +4695,8 @@ fn intrinsic_of_lang_item(item: &str) -> Option<(c::Intrinsic, t::IntTy)> {
     Some((i, ty))
 }
 
-/// The locals of a function's logic: its generic group and the names of
-/// its `needs` and `gives` entries.
+/// Locals bound directly in logic. Value entries lower to ordinary
+/// parameters and result parts, including those erased after checking.
 fn contract_locals(d: &t::TypedDecl, f: &t::FnDecl) -> Vec<t::LocalId> {
     f.generic
         .iter()
@@ -4707,9 +4707,19 @@ fn contract_locals(d: &t::TypedDecl, f: &t::FnDecl) -> Vec<t::LocalId> {
                 .filter(|p| t::is_evidence(&d.tys, p.ty))
                 .map(|p| p.local),
         )
-        .chain(f.needs.iter().map(|q| q.local))
+        .chain(
+            f.needs
+                .iter()
+                .filter(|q| !entries::value_entry(d, q.ty))
+                .map(|q| q.local),
+        )
         .chain(f.logical_results.iter().copied())
-        .chain(f.gives.iter().map(|g| g.local))
+        .chain(
+            f.gives
+                .iter()
+                .filter(|g| !entries::value_entry(d, g.ty))
+                .map(|g| g.local),
+        )
         .collect()
 }
 
