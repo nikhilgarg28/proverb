@@ -206,8 +206,12 @@ files:
 By directory, about 1,900 of them are in `litmus/`, 300 in `std/`, 180
 in `.prvb` compiler tests and fixtures, and 50 in `examples/`. Beyond
 `.prvb` files, about 52 lines of Proverb embedded in `.rs` tests and 42 in
-litmus-packages `.json` cases also change. No proof needs parentheses
-added. Proofs written across lines keep their line break, before `by`.
+litmus-packages `.json` cases also change. Three proofs in the
+elaborator's `.rs` tests are `prove!(..) by compute` with their own `by`,
+so they gain parentheses (`by (prove!(n === n) by compute)`); every other
+proof is already of the form of `ops.by`. Archived chapter 13 programs keep
+their bytes: the tests that read them apply the same fix-it first. Proofs
+written across lines keep their line break, before `by`.
 
 Which change edits what, since a build PR may not touch `spec/` or
 `design/`:
