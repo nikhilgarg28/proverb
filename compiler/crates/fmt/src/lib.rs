@@ -1,4 +1,5 @@
 //! Format the original syntax before configuration selection or expansion.
+mod commas;
 mod document;
 mod rules;
 
@@ -42,25 +43,49 @@ pub fn format_source(source: &str, mode: SourceKind) -> Result<String, FormatErr
 // Compare the entire preorder tree including subtree boundaries. Token equality
 // alone misses changes in the interpretation of adjacent punctuation.
 fn equivalent(before: &str, a: &Parsed, after: &str, b: &Parsed) -> bool {
+    // Preorder plus depth uniquely describes the tree. Normalize only
+    // commas that are optional for their particular parent node.
     fn shape<'a>(
         src: &'a str,
         parsed: &'a Parsed,
-    ) -> impl Iterator<Item = (proverb_syntax::Kind, u32, Option<&'a str>)> {
-        parsed
-            .tree
-            .all()
-            .map(move |n| (n.kind(), n.end_index(), n.is_token().then(|| n.text(src))))
+    ) -> impl Iterator<Item = (proverb_syntax::Kind, usize, Option<&'a str>)> {
+        let mut stack = Vec::new();
+        parsed.tree.all().filter_map(move |n| {
+            while stack.last().is_some_and(|&(end, _)| end <= n.index()) {
+                stack.pop();
+            }
+            if stack
+                .last()
+                .is_some_and(|&(_, comma)| comma == Some(n.index()))
+            {
+                return None;
+            }
+            let depth = stack.len();
+            if !n.is_token() {
+                stack.push((
+                    n.end_index(),
+                    commas::list_tail(n).and_then(|(_, comma)| comma),
+                ));
+            }
+            Some((n.kind(), depth, n.is_token().then(|| n.text(src))))
+        })
     }
     fn comments<'a>(
         src: &'a str,
         parsed: &'a Parsed,
     ) -> impl Iterator<Item = (usize, bool, &'a str)> {
-        let mut tokens = parsed.tree.tokens().peekable();
+        let mut tokens = parsed.tree.all().filter(|n| n.is_token()).peekable();
+        let mut optional = vec![false; parsed.tree.len()];
+        for n in parsed.tree.all() {
+            if let Some((_, Some(i))) = commas::list_tail(n) {
+                optional[i as usize] = true;
+            }
+        }
         let (mut count, mut end) = (0, 0);
         parsed.comments.iter().map(move |s| {
-            while let Some(t) = tokens.next_if(|t| t.end <= s.start) {
-                count += 1;
-                end = t.end as usize;
+            while let Some(t) = tokens.next_if(|t| t.span().end <= s.start) {
+                count += usize::from(!optional[t.index() as usize]);
+                end = t.span().end as usize;
             }
             (
                 count,

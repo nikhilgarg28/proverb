@@ -163,11 +163,90 @@ where T: Logical
     needs(
         first: @(very_long_predicate_name(x)),
         second: @(another_long_predicate_name(x)),
-        third: @true
+        third: @true,
     )
     gives(@true)
 {
     x
+}
+",
+    );
+}
+
+#[test]
+fn canonical_commas_keep_singletons_and_comments() {
+    for comma in ["", ","] {
+        let src = format!("fn f(x:T{comma})needs(@true{comma}){{let y=(x,);call(y,x{comma})}}");
+        golden(
+            &src,
+            "fn f(x: T) needs(@true) {\n    let y = (x,);\n    call(y, x)\n}\n",
+        );
+        golden(
+            &format!("fn f(){{call(x{comma} // last\n)}}"),
+            "fn f() {\n    call(\n        x, // last\n    )\n}\n",
+        );
+    }
+    golden(
+        "fn f(){let (x,)= (y,); let z=(x); (x,z,)}",
+        "fn f() {\n    let (x,) = (y,);\n    let z = (x);\n    (x, z)\n}\n",
+    );
+}
+
+#[test]
+fn nested_permissions_and_witnesses() {
+    golden(
+        "fn run(){let v#{own:h}=get<T>(xs[i])#{own:p};match v{Some(x)=>Ctor(x)@h,None=>fallback()#(h)}}",
+        "fn run() {
+    let v # { own: h } = get<T>(xs[i]) # { own: p };
+    match v {
+        Some(x) => Ctor(x) @ h,
+        None => fallback() # (h),
+    }
+}
+",
+    );
+}
+
+// Deterministic property test. Vary only grammar-safe boundaries, leaving
+// compound operators atomic. Any failure can be replayed with the same seed.
+#[test]
+fn randomized_whitespace_and_optional_commas_converge() {
+    let mut seed = 0x51493u32;
+    let mut next = || {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        seed >> 16
+    };
+    let expected =
+        "fn f(x: T) needs(@(x < n)) gives(@true) {\n    let y # h = get(x) # (p);\n    y\n}\n";
+    for _ in 0..512 {
+        let mut input = String::new();
+        for t in [
+            "fn f", "(", "x", ":", "T", ")", "needs", "(", "@", "(", "x", "<", "n", ")", ")",
+            "gives", "(", "@", "true", ")", "{", "let y", "#", "h", "=", "get", "(", "x", ")", "#",
+            "(", "p", ")", ";", "y", "}",
+        ] {
+            if matches!(t, "T" | "true" | "p") && next() % 2 == 0 {
+                input.push_str(t);
+                input.push(',');
+            } else {
+                input.push_str(t);
+            }
+            input.push_str(["", " ", "  ", "\t", "\n", "\r\n  "][next() as usize % 6]);
+        }
+        golden(&input, expected);
+    }
+}
+
+#[test]
+fn signature_reserves_the_return_type() {
+    golden(
+        "trait Iter{logic fn step(before: ModelOf<Self>, item: ModelOf<Option<Self::Item>>, after: ModelOf<Self>) -> Prop;}",
+        "trait Iter {
+    logic fn step(
+        before: ModelOf<Self>,
+        item: ModelOf<Option<Self::Item>>,
+        after: ModelOf<Self>,
+    ) -> Prop;
 }
 ",
     );
