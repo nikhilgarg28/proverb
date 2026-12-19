@@ -2338,10 +2338,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // (`k: Self::Key`) is a value of that type in the logic; an
             // opaque one is a binder of its index type
             for (j, g) in self.f.logical_results.clone().into_iter().enumerate() {
-                let (None, Some(ty)) =
-                    (g.opaque_index, self.f.logical_result_tys.get(j).copied().flatten())
-                else {
-                    continue;
+                // an opaque one is a value of its index type too, so a
+                // contract can pass it as a logical argument (`{k}`)
+                let ty = match (
+                    g.opaque_index,
+                    self.f.logical_result_tys.get(j).copied().flatten(),
+                ) {
+                    (None, Some(ty)) => ty,
+                    (Some(item), _) => {
+                        let none = self.tys.mk_list(&[]);
+                        self.mk(Kind::Adt(item, none))
+                    }
+                    (None, None) => continue,
                 };
                 let span = self.cx.reader.node(self.file, g.decl).span();
                 self.locals.insert(
@@ -3889,7 +3897,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             scopes = found
                 .into_iter()
                 .map(|(n, (k, i, d))| {
-                    (n, (self.final_type(k), self.final_type(i), self.final_type(d)))
+                    (
+                        n,
+                        (self.final_type(k), self.final_type(i), self.final_type(d)),
+                    )
                 })
                 .collect();
             let all: Vec<(u32, Local)> = self.locals.iter().map(|(d, l)| (*d, l.clone())).collect();
@@ -6819,7 +6830,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 && let Some(Some(ty)) = f.logical_tys.get(offset + i)
             {
                 let ty = self.tys.subst(*ty, &arguments);
-                self.logical(|s| s.check(given, Some(&Exp { ty, why: None })));
+                let ty = self.zonk(ty);
+                // an associated type of a receiver not known yet (`Self::Key`
+                // of a trait member called through `Self`): the argument is
+                // typed on its own here, and elaboration and Core check it
+                // against the member's parameter at the selected receiver
+                let open = matches!(self.kind(ty), Kind::Associated(_, _, l)
+                    if self.tys.list(l).first().is_some_and(|&r| matches!(self.kind(r), Kind::Var(_))));
+                if open {
+                    self.logical(|s| s.check(given, None));
+                } else {
+                    self.logical(|s| s.check(given, Some(&Exp { ty, why: None })));
+                }
                 // the written argument is what the parameter stands for
                 // in the callee's types (`types.param.index`), as a
                 // logical argument written in a value position is

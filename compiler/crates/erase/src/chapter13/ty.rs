@@ -284,7 +284,9 @@ impl Cx<'_> {
                             self.norm(&a, scope, seen)
                         };
                         match name.as_str() {
-                            "Key" | "Inside" | "Deed" => Ty::tuple(elems.iter().map(part).collect()),
+                            "Key" | "Inside" | "Held" => {
+                                Ty::tuple(elems.iter().map(part).collect())
+                            }
                             _ => kept,
                         }
                     }

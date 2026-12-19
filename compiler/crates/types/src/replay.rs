@@ -1124,7 +1124,9 @@ pub(crate) fn decode_body(
         .collect::<Option<_>>()?;
     let scopes = scopes
         .into_iter()
-        .map(|(index, (key, inside, deed))| Some((node(index)?, (ty(key)?, ty(inside)?, ty(deed)?))))
+        .map(|(index, (key, inside, deed))| {
+            Some((node(index)?, (ty(key)?, ty(inside)?, ty(deed)?)))
+        })
         .collect::<Option<_>>()?;
     let locals = locals
         .into_iter()

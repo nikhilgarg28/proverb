@@ -3931,7 +3931,10 @@ impl<'a> Emit<'a> {
                             Some(ty) => match self.view.kind(ty) {
                                 Kind::ScopedIndex(_, item) => item,
                                 _ => {
-                                    return unsupported(*name, "a key of a type that is not opaque");
+                                    return unsupported(
+                                        *name,
+                                        "a key of a type that is not opaque",
+                                    );
                                 }
                             },
                             None => return unsupported(*name, "a key this stage did not type"),

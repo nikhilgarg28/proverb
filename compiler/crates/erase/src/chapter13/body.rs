@@ -2214,13 +2214,11 @@ impl Fx<'_, '_> {
         let ps: Vec<(CMode, &Ty)> = sig.params.iter().map(|q| (q.1.0, &q.1.1)).collect();
         let (reference, pointee, entered) = match (name, ps.as_slice()) {
             (END | END_MUT, [(CMode::Shr, _), (CMode::Val, a)])
-                if alive(a)
-                    && matches!(output, Ty::Tuple { elems, .. } if elems.is_empty()) =>
+                if alive(a) && matches!(output, Ty::Tuple { elems, .. } if elems.is_empty()) =>
             {
                 return Ok(Some(self.emit(Stmt::Return(Operand::Unit))));
             }
-            (BEGIN | BEGIN_MUT, [(CMode::Shr, input)]) if sig.results == 1 =>
-            {
+            (BEGIN | BEGIN_MUT, [(CMode::Shr, input)]) if sig.results == 1 => {
                 let Ty::Tuple { elems, .. } = output else {
                     return Err(invalid());
                 };
@@ -2314,7 +2312,9 @@ impl Fx<'_, '_> {
             || sig.erased
             || sig.intrinsic.is_some()
             || !sig.needs.is_empty()
-            || !sig.gives.is_empty()
+            // what it gives is a fact (`view.value === self`), erased; a
+            // logical result would be no view
+            || sig.results != 0
         {
             return Ok(false);
         }
@@ -2326,7 +2326,15 @@ impl Fx<'_, '_> {
         let FnResult::Places { components } = &sig.ret else {
             return Ok(false);
         };
-        let [(exclusive, Ty::Named { name: view, args, .. })] = components.as_slice() else {
+        let [
+            (
+                exclusive,
+                Ty::Named {
+                    name: view, args, ..
+                },
+            ),
+        ] = components.as_slice()
+        else {
             return Ok(false);
         };
         let wanted = match mode {

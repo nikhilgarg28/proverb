@@ -4408,7 +4408,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             } => {
                 let (fs, inst, s2, ws, used) = self.passes(&s, f, args, largs, apart)?;
                 need!(
-                    !self.k.scope_enter(self.st, &f.callee) && !self.k.scope_exit(self.st, &f.callee),
+                    !self.k.scope_enter(self.st, &f.callee)
+                        && !self.k.scope_exit(self.st, &f.callee),
                     Rule::CheckEnter,
                     "a scope function is not called as an accessor"
                 );
