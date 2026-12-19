@@ -24,7 +24,7 @@ Keep the [migration ledger](chapter13-migration-expectations.md) and
   unsupported RFC 0084 examples separately. Lean types comparison reports
   zero disagreements at both pointer widths. Test parenthesized proof
   inputs, results, annotations and mismatches. No decided litmus changes.
-- [ ] **M2 — identity and dispatch.** All proverb-work tests pass. The
+- [x] **M2 — identity and dispatch.** All proverb-work tests pass. The
   identity and worker-count tests preserve keys, diagnostics and order.
   A typed caller can promote a distant job before 100 intervening jobs.
   Filtered live sessions prioritize both roots and their direct helper,
@@ -80,3 +80,10 @@ Record CI and local limitations in the draft PR. No merge.
 - dbcf914aa passed 98 Chapter 13 regression tests, including M1-960
   and M1-961. The Lean reference built with all 107 jobs successful.
   The 27 scheduler tests passed on the same compiler sources.
+- M2 closed on 9d2a98758. All 27 proverb-work and 54 types tests
+  passed, including private item identity across file and worker order,
+  thread-count equivalence and the 100-intervening-job pull. Both
+  chapter13_live_eager_requests_check_edits_and_recover and
+  chapter13_live_jitter_requests_check_edits_and_recover passed. The
+  filtered path checks exactly three erasure pulls and no lookup index
+  on warm replay. Scheduling refinements remain optional.
