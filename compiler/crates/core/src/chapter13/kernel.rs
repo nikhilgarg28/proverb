@@ -4424,6 +4424,37 @@ pub fn lower_under(st: &Store, names: &[String], t: Tm) -> Result<Term, String> 
 /// [`Telescope::ids`].
 type Ids = std::collections::HashMap<Tm, proverb_store::terms::Id>;
 
+/// Kernel syntax plus named variables can stay in the store. A shared
+/// variable under two different binders needs two different indices. Keep
+/// the memo local to this telescope and store. Snapshot operations need
+/// shape information from the full lowering below.
+fn lower_graph(
+    st: &mut Store,
+    names: &[String],
+    t: Tm,
+    depth: u32,
+    memo: &mut crate::intern::FxMap<(Tm, u32), Tm>,
+) -> Option<Tm> {
+    if !st.info(t.0).has_core() {
+        return Some(t);
+    }
+    if let Some(&out) = memo.get(&(t, depth)) {
+        return Some(out);
+    }
+    let out = match st.tm_view(t) {
+        View::Var { x } => mk::bound(st, var_index(names, depth, st.name(x)).ok()?),
+        View::App { .. } | View::Lam { .. } | View::Pi { .. } | View::LetE { .. } => {
+            super::terms::map_children(st, t, &mut |st, child, under| {
+                lower_graph(st, names, child, depth + u32::from(under), memo).ok_or(())
+            })
+            .ok()?
+        }
+        _ => return None,
+    };
+    memo.insert((t, depth), out);
+    Some(out)
+}
+
 /// `t` lowered and interned under the kept telescope, once per telescope.
 fn interned(
     ids: &mut Ids,
@@ -4436,8 +4467,15 @@ fn interned(
     if let Some(&id) = ids.get(&t) {
         return Ok(id);
     }
-    let term = lower(env.store(), inds, l, names, &[], t)?;
-    let id = env.input_here(&term)?;
+    let id = match env.input_graph_here(|st| {
+        lower_graph(st, names, t, 0, &mut Default::default()).map(|out| out.0)
+    }) {
+        Some(result) => result?,
+        None => {
+            let term = lower(env.store(), inds, l, names, &[], t)?;
+            env.input_here(&term)?
+        }
+    };
     ids.insert(t, id);
     Ok(id)
 }
@@ -5434,4 +5472,99 @@ fn fields_bound(st: &mut Store, d: &StructDecl) -> StructDecl {
         out.fields[j].1.ids(&mut Bind { st, names });
     }
     out
+}
+
+#[cfg(test)]
+mod graph_tests {
+    use super::*;
+
+    fn compare(env: &mut CheckedLogicEnv, st: &mut Store, names: &[String], t: Tm) {
+        env.with_store(st, |env| {
+            let got = interned(&mut Ids::new(), env, &LayeredVec::new(), &[], names, t);
+            let expected =
+                lower_under(env.store(), names, t).and_then(|tree| env.input_here(&tree));
+            assert_eq!(got, expected);
+        });
+    }
+
+    #[test]
+    fn shared_names_depend_on_the_telescope_and_depth() {
+        let mut env = CheckedLogicEnv::new(vec![]).unwrap();
+        let st = &mut Store::new();
+        let x = mk::var(st, "x");
+        let y = mk::var(st, "y");
+        let inner = mk::lam(st, x, x);
+        let term = mk::let_e(st, x, inner, inner);
+        let mut terms = vec![
+            term,
+            x,
+            y,
+            mk::bound(st, 3),
+            mk::nat(st, "003"),
+            mk::c(st, "Nat", &[]),
+        ];
+        // Bounded random graphs. The same node can occur as a domain,
+        // value and body, with different numbers of intervening binders.
+        let mut seed = 17u32;
+        let mut draw = |len: usize| {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            (seed >> 8) as usize % len
+        };
+        for _ in 0..100 {
+            let mut next = || terms[draw(terms.len())];
+            let (a, b, c) = (next(), next(), next());
+            terms.push(match draw(4) {
+                0 => mk::app(st, a, b),
+                1 => mk::lam(st, a, b),
+                2 => mk::pi(st, a, b),
+                _ => mk::let_e(st, a, b, c),
+            });
+        }
+        for names in [
+            vec!["x".into(), "y".into()],
+            vec!["x".into(), "y".into(), "x".into()],
+        ] {
+            for &t in &terms {
+                assert!(lower_graph(st, &names, t, 0, &mut Default::default()).is_some());
+                compare(&mut env, st, &names, t);
+            }
+        }
+        for bad in [
+            mk::hole(st, 2),
+            x,
+            mk::c(st, "Nat", &[1]),
+            mk::c(st, "Unknown", &[]),
+        ] {
+            compare(&mut env, st, &[], bad);
+        }
+    }
+
+    #[test]
+    fn repeated_subgraphs_stay_shared() {
+        let st = &mut Store::new();
+        let mut t = mk::var(st, "x");
+        for _ in 0..32 {
+            t = mk::app(st, t, t);
+        }
+        let mut memo = Default::default();
+        let out = lower_graph(st, &["x".into()], t, 0, &mut memo).unwrap();
+        assert_eq!(memo.len(), 33);
+        let mut env = CheckedLogicEnv::new(vec![]).unwrap();
+        env.with_store(st, |env| {
+            let result = env.input_graph_here(|_| Some(out.0));
+            assert_eq!(result, Some(Ok(out.0)));
+        });
+    }
+
+    #[test]
+    fn the_same_id_in_an_unrelated_store_is_new_input() {
+        let mut env = CheckedLogicEnv::new(vec![]).unwrap();
+        let mut a = Store::new();
+        let mut b = Store::new();
+        let good = mk::c(&mut a, "Nat", &[]);
+        let bad = mk::c(&mut b, "Unknown", &[]);
+        assert_eq!(good, bad);
+        compare(&mut env, &mut a, &[], good);
+        compare(&mut env, &mut b, &[], bad);
+    }
 }
