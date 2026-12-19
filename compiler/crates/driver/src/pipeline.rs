@@ -400,8 +400,72 @@ impl ModuleParses {
     }
 }
 
+#[derive(Default)]
+struct RootSource {
+    projection: proverb_resolve::organization::RootProjection,
+    metadata: Option<RootMetadata>,
+}
+
+struct RootMetadata {
+    layout: proverb_syntax::Tree,
+    name: String,
+    trusted: Option<crate::dependency_trust::Declaration>,
+    reports: Option<Reports>,
+}
+
+struct Reports {
+    suffix: String,
+    tree: proverb_syntax::Tree,
+    wrappers: crate::testing::ReportWrappers,
+}
+
+impl RootSource {
+    /// On a reused physical root only integer expression values can have
+    /// changed. A different package name still changes bridge identities.
+    fn metadata(
+        &mut self,
+        input: &mut proverb_resolve::organization::OrganizedCrate,
+        tests: bool,
+        wrappers: &mut crate::testing::ReportWrappers,
+    ) -> Result<Option<crate::dependency_trust::Declaration>> {
+        if self.projection.reused()
+            && let Some(meta) = &self.metadata
+            && meta.name == input.source.name
+            && meta.layout.shares_layout(&input.parsed[0].tree)
+            && tests == meta.reports.is_some()
+        {
+            if let Some(reports) = &meta.reports {
+                input.source.files[0].1.push_str(&reports.suffix);
+                input.parsed[0].tree = reports.tree.clone();
+                wrappers.clone_from(&reports.wrappers);
+            }
+            return Ok(meta.trusted.clone());
+        }
+        let trusted = crate::dependency_trust::Declaration::first(input);
+        self.metadata = None;
+        let single = (input.parsed.len() == 1 && input.parsed[0].diags.is_empty())
+            .then(|| (input.parsed[0].tree.clone(), input.source.files[0].1.len()));
+        if tests {
+            *wrappers = crate::testing::add_report_wrappers(input)?;
+        }
+        if let Some((layout, len)) = single {
+            self.metadata = Some(RootMetadata {
+                layout,
+                name: input.source.name.clone(),
+                trusted: trusted.clone(),
+                reports: tests.then(|| Reports {
+                    suffix: input.source.files[0].1[len..].to_owned(),
+                    tree: input.parsed[0].tree.clone(),
+                    wrappers: wrappers.clone(),
+                }),
+            });
+        }
+        Ok(trusted)
+    }
+}
+
 fn read_manifest_sources(
-    raw: Option<&ModuleParses>,
+    mut live: Option<&mut FrontendSession>,
     options: &Options,
     package: &PackageInput<'_>,
     graph: &crate::package_graph::Reachable<'_>,
@@ -414,6 +478,10 @@ fn read_manifest_sources(
     let mut report_wrappers = Vec::new();
     let mut inputs: Vec<_> = package.resolution.inputs.iter().cloned().collect();
     protected.extend(inputs.iter().cloned());
+    let mut projections = 0;
+    if let Some(state) = &mut live {
+        state.roots.resize_with(graph.units.len(), Default::default);
+    }
     let mut splices = 0;
     let mut mismatch = false;
     let mut parse_reused = 0;
@@ -424,11 +492,18 @@ fn read_manifest_sources(
             .manifest
             .parent()
             .expect("absolute manifest has a parent");
+        let raw = live.as_ref().map(|s| s.modules.clone());
+        let mut root = live
+            .as_deref_mut()
+            .filter(|_| {
+                !options.verify_incremental && !crate::manifest::is_script(&selected.manifest)
+            })
+            .map(|s| &mut s.roots[index]);
         let mut crate_input = timings
             .measure("load-modules", || {
                 let parse = |file: &Path, text: &str| {
                     let root = &package.resolution.cache_root;
-                    let (parsed, hit) = if let Some(raw) = raw {
+                    let (parsed, hit) = if let Some(raw) = &raw {
                         let pair = raw.read(root, file, text, &mut splices);
                         if options.verify_incremental && pair.0.diags.is_empty() {
                             mismatch |= pair.0.encode_clean()
@@ -449,6 +524,14 @@ fn read_manifest_sources(
                         &selected.configuration,
                         parse,
                     )
+                } else if let Some(state) = &mut root {
+                    state.projection.read(
+                        dir,
+                        &selected.root,
+                        &selected.name,
+                        &selected.configuration,
+                        parse,
+                    )
                 } else {
                     proverb_resolve::organization::read_crate_with_parser(
                         dir,
@@ -460,9 +543,15 @@ fn read_manifest_sources(
                 }
             })
             .map_err(|e| Failure::io(&dir.join(&selected.root), e))?;
-        trusted.push(crate::dependency_trust::Declaration::first(&crate_input));
-        if index == 0 && options.test_build {
-            report_wrappers = crate::testing::add_report_wrappers(&mut crate_input)?;
+        let tests = index == 0 && options.test_build;
+        if let Some(state) = root {
+            projections += usize::from(state.projection.reused());
+            trusted.push(state.metadata(&mut crate_input, tests, &mut report_wrappers)?);
+        } else {
+            trusted.push(crate::dependency_trust::Declaration::first(&crate_input));
+            if tests {
+                report_wrappers = crate::testing::add_report_wrappers(&mut crate_input)?;
+            }
         }
         if index != 0 {
             // Aliases govern user lookup. The index keeps same-named local
@@ -484,7 +573,12 @@ fn read_manifest_sources(
     if mismatch {
         return Err(Failure::mismatch("module parse"));
     }
-    if raw.is_some() {
+    if live.is_some() {
+        timings.reuse(
+            "root-projections",
+            projections,
+            graph.units.len() - projections,
+        );
         timings.reuse("module-revisions", parse_reused, splices);
     }
     timings.reuse("parse-files", parse_reused, parse_recomputed);
@@ -614,6 +708,8 @@ pub fn load(
 #[derive(Default)]
 pub struct FrontendSession {
     pub(super) modules: ModuleParses,
+    roots: Vec<RootSource>,
+    discovery: Option<(proverb_resolve::DeclarationEpoch, Vec<crate::testing::Test>)>,
     locations: Option<(proverb_types::ExportVersion, std::sync::Arc<Vec<Location>>)>,
     resolution: proverb_resolve::ResolutionSession,
     growth: proverb_core::generics::chapter13::GrowthSession,
@@ -658,6 +754,7 @@ pub fn load_in(
     let mut report_wrappers = Vec::new();
     let mut cache = None;
     let mut frontend_key = None;
+    let mut cacheable_sources = false;
     let mut independent = None;
     // the shipped library resolved and its signatures, once per process,
     // that a program loaded beside it starts from; not for a library that
@@ -684,7 +781,7 @@ pub fn load_in(
             inputs,
             report_wrappers: wrappers,
         } = read_manifest_sources(
-            session.as_ref().map(|(_, s)| &s.modules),
+            session.as_mut().map(|(_, s)| &mut **s),
             options,
             &package,
             &graph,
@@ -692,7 +789,10 @@ pub fn load_in(
             protected,
         )?;
         report_wrappers = wrappers;
-        if cache.is_some() && !options.types && parsed.iter().all(|p| p.diags.is_empty()) {
+        cacheable_sources =
+            cache.is_some() && !options.types && parsed.iter().all(|p| p.diags.is_empty());
+        // Only a test target can consume a linked runner.
+        if cacheable_sources && options.test_build {
             frontend_key = Some(timings.measure("selected-source-key", || {
                 selected_source_key(&sources, &parsed, &organization)
             }));
@@ -871,7 +971,7 @@ pub fn load_in(
             cache,
         )
     };
-    let checked = if let Some(cache) = cache.as_mut().filter(|_| frontend_key.is_some()) {
+    let checked = if let Some(cache) = cache.as_mut().filter(|_| cacheable_sources) {
         let (checked, reuse) = timings.measure("typecheck", || {
             if let Some(prefix) = &prefix {
                 return export(&prefix.types, Some((cache, options.verify_incremental)));
@@ -997,13 +1097,34 @@ pub fn load_in(
     }
     source_entry(&resolved, &checked, options)?;
     let tests = if options.test_build {
-        discover_tests(
-            &resolved,
-            &checked,
-            &report_wrappers,
-            cache.as_ref(),
-            timings,
-        )?
+        let state = session.as_mut().map(|(_, s)| &mut s.discovery);
+        if let Some((_, tests)) = state
+            .as_deref()
+            .and_then(Option::as_ref)
+            .filter(|(epoch, _)| {
+                !options.verify_incremental
+                    && resolved
+                        .declaration_epoch()
+                        .is_some_and(|current| current.same(epoch))
+            })
+        {
+            timings.reuse("discover-tests", 1, 0);
+            tests.clone()
+        } else {
+            let tests = discover_tests(
+                &resolved,
+                &checked,
+                &report_wrappers,
+                cache.as_ref(),
+                timings,
+            )?;
+            if let Some(state) = state {
+                *state = resolved
+                    .declaration_epoch()
+                    .map(|epoch| (epoch.clone(), tests.clone()));
+            }
+            tests
+        }
     } else {
         vec![]
     };

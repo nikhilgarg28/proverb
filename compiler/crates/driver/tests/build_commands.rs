@@ -6821,6 +6821,15 @@ fn chapter13_live_exports_track_alternating_edits_in_one_file() {
             let reports: Vec<_> = events.iter().filter(|e| e["event"] == "finished").collect();
             assert_eq!(reports.len(), 1, "{events:?}");
             assert_eq!(reports[0]["code"], expected);
+            if !verify {
+                let projected = matches!(misses, Some(0 | 1));
+                let expected = if projected { (1, 0) } else { (0, 1) };
+                assert_eq!(
+                    revision_counts(done["stages"].as_array().unwrap(), "root-projections"),
+                    [expected; 2],
+                    "{one} {two} {call}"
+                );
+            }
             if misses == Some(1) {
                 assert_eq!(
                     revision_counts(done["stages"].as_array().unwrap(), "module-revisions"),
