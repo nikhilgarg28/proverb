@@ -52,6 +52,22 @@ def check(row, workload):
         # The second target rechecks candidates from the first target.
         # Count those separately from the remaining cold store hits.
         n = row["functions"]
+        if cache["backend"] == "gravel" and not row.get("verify_incremental"):
+            # Two independent processes, one checked source base per target.
+            # Only the active method, test, helpers and fixed headers survive.
+            for stage in records(row, "checked-components"):
+                if (stage["omitted"] < n - 6 or stage["restored"] > 7
+                        or stage["record_bytes"] > 96 * n):
+                    raise RuntimeError(f"component projection grew {stage}")
+            budget(row, "resident-bodies", (8, 10), "visited")
+            budget(row, "typed-body", (1, 2))
+            budget(row, "elaboration-ready", (8, 10), "materialized")
+            budget(row, "admission-work", (5, 7), "body_jobs")
+            # Includes the fixed shipped library in both targets.
+            budget(row, "erased-instance", (580, 580))
+            if cache["reads"] > 48 or cache["read_batches"] > 2:
+                raise RuntimeError(f"unbounded component reads {cache}")
+            return
         production, tests = records(row, "resident-bodies")
         if production["hits"] or tests["hits"] != n - 1 or tests["restart_pages"]:
             raise RuntimeError(f"unexpected sibling replay {production} {tests} {cache}")
@@ -167,7 +183,7 @@ def run(compiler, workload, size, samples=2, *extra):
             raise RuntimeError(f"{mode} incomplete sample sequence {actual}")
     for row in rows:
         check_timeline(row)
-    if "--verify-incremental" not in extra:
+    if "--verify-incremental" not in extra or ("--fresh" in extra and workload == "edit-method"):
         for row in rows:
             try:
                 check(row, workload)
@@ -185,6 +201,8 @@ def main():
         run(args.compiler, workload, 32)
     for size in (100, 1024):
         run(args.compiler, "edit-method", size, 2, "--fresh")
+        run(args.compiler, "edit-method", size, 2, "--fresh", "--verify-incremental")
+        run(args.compiler, "edit-body", size, 2, "--fresh")
     # Exercise both shared payloads and functions with distinct callee
     # identities under an independent fresh compiler comparison.
     for workload in ("edit-method", "call-chain"):

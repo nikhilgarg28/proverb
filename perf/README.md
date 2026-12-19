@@ -1023,8 +1023,19 @@ records. Compare measurements on an idle machine with alternating baseline
 and candidate requests. CI gates deterministic work counts. The log tracks
 wall time separately, including costs outside instrumented stages.
 
-For fresh-process method edits at 100 and 1,024 functions, the suite
-requires Gravel to restore the production target's unchanged typed bodies
+For fresh-process free function and method edits at 100 and 1,024
+functions, Gravel must skip disconnected private functions before
+resolution. Both the production and test target report `checked-components`
+with top-level item counts and total bytes read for the index. At most
+seven source items may be restored per target. The suite also limits the
+number of typed declarations visited, elaborations, Core jobs, erased
+instances (including the fixed standard library) and store requests.
+Changing the call in the edited body must reach the newly selected helper.
+
+The same method workload runs through `--verify-incremental` at both
+sizes. This forces a complete source tree and retains the separate budget
+for the typed page path. The suite requires Gravel to restore the production
+target's unchanged typed bodies
 from revision pages and leave the base untouched. Allow one read per
 128-job page and 24 other reads including the changed declaration's
 historical lookup, signatures and native artifacts. The unchanged literal
