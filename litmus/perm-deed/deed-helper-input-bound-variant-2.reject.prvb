@@ -45,42 +45,42 @@ use std::perm::{Asset, Deed};
 
 trait InspectAt<key: Asset<Piece>> {
     #[attr(Erase)] fn observe<e: Piece>(deed: &Deed<Piece, key, e>)
-        -> @(Piece::valid(Piece::empty())) needs(@(e === Piece::empty()));
+        -> @(Piece::valid(e)) needs(@(e === Piece::empty()));
 
     #[attr(Erase)] fn relay<e: Piece>(deed: &Deed<Piece, key, e>)
-        -> @(Piece::valid(Piece::empty())) needs(@(e === Piece::empty())) {
+        -> @(Piece::valid(e)) needs(@(e === Piece::empty())) {
         <Self as InspectAt<key>>::observe(&deed)
     }
 }
 
 impl<asset: Asset<Piece>> InspectAt<asset> for bool {
-    logic fn observe<e: Piece>(deed: Snap<Deed<Piece, asset, e>>)
-        -> @(Piece::valid(Piece::empty())) needs(@(e === Piece::empty())) {
-        Deed::validate(deed)
+    #[attr(Erase)] fn observe<e: Piece>(deed: &Deed<Piece, asset, e>)
+        -> @(Piece::valid(e)) needs(@(e === Piece::empty())) {
+        Deed::validate(&deed)
     }
 }
 
 impl<asset: Asset<Piece>> InspectAt<asset> for u32 {
-    logic fn observe<e: Piece>(deed: Snap<Deed<Piece, asset, e>>)
-        -> @(Piece::valid(Piece::empty())) needs(@(e === Piece::empty())) {
-        Deed::validate(deed)
+    #[attr(Erase)] fn observe<e: Piece>(deed: &Deed<Piece, asset, e>)
+        -> @(Piece::valid(e)) needs(@(e === Piece::empty())) {
+        Deed::validate(&deed)
     }
 }
 
 #[attr(Erase)] fn inspect_through<key: Asset<Piece>, T: ?Discard + InspectAt<key>, e: Piece>(
     deed: &Deed<Piece, key, e>
-) -> @(Piece::valid(Piece::empty())) needs(@(e === Piece::empty())) {
+) -> @(Piece::valid(e)) needs(@(e === Piece::empty())) {
     <T as InspectAt<key>>::observe(&deed)
 }
 
-fn main() -> u32 { //~ error[P0200]: this function cannot satisfy a deed call
+fn main() -> u32 {
     let (key, deed) = Deed::create(Piece::empty(), Piece::valid_empty());
     let (other, peer) = Deed::create(Piece::empty(), Piece::valid_empty());
     let proof = <bool as InspectAt<key>>::observe(&deed);
     let (fresh_key, fresh) = Deed::create(Piece::empty(), proof);
     let relayed = <bool as InspectAt<fresh_key>>::relay(&fresh);
     let (last_key, last) = Deed::create(Piece::empty(), relayed);
-    let e: Piece = Piece::empty(); let checked = inspect_through<other, bool, e>(&last);
+    let e: Piece = Piece::empty(); let checked = inspect_through<other, bool, e>(&last); //~ error[P0200]: expected `Deed<Piece, other, e>`, found `Deed<Piece, last_key, Piece::empty()>`
     let (done_key, done) = Deed::create(Piece::empty(), checked);
     42
 }

@@ -1,4 +1,4 @@
-//~ question: Do exclusive record arguments give temporary access to their fields, and is it rejected when `, shared: &Right<R>(key)` added and `right` is written as `right, &right`?
+//~ question: Do exclusive record arguments give temporary access to their fields, and is it rejected when `, shared: &Right<R, key>` added and `right` is written as `&mut right, &right`?
 //~ spec: perm.record, values.exclusive.fields
 //~ rfc: 0080
 
@@ -48,21 +48,21 @@ struct Right<R: ?Discard + Charter, asset: Asset<R>> {
     e: R, et: @(e === R::empty()), owned: Deed<R, asset, e>,
 }
 
-logic fn verify_deed<R: ?Discard + Charter, key: Asset<R>, e: R>(
-    loan: Snap<Deed<R, key, e>>
-) -> @(R::valid(R::empty())) needs(@(e === R::empty())) { Deed::validate(&loan) } //~ error[P0230]: a runtime function called from logical code
+#[attr(Erase)] fn verify_deed<R: ?Discard + Charter, key: Asset<R>, e: R>(
+    loan: &mut Deed<R, key, e>
+) -> @(R::valid(R::empty())) needs(@(e === R::empty())) { Deed::validate(&loan) }
 
-logic fn certify<R: ?Discard + Charter, key: Asset<R>>(right: Snap<Right<R, key>>) -> @(R::valid(R::empty())) {
-    verify_deed(right.owned)
+#[attr(Erase)] fn certify<R: ?Discard + Charter, key: Asset<R>>(right: &mut Right<R, key>) -> @(R::valid(R::empty())) {
+    verify_deed(&mut right.owned)
 }
 
-logic fn relay<R: ?Discard + Charter, key: Asset<R>>(right: Snap<Right<R, key>>, shared: Snap<Right<R, key>>)
-    -> @(R::valid(R::empty())) { certify<R, key>(right) }
+#[attr(Erase)] fn relay<R: ?Discard + Charter, key: Asset<R>>(right: &mut Right<R, key>, shared: &Right<R, key>)
+    -> @(R::valid(R::empty())) { certify<R, key>(&mut right) }
 
 fn main() -> u32 {
     let (asset, owned) = Deed::create(Piece::empty(), Piece::valid_empty());
     let mut right: Right<Piece, asset> = Right { e: Piece::empty(), et: _, owned };
-    let checked = relay<Piece, asset>(snap!(right), snap!(right));
+    let checked = relay<Piece, asset>(&mut right, &right); //~ error[P0307]: two places overlap
     let Right { e, et, owned } = right;
     let verified = Deed::validate(&owned);
     42

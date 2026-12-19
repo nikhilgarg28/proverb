@@ -43,35 +43,34 @@ logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::joi
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
 use std::perm::{Asset, Deed};
 
-#[derive(Logical, !Discard)]
+#[derive(Phantom, !Discard)]
 struct Right<R: ?Discard + Charter> {
     asset: Asset<R>,
     e: R, et: @(e === R::empty()), owned: Deed<R, asset, e>,
 }
 
-logic fn consume<R: ?Discard + Charter>(right: Right<R>) -> @(R::valid(R::empty())) {
+#[attr(Erase)] fn consume<R: ?Discard + Charter>(right: Right<R>) {
     let Right { e, et, asset, owned } = right;
-    Deed::validate(&owned)
+    let proof = Deed::validate(&owned);
 }
 
-logic fn relay<R: ?Discard + Charter>(right: Right<R>)
-    -> @(R::valid(R::empty())) { consume<R>(right) }
+#[attr(Erase)] fn relay<R: ?Discard + Charter>(right: Right<R>) { consume<R>(right) }
 
-logic fn keep<R: ?Discard + Charter>(right: Right<R>)
+#[attr(Erase)] fn keep<R: ?Discard + Charter>(right: Right<R>)
     -> (returned: Right<R>, valid: @(R::valid(R::empty())))
     gives(checked: @(42 === 42))
 {
     (right, R::valid_empty())
 }
 
-logic fn forward<R: ?Discard + Charter>(right: Right<R>)
+#[attr(Erase)] fn forward<R: ?Discard + Charter>(right: Right<R>)
     -> (returned: Right<R>, valid: @(R::valid(R::empty()))) { keep<R>(right) }
 
 fn main() -> u32 {
     let (asset, owned) = Deed::create(Piece::empty(), Piece::valid_empty());
     let right = Right { e: Piece::empty(), et: _, asset, owned };
     let (returned, valid) = forward<Piece>(right);
-    let checked = relay<Piece>(returned);
+    relay<Piece>(returned);
     42
 }
 

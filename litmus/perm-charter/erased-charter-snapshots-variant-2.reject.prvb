@@ -52,14 +52,14 @@ struct CapturedRight<R: ?Discard + Charter, key: Asset<R>> {
 
 logic fn count_is_42() -> @(42 === 42) { _ }
 
-logic fn inspect<R: ?Discard + Charter, key: Asset<R>>(
-    value: Snap<CapturedRight<R, key>>, other: Snap<CapturedRight<R, key>>
-) -> @(value === value)
+#[attr(Erase)] fn inspect<R: ?Discard + Charter, key: Asset<R>>(
+    value: &CapturedRight<R, key>, other: &CapturedRight<R, key>
+) -> @(snap!(value) === snap!(value))
 {
-    let saved = value;
-    let valid = Deed::validate(&value.owned); //~ error[P0230]: a runtime function called from logical code
-    let unused = prove(false);
-    let checked = prove(saved === value);
+    let saved = snap!(value);
+    let valid = Deed::validate(&value.owned);
+    let unused = prove(false); //~ error[P0312]: cannot prove
+    let checked = prove(saved === snap!(value));
     checked
 }
 
