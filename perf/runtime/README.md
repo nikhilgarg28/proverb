@@ -1,6 +1,9 @@
 # Runtime comparison
 
-Reproducible single-threaded integer benchmarks. See [range and enum experiments](RANGES.md), [proof-directed code generation](PROOFS.md), [the CPU and LLVM
+Reproducible single-threaded integer benchmarks. See the
+[inlining and loop unrolling milestone](INLINING.md),
+[range and enum experiments](RANGES.md),
+[proof-directed code generation](PROOFS.md), [the CPU and LLVM
 comparison](TARGETS.md), [the fixed-array and
 proved arithmetic results](ARRAYS.md), [the comparison after
 integer operations](INTEGER-OPERATIONS.md) for the earlier kernels and

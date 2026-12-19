@@ -39,7 +39,7 @@ def build(driver, source, exe, dev):
     subprocess.run(["cc", "-O3", SUITE / "harness.c", obj, "-o", exe], check=True)
 
 
-def measure(cpu, name, bins, n, expected, calls, rounds, writer):
+def measure(cpu, name, bins, n, expected, calls, rounds, writer, *, metadata=None):
     rng = random.Random(328)
     samples = {key: [] for key in bins}
     for i in range(rounds + 1):
@@ -50,7 +50,8 @@ def measure(cpu, name, bins, n, expected, calls, rounds, writer):
                 samples[key].append(result["seconds"])
     for key, times in samples.items():
         ratios = [x / y for x, y in zip(times, next(iter(samples.values())))]
-        writer.writerow([name, n, key, calls, sum(expected) * (calls // 4),
+        prefix = metadata[key] if metadata else ()
+        writer.writerow([*prefix, name, n, key, calls, sum(expected) * (calls // 4),
                          round(statistics.median(times) * 1e9 / calls, 2),
                          round(statistics.median(ratios), 4), sum(r < 1 for r in ratios), *times])
 
