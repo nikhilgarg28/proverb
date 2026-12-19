@@ -1040,8 +1040,9 @@ The fresh range cases move public helpers and unrelated functions to a
 second file. They pass the original checked revision ID to a new process
 on each edit. Both targets must avoid materializing complete physical
 sources. The `snapshot-source` totals include the page directory and all
-pages loaded through reporting. The 4,096-function cases require less
-than three quarters of the archive and at most 192 KiB per target.
+pages loaded through reporting. The 4,096-function cases and the
+10,000-function method edit require less than three quarters of the
+archive and at most 96 KiB per target.
 At most eight distinct name lookups are allowed per target. Unchanged
 declarations follow saved edges without querying the name table.
 

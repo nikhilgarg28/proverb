@@ -80,7 +80,7 @@ def check(row, workload, full):
                         raise RuntimeError(f"lost cross-module interface selection {stage}")
                 for source in records(row, "snapshot-source"):
                     if (source["flattened"] or source["read_bytes"] >= source["total_bytes"] * 3 // 4
-                            or source["read_bytes"] > 192 * 1024):
+                            or source["read_bytes"] > 96 * 1024):
                         raise RuntimeError(f"read unrelated source pages {source}")
                     extra_reads += 12
             if cache["reads"] > 48 + extra_reads or cache["read_batches"] > 2:
@@ -225,6 +225,7 @@ def main():
     if os.getenv("PROVERB_KV_BACKEND", "gravel") == "gravel":
         for workload in ("edit-method", "edit-body"):
             run(args.compiler, workload, 4096, 2, "--modules", "--fresh", "--ranges")
+        run(args.compiler, "edit-method", 10000, 2, "--modules", "--fresh", "--ranges")
     # Exercise both shared payloads and functions with distinct callee
     # identities under an independent fresh compiler comparison.
     for workload in ("edit-method", "call-chain"):
