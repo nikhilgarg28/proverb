@@ -837,14 +837,15 @@ fn refute(p: &mut Derivation, n: usize, mut rows: Vec<Row>) -> Result<Row, GaveU
         // Omega's equality step: an equality (`e <= r` and `-e <= -r`)
         // with a unit coefficient eliminates its atom exactly.
         let equality = rows.iter().enumerate().find_map(|(i, x)| {
-            let j = x.e.iter().position(|v| v.abs().is_one())?;
+            let j = x.e.iter().position(|v| v.magnitude().is_one())?;
+            let opposite = -&x.r;
             let k = rows
                 .iter()
-                .position(|y| y.r == -&x.r && y.e.iter().zip(&x.e).all(|(a, b)| *a == -b))?;
+                .position(|y| y.r == opposite && y.e.iter().zip(&x.e).all(|(a, b)| *a == -b))?;
             Some((i, k, j))
         });
         if let Some((i, k, j)) = equality {
-            let (x, y) = (rows[i].clone(), rows[k].clone());
+            let (x, y) = (&rows[i], &rows[k]);
             let mut next = vec![];
             for (m, row) in rows.iter().enumerate() {
                 if m == i || m == k {
@@ -857,9 +858,9 @@ fn refute(p: &mut Derivation, n: usize, mut rows: Vec<Row>) -> Result<Row, GaveU
                 }
                 // the side of the equality whose coefficient cancels `f`
                 let (eq, ke) = if x.e[j].is_positive() != f.is_positive() {
-                    (&x, &x.e[j])
+                    (x, &x.e[j])
                 } else {
-                    (&y, &y.e[j])
+                    (y, &y.e[j])
                 };
                 let row = p
                     .combine(row, &ke.abs(), eq, &f.abs())
@@ -872,15 +873,26 @@ fn refute(p: &mut Derivation, n: usize, mut rows: Vec<Row>) -> Result<Row, GaveU
         // Fourier–Motzkin: the atom whose elimination is exact, else the
         // one with the fewest new rows.
         let mut choice: Option<(bool, usize, usize)> = None;
+        // Score each column without collecting candidate rows. Only
+        // the chosen column needs a partition, in the original order.
         for j in 0..n {
-            let ups: Vec<&Row> = rows.iter().filter(|r| r.e[j].is_positive()).collect();
-            let downs: Vec<&Row> = rows.iter().filter(|r| r.e[j].is_negative()).collect();
-            if ups.is_empty() && downs.is_empty() {
+            let (mut ups, mut downs) = (0, 0);
+            let (mut unit_up, mut unit_down) = (true, true);
+            for row in &rows {
+                let a = &row.e[j];
+                if a.is_positive() {
+                    ups += 1;
+                    unit_up &= a.is_one();
+                } else if a.is_negative() {
+                    downs += 1;
+                    unit_down &= a.magnitude().is_one();
+                }
+            }
+            if ups == 0 && downs == 0 {
                 continue;
             }
-            let exact =
-                ups.iter().all(|r| r.e[j].is_one()) || downs.iter().all(|r| (-&r.e[j]).is_one());
-            let cost = ups.len() * downs.len();
+            let exact = unit_up || unit_down;
+            let cost = ups * downs;
             if choice.is_none_or(|(x, c, _)| (exact && !x) || (exact == x && cost < c)) {
                 choice = Some((exact, cost, j));
             }
@@ -893,17 +905,14 @@ fn refute(p: &mut Derivation, n: usize, mut rows: Vec<Row>) -> Result<Row, GaveU
             });
         };
         inexact |= !exact;
-        let mut next: Vec<Row> = rows.iter().filter(|r| r.e[j].is_zero()).cloned().collect();
-        let ups: Vec<Row> = rows
-            .iter()
-            .filter(|r| r.e[j].is_positive())
-            .cloned()
-            .collect();
-        let downs: Vec<Row> = rows
-            .iter()
-            .filter(|r| r.e[j].is_negative())
-            .cloned()
-            .collect();
+        let (mut next, mut ups, mut downs) = (vec![], vec![], vec![]);
+        for row in rows {
+            match row.e[j].sign() {
+                num_bigint::Sign::Plus => ups.push(row),
+                num_bigint::Sign::Minus => downs.push(row),
+                num_bigint::Sign::NoSign => next.push(row),
+            }
+        }
         for u in &ups {
             for d in &downs {
                 if p.steps.len() > ROWS {
@@ -1026,45 +1035,44 @@ fn reach(
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
     start: Vec<Fact>,
-    candidates: Vec<Fact>,
+    candidates: &[(Fact, Vec<c::TmTree>)],
 ) -> Result<Vec<Fact>, GaveUp> {
     let mut reached: Vec<c::TmTree> = vec![];
     let mut taken: Vec<Fact> = vec![];
-    let note = |f: &Fact, reached: &mut Vec<c::TmTree>| {
-        for a in fact_atoms(f) {
-            if !reached.contains(&a) {
-                reached.push(a);
+    let note = |atoms: &[c::TmTree], reached: &mut Vec<c::TmTree>| {
+        for a in atoms {
+            if !reached.contains(a) {
+                reached.push(a.clone());
             }
         }
     };
     for f in start {
-        note(&f, &mut reached);
+        note(&fact_atoms(&f), &mut reached);
         taken.push(f);
     }
     // A goal with no atoms (`False`) reaches every comparison in scope.
     if reached.is_empty() {
-        for f in &candidates {
-            note(f, &mut reached);
+        for (_, atoms) in candidates {
+            note(atoms, &mut reached);
         }
     }
-    let mut rest = candidates;
+    let mut rest: Vec<_> = candidates.iter().collect();
     let mut done = 0;
     let mut ints: Vec<c::TmTree> = vec![];
     loop {
         loop {
             let mut changed = false;
             let mut left = vec![];
-            for f in rest {
-                let atoms = fact_atoms(&f);
+            for entry @ (f, atoms) in rest {
                 if atoms.iter().any(|a| reached.contains(a)) {
                     if taken.len() >= FACTS {
                         return Err(GaveUp::Cap("facts", FACTS));
                     }
-                    note(&f, &mut reached);
-                    taken.push(f);
+                    note(atoms, &mut reached);
+                    taken.push(f.clone());
                     changed = true;
                 } else {
-                    left.push(f);
+                    left.push(entry);
                 }
             }
             rest = left;
@@ -1103,7 +1111,7 @@ fn reach(
                 int_facts(x, &mut own);
             }
             for f in own {
-                note(&f, &mut reached);
+                note(&fact_atoms(&f), &mut reached);
                 taken.push(f);
             }
         }
@@ -1951,14 +1959,20 @@ fn build(
     encoding: Encoding,
 ) -> Result<Candidate, GaveUp> {
     let compact = encoding != Encoding::Canonical;
-    let candidates: Vec<Fact> = super::search::facts_in_scope(st, l)
+    // Reachability may visit a premise in many rounds, and equality
+    // goals run it in both directions. Read each premise's atoms once.
+    let candidates: Vec<_> = super::search::facts_in_scope(st, l)
         .into_iter()
         .flat_map(|(h, p)| comparisons(&h, &p))
+        .map(|f| {
+            let f = f.normal(k, st, l);
+            let atoms = fact_atoms(&f);
+            (f, atoms)
+        })
         .collect();
-    let candidates: Vec<Fact> = candidates.into_iter().map(|f| f.normal(k, st, l)).collect();
     let mut fresh = 0;
     let facts_for = |st: &mut Store, start: Vec<Fact>| -> Result<Vec<Fact>, GaveUp> {
-        let mut facts: Vec<Fact> = reach(k, st, l, start, candidates.clone())?
+        let mut facts: Vec<Fact> = reach(k, st, l, start, &candidates)?
             .into_iter()
             .map(|f| f.normal(k, st, l))
             .collect();
