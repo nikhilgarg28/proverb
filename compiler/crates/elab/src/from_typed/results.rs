@@ -731,11 +731,11 @@ impl Body<'_> {
     /// the rest is the returned value (`core.check.logical-results`).
     pub(super) fn return_results(&mut self, e: &t::Expr) -> R<()> {
         let k = self.leading_results;
-        // a call with the same result: its logical results are this
-        // function's, as the call binds them
-        if let t::ExprKind::Call { .. } = &e.kind
-            && let Some(ret) = self.ret_ty.clone()
-        {
+        // a call with the same result: it binds its logical results to this
+        // function's own names, which the types of its value and its
+        // permissions then name as the signature does
+        if let t::ExprKind::Call { .. } = &e.kind {
+            self.call_results = self.logical_results.clone();
             let r = self.rval(e)?;
             if self.ended() {
                 return Ok(());
@@ -750,7 +750,7 @@ impl Body<'_> {
                     t: self.id(&c::TmTree::Var { x }),
                 })
                 .collect();
-            let ty = self.at_given_results(ret);
+            let ty = self.ty(e)?;
             let x = self.temp(ty.clone());
             self.write_at(e.node, c::Place::Loc { x: x.clone() }, r);
             let o = if self.copy(&ty) {

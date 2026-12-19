@@ -242,8 +242,14 @@ pub struct FnSig {
     pub visibility_file: FileId,
     /// the generic parameters in scope: an `impl`'s, then the function's
     pub generics: Vec<Generic>,
-    /// Opaque logical results of sealed, trusted std declarations.
+    /// Logical results, `-> (k: Lifetime, x: Ref<k, T>)`: named results
+    /// of an opaque logical type, or of a logical associated type of the
+    /// trait the function is a member of (`k: Self::Key`).
     pub logical_results: Vec<Generic>,
+    /// The type of each logical result that is not an opaque index
+    /// (`Self::Key`), in the same order; `None` for an opaque one.
+    #[serde(default)]
+    pub logical_result_tys: Vec<Option<Ty>>,
     /// The type each logical parameter in `generics` is a value of, its
     /// first bound (`p: Prop`), in the same order; `None` for others.
     #[serde(default)]
@@ -2392,6 +2398,44 @@ fn logical_bound(reader: &Reader<'_>, mut def: Def) -> bool {
     }
 }
 
+/// Whether `Self::Name`, written in a member of trait `id`, names an
+/// associated type the trait declares `Logical`: a value of it is a
+/// logical value (`type Key: Logical`).
+fn logical_member<'r>(reader: &Reader<'r>, file: FileId, id: ItemId, path: Node<'r>) -> bool {
+    let segments: Vec<Node<'r>> = path.children().filter(|s| s.kind() == K::PathSeg).collect();
+    let [receiver, member] = segments[..] else {
+        return false;
+    };
+    let named = |seg: Node<'r>| -> Option<Node<'r>> {
+        seg.children()
+            .find(|c| matches!(c.kind(), K::Ident | K::SelfUpper))
+    };
+    let (Some(receiver), Some(member)) = (named(receiver), named(member)) else {
+        return false;
+    };
+    if reader.def(file, receiver.index()) != Some(Def::SelfType) {
+        return false;
+    }
+    let name = member.text(reader.text(file));
+    let item = reader.item(id);
+    let decl = reader.node(item.file, item.node);
+    let trait_text = reader.text(item.file);
+    decl.child(K::ItemList)
+        .into_iter()
+        .flat_map(|l| l.children())
+        .filter(|m| m.kind() == K::TypeItem)
+        .filter(|m| m.child(K::Ident).is_some_and(|t| t.text(trait_text) == name))
+        .flat_map(|m| m.child(K::Bounds).into_iter().flat_map(|b| b.children()))
+        .filter(|b| b.kind() == K::Bound && b.child(K::Question).is_none())
+        .any(|b| {
+            let def = b
+                .child(K::PathType)
+                .and_then(last_segment)
+                .and_then(|t| reader.def(item.file, t.index()));
+            std_name(def).is_some_and(|(n, _, _)| n == "Logical")
+        })
+}
+
 fn opaque_index_type(reader: &Reader<'_>, mut def: Def) -> Option<ItemId> {
     let mut seen = Vec::new();
     while let Def::Item(id) = def {
@@ -4040,6 +4084,9 @@ fn merge(
                 for t in f.logical_tys.iter_mut().flatten() {
                     *t = mv(*t);
                 }
+                for t in f.logical_result_tys.iter_mut().flatten() {
+                    *t = mv(*t);
+                }
                 for b in &mut f.bounds {
                     b.receiver = mv(b.receiver);
                     for t in &mut b.arguments {
@@ -4461,22 +4508,42 @@ fn function(
             }
         }
     }
-    // a named result of an opaque logical type is a logical result of the
-    // signature (`fn.result.logical`), whether the function has a body or not
     let mut logical_results = Vec::new();
-    if let Some(named) = n.child(K::Ret).and_then(|ret| ret.child(K::NamedRet)) {
+    // the written type of each logical result that is a member of the
+    // trait (`Self::Key`), read once the signature's lowering is set up
+    let mut member_results: Vec<Option<Node<'_>>> = Vec::new();
+    // a named result of an opaque, copyable logical type (a key such as
+    // `Lifetime`), or of a logical associated type of the trait the
+    // function is a member of (`k: Self::Key`), is a logical result of a
+    // run-time function, which later results' types may name
+    // (`fn.result.logical`), whether the function has a body or not; every
+    // result of a logic function is logical
+    if n.child(K::Logic).is_none()
+        && let Some(named) = n.child(K::Ret).and_then(|ret| ret.child(K::NamedRet))
+    {
         for parameter in named.children().filter(|c| c.kind() == K::Param) {
-            if let Some(name) = parameter.child(K::Ident)
-                && let Some(ty) = parameter.child(K::PathType)
-                && let Some(def) =
-                    last_segment(ty).and_then(|token| reader.def(file, token.index()))
-                && let Some(opaque) = opaque_index_type(reader, def)
-            {
+            let Some(name) = parameter.child(K::Ident) else {
+                continue;
+            };
+            let Some(ty) = parameter.child(K::PathType) else {
+                continue;
+            };
+            let def = last_segment(ty).and_then(|token| reader.def(file, token.index()));
+            let opaque = def
+                .and_then(|def| opaque_index_type(reader, def))
+                .filter(|&opaque| declared_class(reader, opaque).copy);
+            let member = opaque.is_none()
+                && matches!(def, Some(Def::Member))
+                && trait_context
+                    .as_ref()
+                    .is_some_and(|app| logical_member(reader, file, app.interface, ty));
+            if opaque.is_some() || member {
+                member_results.push(member.then_some(ty));
                 logical_results.push(Generic {
                     decl: name.index(),
                     name: name.text(text).to_owned(),
                     kind: GenericKind::Logical,
-                    opaque_index: Some(opaque),
+                    opaque_index: opaque,
                     maybe_linear: false,
                     copy: true,
                     logical: false,
@@ -4714,6 +4781,10 @@ fn function(
         })
         .collect();
     let logical_tys = logical_tys(&mut lower, file, &generics);
+    let logical_result_tys = member_results
+        .into_iter()
+        .map(|ty| ty.map(|ty| lower.ty(ty)))
+        .collect();
     let id = FnId(sigs.fns.unrecorded().len() as u32);
     sigs.fns.push(FnSig {
         inherited_generics: outer.len(),
@@ -4727,6 +4798,7 @@ fn function(
         visibility_file: file,
         generics,
         logical_results,
+        logical_result_tys,
         logical_tys,
         receiver,
         written_receiver,

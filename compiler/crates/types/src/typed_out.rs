@@ -1508,11 +1508,14 @@ impl<'a> Emit<'a> {
         let mut logical = Vec::new();
         params.retain(|(name, _)| !f.logical_results.iter().any(|g| g.decl == name.index()));
         self.components = vec![params.iter().map(|(name, _)| name.index()).collect()];
-        for g in &f.logical_results {
-            let Some(item) = g.opaque_index else {
-                return unsupported(decl, "a logical result that is not an index");
+        for (j, g) in f.logical_results.iter().enumerate() {
+            let ty = match (g.opaque_index, f.logical_result_tys.get(j).copied().flatten()) {
+                (Some(item), _) => self.opaque_ty(decl, item)?,
+                (None, Some(ty)) => self.ty(decl, ty)?,
+                (None, None) => {
+                    return unsupported(decl, "a logical result that is not an index");
+                }
             };
-            let ty = self.opaque_ty(decl, item)?;
             let token = self.node(g.decl);
             logical.push(self.declare(token, &g.name, ty, false));
         }

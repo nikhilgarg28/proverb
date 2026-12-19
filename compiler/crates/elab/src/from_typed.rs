@@ -494,7 +494,6 @@ fn impl_indices(d: &t::TypedDecl, i: &t::ImplDecl) -> Vec<String> {
     };
     i.indices
         .iter()
-        .filter(|q| !q.opaque)
         .filter(|q| {
             indices.iter().any(|&id| {
                 matches!(d.term(id).kind, t::ExprKind::Local(l)
@@ -1913,7 +1912,49 @@ fn elaborate_with_reads(
             };
             let interface = match iface {
                 Some(i) => i.family(),
-                None => trivial_interface(1 + tr.type_params.len() + tr.assocs.len()),
+                None => {
+                    // `Self`'s and the parameters' models are types; an
+                    // associated type with its own logical parameters is a
+                    // family over them (`gen.assoc`), an index of the type
+                    // `Self::N` read as `N`'s binder
+                    let first = 1 + tr.type_params.len();
+                    let mut domains = vec![c::TmTree::Sort { u: 1 }; first];
+                    for (j, a) in tr.assocs.iter().enumerate() {
+                        let q = first + j;
+                        let indices = tr
+                            .assoc_decls
+                            .iter()
+                            .find(|x| x.name == *a)
+                            .map(|x| x.indices.clone())
+                            .unwrap_or_default();
+                        let mut over = Vec::with_capacity(indices.len());
+                        for (m, (_, ty)) in indices.iter().enumerate() {
+                            let own = match tys.d.ty(*ty) {
+                                t::Ty::Assoc { name, args, .. }
+                                    if matches!(
+                                        args.first().map(|a| tys.d.ty(*a)),
+                                        Some(t::Ty::Param(x)) if x == "Self"
+                                    ) =>
+                                {
+                                    tr.assocs.iter().position(|b| b == name)
+                                }
+                                _ => None,
+                            };
+                            over.push(match own {
+                                Some(p) if p + first < q => c::TmTree::Bound {
+                                    i: (q - 1 - (p + first) + m) as u32,
+                                },
+                                _ => tys.logical_type(d.node, *ty)?,
+                            });
+                        }
+                        domains.push(
+                            over.into_iter()
+                                .rev()
+                                .fold(c::TmTree::Sort { u: 1 }, |body, dom| c::tree::pi(dom, body)),
+                        );
+                    }
+                    trivial_interface(domains)
+                }
             };
             let interface = c::tree::id(st, &interface);
             let mut assoc_bounds = Vec::new();
@@ -1960,9 +2001,20 @@ fn elaborate_with_reads(
                     .filter(|a| a.copy)
                     .map(|a| a.name.clone())
                     .collect(),
-                // the typed tree does not carry an associated type's logical
-                // parameters yet
-                assoc_params: vec![],
+                // an associated type's own logical parameters (`gen.assoc`)
+                assoc_params: tr
+                    .assoc_decls
+                    .iter()
+                    .filter(|a| !a.indices.is_empty())
+                    .map(|a| {
+                        let params = a
+                            .indices
+                            .iter()
+                            .map(|(x, ty)| Ok((x.clone(), tys.ty(st, d.node, *ty)?)))
+                            .collect::<R<Vec<_>>>()?;
+                        Ok((a.name.clone(), params))
+                    })
+                    .collect::<R<_>>()?,
                 members: vec![],
                 defaults: vec![],
             };
@@ -2010,6 +2062,23 @@ fn elaborate_with_reads(
                 .iter()
                 .map(|(n, t)| Ok((n.clone(), tys.ty(st, d.node, *t)?)))
                 .collect::<R<Vec<_>>>()?;
+            // an associated type with its own logical parameters: its value
+            // over them, by the names its definition binds (`gen.assoc`)
+            let mut assoc_binders = Vec::new();
+            for a in &i.assoc_values {
+                let over = Types {
+                    locals: Some(&a.locals),
+                    ..tys
+                };
+                assoc_tys.push((a.name.clone(), over.ty(st, d.node, a.value)?));
+                assoc_binders.push((
+                    a.name.clone(),
+                    a.indices
+                        .iter()
+                        .map(|l| a.locals[l.0 as usize].name.clone())
+                        .collect(),
+                ));
+            }
             if let Some(iface) = env.interfaces.get(path) {
                 for (n, m) in iface.assocs.iter().zip(models) {
                     if !assoc_tys.iter().any(|(a, _)| a == n) {
@@ -2047,7 +2116,7 @@ fn elaborate_with_reads(
                     .map(|t| tys.ty(st, d.node, *t))
                     .collect::<R<Vec<_>>>()?,
                 assoc_tys,
-                assoc_binders: vec![],
+                assoc_binders,
                 members: i
                     .members
                     .iter()
@@ -2251,11 +2320,14 @@ fn build_interface(
 /// receiver, the trait's arguments and its associated types (`arity` in
 /// all), every interface is `PUnit`, and every implementation's witness is
 /// its one value (`TraitDecl.dictTy`).
-fn trivial_interface(arity: usize) -> c::TmTree {
-    (0..arity).fold(c::tree::c("PUnit", &[1]), |body, _| c::TmTree::Lam {
-        domain: Box::new(c::TmTree::Sort { u: 1 }),
-        body: Box::new(body),
-    })
+fn trivial_interface(domains: Vec<c::TmTree>) -> c::TmTree {
+    domains
+        .into_iter()
+        .rev()
+        .fold(c::tree::c("PUnit", &[1]), |body, domain| c::TmTree::Lam {
+            domain: Box::new(domain),
+            body: Box::new(body),
+        })
 }
 
 /// Where the statements of one elaborated function come from: its file,
@@ -3558,6 +3630,9 @@ struct Types<'a> {
     env: &'a Env,
     d: &'a t::TypedDecl,
     reads: Option<&'a live::Reads>,
+    /// The locals index terms read in place of the declaration's: an
+    /// associated type's value reads its own indices (`t::AssocValue`).
+    locals: Option<&'a [t::LocalDecl]>,
 }
 
 impl<'a> Types<'a> {
@@ -3567,6 +3642,7 @@ impl<'a> Types<'a> {
             env,
             d,
             reads: None,
+            locals: None,
         }
     }
 
@@ -3749,6 +3825,14 @@ impl Types<'_> {
         let e = self.d.term(id);
         if let t::ExprKind::Lit(lit) = &e.kind {
             return self.lit_at(e.node, e.ty, lit);
+        }
+        if let (Some(locals), t::ExprKind::Local(l)) = (self.locals, &e.kind) {
+            return match locals.get(l.0 as usize) {
+                Some(local) => Ok(c::TmTree::Var {
+                    x: local.name.clone(),
+                }),
+                None => unsupported(node, "an index term outside a parameter's scope"),
+            };
         }
         let t::ExprKind::Local(l) = self.d.term(id).kind else {
             // a call's logical argument that is no name (`R::empty()`):
