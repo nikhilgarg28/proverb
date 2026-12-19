@@ -1,0 +1,10 @@
+//~ question: Is a ghost set over a runtime type parameter rejected at the declaration unless the parameter is `Plain`?
+//~ spec: logic.store
+//~ rfc: 0085
+
+struct Seen<T> {
+    last: T,
+    seen: Snap<Set<T>>, //~ error[P0291]: `Set<T>` is not storable
+}
+
+fn main() {}

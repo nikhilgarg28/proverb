@@ -178,7 +178,7 @@ logic fn same<T: Logical + Store>(a: T, b: T, h: @(Val::of(a) === Val::of(b))) -
   holds a `Val`, a `Grant`, and a `Box`. `Val -> Prop`, `Set<Val>`,
   `Set<Option<Val>>`, `(Nat -> Val) -> bool`, `F<Val>` for
   `struct F<T> { f: T -> Nat }`, and `Set<Snap<Box<u32>>>` are not
-  storable. A trait value type is neither plain nor storable, for now (Q5).
+  storable. A trait value type is not plain, and whether it is storable is Q5.
 - **The kernel checks storability.** The kernel cannot run a structural
   check on types that proofs compute, for example by recursion into a
   universe. So `Plain` and `Store` are kernel predicates on the first
@@ -198,11 +198,22 @@ logic fn same<T: Logical + Store>(a: T, b: T, h: @(Val::of(a) === Val::of(b))) -
   The compiler's class check builds these proofs, and the kernel checks
   them. A bound `T: Store` is a hypothesis `Store(T)`.
 
-Memory's operations are generic over a runtime `T` whose snapshot is
-storable (`Snap<T>: Store`), written `T: Store`. So are the Heap's
-`Grant<T, a, f>`, `Box<T>` and `Vec<T>`, and RFC 0082 requires each Corp's
-stake to be storable (`type Stake: Charter + Store`), so that values
-holding its Shares are storable. Everything else about `Val` is ordinary.
+- **Every runtime type is storable by construction.** A runtime type can
+  fail to be storable only through a ghost field (a logical, `Snap`, proof
+  or `Phantom` part). So a runtime struct or enum is checked once, where
+  it is declared: each ghost field's type must be storable, given that
+  every type parameter of the declaration is storable. Otherwise the field
+  is rejected (P0291). A ghost set or function over a type parameter
+  therefore needs `T: Plain` on that declaration, and on nothing else.
+  The kernel gives every runtime type parameter an implicit hypothesis
+  `Store(T)`, which the class check discharges at each instantiation, and
+  that always succeeds because of the declaration rule.
+
+Memory's operations, the Heap's `Grant<T, a, f>`, `Box<T>` and `Vec<T>`
+need storable values and so take any runtime `T` with no bound. Code
+generic over them writes nothing either (`litmus/foundation/store-generic-heap.accept.prvb`).
+RFC 0082 requires each Corp's stake to be storable (`type Stake: Charter +
+Store`), so a Corp author sees `Store` there. Everything else about `Val` is ordinary.
 It is small, so `Option<Val>`, `Share<HeapStake, ..>` and `Mem` are
 ordinary types and ordinary generic arguments. RFC 0082's Heap keeps its
 one stake type, which holds each cell's `Val`. A retype (transmute) needs
@@ -268,10 +279,16 @@ keeps the same facts (`ghost`, `copyable` and the holdings).
 
 ### The cost
 
-Code generic over the heap's types writes `T: Store`, as it writes
-`T: Copy`. A value whose logical part is a predicate over values that hold
-heap permissions cannot be stored, for example a struct with a logical
-field `seen: Set<Snap<Box<u32>>>`. A predicate over the values' models,
+Users write neither class in ordinary code, generic code included. Three
+places see them:
+- a Corp's stake type, which must be storable;
+- a generic runtime type with a ghost set or function over its own
+  parameter, which writes `T: Plain` there;
+- `foundation`'s memory internals.
+
+A runtime type cannot have a ghost field that is a predicate over values
+that hold heap permissions, for example `seen: Snap<Set<Snap<Box<u32>>>>`.
+The error is at that field. A predicate over the values' models,
 such as `Set<u32>`, is fine. The same limit holds in Lean, where memory at
 one universe level cannot hold predicates over itself. Iris lifts it with
 step-indexing, a different logic.
@@ -282,7 +299,7 @@ step-indexing, a different logic.
 |---|---|
 | `mod.foundation.basics` | `litmus/foundation/basics-one-declaration.accept.prvb`, `litmus/foundation/basics-one-declaration-overlap.reject.prvb` |
 | `logic.val` | `litmus/foundation/val-private.reject.prvb`, `litmus/foundation/store-grant.accept.prvb`, `litmus/foundation/store-set-of-grants.reject.prvb` |
-| `logic.store` | `litmus/foundation/store-grant.accept.prvb`, `litmus/foundation/store-set-of-grants.reject.prvb`, `litmus/foundation/store-set-of-option.reject.prvb`, `litmus/foundation/store-higher-order.reject.prvb`, `litmus/foundation/store-plain-domain.accept.prvb`, `litmus/foundation/store-domain-argument.reject.prvb`, `litmus/foundation/store-domain-argument.accept.prvb`, `litmus/foundation/store-generic-domain.reject.prvb`, `litmus/foundation/store-generic-plain.accept.prvb`, `litmus/foundation/store-prop-field.accept.prvb`, `litmus/foundation/store-bound-at-call.reject.prvb`, `litmus/foundation/store-by-hand.reject.prvb` |
+| `logic.store` | `litmus/foundation/store-grant.accept.prvb`, `litmus/foundation/store-set-of-grants.reject.prvb`, `litmus/foundation/store-set-of-option.reject.prvb`, `litmus/foundation/store-higher-order.reject.prvb`, `litmus/foundation/store-plain-domain.accept.prvb`, `litmus/foundation/store-domain-argument.reject.prvb`, `litmus/foundation/store-domain-argument.accept.prvb`, `litmus/foundation/store-generic-domain.reject.prvb`, `litmus/foundation/store-generic-plain.accept.prvb`, `litmus/foundation/store-prop-field.accept.prvb`, `litmus/foundation/store-bound-at-call.reject.prvb`, `litmus/foundation/store-by-hand.reject.prvb`, `litmus/foundation/store-generic-heap.accept.prvb`, `litmus/foundation/store-runtime-ghost-field.reject.prvb`, `litmus/foundation/store-runtime-ghost-generic.reject.prvb`, `litmus/foundation/store-runtime-ghost-plain.accept.prvb` |
 
 One new code: P0291 (a type that is not storable where `Store` is needed,
 or `Plain` or `Store` named by an `impl` or a `derive`), planned.
@@ -306,7 +323,7 @@ shown here.
 | `core.sound.trusted` | The trusted rules are those of `foundation` and `std`. `design/TRUST.md` names their new home, `Share` (its `Deed` entry is stale since PR 305) and `trusted.val-encoding` (`Val::of_inj` and the closure facts). `assumed.logic` names the model with the extra inaccessible. |
 | `mach.model`, `mach.value` (RFC 0082) | A ghost record is a `Rec`: the encoding of the value's snapshot, whether it is copyable, and the Shares it holds. Typed memory's operations take `T: Store`. |
 | `corp.trait` (RFC 0082) | `type Stake: Charter + Store`. |
-| `heap.grant` (RFC 0082) | `Grant<T: ?Discard + Store, ..>`, and the Heap's `init` and `take` with it. |
+| `heap.grant` (RFC 0082) | `Grant<T, a, f>`'s value type is storable by the implicit `Store(T)` of every runtime type parameter; no bound is written. |
 
 ## Interactions
 
@@ -359,8 +376,8 @@ shown here.
 ## Unresolved questions
 
 - Q1 (which basics move), Q2 (the spelling of `Val`, `Plain` and `Store`)
-  Q4 (whether `Store` is written or implied on type parameters) and Q5
-  (whether trait values can be storable) are in
+  Q4 (storability by construction, so user code writes no bound) and Q5
+  (storable trait values) are in
   [issues/foundation-basics.md](../../issues/foundation-basics.md), with
   recommendations. Q3 (how the Heap keeps its stakes small) is decided.
 - Build order. The move needs only Q1.

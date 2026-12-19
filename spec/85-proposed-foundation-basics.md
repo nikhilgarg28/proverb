@@ -83,7 +83,8 @@ computed, and the decision sees through private fields.
   be storable, and every other parameter must be storable. A type is plain
   when every argument is plain and its declaration mentions `Val` only
   through its parameters.
-- A trait value type is neither plain nor storable.
+- A trait value type is not plain. It is storable when every type it may
+  hide is a runtime type (issue Q5).
 
 `Plain` and `Store` are also predicates of the kernel's prelude over the
 first universe. A bound `T: Store` is a hypothesis `Store(T)`, and the
@@ -96,11 +97,21 @@ plain when `A` is; and, for each inductive declaration the kernel admits,
 the facts the kernel computes from its constructors' argument types by the
 rules above. They are part of `trusted.val-encoding`.
 
+Every runtime type is storable by construction. Where a runtime struct or
+enum is declared, each of its logical, snapshot, proof and `Phantom`
+fields must have a storable type, given that each of the declaration's
+type parameters is storable. Otherwise the field is rejected (P0291). So a
+ghost set or function over a type parameter needs that parameter bounded
+by `Plain` in that declaration. The kernel gives every type parameter of
+a runtime declaration the hypothesis `Store(T)`, and the class check
+discharges it at each instantiation by a runtime type.
+
 Where `Store` is needed and the type is not storable, including at a call
 that instantiates a parameter bounded by `Store`, the program is rejected
 at the type (P0291). So `Val`, `Option<Val>` and `Nat -> Val` are storable
 and not plain, and `Val -> Prop`, `Set<Val>`, `Set<Option<Val>>` and
 `(Nat -> Val) -> bool` are not storable. A runtime type `T` is `Store` when
-`Snap<T>` is. Typed memory's operations (`mach.model`) are generic over
-`T: Store`, so a value whose logical part is a predicate over a type that
-mentions `Val` is never stored.
+`Snap<T>` is, and every runtime type is. Typed memory's operations
+(`mach.model`) take any runtime `T`, with its implicit `Store(T)`, so a
+value whose logical part is a predicate over a type that mentions `Val` is
+never stored.

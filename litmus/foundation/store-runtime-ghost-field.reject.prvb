@@ -1,0 +1,12 @@
+//~ question: Is a runtime type with a ghost set over permission-holding values rejected where it is declared, so every runtime type is storable?
+//~ spec: logic.store
+//~ rfc: 0085
+
+use std::heap::Grant;
+
+struct Tracker<a: Loc> {
+    count: u32,
+    seen: Snap<Set<Snap<Grant<u32, a, 1>>>>, //~ error[P0291]: `Set<Snap<Grant<u32, a, 1>>>` is not storable
+}
+
+fn main() {}

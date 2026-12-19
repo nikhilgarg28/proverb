@@ -1,0 +1,13 @@
+//~ question: Does a generic runtime type with a ghost set over its parameter write `T: Plain` there, and only there?
+//~ spec: logic.store
+//~ rfc: 0085
+
+use std::marker::Plain;
+
+struct Seen<T: Plain> { last: T, seen: Snap<Set<T>> }
+
+fn first<T: Plain>(x: T) -> Seen<T> { Seen { last: x, seen: snap!(Set::empty()) } }
+
+fn main() -> u32 { first(7u32).last }
+
+//~ run: main() => 7

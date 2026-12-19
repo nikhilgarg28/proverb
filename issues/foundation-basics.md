@@ -45,20 +45,28 @@ lemma that its encoding is injective at each storable type.
   already has an interpreter type `Val`, and `GenericRunLitmus.lean` a
   trait `Val`; both are internal to the Lean tree and can be renamed.
   Blocks only naming.
-- **Q4. How code meets `Store`.** Recommended: written as a bound where
-  it is needed, as `T: Copy` is (`Grant<T: Store, ..>`, `Box<T: Store>`,
-  and code generic over them). Alternative: implied on every type
-  parameter, as Rust's `Sized` is, with an opt-out. The implied form makes
-  `Option<Set<T>>` need `T: Plain` everywhere a set is used, because
-  `Store` does not hold for functions over type parameters. Blocks the
-  build of the Heap's signatures.
-- **Q5. Trait values.** A trait value type is neither plain nor storable
-  for now, so a `Box<dyn ..>`-like value cannot be stored. The exclusion
-  is conservative. The kernel's trait-value type is opaque, with no
-  eliminator (`core.any.kernel`), so it may well be modeled as small or
-  plain, but that needs checking against how its methods see the hidden
-  value. Recommended: leave it out of phase 1 and decide with RFC 0082's
-  later phases. Blocks nothing in phase 1.
+- **Q4. How code meets `Store`.** Recommended (owner's direction,
+  15:23Z: user code should almost never touch it): every runtime type is
+  storable by construction. A runtime type's ghost fields are checked once
+  at its declaration, and every runtime type parameter carries an implicit
+  `Store(T)`, so generic code over `Box<T>` and `Vec<T>` writes nothing.
+  Only Corp stake types, a generic runtime type with a ghost set or
+  function over its own parameter (`T: Plain`), and `foundation`'s
+  internals see the classes. Alternatives: a written bound, as `T: Copy`
+  is; or `Store` implied on every type parameter, logical ones included,
+  which would force `T: Plain` on logic code over sets. Blocks the build
+  of the Heap's signatures.
+- **Q5. Trait values.** A trait value type is a runtime type, so under Q4
+  it must be storable. The first draft excluded it conservatively.
+  Recommended: storable. A runtime trait value hides a runtime type, and
+  the closed runtime types of a program can be enumerated by codes, so
+  the model interprets a trait value as a pair of a code and a value of
+  at most κ₁ elements, which is still at most κ₁. This needs the kernel's
+  hypothesis on runtime parameters to say "a runtime type" (a closure fact
+  per runtime type former), not only `Store`. It is checked in the Lean
+  spike of build step 2 before the RFC is accepted. Alternative: keep
+  trait values unstorable, so a `Box<dyn ..>` cannot be on the heap.
+  Blocks `Box<dyn ..>`.
 
 ## Log
 
@@ -89,3 +97,8 @@ Owner, 15:04Z, asked that `Val` not be user visible: `Val`, `Val::of` and
 `Val::of_inj` are `pub(crate)` in `foundation`, `std` re-exports only
 `Store` and `Plain`, no diagnostic names `Val`, and the litmus examples
 reach `Val` through `Grant`'s snapshot.
+
+Owner, 15:23Z: user code should almost never touch `Store` or `Plain`.
+Q4 now recommends storability by construction (declaration check plus an
+implicit hypothesis on runtime type parameters); Q5 recommends storable
+trait values, to be checked in Lean.
