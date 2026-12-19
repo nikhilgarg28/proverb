@@ -63,7 +63,11 @@ independently of shared numeric representation: `int(w, sign, size)` marks
 whether it is `usize`/`isize`, so `isize` and `i64` on a 64-bit target are
 distinct types (each may have its own implementation of a trait) with one
 layout and the same operations. An integer constant carries the same mark. `char` is a Unicode scalar
-value whose snapshot is a `Nat`. `Lifetime`, `Asset` and `Addr` are logical types
+value whose snapshot is that value, a `Nat`, with the proof that it is at
+most `0x10FFFF`, `PSigma Nat char.fits` for the prelude's named predicate
+`char.fits n := n <= 1114111`, as an integer's snapshot carries its named
+range; a char constant carries a decided proof. Its model is the value,
+the snapshot's first part. `Lifetime`, `Asset` and `Addr` are logical types
 declared in `D` like any other.
 
 r[core.syntax.terms]
@@ -878,7 +882,7 @@ mathematical one. `+`, `-`, `*`, `<<`, negation and a conversion take each
 mode; division and remainder are only proved, since a zero divisor has no
 wrapped result; `&`, `|`, `^` and `>>` are only wrapping, which for them is
 exact. A comparison's result's value is its decider applied to the
-operands' models, a `Bool` that is `true` exactly when the comparison
+operands' models (a `char`'s scalar value), a `Bool` that is `true` exactly when the comparison
 holds (`Nat.ble (a + 1) b` for `a < b` on unsigned operands, `Int.blt a b`
 on signed ones, `Bool.not` of the equality decider for `!=`), and `!` on a
 `bool` is `Bool.not` of its operand, and `&`, `|` and `^` on `bool` are
@@ -907,7 +911,11 @@ holds every value of the source's, signed to unsigned excluded) gives the
 snapshot of the same value, `Int.ofNat x` from unsigned to signed, whose
 fit follows from the source's bound, decided against the target's; a
 proved narrowing conversion from unsigned, or from signed to signed, does
-too, its fit following from its proof parameter. Any other wrapping
+too, its fit following from its proof parameter. A conversion from `char`
+is admitted only to an integer type whose range holds every scalar value,
+only wrapping, and never fails: it gives the snapshot of the char's scalar,
+`Int.ofNat n` to a signed type, whose fit follows from the char's bound,
+decided against the target's. Any other wrapping
 conversion keeps the low `W` bits of the source's two's complement, read
 in the target's signedness: to an unsigned type, the source's bits at the
 wider of the two widths (the prelude's `Int.toBits` for a signed source)

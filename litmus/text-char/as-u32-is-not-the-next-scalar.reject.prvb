@@ -1,0 +1,9 @@
+//~ question: Is `c as u32` some other value than the char's scalar? (No: it is exactly the scalar.)
+//~ spec: core.check.prim
+//~ rfc: 0078
+
+fn code(c: char) -> (r: u32)
+    gives(@(r === c + 1))
+{
+    c as u32 //~ error[P0312]: no fact in scope proves
+}
