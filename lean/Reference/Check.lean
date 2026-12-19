@@ -592,15 +592,35 @@ def scalarModel (t : Ty) : B Ty := do
   | .assoc key .. => if key == model then return t else project
   | _ => return t
 
-/-- A call of the one member of the operator trait that is the language
-item `item`, on operands of these types, each its model
-(`ops.trait.logic`); none when the standard library does not declare the
-trait. -/
+/-- The member of a logical operator trait that its operator calls. -/
+def operatorMember : String → Option String
+  | "logic.partial_equiv" => some "equiv"
+  | "logic.sum" => some "sum"
+  | "logic.difference" => some "difference"
+  | "logic.product" => some "product"
+  | "logic.quotient" => some "quotient"
+  | "logic.remainder" => some "remainder"
+  | "logic.intersection" => some "intersection"
+  | "logic.union" => some "unite"
+  | "logic.symmetric_difference" => some "symmetric_difference"
+  | "logic.shift_left" => some "shift_left"
+  | "logic.shift_right" => some "shift_right"
+  | "logic.complement" => some "complement"
+  | "logic.negation" => some "negation"
+  | _ => none
+
+/-- A call of the member that the operator calls, of the operator trait
+that is the language item `item`, on operands of these types, each its
+model (`ops.trait.logic`); none when the standard library does not
+declare the trait. The member is found by its declared name:
+`PartialEquiv` also declares its laws (`gen.std.logical.laws`), which no
+operator calls. -/
 def logicMember (n : Nat) (item : String) (operands : List Ty) : B (Option Ty) := do
   let w := (← read).w
   let some key := w.lang.get? item | return none
   let some members := w.traitMembers[key]? | return none
-  let #[fid] := members | return none
+  let some member := operatorMember item | return none
+  let some fid := members.find? (fun fid => w.fns[fid]!.name == member) | return none
   let f := w.fns[fid]!
   if f.params.size != operands.length then return none
   let vs ← f.generics.mapM fun _ => fresh

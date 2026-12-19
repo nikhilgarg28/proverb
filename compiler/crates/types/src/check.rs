@@ -2842,6 +2842,21 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// parameter or a projection.
     fn head_of(&mut self, t: Ty) -> Option<crate::logical_access::Constructor> {
         let t = self.shallow(t);
+        // `ModelOf<S<..>>` for a runtime type with its structural model is
+        // that model's own constructor; a replaced model is a projection
+        if let Kind::Associated(tr, _, l) = self.tys.kind(t)
+            && Some(tr) == self.cx.sigs.model_trait
+            && self.tys.len(l) == 1
+        {
+            let carrier = self.shallow(self.tys.at(l, 0));
+            if let Kind::Adt(id, _) = self.tys.kind(carrier)
+                && self.cx.sigs.adts.get(&id).is_some_and(|a| !a.logical)
+                && !crate::projection::replaced_model(self.cx.sigs, &self.tys, carrier)
+            {
+                return Some(crate::logical_access::Constructor::StructuralModel(id.0));
+            }
+            return None;
+        }
         crate::logical_access::Constructor::of(self.tys.kind(t), |l| self.tys.len(l))
     }
 
@@ -3172,15 +3187,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.logic_member(n, item, &[lt, rt])
     }
 
-    /// A call of the one member of the operator trait that is the language
-    /// item `item`, on operands of these types, each its model; `None`
-    /// when the standard library does not declare the trait.
+    /// A call of the member that the operator calls, of the operator trait
+    /// that is the language item `item`, on operands of these types, each
+    /// its model; `None` when the standard library does not declare the
+    /// trait. The member is found by its declared name, as for the other
+    /// members of a language-item trait: `PartialEquiv` also declares its
+    /// laws (`gen.std.logical.laws`), which no operator calls.
     fn logic_member(&mut self, n: Node<'r>, item: &str, operands: &[Ty]) -> Option<Ty> {
         let sigs = self.cx.sigs;
         let interface = self.cx.reader.std().lang_item(item)?;
-        let &[fid] = sigs.traits.get(&interface)?.methods.as_slice() else {
-            return None;
-        };
+        let member = operator_member(item)?;
+        let fid = *sigs
+            .traits
+            .get(&interface)?
+            .methods
+            .iter()
+            .find(|fid| sigs.fns[fid.0 as usize].name == member)?;
         let f = &sigs.fns[fid.0 as usize];
         if f.params.len() != operands.len() {
             return None;
@@ -12308,4 +12330,24 @@ fn split_logical(sigs: &Sigs, b: &TraitApplication) -> (Vec<Ty>, Vec<Ty>) {
         }
     }
     (types, indices)
+}
+
+/// The member of a logical operator trait that its operator calls.
+fn operator_member(item: &str) -> Option<&'static str> {
+    Some(match item {
+        "logic.partial_equiv" => "equiv",
+        "logic.sum" => "sum",
+        "logic.difference" => "difference",
+        "logic.product" => "product",
+        "logic.quotient" => "quotient",
+        "logic.remainder" => "remainder",
+        "logic.intersection" => "intersection",
+        "logic.union" => "unite",
+        "logic.symmetric_difference" => "symmetric_difference",
+        "logic.shift_left" => "shift_left",
+        "logic.shift_right" => "shift_right",
+        "logic.complement" => "complement",
+        "logic.negation" => "negation",
+        _ => return None,
+    })
 }
