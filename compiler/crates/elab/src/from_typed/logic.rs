@@ -112,6 +112,10 @@ pub(super) struct Scope<'s> {
     /// type, the domain of the proposition's binder, over the binders
     /// before it (`logic.prop.forall`).
     inferred: Vec<(t::LocalId, usize, c::TmTree)>,
+    /// The type of each recursive call elaborated so far, which its value,
+    /// a hypothesis, does not show: the call's node, the depth of
+    /// `binders` it stands at, and the fn's result at its arguments.
+    recursive_types: Vec<(t::NodeId, usize, c::TmTree)>,
     /// Oriented equalities active in the continuation, in the order
     /// written (`logic.rewrite.compare`).
     rewrites: Vec<Rewrite>,
@@ -338,6 +342,7 @@ impl<'s> Scope<'s> {
             unnamed: vec![],
             stated: &[],
             inferred: vec![],
+            recursive_types: vec![],
             rewrites: vec![],
         }
     }
@@ -3260,6 +3265,9 @@ impl Types<'_> {
         if !at_impl && !matches!(self.d.term(*p).kind, t::ExprKind::Hole) {
             return self.stated_or_term(*p, s);
         }
+        if let Some((_, depth, ty)) = s.recursive_types.iter().rev().find(|(n, ..)| *n == e.node) {
+            return Ok(super::holes::shift(ty, (s.binders.len() - depth) as u32));
+        }
         match &e.kind {
             t::ExprKind::Call { callee, .. } => self
                 .call_result_at(
@@ -5105,13 +5113,28 @@ impl Types<'_> {
                         || named_local(a) == Some(params[j])
                 })
         });
-        let Some((_, at, _, general)) = found.cloned() else {
+        let Some((_, at, fp, general)) = found.cloned() else {
             return unsupported(e.node, "a recursive call that is not structural");
         };
         let ih = c::TmTree::Bound {
             i: (s.binders.len() - 1 - at) as u32,
         };
         let Some(g) = general else {
+            // every binder is itself, but the matched one is its field
+            let (locals, ret) = (this.locals.clone(), this.ret.clone());
+            let field = named_local(&args[fp]);
+            let vals = locals
+                .iter()
+                .enumerate()
+                .map(|(j, x)| match field {
+                    Some(f) if j == logical + fp => s.local_at(f),
+                    _ => s.local_at(*x),
+                })
+                .collect::<Option<Vec<_>>>();
+            if let Some(vals) = vals {
+                let ty = rebase(&ret, locals.len(), &vals);
+                s.recursive_types.push((e.node, s.binders.len(), ty));
+            }
             return Ok(ih);
         };
         let (locals, domains, logical) = {
@@ -5151,6 +5174,9 @@ impl Types<'_> {
         if vals.len() != locals.len() {
             return unsupported(e.node, "a recursive call with this many proofs");
         }
+        let ret = s.this.as_ref().expect("in a logic fn").ret.clone();
+        let ty = rebase(&ret, vals.len(), &vals);
+        s.recursive_types.push((e.node, s.binders.len(), ty));
         // The hypothesis takes the generalized binders in order.
         let taken = g.iter().map(|&j| vals[j].clone());
         Ok(t_::apps(ih, taken))
