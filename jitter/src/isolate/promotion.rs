@@ -4,7 +4,7 @@ use super::{Operation, Pool, wire};
 use crate::{Bytes, Snapshot};
 use anyhow::{Context, Result, ensure};
 use std::{
-    collections::HashSet,
+    collections::BTreeMap,
     os::unix::net::UnixStream as Socket,
     sync::{Arc, OnceLock},
     time::{Duration, Instant},
@@ -26,7 +26,8 @@ pub struct Promotions {
     pub elapsed_ns: u64,
 }
 enum Message {
-    Ready(String, Bytes),
+    Ready(String, Bytes, Vec<String>),
+    Seal(oneshot::Sender<BTreeMap<String, Vec<String>>>),
     Flush(oneshot::Sender<Promotions>),
     Barrier(oneshot::Sender<()>),
 }
@@ -34,6 +35,7 @@ pub(super) struct Promoter {
     tx: mpsc::Sender<Message>,
     task: tokio::task::JoinHandle<()>,
     failure: Arc<OnceLock<String>>,
+    pub(super) policy: Option<super::base::Policy>,
 }
 impl Drop for Promoter {
     fn drop(&mut self) {
@@ -55,13 +57,13 @@ impl Promoter {
         let failure = Arc::new(OnceLock::new());
         let error = failure.clone();
         let task = tokio::spawn(async move {
-            let mut seen = HashSet::new();
             let mut stats = Promotions::default();
+            let mut dependencies = BTreeMap::new();
             while let Some(message) = rx.recv().await {
                 match message {
-                    Message::Ready(name, bytes) => {
+                    Message::Ready(name, bytes, imports) => {
                         stats.faults += 1;
-                        if seen.contains(&name) {
+                        if dependencies.contains_key(&name) {
                             continue;
                         }
                         let start = Instant::now();
@@ -94,8 +96,12 @@ impl Promoter {
                             break;
                         }
                         stats.elapsed_ns += start.elapsed().as_nanos() as u64;
-                        seen.insert(name.clone());
+                        dependencies.insert(name.clone(), imports);
                         stats.linked.push(name);
+                    }
+                    Message::Seal(reply) => {
+                        let _ = reply.send(dependencies);
+                        break;
                     }
                     Message::Barrier(reply) => {
                         let _ = reply.send(());
@@ -106,7 +112,12 @@ impl Promoter {
                 }
             }
         });
-        Self { tx, task, failure }
+        Self {
+            tx,
+            task,
+            failure,
+            policy: None,
+        }
     }
     fn error(&self) -> anyhow::Error {
         anyhow::anyhow!(
@@ -117,9 +128,22 @@ impl Promoter {
                 .unwrap_or("promotion worker stopped")
         )
     }
-    pub async fn ready(&self, name: String, bytes: Bytes) -> Result<()> {
+    pub fn accepts(&self, name: &str) -> bool {
+        !matches!(&self.policy,Some(super::base::Policy::Only(allowed)) if !allowed.contains(name))
+    }
+    pub async fn seal(&mut self) -> Result<BTreeMap<String, Vec<String>>> {
+        let (tx, rx) = oneshot::channel();
         self.tx
-            .send(Message::Ready(name, bytes))
+            .send(Message::Seal(tx))
+            .await
+            .map_err(|_| self.error())?;
+        let links = rx.await.map_err(|_| self.error())?;
+        (&mut self.task).await?;
+        Ok(links)
+    }
+    pub async fn ready(&self, name: String, bytes: Bytes, imports: Vec<String>) -> Result<()> {
+        self.tx
+            .send(Message::Ready(name, bytes, imports))
             .await
             .map_err(|_| self.error())
     }
@@ -169,6 +193,7 @@ mod tests {
             tx,
             task,
             failure: Default::default(),
+            policy: None,
         };
         promoter.barrier().await.unwrap();
         assert_eq!(Arc::strong_count(&revision), 2);
