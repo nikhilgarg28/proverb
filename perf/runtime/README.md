@@ -1,6 +1,7 @@
 # Runtime comparison
 
 Reproducible single-threaded integer benchmarks. See the
+[idiomatic comparison and optimization decisions](OPPORTUNITIES.md),
 [inlining and loop unrolling milestone](INLINING.md),
 [range and enum experiments](RANGES.md),
 [proof-directed code generation](PROOFS.md), [the CPU and LLVM
