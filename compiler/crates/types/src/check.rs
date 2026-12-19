@@ -34,6 +34,8 @@ use proverb_syntax::{Diagnostic, Kind as K, Node, Source, Span};
 pub(crate) fn written_call_args(n: Node<'_>) -> Option<Node<'_>> {
     if n.kind() == K::MethodCall {
         n.child(K::GenericArgs)
+    } else if matches!(n.kind(), K::BinExpr | K::PrefixExpr | K::AssignExpr) {
+        None // An operand's type arguments belong to the operand.
     } else {
         n.children().find(|n| is_expr(n.kind())).and_then(|callee| {
             if callee.kind() == K::QualifiedExpr {
@@ -7788,6 +7790,20 @@ impl<'c, 'r> Fcx<'c, 'r> {
         receiver: Option<(Ty, Node<'r>)>,
         application: Option<&[Ty]>,
     ) -> Ty {
+        self.call_with_rhs(n, fid, at, args, receiver, application, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn call_with_rhs(
+        &mut self,
+        n: Node<'r>,
+        fid: FnId,
+        at: Node<'r>,
+        args: &[Node<'r>],
+        receiver: Option<(Ty, Node<'r>)>,
+        application: Option<&[Ty]>,
+        checked_rhs: Option<Ty>,
+    ) -> Ty {
         let sigs = self.cx.sigs;
         let f = &sigs.fns[fid.0 as usize];
         // logical code calls no runtime function, whatever its arguments
@@ -7879,7 +7895,23 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.report(d);
         }
         for (&argument, &(name, mode, ty, span, file)) in args.iter().zip(&params) {
-            self.check_parameter_argument(argument, &f.name, (name, mode, ty, span, file));
+            if let Some(rhs) = checked_rhs {
+                debug_assert_eq!(args.len(), 1);
+                self.expect(
+                    argument,
+                    rhs,
+                    Some(&Exp {
+                        ty,
+                        why: Some(Why {
+                            file,
+                            span,
+                            reason: Reason::Param(name),
+                        }),
+                    }),
+                );
+            } else {
+                self.check_parameter_argument(argument, &f.name, (name, mode, ty, span, file));
+            }
         }
         self.unchecked_args(args.get(params.len()..).unwrap_or_default());
         self.record_input_indices(n, f, &targs);
@@ -9559,15 +9591,39 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if !matches!(self.kind(ty), Kind::Param(_) | Kind::Associated(..)) {
             return None;
         }
-        let world = self.cx.reader.std();
-        let found: Vec<(FnId, TraitApplication)> = self
+        let operator_trait = self.cx.reader.std().std_item("ops", interface);
+        let mut found: Vec<(FnId, TraitApplication)> = self
             .bound_methods(ty, name)
             .into_iter()
-            .filter(|(_, bound)| world.is_std_item(bound.interface, "ops", interface))
+            .filter(|(_, bound)| operator_trait == Some(bound.interface))
             .collect();
+        // A single bound gives contextual typing (including literal width).
+        // With multiple bounds, type the RHS once before choosing a member.
+        let mut checked_rhs = None;
+        if found.len() > 1
+            && let [rhs] = args
+        {
+            let actual = self.check(*rhs, None);
+            checked_rhs = Some(actual);
+            // A failed probe must not constrain later candidates.
+            let saved = self.vars.clone();
+            found.retain(|(_, bound)| {
+                let matches = bound
+                    .arguments
+                    .first()
+                    .is_some_and(|&r| self.unify(actual, r));
+                self.vars.clone_from(&saved);
+                matches
+            });
+        }
         let [(member, bound)] = found.as_slice() else {
             let shown = self.show(ty);
-            let message = if found.is_empty() {
+            let rhs_name = checked_rhs.map(|rhs| self.show(rhs));
+            let message = if found.is_empty()
+                && let Some(rhs) = &rhs_name
+            {
+                format!("no declared bound of `{shown}` supplies `{op}` with right operand `{rhs}`")
+            } else if found.is_empty() {
                 format!("no declared bound of `{shown}` is `{interface}`, which `{op}` needs")
             } else {
                 format!("more than one declared bound of `{shown}` supplies `{op}`")
@@ -9577,20 +9633,35 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     .note(format!(
                         "`{op}` on a value of a generic type calls `{name}` of `std::ops::{interface}`"
                     ))
-                    .help(if found.is_empty() {
+                    .help(if found.is_empty() && let Some(rhs) = &rhs_name {
+                        format!("use a supported operand or add the bound `{shown}: {interface}<{rhs}>`")
+                    } else if found.is_empty() {
                         format!("add the bound `{shown}: {interface}`")
                     } else {
-                        format!("call the member with a qualified path, as `<{shown} as {interface}<..>>::{name}`")
+                        format!("specify the operand type or call the member with a qualified path, as `<{shown} as {interface}<..>>::{name}`")
                     }),
             );
-            self.unchecked_args(args);
+            if let Some(rhs) = checked_rhs {
+                let unknown = self.unknown();
+                self.unify(rhs, unknown);
+            } else {
+                self.unchecked_args(args);
+            }
             return Some(self.error_ty());
         };
         let application = std::iter::once(bound.receiver)
             .chain(bound.arguments.iter().copied())
             .collect::<Vec<_>>();
         let member = *member;
-        Some(self.call_signature(n, member, n, args, Some(operand), Some(&application)))
+        Some(self.call_with_rhs(
+            n,
+            member,
+            n,
+            args,
+            Some(operand),
+            Some(&application),
+            checked_rhs,
+        ))
     }
 
     fn no_operator(&mut self, op: &str, span: Span, t: Ty, what: &str) {

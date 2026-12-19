@@ -1,0 +1,1 @@
+fn wrong(c: char) -> (r: u32) gives(@(r === c + 1)) { c as u32 }
