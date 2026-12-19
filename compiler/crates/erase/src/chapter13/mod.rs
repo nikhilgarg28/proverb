@@ -489,7 +489,7 @@ pub fn erase_with(
 
 /// Source publication is a link decision. Neither the kernel nor an
 /// independently lowered body needs the public name of a declaration.
-#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct Foreign {
     /// Canonical names of C functions and their external spellings.

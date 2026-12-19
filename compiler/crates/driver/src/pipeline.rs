@@ -192,6 +192,84 @@ pub(crate) fn report_source(
         eprintln!("{}", proverb_syntax::render_text(&source, d));
     }
 }
+/// Declaration-only products. Body checking and erasure still receive
+/// the current program even when its package interface is unchanged.
+#[derive(Clone)]
+struct PackageInterface {
+    unbound_import: Option<(usize, Span)>,
+    headers: Vec<proverb_c_headers::Probe>,
+    imports: Vec<(String, String)>,
+    foreign: proverb_erase::chapter13::Foreign,
+    main: Option<String>,
+    start: Option<String>,
+    pending_std: std::collections::HashMap<String, (usize, Span)>,
+}
+
+struct InterfaceRevision {
+    target: proverb_target::Target,
+    executable: bool,
+    version: proverb_types::ExportVersion,
+    interface: PackageInterface,
+}
+
+fn package_interface(
+    resolved: &proverb_resolve::Resolved,
+    checked: &proverb_types::Checked,
+    options: &Options,
+    executable: bool,
+) -> Result<PackageInterface> {
+    let unbound_import = referenced_import(resolved);
+    let (headers, errors) = proverb_c_headers::probes(resolved, &checked.sigs, options.target.c);
+    if !errors.is_empty() {
+        for (file, d) in errors {
+            report_source(resolved, file, &d, options.json);
+        }
+        return Err(Failure::reported());
+    }
+    let imports = proverb_c_headers::imports(resolved, &checked.sigs);
+    let foreign = foreign_interface(resolved, &checked.sigs, options.json)?;
+    let main = root_main(resolved, checked)
+        .map(|(id, _)| proverb_types::typed_out::fn_path(resolved, &checked.sigs, id));
+    // std's grant of the roots to the entry (`fn.entry.roots`)
+    let start = resolved
+        .world
+        .lang_item("start")
+        .and_then(|item| checked.sigs.fn_of_item.get(&item))
+        .map(|&id| proverb_types::typed_out::fn_path(resolved, &checked.sigs, id));
+    // Keep pending declarations separate from trusted bindings. Only
+    // executable preparation knows which instances need a runtime body.
+    let mut pending_std = std::collections::HashMap::new();
+    if executable {
+        for (i, f) in checked.sigs.fns.iter().enumerate() {
+            let file = resolved.world.file(f.file);
+            if resolved.world.in_std(file.module)
+                && file
+                    .parsed
+                    .tree
+                    .node(f.node)
+                    .child(proverb_syntax::Kind::Block)
+                    .is_some_and(proverb_resolve::to_come)
+            {
+                let name = proverb_types::typed_out::fn_path(
+                    resolved,
+                    &checked.sigs,
+                    proverb_types::FnId(i as u32),
+                );
+                pending_std.insert(name, (f.file.0 as usize, f.name_span));
+            }
+        }
+    }
+    Ok(PackageInterface {
+        unbound_import,
+        headers,
+        imports,
+        foreign,
+        main,
+        start,
+        pending_std,
+    })
+}
+
 /// Checking an imported signature and its callers does not require a
 /// runtime binding. Keep the declaration site for consumers of executable
 /// code. Unused imports still count towards dependency trust.
@@ -709,6 +787,7 @@ pub fn load(
 pub struct FrontendSession {
     pub(super) modules: ModuleParses,
     roots: Vec<RootSource>,
+    interface: Option<InterfaceRevision>,
     discovery: Option<(proverb_resolve::DeclarationEpoch, Vec<crate::testing::Test>)>,
     locations: Option<(proverb_types::ExportVersion, std::sync::Arc<Vec<Location>>)>,
     resolution: proverb_resolve::ResolutionSession,
@@ -1128,24 +1207,49 @@ pub fn load_in(
     } else {
         vec![]
     };
-    let unbound_import = referenced_import(&resolved);
-    let (headers, errors) = proverb_c_headers::probes(&resolved, &checked.sigs, options.target.c);
-    if !errors.is_empty() {
-        for (file, d) in errors {
-            report_source(&resolved, file, &d, options.json);
-        }
-        return Err(Failure::reported());
+    let executable = options.mode != crate::build_options::Mode::Check || options.test_build;
+    let interface_slot = session.as_mut().map(|(_, state)| &mut state.interface);
+    let previous = interface_slot
+        .as_deref()
+        .and_then(Option::as_ref)
+        .filter(|old| {
+            old.target == options.target
+                && old.executable == executable
+                && !options.verify_incremental
+                && checked.replacements(&old.version).is_some()
+        });
+    let reused = previous.is_some();
+    let interface = if let Some(old) = previous {
+        old.interface.clone()
+    } else {
+        timings.measure("package-interface", || {
+            package_interface(&resolved, &checked, options, executable)
+        })?
+    };
+    if let Some(slot) = interface_slot {
+        timings.reuse(
+            "interface-revisions",
+            usize::from(reused),
+            usize::from(!reused),
+        );
+        // Probes depend on canonicalized directories outside the compiler
+        // revision. Always re-read those inputs when headers are present.
+        *slot = interface.headers.is_empty().then(|| InterfaceRevision {
+            version: checked.export_version(),
+            target: options.target,
+            executable,
+            interface: interface.clone(),
+        });
     }
-    let imports = proverb_c_headers::imports(&resolved, &checked.sigs);
-    let foreign = foreign_interface(&resolved, &checked.sigs, options.json)?;
-    let main = root_main(&resolved, &checked)
-        .map(|(id, _)| proverb_types::typed_out::fn_path(&resolved, &checked.sigs, id));
-    // std's grant of the roots to the entry (`fn.entry.roots`)
-    let start = resolved
-        .world
-        .lang_item("start")
-        .and_then(|item| checked.sigs.fn_of_item.get(&item))
-        .map(|&id| proverb_types::typed_out::fn_path(&resolved, &checked.sigs, id));
+    let PackageInterface {
+        unbound_import,
+        headers,
+        imports,
+        foreign,
+        main,
+        start,
+        pending_std,
+    } = interface;
     let width = options.target.pointer_width.bits();
     // An override was resolved and type checked together with the
     // user package. Elaborate those same trees, including their bodies.
@@ -1170,29 +1274,6 @@ pub fn load_in(
             .as_ref()
             .map_or_else(proverb_core::chapter13::new_store, |l| l.new_store())
     });
-    // Keep pending declarations separate from trusted bindings. Only
-    // executable preparation knows which instances need a runtime body.
-    let mut pending_std = std::collections::HashMap::new();
-    if options.mode != crate::build_options::Mode::Check || options.test_build {
-        for (i, f) in checked.sigs.fns.iter().enumerate() {
-            let file = resolved.world.file(f.file);
-            if resolved.world.in_std(file.module)
-                && file
-                    .parsed
-                    .tree
-                    .node(f.node)
-                    .child(proverb_syntax::Kind::Block)
-                    .is_some_and(proverb_resolve::to_come)
-            {
-                let name = proverb_types::typed_out::fn_path(
-                    &resolved,
-                    &checked.sigs,
-                    proverb_types::FnId(i as u32),
-                );
-                pending_std.insert(name, (f.file.0 as usize, f.name_span));
-            }
-        }
-    }
     let mut trust_origins = std::collections::HashMap::new();
     if options.trust_report.is_some() && library.is_some() {
         for (i, f) in checked.sigs.fns.iter().enumerate() {
