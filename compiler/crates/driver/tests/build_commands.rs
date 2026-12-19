@@ -7022,6 +7022,64 @@ fn chapter13_live_exports_require_current_positions_and_headers() {
 
 #[cfg(feature = "kv")]
 #[test]
+fn chapter13_live_body_splices_survive_module_discovery() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"separate\"\n");
+    w.write(
+        "src/lib.prvb",
+        "mod math;\n#[test] fn report() -> Result<(),u32> { Err(self::math::answer(3u32)) }",
+    );
+    let mut cmd = w.command(&["test", "--session", "--timings", "report"]);
+    cmd.env("PROVERB_KV_DIR", w.0.join("db"));
+    let (mut child, mut request) = live_session(cmd, w.0.join("stderr"));
+    for (i, (body, expected)) in [
+        ("id(x)", 3),
+        ("let y = id(x); if true { 9u32 } else { y }", 9),
+        ("id(x)", 3),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        w.write(
+            "src/math.prvb",
+            format!("pub fn answer(x: u32) -> u32 {{ {body} }}\nfn id(y: u32) -> u32 {{ y }}"),
+        );
+        let (events, done) = request();
+        assert!(
+            events
+                .iter()
+                .any(|e| e["event"] == "finished" && e["code"] == expected),
+            "{events:?}"
+        );
+        if i > 0 {
+            let stages = done["stages"].as_array().unwrap();
+            assert_eq!(revision_counts(stages, "resolved-environment"), [(1, 0); 2]);
+            assert_eq!(revision_counts(stages, "typed-export"), [(1, 1), (3, 1)]);
+            for name in ["resident-bodies", "elaboration-ready", "admission-work"] {
+                let records: Vec<_> = stages.iter().filter(|s| s["stage"] == name).collect();
+                assert_eq!(records.len(), 2);
+                for s in records {
+                    assert_eq!(s["sparse"], true, "{s}");
+                    assert_eq!(
+                        s[if name == "admission-work" {
+                            "body_jobs"
+                        } else {
+                            "visited"
+                        }],
+                        1,
+                        "{s}"
+                    );
+                }
+            }
+        }
+    }
+    drop(request);
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+}
+
+#[cfg(feature = "kv")]
+#[test]
 fn chapter13_live_structural_edits_rebind_calls_and_recheck_obligations() {
     for verify in [false, true] {
         let w = Workspace::new();
@@ -8561,64 +8619,6 @@ fn chapter13_live_projection_checks_shared_selected_roots_and_rejects_bad_unsele
             .any(|s| s["stage"] == "verify-projection")
     );
     assert!(events.iter().any(|e| e["code"] == "P0312"), "{events:?}");
-    drop(request);
-    assert_eq!(child.wait().unwrap().code(), Some(1));
-}
-
-#[cfg(feature = "kv")]
-#[test]
-fn chapter13_live_body_splices_survive_module_discovery() {
-    let w = Workspace::new();
-    fs::create_dir(w.0.join("src")).unwrap();
-    w.write("Proverb.toml", "[package]\nname = \"separate\"\n");
-    w.write(
-        "src/lib.prvb",
-        "mod math;\n#[test] fn report() -> Result<(),u32> { Err(self::math::answer(3u32)) }",
-    );
-    let mut cmd = w.command(&["test", "--session", "--timings", "report"]);
-    cmd.env("PROVERB_KV_DIR", w.0.join("db"));
-    let (mut child, mut request) = live_session(cmd, w.0.join("stderr"));
-    for (i, (body, expected)) in [
-        ("id(x)", 3),
-        ("let y = id(x); if true { 9u32 } else { y }", 9),
-        ("id(x)", 3),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        w.write(
-            "src/math.prvb",
-            format!("pub fn answer(x: u32) -> u32 {{ {body} }}\nfn id(y: u32) -> u32 {{ y }}"),
-        );
-        let (events, done) = request();
-        assert!(
-            events
-                .iter()
-                .any(|e| e["event"] == "finished" && e["code"] == expected),
-            "{events:?}"
-        );
-        if i > 0 {
-            let stages = done["stages"].as_array().unwrap();
-            assert_eq!(revision_counts(stages, "resolved-environment"), [(1, 0); 2]);
-            assert_eq!(revision_counts(stages, "typed-export"), [(1, 1), (3, 1)]);
-            for name in ["resident-bodies", "elaboration-ready", "admission-work"] {
-                let records: Vec<_> = stages.iter().filter(|s| s["stage"] == name).collect();
-                assert_eq!(records.len(), 2);
-                for s in records {
-                    assert_eq!(s["sparse"], true, "{s}");
-                    assert_eq!(
-                        s[if name == "admission-work" {
-                            "body_jobs"
-                        } else {
-                            "visited"
-                        }],
-                        1,
-                        "{s}"
-                    );
-                }
-            }
-        }
-    }
     drop(request);
     assert_eq!(child.wait().unwrap().code(), Some(1));
 }
