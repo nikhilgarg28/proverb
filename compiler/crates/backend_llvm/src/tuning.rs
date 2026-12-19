@@ -190,8 +190,8 @@ pub(super) fn affine_fill(p: &Program, f: &Function, block: &[StmtId]) -> bool {
     };
     if state.as_local().is_none()
         || next != sum
-        || !constant_op(p, mul, Op::Mul, state)
-        || !constant_op(p, add, Op::Add, product)
+        || super::affine::constant(p, mul, Op::Mul, state).is_none()
+        || super::affine::constant(p, add, Op::Add, product).is_none()
     {
         return false;
     }
@@ -246,19 +246,6 @@ pub(super) fn affine_fill(p: &Program, f: &Function, block: &[StmtId]) -> bool {
         }
     }
     store == index.as_local()
-}
-
-fn constant_op(p: &Program, v: &Value, op: Op, source: &Place) -> bool {
-    match v {
-        Value::Prim(actual, Overflow::Wrapping, Operand::Read(src), Operand::U32(_)) => {
-            *actual == op && src == source
-        }
-        Value::Call(callee, args) => {
-            proverb_codegen::wrapping_op(&p.functions[*callee]) == Some(op)
-                && matches!(args.as_slice(), [Arg::Value(Operand::Read(src)), Arg::Value(Operand::U32(_))] if src == source)
-        }
-        _ => false,
-    }
 }
 
 /// On a simple loop marking words with a runtime stride, computing a

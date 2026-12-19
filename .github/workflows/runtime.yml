@@ -33,6 +33,14 @@ jobs:
         run: cargo build -p proverb-driver
       - name: Validate every benchmark configuration
         run: python3 perf/runtime/run.py --proverb compiler/target/debug/proverb --validate-only
+      - name: Assemble x86 experiments and check their answers on capable runners
+        run: |
+          mode=--validate-only
+          for feature in avx2 avx512f avx512bw avx512dq popcnt; do
+            grep -qw "$feature" /proc/cpuinfo || mode=--assemble-only
+          done
+          echo "Checking hand-written assembly with $mode"
+          python3 perf/runtime/proofs/hand.py compiler/target/debug/proverb "$mode"
       - name: Validate range and index probes
         run: python3 perf/runtime/proofs/ranges.py compiler/target/debug/proverb
       - name: Check matched release probes against independent answers

@@ -1,4 +1,4 @@
-"""Score paired broad.py samples, requiring every distribution to qualify."""
+"""Score paired broad.py or hand.py samples, requiring every distribution to qualify."""
 import argparse
 from collections import defaultdict
 import csv
@@ -24,7 +24,7 @@ def comparison(a, b):
 def score(rows, candidate):
     cases = defaultdict(dict)
     for row in rows:
-        if row["split"] == "probe":
+        if row.get("split") == "probe":
             continue
         key = (row["target"], row["case"], int(row["n"]))
         if row["build"] in cases[key]:
@@ -35,7 +35,10 @@ def score(rows, candidate):
     for (target, name, n), builds in sorted(cases.items()):
         lead = close = True
         detail = []
-        for peer in ["rust", "c", "before" if candidate == "proverb" else "proverb"]:
+        peers = ["rust", "c", "before" if candidate == "proverb" else "proverb"]
+        if "hand" in builds and candidate != "hand":
+            peers.append("hand")
+        for peer in peers:
             if peer == "before" and peer not in builds:
                 continue
             ratio, wins, count = comparison(builds[candidate], builds[peer])

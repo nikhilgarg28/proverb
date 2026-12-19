@@ -1,6 +1,7 @@
 # Runtime comparison
 
 Reproducible single-threaded integer benchmarks. See the
+[hand-written assembly comparison and LLVM vector lowering](hand/README.md),
 [34-program comparison, search alternatives and frontend latency](STREAMING.md),
 [expanded suite, holdouts and release build times](BROAD.md),
 [assembly comparison](ASSEMBLY.md),

@@ -9673,6 +9673,93 @@ fn cranelift_cached_caller_observes_changed_wrapping_helper() {
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[test]
+fn llvm_affine_prefix_preserves_both_arrays_carry_tail_and_nonzero_starts() {
+    let w = Workspace::new();
+    let source = r#"
+pub extern fn bench(n: u32) -> u32 {
+    let mut a = [13u32; 1061];
+    let mut b = [17u32; 1061];
+    let mut i = (n % 1050) as usize;
+    let mut x = n;
+    while i < 1043 {
+        x = x.wrapping_mul(214013).wrapping_add(2531011);
+        a[i] = x >> 3;
+        x = x.wrapping_mul(214013).wrapping_add(2531011);
+        b[i] = x >> 31;
+        i = i + 1;
+    }
+    let mut h = x ^ u32::truncate(i);
+    i = 0;
+    while i < 1061 {
+        h = h.wrapping_mul(31).wrapping_add(a[i]);
+        h = h.wrapping_mul(31).wrapping_add(b[i]);
+        i = i + 1;
+    }
+    h
+}
+    "#;
+    let emit = |program: &str, cpu: &str| {
+        w.write("fill.prvb", program);
+        success(w.run(&[
+            "build",
+            "fill.prvb",
+            "--profile=release",
+            "--backend=llvm",
+            "--target-cpu",
+            cpu,
+            "--emit=llvm-ir",
+            "-o",
+            "fill.ll",
+        ]));
+        fs::read_to_string(w.0.join("fill.ll")).unwrap()
+    };
+    let vector = "mul <64 x i32>";
+    assert!(emit(source, "x86-64-v4").contains(vector));
+    assert!(!emit(source, "x86-64").contains(vector));
+    for changed in [
+        source.replacen("214013", "214015", 1),
+        source.replace("b[i] = x", "a[i] = x"),
+        source.replace("i = i + 1;", "i = i.wrapping_add(1);"),
+        source.replace("1043", "1019"),
+        source.replace(">> 31", ">> 32"),
+        source.replace("a[i] = x", "a[0] = n; a[i] = x"),
+    ] {
+        assert!(!emit(&changed, "x86-64-v4").contains(vector), "{changed}");
+    }
+
+    // Execute native code only for the detected CPU. Explicit v4 above
+    // exercises lowering even on a runner that cannot execute AVX-512.
+    let mut program = format!("{source}\nfn main() -> u32 {{\n");
+    for n in [0u32, 1050, 2100, 1, 1023, 1042, 1043, 1049, u32::MAX] {
+        let mut x = n;
+        let start = (n % 1050) as usize;
+        let mut pairs = [(13u32, 17u32); 1061];
+        for (a, b) in pairs.iter_mut().take(1043).skip(start) {
+            x = x.wrapping_mul(214013).wrapping_add(2531011);
+            *a = x >> 3;
+            x = x.wrapping_mul(214013).wrapping_add(2531011);
+            *b = x >> 31;
+        }
+        let mut h = x ^ start.max(1043) as u32;
+        for (a, b) in pairs {
+            h = h.wrapping_mul(31).wrapping_add(a);
+            h = h.wrapping_mul(31).wrapping_add(b);
+        }
+        program.push_str(&format!("if bench({n}u32) != {h}u32 {{ return 1; }}\n"));
+    }
+    program.push_str("0 }");
+    w.write("fill.prvb", program);
+    success(w.run(&[
+        "run",
+        "fill.prvb",
+        "--backend=llvm",
+        "--profile=release",
+        "--target-cpu=native",
+    ]));
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
 fn llvm_array_facts_distinguish_endpoints_and_actual_elements() {
     let w = Workspace::new();
     w.write(
