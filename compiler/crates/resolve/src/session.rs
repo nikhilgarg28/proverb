@@ -100,8 +100,8 @@ impl ResolutionSession {
     pub fn resolve(
         &mut self,
         std: &StdPrefix,
-        sources: Vec<PackageSource>,
-        parsed: Vec<Parsed>,
+        mut sources: Vec<PackageSource>,
+        mut parsed: Vec<Parsed>,
         modules: Vec<Option<ModuleInput>>,
         edges: Vec<CrateEdges>,
         threads: usize,
@@ -126,13 +126,14 @@ impl ResolutionSession {
             && let Some(old) = Arc::get_mut(&mut snapshot.resolved)
             && old.world.files.len() == start + parsed.len()
             && sources
-                .iter()
+                .iter_mut()
                 .flat_map(|s| {
+                    let under = &s.shown_under;
                     s.files
-                        .iter()
-                        .map(move |(path, text)| (&s.shown_under, path, text))
+                        .iter_mut()
+                        .map(move |(path, text)| (under, &*path, text))
                 })
-                .zip(&parsed)
+                .zip(&mut parsed)
                 .enumerate()
                 .all(|(i, ((under, path, text), tree))| {
                     let file = &old.world.files[start + i];
@@ -145,7 +146,9 @@ impl ResolutionSession {
                         return false;
                     }
                     let id = super::FileId((start + i) as u32);
-                    if file.text.len() == text.len() {
+                    if file.text.len() == text.len()
+                        && tree.tree.body_since(&file.parsed.tree).is_none()
+                    {
                         let mark = edits.len();
                         if compatible(&file.parsed, &file.text, tree, text, |node| {
                             edits.push((id, node))
@@ -170,12 +173,12 @@ impl ResolutionSession {
                         // Resolve against the candidate, restoring the previous world
                         // even on a miss. Later files may still invalidate the patch.
                         let file = &mut old.world.files[start + i];
-                        let previous = std::mem::replace(&mut file.parsed, tree.clone());
-                        let source = std::mem::replace(&mut file.text, text.clone());
+                        std::mem::swap(&mut file.parsed, tree);
+                        std::mem::swap(&mut file.text, text);
                         let uses = super::resolve::function_uses(&old.world, id, node);
                         let file = &mut old.world.files[start + i];
-                        file.parsed = previous;
-                        file.text = source;
+                        std::mem::swap(&mut file.parsed, tree);
+                        std::mem::swap(&mut file.text, text);
                         let Some(uses) = uses else { return false };
                         rebound = Some((id, node, uses));
                         movement = Some(change);

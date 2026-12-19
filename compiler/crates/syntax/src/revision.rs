@@ -154,9 +154,13 @@ pub fn reparse_module_at(before: &str, old: &Parsed, after: &str, first: usize) 
         && fresh.index() - 1 == body_node.index() - start
         && fresh.end_index() == replacement.end_index()
         && body_node.end_index() == stop
-        && [body_node, fresh]
-            .into_iter()
-            .all(|n| n.declarations().next().is_none() && !crate::configuration::needs_selection(n))
+        && [body_node, fresh].into_iter().all(|n| {
+            !crate::configuration::needs_selection(n)
+                && !n.subtree().any(|item| {
+                    crate::identity::is_declaration(item.kind())
+                        || matches!(item.kind(), Kind::UseItem | Kind::Vis)
+                })
+        })
     {
         tree.record_body(&old.tree, body_node, next, end as u32);
     }
