@@ -18,6 +18,7 @@ fn-accessor/shared-accessors-generic-records-variant-2.reject.prvb: P0210 P0210
 fn-contract/contract-lookup-order-variant-2.accept.prvb: P0201 P0201 P0201 P0201
 fn-contract/contract-lookup-order-variant-3.reject.prvb: P0201 P0201 P0201 P0201
 fn-contract/contract-lookup-order.accept.prvb: P0201 P0201 P0201 P0201 P0201
+fn-contract/logical-context-own-candidates.reject.prvb: P0230
 fn-contract/logical-context-runtime-candidates-variant-2.reject.prvb: P0219
 fn-contract/logical-requirements-kept.reject.prvb: P0225
 fn-contract/mutable-primitive-requirements-variant-4.reject.prvb: P0210
@@ -82,6 +83,7 @@ logic-facts/conditional-proof-values-variant-10.reject.prvb: P0255
 logic-facts/conditional-proof-values-variant-22.reject.prvb: P0255
 logic-facts/helper-identity-statement-proofs-variant-2.reject.prvb: P0255
 logic-facts/helper-identity-statement-proofs-variant-4.reject.prvb: P0255 P0200
+logic-fn/create-is-not-a-term.reject.prvb: P0230 P0230
 logic-fn/final-semicolon-no-result-variant-2.reject.prvb: P0270 P0200
 logic-fn/final-semicolon-no-result.reject.prvb: P0200
 logic-fn/logical-body-abstract-type.reject.prvb: P0200
@@ -142,9 +144,9 @@ perm-charter/charter-calls-before-erasure-variant-3.reject.prvb: P0200
 perm-charter/charter-calls-before-erasure-variant-4.reject.prvb: P0200
 perm-charter/charter-result-tuples-variant-2.reject.prvb: P0200
 perm-charter/charter-result-tuples-variant-4.reject.prvb: P0200 P0200
-perm-charter/charter-steps-borrow-records-variant-3.reject.prvb: P0202 P0200 P0202 P0200
+perm-charter/charter-steps-borrow-records-variant-3.reject.prvb: P0230 P0230
 perm-charter/charter-steps-borrow-records-variant-4.reject.prvb: P0202
-perm-charter/charter-steps-borrow-records-variant-5.reject.prvb: P0202 P0200 P0200
+perm-charter/charter-steps-borrow-records-variant-5.reject.prvb: P0230 P0200
 perm-charter/charter-steps-construct-records-variant-2.reject.prvb: P0200
 perm-charter/charter-steps-transfer-records-variant-3.reject.prvb: P0200
 perm-charter/generic-charter-records-variant-3.reject.prvb: P0203
