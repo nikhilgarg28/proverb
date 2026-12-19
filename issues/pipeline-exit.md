@@ -17,7 +17,7 @@ Keep the [migration ledger](chapter13-migration-expectations.md) and
 
 ## Gates
 
-- [ ] **M1 — one compiler.** No legacy source path. The driver
+- [x] **M1 — one compiler.** No legacy source path. The driver
   chapter13_rejections and chapter13_runs suites, testkit chapter13_regressions
   and litmus_marks, resolver and typer litmus records and typed coverage
   pass. Zero new losses against recorded main successes. Record new
@@ -29,13 +29,13 @@ Keep the [migration ledger](chapter13-migration-expectations.md) and
   A typed caller can promote a distant job before 100 intervening jobs.
   Filtered live sessions prioritize both roots and their direct helper,
   leave its leaf ordinary and build no identity index on unchanged replay.
-- [ ] **M3 — declaration handoff.** A test observes a changed runtime
+- [x] **M3 — declaration handoff.** A test observes a changed runtime
   function with a direct call elaborated before an unrelated typed export
   finishes. Its callee request reaches scheduling before local elaboration.
   A changed header invalidates provisional work. An unrelated invalid
   function prevents publication. Serial and parallel products agree.
   Retain barriers for complete namespace validation and admission.
-- [ ] **M4 — verified reuse.** A warm no-op checks zero unchanged client
+- [x] **M4 — verified reuse.** A warm no-op checks zero unchanged client
   bodies. A body-only leaf edit preserves the caller check. Signature,
   selected implementation, unfolding and configuration changes invalidate
   affected readers. A fresh process reuses persistent typing and proof
@@ -87,3 +87,20 @@ Record CI and local limitations in the draft PR. No merge.
   chapter13_live_jitter_requests_check_edits_and_recover passed. The
   filtered path checks exactly three erasure pulls and no lookup index
   on warm replay. Scheduling refinements remain optional.
+- M1 closed on 9d2a98758. All 8 rejection, 29 runtime, 98 regression,
+  5 mark, 13 resolution, 54 type and 6 typed tests passed. Lean compared
+  2,390 programs at each width with zero disagreements (133,503 types
+  per width, 1,308 errors at 32 bits and 1,307 at 64). The comparison
+  covers the reference's represented rules only.
+- M3 closed on bfaff16b6. All six live elaboration tests passed,
+  including edited_caller_pulls_its_callee_and_lowers_before_unrelated_export.
+  The fixed driver suite on 9d2a98758 passed 75 build commands including
+  header and position changes, invalid unselected code and current
+  contracts. The scheduler and type suites cover worker-count agreement.
+- M4 closed on 9d2a98758. Five warm tests and the driver KV and live
+  regressions passed. Both modes rechecked zero bodies on both unchanged
+  requests and one per target for all three edits in a 134-function
+  chain. Both completed 70 mixed edits at 18 functions under
+  --verify-incremental with no divergence. Opened equations, selected
+  methods, changed signatures, invalid revisions and restart reuse have
+  dedicated driver regressions.

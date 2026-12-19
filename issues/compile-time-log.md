@@ -1797,3 +1797,34 @@ requests and use the separate warmed directories for comparisons.
 The initial AOT increase did not reproduce. Neither mode showed a
 consistent improvement. Use `--baseline` and `--baseline-sysroot`
 with the same callback workload. Compare the second and later runs.
+
+### Frozen pipeline gate at 9d2a98758
+
+Linux x86-64, release, LLVM 19, two workers. Reproduce with
+`python3 perf/scale.py /path/to/proverb` and the matching sysroot.
+Each row has one cold request and ten warm leaf edits. Report times
+are in milliseconds. The nearest-rank p95 here is the slowest edit.
+Peak driver RSS includes the cold request.
+
+| Functions | Mode | Cold | Warm median | Warm p95 | Peak KiB |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 100 | AOT | 250.30 | 39.86 | 54.65 | 131756 |
+| 100 | Jitter | 294.02 | 48.11 | 938.65 | 132944 |
+| 1,000 | AOT | 333.49 | 60.05 | 74.99 | 152428 |
+| 1,000 | Jitter | 307.29 | 39.54 | 226.57 | 152728 |
+| 10,000 | AOT | 1639.82 | 267.86 | 944.84 | 359280 |
+| 10,000 | Jitter | 1834.61 | 232.64 | 607.84 | 361624 |
+
+All 60 edits rechecked one client body and lowered one instance in
+each of the two targets. The counts hold while time and RSS still grow.
+Parsing the changed file, validating the complete namespace, comparing
+declaration inputs and publishing the runnable image still touch data
+that grows with the program. The high tails warrant repeated samples
+before making latency claims. These sizes compare workloads on one build.
+
+For the grouped proof annotation fix, the small Core control before was
+124.46 ms serial and 104.73 ms automatic. During parallel integration
+tests these rose to 396.43 and 123.61 ms. Repeating alone produced 91.33
+and 67.75 ms. The slowdown did not reproduce. These controls exercise
+Core directly and do not measure the typing change. See perf/log.jsonl
+for the individual runs.
