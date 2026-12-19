@@ -1,4 +1,4 @@
-//~ question: Do deed helpers borrow and forward (a program with `Piece`, `unique`, `join`)?
+//~ question: Do share helpers borrow and forward (a program with `Piece`, `unique`, `join`)?
 //~ spec: perm.deed, fn.contract.modes
 //~ rfc: 0080
 
@@ -43,30 +43,30 @@ logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::joi
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
 
 
-        use std::perm::{Asset, Deed as Permission};
+        use std::perm::{Asset, Share as Permission};
 
         #[attr(Erase)] fn observe<R: ?Discard + Charter>(asset: Asset<R>, value: R)
-            needs(deed: &Permission<R, asset, value>) {}
+            needs(share: &Permission<R, asset, value>) {}
 
         #[attr(Erase)] fn reflexive<R: ?Discard + Charter>(
-            asset: Asset<R>, value: R, deed: &Permission<R, asset, value>
+            asset: Asset<R>, value: R, share: &Permission<R, asset, value>
         ) -> @(value === value) { _ }
 
-        #[attr(Erase)] fn echo<R: ?Discard + Charter>(asset: Asset<R>, value: R, deed: Permission<R, asset, value>)
-            -> Permission<R, asset, value> { deed }
+        #[attr(Erase)] fn echo<R: ?Discard + Charter>(asset: Asset<R>, value: R, share: Permission<R, asset, value>)
+            -> Permission<R, asset, value> { share }
 
         #[attr(Erase)] fn forward<R: ?Discard + Charter>(
-            asset: Asset<R>, other: Asset<R>, value: R, deed: Permission<R, asset, value>
+            asset: Asset<R>, other: Asset<R>, value: R, share: Permission<R, asset, value>
         ) -> Permission<R, asset, value> {
-            observe<R>(asset, value) # (&deed);
-            echo<R>(asset, value, deed)
+            observe<R>(asset, value) # (&share);
+            echo<R>(asset, value, share)
         }
 
         fn main() -> u32 { 42 }
     
-        #[attr(Erase)] fn concrete_forward(asset: Asset<Piece>, value: Piece, deed: Permission<Piece, asset, value>)
+        #[attr(Erase)] fn concrete_forward(asset: Asset<Piece>, value: Piece, share: Permission<Piece, asset, value>)
             -> Permission<Piece, asset, value> {
-            forward<Piece>(asset, asset, value, deed)
+            forward<Piece>(asset, asset, value, share)
         }
         
 

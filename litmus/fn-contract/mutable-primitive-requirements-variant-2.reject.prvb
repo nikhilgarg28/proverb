@@ -41,22 +41,22 @@ logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R:
 logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
     -> @(R::valid(a)) { R::valid_part(a, b, v) }
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
-use std::perm::{Asset, Deed};
+use std::perm::{Asset, Share};
 
-fn inspect<key: Asset<Piece>, e: Piece>(data: u32, held: &mut Deed<Piece, key, e>) -> u32 needs(@(e === Piece::empty())) {
-    let validity = Deed::validate(&held);
+fn inspect<key: Asset<Piece>, e: Piece>(data: u32, held: &mut Share<Piece, key, e>) -> u32 needs(@(e === Piece::empty())) {
+    let validity = Share::validate(&held);
     data
 }
 
 fn forward<key: Asset<Piece>, e: Piece>(data: u32) -> u32
-    needs(@(e === Piece::empty()), held: &mut Deed<Piece, key, e>)
+    needs(@(e === Piece::empty()), held: &mut Share<Piece, key, e>)
 {
     inspect(data, &mut held)
 }
 
 fn main() -> u32 {
-    let (key, deed) = Deed::create(Piece::empty(), Piece::valid_empty());
+    let (key, share) = Share::create(Piece::empty(), Piece::valid_empty());
     let value = forward(42); //~ error[P0224]: the permission is not declared `mut`, so it cannot be lent by `&mut`
-    let validity = Deed::validate(&deed);
+    let validity = Share::validate(&share);
     value
 }

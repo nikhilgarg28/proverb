@@ -1,4 +1,4 @@
-//~ question: Do runtime deed contracts keep owned permissions across loops, and is it rejected when `return data` is written as `break`?
+//~ question: Do runtime share contracts keep owned permissions across loops, and is it rejected when `return data` is written as `break`?
 //~ spec: perm.deed, ops.loop
 //~ rfc: 0080
 
@@ -41,15 +41,15 @@ logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R:
 logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
     -> @(R::valid(a)) { R::valid_part(a, b, v) }
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
-use std::perm::{Asset, Deed};
+use std::perm::{Asset, Share};
 
 fn relay<R: ?Discard + Charter, k: Asset<R>, e: R>(data: u32) -> u32
-    needs(@(e === R::empty()), held: Deed<R, k, e>)
-    gives(Deed<R, k, e>)
+    needs(@(e === R::empty()), held: Share<R, k, e>)
+    gives(Share<R, k, e>)
 {
     let mut again = true;
     while again {
-        let valid = Deed::validate(&held);
+        let valid = Share::validate(&held);
         loop { break; }
         again = false;
         continue;
@@ -57,16 +57,16 @@ fn relay<R: ?Discard + Charter, k: Asset<R>, e: R>(data: u32) -> u32
     loop {
         if data == 42 { break; }
         let carried = held;
-        let valid = Deed::validate(&carried);
+        let valid = Share::validate(&carried);
         break; //~ error[P0310]: a place used after its value is moved out
     }
     data
 }
 
 fn main() -> u32 {
-    let (key, original) = Deed::create(Piece::empty(), Piece::valid_empty());
+    let (key, original) = Share::create(Piece::empty(), Piece::valid_empty());
     let data # returned = relay(42) # (original);
     let later # restored = relay(41) # (returned);
-    let validity = Deed::validate(&restored);
+    let validity = Share::validate(&restored);
     if later == 41 { data } else { 0 }
 }

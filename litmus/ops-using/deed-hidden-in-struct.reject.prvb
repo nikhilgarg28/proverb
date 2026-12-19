@@ -1,4 +1,4 @@
-//~ question: Is a scope's deed rejected when it is hidden in a value that could leave the block?
+//~ question: Is a scope's share rejected when it is hidden in a value that could leave the block?
 //~ spec: core.check.enter.pinned
 
 use std::lifetime::{Alive, Lifetime, Ref};
@@ -7,7 +7,7 @@ struct Stash<k: Lifetime> { r: Ref<k, Set<u32>>, a: Alive(k) }
 
 fn bad(set: &Set<u32>) {
     using<k> set.lend() as r {
-        let s = Stash { r, a: take Alive(k) }; //~ error[P0316]: the scope's deed is never put in a place
+        let s = Stash { r, a: take Alive(k) }; //~ error[P0316]: the scope's share is never put in a place
     }
 }
-//~ if-run: s could carry a reference and a live deed past the end of the hold on set
+//~ if-run: s could carry a reference and a live share past the end of the hold on set

@@ -2,15 +2,15 @@
 //~ spec: perm.rules, perm.asset
 //~ rfc: 0080
 
-use std::perm::{Asset, Charter, Deed as Permission};
+use std::perm::{Asset, Charter, Share as Permission};
 
 #[attr(Erase)] fn create_direct<R: ?Discard + Charter>(value: R, valid: @(R::valid(value))) //~ error[P0200]: the term does not have the expected logical type
-    -> (at: Asset<R>, deed: Permission<R, at, value>) {
+    -> (at: Asset<R>, share: Permission<R, at, value>) {
     Permission::create(value, distinct())
 }
 
 #[attr(Erase)] fn created<R: ?Discard + Charter>(value: R, valid: @(R::valid(value)))
-    -> (at: Asset<R>, deed: Permission<R, at, value>) {
+    -> (at: Asset<R>, share: Permission<R, at, value>) {
     let (first, first_deed) = create_direct<R>(value, valid);
     let (second, second_deed) = Permission::create(value, valid);
     observe<R>(first, value, &first_deed);
@@ -18,7 +18,7 @@ use std::perm::{Asset, Charter, Deed as Permission};
 }
 
 #[attr(Erase)] fn observe<R: ?Discard + Charter>(
-    at: Asset<R>, value: R, deed: &Permission<R, at, value>
+    at: Asset<R>, value: R, share: &Permission<R, at, value>
 ) {}
 
 fn main() -> u32 { 42 }

@@ -1,5 +1,5 @@
 // `mut` on a `needs` entry and on `#` names declares the permission mutable.
-fn lend(n: u32) -> u32 needs(mut own: Deed<Cell>) { n }
+fn lend(n: u32) -> u32 needs(mut own: Share<Cell>) { n }
 fn take() {
     let a # mut r = make();
     let b # (mut r, s) = make();

@@ -1473,8 +1473,8 @@ def indexParameters (w : World) (key name : String) : Array Ty := Id.run do
   return out
 
 /-- `P<..>(e, ..)`: a type of an item written with value indices. Those of
-`Deed` are logical code (`perm.deed`); a type that checking finds is not
-`Deed` keeps its indices unchecked. -/
+`Share` are logical code (`perm.deed`); a type that checking finds is not
+`Share` keeps its indices unchecked. -/
 def valueIndexed (f : SFile) (names : Std.HashMap Nat RDef) (n : Nat) : Bool :=
   f.kind n == "PathType" && (f.child n "ValueArgs").isSome &&
     (match ((f.nodes n).filter (f.kind · == "PathSeg")).back? with
@@ -2142,7 +2142,7 @@ partial def proposition (n : Nat) : B Unit := do
       let exp := if params.size == terms.size then some params[i]! else none
       logical do let _ ← expr terms[i]! exp
     return
-  -- `Deed<C>(asset, stake)`: `asset` is logical code of type `Asset<C>`
+  -- `Share<C>(asset, stake)`: `asset` is logical code of type `Asset<C>`
   -- and `stake` of type `C` (`perm.deed`)
   if valueIndexed f cx.w.files[cx.fi]!.names n then
     -- `@P(e, ..)` of a declared `prop P(p: A, ..)`: each `e` of its
@@ -2171,7 +2171,7 @@ partial def proposition (n : Nat) : B Unit := do
             logical do let _ ← expr terms[i]! exp
           return
     match readTy cx.w (← scope) n, f.child n "ValueArgs" with
-    | .adt "Deed" [c], some args =>
+    | .adt "Share" [c], some args =>
       let asset := match cx.w.lang.get? "asset" with
         | some key => Ty.adt key [c]
         | none => .unknown
@@ -3675,7 +3675,7 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
           | .item key =>
             -- The method table is keyed by the type representation, while
             -- resolution gives us the declaration behind this path.
-            pure (some (if isLang w (.item key) "deed" then "Deed" else key))
+            pure (some (if isLang w (.item key) "share" then "Share" else key))
           | .selfType => match (← read).sig.owner with
             | some (.adt k _) => pure (some k)
             | _ => pure none
@@ -4578,7 +4578,7 @@ private def hasPermissionContract (w : World) (s : FnSig) : Bool := Id.run do
 
 private def hasTypedDeedPort (s : FnSig) : Bool :=
   let isToken : Ty → Bool := fun t => match t with
-    | .adt "Deed" [_] => true
+    | .adt "Share" [_] => true
     | _ => false
   s.params.any (fun p => isToken p.ty) || match s.ret with
     | .tuple parts => parts.any isToken
@@ -5053,7 +5053,7 @@ def checkFn (w : World) (tb : Founded.Tables) (s : FnSig) : Option (Except Strin
   let mut logicBody := false
   if s.logic && !hasPermissionContract w s then
     if block.isSome && hasTypedDeedPort s then
-      return .error "typed deed bodies are checked by the Core reference"
+      return .error "typed share bodies are checked by the Core reference"
     logicBody := true
   let props := signaturePropositions f w.files[s.file]!.names s.node
   if runtime.isNone && props.isEmpty then none

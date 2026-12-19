@@ -41,29 +41,29 @@ logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R:
 logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
     -> @(R::valid(a)) { R::valid_part(a, b, v) }
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
-use std::perm::{Asset, Deed};
+use std::perm::{Asset, Share};
 
 fn choose<R: ?Discard + Charter, key: Asset<R>, e: R>(
     flag: bool,
-    held: &Deed<R, key, e>
+    held: &Share<R, key, e>
 ) -> (chosen: bool) needs(@(e === R::empty())) gives(@(flag === chosen)) {
     if flag {
-        let valid = Deed::validate(&held);
+        let valid = Share::validate(&held);
         true
     } else {
-        let valid = Deed::validate(&held);
+        let valid = Share::validate(&held);
         false
     }
 }
 
 fn confirm<R: ?Discard + Charter, key: Asset<R>, e: R>(
-    expected: bool, chosen: bool, held: &Deed<R, key, e>
+    expected: bool, chosen: bool, held: &Share<R, key, e>
 ) needs(@(e === R::empty()), @(expected === chosen)) {
-    let valid = Deed::validate(&held);
+    let valid = Share::validate(&held);
 }
 
 fn main() -> u32 {
-    let (key, held) = Deed::create(Piece::empty(), Piece::valid_empty());
+    let (key, held) = Share::create(Piece::empty(), Piece::valid_empty());
     let yes # (yes_fact) = choose(true, &held);
     let no # (no_fact) = choose(false, &held);
     confirm(true, yes, &held) # (yes_fact);

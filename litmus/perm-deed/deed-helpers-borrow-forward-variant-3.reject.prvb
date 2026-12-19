@@ -1,25 +1,25 @@
-//~ question: Do deed helpers borrow and forward, and is it rejected when `asset` is written as `other`?
+//~ question: Do share helpers borrow and forward, and is it rejected when `asset` is written as `other`?
 //~ spec: perm.deed, fn.contract.modes
 //~ rfc: 0080
 
 
-        use std::perm::{Asset, Charter, Deed as Permission};
+        use std::perm::{Asset, Charter, Share as Permission};
 
         #[attr(Erase)] fn observe<R: ?Discard + Charter>(asset: Asset<R>, value: R)
-            needs(deed: &Permission<R, asset, value>) {}
+            needs(share: &Permission<R, asset, value>) {}
 
         #[attr(Erase)] fn reflexive<R: ?Discard + Charter>(
-            asset: Asset<R>, value: R, deed: &Permission<R, asset, value>
+            asset: Asset<R>, value: R, share: &Permission<R, asset, value>
         ) -> @(value === value) { _ }
 
-        #[attr(Erase)] fn echo<R: ?Discard + Charter>(asset: Asset<R>, value: R, deed: Permission<R, asset, value>)
-            -> Permission<R, asset, value> { deed }
+        #[attr(Erase)] fn echo<R: ?Discard + Charter>(asset: Asset<R>, value: R, share: Permission<R, asset, value>)
+            -> Permission<R, asset, value> { share }
 
         #[attr(Erase)] fn forward<R: ?Discard + Charter>(
-            asset: Asset<R>, other: Asset<R>, value: R, deed: Permission<R, asset, value>
+            asset: Asset<R>, other: Asset<R>, value: R, share: Permission<R, asset, value>
         ) -> Permission<R, asset, value> {
-            observe<R>(other, value) # (&deed); //~ error[P0224]: no available permission matches the required type and passing mode
-            echo<R>(asset, value, deed)
+            observe<R>(other, value) # (&share); //~ error[P0224]: no available permission matches the required type and passing mode
+            echo<R>(asset, value, share)
         }
 
         fn main() -> u32 { 42 }

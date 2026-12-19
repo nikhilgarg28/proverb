@@ -180,10 +180,10 @@ fn naming_a_function_reads_only_its_declaration() {
 #[test]
 fn permission_indices_precede_fields_and_follow_their_use_site() {
     use proverb_typed::{DeclKind, ExprKind, LocalId, Ty};
-    let source = "use std::perm::{Asset, Charter, Deed};
+    let source = "use std::perm::{Asset, Charter, Share};
         #[derive(!Discard)]
         struct Right<R: ?Discard + Charter, key: Asset<R>, stake: R> {
-            owned: Deed<R, key, stake>,
+            owned: Share<R, key, stake>,
         }
         fn pass<R: ?Discard + Charter>(value: R, at: Asset<R>, right: Right<R, at, value>) -> Right<R, at, value> { right }";
     let resolved = resolve(PackageSource::from_example(source));

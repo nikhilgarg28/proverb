@@ -41,12 +41,12 @@ logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R:
 logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
     -> @(R::valid(a)) { R::valid_part(a, b, v) }
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
-use std::perm::{Asset, Deed};
+use std::perm::{Asset, Share};
 
 #[derive(Phantom, !Discard)]
 struct Right<Carrier: ?Discard> {
     key: Asset<Piece>,
-    e: Piece, et: @(e === Piece::empty()), deed: Deed<Piece, key, e>,
+    e: Piece, et: @(e === Piece::empty()), share: Share<Piece, key, e>,
 }
 
 trait Output { type Value; }
@@ -54,15 +54,15 @@ impl Output for Right<bool> { type Value = u32; }
 impl Output for Right<u32> { type Value = bool; }
 
 #[attr(Erase)] fn inspect(value: &Right<bool>) -> @(Piece::valid(Piece::empty())) {
-    Deed::validate(&value.deed)
+    Share::validate(&value.share)
 }
 
 fn main() -> u32 {
-    let (key, deed) = Deed::create(Piece::empty(), Piece::valid_empty());
-    let right: Right<bool> = Right { e: Piece::empty(), et: _, key, deed };
+    let (key, share) = Share::create(Piece::empty(), Piece::valid_empty());
+    let right: Right<bool> = Right { e: Piece::empty(), et: _, key, share };
     let valid = inspect(&right);
-    let (another, deed) = Deed::create(Piece::empty(), valid);
-    let Right { e, et, key, deed } = right;
+    let (another, share) = Share::create(Piece::empty(), valid);
+    let Right { e, et, key, share } = right;
     let selected: <Right<u32> as Output>::Value = 42; //~ error[P0200]: expected `bool`, found `{integer}`
     42
 }

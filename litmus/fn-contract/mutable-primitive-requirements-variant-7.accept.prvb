@@ -41,19 +41,19 @@ logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R:
 logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
     -> @(R::valid(a)) { R::valid_part(a, b, v) }
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
-use std::perm::{Asset, Deed};
+use std::perm::{Asset, Share};
 #[attr(Erase)] fn from_contract<R: ?Discard + Charter, key: Asset<R>, e: R>() -> @(R::valid(R::empty()))
-    needs(@(e === R::empty()), deed: &mut Deed<R, key, e>) {
-    Deed::validate(&deed)
+    needs(@(e === R::empty()), share: &mut Share<R, key, e>) {
+    Share::validate(&share)
 }
 #[attr(Erase)] fn pass_through<R: ?Discard + Charter, key: Asset<R>, e: R>() -> @(R::valid(R::empty()))
-    needs(@(e === R::empty()), &mut Deed<R, key, e>) {
+    needs(@(e === R::empty()), &mut Share<R, key, e>) {
     from_contract()
 }
 fn main() -> u32 {
-    let (key, mut deed) = Deed::create(Piece::empty(), Piece::valid_empty());
+    let (key, mut share) = Share::create(Piece::empty(), Piece::valid_empty());
     let validity = pass_through();
-    let afterwards = Deed::validate(&deed);
+    let afterwards = Share::validate(&share);
     42
 }
 

@@ -1,23 +1,23 @@
-use std::perm::{Asset, Deed};
+use std::perm::{Asset, Share};
 
 trait CertifyDeed {
     #[attr(Erase)] fn observe<R: ?Discard + Charter, key: Asset<R>, stake: R>(
-        deed: &Deed<R, key, stake>
+        share: &Share<R, key, stake>
     ) -> @(R::valid(stake));
 }
 
 impl CertifyDeed for bool {
     #[attr(Erase)] fn observe<R: ?Discard + Charter, key: Asset<R>, stake: R>(
-        deed: &Deed<R, key, stake>
+        share: &Share<R, key, stake>
     ) -> @(R::valid(stake)) {
-        Deed::validate(&deed)
+        Share::validate(&share)
     }
 }
 
 fn main() -> u32 {
-    let (key, deed) = Deed::create(Piece::empty(), Piece::valid_empty());
+    let (key, share) = Share::create(Piece::empty(), Piece::valid_empty());
     let e: Piece = Piece::empty();
-    let proof = <bool as CertifyDeed>::observe<Piece, key, e>(&deed);
-    let (other, checked) = Deed::create(Piece::empty(), proof);
+    let proof = <bool as CertifyDeed>::observe<Piece, key, e>(&share);
+    let (other, checked) = Share::create(Piece::empty(), proof);
     42
 }

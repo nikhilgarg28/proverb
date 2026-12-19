@@ -41,13 +41,13 @@ logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R:
 logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
     -> @(R::valid(a)) { R::valid_part(a, b, v) }
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
-use std::perm::{Asset, Deed};
+use std::perm::{Asset, Share};
 
 #[attr(Erase)] fn inspect<key: Asset<Piece>, e: Piece>()
-    needs(@(e === Piece::empty()), read: &Deed<Piece, key, e>, write: &mut Deed<Piece, key, e>)
+    needs(@(e === Piece::empty()), read: &Share<Piece, key, e>, write: &mut Share<Piece, key, e>)
 {
-    let first = Deed::validate(&read);
-    let second = Deed::validate(&write);
+    let first = Share::validate(&read);
+    let second = Share::validate(&write);
 }
 
 impl Piece {
@@ -58,13 +58,13 @@ impl Piece {
 }
 
 fn main() -> u32 {
-    let (key, deed) = Deed::create(
+    let (key, share) = Share::create(
         Piece::join(Piece::empty(), Piece::empty()),
         Piece::any_valid(Piece::join(Piece::empty(), Piece::empty()))
     );
-    let (older, mut later) = Deed::split(Piece::empty(), Piece::empty(), deed);
+    let (older, mut later) = Share::split(Piece::empty(), Piece::empty(), share);
     inspect(); //~ error[P0224]: the permission is not declared `mut`, so it cannot be lent by `&mut`
-    let first = Deed::validate(&older);
-    let second = Deed::validate(&later);
+    let first = Share::validate(&older);
+    let second = Share::validate(&later);
     42
 }

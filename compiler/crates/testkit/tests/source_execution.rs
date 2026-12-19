@@ -327,10 +327,10 @@ fn erased_member_calls_select_the_override_or_default() {
             .replace("<bool as CertifyDeed>", "<S as CertifyDeed>")
             + "\nfn main() -> u32 { certify<bool>() }";
         let relay = program.replace(
-            "<bool as CertifyDeed>::observe<Piece, key, e>(&deed)",
-            "certify<bool, Piece, key, e>(&deed)",
+            "<bool as CertifyDeed>::observe<Piece, key, e>(&share)",
+            "certify<bool, Piece, key, e>(&share)",
         ) + include_str!("../../elab/tests/deed-charter-relay.prvb");
-        assert!(relay.contains("certify<bool, Piece, key, e>(&deed)"));
+        assert!(relay.contains("certify<bool, Piece, key, e>(&share)"));
         for call in [program, &generic, &relay] {
             source::compare_with(call, "returns 42", false, |ir| {
                 assert!(ir.functions.iter().all(|f| !f.name.contains("observe")));

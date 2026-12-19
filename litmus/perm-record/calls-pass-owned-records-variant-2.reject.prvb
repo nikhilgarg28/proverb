@@ -1,4 +1,4 @@
-//~ question: Do ordinary calls pass and return owned deed records, and is it rejected when `new_deed` is written as `old_deed`?
+//~ question: Do ordinary calls pass and return owned share records, and is it rejected when `new_deed` is written as `old_deed`?
 //~ spec: perm.record, fn.contract.modes
 //~ rfc: 0080
 
@@ -41,22 +41,22 @@ logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R:
 logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
     -> @(R::valid(a)) { R::valid_part(a, b, v) }
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
-use std::perm::{Asset, Deed};
+use std::perm::{Asset, Share};
 
 #[derive(!Discard)]
 struct Wrapped {
     value: Piece,
     asset: Asset<Piece>,
-    owned: Deed<Piece, asset, value>,
+    owned: Share<Piece, asset, value>,
     number: u32,
 }
 
 logic fn same_asset(at: Asset<Piece>) -> @(at === at) { _ }
 
 fn use_record<e: Piece>(asset: Asset<Piece>, requested: Asset<Piece>, same: @(asset === requested),
-              owned: Deed<Piece, asset, e>, number: u32) -> u32 needs(empty: @(e === Piece::empty())) {
+              owned: Share<Piece, asset, e>, number: u32) -> u32 needs(empty: @(e === Piece::empty())) {
     let v: Piece = Piece::empty();
-    let moved: Deed<Piece, requested, v> = owned by (same, empty);
+    let moved: Share<Piece, requested, v> = owned by (same, empty);
     let wrapped = Wrapped { value: Piece::empty(), asset: requested, owned: moved, number };
     let forwarded = forward_record(wrapped);
     let replaced = replace_record(forwarded, 42);
@@ -65,8 +65,8 @@ fn use_record<e: Piece>(asset: Asset<Piece>, requested: Asset<Piece>, same: @(as
 
 fn read_record(record: Wrapped) -> u32 {
     let Wrapped { value: saved_value, asset: saved_asset, owned: saved, number } = record;
-    let restored: Deed<Piece, saved_asset, saved_value> = saved;
-    let valid = Deed::validate(&restored);
+    let restored: Share<Piece, saved_asset, saved_value> = saved;
+    let valid = Share::validate(&restored);
     number
 }
 
@@ -76,13 +76,13 @@ fn relay_record(record: Wrapped) -> Wrapped { record }
 
 fn replace_record(record: Wrapped, replacement: u32) -> Wrapped {
     let Wrapped { value: old_value, asset: old_asset, owned: old_deed, number } = record;
-    let (fresh, new_deed) = Deed::create(Piece::empty(), Piece::valid_empty());
+    let (fresh, new_deed) = Share::create(Piece::empty(), Piece::valid_empty());
     let output = Wrapped { value: Piece::empty(), asset: fresh, owned: old_deed, number: replacement }; //~ error[P0312]: the asset of `owned` does not match the record
     output
 }
 
 fn main() -> u32 {
-    let (asset, owned) = Deed::create(Piece::empty(), Piece::valid_empty());
+    let (asset, owned) = Share::create(Piece::empty(), Piece::valid_empty());
     let result = use_record(asset, asset, same_asset(asset), owned, 12);
     result
 }

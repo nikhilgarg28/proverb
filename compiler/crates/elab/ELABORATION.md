@@ -6,21 +6,21 @@ hands the result to the core checker. It covers ordinary runtime programs,
 generic declarations and the typed logical-contract fragment described below.
 Unsupported source forms report a diagnostic; they do not become unchecked core.
 
-Primitive `Deed<R>` helpers lower to typed Core charter contracts. Their
+Primitive `Share<R>` helpers lower to typed Core charter contracts. Their
 ordinary charter type determines the witness and kernel model. Their
 asset and stake remain typed logical terms throughout lowering.
-A direct call between these helpers can move or share a named deed. An
-owned deed result can bind a local or flow directly into the caller's
+A direct call between these helpers can move or share a named share. An
+owned share result can bind a local or flow directly into the caller's
 return. A single logical result, including a proof, binds a fresh local
 at its call site or flows directly into a return. The local has the
 instantiated type from the signature. The call contributes no equality
 with the callee's implementation. Named result tuples may combine a
-asset, value, proof and owned deed. The deed's indices and a later
+asset, value, proof and owned share. The share's indices and a later
 proof's type can refer to earlier logical results. Destructuring the
-tuple creates those bindings at the call site. `Deed::create(value, valid)`
+tuple creates those bindings at the call site. `Share::create(value, valid)`
 checks `valid` against the selected `Charter` implementation and binds a
-fresh asset together with its deed. Deed helpers can also split,
-join and update owned deeds, and borrow deeds to prove the validity of
+fresh asset together with its share. Share helpers can also split,
+join and update owned shares, and borrow shares to prove the validity of
 one stake or the join of two distinct stakes. The checker
 tracks the current stake across calls, and checks the ledger before
 erasing these operations.
@@ -30,10 +30,10 @@ methods can call these operations in statements and bindings inside
 blocks, branches, matches and loops. A method can use the Charter
 evidence of its enclosing implementation. The logical inputs must be
 available at the call. Implicit proof search uses facts from the current
-source scope, and continuing paths must agree on live deeds.
+source scope, and continuing paths must agree on live shares.
 The same function can capture runtime snapshots and prove ordinary typed
-obligations. A deed action leaves the runtime model unchanged and the
-deed ledger still checks it at that point in control flow. A call to
+obligations. A share action leaves the runtime model unchanged and the
+share ledger still checks it at that point in control flow. A call to
 a charter action can read `snap!(x)` for a scalar local. The ownership
 checker validates the read and its type. Within the charter check, each
 call observes the current version of the local and can reuse that
@@ -42,7 +42,7 @@ that snapshot type. A permission step call can also use an immutable
 `let saved = snap!(x)` binding. Its read stays at the binding, so later
 assignments to `x` preserve the value denoted by `saved`.
 Proof facts from the runtime certificate, charter-produced proofs in
-runtime certificates, trait defaults, and deed ports on runtime
+runtime certificates, trait defaults, and share ports on runtime
 signatures remain outside this fragment.
 
 ## Input and output

@@ -1220,7 +1220,7 @@ fn implied_equalities(sigs: &mut items::Sigs) {
 
 /// What `Snap<arg>` is when it is not a type of its own
 /// (`types.logical.snapshot`): a logical type, `bool` and a snapshot are
-/// their own snapshots, and a deed's is the unit value
+/// their own snapshots, and a share's is the unit value
 /// (`types.logical.snapshot.perm`). `None`: an opaque snapshot type (an
 /// integer's bounded type, a run-time struct's or enum's, a parameter's
 /// that is not `Logical`), or one not known yet.

@@ -1,17 +1,17 @@
-//~ question: Can deed operands read scalar snapshots at the call?
+//~ question: Can share operands read scalar snapshots at the call?
 //~ spec: perm.deed, types.logical.snapshot
 //~ rfc: 0080
 
 use std::perm::Charter;
-use std::perm::{Asset, Deed as Permission};
+use std::perm::{Asset, Share as Permission};
 
-#[attr(Erase)] fn relay<R: ?Discard + Charter>(at: Asset<R>, value: R, deed: Permission<R, at, value>)
+#[attr(Erase)] fn relay<R: ?Discard + Charter>(at: Asset<R>, value: R, share: Permission<R, at, value>)
     -> (asset: Asset<R>, carried: Permission<R, asset, value>) {
-    (at, deed)
+    (at, share)
 }
 
 #[attr(Erase)] fn observe<R: ?Discard + Charter>(
-    at: Asset<R>, value: R, deed: &Permission<R, at, value>, proof: @(R::valid(value))
+    at: Asset<R>, value: R, share: &Permission<R, at, value>, proof: @(R::valid(value))
 ) {}
 
 logic fn valid_at<R: ?Discard + Charter>(a: Snap<u32>, b: Snap<u32>, same: @(a === b)) -> @(R::valid(R::empty())) { R::valid_empty() }
