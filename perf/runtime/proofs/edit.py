@@ -19,7 +19,7 @@ def main():
         parser.error("select PROVERB_LLVM_LIBRARY and a positive round count")
     rows = csv.writer(sys.stdout, lineterminator="\n")
     rows.writerow(["round", "compiler", "profile", "build", "exit", "total_ms",
-                   "llvm_opt_ms", "functions_reused", "functions_rebuilt", "objects_reused", "objects_rebuilt", "text_bytes"])
+                   "llvm_opt_ms", "lower_ms", "verify_ms", "object_ms", "functions_reused", "functions_rebuilt", "objects_reused", "objects_rebuilt", "text_bytes"])
     drivers = [("before", args.before.resolve()), ("after", args.after.resolve())]
     for i in range(args.rounds + 1):
         for name, driver in drivers[::(-1 if i % 2 else 1)]:
@@ -51,6 +51,8 @@ def main():
                         if i:
                             rows.writerow([i, name, profile, state, rc, report["total_ms"],
                                            stages.get("llvm-optimize", {}).get("ms"),
+                                           *(stages.get(k, {}).get("ms") for k in
+                                             ["codegen-llvm", "llvm-verify", "llvm-object"]),
                                            native.get("reused"), native.get("recomputed"),
                                            objects.get("reused"), objects.get("recomputed"), text])
 

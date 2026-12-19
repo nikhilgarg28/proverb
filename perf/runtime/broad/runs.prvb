@@ -1,0 +1,31 @@
+// Fuse an odd step and its guaranteed even successor. For odd x = 2k+1,
+// (3x+1)/2 = 3k+2. Keep the limit on the original intermediate.
+fn length(start: u32) -> u32 {
+    let mut x = start;
+    let mut count = 0u32;
+    while x > 1 {
+        let odd = x % 2;
+        let base = if odd == 0 { 0u32 } else { x };
+        if base > 1431655764 { return 4294967295; }
+        let triple = 3 * base + 1;
+        if odd != 0 { x = triple; }
+        x >>= 1;
+        let (next, over) = count.overflowing_add(1 + odd);
+        if over { return 4294967295; }
+        count = next;
+    }
+    count
+}
+
+pub extern fn bench(n: u32) -> u32 {
+    if n > 100000 { return 4294967295; }
+    let mut total = 0u32;
+    let mut i = 2u32;
+    while i <= n {
+        let (next, over) = total.overflowing_add(length(i));
+        if over { return 4294967295; }
+        total = next;
+        i = i + 1;
+    }
+    total
+}

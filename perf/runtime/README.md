@@ -1,7 +1,8 @@
 # Runtime comparison
 
 Reproducible single-threaded integer benchmarks. See the
-[assembly comparison and updated rankings](ASSEMBLY.md),
+[expanded suite, holdouts and release build times](BROAD.md),
+[assembly comparison](ASSEMBLY.md),
 [idiomatic comparison and optimization decisions](OPPORTUNITIES.md),
 [inlining and loop unrolling milestone](INLINING.md),
 [range and enum experiments](RANGES.md),
@@ -13,6 +14,20 @@ integer operations](INTEGER-OPERATIONS.md) for the earlier kernels and
 All Proverb kernels are source programs passed through the normal frontend,
 core checking, erasure and native code generation. No handwritten core or C
 implementation is substituted for Proverb work.
+
+The [broader suite](proofs/broad.py) runs the ten original idiomatic
+programs plus twelve [matched source triples](broad/). It reuses the
+same harness and adds independent checks and a split between tuning
+examples and holdouts. Run it with LLVM 23 selected.
+
+```sh
+python3 perf/runtime/proofs/broad.py compiler/target/release/proverb --validate-only
+python3 perf/runtime/proofs/broad.py compiler/target/release/proverb --target native > broad.csv
+```
+
+The optional `--experiments` flag includes adaptive loop and arithmetic
+controls. These comparisons have their own CSV so that expanding coverage
+leaves the historical series and its workload definitions intact.
 
 The original workloads are Fibonacci, Ackermann with first argument 3, and the sum of
 Collatz stopping times for starts 1 through N. Fibonacci and Ackermann are

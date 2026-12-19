@@ -1,0 +1,21 @@
+// Five-tap binomial filter with a checksum of all interior samples.
+pub extern fn bench(n: u32) -> u32 {
+    let mut data = [0u32; 8192];
+    let mut seed = n;
+    let mut i = 0usize;
+    while i < 8192 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        data[i] = seed >> 24;
+        i = i + 1;
+    }
+    let mut sum = 0u32;
+    i = 0;
+    while i < 8188 {
+        let edge = data[i].wrapping_add(data[i + 4]);
+        let mid = data[i + 3].wrapping_add(data[i + 1]);
+        let pixel = edge.wrapping_add(mid.wrapping_mul(4)).wrapping_add(data[i + 2].wrapping_mul(6));
+        sum = sum.wrapping_add(pixel >> 4);
+        i = i + 1;
+    }
+    sum
+}

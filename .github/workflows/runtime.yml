@@ -39,6 +39,11 @@ jobs:
         run: python3 perf/runtime/proofs/opportunities.py compiler/target/debug/proverb --validate-only
       - name: Check recurrence, stride and arithmetic probes
         run: python3 perf/runtime/proofs/assembly.py compiler/target/debug/proverb --validate-only
+      - name: Check broader workloads, holdouts and adaptive loop controls
+        run: |
+          python3 perf/runtime/proofs/broad.py compiler/target/debug/proverb --validate-only --experiments \
+            --only charges paths runs halves periods blur gcd coupons layers decimal queue grid sweep
+          python3 perf/runtime/proofs/domains.py compiler/target/debug/proverb
 
   record:
     # Never run pull-request code on a persistent self-hosted machine or publish it.

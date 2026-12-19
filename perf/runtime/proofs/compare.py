@@ -42,17 +42,22 @@ def build(driver, source, exe, dev):
 def measure(cpu, name, bins, n, expected, calls, rounds, writer, *, metadata=None):
     rng = random.Random(328)
     samples = {key: [] for key in bins}
+    # A transformed recursion can be orders of magnitude faster. Allow
+    # different whole four-input batches, comparing elapsed time per call.
+    counts = calls if isinstance(calls, dict) else dict.fromkeys(bins, calls)
+    first = next(iter(bins))
     for i in range(rounds + 1):
         for key in rng.sample(list(bins), len(bins)):
-            cmd = ["taskset", "-c", cpu, bins[key], str(calls), str(n), *map(str, expected)]
+            cmd = ["taskset", "-c", cpu, bins[key], str(counts[key]), str(n), *map(str, expected)]
             result = json.loads(subprocess.check_output(cmd))
             if i:
                 samples[key].append(result["seconds"])
     for key, times in samples.items():
-        ratios = [x / y for x, y in zip(times, next(iter(samples.values())))]
+        count = counts[key]
+        ratios = [(x / count) / (y / counts[first]) for x, y in zip(times, samples[first])]
         prefix = metadata[key] if metadata else ()
-        writer.writerow([*prefix, name, n, key, calls, sum(expected) * (calls // 4),
-                         round(statistics.median(times) * 1e9 / calls, 2),
+        writer.writerow([*prefix, name, n, key, count, sum(expected) * (count // 4),
+                         round(statistics.median(times) * 1e9 / count, 2),
                          round(statistics.median(ratios), 4), sum(r < 1 for r in ratios), *times])
 
 
