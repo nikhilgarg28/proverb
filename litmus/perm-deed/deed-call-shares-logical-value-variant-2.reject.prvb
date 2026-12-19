@@ -1,4 +1,4 @@
-//~ question: Does a runtime deed call share the logical value in its result proof, and is it rejected when `index` is written as `other`?
+//~ question: Does a runtime share call share the logical value in its result proof, and is it rejected when `index` is written as `other`?
 //~ spec: perm.deed, fn.contract.return
 //~ rfc: 0080
 
@@ -41,19 +41,19 @@ logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R:
 logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
     -> @(R::valid(a)) { R::valid_part(a, b, v) }
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
-use std::perm::{Asset, Deed};
+use std::perm::{Asset, Share};
 
 #[derive(!Discard)]
 struct Wrapped<R: ?Discard + Charter> {
     asset: Asset<R>,
-    e: R, et: @(e === R::empty()), owned: Deed<R, asset, e>,
+    e: R, et: @(e === R::empty()), owned: Share<R, asset, e>,
     value: u32,
 }
 
 fn unpack<R: ?Discard + Charter>(record: Wrapped<R>) -> u32 {
     let Wrapped { e, et, asset, owned, value } = record;
-    let e1: R = R::empty(); let deed: Deed<R, asset, e1> = owned by _;
-    let valid = Deed::validate(&deed);
+    let e1: R = R::empty(); let share: Share<R, asset, e1> = owned by _;
+    let valid = Share::validate(&share);
     value
 }
 
@@ -62,19 +62,19 @@ fn known<R: ?Discard + Charter>(record: &Wrapped<R>, value: u32) -> (r: u32)
     gives(@(r === 42))
 {
     let held = &record.owned;
-    let valid = Deed::validate(&held);
+    let valid = Share::validate(&held);
     value
 }
 
 logic fn zero_is_zero() -> @(0 === 0) { _ }
 
 fn forward<R: ?Discard + Charter, e: R>(
-    asset: Asset<R>, owned: Deed<R, asset, e>, n: u32
-) -> (r: u32, index: Nat, other: Nat, witness: @(index === 0), back: Deed<R, asset, e>)
+    asset: Asset<R>, owned: Share<R, asset, e>, n: u32
+) -> (r: u32, index: Nat, other: Nat, witness: @(index === 0), back: Share<R, asset, e>)
     needs(@(e === R::empty()), @(model!(n) === 42))
     gives(@(r === 42))
 {
-    let valid = Deed::validate(&owned);
+    let valid = Share::validate(&owned);
     let mut again = true;
     loop {
         if again { again = false; continue; }
@@ -83,7 +83,7 @@ fn forward<R: ?Discard + Charter, e: R>(
 }
 
 fn main() -> u32 {
-    let (asset, owned) = Deed::create(Piece::empty(), Piece::valid_empty());
+    let (asset, owned) = Share::create(Piece::empty(), Piece::valid_empty());
     let (result, index, other, witness, back) = forward(asset, owned, 42);
     prove(other === 0) by witness; //~ error[P0200]: this logical expression does not have the required type
     let wrapped = Wrapped { e: Piece::empty(), et: _, asset, owned: back, value: result };

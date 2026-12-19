@@ -1,4 +1,4 @@
-//~ question: Do erased deed helpers select and return primitive permissions (`forward` written as `let _ # returned = forward` and `); let proof = Deed::validate(&returned` added)?
+//~ question: Do erased share helpers select and return primitive permissions (`forward` written as `let _ # returned = forward` and `); let proof = Share::validate(&returned` added)?
 //~ spec: perm.deed, fn.contract.return
 //~ rfc: 0080
 
@@ -41,33 +41,33 @@ logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R:
 logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
     -> @(R::valid(a)) { R::valid_part(a, b, v) }
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
-use std::perm::{Asset, Deed};
+use std::perm::{Asset, Share};
 
 #[attr(Erase)] fn carry<R: ?Discard + Charter, k: Asset<R>, e: R>()
-    needs(@(e === R::empty()), held: Deed<R, k, e>)
-    gives(Deed<R, k, e>)
+    needs(@(e === R::empty()), held: Share<R, k, e>)
+    gives(Share<R, k, e>)
 {
-    let valid = Deed::validate(&held);
+    let valid = Share::validate(&held);
 }
 
 #[attr(Erase)] fn forward<R: ?Discard + Charter, k: Asset<R>, e: R>()
-    needs(@(e === R::empty()), Deed<R, k, e>)
-    gives(Deed<R, k, e>)
+    needs(@(e === R::empty()), Share<R, k, e>)
+    gives(Share<R, k, e>)
 {
     carry();
 }
 
 fn observe<k: Asset<Piece>, e: Piece>(data: u32) -> u32
-    needs(@(e === Piece::empty()), held: &Deed<Piece, k, e>)
+    needs(@(e === Piece::empty()), held: &Share<Piece, k, e>)
 {
-    let valid = Deed::validate(&held);
+    let valid = Share::validate(&held);
     data
 }
 
 fn main() -> u32 {
-    let (key, original) = Deed::create(Piece::empty(), Piece::valid_empty());
+    let (key, original) = Share::create(Piece::empty(), Piece::valid_empty());
     let _ # returned = forward();
-    let proof = Deed::validate(&returned);
+    let proof = Share::validate(&returned);
     let value = observe(42);
     value
 }

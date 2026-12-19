@@ -1,24 +1,24 @@
-use std::perm::{Asset, Deed};
+use std::perm::{Asset, Share};
 
 fn relay<R: ?Discard + Charter, k: Asset<R>, e: R>(data: u32) -> u32
-    needs(held: Deed<R, k, e>)
-    gives(Deed<R, k, e>)
+    needs(held: Share<R, k, e>)
+    gives(Share<R, k, e>)
 {
-    let valid = Deed::validate(&held);
+    let valid = Share::validate(&held);
     data
 }
 
 fn forward<R: ?Discard + Charter, k: Asset<R>, e: R>(data: u32) -> u32
-    needs(held: Deed<R, k, e>)
-    gives(Deed<R, k, e>)
+    needs(held: Share<R, k, e>)
+    gives(Share<R, k, e>)
 {
     let value = relay<R, k, e>(data) # (held);
     value
 }
 
 fn main() -> u32 {
-    let (key, original) = Deed::create(Piece::empty(), Piece::valid_empty());
+    let (key, original) = Share::create(Piece::empty(), Piece::valid_empty());
     let data # returned = forward(42) # (original);
-    let validity = Deed::validate(&returned);
+    let validity = Share::validate(&returned);
     data
 }

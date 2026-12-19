@@ -41,7 +41,7 @@ logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R:
 logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
     -> @(R::valid(a)) { R::valid_part(a, b, v) }
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
-use std::perm::{Asset, Deed};
+use std::perm::{Asset, Share};
 
 trait CarrierModel { }
 impl CarrierModel for bool { }
@@ -49,7 +49,7 @@ impl CarrierModel for bool { }
 #[derive(Logical, !Discard)]
 struct BoundedRight<Carrier: ?Discard + CarrierModel> {
     key: Asset<Piece>,
-    e: Piece, et: @(e === Piece::empty()), deed: Deed<Piece, key, e>,
+    e: Piece, et: @(e === Piece::empty()), share: Share<Piece, key, e>,
 }
 
 trait Output { type Value; }

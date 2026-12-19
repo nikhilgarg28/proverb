@@ -1,4 +1,4 @@
-//~ question: Does a deed helper pass its logical generic index through (the returned deed moves once)?
+//~ question: Does a share helper pass its logical generic index through (the returned share moves once)?
 //~ spec: perm.deed, types.param.logical
 
 use std::perm::Charter;
@@ -40,31 +40,31 @@ logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R:
 logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
     -> @(R::valid(a)) { R::valid_part(a, b, v) }
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
-use std::perm::{Asset, Deed};
+use std::perm::{Asset, Share};
 
-#[attr(Erase)] fn carry<R: ?Discard + Charter, k: Asset<R>, e: R>(owned: Deed<R, k, e>)
-    -> Deed<R, k, e> needs(@(e === R::empty())) {
+#[attr(Erase)] fn carry<R: ?Discard + Charter, k: Asset<R>, e: R>(owned: Share<R, k, e>)
+    -> Share<R, k, e> needs(@(e === R::empty())) {
     owned
 }
 
-#[attr(Erase)] fn forward<R: ?Discard + Charter, k: Asset<R>, e: R>(owned: Deed<R, k, e>)
-    -> Deed<R, k, e> needs(@(e === R::empty())) {
+#[attr(Erase)] fn forward<R: ?Discard + Charter, k: Asset<R>, e: R>(owned: Share<R, k, e>)
+    -> Share<R, k, e> needs(@(e === R::empty())) {
     carry(owned)
 }
 
-fn relay<R: ?Discard + Charter, k: Asset<R>, e: R>(data: u32, owned: Deed<R, k, e>)
-    -> (answer: u32, back: Deed<R, k, e>) needs(@(e === R::empty())) {
+fn relay<R: ?Discard + Charter, k: Asset<R>, e: R>(data: u32, owned: Share<R, k, e>)
+    -> (answer: u32, back: Share<R, k, e>) needs(@(e === R::empty())) {
     let carried = forward(owned);
     (data, carried)
 }
 
-fn observe<k: Asset<Piece>, e: Piece>(owned: Deed<Piece, k, e>) -> u32 needs(@(e === Piece::empty())) {
-    let valid = Deed::validate(&owned);
+fn observe<k: Asset<Piece>, e: Piece>(owned: Share<Piece, k, e>) -> u32 needs(@(e === Piece::empty())) {
+    let valid = Share::validate(&owned);
     42
 }
 
 fn main() -> u32 {
-    let (place, original) = Deed::create(Piece::empty(), Piece::valid_empty());
+    let (place, original) = Share::create(Piece::empty(), Piece::valid_empty());
     let (answer, carried) = relay(42, original);
     let observed = observe(carried);
     let again = observe(carried); //~ error[P0310]: this value is no longer available on every path

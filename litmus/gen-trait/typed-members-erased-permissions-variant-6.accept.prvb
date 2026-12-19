@@ -41,22 +41,22 @@ logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R:
 logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
     -> @(R::valid(a)) { R::valid_part(a, b, v) }
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
-use std::perm::{Asset, Deed};
+use std::perm::{Asset, Share};
 
 trait ObserveRuntime {
     fn read<R: ?Discard + Charter, key: Asset<R>, e: R>(
-        &self, input: u32, deed: &Deed<R, key, e>
+        &self, input: u32, share: &Share<R, key, e>
     ) -> (output: u32, proof: @(R::valid(R::empty()))) needs(@(e === R::empty())) {
-        let valid = Deed::validate(&deed);
+        let valid = Share::validate(&share);
         (input, valid)
     }
 }
 
 impl ObserveRuntime for bool {
     fn read<R: ?Discard + Charter, key: Asset<R>, e: R>(
-        &self, input: u32, deed: &Deed<R, key, e>
+        &self, input: u32, share: &Share<R, key, e>
     ) -> (output: u32, proof: @(R::valid(R::empty()))) needs(@(e === R::empty())) {
-        let valid = Deed::validate(&deed);
+        let valid = Share::validate(&share);
         let output = if self { input } else { 0 };
         (output, valid)
     }
@@ -65,10 +65,10 @@ impl ObserveRuntime for bool {
 impl ObserveRuntime for u32 {}
 
 fn main() -> u32 {
-    let (key, deed) = Deed::create(Piece::empty(), Piece::valid_empty());
+    let (key, share) = Share::create(Piece::empty(), Piece::valid_empty());
     let receiver = true;
-    let (answer, proof) = receiver.read(42, &deed);
-    let (other, checked) = Deed::create(Piece::empty(), proof);
+    let (answer, proof) = receiver.read(42, &share);
+    let (other, checked) = Share::create(Piece::empty(), proof);
     answer
 }
 

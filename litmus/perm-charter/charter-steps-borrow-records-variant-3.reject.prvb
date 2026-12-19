@@ -41,26 +41,26 @@ logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R:
 logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
     -> @(R::valid(a)) { R::valid_part(a, b, v) }
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
-use std::perm::{Asset, Deed};
+use std::perm::{Asset, Share};
 
 #[derive(Phantom, !Discard)]
 struct Right<R: ?Discard + Charter> {
     asset: Asset<R>,
-    e: R, et: @(e === R::empty()), owned: Deed<R, asset, e>,
+    e: R, et: @(e === R::empty()), owned: Share<R, asset, e>,
 }
 
 #[attr(Erase)] fn certify<R: ?Discard + Charter>(right: &Right<R>) {
-    let proof = Deed::validate(&right.owned);
+    let proof = Share::validate(&right.owned);
 }
 
 logic fn relay<R: ?Discard + Charter>(right: Snap<Right<R>>)
     -> @(certify<R>(right) === certify<R>(right)) { _ } //~ error[P0230]: logical code cannot call a runtime function
 
 fn main() -> u32 {
-    let (asset, owned) = Deed::create(Piece::empty(), Piece::valid_empty());
+    let (asset, owned) = Share::create(Piece::empty(), Piece::valid_empty());
     let right = Right { e: Piece::empty(), et: _, asset, owned };
     let checked = relay<Piece>(snap!(right));
     let Right { e, et, asset, owned } = right;
-    let verified = Deed::validate(&owned);
+    let verified = Share::validate(&owned);
     42
 }

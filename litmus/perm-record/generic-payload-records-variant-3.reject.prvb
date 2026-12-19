@@ -1,4 +1,4 @@
-//~ question: Do generic payload deed records move and check their fields (a program with `Piece`, `unique`, `join`)?
+//~ question: Do generic payload share records move and check their fields (a program with `Piece`, `unique`, `join`)?
 //~ spec: perm.record, perm.fields
 //~ rfc: 0080
 
@@ -41,13 +41,13 @@ logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R:
 logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
     -> @(R::valid(a)) { R::valid_part(a, b, v) }
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
-use std::perm::{Asset, Deed};
+use std::perm::{Asset, Share};
 
 #[derive(!Discard)]
 struct Wrapped<T: ?Discard> {
     stake: Piece,
     asset: Asset<Piece>,
-    owned: Deed<Piece, asset, stake>,
+    owned: Share<Piece, asset, stake>,
     value: T,
 }
 
@@ -55,8 +55,8 @@ struct Wrapped<T: ?Discard> {
 struct Payload { answer: u32 }
 
 fn make_wrapped<T: ?Discard>(value: T) -> Wrapped<T> {
-    let (asset, owned) = Deed::create(Piece::empty(), Piece::valid_empty());
-    let (other, unused) = Deed::create(Piece::empty(), Piece::valid_empty());
+    let (asset, owned) = Share::create(Piece::empty(), Piece::valid_empty());
+    let (other, unused) = Share::create(Piece::empty(), Piece::valid_empty());
     let wrapped = Wrapped { stake: Piece::empty(), asset: other, owned, value }; //~ error[P0312]: the asset of `owned` does not match the record
     wrapped
 }
@@ -67,8 +67,8 @@ fn relay<T: ?Discard>(record: Wrapped<T>) -> Wrapped<T> { record }
 
 fn get_payload<T: ?Discard>(record: Wrapped<T>) -> T {
     let Wrapped { stake, asset, owned, value } = record;
-    let restored: Deed<Piece, asset, stake> = owned;
-    let valid = Deed::validate(&restored);
+    let restored: Share<Piece, asset, stake> = owned;
+    let valid = Share::validate(&restored);
     value
 }
 

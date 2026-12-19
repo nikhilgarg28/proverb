@@ -1,31 +1,31 @@
-use std::perm::{Asset, Deed, Abort};
+use std::perm::{Asset, Share, Abort};
 
 #[derive(!Discard)]
 struct Wrapped<R: ?Discard + Charter> {
     asset: Asset<R>,
     stake: R,
-    owned: Deed<R, asset, stake>,
+    owned: Share<R, asset, stake>,
     value: u32,
 }
 
 fn make_wrapped<R: ?Discard + Charter>(value: u32, stake: R) -> Wrapped<R>
     needs(valid: @(R::valid(stake)))
 {
-    let (asset, owned) = Deed::create(stake, valid);
+    let (asset, owned) = Share::create(stake, valid);
     let wrapped = Wrapped { asset, stake, owned, value };
     wrapped
 }
 
 fn unpack<R: ?Discard + Charter>(record: Wrapped<R>) -> u32 {
     let Wrapped { asset, stake, owned, value } = record;
-    let deed: Deed<R, asset, stake> = owned;
-    let valid = Deed::validate(&deed);
+    let share: Share<R, asset, stake> = owned;
+    let valid = Share::validate(&share);
     value
 }
 
 fn inspect<R: ?Discard + Charter>(record: &Wrapped<R>) -> u32 {
     let held = &record.owned;
-    let good = Deed::validate(&held);
+    let good = Share::validate(&held);
     record.value
 }
 
@@ -43,7 +43,7 @@ fn inspect_across_regions<R: ?Discard + Charter>(record: Wrapped<R>, repeat: boo
     let mut again = repeat;
     loop {
         let held = &record.owned;
-        let valid = Deed::validate(&held);
+        let valid = Share::validate(&held);
         if !repeat { abort!(); }
         if again { again = false; continue; }
         break;
@@ -58,7 +58,7 @@ fn main() -> u32 needs(Abort) {
         let other = &view;
         let held_deed = &other.owned;
         let reborrowed = &held_deed;
-        let directly = Deed::validate(&reborrowed);
+        let directly = Share::validate(&reborrowed);
         let via_aliases = inspect_twice<Piece>(&view, &other);
         if via_aliases == view.value { via_aliases } else { 0 }
     };

@@ -1,20 +1,20 @@
-use std::perm::{Asset, Charter, Deed};
+use std::perm::{Asset, Charter, Share};
 
-// a deed's logical arguments: its charter, its asset, then its stake
+// a share's logical arguments: its charter, its asset, then its stake
 fn keep<R: ?Discard + Charter, key: Asset<R>, value: R>(
-    input: Deed<R, key, value>
-) -> Deed<R, key, value> {
+    input: Share<R, key, value>
+) -> Share<R, key, value> {
     input
 }
 
 fn swapped<R: ?Discard + Charter, key: Asset<R>, value: R>(
-    input: Deed<R, value, key>
+    input: Share<R, value, key>
 ) -> u32 {
     0
 }
 
 fn numbered<R: ?Discard + Charter, value: R>(
-    input: Deed<R, 0, value>
+    input: Share<R, 0, value>
 ) -> u32 {
     0
 }

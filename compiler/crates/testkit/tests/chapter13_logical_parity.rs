@@ -77,7 +77,7 @@ logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R:
 logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
     -> @(R::valid(a)) { R::valid_part(a, b, v) }
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
-use std::perm::{Asset, Deed};
+use std::perm::{Asset, Share};
 "#;
 
 /// M1-301 (4db8da, a634a7, b06670): a run-time function's by-value
@@ -87,24 +87,24 @@ use std::perm::{Asset, Deed};
 /// value read at its model. Before, any such call failed in the checker.
 #[test]
 fn logical_parameters_of_runtime_functions_take_terms() {
-    let relay = "fn relay(place: Asset<Piece>, stake: Piece, share: Deed<Piece, place, stake>)
-            -> Deed<Piece, place, stake> { share }";
+    let relay = "fn relay(place: Asset<Piece>, stake: Piece, share: Share<Piece, place, stake>)
+            -> Share<Piece, place, stake> { share }";
     accepts(&format!(
         "{PIECE}{relay}
         fn main() -> u32 {{
-            let (a, d) = Deed::create(Piece::empty(), Piece::valid_empty());
+            let (a, d) = Share::create(Piece::empty(), Piece::valid_empty());
             let d = relay(a, Piece::empty(), d);
-            let v = Deed::validate(&d);
+            let v = Share::validate(&d);
             1
         }}"
     ));
     accepts(&format!(
-        "{PIECE}fn relay<R: ?Discard + Charter>(place: Asset<R>, stake: R, share: Deed<R, place, stake>)
-            -> Deed<R, place, stake> {{ share }}
+        "{PIECE}fn relay<R: ?Discard + Charter>(place: Asset<R>, stake: R, share: Share<R, place, stake>)
+            -> Share<R, place, stake> {{ share }}
         fn main() -> u32 {{
-            let (a, d) = Deed::create(Piece::empty(), Piece::valid_empty());
+            let (a, d) = Share::create(Piece::empty(), Piece::valid_empty());
             let d = relay<Piece>(a, Piece::empty(), d);
-            let v = Deed::validate(&d);
+            let v = Share::validate(&d);
             1
         }}"
     ));
@@ -112,17 +112,17 @@ fn logical_parameters_of_runtime_functions_take_terms() {
         "{PIECE}fn take(n: Nat, x: u32) -> (r: u32) needs(@(n === 5)) {{ x }}
         fn main() -> u32 {{ let y: u32 = 5; take(y, 1) }}"
     ));
-    // The deed must still be at the asset passed beside it: its type
+    // The share must still be at the asset passed beside it: its type
     // names the asset (`types.param.index`).
     rejects(
         &format!(
             "{PIECE}{relay}
             fn main() -> u32 {{
-                let (a, d) = Deed::create(Piece::empty(), Piece::valid_empty());
-                let (b, e) = Deed::create(Piece::empty(), Piece::valid_empty());
+                let (a, d) = Share::create(Piece::empty(), Piece::valid_empty());
+                let (b, e) = Share::create(Piece::empty(), Piece::valid_empty());
                 let d = relay(b, Piece::empty(), d);
-                let v = Deed::validate(&d);
-                let w = Deed::validate(&e);
+                let v = Share::validate(&d);
+                let w = Share::validate(&e);
                 1
             }}"
         ),

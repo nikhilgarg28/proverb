@@ -1,4 +1,4 @@
-//~ question: Do runtime deed calls replay their data effects in checked bodies (a program with `Piece`, `unique`, `join`)?
+//~ question: Do runtime share calls replay their data effects in checked bodies (a program with `Piece`, `unique`, `join`)?
 //~ spec: perm.deed, logic.version
 //~ rfc: 0080
 
@@ -41,11 +41,11 @@ logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R:
 logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
     -> @(R::valid(a)) { R::valid_part(a, b, v) }
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
-use std::perm::{Asset, Deed};
+use std::perm::{Asset, Share};
 
 fn replace_and_forward<R: ?Discard + Charter>(
-    current: &mut bool, next: bool, place: Asset<R>, stake: R, share: Deed<R, place, stake>
-) -> (returned: Deed<R, place, stake>, data: bool) {
+    current: &mut bool, next: bool, place: Asset<R>, stake: R, share: Share<R, place, stake>
+) -> (returned: Share<R, place, stake>, data: bool) {
     current = next;
     (share, next)
 }
@@ -53,9 +53,9 @@ fn replace_and_forward<R: ?Discard + Charter>(
 fn worker<R: ?Discard + Charter>(initial: bool, next: bool) -> u32 {
     let mut current = initial;
         let before = snap!(current);
-        let (place, original) = Deed::create(R::empty(), R::valid_empty());
+        let (place, original) = Share::create(R::empty(), R::valid_empty());
         let (held, answer) = replace_and_forward<R>(&mut current, next, place, R::empty(), original);
-        let valid = Deed::validate(&held);
+        let valid = Share::validate(&held);
         prove(snap!(current) === snap!(current));
     if current { 42 } else { 7 }
 }

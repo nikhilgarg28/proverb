@@ -1,4 +1,4 @@
-//~ question: Do exclusive deed arguments reborrow and restore the original stake, and is it rejected when `mut deed` is written as `deed`?
+//~ question: Do exclusive share arguments reborrow and restore the original stake, and is it rejected when `mut share` is written as `share`?
 //~ spec: perm.deed, fn.contract.modes
 //~ rfc: 0080
 
@@ -41,23 +41,23 @@ logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R:
 logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
     -> @(R::valid(a)) { R::valid_part(a, b, v) }
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
-use std::perm::{Asset, Deed};
+use std::perm::{Asset, Share};
 
 #[attr(Erase)] fn validate_loan<R: ?Discard + Charter, key: Asset<R>, e: R>(
-    deed: &mut Deed<R, key, e>
+    share: &mut Share<R, key, e>
 ) -> @(R::valid(R::empty())) needs(@(e === R::empty())) {
-    Deed::validate(&deed)
+    Share::validate(&share)
 }
 
 #[attr(Erase)] fn relay<R: ?Discard + Charter, key: Asset<R>, e: R>(
-    deed: &mut Deed<R, key, e>
+    share: &mut Share<R, key, e>
 ) -> @(R::valid(R::empty())) needs(@(e === R::empty())) {
-    validate_loan(&mut deed)
+    validate_loan(&mut share)
 }
 
 fn main() -> u32 {
-    let (key, deed) = Deed::create(Piece::empty(), Piece::valid_empty());
-    let first = relay(&mut deed); //~ error[P0210]: `deed` is not declared `mut`, so `deed` cannot be borrowed by `&mut`
-    let second = Deed::validate(&deed);
+    let (key, share) = Share::create(Piece::empty(), Piece::valid_empty());
+    let first = relay(&mut share); //~ error[P0210]: `share` is not declared `mut`, so `share` cannot be borrowed by `&mut`
+    let second = Share::validate(&share);
     42
 }

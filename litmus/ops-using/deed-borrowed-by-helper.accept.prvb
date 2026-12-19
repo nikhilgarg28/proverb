@@ -1,4 +1,4 @@
-//~ question: May a helper borrow a scope's deed?
+//~ question: May a helper borrow a scope's share?
 //~ spec: core.check.enter.pinned
 
 use std::lifetime::{Alive, Lifetime, Ref};

@@ -41,7 +41,7 @@ logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R:
 logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
     -> @(R::valid(a)) { R::valid_part(a, b, v) }
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
-use std::perm::Deed;
+use std::perm::Share;
 logic fn stake<R: ?Discard + Charter>(at: Snap<u32>) -> R { R::empty() }
 logic fn valid_at<R: ?Discard + Charter>(at: Snap<u32>) -> @(R::valid(stake<R>(at))) {
     rewrite stake<R>(at) => R::empty() using prove!(stake<R>(at) === unfold!(stake<R>(at)));
@@ -53,8 +53,8 @@ fn worker<R: ?Discard + Charter>(entry: u32, replacement: u32) -> u32 {
     let frozen = snap!(current);
     let established = prove(R::valid(stake<R>(frozen))) by valid_at<R>(frozen);
     current = replacement;
-    let (at, deed) = Deed::create(stake<R>(snap!(current)), established); //~ error[P0200]: this logical expression does not have the required type
-    let valid = Deed::validate(&deed);
+    let (at, share) = Share::create(stake<R>(snap!(current)), established); //~ error[P0200]: this logical expression does not have the required type
+    let valid = Share::validate(&share);
     prove(R::valid(stake<R>(frozen))) by valid;
     current
 }

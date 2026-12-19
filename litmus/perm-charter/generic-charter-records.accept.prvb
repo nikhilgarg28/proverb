@@ -1,4 +1,4 @@
-//~ question: Do generic charter deed records keep the selected witness and asset?
+//~ question: Do generic charter share records keep the selected witness and asset?
 //~ spec: perm.charter, perm.record
 //~ rfc: 0080
 
@@ -41,7 +41,7 @@ logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R:
 logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
     -> @(R::valid(a)) { R::valid_part(a, b, v) }
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
-use std::perm::{Asset, Deed};
+use std::perm::{Asset, Share};
 
 #[derive(Logical, Copy)]
 enum Alternate { Empty }
@@ -79,12 +79,12 @@ impl Charter for Alternate {
 #[derive(!Discard)]
 struct Wrapped<R: ?Discard + Charter> {
     asset: Asset<R>,
-    e: R, et: @(e === R::empty()), owned: Deed<R, asset, e>,
+    e: R, et: @(e === R::empty()), owned: Share<R, asset, e>,
     value: u32,
 }
 
 fn make_wrapped<R: ?Discard + Charter>(value: u32) -> Wrapped<R> {
-    let (asset, owned) = Deed::create(R::empty(), R::valid_empty());
+    let (asset, owned) = Share::create(R::empty(), R::valid_empty());
     let wrapped = Wrapped { e: R::empty(), et: _, asset, owned, value };
     wrapped
 }
@@ -95,8 +95,8 @@ fn relay<R: ?Discard + Charter>(record: Wrapped<R>) -> Wrapped<R> {
 
 fn unpack<R: ?Discard + Charter>(record: Wrapped<R>) -> u32 {
     let Wrapped { e, et, asset, owned, value } = record;
-    let e1: R = R::empty(); let deed: Deed<R, asset, e1> = owned by _;
-    let valid = Deed::validate(&deed);
+    let e1: R = R::empty(); let share: Share<R, asset, e1> = owned by _;
+    let valid = Share::validate(&share);
     value
 }
 

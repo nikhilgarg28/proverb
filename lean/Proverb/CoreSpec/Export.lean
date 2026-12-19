@@ -375,7 +375,7 @@ def Exported.program (env : Lean.Environment) (E : Exported) : Program :=
     erasedFns := E.erasedFns, bodies := E.bodies, statics := E.statics, bound := E.bound, reserved := E.reserved }
 
 /-- The declarations of `E` after those of `prelude`. The prelude is the
-part every program of a corpus shares (the deed rules, the `Charter`
+part every program of a corpus shares (the share rules, the `Charter`
 vocabulary, the witnesses), written once; each of its lists must begin the
 program's list of the same kind, so that `after` gives the program back. -/
 def Exported.own (E prelude : Exported) : Except String Exported := do

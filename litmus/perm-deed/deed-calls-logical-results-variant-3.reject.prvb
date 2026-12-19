@@ -1,4 +1,4 @@
-//~ question: Do deed calls bind checked logical results, and is it rejected when `read_proof<R>(asset, value, &deed, same_proof)` is written as `n`?
+//~ question: Do share calls bind checked logical results, and is it rejected when `read_proof<R>(asset, value, &share, same_proof)` is written as `n`?
 //~ spec: perm.deed, fn.contract.return
 //~ rfc: 0080
 
@@ -42,40 +42,40 @@ logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::joi
     -> @(R::valid(a)) { R::valid_part(a, b, v) }
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
 fn main() -> u32 { 42 }
-use std::perm::{Asset, Deed as Permission};
+use std::perm::{Asset, Share as Permission};
 
 #[attr(Erase)] fn relay<R: ?Discard + Charter>(
-    asset: Asset<R>, value: R, deed: &Permission<R, asset, value>, valid: @(R::valid(value))
+    asset: Asset<R>, value: R, share: &Permission<R, asset, value>, valid: @(R::valid(value))
 ) -> @(R::valid(value)) {
-    let proof = read_proof<R>(asset, value, &deed, valid);
-    let n = read_value<R>(asset, value, &deed);
-    check_fixed<R>(asset, value, &deed, 7, seven());
-    let same_proof = read_proof<R>(asset, value, &deed, proof);
+    let proof = read_proof<R>(asset, value, &share, valid);
+    let n = read_value<R>(asset, value, &share);
+    check_fixed<R>(asset, value, &share, 7, seven());
+    let same_proof = read_proof<R>(asset, value, &share, proof);
     n //~ error[P0200]: expected `@(..)`, found `Nat`
 }
 
 logic fn seven() -> @(7 === 7) { _ }
 
 #[attr(Erase)] fn check_fixed<R: ?Discard + Charter>(
-    asset: Asset<R>, value: R, deed: &Permission<R, asset, value>, n: Nat, fixed: @(n === 7)
+    asset: Asset<R>, value: R, share: &Permission<R, asset, value>, n: Nat, fixed: @(n === 7)
 ) {}
 
 #[attr(Erase)] fn read_value<R: ?Discard + Charter>(
-    asset: Asset<R>, value: R, deed: &Permission<R, asset, value>
+    asset: Asset<R>, value: R, share: &Permission<R, asset, value>
 ) -> Nat { 7 }
 
 #[attr(Erase)] fn read_proof<R: ?Discard + Charter>(
-    asset: Asset<R>, value: R, deed: &Permission<R, asset, value>, valid: @(R::valid(value))
+    asset: Asset<R>, value: R, share: &Permission<R, asset, value>, valid: @(R::valid(value))
 ) -> @(R::valid(value)) { valid }
 
-#[attr(Erase)] fn concrete_proof<e: Piece>(asset: Asset<Piece>, deed: &Permission<Piece, asset, e>)
+#[attr(Erase)] fn concrete_proof<e: Piece>(asset: Asset<Piece>, share: &Permission<Piece, asset, e>)
     -> @(Piece::valid(Piece::empty())) needs(@(e === Piece::empty())) {
-    let proof = relay<Piece>(asset, Piece::empty(), &deed, concrete());
+    let proof = relay<Piece>(asset, Piece::empty(), &share, concrete());
     proof
 }
 
-#[attr(Erase)] fn plain_proof<e: Piece>(asset: Asset<Piece>, deed: &Permission<Piece, asset, e>)
+#[attr(Erase)] fn plain_proof<e: Piece>(asset: Asset<Piece>, share: &Permission<Piece, asset, e>)
     -> @(Piece::valid(Piece::empty())) needs(@(e === Piece::empty())) {
-    let proof = concrete_proof(asset, &deed);
+    let proof = concrete_proof(asset, &share);
     proof
 }

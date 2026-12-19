@@ -106,15 +106,15 @@ std/lifetime/lifetime.prvb:
   809:13 arm: @(..)
   819:21 impossible: @(..)
   841:10 asset: Asset<State>
-  841:17 live: Deed<State, asset, State::Live>
+  841:17 live: Share<State, asset, State::Live>
   845:23 s: State
   845:33 is_live: @(..)
   846:13 f: State
-  854:5 live: Deed<State, asset, s>
+  854:5 live: Share<State, asset, s>
   855:5 is_live: @(..)
   856:7 e: State
-  856:17 ended: Deed<State, asset, a tuple component>
-  857:9 ended: Deed<State, asset, State::Ended>
+  856:17 ended: Share<State, asset, a tuple component>
+  857:9 ended: Share<State, asset, State::Ended>
 std/logical/mod.prvb:
   23:20 a: Nat
   23:28 b: Nat

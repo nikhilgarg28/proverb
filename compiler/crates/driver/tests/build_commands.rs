@@ -2527,7 +2527,7 @@ fn a_charter_proof_erases_after_specialization() {
     }
     // Equal contents do not identify two distinct assets.
     for (bad, message) in [
-        (source.replace("observe(at,", "let (other, _unused) = Deed::create(R::empty(), R::valid_empty());\n    observe(other,"), "expected `Deed<R, other,"),
+        (source.replace("observe(at,", "let (other, _unused) = Share::create(R::empty(), R::valid_empty());\n    observe(other,"), "expected `Share<R, other,"),
         (source.replace("prove(R::valid(R::empty())) by valid", "prove(false) by valid"), "the term does not have the expected logical type"),
     ] {
         w.write("src/main.prvb", bad);
@@ -3070,25 +3070,25 @@ fn deed_records_cross_crates_with_declared_field_visibility() {
     w.write("provider/Proverb.toml", "[package]\nname = \"provider\"\n");
     let provider = include_str!("../../elab/tests/charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        r#"use std::perm::{Asset as Address, Deed as Inventory};
+        r#"use std::perm::{Asset as Address, Share as Inventory};
 
 #[derive(!Discard)]
 pub struct Packet {
     place: Address<Piece>,
     stake: Piece,
-    deed: Inventory<Piece, place, stake>,
+    share: Inventory<Piece, place, stake>,
     value: u32,
 }
 
 pub fn new(value: u32) -> Packet {
-    let (place, deed) = Inventory::create(Piece::empty(), Piece::valid_empty());
-    let packet = Packet { place, stake: Piece::empty(), deed, value };
+    let (place, share) = Inventory::create(Piece::empty(), Piece::valid_empty());
+    let packet = Packet { place, stake: Piece::empty(), share, value };
     packet
 }
 
 pub fn read(packet: Packet) -> u32 {
-    let Packet { place, stake, deed, value } = packet;
-    let valid = Inventory::validate(&deed);
+    let Packet { place, stake, share, value } = packet;
+    let valid = Inventory::validate(&share);
     value
 }"#,
     );
@@ -3109,14 +3109,14 @@ fn main() -> u32 {
 
     let unpacked = client.replace(
         "    read(output)",
-        "    let Renamed { place, stake, deed, value } = output;\n    value",
+        "    let Renamed { place, stake, share, value } = output;\n    value",
     );
     w.write("app/src/main.prvb", &unpacked);
     let rejected = w.run(&["check", "app"]);
     assert!(!rejected.status.success());
     let diagnostic = text(&rejected);
     assert!(
-        diagnostic.contains("P0204") && diagnostic.contains("the field `deed` of `Packet`"),
+        diagnostic.contains("P0204") && diagnostic.contains("the field `share` of `Packet`"),
         "{diagnostic}"
     );
 
@@ -3124,16 +3124,16 @@ fn main() -> u32 {
         .replace("enum Piece", "pub enum Piece")
         .replace("    place: Address", "    pub place: Address")
         .replace("    stake: Piece,", "    pub stake: Piece,")
-        .replace("    deed: Inventory", "    pub deed: Inventory")
+        .replace("    share: Inventory", "    pub share: Inventory")
         .replace("    value: u32,", "    pub value: u32,");
     let constructed = unpacked
         .replace(
             "use parcel::{Packet as Renamed, new, read};",
-            "use parcel::{Packet as Renamed, Piece};\nuse std::perm::{Charter, Deed};",
+            "use parcel::{Packet as Renamed, Piece};\nuse std::perm::{Charter, Share};",
         )
         .replace(
             "    let input = new(42);",
-            "    let (place, deed) = Deed::create(Piece::empty(), Piece::valid_empty());\n    let input = Renamed { place, stake: Piece::empty(), deed, value: 42 };",
+            "    let (place, share) = Share::create(Piece::empty(), Piece::valid_empty());\n    let input = Renamed { place, stake: Piece::empty(), share, value: 42 };",
         );
     w.write("provider/src/lib.prvb", public_provider);
     w.write("app/src/main.prvb", &constructed);
@@ -3142,15 +3142,15 @@ fn main() -> u32 {
     assert_eq!(out.status.code(), Some(42), "{}", text(&out));
 
     let stale = constructed.replace(
-        "    let input = Renamed { place, stake: Piece::empty(), deed, value: 42 };",
-        "    let (other, other_deed) = Deed::create(Piece::empty(), Piece::valid_empty());\n    let input = Renamed { place: other, stake: Piece::empty(), deed, value: 42 };",
+        "    let input = Renamed { place, stake: Piece::empty(), share, value: 42 };",
+        "    let (other, other_deed) = Share::create(Piece::empty(), Piece::valid_empty());\n    let input = Renamed { place: other, stake: Piece::empty(), share, value: 42 };",
     );
     w.write("app/src/main.prvb", stale);
     let rejected = w.run(&["check", "app"]);
     assert!(!rejected.status.success());
     let diagnostic = text(&rejected);
     assert!(
-        diagnostic.contains("P0312") && diagnostic.contains("the asset of `deed`"),
+        diagnostic.contains("P0312") && diagnostic.contains("the asset of `share`"),
         "{diagnostic}"
     );
 }
