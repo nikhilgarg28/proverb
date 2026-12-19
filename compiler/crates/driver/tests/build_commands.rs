@@ -6583,6 +6583,12 @@ fn chapter13_live_second_generic_caller_relocates_only_itself() {
             assert_eq!(reports[0]["code"], code);
             let stages = done["stages"].as_array().unwrap();
             assert_eq!(stages.iter().any(|s| s["stage"] == "jitter-unit"), jitter);
+            let factory = revision_counts(stages, "jitter-factory");
+            if jitter {
+                assert_eq!(factory, [(u64::from(code > 10), u64::from(code == 10))]);
+            } else {
+                assert!(factory.is_empty());
+            }
             if code > 10 {
                 for name in ["erased-instance", "linked-instance"] {
                     let counts = revision_counts(stages, name);

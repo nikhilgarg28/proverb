@@ -150,6 +150,7 @@ struct DataRecipe {
 /// retaining a guest image or a compiler revision.
 #[derive(Default)]
 pub struct Resources {
+    pub(super) factory: Option<jitter::isolate::ImageFactory>,
     memory: Arc<Memory>,
     recipes: Mutex<BTreeMap<String, DataRecipe>>,
     runtime: OnceLock<std::io::Result<Arc<Runtime>>>,
@@ -176,6 +177,7 @@ impl Resources {
 }
 
 pub struct Runner {
+    factory_hit: Option<bool>,
     entries: BTreeMap<String, String>,
     image: Arc<Image>,
     service: Service,
@@ -281,7 +283,7 @@ impl Runner {
         });
         let program = View(compiler.clone());
         let (runtime, store) = resources.get()?;
-        let (service, image) = runtime.block_on(async {
+        let (service, image, factory_hit) = runtime.block_on(async {
             let service = Service::start(
                 jitter::Config::default(),
                 store,
@@ -293,8 +295,18 @@ impl Runner {
                 test: timeout,
                 ..Default::default()
             };
-            match pool.prepare(program, &[], limits).await {
-                Ok(image) => Ok((service, image)),
+            let prepared = match &resources.factory {
+                Some(factory) => factory
+                    .prepare(&pool, program, &[], &limits)
+                    .await
+                    .map(|(image, reused)| (image, Some(reused))),
+                None => pool
+                    .prepare(program, &[], limits)
+                    .await
+                    .map(|image| (image, None)),
+            };
+            match prepared {
+                Ok((image, hit)) => Ok((service, image, hit)),
                 Err(error) => {
                     service.shutdown().await?;
                     Err(error)
@@ -303,6 +315,7 @@ impl Runner {
         })?;
         *resources.recipes.lock().expect("data recipes") = recipes;
         Ok(Some(Self {
+            factory_hit,
             runtime,
             service,
             compiler,
@@ -328,6 +341,9 @@ impl Runner {
             drop(self.image);
             let client = self.service.client();
             self.service.shutdown().await?;
+            if let Some(hit) = self.factory_hit {
+                timings.reuse("jitter-factory", usize::from(hit), usize::from(!hit));
+            }
             let stats = client.stats();
             let count =
                 |counter: &std::sync::atomic::AtomicU64| counter.load(Ordering::Relaxed) as usize;

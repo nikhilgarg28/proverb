@@ -433,7 +433,13 @@ environment therefore does not consume a layer per edit. Distinct terms
 can still accumulate in the active layer. The depth limit does not bound
 resident bytes.
 
-The test image is new per request. Jitter shares a bounded in-memory
+Each session forks a new test image per request from a blank Jitter
+worker. The worker initializes LLVM once and never receives revision
+data or guest objects. The `jitter-factory` timing counts reuse of that
+process. Each image has its own compiler service, data and promoted code.
+A one-shot invocation starts its image directly.
+
+Jitter shares a bounded in-memory
 artifact cache across requests by default. Set `PROVERB_KV_DIR` to
 retain artifacts across processes as well.
 

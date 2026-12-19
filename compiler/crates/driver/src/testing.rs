@@ -493,6 +493,8 @@ fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), 
             "--no-run" => flags.no_run = true,
             "--session" => {
                 flags.session = true;
+                #[cfg(feature = "jitter")]
+                flags.resources.factory.get_or_insert_default();
             }
             "--release" => build.extend(["--profile".into(), "release".into()]),
             "--no-fail-fast" => flags.no_fail_fast = true,

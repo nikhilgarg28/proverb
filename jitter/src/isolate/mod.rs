@@ -2,7 +2,7 @@
 //! This confines crashes and mutable state. All inputs must still be trusted.
 mod cache;
 mod factory;
-pub use cache::ImageCache;
+pub use cache::{ImageCache, ImageFactory};
 use factory::{Factory, Process, Template};
 mod promotion;
 use promotion::Promoter;

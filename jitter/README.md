@@ -82,6 +82,13 @@ The optional `demo` feature provides the example compiler.
    See the [storage contract](store/README.md). The engine omits LMDB by
    default. Enable its `lmdb` feature to use `jitter::store::Lmdb`.
 
+An embedder that replaces the compiler service on each revision can keep
+one `isolate::ImageFactory` on the same runtime. Its `prepare` method
+forks a fresh image for the supplied pool and snapshot. Only the blank
+worker survives between requests. Changing the executable path, timing
+mode or address-space limit starts a new worker. Keep the executable at
+that path and its environment fixed for the lifetime of the factory.
+
 The scheduler serves queued demand before queued prefetch. When every
 slot on a shard is busy, the next demand can still join an in-flight
 request for the same artifact, including a prefetch. Both callers receive
