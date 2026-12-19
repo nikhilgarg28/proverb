@@ -77,12 +77,21 @@ impl Projection {
         if self.raw.shares_layout(raw) {
             return true;
         }
-        let Some(edit) = raw.edit_since(&self.raw) else {
+        let (edit, tree) = if let Some(edit) = raw.edit_since(&self.raw) {
+            (edit, self.parsed.tree.project_edit(edit))
+        } else if let Some(body) = raw.body_since(&self.raw) {
+            (body.bytes(), raw.project_body(&self.raw, &self.parsed.tree))
+        } else {
             return false;
         };
-        let Some(tree) = self.parsed.tree.project_edit(edit) else {
+        let Some(tree) = tree else {
             return false;
         };
+        if let Some(ordinals) = &mut self.parsed.ordinals {
+            for (start, _) in ordinals {
+                *start = edit.span(Span::new(*start, *start)).start;
+            }
+        }
         self.raw = raw.clone();
         self.parsed.tree = tree;
         true
