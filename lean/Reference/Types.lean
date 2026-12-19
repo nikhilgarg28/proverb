@@ -481,6 +481,37 @@ def comparisonTraitName (w : World) (d : RDef) : Option String := do
     ["cmp.partial_eq", "cmp.eq", "cmp.partial_ord", "cmp.ord"].find?
       (fun item => w.lang.get? item == some key)
 
+/-- The operator trait of `std::ops` and its member that an operator calls
+on a type that is not built in (`ops.trait`, `ops.trait.assign`): `op` is a
+binary or compound assignment operator, or, with `pre`, a prefix one. -/
+def operatorMember (op : String) (pre : Bool) : Option (String × String) :=
+  if pre then
+    match op with
+    | "-" => some ("Neg", "neg")
+    | "!" => some ("Not", "not")
+    | _ => none
+  else
+    match op with
+    | "+" => some ("Add", "add") | "-" => some ("Sub", "sub")
+    | "*" => some ("Mul", "mul") | "/" => some ("Div", "div")
+    | "%" => some ("Rem", "rem") | "&" => some ("BitAnd", "bitand")
+    | "|" => some ("BitOr", "bitor") | "^" => some ("BitXor", "bitxor")
+    | "<<" => some ("Shl", "shl") | ">>" => some ("Shr", "shr")
+    | "+=" => some ("AddAssign", "add_assign") | "-=" => some ("SubAssign", "sub_assign")
+    | "*=" => some ("MulAssign", "mul_assign") | "/=" => some ("DivAssign", "div_assign")
+    | "%=" => some ("RemAssign", "rem_assign") | "&=" => some ("BitAndAssign", "bitand_assign")
+    | "|=" => some ("BitOrAssign", "bitor_assign") | "^=" => some ("BitXorAssign", "bitxor_assign")
+    | "<<=" => some ("ShlAssign", "shl_assign") | ">>=" => some ("ShrAssign", "shr_assign")
+    | _ => none
+
+/-- Whether `key` is the trait `name` of `std::ops`. -/
+def isOpsTrait (w : World) (key : String) (name : String) : Bool := Id.run do
+  let some (fi, n) := w.locate key | return false
+  let tf := w.files[fi]!
+  if !tf.standard || tf.path != "ops/ops.prvb" || tf.src.kind n != "TraitItem" then return false
+  let some token := tf.src.child n "Ident" | return false
+  return tf.src.text token == name
+
 /-- Whether a name is the library's `Model`, the derive that generates a
 type (`gen.derive.args`). -/
 def isModelTrait (w : World) (d : RDef) : Bool := Id.run do

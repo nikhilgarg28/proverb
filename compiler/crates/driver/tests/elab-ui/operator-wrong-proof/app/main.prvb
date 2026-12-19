@@ -1,0 +1,8 @@
+use std::ops::Not;
+fn read<T: Not<Output = u32>>(x: T) -> (answer: u32)
+    needs(h: @(<T as Not>::not_ok(x)))
+    gives(@(answer === <T as Not>::not_value(x)))
+{
+    let r # (ok, value) = !x;
+    r # (ok)
+}

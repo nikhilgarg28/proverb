@@ -1,0 +1,8 @@
+exit: 1
+error[P0312]: cannot prove the condition required by this call
+ --> app/main.prvb:1:24
+  |
+1 | fn invalid() -> char { char::from(0xD800u32) }
+  |                        ^^^^^^^^^^^^^^^^^^^^^ here
+help: Establish the fact before this point with `needs` or an `assert`, or pass its proof.
+

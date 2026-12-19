@@ -2129,6 +2129,24 @@ impl<'a> Emit<'a> {
                 },
             ));
         }
+        // A named proof takes its proposition from the instantiated
+        // signature in Core. Do not evaluate the operands a second time.
+        for &(position, token) in &call.output_names {
+            if outputs.iter().any(|(slot, _)| *slot == position) {
+                continue;
+            }
+            let name = self.node(token);
+            let ty = self.proof_from_callee(name);
+            let local = self.declare(name, name.text(self.text), ty, false);
+            outputs.push((
+                position,
+                t::Give {
+                    local,
+                    ty,
+                    at_release: false,
+                },
+            ));
+        }
         Ok((
             sig,
             t::Callee {
@@ -5056,12 +5074,20 @@ impl<'a> Emit<'a> {
                 return unsupported(at, format!("`{op}` through a member with other arguments"));
             }
             let args = vec![self.operand(a, modes[0])?, self.operand(b, modes[1])?];
+            let needs = self.call_needs(key, sig, &callee.types)?;
             let call = t::ExprKind::Call {
                 callee,
                 args,
-                needs: Vec::new(),
+                needs,
             };
             return match (op, sig.name.as_str()) {
+                // an operator on a type that is not built in (`ops.trait`)
+                (op, name)
+                    if crate::check::operator_member(op, false)
+                        .is_some_and(|(_, member)| member == name) =>
+                {
+                    Ok(call)
+                }
                 ("==", "eq")
                 | ("!=", "ne")
                 | ("<", "lt")
@@ -5320,6 +5346,10 @@ impl<'a> Emit<'a> {
             Some(&ty) => ty,
             None => return unsupported(operand, "an operand the compiler could not type"),
         };
+        if self.body.calls.contains_key(&n.index()) {
+            // an operator on a type that is not built in (`ops.trait`)
+            return self.operator_member_call(n, &[operand]);
+        }
         let op = match op {
             "-" => t::PrimOp::Neg,
             "!" => t::PrimOp::Not,
@@ -5339,6 +5369,29 @@ impl<'a> Emit<'a> {
         })
     }
 
+    /// The call of an operator trait's member that checking recorded at
+    /// the operator's expression `n` (`ops.trait`): each operand passed in
+    /// the member's mode, the receiver first, and its `needs` as any
+    /// call's.
+    fn operator_member_call(&mut self, n: Node<'a>, operands: &[Node<'a>]) -> R<t::ExprKind> {
+        let (sig, callee) = self.callee(n)?;
+        let modes = Self::modes(sig);
+        if modes.len() != operands.len() {
+            return unsupported(n, "an operator through a member with other arguments");
+        }
+        let args = operands
+            .iter()
+            .zip(modes)
+            .map(|(&o, m)| self.argument(o, m))
+            .collect::<R<Vec<_>>>()?;
+        let needs = self.call_needs(n, sig, &callee.types)?;
+        Ok(t::ExprKind::Call {
+            callee,
+            args,
+            needs,
+        })
+    }
+
     fn assign(&mut self, n: Node<'a>) -> R<t::ExprKind> {
         let mut sides = n.children().filter(|c| !c.is_token());
         let (Some(place), Some(value)) = (sides.next(), sides.next()) else {
@@ -5351,6 +5404,11 @@ impl<'a> Emit<'a> {
             );
         }
         let op = self.operator_token(n).unwrap_or("=");
+        if op != "=" && self.body.calls.contains_key(&n.index()) {
+            // `x op= e` on a type that is not built in: its `OpAssign`
+            // member, with `&mut x` (`ops.trait.assign`)
+            return self.operator_member_call(n, &[place, value]);
+        }
         let target = Box::new(self.expr(place)?);
         let rhs = Box::new(self.value(value)?);
         if let Some(binary) = compound_operator(op) {

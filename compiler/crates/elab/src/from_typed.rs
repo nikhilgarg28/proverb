@@ -11445,6 +11445,17 @@ impl<'a> Body<'a> {
                     if self.tys.value_entry(g.ty) {
                         values.push(g);
                         value_slots.push(first + *slot);
+                    } else if matches!(self.tys.d.ty(g.ty), t::Ty::Proof(_)) {
+                        // Bind before removing value slots, while positions
+                        // still match the source contract.
+                        let Some(name) = binds.get_mut(first + *slot) else {
+                            return unsupported(
+                                e.node,
+                                "a proof outside the immediate call outputs",
+                            );
+                        };
+                        *name = self.local(g.local);
+                        self.contract.push(g.local);
                     }
                 }
                 value_slots.sort_unstable();

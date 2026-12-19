@@ -64,7 +64,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         "`by` after it",
                     )
                     .note("`by` gives the proof of a built-in operation on built-in types")
-                    .help("write the method call and pass the proof with `#`, as `v.index(i) # (h)`"),
+                    .help(match self.member_form(target) {
+                        Some(call) => format!(
+                            "write the member call and pass the proof by name, as `{call} # {{bound: h}}`"
+                        ),
+                        None => "write the method call and pass the proof with `#`, as `v.index(i) # (h)`".to_string(),
+                    }),
                     _ => Diagnostic::new(
                         codes::NO_PROOF_SLOT,
                         format!("`{shown}` needs no proof"),
@@ -137,6 +142,23 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 s.check(p, Some(&exp));
             });
         }
+    }
+
+    /// An operator on a type that is not built in, written as the call of
+    /// its trait's member (`ops.trait.forms`): `a.add(b)` for `a + b`.
+    fn member_form(&self, target: Node<'r>) -> Option<String> {
+        let prefix = target.kind() == K::PrefixExpr;
+        let op = target
+            .children()
+            .filter(|c| c.is_token() && !matches!(c.kind(), K::LParen | K::RParen))
+            .map(|c| &self.text[c.span().start as usize..c.span().end as usize])
+            .collect::<String>();
+        let (_, name) = super::operator_member(&op, prefix)?;
+        let text = |n: Node<'r>| self.text[n.span().start as usize..n.span().end as usize].trim();
+        let operands = exprs(target);
+        let (receiver, rest) = operands.split_first()?;
+        let args = rest.iter().map(|&a| text(a)).collect::<Vec<_>>().join(", ");
+        Some(format!("{}.{name}({args})", text(*receiver)))
     }
 
     fn through_parens(mut e: Node<'r>) -> Node<'r> {
