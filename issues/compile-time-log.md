@@ -2610,3 +2610,92 @@ work as the sole cause of the original regression.
 The small Core control moved from 97.37 to 104.25 ms on one thread
 and 77.87 to 92.69 ms with automatic parallelism. The second run
 overlapped integration tests. The control does not exercise typed replay.
+
+### M23 — demand-driven typed payloads
+
+Release M22 (f035b73e8) and M23, with Jitter, prepared sysroots and
+separate Gravel stores. Each pair gets identical source, alternating
+execution order. Sample zero populates the private stores and is excluded.
+Set PROVERB_SYSROOT for the candidate and run on Linux from the root.
+
+```sh
+measure_pair() {
+    name="$1"
+    shift
+    taskset -c 0-3 python3 perf/session.py "$candidate" --baseline "$baseline" \
+        --baseline-sysroot "$old_root" --jobs 2 "$@" > "$name.jsonl"
+    python3 perf/latency.py < "$name.jsonl"
+}
+measure_pair small --edit-method --fresh --functions 100 --samples 8
+measure_pair medium --edit-method --fresh --functions 1000 --samples 8
+measure_pair big --edit-method --fresh --functions 10000 --samples 6
+measure_pair chain --call-chain --fresh --functions 256 --samples 6
+measure_pair warm100 --edit-method --ranges --functions 100 --samples 16
+measure_pair warm10000 --edit-method --ranges --functions 10000 --samples 16
+```
+
+First-result medians with the median paired difference M23 minus M22,
+wins for M23 and process CPU through exit on fresh runs. Counts show
+the distinct production payloads requested over the payloads available
+in restored pages on the first measured edit. They exclude point reads.
+The chain control has distinct callee references. Live edits use explicit
+ranges and skip persistent page lookup.
+
+| Workload | Mode | M22 ms | M23 ms | Paired delta | Wins | CPU ms M22 → M23 | Payloads loaded / available |
+|---|---|---:|---:|---:|---:|---:|---:|
+| small | aot | 200.27 | 190.91 | +0.34 | 4/8 | 315 → 300 | 5 / 6 |
+| small | jitter | 224.93 | 192.88 | -26.48 | 5/8 | 335 → 305 | 5 / 6 |
+| medium | aot | 270.71 | 264.27 | -6.57 | 5/8 | 435 → 420 | 12 / 13 |
+| medium | jitter | 283.95 | 285.84 | -5.16 | 5/8 | 435 → 455 | 12 / 13 |
+| big | aot | 1547.39 | 1446.31 | -130.00 | 4/6 | 2425 → 2275 | 83 / 84 |
+| big | jitter | 1334.09 | 1535.10 | +76.54 | 3/6 | 2165 → 2370 | 83 / 84 |
+| chain | aot | 184.28 | 183.77 | -1.72 | 4/6 | 285 → 295 | 254 / 255 |
+| chain | jitter | 254.88 | 256.85 | +4.39 | 2/6 | 340 → 340 | 254 / 255 |
+| warm100 | aot | 33.97 | 35.14 | +1.35 | 4/16 | — | — |
+| warm100 | jitter | 7.79 | 7.29 | -1.11 | 10/16 | — | — |
+| warm10000 | aot | 36.22 | 36.59 | +0.67 | 6/16 | — | — |
+| warm10000 | jitter | 7.47 | 7.56 | +0.14 | 7/16 | — | — |
+
+The first implementation grouped dependency lists with payloads.
+At 1,000 functions, 998 matches restored 998 distinct records because
+the declarations had individual read sets. Moving the read sets into
+the per-declaration directory left 12 requested payloads on eight pages.
+The previous method payload was never opened. Each consumer validates
+its own content and dependency answers before requesting the shared bytes.
+
+This benchmark contains many functions with a different name and integer
+literal but the same portable typing result. At 10,000 functions 9,998
+matches request 83 payloads across 79 pages. The distinct call chain
+still requests 254 of 255. Every page is fetched as a whole and every
+applicable declaration still consults the directory. The count measures
+payload extraction, not declarations checked, bytes read or all allocations.
+
+At 10,000 functions the first six pairs favored AOT and disfavored
+Jitter. The Jitter run spent 439 ms in type checking, 235 ms in the
+Chapter 13 frontend, 322 ms checking Core and 169 ms in erasure by
+combined target medians. Aggregate store read time was 24 ms. The
+session still has to reconstruct both targets. Neither a repeated body
+nor its template allows skipping proof checking or admitting a program
+from disk. The live 10,000-function Jitter comparison was close (paired
+median +0.14 ms) with no snapshot traversal.
+
+A separate 12-pair 10,000-function AOT control against M21 used the
+same CPU mask, jobs, edit and process options and ran only the AOT
+half of the script. M21 → M23 client medians were 1458.54 → 1537.20 ms
+(paired +20.50 ms, 5 wins). CPU medians were 2355 → 2425 ms (paired
+−80 ms). Type checking fell from 478.93 to 422.50 ms, and production
+checking rose from 215.93 to 263.41 ms. The smaller measured type
+checking cost does not establish a consistent end-to-end AOT gain.
+
+Repeating just the Jitter half of the big workload for 12 more pairs
+gave 1466.36 → 1590.66 ms with four wins. Across all 18 pairs M22 →
+M23 was 1437.72 → 1590.66 ms (paired +76.20 ms, 7 wins). CPU was
+2320 → 2465 ms (paired +20 ms) and type checking 409.10 → 432.27 ms
+(paired +7.17 ms). This is a performance concern. Keep the change
+under review. There is no evidence that fewer payloads by themselves
+make startup independent of program size.
+
+The small Core control was 192.06 → 98.95 ms on one thread and 143.64
+→ 72.70 ms with automatic parallelism. The first measurement ran
+alongside a release build. The previous indexed-page control was
+104.25 and 92.69 ms. This workload does not use these caches.
