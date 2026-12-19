@@ -73,13 +73,18 @@ impl Fx<'_, '_> {
             return Ok(None);
         }
         let rt = self.rty(t)?;
-        let RTy::Package(_, groups) = &rt else {
+        let RTy::Package(payload, groups) = &rt else {
             return Err(unsupported("a trait value"));
         };
-        let payload = self
-            .operand(o)?
-            .ok_or_else(|| unsupported("a trait value"))?;
-        let mut fields = vec![payload];
+        // a Phantom payload has no field (`erase.phantom`): the package
+        // is its witnesses alone
+        let mut fields = vec![];
+        if payload.is_runtime() {
+            fields.push(
+                self.operand(o)?
+                    .ok_or_else(|| unsupported("a trait value"))?,
+            );
+        }
         for (w, group) in witnesses.iter().zip(groups) {
             let u = self.close(w);
             fields.push(if let Ty::Param { name } = &u {
@@ -98,10 +103,17 @@ impl Fx<'_, '_> {
     }
 
     pub(super) fn open_package(&mut self, p: &c::Place, names: &[String]) -> Result<()> {
-        let PlaceL::Whole(path, Ty::Any { binders, .. }) = self.place(p)? else {
+        let PlaceL::Whole(path, t @ Ty::Any { .. }) = self.place(p)? else {
             return Err(unsupported("a trait value"));
         };
-        let mut offset = 1;
+        let RTy::Package(payload, _) = self.rty(&t)? else {
+            return Err(unsupported("a trait value"));
+        };
+        let Ty::Any { binders, .. } = t else {
+            unreachable!()
+        };
+        // the witnesses follow the payload, which a Phantom one lacks
+        let mut offset = usize::from(payload.is_runtime());
         let mut load = |fx: &mut Self, rt| {
             let dst = fx.temp(rt);
             fx.emit(Stmt::Assign(
@@ -638,7 +650,8 @@ impl Fx<'_, '_> {
         out: &mut Vec<StmtId>,
     ) -> Result<()> {
         match r {
-            c::RVal::Use { o } => {
+            // a transport moves the same bytes (`logic.transport`)
+            c::RVal::Use { o } | c::RVal::Transport { o, .. } => {
                 let src = self.dyn_source(o)?;
                 let (size, _) = self.witness(t)?;
                 self.emit(Stmt::CopyBytes(
@@ -698,6 +711,10 @@ impl Fx<'_, '_> {
                     }
                 }
             }
+            // an erased function's result has no bytes to write
+            // (`fn.erase`, `erase.phantom`)
+            c::RVal::Call { f, .. } if matches!(&f.callee, Callee::Fn { g } if self.cx.signature(g).is_none()) =>
+                {}
             c::RVal::Call { f, args, .. } => {
                 let dest = Operand::Read(Place::local(l));
                 let Some(v) = self.call_shared(f, args, Some(dest))? else {
@@ -915,7 +932,10 @@ impl Fx<'_, '_> {
                 .map(Some)
             }
             Callee::Fn { g } => {
-                if !types.iter().any(mentions_param) {
+                // A call of an erased function leaves nothing to lower,
+                // at any type arguments (`fn.erase`): the caller's
+                // `target` settles it.
+                if !types.iter().any(mentions_param) || self.cx.signature(g).is_none() {
                     return Ok(None);
                 }
                 if self.shared.is_none() {

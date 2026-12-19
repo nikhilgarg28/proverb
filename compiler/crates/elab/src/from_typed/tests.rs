@@ -2090,7 +2090,6 @@ fn a_needs_proposition_is_a_core_term_over_the_parameters() {
     );
     assert_eq!(sig.needs.len(), 1);
     assert_eq!(sig.needs[0].name, "h");
-    assert!(!sig.needs[0].perm);
     assert_eq!(sig.needs[0].ty, lt(expected));
 }
 
@@ -2309,45 +2308,11 @@ fn a_generic_logical_argument_is_the_calls_index() {
     assert_eq!(f.indices, vec![id(&c::tree::nat(3))]);
 }
 
-/// `fn stop(x: u32) -> u32 needs ab: &Abort { x }`: a root permission
-/// of the standard library is Core's root.
+/// `fn outer(x: u32) -> u32 needs h: @(3 <= x && x < 100)
+/// { let y = below::<3>(x) # h; stop(x) }`: Core accepts the caller's
+/// proof for the callee's proposition at the call's arguments.
 #[test]
-fn a_root_permission_in_needs_is_cores_root() {
-    let mut b = B::default();
-    let u32 = b.u32();
-    let x = b.local("x", u32);
-    let abort = b.adt("std::perm::Abort");
-    let ab = b.local("ab", abort);
-    let tail = b.copy(x);
-    let body = b.block(u32, vec![], Some(tail));
-    let mut d = b.func("app::stop", vec![(x, t::Mode::Val)], u32, body);
-    fn_decl(&mut d).needs = vec![t::Need {
-        local: ab,
-        mode: t::Mode::Shr,
-        ty: abort,
-        after: None,
-    }];
-    let p = checks(&[d]);
-    let sig = &p.fns.iter().find(|f| f.0 == "app::stop").unwrap().1;
-    assert_eq!(
-        sig.needs,
-        vec![c::NeedsParam {
-            name: "ab".into(),
-            mode: c::Mode::Shr,
-            ty: c::LogicalTy::Root {
-                r: c::RootPerm::Abort
-            },
-            perm: true,
-            after: None,
-        }]
-    );
-}
-
-/// `fn outer(x: u32, ab: &Abort) -> u32 needs h: @(3 <= x && x < 100)
-/// { below::<3>(x) # h }` with `stop`'s root passed on: Core accepts the
-/// caller's proof for the callee's proposition at the call's arguments.
-#[test]
-fn a_written_proof_and_a_root_pass_to_the_callee() {
+fn a_written_proof_passes_to_the_callee() {
     let mut b = B::default();
     let u32 = b.u32();
     let nat = b.nat();
@@ -2362,8 +2327,6 @@ fn a_written_proof_and_a_root_pass_to_the_callee() {
     let both = b.op(prop, t::LogicOp::And, vec![le, lt]);
     let h_ty = b.proof_of(both);
     let h = b.local("h", h_ty);
-    let abort = b.adt("std::perm::Abort");
-    let ab = b.local("ab", abort);
     let arg = b.copy(x);
     let three = b.nat_lit(3);
     let proof = b.logic(h_ty, Role::Proof, K::Local(h));
@@ -2373,47 +2336,24 @@ fn a_written_proof_and_a_root_pass_to_the_callee() {
         *needs = vec![t::Entry::Given(Box::new(proof))];
     }
     let tail = b.copy(x);
-    let mut stop = b.call("app::stop", u32, vec![tail]);
-    if let K::Call { needs, .. } = &mut stop.kind {
-        *needs = vec![t::Entry::Perm {
-            explicit: None,
-            ty: abort,
-            mode: t::Mode::Shr,
-        }];
-    }
+    let stop = b.call("app::stop", u32, vec![tail]);
     let y = b.local("y", u32);
     let first = b.let_(y, Some(call));
     let body = b.block(u32, vec![first], Some(stop));
     let mut d = b.func("app::outer", vec![(x, t::Mode::Val)], u32, body);
-    fn_decl(&mut d).needs = vec![
-        t::Need {
-            local: h,
-            mode: t::Mode::Val,
-            ty: h_ty,
-            after: None,
-        },
-        t::Need {
-            local: ab,
-            mode: t::Mode::Shr,
-            ty: abort,
-            after: None,
-        },
-    ];
-    // `stop` as in `a_root_permission_in_needs_is_cores_root`.
+    fn_decl(&mut d).needs = vec![t::Need {
+        local: h,
+        mode: t::Mode::Val,
+        ty: h_ty,
+        after: None,
+    }];
+    // `fn stop(x: u32) -> u32 { x }`
     let mut b = B::default();
     let u32 = b.u32();
     let x2 = b.local("x", u32);
-    let abort = b.adt("std::perm::Abort");
-    let ab2 = b.local("ab", abort);
     let tail = b.copy(x2);
     let body = b.block(u32, vec![], Some(tail));
-    let mut stop = b.func("app::stop", vec![(x2, t::Mode::Val)], u32, body);
-    fn_decl(&mut stop).needs = vec![t::Need {
-        local: ab2,
-        mode: t::Mode::Shr,
-        ty: abort,
-        after: None,
-    }];
+    let stop = b.func("app::stop", vec![(x2, t::Mode::Val)], u32, body);
     let p = checks(&[below(), stop, d]);
     let largs = |s: &c::Stmt| -> Vec<Vec<c::LArg>> {
         let mut out = vec![];
@@ -2437,10 +2377,7 @@ fn a_written_proof_and_a_root_pass_to_the_callee() {
             vec![c::LArg::Term {
                 t: id(&c::TmTree::Var { x: "h".into() }),
             }],
-            vec![c::LArg::Perm {
-                k: "ab".into(),
-                mode: c::Mode::Shr
-            }],
+            vec![],
         ]
     );
 }
@@ -3089,44 +3026,6 @@ fn an_unsupported_form_is_reported_at_its_node() {
         err.to_string(),
         "the compiler does not support an index into this type yet"
     );
-}
-
-/// `fn stop() -> u32 needs ab: &Abort { abort() }`, or without the root.
-fn stop_fn(with_root: bool) -> t::TypedDecl {
-    let mut b = B::default();
-    let u32 = b.u32();
-    let never = b.ty(t::Ty::Never);
-    let abort = b.adt("std::perm::Abort");
-    let ab = b.local("ab", abort);
-    let tail = b.e(never, K::Abort);
-    let body = b.block(u32, vec![], Some(tail));
-    let mut d = b.func("app::stop", vec![], u32, body);
-    if with_root {
-        fn_decl(&mut d).needs = vec![t::Need {
-            local: ab,
-            mode: t::Mode::Shr,
-            ty: abort,
-            after: None,
-        }];
-    }
-    d
-}
-
-/// `abort()` borrows the `Abort` root the function holds
-/// (`core.check.abort`).
-#[test]
-fn abort_borrows_the_root_held() {
-    let p = checks(&[stop_fn(true)]);
-    assert_eq!(body_of(&p, "app::stop"), &c::Stmt::Abort { k: "ab".into() });
-    let decls = [stop_fn(false)];
-    let err = elab_program(&env(&decls), &decls).unwrap_err();
-    let d = err.diagnostic.unwrap();
-    assert_eq!(d.code, 224);
-    assert_eq!(
-        d.message.render("abort()"),
-        "no permission of type Abort is in scope for this call"
-    );
-    assert!(d.help.contains("&Abort"));
 }
 
 /// `#[derive(Logical)] struct Credits { n: Nat }`, or as `enum Opt<A> {

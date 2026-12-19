@@ -15,7 +15,7 @@ fn to_json<T: serde::Serialize>(st: &mut Store, t: &T) -> serde_json::Value {
 
 /// Independently pin the number of programs exported by the Lean model
 /// so that deleting a fixture cannot make the comparisons pass.
-const CORPUS_SIZE: usize = 918;
+const CORPUS_SIZE: usize = 761;
 
 fn corpus() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13")
@@ -40,12 +40,6 @@ fn the_exported_corpus_reads_and_writes_back_unchanged() {
     let prelude_json = read(&corpus().join("prelude.json"));
     let prelude: Program = from_json(&mut st, prelude_json.clone());
     assert_eq!(to_json(&mut st, &prelude), prelude_json);
-    assert!(
-        prelude
-            .trusted
-            .iter()
-            .any(|(name, _)| name == "Deed::create")
-    );
     let mut count = 0;
     let mut paths: Vec<_> = std::fs::read_dir(corpus())
         .expect("the corpus directory")
@@ -746,106 +740,13 @@ fn snap(st: &mut Store, s: &super::ShapeTree) -> super::LogicalTy {
     }
 }
 
-/// A trait member can first be selected at a type parameter. Its held
-/// premise must still resolve when the caller supplies a concrete type.
-#[test]
-fn held_needs_survive_partial_member_substitution() {
-    use super::kernel::{Kernel, model_name};
-    use super::terms::mk;
-    use super::{FnResult, FnSig, LogicalTy, Mode, NeedsParam, RootPerm, Ty, TyParam};
-
-    let mut st = super::new_store();
-    let k = Kernel::new(&mut st, super::prelude());
-    let param = |name: &str| Ty::Param { name: name.into() };
-    let unit = Ty::unit();
-    let abort = LogicalTy::Root { r: RootPerm::Abort };
-    let permission = |index| LogicalTy::Perm {
-        name: "State".into(),
-        indices: vec![index],
-    };
-    let old = mk::var(&mut st, "old");
-    let new = mk::var(&mut st, "new");
-    let mut sig = FnSig {
-        type_params: vec![TyParam {
-            name: "U".into(),
-            bounds: vec![],
-            maybe_linear: true,
-            copy: false,
-            phantom: false,
-        }],
-        generic: vec![],
-        params: vec![],
-        needs: vec![
-            NeedsParam {
-                name: "state".into(),
-                mode: Mode::Mut,
-                ty: permission(old),
-                perm: true,
-                after: Some(permission(new)),
-            },
-            NeedsParam {
-                name: "x".into(),
-                mode: Mode::Val,
-                ty: LogicalTy::Held {
-                    model: mk::var(&mut st, &model_name("T")),
-                },
-                perm: true,
-                after: None,
-            },
-        ],
-        held: vec![("x".into(), param("T"))],
-        module: None,
-        ret: FnResult::Owned { ty: unit.clone() },
-        result: "result".into(),
-        gives: vec![],
-        results: 0,
-        scope_enter: None,
-        scope_exit: false,
-        c_abi: false,
-        drop_def: false,
-        erased: false,
-        intrinsic: None,
-        closed: vec![],
-    };
-    let indices = [("old".into(), new), ("new".into(), old)];
-    for mode in [Mode::Val, Mode::Shr, Mode::Mut] {
-        sig.needs[1].mode = mode;
-        let member = k.subst_sig(&mut st, &[("T".into(), param("U"))], &[], &sig, &indices);
-        assert_eq!(member.held, [("x".into(), param("U"))]);
-        let model = mk::var(&mut st, &model_name("U"));
-        assert_eq!(member.needs[1].ty, LogicalTy::Held { model });
-        assert!(member.needs[1].perm);
-        assert_eq!(member.needs[0].ty, permission(new));
-        assert_eq!(member.needs[0].after, Some(permission(old)));
-        for t in [unit.clone(), Ty::Logical { ty: abort.clone() }] {
-            let call = k.settle_sig(&mut st, &member, std::slice::from_ref(&t));
-            assert!(call.held.is_empty());
-            assert_eq!(call.needs[0], member.needs[0]);
-            let n = &call.needs[1];
-            assert_eq!(n.mode, mode);
-            assert_eq!(n.perm, t != unit);
-            // Calls defer the model substitution to the call's indices.
-            let expected = if t == unit {
-                LogicalTy::Ty { r#type: model }
-            } else {
-                abort.clone()
-            };
-            assert_eq!(n.ty, expected);
-            let staged = k.subst_sig(&mut st, &[("U".into(), t.clone())], &[], &member, &[]);
-            let direct = k.subst_sig(&mut st, &[("T".into(), t)], &[], &sig, &indices);
-            assert!(staged.held.is_empty());
-            assert_eq!(staged, direct);
-        }
-    }
-}
-
 /// Worker stores and the reducer share the prelude but may assign
 /// different ids to every term built afterwards.
 #[test]
-fn moving_a_signature_preserves_associated_bindings_and_held_subjects() {
+fn moving_a_signature_preserves_associated_bindings() {
     use super::ids::Moved;
     use super::terms::mk;
-    use super::{Bound, LogicalTy, Mode, NeedsParam, Ty, TyParam};
+    use super::{Bound, LogicalTy, NeedsParam, Ty, TyParam};
 
     let mut from = super::new_store();
     let mut into = super::new_store();
@@ -855,7 +756,15 @@ fn moving_a_signature_preserves_associated_bindings_and_held_subjects() {
     for name in ["unrelated_a", "unrelated_b"] {
         mk::var(&mut into, name);
     }
-    let mut sig = super::prelude().trusted.iter().next().unwrap().1.clone();
+    let mut sig: super::FnSig = from_json(
+        &mut from,
+        serde_json::json!({
+            "typeParams": [], "generic": [], "params": [], "needs": [],
+            "ret": {"owned": {"ty": {"tuple": {"elems": []}}}},
+            "result": "result", "gives": [], "scopeEnter": false, "scopeExit": false,
+            "cAbi": false, "dropDef": false, "erased": true,
+        }),
+    );
     let subject = Ty::Assoc {
         r#trait: "Family".into(),
         name: "Item".into(),
@@ -881,12 +790,10 @@ fn moving_a_signature_preserves_associated_bindings_and_held_subjects() {
     });
     sig.needs.push(NeedsParam {
         name: "entry".into(),
-        mode: Mode::Val,
-        ty: LogicalTy::Held { model },
-        perm: true,
-        after: None,
+        ty: LogicalTy::Ty { r#type: model },
     });
-    sig.held.push(("entry".into(), subject));
+    sig.params
+        .push(("subject".into(), (super::Mode::Val, subject)));
     let expected = to_json(&mut from, &sig);
     sig.ids(&mut Moved::new(&from, &mut into));
     assert_eq!(to_json(&mut into, &sig), expected);
@@ -958,8 +865,8 @@ fn transport_program(
     let logical =
         |t: serde_json::Value| serde_json::json!({"logical": {"ty": {"ty": {"type": t}}}});
     let json = serde_json::json!({
-        "definitions": [], "enums": [], "traits": [], "impls": [], "perms": [],
-        "records": [], "trusted": [], "erasedFns": [],
+        "definitions": [], "enums": [], "traits": [], "impls": [],
+        "erasedFns": [],
         "structs": [
             {"name": "Tag", "typeParams": [], "indices": ["i"], "fields": [["b", "bool"]],
              "plain": true},
@@ -1039,8 +946,8 @@ fn seal_program_alone(st: &mut Store, decl: serde_json::Value, module: Option<&s
         .unwrap()
         .extend(decl.as_object().unwrap().clone());
     let json = serde_json::json!({
-        "definitions": [], "enums": [], "traits": [], "impls": [], "perms": [],
-        "records": [], "trusted": [], "erasedFns": [],
+        "definitions": [], "enums": [], "traits": [], "impls": [],
+        "erasedFns": [],
         "structs": [d],
         "fns": [["make", {
             "typeParams": [], "generic": [], "params": [], "needs": [],
@@ -1204,8 +1111,8 @@ fn bind_program(
         "value": refl,
         "rest": {"ret": {"o": {"const": {"c": "unit"}}, "gives": []}}}}}});
     let json = serde_json::json!({
-        "definitions": [], "enums": [], "traits": [], "impls": [], "perms": [],
-        "records": [], "trusted": [], "erasedFns": [],
+        "definitions": [], "enums": [], "traits": [], "impls": [],
+        "erasedFns": [],
         "structs": [{"name": "L", "typeParams": [], "indices": [], "plain": true,
                      "fields": [["n", {"logical": {"ty": {"ty": {"type": nat_json()}}}}], ["b", "bool"]]}],
         "fns": [["g", {
@@ -1244,8 +1151,8 @@ fn bind_names_the_logical_value_in_a_place() {
 fn logical_result_program(st: &mut Store, given: &str) -> Program {
     let tag = |i: &str| named_json("Tag", i);
     let json = serde_json::json!({
-        "definitions": [], "enums": [], "traits": [], "impls": [], "perms": [],
-        "records": [], "trusted": [], "erasedFns": [],
+        "definitions": [], "enums": [], "traits": [], "impls": [],
+        "erasedFns": [],
         "structs": [{"name": "Tag", "typeParams": [], "indices": ["i"], "fields": [["b", "bool"]],
                      "plain": true}],
         "fns": [["make", {
@@ -1290,8 +1197,8 @@ fn an_ill_formed_entry_is_named_in_the_error() {
     let refl = serde_json::json!({"app": {"f": {"app": {"f": {"const": {"levels": [1], "name": "Eq.refl"}},
                                   "a": nat_json()}}, "a": var_json("a")}});
     let json = serde_json::json!({
-        "definitions": [], "enums": [], "traits": [], "impls": [], "perms": [],
-        "records": [], "trusted": [], "erasedFns": [], "structs": [],
+        "definitions": [], "enums": [], "traits": [], "impls": [],
+        "erasedFns": [], "structs": [],
         "fns": [["g", {
             "typeParams": [], "generic": [["a", {"ty": {"type": nat_json()}}]],
             "params": [],
@@ -1328,8 +1235,8 @@ fn bind_index_program(st: &mut Store, proofs: Vec<serde_json::Value>) -> Program
         .collect();
     let pt = serde_json::json!({"field": {"p": {"loc": {"x": "p"}}, "f": "t"}});
     let json = serde_json::json!({
-        "definitions": [], "enums": [], "traits": [], "impls": [], "perms": [],
-        "records": [], "trusted": [], "erasedFns": [],
+        "definitions": [], "enums": [], "traits": [], "impls": [],
+        "erasedFns": [],
         "structs": [
             {"name": "Tag", "typeParams": [], "indices": ["i"], "fields": [["b", "bool"]], "plain": true},
             {"name": "Pair", "typeParams": [], "indices": ["m"], "plain": true,
@@ -1356,6 +1263,120 @@ fn a_bound_field_moves_a_later_field_to_its_name() {
     let mut st = super::new_store();
     let p = bind_index_program(&mut st, vec![serde_json::json!("refl")]);
     assert_eq!(super::check::check_program(&mut st, &p), Ok(()));
+}
+
+#[test]
+fn abort_takes_one_lent_authority_and_returns_never() {
+    use super::Intrinsic;
+    let sig = |mode: &str, ret: serde_json::Value| {
+        let mut st = super::new_store();
+        let json = serde_json::json!({
+            "typeParams": [], "generic": [],
+            "params": [["a", [mode, {"tuple": {"elems": []}}]]], "needs": [],
+            "ret": {"owned": {"ty": ret}},
+            "result": "result", "gives": [], "scopeEnter": false, "scopeExit": false,
+            "cAbi": false, "dropDef": false, "erased": false, "intrinsic": "abort",
+        });
+        from_json::<super::FnSig>(&mut st, json)
+    };
+    let never = serde_json::json!("never");
+    let ok = |s: &super::FnSig| super::check::intrinsic_ok(Intrinsic::Abort, s);
+    assert!(ok(&sig("shr", never.clone())));
+    assert!(!ok(&sig("val", never)));
+    assert!(!ok(&sig(
+        "shr",
+        serde_json::json!({"tuple": {"elems": []}})
+    )));
+}
+
+/// `struct A<; i> { _seal: () }`, `begin(x: &bool) -> (key: Nat; (bool,
+/// A<; key>))` entering the scope whose exit is `end<; k>(x: &bool, a:
+/// A<; k>)`, and `fn g(x: bool) { hold held := &x; enter v :=
+/// begin(&held) -> (key) pin v.1; <between>; r := end[key](&held, move
+/// <exit>); release held; return () }`.
+fn scope_program(
+    st: &mut Store,
+    between: impl FnOnce(serde_json::Value) -> serde_json::Value,
+    exit: &str,
+) -> Program {
+    let a = |i: &str| named_json("A", i);
+    let unit = serde_json::json!({"tuple": {"elems": []}});
+    let part = |f: &str| serde_json::json!({"field": {"p": {"loc": {"x": "v"}}, "f": f}});
+    let after = serde_json::json!({"var": {"x": "r", "ty": unit, "rest": {"assign": {
+        "p": {"loc": {"x": "r"}},
+        "r": {"call": {
+            "f": {"callee": {"fn": {"g": "end"}}, "indices": [var_json("key")], "types": []},
+            "args": [{"shr": {"p": {"loc": {"x": "held"}}}}, {"val": {"o": {"move": {"p": part(exit)}}}}],
+            "largs": [], "binds": [], "apart": []}},
+        "rest": {"release": {"x": "held", "binds": [],
+                             "rest": {"ret": {"o": {"const": {"c": "unit"}}, "gives": []}}}},
+    }}}});
+    let body = serde_json::json!({"hold": {"x": "held", "exclusive": false, "p": {"loc": {"x": "x"}},
+        "apart": [], "rest": {"enter": {
+            "v": "v", "f": {"callee": {"fn": {"g": "begin"}}, "indices": [], "types": []},
+            "x": "held", "key": "key", "pin": part("1"), "facts": [], "rest": between(after)}}}});
+    let sig = |params: serde_json::Value, ret: serde_json::Value| {
+        serde_json::json!({
+            "typeParams": [], "generic": [], "params": params, "needs": [],
+            "ret": {"owned": {"ty": ret}}, "result": "result", "gives": [],
+            "scopeEnter": false, "scopeExit": false,
+            "cAbi": false, "dropDef": false, "erased": false,
+        })
+    };
+    let mut begin = sig(
+        serde_json::json!([["x", ["shr", "bool"]]]),
+        serde_json::json!({"tuple": {"elems": ["bool", a("key")]}}),
+    );
+    begin["gives"] = serde_json::json!([["key", {"ty": {"type": nat_json()}}]]);
+    begin["results"] = serde_json::json!(1);
+    begin["scopeEnter"] = serde_json::json!("end");
+    let mut end = sig(
+        serde_json::json!([["x", ["shr", "bool"]], ["a", ["val", a("k")]]]),
+        unit.clone(),
+    );
+    end["generic"] = serde_json::json!([["k", {"ty": {"type": nat_json()}}]]);
+    end["scopeExit"] = serde_json::json!(true);
+    let json = serde_json::json!({
+        "definitions": [], "enums": [], "traits": [], "impls": [],
+        "erasedFns": [],
+        "structs": [{"name": "A", "typeParams": [], "indices": ["i"],
+                     "fields": [["_seal", unit]], "plain": true, "phantom": true}],
+        "fns": [["begin", begin], ["end", end],
+                ["g", sig(serde_json::json!([["x", ["val", "bool"]]]), unit.clone())]],
+        "bodies": [["g", body]],
+    });
+    from_json::<Program>(st, json).after(super::prelude())
+}
+
+#[test]
+fn enter_pins_a_place_of_its_result_until_exit_moves_it() {
+    use super::error::Rule;
+    let check = |between: fn(serde_json::Value) -> serde_json::Value, exit: &str| {
+        let mut st = super::new_store();
+        let p = scope_program(&mut st, between, exit);
+        super::check::check_program(&mut st, &p)
+    };
+    assert_eq!(check(|after| after, "1"), Ok(()));
+    // another part of the result is read while the pin is held
+    let read = |after| {
+        serde_json::json!({"var": {"x": "b", "ty": "bool", "rest": {"assign": {
+            "p": {"loc": {"x": "b"}},
+            "r": {"use": {"o": {"copy": {"p": {"field": {"p": {"loc": {"x": "v"}}, "f": "0"}}}}}},
+            "rest": after}}}})
+    };
+    assert_eq!(check(read, "1"), Ok(()));
+    // the pinned place is moved before exit
+    let take = |after| {
+        serde_json::json!({"var": {"x": "w", "ty": named_json("A", "key"), "rest": {"assign": {
+            "p": {"loc": {"x": "w"}},
+            "r": {"use": {"o": {"move": {"p": {"field": {"p": {"loc": {"x": "v"}}, "f": "1"}}}}}},
+            "rest": after}}}})
+    };
+    let e = check(take, "1").unwrap_err();
+    assert_eq!(e.rule, Rule::CheckHold, "{e:?}");
+    // exit moves another place than the pinned one
+    let e = check(|after| after, "0").unwrap_err();
+    assert_eq!(e.rule, Rule::CheckEnterPinned, "{e:?}");
 }
 
 // -- RFC 0081: dependent tuples ----------------------------------------------
@@ -1427,8 +1448,7 @@ fn tuple_program_at(
     };
     let field = |f: &str| serde_json::json!({"field": {"p": {"loc": {"x": "p"}}, "f": f}});
     let json = serde_json::json!({
-        "definitions": [], "enums": [], "traits": [], "impls": [], "perms": [],
-        "records": [], "trusted": [], "erasedFns": [],
+        "definitions": [], "enums": [], "traits": [], "impls": [], "erasedFns": [],
         "structs": [{"name": "Tag", "typeParams": [], "indices": ["i"], "fields": [["b", "bool"]],
                      "plain": true},
                     {"name": "Other", "typeParams": [], "indices": ["i"], "fields": [["b", "bool"]],

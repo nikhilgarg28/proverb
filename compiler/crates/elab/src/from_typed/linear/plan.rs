@@ -2,7 +2,7 @@
 //! edge chooses two earlier rows and an axis. It supplies neither coefficients
 //! nor proof terms. Rebuild those from today's context and check the result
 //! in the kernel exactly as for fresh search.
-use super::{Proof, ROWS, Row};
+use super::{Derivation, ROWS, Row};
 use num_traits::{Signed, Zero};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
@@ -34,7 +34,7 @@ impl Plans {
 }
 
 pub(super) fn key(rows: &[Row]) -> [u8; 32] {
-    let mut h = blake3::Hasher::new_derive_key("Proverb linear cancellation plan v1");
+    let mut h = blake3::Hasher::new_derive_key("Proverb linear cancellation plan v2");
     for row in rows {
         h.update(&(row.id as u64).to_le_bytes());
         h.update(&(row.e.len() as u64).to_le_bytes());
@@ -55,8 +55,7 @@ impl Trace {
         self.0.push([result.id, x.id, y.id, axis]);
     }
 
-    // Retain exactly the ancestry of the contradiction. Proof::close
-    // likewise omits unused intermediate lets from the checked term.
+    // Replay only the ancestry used by the certificate builder.
     pub fn encode(mut self, last: &Row) -> Option<Vec<u8>> {
         let mut needed = BTreeSet::from([last.id]);
         self.0.reverse();
@@ -78,16 +77,16 @@ impl Trace {
     }
 }
 
-pub(super) fn replay(p: &mut Proof<'_>, inputs: &[Row], bytes: &[u8]) -> Option<Row> {
-    let start = p.rows.len();
+pub(super) fn replay(p: &mut Derivation, inputs: &[Row], bytes: &[u8]) -> Option<Row> {
+    let start = p.steps.len();
     let result = replay_inner(p, inputs, bytes);
     if result.is_none() {
-        p.rows.truncate(start);
+        p.steps.truncate(start);
     }
     result
 }
 
-fn replay_inner(p: &mut Proof<'_>, inputs: &[Row], bytes: &[u8]) -> Option<Row> {
+fn replay_inner(p: &mut Derivation, inputs: &[Row], bytes: &[u8]) -> Option<Row> {
     let (steps, tail) = bytes.as_chunks::<8>();
     if steps.len() > ROWS || !tail.is_empty() {
         return None;
@@ -95,11 +94,11 @@ fn replay_inner(p: &mut Proof<'_>, inputs: &[Row], bytes: &[u8]) -> Option<Row> 
     // Saved numbers label the original graph. The dense IDs returned by
     // combine belong to the new proof and must never index this table.
     let mut derived = BTreeMap::new();
-    let mut previous = p.rows.len().checked_sub(1)?;
+    let mut previous = p.steps.len().checked_sub(1)?;
     for chunk in steps {
         let word = |i: usize| u16::from_le_bytes([chunk[i], chunk[i + 1]]) as usize;
         let (id, x, y, j) = (word(0), word(2), word(4), word(6));
-        if id <= previous || p.rows.len() > ROWS {
+        if id <= previous || p.steps.len() > ROWS {
             return None;
         }
         let get = |i| {
@@ -126,7 +125,7 @@ pub(super) fn contradiction(row: &Row) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{konst, refute, var};
+    use super::super::{Step, refute};
     use super::*;
     use std::sync::Mutex;
 
@@ -157,25 +156,49 @@ mod tests {
             .collect()
     }
 
-    fn proof() -> Proof<'static> {
-        Proof {
-            env: var("env"),
-            n: 3,
-            rows: (0..3)
-                .map(|i| (konst("True"), var(&format!("h{i}"))))
+    fn derivation(rows: &[Row]) -> Derivation {
+        Derivation {
+            steps: rows
+                .iter()
+                .map(|r| (r.clone(), Step::Input { largest: 1.into() }))
                 .collect(),
-            prefix: "row",
         }
     }
 
     #[test]
-    fn a_plan_rebuilds_the_same_term_and_rolls_back_incomplete_work() {
+    fn replay_uses_the_current_certificate_builder_for_weights_and_cuts() {
+        use super::super::{Fact, apps, konst, num, one_case, var};
+        let twice = apps(konst("Nat.mul"), [num(2), var("x")]);
+        for (lhs, rhs, upper) in [
+            (
+                apps(konst("Nat.add"), [twice.clone(), var("y")]),
+                num(3),
+                var("x"),
+            ),
+            (twice.clone(), num(5), twice),
+        ] {
+            let facts = vec![
+                Fact::Le(lhs, num(5), var("a")),
+                Fact::Le(rhs, upper, var("b")),
+            ];
+            let plans = Plans::new(Broken::default());
+            let solve = |store| one_case(facts.clone(), &mut 0, store, true).unwrap();
+            let expected = solve(None);
+            assert_eq!(solve(Some(&plans)), expected);
+            assert_eq!(plans.take_counts(), (0, 1));
+            assert_eq!(solve(Some(&plans)), expected);
+            assert_eq!(plans.take_counts(), (1, 0));
+        }
+    }
+
+    #[test]
+    fn a_plan_rebuilds_the_same_weights_and_rolls_back_incomplete_work() {
         let storage = Broken::default();
         let plans = Plans::new(storage.clone());
-        let solve = |rows, cache| {
-            let mut p = proof();
-            let body = refute(&mut p, rows, cache).ok()?;
-            p.close(body)
+        let solve = |rows: Vec<Row>, cache| {
+            let mut p = derivation(&rows);
+            let last = refute(&mut p, 3, rows, cache).ok()?;
+            p.weights(&last)
         };
         let expected = solve(problem(), None).unwrap();
         assert_eq!(solve(problem(), Some(&plans)).unwrap(), expected);
@@ -197,9 +220,9 @@ mod tests {
             forward,
             vec![0; 8 * (ROWS + 1)],
         ] {
-            let mut p = proof();
+            let mut p = derivation(&problem());
             assert!(replay(&mut p, &problem(), &bad).is_none());
-            assert_eq!(p.rows.len(), 3);
+            assert_eq!(p.steps.len(), 3);
             storage.write_plan([0; 32], bad);
             assert_eq!(solve(problem(), Some(&plans)).unwrap(), expected);
             assert_eq!(plans.take_counts(), (0, 1));

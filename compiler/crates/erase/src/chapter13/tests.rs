@@ -44,15 +44,12 @@ fn chain_rest(s: &mut c::Stmt) -> Option<&mut c::Stmt> {
         S::Var { rest, .. }
         | S::Assign { rest, .. }
         | S::LetE { rest, .. }
-        | S::Take { rest, .. }
-        | S::Put { rest, .. }
         | S::Unpack { rest, .. }
         | S::Destruct { rest, .. }
         | S::Pack { rest, .. }
         | S::Select { rest, .. }
         | S::SelectVal { rest, .. }
         | S::OpenAny { body: rest, .. }
-        | S::AnyHold { rest, .. }
         | S::EndE { rest, .. }
         | S::Clear { rest, .. }
         | S::Bind { rest, .. }
@@ -69,7 +66,6 @@ fn chain_rest(s: &mut c::Stmt) -> Option<&mut c::Stmt> {
         | S::Break { .. }
         | S::Ret { .. }
         | S::RetPlaces { .. }
-        | S::Abort { .. }
         | S::Absurd { .. } => None,
     }
 }
@@ -420,4 +416,64 @@ fn a_bodyless_generic_keeps_its_declared_abi_when_sharing() {
             .any(|f| f.name.starts_with("dict_of") && f.body.is_none())
     );
     assert_eq!(shared, erase(&checked, target, 1).unwrap());
+}
+
+/// `fn keep<T: Phantom>(x: T) -> T { r := ghost<T>(move x); return move r }`
+/// and `main` calling `keep<()>(())`: the call of the erased `ghost` is gone
+/// from `keep` whether `keep` is shared or specialized (`erase.phantom`,
+/// `fn.erase`).
+#[test]
+fn a_shared_function_drops_its_call_of_an_erased_function() {
+    let st = &mut c::new_store();
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13");
+    let read = |p: PathBuf| std::fs::read_to_string(&p).unwrap();
+    let prelude: c::Program =
+        c::terms::with_store(st, || serde_json::from_str(&read(dir.join("prelude.json")))).unwrap();
+    let mut f: serde_json::Value = serde_json::from_str(&read(
+        dir.join("erased-phantom-values-a-phantom-bounded-parameter.accept.json"),
+    ))
+    .unwrap();
+    let t = serde_json::json!({"param": {"name": "T"}});
+    let unit = serde_json::json!({"tuple": {"elems": []}});
+    let call = |g: &str, ty: &serde_json::Value, o: serde_json::Value| {
+        serde_json::json!({"call": {"apart": [], "args": [{"val": {"o": o}}], "binds": [], "largs": [],
+            "f": {"callee": {"fn": {"g": g}}, "indices": [], "types": [ty]}}})
+    };
+    let mv = |x: &str| serde_json::json!({"move": {"p": {"loc": {"x": x}}}});
+    let program = f["program"].as_object_mut().unwrap();
+    let fns = program["fns"].as_array_mut().unwrap();
+    let mut keep = fns.iter().find(|e| e[0] == "ghost").unwrap()[1].clone();
+    keep["erased"] = false.into();
+    fns.push(serde_json::json!(["keep", keep]));
+    let bodies = program["bodies"].as_array_mut().unwrap();
+    bodies.retain(|e| e[0] != "main");
+    bodies.push(
+        serde_json::json!(["keep", {"var": {"x": "r", "ty": t, "rest": {"assign": {
+        "p": {"loc": {"x": "r"}}, "r": call("ghost", &t, mv("x")),
+        "rest": {"ret": {"gives": [], "o": mv("r")}}}}}}]),
+    );
+    bodies.push(serde_json::json!(["main", {"var": {"x": "r", "ty": unit, "rest": {"assign": {
+        "p": {"loc": {"x": "r"}}, "r": call("keep", &unit, serde_json::json!({"const": {"c": "unit"}})),
+        "rest": {"ret": {"gives": [], "o": {"const": {"c": "unit"}}}}}}}}]));
+    let f: c::Fixture = c::terms::with_store(st, || serde_json::from_value(f)).unwrap();
+    let program = f.program.after(&prelude);
+    let checked = Checked13::new(st, &program).unwrap();
+    for spec in [
+        Specialization::AlwaysShare,
+        Specialization::AlwaysSpecialize,
+    ] {
+        let plan = Erasure::new(&checked, proverb_target::Target::LITTLE_64, spec).unwrap();
+        let main = plan.root("main").unwrap().lower().unwrap();
+        let keep = main
+            .callees()
+            .find(|r| matches!(r.identity(), InstanceKey::Function { name, .. } if name == "keep"))
+            .unwrap_or_else(|| panic!("{spec:?}: main calls keep"));
+        let body = keep.lower().unwrap();
+        assert!(
+            !body.callees().any(
+                |r| matches!(r.identity(), InstanceKey::Function { name, .. } if name == "ghost")
+            ),
+            "{spec:?}: keep still calls ghost"
+        );
+    }
 }

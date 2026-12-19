@@ -535,7 +535,12 @@ fn a_runtime_type_parameter_enters_a_logical_signature_through_its_model() {
         "trait Tr<A> { logic fn f(x: A) -> Nat; }",
     ] {
         let report = litmus::report(original);
-        let errors: Vec<_> = report.all().collect();
+        // a `_` for a `T` is a second error of its own: a hole stands only
+        // for a proof (`logic.hole`)
+        let errors: Vec<_> = report
+            .all()
+            .filter(|e| !(e.code == "P0200" && e.message == "a hole can only stand for a proof"))
+            .collect();
         assert_eq!(errors.len(), 1, "{original}");
         assert_eq!(errors[0].code, "P0225", "{}", errors[0].rendered);
         assert!(
@@ -805,8 +810,8 @@ fn runtime_deed_contracts_preserve_asset_and_stake() {
     let source = r#"
         use std::perm::{Asset, Charter, Deed};
         fn relay<R: ?Discard + Charter, key: Asset<R>, other: Asset<R>, stake: R, different: R>(data: u32) -> u32
-            needs(held: Deed<R>(key, stake))
-            gives(Deed<R>(key, stake))
+            needs(held: Deed<R, key, stake>)
+            gives(Deed<R, key, stake>)
         { data }
     "#;
     if let Some(error) = litmus::report(source).all().next() {
@@ -814,9 +819,10 @@ fn runtime_deed_contracts_preserve_asset_and_stake() {
     }
     for wrong in ["other, stake", "key, different"] {
         let changed = source.replace(
-            "gives(Deed<R>(key, stake))",
-            &format!("gives(Deed<R>({wrong}))"),
+            "gives(Deed<R, key, stake>)",
+            &format!("gives(Deed<R, {wrong}>)"),
         );
+        assert_ne!(changed, source);
         let report = litmus::report(&changed);
         let error = report
             .all()
@@ -831,28 +837,50 @@ fn runtime_calls_instantiate_the_callees_deed_indices() {
     let source = r#"
         use std::perm::{Asset, Charter, Deed};
         fn relay<R: ?Discard + Charter, key: Asset<R>, stake: R>(data: u32) -> u32
-            needs(held: Deed<R>(key, stake))
-            gives(Deed<R>(key, stake))
+            needs(held: Deed<R, key, stake>)
+            gives(Deed<R, key, stake>)
         { data }
 
         fn forward<C: ?Discard + Charter, chosen: Asset<C>, other: Asset<C>, part: C, different: C>(data: u32) -> u32
-            needs(first: Deed<C>(chosen, part), second: Deed<C>(other, part))
-            gives(Deed<C>(chosen, part), Deed<C>(other, part))
+            needs(first: Deed<C, chosen, part>, second: Deed<C, other, part>)
+            gives(Deed<C, chosen, part>, Deed<C, other, part>)
         {
             let result # saved = relay<C, chosen, part>(data) # (first);
-            let valid = Deed<C>::validate(&saved);
+            let valid = Deed::validate(&saved);
             result
         }
     "#;
-    for valid in [source.to_string(), source.replace(" # (first)", "")] {
+    let call = "relay<C, chosen, part>(data) # (first)";
+    assert!(source.contains(call));
+    // The written generics fix the entry's type, and the lookup takes the
+    // deed of exactly that type (`fn.contract.find`), whichever it is.
+    for valid in [
+        source.to_string(),
+        source.replace(call, "relay<C, chosen, part>(data)"),
+        source.replace(call, "relay<C, other, part>(data)"),
+    ] {
         if let Some(error) = litmus::report(&valid).all().next() {
             panic!("{}", error.rendered);
         }
     }
-    for wrong in [
-        source.replace("relay<C, chosen, part>", "relay<C, other, part>"),
-        source.replace("relay<C, chosen, part>", "relay<C, chosen, different>"),
-        source.replace("# (first)", "# (second)"),
+    // A passed deed is an ordinary argument of the instantiated type.
+    for (wrong, code) in [
+        (
+            source.replace(call, "relay<C, other, part>(data) # (first)"),
+            "P0200",
+        ),
+        (
+            source.replace(call, "relay<C, chosen, different>(data) # (first)"),
+            "P0200",
+        ),
+        (
+            source.replace(call, "relay<C, chosen, part>(data) # (second)"),
+            "P0200",
+        ),
+        (
+            source.replace(call, "relay<C, chosen, different>(data)"),
+            "P0224",
+        ),
     ] {
         assert_ne!(wrong, source);
         let report = litmus::report(&wrong);
@@ -860,7 +888,7 @@ fn runtime_calls_instantiate_the_callees_deed_indices() {
             .all()
             .next()
             .unwrap_or_else(|| panic!("accepted {wrong}"));
-        assert_eq!(error.code, "P0224", "{}", error.rendered);
+        assert_eq!(error.code, code, "{}", error.rendered);
     }
 }
 
@@ -901,8 +929,8 @@ fn returned_permissions_are_only_implicit_in_their_binding_scope() {
     }
     for binding in ["inner", "inner # returned"] {
         let nested = source.replace(
-            "let value = relay<R, k>(data) # (held);",
-            &format!("let value = {{ let {binding} = relay<R, k>(data) # (held); inner }};"),
+            "let value = relay<R, k, e>(data) # (held);",
+            &format!("let value = {{ let {binding} = relay<R, k, e>(data) # (held); inner }};"),
         );
         assert_ne!(nested, source);
         let report = litmus::report(&nested);
@@ -912,45 +940,12 @@ fn returned_permissions_are_only_implicit_in_their_binding_scope() {
 }
 
 #[test]
-fn written_deeds_determine_the_same_asset_across_slots() {
-    let source = frozen_source("8e9ce8acd9c21b5142e1");
-    if let Some(error) = litmus::report(&source).all().next() {
-        panic!("{}", error.rendered);
-    }
-    let omitted = source.replace("retain(data) # {take: newer}", "retain(data)");
-    assert_ne!(omitted, source);
-    let report = litmus::report(&omitted);
-    let error = report
-        .all()
-        .next()
-        .expect("guessed an index from ambient permissions");
-    assert_eq!(error.code, "P0224", "{}", error.rendered);
-    assert!(
-        error.message.contains("does not determine"),
-        "{}",
-        error.rendered
-    );
-    let wrong = source.replace(
-        "let result # {second: kept} = pair(value) # {right: older, left: returned};",
-        "let (other_key, other) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
-         let result # {second: kept} = pair(value) # {right: other, left: returned};",
-    );
-    assert_ne!(wrong, source);
-    let report = litmus::report(&wrong);
-    let error = report
-        .all()
-        .next()
-        .expect("inferred two distinct assets as one");
-    assert_eq!(error.code, "P0224", "{}", error.rendered);
-}
-
-#[test]
 fn ordinary_permission_arguments_respect_order_indices_and_ownership() {
     let source = r#"
         use std::lifetime::{Alive, Lifetime};
-        fn inspect<k: Lifetime>(permission: &Alive(k)) -> u32 { 42 }
-        fn carry<k: Lifetime>(data: u32, permission: Alive(k)) -> u32 gives(Alive(k)) { data }
-        fn relay<k: Lifetime>() -> u32 needs(own: Alive(k)) gives(Alive(k)) {
+        fn inspect<k: Lifetime>(permission: &Alive<k>) -> u32 { 42 }
+        fn carry<k: Lifetime>(data: u32, permission: Alive<k>) -> u32 gives(Alive<k>) { data }
+        fn relay<k: Lifetime>() -> u32 needs(own: Alive<k>) gives(Alive<k>) {
             carry(inspect(&own), own)
         }
     "#;
@@ -961,25 +956,34 @@ fn ordinary_permission_arguments_respect_order_indices_and_ownership() {
     let wrong_key = source
         .replace("relay<k: Lifetime>", "relay<k: Lifetime, other: Lifetime>")
         .replace("inspect(&own)", "inspect<other>(&own)");
+    // Alive is an ordinary !Discard value now (RFC 0080): both copies go
+    // back out, so only the second move of `own` is wrong.
     let duplicate = source
         .replace(
-            "data: u32, permission:",
-            "data: u32, second: Alive(k), permission:",
+            "data: u32, permission: Alive<k>) -> u32 gives(Alive<k>)",
+            "data: u32, second: Alive<k>, permission: Alive<k>) -> u32 gives(Alive<k>, Alive<k>)",
+        )
+        .replace(
+            "needs(own: Alive<k>) gives(Alive<k>)",
+            "needs(own: Alive<k>) gives(Alive<k>, Alive<k>)",
         )
         .replace(call, "carry(42, own, own)");
     let after_move = source.replace(call, "let out = carry(42, own); inspect(&own)");
     let reversed = source
         .replace(
-            "data: u32, permission: Alive(k)",
-            "permission: Alive(k), data: u32",
+            "data: u32, permission: Alive<k>",
+            "permission: Alive<k>, data: u32",
         )
         .replace(call, "carry(own, inspect(&own))");
+    // A moved Alive is a moved value (P0310, RFC 0080 D23), and the
+    // reversed call moves `own` before it lends it.
     for (bad, code) in [
         (wrong_key, "P0200"),
-        (duplicate, "P0224"),
-        (after_move, "P0224"),
-        (reversed, "P0300"),
+        (duplicate, "P0310"),
+        (after_move, "P0310"),
+        (reversed, "P0310"),
     ] {
+        assert_ne!(bad, source);
         let report = litmus::report(&bad);
         let error = report
             .all()
@@ -993,16 +997,17 @@ fn ordinary_permission_arguments_respect_order_indices_and_ownership() {
 fn ordinary_alive_inputs_are_linear_and_cannot_be_duplicated_by_packing() {
     let header = r#"
         use std::lifetime::{Lifetime, Alive};
-        struct Holder<k: Lifetime> { alive: Alive(k) }
+        #[derive(!Discard)]
+        struct Holder<k: Lifetime> { alive: Alive<k> }
     "#;
     for (body, code) in [
-        ("fn lose<k: Lifetime>(own: Alive(k)) -> u32 { 42 }", "P0311"),
+        ("fn lose<k: Lifetime>(own: Alive<k>) -> u32 { 42 }", "P0311"),
         (
-            "fn leak<k: Lifetime>(own: &Alive(k)) -> u32 gives(Alive(k)) { 42 }",
+            "fn leak<k: Lifetime>(own: &Alive<k>) -> u32 gives(Alive<k>) { 42 }",
             "P0224",
         ),
         (
-            "fn pack<k: Lifetime>(alive: Alive(k)) -> Holder<k> gives(Alive(k)) { Holder { alive } }",
+            "fn pack<k: Lifetime>(alive: Alive<k>) -> Holder<k> gives(Alive<k>) { Holder { alive } }",
             "P0224",
         ),
     ] {
@@ -1022,31 +1027,40 @@ fn returned_deeds_check_the_written_binding_on_runtime_and_erased_calls() {
         "fn main() -> u32 { 42 }",
         include_str!("../../elab/tests/deed-runtime-return.prvb"),
     );
+    // The erased twin of `send` (`fn.erase`): a deed is a run-time value
+    // now, so a logic fn cannot take one (RFC 0080 D22).
     let erased = runtime
-        .replace("fn send<", "logic fn send<")
+        .replace("fn send<", "#[attr(Erase)] fn send<")
         .replace("v: &mut u32, ", "")
         .replace("v = 42;", "")
         .replace("&mut answer, ", "");
     for source in [runtime, erased] {
+        // The stake is a logical local, not an expression (RFC 0080 D20).
         let annotated = source.replace(
             "let next =",
-            "let (other, extra) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
-    let next: Deed<Piece>(key, Piece::empty()) =",
+            "let (other, extra) = Deed::create(Piece::empty(), Piece::valid_empty());
+    let e1: Piece = Piece::empty();
+    let next: Deed<Piece, key, e1> =",
         );
         assert_ne!(annotated, source);
         if let Some(error) = litmus::report(&annotated).all().next() {
             panic!("{}", error.rendered);
         }
-        for bad in [
-            annotated.replace("next: Deed<Piece>(key,", "next: Deed<Piece>(other,"),
-            source.replace("validate(&next)", "validate(&own)"),
+        // A deed at another asset is another type; the moved deed is gone.
+        for (bad, code) in [
+            (
+                annotated.replace("next: Deed<Piece, key,", "next: Deed<Piece, other,"),
+                "P0200",
+            ),
+            (source.replace("validate(&next)", "validate(&own)"), "P0310"),
         ] {
+            assert_ne!(bad, source);
             let report = litmus::report(&bad);
             let error = report
                 .all()
                 .next()
                 .unwrap_or_else(|| panic!("accepted {bad}"));
-            assert_eq!(error.code, "P0224", "{}", error.rendered);
+            assert_eq!(error.code, code, "{}", error.rendered);
         }
     }
 }
@@ -1054,7 +1068,7 @@ fn returned_deeds_check_the_written_binding_on_runtime_and_erased_calls() {
 #[test]
 fn an_owned_permission_result_moves_the_named_token() {
     let header = "use std::lifetime::{Alive, Lifetime};";
-    let choose = "fn choose<k: Lifetime>(flag: bool, token: Alive(k)) -> Alive(k) {
+    let choose = "fn choose<k: Lifetime>(flag: bool, token: Alive<k>) -> Alive<k> {
         if flag { return token; }
         token
     }";
@@ -1062,7 +1076,7 @@ fn an_owned_permission_result_moves_the_named_token() {
         panic!("{}", error.rendered);
     }
     let paired =
-        "fn paired<k: Lifetime>(token: Alive(k), other: Alive(k)) -> Alive(k) gives(Alive(k)) {
+        "fn paired<k: Lifetime>(token: Alive<k>, other: Alive<k>) -> Alive<k> gives(Alive<k>) {
         let next = choose(true, token);
         next
     }";
@@ -1072,28 +1086,34 @@ fn an_owned_permission_result_moves_the_named_token() {
     }
     // The two remaining tokens have the right type. Neither may
     // silently replace the moved token named by the return expression.
-    let stale = paired.replace("        next", "        token");
+    // `next` and `other` both go out through `gives`, so only the moved
+    // `token` is wrong (Alive is !Discard: neither may be dropped).
+    let stale = paired
+        .replace("        next", "        token")
+        .replace("gives(Alive<k>)", "gives(Alive<k>, Alive<k>)");
     assert_ne!(paired, stale);
+    // A moved token is a moved value (P0310, RFC 0080 D23), and a
+    // borrowed one cannot be moved out.
     for (body, code) in [
-        (stale.as_str(), "P0224"),
+        (stale.as_str(), "P0310"),
         (
-            "fn leak<k: Lifetime>(token: &Alive(k)) -> Alive(k) { token }",
-            "P0224",
+            "fn leak<k: Lifetime>(token: &Alive<k>) -> Alive<k> { token }",
+            "P0308",
         ),
         (
-            "fn swap<k: Lifetime, j: Lifetime>(token: Alive(k)) -> Alive(j) { token }",
+            "fn swap<k: Lifetime, j: Lifetime>(token: Alive<k>) -> Alive<j> { token }",
             "P0200",
         ),
         (
-            "fn duplicate<k: Lifetime>(token: Alive(k)) -> Alive(k) {
+            "fn duplicate<k: Lifetime>(token: Alive<k>) -> Alive<k> gives(Alive<k>) {
             let first = choose(true, token);
             let second = choose(false, token);
             second
         }",
-            "P0224",
+            "P0310",
         ),
         (
-            "fn lose<k: Lifetime>(token: Alive(k)) -> u32 {
+            "fn lose<k: Lifetime>(token: Alive<k>) -> u32 {
             let left = choose(true, token);
             7
         }",
@@ -1152,94 +1172,6 @@ fn a_tuple_annotation_cannot_replace_the_returned_proposition() {
 }
 
 #[test]
-fn a_returned_deed_retains_its_asset_and_moves_once() {
-    let source = frozen_source("456a10720f7dcc0f5c5d");
-    let annotated = source.replace(
-        "let (answer, carried) =",
-        "let (other, extra) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
-         let (answer, carried): (u32, Deed<Piece>(place, Piece::empty())) =",
-    );
-    assert_ne!(source, annotated);
-    if let Some(error) = litmus::report(&annotated).all().next() {
-        panic!("{}", error.rendered);
-    }
-    for bad in [
-        annotated.replace("Deed<Piece>(place,", "Deed<Piece>(other,"),
-        annotated.replace("observe<place>(carried)", "observe<other>(carried)"),
-        source.replace("observe<place>(carried)", "observe<place>(original)"),
-        source.replace(
-            "observe<place>(carried);",
-            "observe<place>(carried); let again = observe<place>(carried);",
-        ),
-    ] {
-        expect_source_error(&bad, "P0224");
-    }
-}
-
-#[test]
-fn deed_fields_use_the_enclosing_records_charter_bound() {
-    let source = frozen_source("cff0bebefb777738499b");
-    let (decl, _) = source.split_once("fn make_wrapped").unwrap();
-    // A field's formal parameter is independent of the parameter of
-    // the function opening the record. Also open a concrete instance.
-    let (_, record) = decl.split_once("struct Wrapped").unwrap();
-    let renamed = source.replacen(
-        record,
-        &record
-            .replace("<R:", "<T:")
-            .replace("<R>", "<T>")
-            .replace("R::", "T::"),
-        1,
-    );
-    let (_, rest) = source.split_once("fn unpack").unwrap();
-    let (unpack, _) = rest.split_once("fn main").unwrap();
-    let specialized = unpack
-        .replace("<R: ?Discard + Charter>", "_piece")
-        .replace("<R>", "<Piece>")
-        .replace("R::", "Piece::");
-    let concrete = source
-        .replace("fn main", &format!("fn unpack{specialized}fn main"))
-        .replace("unpack<Piece>(wrapped)", "unpack_piece(wrapped)");
-    assert!(renamed.contains("struct Wrapped<T:"));
-    assert!(concrete.contains("unpack_piece(wrapped)"));
-    for good in [decl, &renamed, &concrete] {
-        if let Some(error) = litmus::report(good).all().next() {
-            panic!("{}", error.rendered);
-        }
-    }
-    expect_source_error(
-        &source.replace(
-            "let wrapped = Wrapped { asset, owned, value };",
-            "let (other, extra) = Deed<R>::create(R::empty(), R::valid_empty());
-         let wrapped = Wrapped { asset: other, owned, value };",
-        ),
-        "P0312",
-    );
-    for (bad, code) in [
-        (
-            decl.replace(
-                "struct Wrapped<R: ?Discard + Charter>",
-                "struct Wrapped<R: ?Discard>",
-            ),
-            "P0203",
-        ),
-        (
-            decl.replace("asset: Asset<R>,", "asset: Asset<R>, other: Asset<Piece>,")
-                .replace("Deed<R>(asset,", "Deed<R>(other,"),
-            "P0200",
-        ),
-    ] {
-        assert_ne!(bad, decl);
-        let report = litmus::report(&bad);
-        let error = report
-            .all()
-            .next()
-            .unwrap_or_else(|| panic!("accepted {bad}"));
-        assert_eq!(error.code, code, "{}", error.rendered);
-    }
-}
-
-#[test]
 fn shared_deed_fields_keep_their_owners_and_indices() {
     let source = include_str!("../../elab/tests/charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
@@ -1248,10 +1180,10 @@ fn shared_deed_fields_keep_their_owners_and_indices() {
     let (prefix, _) = source.split_once("fn inspect<").unwrap();
     let paired = format!(
         r#"{prefix}
-logic fn same<R: ?Discard + Charter, k: Asset<R>>(
-    first: &Deed<R>(k, R::empty()), second: &Deed<R>(k, R::empty())
-) -> @(R::valid(R::empty())) {{
-    Deed<R>::validate(&first)
+#[attr(Erase)] fn same<R: ?Discard + Charter, k: Asset<R>, s: R>(
+    first: &Deed<R, k, s>, second: &Deed<R, k, s>
+) -> @(R::valid(s)) {{
+    Deed::validate(&first)
 }}
 
 fn inspect<R: ?Discard + Charter>(record: &Wrapped<R>, other: &Wrapped<R>) -> u32 {{
@@ -1272,20 +1204,25 @@ fn inspect<R: ?Discard + Charter>(record: &Wrapped<R>, other: &Wrapped<R>) -> u3
             "P0200",
         ),
         (
+            // moving the deed out of a `&` record
             paired.replace("let held = &record.owned;", "let held = record.owned;"),
-            "P0224",
+            "P0308",
         ),
         (
             paired.replace("let held = &record.owned;", "let held = &mut record.owned;"),
             "P0210",
         ),
         (
-            paired.replace(
-                "let held = &record.owned;",
-                "let (other_key, extra) = Deed<R>::create(R::empty(), R::valid_empty());
-             let held: Deed<R>(other_key, R::empty()) = &record.owned;",
-            ),
-            "P0224",
+            // a fresh deed is at another asset than the record's
+            paired
+                .replace(
+                    "let held = &record.owned;",
+                    "let e: R = R::empty();
+    let (other_key, extra) = Deed::create(e, R::valid_empty());
+    let held = &record.owned;",
+                )
+                .replace("same(&held, &record.owned)", "same(&held, &extra)"),
+            "P0200",
         ),
         (
             source
@@ -1295,7 +1232,7 @@ fn inspect<R: ?Discard + Charter>(record: &Wrapped<R>, other: &Wrapped<R>) -> u3
                 )
                 .replace(
                     "if observed == extracted",
-                    "let proof = Deed<Piece>::validate(&loan); if observed == extracted",
+                    "let proof = Deed::validate(&loan); if observed == extracted",
                 ),
             "P0307",
         ),
@@ -1338,8 +1275,8 @@ fn assertions_with_abort_preserve_their_lexical_proof_scope() {
 #[test]
 fn an_erased_call_can_supply_the_owned_return_directly() {
     let source = "use std::lifetime::{Alive, Lifetime};
-        logic fn relay<k: Lifetime>(own: Alive(k)) -> Alive(k) { own }
-        fn terminal<k: Lifetime>(own: Alive(k), flag: bool) -> Alive(k) {
+        #[attr(Erase)] fn relay<k: Lifetime>(own: Alive<k>) -> Alive<k> { own }
+        fn terminal<k: Lifetime>(own: Alive<k>, flag: bool) -> Alive<k> {
             return match flag {
                 true => relay(own),
                 false => relay(own)
@@ -1347,30 +1284,42 @@ fn an_erased_call_can_supply_the_owned_return_directly() {
         }";
     let paired = source
         .replace(
-            "own: Alive(k), flag",
-            "own: Alive(k), other: Alive(k), flag",
+            "own: Alive<k>, flag",
+            "own: Alive<k>, other: Alive<k>, flag",
         )
         .replace(
-            "flag: bool) -> Alive(k) {",
-            "flag: bool) -> Alive(k) gives(Alive(k)) {",
+            "flag: bool) -> Alive<k> {",
+            "flag: bool) -> Alive<k> gives(Alive<k>) {",
         );
     for good in [source, &paired] {
         if let Some(error) = litmus::report(good).all().next() {
             panic!("{}", error.rendered);
         }
     }
-    for bad in [
-        source.replace("own: Alive(k), flag", "own: &Alive(k), flag"),
-        source.replace(
-            "return match flag",
-            "let first = relay(own); return match flag",
+    // Alive is an ordinary !Discard value (RFC 0080): a borrowed one
+    // cannot be moved out, and a moved one is gone (P0310, D23).
+    for (bad, code) in [
+        (
+            source.replace("own: Alive<k>, flag", "own: &Alive<k>, flag"),
+            "P0308",
         ),
-        paired.replace(
-            "return match flag",
-            "let first = relay(own); return match flag",
+        // `first` goes out through `gives`, so only the second use of
+        // `own` is wrong (Alive is !Discard: `first` may not be dropped).
+        (
+            source
+                .replace(
+                    "flag: bool) -> Alive<k> {",
+                    "flag: bool) -> Alive<k> gives(Alive<k>) {",
+                )
+                .replace(
+                    "return match flag",
+                    "let first = relay(own); return match flag",
+                ),
+            "P0310",
         ),
     ] {
-        expect_source_error(&bad, "P0224");
+        assert_ne!(bad, source);
+        expect_source_error(&bad, code);
     }
     expect_source_error(
         &source
@@ -1378,7 +1327,7 @@ fn an_erased_call_can_supply_the_owned_return_directly() {
                 "terminal<k: Lifetime>",
                 "terminal<k: Lifetime, j: Lifetime>",
             )
-            .replace("flag: bool) -> Alive(k)", "flag: bool) -> Alive(j)"),
+            .replace("flag: bool) -> Alive<k>", "flag: bool) -> Alive<j>"),
         "P0200",
     );
 }
@@ -1396,8 +1345,8 @@ fn unit_permission_steps_work_as_statements_and_tail_expressions() {
     }
     expect_source_error(&source.replace("needs(&Abort)", ""), "P0224");
     let prefix = "use std::lifetime::{Alive, Lifetime};
-        logic fn inspect<k: Lifetime>(own: &Alive(k)) {}";
-    let tail = "fn inspect_again<k: Lifetime>(own: &Alive(k)) { inspect(&own) }";
+        #[attr(Erase)] fn inspect<k: Lifetime>(own: &Alive<k>) {}";
+    let tail = "fn inspect_again<k: Lifetime>(own: &Alive<k>) { inspect(&own) }";
     if let Some(error) = litmus::report(&format!("{prefix}{tail}")).all().next() {
         panic!("{}", error.rendered);
     }
@@ -1580,216 +1529,6 @@ fn result_joins_transport_only_the_written_postcondition() {
             assert_ne!(source, invalid);
             expect_source_error(&invalid, "P0312");
         }
-    }
-}
-
-#[test]
-fn erased_steps_require_evidence_at_each_call_and_return() {
-    for (id, before, after, code) in [
-        (
-            "afd8a6a0018e6e731811",
-            "confirm<key, 42>()",
-            "confirm<key, 41>()",
-            "P0200",
-        ),
-        (
-            "afd8a6a0018e6e731811",
-            "confirm<key, 42>() # {held: &deed, evidence: answer()}",
-            "confirm<key, 41>() # {held: &deed}",
-            "P0312",
-        ),
-        (
-            "ad01358b197693196665",
-            "gives(valid: @(Piece::valid(Piece::empty()))",
-            "gives(valid: @(0 === 1)",
-            "P0312",
-        ),
-        (
-            "da23a25a24c4de5a1837",
-            "inspect<key>(&deed);",
-            "{ inspect<key>(&deed); }",
-            "P0312",
-        ),
-    ] {
-        let source = frozen_source(id);
-        assert_eq!(source.matches(before).count(), 1);
-        expect_source_error(&source.replace(before, after), code);
-    }
-}
-
-#[test]
-fn step_proof_bindings_follow_the_written_contract() {
-    let source = frozen_source("6f914a0a597b233f8196");
-    for variant in [
-        source.replace("{valid: certified, returned: owned}", "(certified, owned)"),
-        source.replace(
-            "valid: @(Piece::valid(Piece::empty())), returned: Deed<Piece>(k, Piece::empty())",
-            "returned: Deed<Piece>(k, Piece::empty()), valid: @(Piece::valid(Piece::empty()))",
-        ),
-    ] {
-        assert_ne!(variant, source);
-        if let Some(error) = litmus::report(&variant).all().next() {
-            panic!("{}", error.rendered);
-        }
-    }
-    // The correct proof is available. Search must not replace a written argument.
-    let wrong = source
-        .replace(
-            "logic fn carry",
-            "logic fn wrong() -> @(42 === 42) { _ }\nlogic fn carry",
-        )
-        .replace(
-            "held: &owned, valid: certified",
-            "held: &owned, valid: wrong()",
-        );
-    expect_source_error(&wrong, "P0200");
-}
-
-#[test]
-fn a_logical_deed_wrapper_cannot_be_copied_or_forgotten() {
-    let source = frozen_source("a4bb3f83ea8c8ccc3b08");
-    let duplicate = source.replace("observe(right)", "let _ = observe(right); observe(right)");
-    expect_source_error(&duplicate, "P0310");
-    expect_source_error(&source.replace("observe(right)", "data"), "P0311");
-}
-
-#[test]
-fn packed_proofs_follow_sibling_values_and_pattern_names() {
-    let source = frozen_source("57052df55688d9bc976e");
-    let renamed = source
-        .replace(
-            "key, count, check, deed",
-            "key, count: n, check: proof, deed",
-        )
-        .replace(
-            "let still_valid",
-            "prove(n === 42) by proof; let still_valid",
-        );
-    let reordered = renamed.replace(
-        "key, count: 42, check: count_is_42(), deed",
-        "check: count_is_42(), count: 42, key, deed",
-    );
-    assert_ne!(renamed, reordered);
-    for program in [&renamed, &reordered] {
-        if let Some(error) = litmus::report(program).all().next() {
-            panic!("{}", error.rendered);
-        }
-        expect_source_error(&program.replace("count: 42,", "count: 41,"), "P0200");
-        expect_source_error(
-            &program.replace("prove(n === 42)", "prove(n === 43)"),
-            "P0200",
-        );
-    }
-}
-
-#[test]
-fn indexed_records_require_the_declared_arguments_even_when_unpacked_immediately() {
-    let source = frozen_source("658c009df9826864ab95");
-    let direct = source
-        .replace("let right = forward<k>(right);", "")
-        .replace("observe<k>(right)", "let Right { owned } = right; 42");
-    for (annotation, code) in [
-        ("", "P0201"),
-        (": Right", "P0201"),
-        (": Right()", "P0201"),
-        (": Right(k, k)", "P0201"),
-        (": Right(7)", "P0200"),
-    ] {
-        let bad = direct.replace("let right: Right(k)", &format!("let right{annotation}"));
-        expect_source_error(&bad, code);
-    }
-    let second = source
-        .replace(
-            "forward<k: Asset<Piece>>",
-            "forward<j: Asset<Piece>, k: Asset<Piece>>",
-        )
-        .replace(
-            "let right: Right(k)",
-            "let (j, other) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
-             let right: Right(k)",
-        )
-        .replace("forward<k>(right)", "forward<j, k>(right)");
-    if let Some(error) = litmus::report(&second).all().next() {
-        panic!("{}", error.rendered);
-    }
-    expect_source_error(
-        &second.replace("observe<k>(right)", "observe<j>(right)"),
-        "P0200",
-    );
-    expect_source_error(
-        &second.replace("Right { owned };", "Right { owned: other };"),
-        "P0312",
-    );
-}
-
-#[test]
-fn independent_record_indices_survive_moves_and_borrows() {
-    let source = frozen_source("ec876f072b76b17504f4");
-    // The index does not occur in a field, so omitting it cannot be
-    // detected by checking the deed against its siblings.
-    let (start, _) = source.split_once("let right = forward<7>").unwrap();
-    let missing = start.replace("let right: Right(7)", "let right");
-    expect_source_error(
-        &format!("{missing}let Right {{ asset, owned }} = right; 42 }}"),
-        "P0201",
-    );
-    // Keep the call well formed so the failure is at the return.
-    let wrong_return = source
-        .replace("forward<k: Nat>", "forward<k: Nat, j: Nat>")
-        .replace("-> Right(k)", "-> Right(j)")
-        .replace("forward<7>", "forward<7, 7>");
-    expect_source_error(&wrong_return, "P0200");
-    // A typed `let` moves a record only to indices proved equal to its
-    // own (`perm.index-eq`), and `7 === 8` has no proof.
-    let bad = source.replace(
-        "let right = forward<7>(right)",
-        "let right: Right(8) = right",
-    );
-    assert_ne!(source, bad);
-    expect_source_error(&bad, "P0312");
-    let bad = source.replace("let right = forward<7>", "let right: Right(8) = forward<7>");
-    assert_ne!(source, bad);
-    expect_source_error(&bad, "P0200");
-    for member in ["forward", "observe", "check_borrow"] {
-        let bad = source.replace(&format!("{member}<7>"), &format!("{member}<8>"));
-        assert_ne!(source, bad);
-        expect_source_error(&bad, "P0200");
-    }
-}
-
-#[test]
-fn generic_record_packing_checks_both_deed_indices() {
-    let source = frozen_source("00c632e62fd81aadd095");
-    // The concrete empty stake and the generic dictionary projection
-    // agree. The opaque join has no such definitional equality.
-    if let Some(error) = litmus::report(&source).all().next() {
-        panic!("{}", error.rendered);
-    }
-    for (index, bad) in [
-        (
-            "stake",
-            source.replace(
-                "Deed<R>(k, R::empty())",
-                "Deed<R>(k, R::join(R::empty(), R::empty()))",
-            ),
-        ),
-        (
-            "asset",
-            source.replace(
-                "let right: Right<Piece>(k)",
-                "let (j, other) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
-             let right: Right<Piece>(j)",
-            ),
-        ),
-    ] {
-        let report = litmus::report(&bad);
-        let error = report.all().next().expect("accepted the wrong deed");
-        assert_eq!(error.code, "P0312", "{}", error.rendered);
-        assert!(
-            error.rendered.contains(&format!("the {index} of `owned`")),
-            "{}",
-            error.rendered
-        );
     }
 }
 

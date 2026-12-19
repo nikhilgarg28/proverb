@@ -218,16 +218,6 @@ pub struct Local {
     pub content: Content,
 }
 
-/// A permission variable of `L`: its type, its snapshot now, and the mode it
-/// is borrowed by when it is a parameter of the `needs` block taken by `&` or
-/// `&mut`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PermVar {
-    pub ty: LogicalTy,
-    pub snap: Tm,
-    pub lent: Option<bool>,
-}
-
 /// What a hold needs at its release (`core.check.release`,
 /// `core.check.accessor`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -246,11 +236,11 @@ pub enum HoldKind {
 pub struct Hold {
     pub name: String,
     pub held: Vec<(RPlace, Mode)>,
-    pub perms: Vec<(String, Mode)>,
     pub kind: HoldKind,
     pub entered: bool,
-    /// The permission pinned to this hold, until `exit` takes it.
-    pub pinned: Option<String>,
+    /// The place pinned by `enter`, until `exit` moves it: held by `&`
+    /// meanwhile (`core.check.enter.pinned`).
+    pub pinned: Option<RPlace>,
     pub exit_fn: Option<Target>,
     pub exited: bool,
 }
@@ -260,7 +250,6 @@ impl Hold {
         Hold {
             name,
             held,
-            perms: vec![],
             kind: HoldKind::Path,
             entered: false,
             pinned: None,
@@ -281,7 +270,6 @@ pub struct State {
     pub locals: Vec<(String, Local)>,
     pub holds: Vec<Hold>,
     pub logic: Vec<(String, LogicalTy)>,
-    pub perms: Vec<(String, PermVar)>,
     pub known: Vec<(RPlace, String)>,
     pub payloads: Vec<(RPlace, String, Tm)>,
     /// The names bound by the enclosing `open`s, type and logical, each
@@ -313,7 +301,6 @@ impl State {
         self.locals.iter().any(|e| e.0 == x)
             || self.holds.iter().any(|h| h.name == x)
             || self.logic.iter().any(|e| e.0 == x)
-            || self.perms.iter().any(|e| e.0 == x)
     }
 
     pub fn add_logic(mut self, xs: impl IntoIterator<Item = (String, LogicalTy)>) -> State {
@@ -353,20 +340,6 @@ impl State {
         self
     }
 
-    pub fn remove_perm(mut self, k: &str) -> State {
-        self.perms.retain(|e| e.0 != k);
-        self
-    }
-
-    pub fn set_perm(mut self, k: &str, v: PermVar) -> State {
-        for e in &mut self.perms {
-            if e.0 == k {
-                e.1 = v.clone();
-            }
-        }
-        self
-    }
-
     pub fn drop_hold(mut self, x: &str) -> State {
         self.locals.retain(|e| e.0 != x);
         self.holds.retain(|h| h.name != x);
@@ -374,8 +347,14 @@ impl State {
     }
 
     /// Every place a hold in force keeps held, with its mode.
-    pub fn held(&self) -> impl Iterator<Item = &(RPlace, Mode)> {
-        self.holds.iter().flat_map(|h| h.held.iter())
+    /// The places held, with a pinned place held by `&`.
+    pub fn held(&self) -> impl Iterator<Item = (&RPlace, Mode)> {
+        self.holds.iter().flat_map(|h| {
+            h.held
+                .iter()
+                .map(|e| (&e.0, e.1))
+                .chain(h.pinned.iter().map(|p| (p, Mode::Shr)))
+        })
     }
 
     /// The variant facts that survive a change of the place `p`.
@@ -400,32 +379,6 @@ impl State {
             .iter()
             .find(|e| e.0.push(RProj::Payload(e.1.clone())).prefix_of(p))
             .map(|e| (e.0.clone(), e.2))
-    }
-
-    /// A permission pinned to a hold by `enter`.
-    pub fn pinned(&self, k: &str) -> bool {
-        self.holds.iter().any(|h| h.pinned.as_deref() == Some(k))
-    }
-
-    /// A hold in force keeps the permission `k` held.
-    pub fn perm_held(&self, k: &str, exclusive_only: bool) -> bool {
-        self.holds.iter().any(|h| {
-            h.perms
-                .iter()
-                .any(|e| e.0 == k && (!exclusive_only || e.1 == Mode::Mut))
-        })
-    }
-
-    /// The permission variables that stay in `L` across a jump: those the
-    /// `needs` block lends, and those pinned to a hold in force, which the
-    /// join point keeps with the hold (`core.check.join`,
-    /// `core.check.enter.pinned`).
-    pub fn kept_perms(&self) -> Vec<(String, PermVar)> {
-        self.perms
-            .iter()
-            .filter(|e| e.1.lent.is_some() || self.pinned(&e.0))
-            .cloned()
-            .collect()
     }
 }
 

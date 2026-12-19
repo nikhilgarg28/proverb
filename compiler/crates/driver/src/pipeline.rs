@@ -100,6 +100,11 @@ pub struct Chapter13Source {
     pub origins: Vec<proverb_elab::from_typed::FnOrigins>,
     /// The name of the root package's `main`, when it has one.
     pub main: Option<String>,
+    /// The name of std's `start`, which grants the roots to an entry.
+    pub start: Option<String>,
+    /// The root package's own `main`, which `main` above calls when the
+    /// host calls a host entry: the function the roots are granted to.
+    pub granted: Option<String>,
 }
 pub struct Loaded {
     pub core: Chapter13,
@@ -287,6 +292,23 @@ fn source_entry(
             })
         })
     };
+    // `fn.entry.roots`: each root by value, at most once
+    let error = error.or_else(|| {
+        let entries: Vec<_> = f
+            .needs
+            .iter()
+            .filter_map(|slot| Some((slot.span, f.contract_tys.get(slot.permission?)?)))
+            .collect();
+        entries.iter().enumerate().find_map(|(i, (span, entry))| {
+            if entry.mode != proverb_types::items::Mode::Val {
+                Some((*span, "an entry takes its roots by value"))
+            } else if entries[..i].iter().any(|(_, e)| e.ty == entry.ty) {
+                Some((*span, "an entry may list each root once"))
+            } else {
+                None
+            }
+        })
+    });
     if let Some((span, message)) = error {
         let d = Diagnostic::new(Code(902),message,span,"the host calls this function without arguments or logical obligations")
             .help("Use an ordinary main returning unit or u32 and establish required facts inside its checked body.");
@@ -827,6 +849,12 @@ pub fn load_in(
     let foreign = foreign_interface(&resolved, &checked.sigs, options.json)?;
     let main = root_main(&resolved, &checked)
         .map(|(id, _)| proverb_types::typed_out::fn_path(&resolved, &checked.sigs, id));
+    // std's grant of the roots to the entry (`fn.entry.roots`)
+    let start = resolved
+        .world
+        .lang_item("start")
+        .and_then(|item| checked.sigs.fn_of_item.get(&item))
+        .map(|&id| proverb_types::typed_out::fn_path(&resolved, &checked.sigs, id));
     let width = options.target.pointer_width.bits();
     // An override was resolved and type checked together with the
     // user package. Elaborate those same trees, including their bodies.
@@ -902,16 +930,34 @@ pub fn load_in(
             Ok(())
         })?;
     }
-    let (program, origins) =
-        elaborated.map_err(|stop| {
-            match proverb_elab::diagnostics::elaboration(&stop, &resolved) {
-                Ok((file, d)) => {
-                    report_source(&resolved, file as usize, &d, options.json);
-                    Failure::reported()
-                }
-                Err(failure) => failure.into(),
+    let (mut program, origins) = elaborated.map_err(|stop| {
+        match proverb_elab::diagnostics::elaboration(&stop, &resolved) {
+            Ok((file, d)) => {
+                report_source(&resolved, file as usize, &d, options.json);
+                Failure::reported()
             }
-        })?;
+            Err(failure) => failure.into(),
+        }
+    })?;
+    // When `main` takes roots, the host calls an entry that has `start`
+    // grant them (RFC 0080 D7)
+    let granted = main.clone();
+    let main = match (&main, &start) {
+        (Some(m), Some(s)) => {
+            match proverb_elab::entry::host_entry(&program, m, s).map_err(|roots| {
+                Failure::new(902, roots.message("an entry"), crate::testing::ROOTS_HELP)
+            })? {
+                Some((sig, body)) => {
+                    let entry = proverb_elab::entry::HOST_ENTRY.to_string();
+                    program.fns.push((entry.clone(), sig));
+                    program.bodies.push((entry.clone(), body));
+                    Some(entry)
+                }
+                None => main,
+            }
+        }
+        _ => main,
+    };
     if let (Some(cache), Some(_)) = (replay, &library) {
         let (hits, misses) = cache.counts();
         timings.reuse("elaborated-decl", hits, misses);
@@ -987,6 +1033,8 @@ pub fn load_in(
                 library_kernel: library.and_then(|l| l.kernel.clone()),
                 origins,
                 main,
+                granted,
+                start,
             },
         },
         metadata: Metadata {

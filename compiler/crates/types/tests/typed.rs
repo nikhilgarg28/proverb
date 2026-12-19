@@ -182,10 +182,10 @@ fn permission_indices_precede_fields_and_follow_their_use_site() {
     use proverb_typed::{DeclKind, ExprKind, LocalId, Ty};
     let source = "use std::perm::{Asset, Charter, Deed};
         #[derive(!Discard)]
-        perm Right<R: ?Discard + Charter>(key: Asset<R>, stake: R) {
-            owned: Deed<R>(key, stake),
+        struct Right<R: ?Discard + Charter, key: Asset<R>, stake: R> {
+            owned: Deed<R, key, stake>,
         }
-        fn pass<R: ?Discard + Charter>(value: R, at: Asset<R>, right: Right<R>(at, value)) -> Right<R>(at, value) { right }";
+        fn pass<R: ?Discard + Charter>(value: R, at: Asset<R>, right: Right<R, at, value>) -> Right<R, at, value> { right }";
     let resolved = resolve(PackageSource::from_example(source));
     assert_eq!(resolved.errors(), 0, "{}", resolved.render());
     let checked = check_beside_checked_std(&resolved, 1, true, proverb_target::Target::host());
@@ -206,7 +206,7 @@ fn permission_indices_precede_fields_and_follow_their_use_site() {
         match &d.kind {
             DeclKind::Struct(s) => {
                 assert_eq!(s.indices.len(), 2);
-                assert_eq!(s.locals.len(), 3);
+                assert_eq!(s.locals.len(), 2);
                 check_indices(s.fields[0].ty, [0, 1]);
                 seen += 1;
             }
@@ -224,7 +224,7 @@ fn permission_indices_precede_fields_and_follow_their_use_site() {
         }
     }
     assert_eq!(seen, 2);
-    let bad = source.replace("right: Right<R>(at, value)", "right: Right<R>(value, at)");
+    let bad = source.replace("right: Right<R, at, value>", "right: Right<R, value, at>");
     let resolved = resolve(PackageSource::from_example(&bad));
     let checked = check_beside_checked_std(&resolved, 1, true, proverb_target::Target::host());
     assert!(
@@ -232,73 +232,6 @@ fn permission_indices_precede_fields_and_follow_their_use_site() {
         "{}",
         checked.render(&resolved)
     );
-}
-
-#[test]
-fn lifetime_capabilities_follow_the_marked_declarations() {
-    use proverb_typed::{DeclKind, Ty};
-    let library = PackageSource {
-        name: "std".into(),
-        standard: true,
-        shown_under: String::new(),
-        files: vec![
-            ("marker/mod.prvb".into(), String::new()),
-            ("logical/mod.prvb".into(), String::new()),
-            (
-                "leases/mod.prvb".into(),
-                r#"
-            use std::marker::{Logical, Copy, Discard};
-            use std::logical::Nat;
-            #[attr(Lang { item: "lifetime" })]
-            #[derive(Logical, Copy)]
-            pub struct Key { hidden: Nat }
-            #[attr(Lang { item: "alive" })]
-            #[derive(!Discard)]
-            pub perm Lease(k: Key);
-        "#
-                .into(),
-            ),
-        ],
-    };
-    let mut sources = vec![library];
-    sources.extend(PackageSource::from_example(
-        "use std::leases::{Key, Lease};
-         fn relay<k: Key>(own: Lease(k)) -> Lease(k) { own }",
-    ));
-    let resolved = resolve(sources);
-    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
-    let checked = check_with_locals(&resolved, 1);
-    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
-    let trees = typed_out::emit_all(&resolved, &checked);
-    let d = trees
-        .iter()
-        .find_map(|(_, tree)| {
-            tree.as_ref()
-                .ok()
-                .filter(|d| matches!(d.kind, DeclKind::Fn(_)))
-        })
-        .expect("missing relay");
-    let DeclKind::Fn(f) = &d.kind else {
-        unreachable!()
-    };
-    assert!(f.params.is_empty());
-    let [input] = f.needs.as_slice() else {
-        panic!("expected one erased permission input")
-    };
-    assert_eq!(input.mode, proverb_typed::Mode::Val);
-    assert_eq!(f.locals[input.local.0 as usize].name, "own");
-    for ty in [input.ty, f.ret] {
-        let Ty::Adt { path, indices, .. } = d.ty(ty) else {
-            panic!("missing capability")
-        };
-        assert_eq!(d.path_of(*path), "std::leases::Lease");
-        assert!(
-            d.langs
-                .iter()
-                .any(|(id, lang)| id == path && lang == "alive")
-        );
-        assert_eq!(indices.len(), 1);
-    }
 }
 
 #[test]

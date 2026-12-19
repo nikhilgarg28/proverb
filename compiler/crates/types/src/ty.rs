@@ -137,16 +137,6 @@ pub enum Std {
     /// `Ptr<T>`: non-null, `Copy`, grants nothing (`types.ptr`), declared
     /// by rule in `std::mem` (`mod.std.builtin`)
     Ptr,
-    /// The canonical standard lifetime capability, with one logical key.
-    Alive,
-    /// The primitive deed's carrier. Its value indices are checked by the
-    /// typed charter checker in elaboration.
-    Deed,
-    /// The root permissions (`perm.root`), declared by rule in `std::perm`
-    /// (`mod.std.builtin`).
-    Abort,
-    Heap,
-    Globals,
     /// `Snap<T>`: a snapshot of a `T` value (`logic.capture`), logical,
     /// distinct from its model `ModelOf<T>`.
     Snap,
@@ -156,19 +146,13 @@ impl Std {
     pub fn name(self) -> &'static str {
         match self {
             Std::Ptr => "Ptr",
-            Std::Alive => "Alive",
-            Std::Deed => "Deed",
-            Std::Abort => "Abort",
-            Std::Heap => "Heap",
-            Std::Globals => "Globals",
             Std::Snap => "Snap",
         }
     }
 
     pub fn params(self) -> usize {
         match self {
-            Std::Ptr | Std::Alive | Std::Deed | Std::Snap => 1,
-            Std::Abort | Std::Heap | Std::Globals => 0,
+            Std::Ptr | Std::Snap => 1,
         }
     }
 }
@@ -228,17 +212,27 @@ pub enum Kind {
     /// type argument (`t: Token<k>`, `types.param.index`). A use of the
     /// field replaces it by what that field is there.
     FieldParam(u32),
-    /// In a function's result type, its `i`th named result written as a
-    /// logical type argument of a later one (`-> (at: Asset<C>, deed:
-    /// Deed<C, at, s>)`, `types.tuple.dependent`). A call replaces it by
-    /// what that part of the result is there.
-    ResultParam(u32),
+    /// A tuple type's `i`th component written as a logical type argument
+    /// of a later component (`(at: Asset<C>, deed: Deed<C, at, s>)`,
+    /// a function's named results included; `types.tuple.dependent`).
+    /// `depth` counts the tuple types between the mention and the tuple
+    /// it names: 0 for the tuple whose component holds it. Every tuple
+    /// type binds its components, so names are not part of a type and two
+    /// tuple types that differ only in names are the same. A value of the
+    /// tuple replaces each by what that component is there.
+    Component(u32, u32),
     /// In a body, the logical argument written at this syntax node of a
     /// call, where the callee's signature writes that parameter as a
     /// logical type argument and the argument is no name
     /// (`Deed::create(R::empty(), ..)` gives a `Deed<R, at, R::empty()>`).
     /// Two are the same argument when they are the same node.
     ArgTerm(u32),
+    /// In a body, field `field` of the value written at the syntax node
+    /// `base`, where another field's type writes it as a logical type
+    /// argument (`types.param.index`): `&record.owned` is a `&Deed<R,
+    /// record.asset, record.stake>`. `ty` is that field's type there. Core
+    /// compares it with the other argument, as an `ArgTerm`.
+    FieldOf(u32, u32, Ty),
     /// The logical natural numbers (`types.logical`).
     Nat,
     /// The logical integers; written `Int`.
@@ -309,7 +303,8 @@ impl Kind {
 pub enum Named {
     Value,
     Field,
-    Result,
+    /// the components of the tuple type being opened, `Component(0, i)`
+    Component,
 }
 
 pub use proverb_syntax::hash::{FastHasher, FastMap};
@@ -632,20 +627,45 @@ pub trait Store {
         self.subst_indices(ty, values, Named::Field)
     }
 
-    /// Replace each `ResultParam(i)` by `values[i]` (`types.tuple.dependent`).
-    fn subst_results(&mut self, ty: Ty, values: &[Ty]) -> Ty {
-        self.subst_indices(ty, values, Named::Result)
+    /// The parts of the tuple type whose parts are `parts`, with each
+    /// `Component(0, i)` replaced by `values[i]` (`types.tuple.dependent`):
+    /// what each part's type is in a value whose components are
+    /// `values`. A mention of a tuple further out moves one tuple in.
+    fn open_tuple(&mut self, parts: &[Ty], values: &[Ty]) -> Vec<Ty> {
+        parts
+            .iter()
+            .map(|&t| self.subst_at(t, values, Named::Component, 0))
+            .collect()
+    }
+
+    /// A tuple type with each `Component(0, i)` of its parts replaced by
+    /// `values[i]`; any other type unchanged.
+    fn subst_components(&mut self, ty: Ty, values: &[Ty]) -> Ty {
+        match self.kind(ty) {
+            Kind::Tuple(l) if !values.is_empty() => {
+                let parts: Vec<Ty> = (0..self.len(l)).map(|i| self.at(l, i)).collect();
+                let parts = self.open_tuple(&parts, values);
+                let l = self.mk_list(&parts);
+                self.mk(Kind::Tuple(l))
+            }
+            _ => ty,
+        }
     }
 
     fn subst_indices(&mut self, ty: Ty, values: &[Ty], named: Named) -> Ty {
+        self.subst_at(ty, values, named, 0)
+    }
+
+    /// `depth`: the tuple types entered since the start, for `Component`.
+    fn subst_at(&mut self, ty: Ty, values: &[Ty], named: Named, depth: u32) -> Ty {
         if values.is_empty() {
             return ty;
         }
-        let each = |s: &mut Self, l: List| {
+        let each = |s: &mut Self, l: List, depth: u32| {
             let parts: Vec<Ty> = (0..s.len(l))
                 .map(|i| {
                     let t = s.at(l, i);
-                    s.subst_indices(t, values, named)
+                    s.subst_at(t, values, named, depth)
                 })
                 .collect();
             s.mk_list(&parts)
@@ -657,31 +677,40 @@ pub trait Store {
             Kind::FieldParam(i) if named == Named::Field => {
                 values.get(i as usize).copied().unwrap_or(ty)
             }
-            Kind::ResultParam(i) if named == Named::Result => {
+            Kind::Component(d, i) if named == Named::Component && d == depth => {
                 values.get(i as usize).copied().unwrap_or(ty)
             }
+            // a tuple further out: the opened one no longer stands between
+            Kind::Component(d, i) if named == Named::Component && d > depth => {
+                self.mk(Kind::Component(d - 1, i))
+            }
             Kind::Tuple(l) => {
-                let l = each(self, l);
+                let inner = if named == Named::Component {
+                    depth + 1
+                } else {
+                    depth
+                };
+                let l = each(self, l, inner);
                 self.mk(Kind::Tuple(l))
             }
             Kind::Array(e, n) => {
-                let e = self.subst_indices(e, values, named);
+                let e = self.subst_at(e, values, named, depth);
                 self.mk(Kind::Array(e, n))
             }
             Kind::Slice(e) => {
-                let e = self.subst_indices(e, values, named);
+                let e = self.subst_at(e, values, named, depth);
                 self.mk(Kind::Slice(e))
             }
             Kind::Lent(t, m) => {
-                let t = self.subst_indices(t, values, named);
+                let t = self.subst_at(t, values, named, depth);
                 self.mk(Kind::Lent(t, m))
             }
             Kind::Adt(id, l) => {
-                let l = each(self, l);
+                let l = each(self, l, depth);
                 self.mk(Kind::Adt(id, l))
             }
             Kind::Std(st, l) => {
-                let l = each(self, l);
+                let l = each(self, l, depth);
                 self.mk(Kind::Std(st, l))
             }
             _ => ty,

@@ -36,8 +36,8 @@ use proverb_core::layered::LayeredVec;
 use proverb_core::proof_kernel::Inductive;
 use proverb_store::terms::Store;
 
+use super::binding;
 use super::holes::map_free;
-use super::search::abstract_var;
 
 /// A logic fn lowered to fuel recursion, over its binders.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -92,21 +92,21 @@ fn eq1(ty: c::TmTree, a: c::TmTree, b: c::TmTree) -> c::TmTree {
     c::tree::eq(ty, a, b)
 }
 
-fn close(x: &str, t: &c::TmTree) -> c::TmTree {
-    abstract_var(t, x, 0).expect("a term over named variables abstracts")
+fn close(x: &str, t: c::TmTree) -> c::TmTree {
+    binding::var(t, x).expect("a term over named variables abstracts")
 }
 
 fn lam(x: &str, domain: c::TmTree, body: c::TmTree) -> c::TmTree {
     c::TmTree::Lam {
         domain: Box::new(domain),
-        body: Box::new(close(x, &body)),
+        body: Box::new(close(x, body)),
     }
 }
 
 fn pi(x: &str, domain: c::TmTree, body: c::TmTree) -> c::TmTree {
     c::TmTree::Pi {
         domain: Box::new(domain),
-        body: Box::new(close(x, &body)),
+        body: Box::new(close(x, body)),
     }
 }
 
@@ -211,9 +211,7 @@ pub fn rec_domain(shape: &Fuel) -> c::TmTree {
     let names = Names(Cell::new(0));
     let xs = names.many("x", shape.domains.len());
     let t = shape.rec_ty(&names, &xs);
-    xs.iter().rev().enumerate().fold(t, |t, (i, x)| {
-        abstract_var(&t, x, i as u32).expect("a term over named variables abstracts")
-    })
+    binding::under(t, &xs).expect("a term over named variables abstracts")
 }
 
 /// `fun ys (_: m(ys) < m(args)) => f ys`: the fn as its own recursion at

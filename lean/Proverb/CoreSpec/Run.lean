@@ -414,6 +414,8 @@ partial def callFn (P : Kernel.Program) (g : String) (types : List Kernel.Ty) (a
     let [b] := args | stuck "a drop of other than one value"
     dropAt P b
     return .ret []
+  -- `abort` (RFC 0080 D24) stops the run.
+  if sig.intrinsic == some .abort then throw .abort
   if let some i := sig.intrinsic then
     let .owned R := sig.ret | stuck "a primitive operation that returns places"
     let ins := sig.params.map fun (_, _, t) => normTy P (t.subst ((sig.typeParams.map TyParam.name).zip types) id id)
@@ -502,8 +504,7 @@ partial def exec (P : Kernel.Program) (fr : Frame) : Stmt KTm KTy → M Flow
     -- A call P of an erased function has no cells to store.
     if !cs.isEmpty then write P b cs
     exec P fr s
-  | .anyHold _ _ _ _ _ s => exec P fr s
-  | .letE _ _ _ s | .bind _ _ s | .take _ _ s | .put _ _ s | .unpack _ s | .destruct _ s
+  | .letE _ _ _ s | .bind _ _ s | .unpack _ s | .destruct _ s
   | .pack _ _ s | .select _ _ _ s => exec P fr s
   -- `clear p` (RFC 0032) ends a plain value: nothing to do at run time.
   | .clear _ s => exec P fr s
@@ -603,7 +604,6 @@ partial def exec (P : Kernel.Program) (fr : Frame) : Stmt KTm KTy → M Flow
   | .break l _ => pure (.brk l)
   | .ret o _ => do return .ret (← operand P fr o)
   | .retPlaces ps _ => do return .retPlaces (← ps.mapM (place P fr))
-  | .abort _ => throw .abort
   -- Unreachable: its proof of `False` says the run never gets here.
   | .absurd _ => stuck "an absurd statement reached"
 

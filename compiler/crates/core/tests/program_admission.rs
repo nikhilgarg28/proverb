@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 fn cycle() -> Value {
     let mut fixture: Value = serde_json::from_str(include_str!(
-        "../../../../litmus-chapter13/deed-calls-cycle.reject.json"
+        "../../../../litmus-chapter13/erased-calls-cycle.reject.json"
     ))
     .unwrap();
     fixture["program"].take()
@@ -47,19 +47,6 @@ fn declaration_order_cannot_choose_the_signature_or_body() {
 
 #[test]
 fn only_ordinary_signatures_accept_separately_supplied_bodies() {
-    let mut p = cycle();
-    p["trusted"] = json!([p["fns"][0]]);
-    rejected(p.clone(), "duplicate function signature");
-    p["fns"].as_array_mut().unwrap().remove(0);
-    rejected(p, "a body with no signature");
-
-    let mut p = cycle();
-    p["records"] = json!([{"name":"R","linear":true,"indices":[],"values":[],"fields":[]}]);
-    p["bodies"][0][0] = json!("R::open");
-    rejected(p.clone(), "a body with no signature");
-    p["fns"][0][0] = json!("R::new");
-    rejected(p, "duplicate function signature");
-
     let mut p = cycle();
     p["bodies"][0][0] = p["erasedFns"][0][0].clone();
     rejected(p, "a body with no signature");
@@ -128,21 +115,6 @@ fn filled_erased_step_replays_in_a_new_store_without_search() {
     // Reintroducing the hole in the erased row invalidates the environment
     // even when every ordinary body matches the last successful revision.
     assert!(live.check(&mut st, &full, 2).is_err());
-}
-
-#[test]
-fn a_held_row_cannot_reclassify_an_ordinary_premise() {
-    for ty in [
-        json!({"ty":{"type":{"const":{"levels":[],"name":"False"}}}}),
-        json!({"root":{"r":"abort"}}),
-    ] {
-        let mut p = cycle();
-        let sig = &mut p["fns"][0][1];
-        sig["needs"] = json!([{"name":"n", "ty":ty, "mode":"val","perm":ty.get("root").is_some(),"after":null}]);
-        sig["held"] =
-            json!([["n",{"logical":{"ty":{"ty":{"type":{"const":{"levels":[],"name":"True"}}}}}}]]);
-        rejected(p, "the held types do not match the opaque premises");
-    }
 }
 
 #[test]
@@ -373,7 +345,7 @@ fn replay_still_checks_cycles_introduced_by_an_ordinary_body() {
     // Keep the worker's signature fixed. In the ordinary body table
     // changing its contents alone must not invalidate the environment.
     let mut fixture: Value = serde_json::from_str(include_str!(
-        "../../../../litmus-chapter13/deed-calls-forward.accept.json"
+        "../../../../litmus-chapter13/erased-calls-forward.accept.json"
     ))
     .unwrap();
     let mut good = fixture["program"].take();

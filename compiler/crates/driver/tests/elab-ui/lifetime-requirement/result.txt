@@ -1,8 +1,8 @@
 exit: 1
-error[P0224]: no available permission matches the required type and passing mode
+error[P0224]: no local of type `Alive` is in scope for this call
  --> app/main.prvb:6:5
   |
 6 |     r.get()
   |     ^^^^^^^ here
-help: Check the permission's indices and borrowing mode, or add the required permission to `needs`.
+help: Pass the value with `# (..)`, or add it to this function's `needs`.
 

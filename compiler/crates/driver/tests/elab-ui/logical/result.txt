@@ -8,11 +8,11 @@ help: begin its name with `_` if callers must still pass it, or remove it
   |
 3 | logic fn value_hole(_n: Nat) -> Nat { _ }
 
-1 warning
-error[P0300]: the compiler does not support this type yet
- --> app/main.prvb:3:36
+error[P0200]: a hole can only stand for a proof
+ --> app/main.prvb:3:38
   |
 3 | logic fn value_hole(n: Nat) -> Nat { _ }
-  |                                    ^^^^^ here
-help: This is a limitation of the compiler, not an error in the program. Please report it with a small example.
+  |                                      ^ a `Nat` is expected here
+help: write the value
 
+1 warning

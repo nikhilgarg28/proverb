@@ -176,9 +176,8 @@ impl RVal {
 
 fn largs(args: &mut [LArg], m: &mut dyn Map) {
     for a in args {
-        if let LArg::Term { t } = a {
-            *t = m.tm(*t);
-        }
+        let LArg::Term { t } = a;
+        *t = m.tm(*t);
     }
 }
 
@@ -240,29 +239,16 @@ impl Stmt {
                     *proof = m.tm(*proof);
                     rest
                 }
-                Stmt::Take { p, rest, .. }
-                | Stmt::Put { p, rest, .. }
-                | Stmt::Unpack { p, rest }
+                Stmt::Unpack { p, rest }
                 | Stmt::Destruct { p, rest }
                 | Stmt::Clear { p, rest }
                 | Stmt::Bind { p, rest, .. } => {
                     p.map(m);
                     rest
                 }
-                Stmt::Enter { f, rest, .. } => {
+                Stmt::Enter { f, pin, rest, .. } => {
                     f.map(m);
-                    rest
-                }
-                Stmt::AnyHold {
-                    ty,
-                    witnesses,
-                    logical,
-                    rest,
-                    ..
-                } => {
-                    m.ty(ty);
-                    types(witnesses, m);
-                    terms(logical, m);
+                    pin.map(m);
                     rest
                 }
                 Stmt::OpenAny { p, ty, body, .. } => {
@@ -334,7 +320,6 @@ impl Stmt {
                     *t = m.tm(*t);
                     return;
                 }
-                Stmt::Abort { .. } => return,
                 Stmt::Var { ty, rest, .. } => {
                     m.ty(ty);
                     rest
@@ -365,8 +350,6 @@ impl Stmt {
             Stmt::Var { rest, .. }
             | Stmt::Assign { rest, .. }
             | Stmt::LetE { rest, .. }
-            | Stmt::Take { rest, .. }
-            | Stmt::Put { rest, .. }
             | Stmt::Unpack { rest, .. }
             | Stmt::Destruct { rest, .. }
             | Stmt::Pack { rest, .. }
@@ -378,8 +361,7 @@ impl Stmt {
             | Stmt::Hold { rest, .. }
             | Stmt::HoldCall { rest, .. }
             | Stmt::Release { rest, .. }
-            | Stmt::Enter { rest, .. }
-            | Stmt::AnyHold { rest, .. } => vec![&mut **rest],
+            | Stmt::Enter { rest, .. } => vec![&mut **rest],
             Stmt::OpenAny { body, .. } => vec![&mut **body],
             Stmt::Join { body, rest, .. } | Stmt::Loop { body, rest, .. } => {
                 vec![&mut **body, &mut **rest]
@@ -391,7 +373,6 @@ impl Stmt {
             | Stmt::Break { .. }
             | Stmt::Ret { .. }
             | Stmt::RetPlaces { .. }
-            | Stmt::Abort { .. }
             | Stmt::Absurd { .. } => vec![],
         }
     }

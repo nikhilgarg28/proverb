@@ -17,7 +17,8 @@ pub fn volume<T: Copy>(b: &Box3, scale: T) -> (v: u32)
     local_helper(area(&base)) * grow(1)
 }
 
-pub perm Budget(n: u32);
+#[derive(Phantom)]
+pub struct Budget<n: Nat> { _seal: () }
 
 pub fn touch(i: u32) {}
 

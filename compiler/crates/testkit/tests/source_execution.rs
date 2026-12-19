@@ -311,10 +311,10 @@ fn erased_member_calls_select_the_override_or_default() {
     let source = laws.replace("fn main() -> u32 { 42 }", member);
     let (head, implementation) = source.split_once("impl CertifyDeed for bool {").unwrap();
     let (body, main) = implementation.split_once("\n}\n").unwrap();
-    let (_, proof) = body.split_once("-> @(R::valid(R::empty()))").unwrap();
+    let (_, proof) = body.split_once("-> @(R::valid(stake))").unwrap();
     let default = head.replace(
-        "-> @(R::valid(R::empty()));",
-        &format!("-> @(R::valid(R::empty())){proof}"),
+        "-> @(R::valid(stake));",
+        &format!("-> @(R::valid(stake)){proof}"),
     ) + "impl CertifyDeed for bool {}\n"
         + main;
     assert!(default.contains("impl CertifyDeed for bool {}"));
@@ -327,9 +327,10 @@ fn erased_member_calls_select_the_override_or_default() {
             .replace("<bool as CertifyDeed>", "<S as CertifyDeed>")
             + "\nfn main() -> u32 { certify<bool>() }";
         let relay = program.replace(
-            "<bool as CertifyDeed>::observe<Piece, key>(&deed)",
-            "certify<bool, Piece, key>(&deed)",
+            "<bool as CertifyDeed>::observe<Piece, key, e>(&deed)",
+            "certify<bool, Piece, key, e>(&deed)",
         ) + include_str!("../../elab/tests/deed-charter-relay.prvb");
+        assert!(relay.contains("certify<bool, Piece, key, e>(&deed)"));
         for call in [program, &generic, &relay] {
             source::compare_with(call, "returns 42", false, |ir| {
                 assert!(ir.functions.iter().all(|f| !f.name.contains("observe")));

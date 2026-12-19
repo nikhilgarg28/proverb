@@ -367,6 +367,7 @@ fn local_kind(k: LocalKind) -> &'static str {
         LocalKind::Field => "field",
         LocalKind::Held => "held",
         LocalKind::Result => "result",
+        LocalKind::Component => "component",
         LocalKind::Associated => "associated",
         LocalKind::Nested => "nested",
         LocalKind::SelfValue => "self",
@@ -527,8 +528,8 @@ fn ty_text(v: View<'_>, w: &World, t: Ty) -> String {
         Kind::Numeral(n) => n.to_string(),
         Kind::ValueParam(i) => format!("param{i}"),
         Kind::FieldParam(i) => format!("field{i}"),
-        Kind::ResultParam(i) => format!("result{i}"),
-        Kind::LocalTerm(_) | Kind::ArgTerm(_) => "_".to_string(),
+        Kind::Component(d, i) => format!("component{d}.{i}"),
+        Kind::LocalTerm(_) | Kind::ArgTerm(_) | Kind::FieldOf(..) => "_".to_string(),
     }
 }
 

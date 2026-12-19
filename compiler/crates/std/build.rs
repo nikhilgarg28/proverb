@@ -4,7 +4,7 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-fn visit(dir: &Path, prefix: &str, out: &mut Vec<(String, PathBuf)>) {
+fn visit(dir: &Path, prefix: &str, out: &mut Vec<String>) {
     let mut entries: Vec<_> = std::fs::read_dir(dir)
         .unwrap_or_else(|e| panic!("cannot read {}: {e}", dir.display()))
         .map(|e| e.expect("a directory entry"))
@@ -16,29 +16,26 @@ fn visit(dir: &Path, prefix: &str, out: &mut Vec<(String, PathBuf)>) {
         if path.is_dir() {
             visit(&path, &format!("{prefix}{name}/"), out);
         } else if path.extension().is_some_and(|e| e == "prvb") {
-            out.push((format!("{prefix}{name}"), path));
+            out.push(format!("{prefix}{name}"));
         }
     }
 }
 
 fn main() {
-    let here = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("set by cargo"));
-    let root = here.join("../../../std");
-    let root = root.canonicalize().unwrap_or_else(|e| {
-        panic!(
-            "cannot find the standard library at {}: {e}",
-            root.display()
-        )
-    });
+    // Cargo runs build scripts from the package root. A shared target
+    // directory may have last been built in a different worktree.
+    // Keep the watched directory relative to the current manifest and
+    // let rustc resolve each source path when it compiles the library.
+    let root = Path::new("../../../std");
     println!("cargo:rerun-if-changed={}", root.display());
     let mut files = Vec::new();
-    visit(&root, "", &mut files);
+    visit(root, "", &mut files);
     let mut out = String::from("pub static FILES: &[(&str, &str)] = &[\n");
-    for (rel, path) in &files {
+    for rel in files {
+        let source = format!("/{}/{rel}", root.display());
         writeln!(
             out,
-            "    ({rel:?}, include_str!({:?})),",
-            path.display().to_string()
+            r#"    ({rel:?}, include_str!(concat!(env!("CARGO_MANIFEST_DIR"), {source:?}))),"#
         )
         .expect("writing to a string");
     }

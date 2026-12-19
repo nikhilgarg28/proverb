@@ -5,7 +5,7 @@
 
 use super::check::{Chk, CoreError, Rule};
 use super::kernel::{Kernel, lookup};
-use super::{Arg, Callee, FnResult, FnSig, LArg, Mode, Operand, Place, RVal, Stmt};
+use super::{Arg, Callee, FnResult, FnSig, Operand, Place, RVal, Stmt};
 use proverb_store::terms::Store;
 
 macro_rules! need {
@@ -42,13 +42,6 @@ fn arg_ok(a: &Arg) -> bool {
     }
 }
 
-fn larg_ok(a: &LArg) -> bool {
-    match a {
-        LArg::Place { p, .. } => place_ok(p),
-        _ => true,
-    }
-}
-
 fn no_static(b: bool) -> Chk<()> {
     need!(
         b,
@@ -79,22 +72,6 @@ pub fn erased_sig(k: &Kernel<'_>, st: &mut Store, fs: &FnSig) -> Chk<()> {
         Rule::FnEraseSignature,
         "the result has a runtime type"
     );
-    for q in &fs.needs {
-        need!(
-            !(q.perm && k.root(&q.ty)) || q.mode == Mode::Shr,
-            Rule::FnEraseSignature,
-            "the root {} is taken by value or by &mut",
-            q.name
-        );
-    }
-    for g in &fs.gives {
-        need!(
-            !k.root(&g.1),
-            Rule::FnEraseSignature,
-            "the root {} is given",
-            g.0
-        );
-    }
     need!(
         !fs.c_abi && fs.scope_enter.is_none() && !fs.scope_exit && !fs.drop_def,
         Rule::FnEraseSignature,
@@ -108,7 +85,7 @@ fn erased_rval(k: &Kernel<'_>, st: &mut Store, r: &RVal) -> Chk<()> {
     match r {
         RVal::Term { .. } => Ok(()),
         RVal::Use { o } | RVal::Transport { o, .. } => no_static(operand_ok(o)),
-        RVal::Call { f, args, largs, .. } => {
+        RVal::Call { f, args, .. } => {
             let Some(fs) = k.sig(st, &f.callee) else {
                 return Err(super::check::no_sig(&f.callee));
             };
@@ -117,7 +94,7 @@ fn erased_rval(k: &Kernel<'_>, st: &mut Store, r: &RVal) -> Chk<()> {
                 Rule::FnEraseBody,
                 "a call of a function that is not erased"
             );
-            no_static(args.iter().all(arg_ok) && largs.iter().all(larg_ok))
+            no_static(args.iter().all(arg_ok))
         }
         RVal::CallPtr { .. } => Err(CoreError::new(
             Rule::FnEraseBody,
@@ -160,9 +137,7 @@ pub fn erased_body(k: &Kernel<'_>, st: &mut Store, s: &Stmt) -> Chk<()> {
             no_static(place_ok(p))?;
             erased_body(k, st, rest)
         }
-        Stmt::Take { p, rest, .. }
-        | Stmt::Put { p, rest, .. }
-        | Stmt::Unpack { p, rest }
+        Stmt::Unpack { p, rest }
         | Stmt::Destruct { p, rest }
         | Stmt::Pack { p, rest, .. }
         | Stmt::Select { p, rest, .. }
@@ -186,14 +161,13 @@ pub fn erased_body(k: &Kernel<'_>, st: &mut Store, s: &Stmt) -> Chk<()> {
             erased_body(k, st, body)?;
             erased_body(k, st, rest)
         }
-        Stmt::Jump { args, .. } => no_static(args.iter().all(larg_ok)),
-        Stmt::Ret { o, gives } => no_static(operand_ok(o) && gives.iter().all(larg_ok)),
+        Stmt::Jump { .. } => Ok(()),
+        Stmt::Ret { o, .. } => no_static(operand_ok(o)),
         Stmt::Loop { .. } | Stmt::Continue { .. } | Stmt::Break { .. } => Err(CoreError::new(
             Rule::FnEraseBody,
             "a loop in an erased body",
         )),
         Stmt::Absurd { .. } => Ok(()),
-        Stmt::Abort { .. } => Err(CoreError::new(Rule::FnEraseBody, "abort in an erased body")),
         Stmt::RetPlaces { .. } => Err(CoreError::new(
             Rule::FnEraseSignature,
             "an erased function yields no places",
@@ -203,7 +177,7 @@ pub fn erased_body(k: &Kernel<'_>, st: &mut Store, s: &Stmt) -> Chk<()> {
             "an accessor call in an erased body",
         )),
         Stmt::Enter { .. } => Err(CoreError::new(Rule::FnEraseBody, "enter in an erased body")),
-        Stmt::OpenAny { .. } | Stmt::AnyHold { .. } => Err(CoreError::new(
+        Stmt::OpenAny { .. } => Err(CoreError::new(
             Rule::FnEraseBody,
             "a trait value is not opened or built in an erased body yet",
         )),
@@ -226,8 +200,6 @@ pub fn statements<'s>(body: &'s Stmt, mut visit: impl FnMut(&'s Stmt, &[u32])) {
                 Stmt::Var { rest, .. }
                 | Stmt::Assign { rest, .. }
                 | Stmt::LetE { rest, .. }
-                | Stmt::Take { rest, .. }
-                | Stmt::Put { rest, .. }
                 | Stmt::Unpack { rest, .. }
                 | Stmt::Destruct { rest, .. }
                 | Stmt::Pack { rest, .. }
@@ -239,8 +211,7 @@ pub fn statements<'s>(body: &'s Stmt, mut visit: impl FnMut(&'s Stmt, &[u32])) {
                 | Stmt::Hold { rest, .. }
                 | Stmt::Release { rest, .. }
                 | Stmt::HoldCall { rest, .. }
-                | Stmt::Enter { rest, .. }
-                | Stmt::AnyHold { rest, .. } => rest,
+                | Stmt::Enter { rest, .. } => rest,
                 Stmt::OpenAny { body, .. } => {
                     branch(0, body);
                     break;
@@ -267,7 +238,6 @@ pub fn statements<'s>(body: &'s Stmt, mut visit: impl FnMut(&'s Stmt, &[u32])) {
                 | Stmt::Break { .. }
                 | Stmt::Ret { .. }
                 | Stmt::RetPlaces { .. }
-                | Stmt::Abort { .. }
                 | Stmt::Absurd { .. } => break,
             };
             *path.last_mut().unwrap() += 1;

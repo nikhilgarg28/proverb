@@ -60,8 +60,6 @@ fn data_name(id: ItemId) -> String {
 }
 /// The trait solver's name for the logical arrow `A -> B`.
 const ARROW: &str = "source arrow";
-/// The trait solver's name for `Alive(k)`, a permission with one index.
-const ALIVE: &str = "source permission Alive";
 /// A lending scope's key `k`, of the opaque logical type `id`, as an index.
 fn scope_term(scope: u32, id: ItemId) -> model::Term {
     model::Term::Scope(scope, id)
@@ -81,9 +79,6 @@ fn logical_atom(kind: Kind) -> &'static str {
 fn atom_name(name: &str) -> String {
     ["source primitive ", name].concat()
 }
-fn root_name(name: &str) -> String {
-    ["source root ", name].concat()
-}
 fn parameter(trait_scope: bool, n: u32) -> String {
     if trait_scope && n == 0 {
         "Self".into()
@@ -97,10 +92,7 @@ pub(crate) enum Dependency {
     Data(ItemId),
     Tuple(usize),
     Atom(String),
-    /// a root permission: neither `Copy` nor `Discard` (`perm.root`)
-    Root(&'static str),
     Arrow,
-    Alive,
 }
 impl Dependency {
     /// A total order, for a canonical list of a program's declarations.
@@ -110,9 +102,7 @@ impl Dependency {
             Dependency::Data(id) => (1, id.0.into(), ""),
             Dependency::Tuple(n) => (2, *n as u64, ""),
             Dependency::Atom(n) => (3, 0, n),
-            Dependency::Root(n) => (4, 0, n),
             Dependency::Arrow => (5, 0, ""),
-            Dependency::Alive => (6, 0, ""),
         }
     }
 }
@@ -193,7 +183,7 @@ fn structure(
 fn parameters(ps: &[Generic], trait_scope: bool) -> Result<Vec<model::TypeParameter>> {
     let mut parameters = Vec::new();
     for (index, p) in ps.iter().enumerate() {
-        if p.opaque_index.is_some() {
+        if p.kind == GenericKind::Logical {
             continue;
         }
         if p.kind != GenericKind::Type {
@@ -257,7 +247,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         };
         let mut out = vec![];
         for (index, p) in generics.iter().enumerate() {
-            if p.opaque_index.is_some() || p.kind != GenericKind::Type {
+            if p.kind != GenericKind::Type {
                 continue;
             }
             self.require(Dependency::Trait(model));
@@ -357,10 +347,12 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 let mut indices = Vec::new();
                 for (i, binder) in declaration.generics.iter().enumerate() {
                     let argument = self.store.read_at(l, i);
-                    if let Some(opaque) = binder.opaque_index {
+                    if binder.kind == GenericKind::Logical {
                         indices.push(match self.store.read_kind(argument) {
                             Kind::Param(index) => model::Term::Var(parameter(trait_scope, index)),
-                            Kind::ScopedIndex(scope, actual) if opaque == actual => {
+                            Kind::ScopedIndex(scope, actual)
+                                if binder.opaque_index == Some(actual) =>
+                            {
                                 scope_term(scope, actual)
                             }
                             _ => return Err("unrepresented source logical index".into()),
@@ -403,20 +395,6 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                     name,
                     vec![],
                 )
-            }
-            Kind::Std(s @ (Std::Abort | Std::Heap | Std::Globals), _) => {
-                self.require(Dependency::Root(s.name()));
-                model::Ty::Named(root_name(s.name()))
-            }
-            // a permission with one index (`perm Alive(k: Lifetime)`)
-            Kind::Std(Std::Alive, l) if self.store.read_len(l) == 1 => {
-                let key = match self.store.read_kind(self.store.read_at(l, 0)) {
-                    Kind::Param(index) => model::Term::Var(parameter(trait_scope, index)),
-                    Kind::ScopedIndex(scope, id) => scope_term(scope, id),
-                    _ => return Err("unrepresented source logical index".into()),
-                };
-                self.require(Dependency::Alive);
-                model::Ty::Apply(ALIVE.into(), vec![], vec![key])
             }
             Kind::Std(Std::Ptr, l) if self.store.read_len(l) == 1 => model::Ty::Ptr(Box::new(
                 self.encode(self.store.read_at(l, 0), trait_scope)?,
@@ -507,10 +485,15 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             .collect()
     }
     fn written_bound(&self, file: FileId, node: u32) -> Result<()> {
-        self.written_bound_at(file, node, None)
+        self.written_bound_at(file, node, || false)
     }
 
-    fn written_bound_at(&self, file: FileId, node: u32, actual: Option<Ty>) -> Result<()> {
+    fn written_bound_at(
+        &self,
+        file: FileId,
+        node: u32,
+        logical_evidence: impl FnOnce() -> bool,
+    ) -> Result<()> {
         let bound = self.reader.node(file, node);
         let path = bound
             .child(K::PathType)
@@ -523,7 +506,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         let logical = matches!(std_name(def), Some(("Logical", _, true)))
             && bound.child(K::Question).is_none()
             && bound.child(K::Bang).is_none()
-            && actual.is_some_and(|ty| structurally_logical(self.store, ty));
+            && logical_evidence();
         if logical || matches!(std_name(def), Some(("Copy" | "Discard", _, _))) {
             if path
                 .children()
@@ -554,11 +537,16 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
 
     fn generic_bounds_at(&self, file: FileId, ps: &[Generic], actual: &[Ty]) -> Result<()> {
         for (i, p) in ps.iter().enumerate() {
-            if p.opaque_index.is_some() {
+            if p.kind == GenericKind::Logical {
                 continue;
             }
+            let logical = || {
+                actual
+                    .get(i)
+                    .is_some_and(|&ty| known_logical(self.sigs, self.store, ty))
+            };
             for &n in &p.bound_nodes {
-                self.written_bound_at(file, n, actual.get(i).copied())?;
+                self.written_bound_at(file, n, logical)?;
             }
         }
         Ok(())
@@ -600,27 +588,21 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         crate::record::record(crate::record::Dep::At(t.file, t.node));
         // Private selection queries have no logical witnesses. A Logical
         // requirement on Self can still be checked here if every candidate
-        // has a structurally logical receiver, before encoding its head.
+        // has a known logical receiver, before encoding its head.
         // Keep the trait and all associated obligations in the query.
         let logical_self = unsupported_supertrait(self.reader.unrecorded(), t, false).is_some();
         if logical_self && unsupported_supertrait(self.reader.unrecorded(), t, true).is_some() {
             return Err("unrepresented trait Self requirement".into());
         }
         self.generic_bounds(t.file, &t.generics)?;
-        // an opaque logical parameter (`trait Tagged<by: AllocId>`) is an
-        // index of the trait, outside selection; no other is represented
-        if t.generics
-            .iter()
-            .any(|p| p.kind != GenericKind::Type && p.opaque_index.is_none())
-        {
-            return Err("unrepresented indexed trait declaration".into());
-        }
+        // Logical binders occupy index slots, including those with a
+        // dependent domain. Each actual must still encode as an index.
         let ps = parameters(&t.generics, false)?;
         let trait_indices = t
             .generics
             .iter()
             .enumerate()
-            .filter(|(_, p)| p.opaque_index.is_some())
+            .filter(|(_, p)| p.kind == GenericKind::Logical)
             .map(|(i, _)| parameter(false, i as u32))
             .collect();
         // every type has a model (`types.logical.model.structural`), so
@@ -699,28 +681,18 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 return Err("unrepresented implementation requirements".into());
             }
             self.generic_bounds(imp.file, &imp.generics)?;
-            // an opaque logical parameter, as `k: Lifetime`, is an index of
-            // the implementation, as of a struct; no other logical or
-            // constant parameter is represented
-            if imp
-                .generics
-                .iter()
-                .any(|p| p.kind != GenericKind::Type && p.opaque_index.is_none())
-            {
-                return Err("unrepresented indexed trait declaration".into());
-            }
             let ps = parameters(&imp.generics, false)?;
             let indices = imp
                 .generics
                 .iter()
                 .enumerate()
-                .filter(|(_, p)| p.opaque_index.is_some())
+                .filter(|(_, p)| p.kind == GenericKind::Logical)
                 .map(|(i, _)| parameter(false, i as u32))
                 .collect();
             let app = imp
                 .application()
                 .ok_or("unrepresented implementation head")?;
-            if logical_self && !structurally_logical(self.store, app.receiver) {
+            if logical_self && !known_logical(self.sigs, self.store, app.receiver) {
                 return Err("unrepresented logical receiver".into());
             }
             let mut app = self.application(&app, false)?;
@@ -783,31 +755,13 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             .ok_or("unavailable data declaration")?;
         // it reads the declaration of `id`
         crate::record::record(crate::record::Dep::Item(id));
-        if self
-            .sigs
-            .erased_permission_head(self.reader.unrecorded(), id)
-        {
-            self.generic_bounds(a.file, &a.generics)?;
-            let bounds = self.bounds(&a.bounds, false)?;
-            self.program.permissions.push(model::GenericPermissionDecl {
-                name: data_name(id),
-                parameters: parameters(&a.generics, false)?,
-                indices: vec![],
-                discard: false,
-                bounds,
-            });
-            return Ok(());
-        }
         // a logical value field (`captured: ModelOf<T>`) holds nothing at
         // run time and is copied and dropped freely: it adds no class
         // requirement; a permission or proof field is not represented
         let holds_nothing = |f: &crate::items::FieldSig| {
             f.logical && !f.proof && self.sigs.logical_value(self.store.read_kind(f.ty))
         };
-        if a.kind == AdtKind::Union
-            || a.logical
-            || a.fields.iter().any(|f| f.logical && !holds_nothing(f))
-        {
+        if a.kind == AdtKind::Union || a.fields.iter().any(|f| f.logical && !holds_nothing(f)) {
             return Err("unrepresented data class dependencies".into());
         }
         if self.sigs.drop_impl(id).is_some() {
@@ -827,11 +781,22 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             .flat_map(|b| b.children())
             .filter(|b| b.kind() == K::Bound)
         {
-            self.written_bound(class_file, b.index())?;
             let def = b
                 .child(K::PathType)
                 .and_then(last_segment)
                 .and_then(|n| self.reader.def(class_file, n.index()));
+            // `Phantom` is a structural class the typer checks on the
+            // declaration itself (`types.class.phantom`); it asks nothing of
+            // the data's other classes
+            if matches!(std_name(def), Some(("Phantom", _, _))) && b.child(K::Bang).is_none() {
+                continue;
+            }
+            // Validate the marker's spelling even when this declaration
+            // already supplies the logical evidence.
+            self.written_bound_at(class_file, b.index(), || a.logical)?;
+            if a.logical && matches!(std_name(def), Some(("Logical", _, true))) {
+                continue;
+            }
             if let Some(Def::Item(interface)) = def
                 && self
                     .reader
@@ -861,7 +826,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 .generics
                 .iter()
                 .enumerate()
-                .filter(|(_, p)| p.opaque_index.is_some())
+                .filter(|(_, p)| p.kind == GenericKind::Logical)
                 .map(|(i, _)| parameter(false, i as u32))
                 .collect(),
             bounds,
@@ -888,18 +853,6 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                     .atoms
                     .push(structure(atom_name(&n), vec![], true, false))
             }
-            Dependency::Root(n) => {
-                self.program
-                    .atoms
-                    .push(structure(root_name(n), vec![], false, true))
-            }
-            Dependency::Alive => self.program.permissions.push(model::GenericPermissionDecl {
-                name: ALIVE.into(),
-                parameters: vec![],
-                indices: vec!["k".into()],
-                discard: false,
-                bounds: vec![],
-            }),
             Dependency::Arrow => self.program.structs.push(model::GenericStructDecl {
                 parameters: (0..2)
                     .map(|i| model::TypeParameter {
@@ -1099,13 +1052,6 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &model::Ty, trait_scope: bool)
                 return Err("unknown source constructor".into());
             }
         }
-        model::Ty::Apply(n, args, indices) if n == ALIVE && args.is_empty() => {
-            let [key] = &indices[..] else {
-                return Err("wrong source arity".into());
-            };
-            let key = decode_index(store, sigs, key, trait_scope)?;
-            Kind::Std(Std::Alive, store.mk_list(&[key]))
-        }
         // a struct's logical indices go back where its declaration has
         // them, among its type arguments (`encode`)
         model::Ty::Apply(n, args, indices) => {
@@ -1119,14 +1065,17 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &model::Ty, trait_scope: bool)
             let (mut args, mut indices) = (args.iter(), indices.iter());
             let mut ts = Vec::with_capacity(declaration.generics.len());
             for binder in &declaration.generics {
-                let t = match binder.opaque_index {
-                    None => decode(
+                let t = match binder.kind {
+                    GenericKind::Type => decode(
                         store,
                         sigs,
                         args.next().ok_or("wrong source arity")?,
                         trait_scope,
                     )?,
-                    Some(_) => decode_index(
+                    GenericKind::Const => {
+                        return Err("unrepresented constant query parameter".into());
+                    }
+                    GenericKind::Logical => decode_index(
                         store,
                         sigs,
                         indices.next().ok_or("wrong source arity")?,
@@ -1331,15 +1280,17 @@ pub(crate) enum RequirementFailure {
     Bound(usize),
 }
 
-/// The part of `types.logical` that follows from the type itself. This
-/// includes the empty tuple. An abstract parameter or nominal type would
-/// require further evidence.
-fn structurally_logical(store: &impl ReadTypes, ty: Ty) -> bool {
+/// Logical primitives, tuples and declarations carry their own evidence.
+/// Abstract parameters still require a witness outside this query.
+fn known_logical(sigs: &Sigs, store: &impl ReadTypes, ty: Ty) -> bool {
     match store.read_kind(ty) {
         Kind::Tuple(l) => {
-            (0..store.read_len(l)).all(|i| structurally_logical(store, store.read_at(l, i)))
+            (0..store.read_len(l)).all(|i| known_logical(sigs, store, store.read_at(l, i)))
         }
-        Kind::Std(Std::Abort | Std::Heap | Std::Globals, _) => true,
+        Kind::Adt(id, _) => {
+            crate::record::record(crate::record::Dep::Item(id));
+            sigs.adts.get(&id).is_some_and(|a| a.logical)
+        }
         kind => kind.logical(),
     }
 }
@@ -1879,6 +1830,17 @@ mod tests {
         let source = "trait Family: Logical { type Out; } impl Family for () { type Out = bool; }";
         let ask = "fn query() -> <() as Family>::Out;";
         assert_eq!(query(&format!("{source} {ask}")), Ok(Kind::Bool));
+        let nominal = "enum State { Empty } impl Family for State { type Out = bool; }";
+        assert_eq!(
+            query(&format!(
+                "{source} #[derive(Logical, Copy)] {nominal} {ask}"
+            )),
+            Ok(Kind::Bool)
+        );
+        assert_eq!(
+            query(&format!("{source} #[derive(Copy)] {nominal} {ask}")),
+            Err("unrepresented logical receiver".into())
+        );
         // The result of the selected unit implementation cannot certify the
         // other candidate's receiver, even though it has the same output.
         for receiver in ["u32", "((), u32)"] {
@@ -1943,8 +1905,7 @@ mod tests {
         let source = "trait Family { type Out; } impl Family for bool { type Out=u32; }";
         for invalid in [
             "impl Family for char { type Out=<char as Family>::Out; }",
-            "perm Indexed(n: Nat) {} impl Family for char { type Out=Indexed(7); }",
-            "struct Plain {} type Alias=Plain(7); impl Family for char { type Out=Alias; }",
+            "#[derive(Phantom)] struct Indexed<n: Nat> { _seal: () } impl Family for char { type Out=Indexed<7>; }",
             "impl<T: Family> Family for (T,) { type Out=<((T,),) as Family>::Out; }",
         ] {
             // refused, or the projection of a trait with a definition
@@ -1954,6 +1915,25 @@ mod tests {
             ));
             assert!(matches!(result, Err(_) | Ok(Kind::Error)), "{invalid}");
         }
+        // value indices on a type that takes none are refused where they
+        // are written, before any candidate is resolved
+        let resolved = resolve(vec![PackageSource {
+            name: "query".into(),
+            standard: false,
+            shown_under: "query".into(),
+            files: vec![(
+                "main.prvb".into(),
+                format!(
+                    "{source} struct Plain {{}} type Alias=Plain(7); impl Family for char {{ type Out=Alias; }}"
+                ),
+            )],
+        }]);
+        let sigs = crate::items::collect(&resolved, 1);
+        assert!(
+            sigs.diags.iter().any(|(_, d)| d.code.0 == 201),
+            "{:?}",
+            sigs.diags
+        );
     }
     #[test]
     fn custom_drop_is_not_misreported_as_missing_discard() {

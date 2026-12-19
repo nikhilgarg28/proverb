@@ -1,4 +1,4 @@
-//~ question: Does a deed helper pass its logical generic index through (a program with `Piece`, `unique`, `join`)?
+//~ question: Does a deed helper pass its logical generic index through, and is a call that names another asset rejected when no deed of that asset is in scope (variant 2)?
 //~ spec: perm.deed, types.param.logical
 //~ rfc: 0080
 
@@ -53,8 +53,8 @@ use std::perm::{Asset, Deed};
     carry(owned)
 }
 
-fn relay<R: ?Discard + Charter, k: Asset<R>, e: R>(data: u32, owned: Deed<R, k, e>)
-    -> (answer: u32, back: Deed<R, k, e>) needs(@(e === R::empty())) {
+fn relay<R: ?Discard + Charter, k: Asset<R>, e: R>(data: u32)
+    -> (answer: u32, back: Deed<R, k, e>) needs(owned: Deed<R, k, e>, @(e === R::empty())) {
     let carried = forward(owned);
     (data, carried)
 }
@@ -65,9 +65,11 @@ fn observe<k: Asset<Piece>, e: Piece>(owned: Deed<Piece, k, e>) -> u32 needs(@(e
 }
 
 fn main() -> u32 {
-    let (place, original) = Deed::create(Piece::empty(), Piece::valid_empty());
-    let (other, spare) = Deed::create(Piece::empty(), Piece::valid_empty());
-    let (answer, carried) = relay(42, original); //~ error[P0224]: no available permission matches the required type and passing mode
+    let e: Piece = Piece::empty();
+    let (place, original) = Deed::create(e, Piece::valid_empty());
+    let (other, spare) = Deed::create(e, Piece::valid_empty());
+    let checked = observe(spare);
+    let (answer, carried) = relay<Piece, other, e>(42); //~ error[P0224]: no local in scope has the type this call needs
     let observed = observe(carried);
     answer
 }

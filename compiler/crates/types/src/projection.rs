@@ -1,7 +1,7 @@
 //! Projections whose implementation is known exactly.
 
 use crate::items::{ImplId, ImplSig, Sigs};
-use crate::ty::{Kind, List, Store, Ty};
+use crate::ty::{Kind, List, Std, Store, Ty};
 
 /// Resolve only by the complete head. The implementation being checked
 /// may be generic in its own parameter space. Other matches have to be
@@ -185,6 +185,21 @@ fn walk(sigs: &Sigs, store: &mut impl Store, own: Option<ImplId>, t: Ty, depth: 
         }
         Kind::Std(s, l) => {
             let l = each(sigs, store, own, l, depth);
+            // a substitution can put a logical type under `Snap`, which is
+            // then that type (`types.logical.snapshot`)
+            if s == Std::Snap
+                && store.len(l) == 1
+                && let arg = store.at(l, 0)
+                && let Some(t) = crate::snap_reduce(
+                    store,
+                    |id| sigs.adts.get(&id).is_some_and(|a| a.logical),
+                    sigs.model_trait,
+                    &[],
+                    arg,
+                )
+            {
+                return t;
+            }
             store.mk(Kind::Std(s, l))
         }
         Kind::Array(e, n) => {

@@ -307,8 +307,12 @@ still run first in automatic search.
 Speculative subgoals and diagnostic retries skip the store. The key
 includes the compiler and target context
 and the normalized signed rows. Each saved step identifies two rows,
-a pivot and a result. The compiler rebuilds coefficients and proof
-terms from the current premises and the kernel checks the proof.
+a pivot and a result. A hit rebuilds the derivation from the current
+premises. Fresh and replayed derivations share the weighted certificate
+builder and its canonical encoding for integer cuts. The kernel checks
+the resulting proof. If it declines the compact form, the canonical
+retry runs without hints. The v2 key separates these derivations from
+the earlier proof builder's row numbering.
 An unusable plan falls back to search. Loose files skip this cache
 to avoid computing a compiler identity just for proof search.
 `--timings` reports these lookups under `linear-plan`.
@@ -524,7 +528,7 @@ exports even without launch requests. Only launch requests activate
 priority scheduling.
 
 Core indexes callable signatures once per check. It rejects duplicate
-names across ordinary, trusted, generated record and erased functions
+names across ordinary and erased functions
 before matching bodies. The kernel workers share that index. Ordinary
 signature reads use declaration positions within the current namespace.
 Every other source must still match in full for body reuse. Provisional

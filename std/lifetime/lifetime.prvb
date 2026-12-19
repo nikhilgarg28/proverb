@@ -1,9 +1,9 @@
 // Lifetimes (chapter 10 of the specification).
 //
-use std::marker::{Copy, Logical};
-use std::logical::{False, Model, ModelOf, sym};
+use std::marker::{Copy, Logical, Phantom};
+use std::logical::{False, Model, ModelOf, Snap, sym};
 use std::mem::Ptr;
-use std::perm::{Asset, Charter, Deed};
+use std::perm::{Asset, Charter, Deed, Fungible};
 
 // The key's representation is private. Freshness belongs to the rule New.
 #[attr(Lang { item: "lifetime" })]
@@ -25,19 +25,25 @@ impl<k: Lifetime, T: ?Discard> Model for Ref<k, T> {
 #[attr(Lang { item: "ref_mut" })]
 pub struct RefMut<k: Lifetime, T: ?Discard> { pointer: Ptr<T> }
 
-// A sealed view of the exclusive Deed stake for this lifetime.
+// A sealed view of the exclusive Deed stake for this lifetime: a
+// zero-sized value only this module makes (`perm.struct`), not dropped
+// but given back when the lifetime ends.
 #[attr(Lang { item: "alive" })]
-#[derive(!Discard)]
-pub perm Alive(k: Lifetime);
+#[derive(Phantom, !Discard)]
+pub struct Alive<k: Lifetime> { _seal: () }
+
+impl<k: Lifetime> Fungible for Alive<k> {
+    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }
+}
 
 trusted "Read copies the referent while its lifetime is alive"
 fn read<k: Lifetime, T: Copy>(r: Ref<k, T>) -> (value: T)
-    needs(&Alive(k))
+    needs(&Alive<k>)
     gives(@(value === r));
 
 impl<k: Lifetime, T: Copy> Ref<k, T> {
     pub fn get(self) -> (value: T)
-        needs(&Alive(k))
+        needs(&Alive<k>)
         gives(@(value === self))
     { read(self) }
 }
@@ -46,23 +52,23 @@ impl<k: Lifetime, T: ?Discard> Ref<k, T> {
     #[attr(Lang { item: "ref.deref" })]
     pub trusted "Read gives a shared place while the lifetime is alive"
     fn deref(self) -> (place: &T)
-        needs(&Alive(k))
+        needs(&Alive<k>)
         gives(@(place === self));
 }
 
 // Compiler-selected runtime bindings for the shared, held lending rule.
 trusted "Lend held borrows the place and supplies a fresh lifetime"
 fn begin_shared<T: ?Discard>(place: &T) -> (key: Lifetime, reference: Ref<key, T>)
-    gives(alive: Alive(key), @(reference === place));
+    gives(alive: Alive<key>, @(reference === place));
 
 trusted "End consumes the capability before the place is released"
 fn end_shared<k: Lifetime, T: ?Discard>(place: &T)
-    needs(alive: Alive(k)) gives(@Dead(k));
+    needs(alive: Alive<k>) gives(@Dead(k));
 
 impl<k: Lifetime, T: ?Discard> RefMut<k, T> {
     pub trusted "Open gives an exclusive place while the lifetime is alive"
     fn deref_mut(&mut self) -> (place: &mut T)
-        needs(&Alive(k));
+        needs(&Alive<k>);
 
     pub trusted "Freeze consumes the exclusive reference and keeps its lifetime"
     fn freeze(self) -> Ref<k, T>;
@@ -71,11 +77,11 @@ impl<k: Lifetime, T: ?Discard> RefMut<k, T> {
 // The shared parameter is the private entry view of an exclusive parent hold.
 trusted "Lend held supplies an exclusive reference and a fresh lifetime"
 fn begin_mutable<T: ?Discard>(place: &T) -> (key: Lifetime, reference: RefMut<key, T>)
-    gives(alive: Alive(key));
+    gives(alive: Alive<key>);
 
 trusted "End consumes the capability before the exclusive place is restored"
 fn end_mutable<k: Lifetime, T: ?Discard>(place: &T)
-    needs(alive: Alive(k)) gives(@Dead(k));
+    needs(alive: Alive<k>) gives(@Dead(k));
 
 // Only the permission step End introduces this proposition.
 pub prop Dead(k: Lifetime);
@@ -570,28 +576,31 @@ impl Charter for State {
 }
 
 
-logic fn new_live() -> (key: Lifetime, live: Deed<State>(key.asset, State::Live)) {
-    let (asset, deed) = Deed<State>::create(State::Live, State::valid_live());
-    let key = Lifetime { asset };
-    // `key.asset` is `asset` by the projection of the record just built
-    let projection = prove(key.asset === asset);
-    let live: Deed<State>(key.asset, State::Live) = deed;
-    (key, live)
+// The lifetime's deed through its life: created live, updated to ended,
+// and then the witness of its death. Erased: the deed holds nothing at run
+// time (`fn.erase`).
+#[attr(Erase)]
+fn new_live() -> (asset: Asset<State>, s: State, live: Deed<State, asset, s>) {
+    let (asset, live) = Deed::create(State::Live, State::valid_live());
+    (asset, State::Live, live)
 }
 
-logic fn end_live(key: Lifetime, live: Deed<State>(key.asset, State::Live))
-    -> Deed<State>(key.asset, State::Ended)
+logic fn end_frame_at(s: State, is_live: @(s === State::Live)) -> @(forall |f: State|
+    State::valid(State::join(s, f)) ==> State::valid(State::join(State::Ended, f))) {
+    rewrite s => State::Live using is_live;
+    State::end_frame()
+}
+
+#[attr(Erase)]
+fn end_live<asset: Asset<State>, s: State>(live: Deed<State, asset, s>, is_live: @(s === State::Live))
+    -> (e: State, ended: Deed<State, asset, e>)
 {
-    Deed<State>::update(live, State::Ended, State::end_frame())
+    let ended = Deed::update(live, State::Ended, end_frame_at(s, is_live));
+    (State::Ended, ended)
 }
 
+#[attr(Erase)]
 trusted "End certifies death at the lifetime's issued resource location"
-logic fn certify_death(key: Lifetime, ended: Deed<State>(key.asset, State::Ended))
-    -> @Dead(key);
-
-logic fn end_with_proof(key: Lifetime, live: Deed<State>(key.asset, State::Live))
-    -> @Dead(key)
-{
-    let ended = end_live(key, live);
-    certify_death(key, ended)
-}
+fn certify_death<asset: Asset<State>, e: State>(
+    key: Lifetime, at: @(key.asset === asset), ended: Deed<State, asset, e>, is_ended: @(e === State::Ended)
+) -> @Dead(key);

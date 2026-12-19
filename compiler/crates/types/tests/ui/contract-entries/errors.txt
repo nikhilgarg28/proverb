@@ -1,28 +1,28 @@
 error[P0266]: `Counter` is not `Fungible`
- --> app/main.prvb:4:23
+ --> app/main.prvb:5:23
   |
-4 |     fn borrow() needs(&Counter);
+5 |     fn borrow() needs(&Counter);
   |                       ^^^^^^^^ values of this type cannot be selected by type alone
 help: pass the value as an ordinary parameter or result
 
 error[P0266]: `Counter` is not `Fungible`
- --> app/main.prvb:5:23
+ --> app/main.prvb:6:23
   |
-5 |     fn change() needs(c: &mut Counter);
+6 |     fn change() needs(c: &mut Counter);
   |                       ^^^^^^^^^^^^^^^ values of this type cannot be selected by type alone
 help: pass the value as an ordinary parameter or result
 
 error[P0266]: `Counter` is not `Fungible`
- --> app/main.prvb:6:21
+ --> app/main.prvb:7:21
   |
-6 |     fn give() gives(Counter);
+7 |     fn give() gives(Counter);
   |                     ^^^^^^^ values of this type cannot be selected by type alone
 help: pass the value as an ordinary parameter or result
 
 error[P0266]: `T` is not `Fungible`
- --> app/main.prvb:7:24
+ --> app/main.prvb:8:24
   |
-7 |     fn take<T>() needs(&T);
+8 |     fn take<T>() needs(&T);
   |                        ^^ values of this type cannot be selected by type alone
 help: pass the value as an ordinary parameter or result
 
@@ -34,65 +34,65 @@ error[P0266]: `Tag<T>` is not `Fungible`
 help: pass the value as an ordinary parameter or result
 
 error[P0266]: `Token<T>` is not `Fungible`
-  --> app/main.prvb:28:27
+  --> app/main.prvb:27:27
    |
-28 |     fn invalid<T>() needs(&Token<T>);
+27 |     fn invalid<T>() needs(&Token<T>);
    |                           ^^^^^^^^^ values of this type cannot be selected by type alone
 help: pass the value as an ordinary parameter or result
 
 error[P0266]: `Guard<T>` is not `Fungible`
-  --> app/main.prvb:37:27
+  --> app/main.prvb:35:27
    |
-37 |     fn invalid<T>() needs(&Guard<T>);
+35 |     fn invalid<T>() needs(&Guard<T>);
    |                           ^^^^^^^^^ values of this type cannot be selected by type alone
 help: pass the value as an ordinary parameter or result
 
 error[P0266]: `Abort` is not `Fungible`
-  --> app/main.prvb:40:23
+  --> app/main.prvb:38:23
    |
-40 | fn local_name() gives(Abort) {}
+38 | fn local_name() gives(Abort) {}
    |                       ^^^^^ values of this type cannot be selected by type alone
 help: pass the value as an ordinary parameter or result
 
 error[P0266]: `Ptr<u32>` is not `Fungible`
-  --> app/main.prvb:44:24
+  --> app/main.prvb:42:24
    |
-44 |     fn pointer() needs(&Ptr<u32>);
+42 |     fn pointer() needs(&Ptr<u32>);
    |                        ^^^^^^^^^ values of this type cannot be selected by type alone
 help: pass the value as an ordinary parameter or result
 
 error[P0266]: `(Counter, Counter)` is not `Fungible`
-  --> app/main.prvb:45:21
+  --> app/main.prvb:43:21
    |
-45 |     fn pair() needs(&(Counter, Counter));
+43 |     fn pair() needs(&(Counter, Counter));
    |                     ^^^^^^^^^^^^^^^^^^^ values of this type cannot be selected by type alone
 help: pass the value as an ordinary parameter or result
 
 error[P0266]: `[Counter; 2]` is not `Fungible`
-  --> app/main.prvb:46:22
+  --> app/main.prvb:44:22
    |
-46 |     fn array() needs(&[Counter; 2]);
+44 |     fn array() needs(&[Counter; 2]);
    |                      ^^^^^^^^^^^^^ values of this type cannot be selected by type alone
 help: pass the value as an ordinary parameter or result
 
 error[P0266]: `(Counter, Counter)` is not `Fungible`
-  --> app/main.prvb:47:25
+  --> app/main.prvb:45:25
    |
-47 |     fn by_value() needs((Counter, Counter));
+45 |     fn by_value() needs((Counter, Counter));
    |                         ^^^^^^^^^^^^^^^^^^ values of this type cannot be selected by type alone
 help: pass the value as an ordinary parameter or result
 
 error[P0266]: `u32` is not `Fungible`
-  --> app/main.prvb:48:23
+  --> app/main.prvb:46:23
    |
-48 |     fn scalar() needs(&u32);
+46 |     fn scalar() needs(&u32);
    |                       ^^^^ values of this type cannot be selected by type alone
 help: pass the value as an ordinary parameter or result
 
 error[P0266]: `Counter` is not `Fungible`
-  --> app/main.prvb:49:22
+  --> app/main.prvb:47:22
    |
-49 |     fn alias() needs(&Alias);
+47 |     fn alias() needs(&Alias);
    |                      ^^^^^^ values of this type cannot be selected by type alone
 help: pass the value as an ordinary parameter or result
 

@@ -309,13 +309,10 @@ fn recovered_generic_execution_inputs_return_42() {
         "61ac92ccb1378a8e4bfe", // a trait law called through a bound, M1-603
         "99cff356d57b716dca24", // likewise, its fact meets a call's requirement
         "6cb6cc1215386998dfcf", // an impl method renames its own type parameter, M1-604
-        "f9a1bf19a9f05129f6de", // a match on a place through deref(), M1-203
-        "c4475a0c6158dea82f2b", // likewise, through two fields
         "c1c1d0aeaba28dc6879e", // a logic match on an enum's snapshot, M1-204
         "632808454fd513df054d", // likewise, of a generic enum's snapshot
         "a581231fda30835c62b9", // likewise, reading a field of a payload's snapshot
         "46caf624e83c1815626c", // `return match` in a loop proves the gives per arm, M1-205
-        "008a9d25a27b470aa88a", // a bound through deref() of a struct with an array, M1-207
         "15b4aa344a514deebb0a", // a member called at an associated type by its bound, M1-606
         "25fe375916b2e1fde4c4", // a join lists a lent alias written on one path, M1-607
         "6cde084eea37f4d741e5", // a tail `if` returns from each arm while an alias lends, M1-608
@@ -533,29 +530,6 @@ fn a_header_function_the_c_library_defines_runs() {
 }
 
 #[test]
-fn a_returned_deed_needs_evidence_for_its_updated_stake() {
-    let scratch = &Workspace::new().0;
-    let source = frozen_source("ac78a35ce8db834639b8");
-    let failures = run_source("updated-stake", &source, 42, scratch);
-    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
-
-    // The runtime entry is unchanged. The unused generic helper must still
-    // justify the returned stake, even though its proof will erase.
-    let wrong = source.replace("(revised, proof)", "(revised, left_valid)");
-    assert_ne!(wrong, source);
-    let dir = scratch.join("stale-stake");
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("main.prvb"), wrong).unwrap();
-    let output = proverb(&dir, &["check", "--loose", "."]);
-    let error = String::from_utf8_lossy(&output.stderr);
-    assert_eq!(output.status.code(), Some(1), "{error}");
-    assert!(
-        error.contains("P0312") && error.contains("through_operations"),
-        "{error}"
-    );
-}
-
-#[test]
 fn computation_uses_scoped_rewrites_and_checks_disjunctions() {
     let source = include_str!("../../resolve/tests/ui/proof-procedure/app/main.prvb");
     let scratch = &Workspace::new().0;
@@ -620,65 +594,6 @@ fn frozen_sources() -> impl Iterator<Item = (String, String)> {
 }
 
 #[test]
-fn nested_shared_reads_preserve_their_capture() {
-    let source = frozen_source("f9834fdf1d24c7b50d8a");
-    let scratch = &Workspace::new().0;
-    let failures = run_source("captured", &source, 42, scratch);
-    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
-
-    for (name, before, after) in [
-        ("view", "&r.deref()", "&unrelated.deref()"),
-        ("wrapped", "model!(n)", "model!(unrelated)"),
-    ] {
-        let wrong = source.replace(before, after);
-        assert_ne!(wrong, source);
-        let dir = scratch.join(name);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("main.prvb"), wrong).unwrap();
-        let output = proverb(&dir, &["check", "--loose", "main.prvb"]);
-        let error = String::from_utf8_lossy(&output.stderr);
-        assert_eq!(output.status.code(), Some(1), "{name}: {error}");
-        assert!(error.contains("P0312"), "{name}: {error}");
-    }
-}
-
-#[test]
-fn explicit_mutable_deed_reserves_the_correct_input() {
-    let source = frozen_source("b35db691c8067b502096");
-    let scratch = &Workspace::new().0;
-    let failures = run_source("explicit-mutable", &source, 42, scratch);
-    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
-}
-
-#[test]
-fn runtime_deeds_survive_calls_and_control_flow() {
-    let scratch = &Workspace::new().0;
-    for id in [
-        "026ddb5b5d1612f85e5d",
-        "1f6d2846c3d147461526",
-        "5176631f04efb37c4bc8",
-        "f434292d299fb7c4300d",
-        "f88623db13ad6f449237",
-        "7865d04f4af8af5e4ea5",
-        "87da51788bd988973f5e",
-        "a0546f25c1a94231ee2e",
-        "baf26df80916594e4be6",
-        "f6b20a49ca4b4355e2a1",
-        "8e9ce8acd9c21b5142e1",
-        "82c5a321d6b7fad24333",
-        "e24d83f432ed3952bc1a",
-        "eef69f4ba9e0e30007c5",
-        "8d6aca9fed13e40f6f7a",
-        "dd4c2f1117d952dae040",
-        "e5a029e7df72e0a38eb1",
-        "cff0bebefb777738499b",
-    ] {
-        let failures = run_source(id, &frozen_source(id), 42, scratch);
-        assert!(failures.is_empty(), "{}", failures.join("\n\n"));
-    }
-}
-
-#[test]
 fn an_erased_deed_result_preserves_the_callers_mutation() {
     let source = include_str!("../../elab/tests/charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
@@ -692,16 +607,7 @@ fn an_erased_deed_result_preserves_the_callers_mutation() {
 #[test]
 fn mixed_results_return_only_the_data_at_runtime() {
     let scratch = &Workspace::new().0;
-    let reversed = frozen_source("456a10720f7dcc0f5c5d")
-        .replace(
-            "(answer: u32, back: Deed<R>(k, R::empty()))",
-            "(back: Deed<R>(k, R::empty()), answer: u32)",
-        )
-        .replace("(data, carried)", "(carried, data)")
-        .replace("(answer, carried)", "(carried, answer)");
-    assert!(reversed.contains("(carried, answer)"));
     for (name, source) in [
-        ("permission-first", reversed.as_str()),
         (
             "proof-first",
             include_str!("../../elab/tests/proof-first-result.prvb"),
@@ -712,20 +618,6 @@ fn mixed_results_return_only_the_data_at_runtime() {
         ),
     ] {
         let failures = run_source(name, source, 42, scratch);
-        assert!(failures.is_empty(), "{}", failures.join("\n\n"));
-    }
-    for id in [
-        "34d0ccb55dae2077e23f",
-        "456a10720f7dcc0f5c5d",
-        "7a6aa2265fcce5e35f1d",
-        "9a9c8f0625623cb2d6f5",
-        "9e55e6e8999edd35a7e7",
-        "af50eb375dab47c07981",
-        "d4a00aac5471220766ea",
-        "dbdbce78d39c776317c7",
-        "eb62031dd8dc04e4fa15",
-    ] {
-        let failures = run_source(id, &frozen_source(id), 42, scratch);
         assert!(failures.is_empty(), "{}", failures.join("\n\n"));
     }
 }
@@ -886,50 +778,4 @@ fn named_logical_functions_erase_across_files() {
     let scratch = &Workspace::new().0;
     let failures = run_files(id, &files, 42, scratch);
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
-}
-
-#[test]
-fn erased_step_proofs_preserve_permissions_and_runtime_results() {
-    let scratch = &Workspace::new().0;
-    for id in [
-        "685d1d3f1097871e4a49",
-        "afd8a6a0018e6e731811",
-        "6f914a0a597b233f8196",
-        "ac011ade0b87ca7d2912",
-        "9879e9c709e4a0625266",
-        "ad01358b197693196665",
-        "da23a25a24c4de5a1837",
-    ] {
-        let failures = run_source(id, &frozen_source(id), 42, scratch);
-        assert!(failures.is_empty(), "{}", failures.join("\n\n"));
-    }
-}
-
-#[test]
-fn logical_deed_wrappers_transfer_their_ownership_before_erasure() {
-    let scratch = &Workspace::new().0;
-    for id in [
-        "0a03c6439eba01bcfe04",
-        "a4bb3f83ea8c8ccc3b08",
-        "f0524f0938a94acf0c51",
-        "57052df55688d9bc976e",
-    ] {
-        let failures = run_source(id, &frozen_source(id), 42, scratch);
-        assert!(failures.is_empty(), "{}", failures.join("\n\n"));
-    }
-}
-
-#[test]
-fn indexed_deed_records_erase_after_checked_moves_and_borrows() {
-    let scratch = &Workspace::new().0;
-    for id in [
-        "1c3e414121d7b1d41178",
-        "658c009df9826864ab95",
-        "ec876f072b76b17504f4",
-        "00c632e62fd81aadd095",
-        "387c5d091c1763f16c00",
-    ] {
-        let failures = run_source(id, &frozen_source(id), 42, scratch);
-        assert!(failures.is_empty(), "{}", failures.join("\n\n"));
-    }
 }

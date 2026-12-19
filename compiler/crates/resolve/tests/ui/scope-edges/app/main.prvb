@@ -47,7 +47,8 @@ fn paths() -> usize {
     std::mem::size_of<u32>()
 }
 
-perm Budget(n: u32);
+#[derive(Phantom)]
+struct Budget<n: Nat> { _seal: () }
 
 fn shadow(LIMIT: u32, x: u32) -> u32 {
     let m = match x { LIMIT => 1, _ => 0 };

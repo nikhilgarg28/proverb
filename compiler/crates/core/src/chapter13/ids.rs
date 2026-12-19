@@ -4,8 +4,8 @@
 
 use super::fill::Map;
 use super::{
-    Bound, BoundDecl, EnumDecl, FnResult, FnSig, Impl, LogicalTy, NeedsParam, PermRecord, Program,
-    Shape, StaticDecl, Stmt, StructDecl, Tm, TraitDecl, Ty, TyParam,
+    Bound, BoundDecl, EnumDecl, FnResult, FnSig, Impl, LogicalTy, NeedsParam, Program, Shape,
+    StaticDecl, Stmt, StructDecl, Tm, TraitDecl, Ty, TyParam,
 };
 use proverb_store::terms::{Copying, Store};
 use std::sync::Arc;
@@ -82,9 +82,7 @@ impl LogicalTy {
         match self {
             LogicalTy::Ty { r#type } => *r#type = m.tm(*r#type),
             LogicalTy::Snap { s } => *s = m.shape(*s),
-            LogicalTy::Perm { indices, .. } => terms(indices, m),
-            LogicalTy::Root { .. } | LogicalTy::None => {}
-            LogicalTy::Held { model } => *model = m.tm(*model),
+            LogicalTy::None => {}
             LogicalTy::Defined { r#type, value } => {
                 let mut a = (**r#type).clone();
                 a.ids(m);
@@ -156,9 +154,6 @@ fn logical(xs: &mut [(String, LogicalTy)], m: &mut dyn Ids) {
 impl NeedsParam {
     pub fn ids(&mut self, m: &mut dyn Ids) {
         self.ty.ids(m);
-        if let Some(a) = &mut self.after {
-            a.ids(m);
-        }
     }
 }
 
@@ -168,7 +163,6 @@ impl FnSig {
         logical(&mut self.generic, m);
         named(&mut self.params, m, |(_, t), m| t.ids(m));
         self.needs.iter_mut().for_each(|n| n.ids(m));
-        named(&mut self.held, m, Ty::ids);
         match &mut self.ret {
             FnResult::Owned { ty } => ty.ids(m),
             FnResult::Places { components } => components.iter_mut().for_each(|(_, t)| t.ids(m)),
@@ -223,14 +217,6 @@ impl Impl {
     }
 }
 
-impl PermRecord {
-    pub fn ids(&mut self, m: &mut dyn Ids) {
-        named(&mut self.indices, m, |t, m| *t = m.tm(*t));
-        named(&mut self.values, m, |t, m| *t = m.tm(*t));
-        logical(&mut self.fields, m);
-    }
-}
-
 impl StaticDecl {
     pub fn ids(&mut self, m: &mut dyn Ids) {
         self.ty.ids(m);
@@ -245,9 +231,7 @@ impl Program {
         self.enums.iter_mut().for_each(|d| d.ids(m));
         self.traits.iter_mut().for_each(|d| d.ids(m));
         self.impls.iter_mut().for_each(|d| d.ids(m));
-        self.records.iter_mut().for_each(|d| d.ids(m));
         named(&mut self.fns, m, FnSig::ids);
-        named(&mut self.trusted, m, FnSig::ids);
         named(&mut self.erased_fns, m, |(sig, body), m| {
             sig.ids(m);
             if let Some(b) = body {
@@ -265,7 +249,6 @@ impl BoundDecl {
     /// inductive's is trees.
     pub fn ids(&mut self, m: &mut dyn Ids) {
         match self {
-            BoundDecl::Trusted { sig } => sig.ids(m),
             BoundDecl::Trait { d } => d.ids(m),
             BoundDecl::Inductive { .. } => {}
         }

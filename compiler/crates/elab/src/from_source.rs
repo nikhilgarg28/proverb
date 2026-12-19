@@ -180,10 +180,12 @@ fn collect_trees<T>(trees: Vec<(u32, Result<T, typed_out::Unsupported>)>) -> Res
             use crate::from_typed::{SourceError, SourceMessage};
             use typed_out::SourceProblem;
             let (code, message, help) = match why.problem {
-                Some(SourceProblem::PermissionStepAsTerm) => (
-                    crate::codes::CHARTER_STEP_TERM.0,
-                    SourceMessage::Plain("a permission step cannot be used as a logical term"),
-                    "Call the permission step as an action outside this proposition.",
+                Some(SourceProblem::UndeterminedNeed) => (
+                    crate::codes::UNDETERMINED_NEED.0,
+                    SourceMessage::Plain(
+                        "the call does not determine the lifetime its `needs` entry names",
+                    ),
+                    "Write the lifetime as a generic argument to the call.",
                 ),
                 Some(SourceProblem::RuntimeCallInLogic) => (
                     crate::codes::RUNTIME_CALL_IN_LOGIC.0,
@@ -199,11 +201,6 @@ fn collect_trees<T>(trees: Vec<(u32, Result<T, typed_out::Unsupported>)>) -> Res
                     proverb_types::codes::WRONG_COUNT.0,
                     SourceMessage::Plain("this record type requires logical indices"),
                     "Write the index arguments in parentheses after the record type.",
-                ),
-                Some(SourceProblem::UndeterminedLifetime) => (
-                    crate::codes::UNDETERMINED_NEED.0,
-                    SourceMessage::Plain("the call does not determine which lifetime to borrow"),
-                    "Write the lifetime as a generic argument to the call.",
                 ),
                 None => (
                     crate::codes::NOT_YET.0,

@@ -457,6 +457,128 @@ million elaboration instructions. The baseline rejects that fixture.
 Small-core checking changes +0.015%. The artifact retains sources, binary
 hashes, verdicts and samples.
 
+## Proof binding
+
+[proof-binding.json](proof-binding.json) compares ee7166c and 325c800.
+It includes the inputs, samples in nanoseconds, medians in milliseconds
+and separate allocation counts. Each input is a single `main.prvb`.
+The two elaborators share the same Core checker. On the first pair for
+each input the filled programs serialize identically. Every sample also
+passes the checker with search disabled.
+
+For the fill measurements, start from the same unfilled Core program
+and a fresh store on each run. Time `check_and_fill` with one worker.
+Search is the time inside the `FactSearch` callbacks during that call.
+The last column gives allocation requests during fill, including
+reallocations, measured separately. The 20 paired wall times per case
+alternate which build goes first.
+
+| Input | Search ms, base → head | Fill ms, base → head | Allocations, base → head |
+| --- | ---: | ---: | ---: |
+| Four variables, three inequalities | 10.15 → 8.24 | 13.94 → 12.08 | 54,167 → 25,636 |
+| Twelve variables, eleven inequalities | 38.75 → 20.85 | 43.67 → 25.86 | 335,208 → 85,895 |
+| Twenty variables, nineteen inequalities | 99.47 → 51.46 | 108.25 → 59.80 | 842,764 → 156,541 |
+| Twelve variables, automatic postcondition | 44.21 → 25.54 | 47.68 → 28.87 | 355,390 → 105,717 |
+| Equality chain | 9.69 → 7.48 | 12.54 → 10.31 | 66,219 → 34,683 |
+| Forward reasoning, 24 implications | 1.19 → 1.12 | 4.23 → 4.08 | 13,043 → 12,445 |
+| Exact fact, 48 requests | 0.030 → 0.027 | 3.29 → 3.35 | 5,372 → 5,372 |
+
+The fresh measurements time elaboration and fill from typed input,
+using thread CPU time for 12 pairs. This includes proofs completed
+during elaboration, such as `by compute`. The separate recheck and the
+empty input are controls. Small changes on this shared machine are
+inconclusive. The inputs exercise particular proof patterns and give no
+estimate of the mix in a typical package.
+
+The variant measurements switch row batching and expression batching
+independently while keeping in-place binding and read-only occurrence
+checks. The in-place version alone captures most of the improvement.
+Batching avoids repeated walks of a growing proof. The timings do not
+resolve a separate speedup for each batch operation.
+
+The two `bench --record --only small` runs measure an already generated
+Core program. One-worker checking took 278.49 and 279.01 ms. The parallel
+measurements were 163.99 and 259.22 ms, so the same file was checked again
+with both binaries in alternating order. Across five pairs, the medians
+were 182.32 and 188.57 ms with overlapping ranges. The checker is unchanged.
+
+## Compact arithmetic certificates
+
+[compact-certificates.json](compact-certificates.json) compares 0ec2212
+(proof binding, #286) with 4c14c5d. Both use the same Core checker.
+The file contains sources, samples, medians, store growth, sizes and hashes.
+The builds take turns going first. Proof timings use one worker pinned
+to one logical CPU on a shared Linux machine. Small differences are
+inconclusive.
+
+The first series starts from identical unfilled Core and measures 20 pairs
+of wall times. Search counts time spent in the proof search callbacks
+inside `check_and_fill`. Fill includes search. Recheck is a separate check
+with search disabled. All columns run from base to head. Core bytes count
+the serialized program after removing the shared prelude.
+
+| Input | Search ms | Fill ms | Recheck ms | Core bytes |
+| --- | ---: | ---: | ---: | ---: |
+| 4 variables | 5.33 → 2.67 | 8.22 → 5.33 | 6.53 → 4.54 | 50,315 → 22,833 |
+| 12 variables | 21.21 → 8.46 | 26.09 → 12.18 | 17.67 → 8.31 | 159,573 → 71,296 |
+| 20 variables | 42.64 → 15.57 | 48.43 → 19.88 | 31.64 → 12.69 | 268,973 → 124,333 |
+| 12 variables, automatic postcondition | 20.99 → 9.51 | 24.19 → 12.47 | 16.19 → 7.60 | 159,038 → 70,761 |
+| 12 variables, two links needed | 7.93 → 4.04 | 11.02 → 7.18 | 7.41 → 5.33 | 48,348 → 29,275 |
+| Equality and inequality | 4.61 → 2.82 | 7.16 → 5.37 | 5.79 → 4.47 | 35,756 → 16,638 |
+| 24 repeated inequalities | 0.63 → 0.60 | 3.89 → 3.99 | 3.15 → 3.08 | identical |
+| 48 exact facts | 0.03 → 0.03 | 3.61 → 3.49 | 3.28 → 3.22 | identical |
+| Empty program | 0.00 → 0.00 | 2.46 → 2.48 | 2.37 → 2.39 | identical |
+
+For the 20-variable chain, the solver still makes the same eliminations.
+The certificate goes from 39 uses of `Lin.restate` to zero. It sums the
+weighted premises in a balanced tree, then applies `Lin.farkas`. The
+store grows by 15,177 entries during fill, down from 43,600. The checked
+64-bit little-endian standard library file also shrinks, from 2,942,688
+to 2,806,000 bytes.
+
+The second series measures thread CPU time across 10 pairs per input.
+Start with fresh typed input and time elaboration plus fill, including
+proofs completed during elaboration. Each total is the median of paired
+sums. Both series exclude parsing, resolution, type checking, admission
+of the prelude and serialization. Times from the two series are separate.
+
+| Input | Elaboration + fill ms | Recheck ms | Core bytes |
+| --- | ---: | ---: | ---: |
+| 12 variables | 32.93 → 18.25 | 15.25 → 7.15 | 159,573 → 71,296 |
+| 20 variables | 48.84 → 25.96 | 24.36 → 10.22 | 268,973 → 124,333 |
+| Automatic postcondition | 31.01 → 20.23 | 12.58 → 6.82 | 159,038 → 70,761 |
+| Sum of eight naturals | 48.57 → 37.05 | 9.46 → 5.53 | 156,471 → 68,132 |
+| Contradiction using a multiplier | 36.72 → 33.87 | 5.34 → 4.28 | 25,218 → 13,398 |
+| Two-sided bound | 39.32 → 45.72 | 6.39 → 6.87 | identical |
+| Numeral combination | 37.02 → 41.58 | 6.03 → 5.01 | 33,897 → 17,523 |
+| Signed addition | 47.99 → 45.45 | 9.49 → 6.42 | 81,585 → 46,038 |
+| Natural subtraction split | 57.69 → 45.99 | 12.66 → 8.23 | 216,214 → 120,738 |
+| Integer rounding | 40.37 → 42.70 | 6.33 → 6.60 | identical |
+| Empty program | 11.18 → 13.00 | 2.58 → 2.54 | identical |
+
+The three examples using `Lin.tighten` retain byte-identical Core.
+A weighted sum alone cannot justify rounding. The two-sided bound
+was slower in the median. So was the smaller proof in the numeral combination.
+Each build won five pairs in both cases. These timings show no consistent
+improvement for small bounds.
+
+A separate package puts two copies of eight inputs under distinct function
+names. Across six alternating pairs, the median time from source text
+through Core checking with `proverb_testkit::litmus::report` went from
+329.32 to 254.34 ms (1.29×). This includes parsing, resolution and type checking
+with a warm standard library. It excludes startup and code generation.
+The new build was faster in five pairs. The sixth took 437 ms against
+339 ms for the base. This package deliberately concentrates arithmetic
+proofs, so its result does not predict the speedup of an arbitrary build.
+
+The `bench --record --only small` control checks pre-generated Core.
+The two runs recorded 266.34 → 1,309.11 ms with one worker and
+141.35 → 680.72 ms with all workers. The second run overlapped several
+builds. Repeating `bench-one` on the same file in five alternating pairs
+gave medians of 241.23 → 266.02 ms and 161.45 → 167.24 ms respectively.
+Pinning the single worker to the same CPU for ten more pairs gave
+255.89 → 245.91 ms. This control exercises no certificate generation.
+
 ## Development session comparison
 
 Build the release driver with the Jitter feature on Linux x86-64 with

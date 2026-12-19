@@ -14,8 +14,7 @@
 //! - the holds an accessor passes to its caller are released innermost first.
 
 use super::context::{
-    Access, Content, Hold, HoldKind, JoinSig, Joins, Local, PermVar, RPlace, RProj, Root, Sep,
-    State,
+    Access, Content, Hold, HoldKind, JoinSig, Joins, Local, RPlace, RProj, Root, Sep, State,
 };
 use super::erase;
 use super::terms::{Terms, View, mk};
@@ -23,11 +22,11 @@ use proverb_store::terms::Store;
 type TT = super::TmTree;
 use super::kernel::{Inst, Kernel, final_name, lookup};
 use super::{
-    Arg, Const, FnResult, FnSig, LArg, Listed, LogicalTy, Mode, NeedsParam, Operand, Place,
-    Program, RVal, Stmt, Target, Tm, Ty, TyParam,
+    Arg, Const, FnResult, FnSig, LArg, Listed, LogicalTy, Mode, Operand, Place, Program, RVal,
+    Stmt, Target, Tm, Ty, TyParam,
 };
 
-use super::error::Cause;
+use super::error::{Cause, FieldIndex};
 pub use super::error::{CoreError, Rule};
 
 /// A rejection, with the rule that rejects.
@@ -192,15 +191,6 @@ fn pointer_params(modes: &[Mode], types: &[Ty]) -> Vec<(String, (Mode, Ty))> {
         .collect()
 }
 
-/// `PermsApart`.
-fn perms_apart(uses: &[(String, Mode)]) -> bool {
-    uses.iter().enumerate().all(|(i, a)| {
-        uses[i + 1..]
-            .iter()
-            .all(|b| a.0 != b.0 || (a.1 == Mode::Shr && b.1 == Mode::Shr))
-    })
-}
-
 /// `xs` without its `i`th element.
 fn without<T: Clone>(xs: &[T], i: usize) -> Vec<T> {
     xs.iter()
@@ -272,15 +262,6 @@ fn mut_params(sig: &FnSig) -> Vec<Listed> {
         .iter()
         .filter(|q| q.1.0 == Mode::Mut)
         .map(|q| Listed::from((q.0.clone(), final_name(&q.0))))
-        .collect()
-}
-
-/// `final k` for each permission the `needs` block lends by `&mut`.
-fn perm_finals(s: &State) -> Vec<(String, Tm)> {
-    s.perms
-        .iter()
-        .filter(|e| e.1.lent == Some(true))
-        .map(|e| (final_name(&e.0), e.1.snap))
         .collect()
 }
 
@@ -781,13 +762,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
 
     /// `State.canRead`.
     fn can_read(&mut self, s: &State, p: &RPlace) -> bool {
-        s.held()
-            .all(|e| !self.overlaps(&e.0, p) || e.1 == Mode::Shr)
+        s.held().all(|e| !self.overlaps(e.0, p) || e.1 == Mode::Shr)
     }
 
     /// `State.canWrite`.
     fn can_write(&mut self, s: &State, p: &RPlace) -> bool {
-        s.held().all(|e| !self.overlaps(&e.0, p)) && Self::exclusive(s, p)
+        s.held().all(|e| !self.overlaps(e.0, p)) && Self::exclusive(s, p)
     }
 
     /// `ApartFrom`: the proofs left after one use is set against the later
@@ -883,7 +863,6 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             !closed.contains(&g.0)
                 || match a {
                     LArg::Term { t } => self.tm_closed(s, t),
-                    _ => true,
                 }
         })
     }
@@ -1006,23 +985,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 },
             ));
         }
-        let mut a = a.add_logic(facts);
-        for (y, u) in ys.iter().zip(us.iter()) {
-            if let Ty::Logical {
-                ty: lt @ LogicalTy::Perm { .. },
-            } = u
-            {
-                a.perms.push((
-                    y.clone(),
-                    PermVar {
-                        ty: lt.clone(),
-                        snap: var(self.st, y),
-                        lent: None,
-                    },
-                ));
-            }
-        }
-        a
+        a.add_logic(facts)
     }
 
     /// The payload of a variant of an enum or a union type.
@@ -1288,6 +1251,25 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
 
     /// The fields of a struct value as arguments for the sibling names its
     /// field types mention.
+    /// The whole value `w` of type `t`, with fields `fs`, opened one level
+    /// (`core.check.unpack`).
+    fn opened_whole(&mut self, w: &Tm, t: &Ty, fs: &[(String, Ty)]) -> Content {
+        let k = self.k;
+        let sib = self.siblings(w, fs);
+        Content::Opened(
+            fs.iter()
+                .map(|e| {
+                    (
+                        e.0.clone(),
+                        k.subst_ty(self.st, &sib, &e.1),
+                        Content::Whole(k.part(self.st, w, &RProj::Field(e.0.clone()))),
+                    )
+                })
+                .collect(),
+            k.linear(t),
+        )
+    }
+
     fn siblings(&mut self, t: &Tm, fs: &[(String, Ty)]) -> Inst {
         Inst {
             types: vec![],
@@ -1687,7 +1669,16 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 (Some(Arg::Shr { p: place }), Some((x, (Mode::Shr, p)))) => {
                     let (rp, t, c) = self.place(&s, place)?;
                     let Content::Whole(v) = c else {
-                        fail!(Rule::CheckCall, "the place passed for {x} is not whole")
+                        let cause = if c.partly_moved() {
+                            Cause::PartlyMoved
+                        } else {
+                            Cause::UnavailableMove
+                        };
+                        return Err(CoreError::new(
+                            Rule::CheckCall,
+                            format!("the place passed for {x} is not whole"),
+                        )
+                        .because(cause));
                     };
                     need!(
                         self.can_read(&s, &rp),
@@ -1705,7 +1696,16 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 (Some(Arg::Mut { p: place }), Some((x, (Mode::Mut, p)))) => {
                     let (rp, t, c) = self.place(&s, place)?;
                     let Content::Whole(v) = c else {
-                        fail!(Rule::CheckCall, "the place passed for {x} is not whole")
+                        let cause = if c.partly_moved() {
+                            Cause::PartlyMoved
+                        } else {
+                            Cause::UnavailableMove
+                        };
+                        return Err(CoreError::new(
+                            Rule::CheckCall,
+                            format!("the place passed for {x} is not whole"),
+                        )
+                        .because(cause));
                     };
                     need!(
                         self.can_write(&s, &rp),
@@ -1795,23 +1795,19 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     }
 
     /// `LArgsOk`.
-    #[allow(clippy::type_complexity)]
     fn largs(
         &mut self,
         fs: &FnSig,
-        mut s: State,
+        s: State,
         largs: &[LArg],
         mut inst: Inst,
-    ) -> Chk<(State, Inst, Writes, Uses, Vec<(String, Mode)>)> {
+    ) -> Chk<(State, Inst)> {
         let k = self.k;
-        let mut ws = vec![];
-        let mut used = vec![];
-        let mut pu = vec![];
         let mut largs = largs.iter();
         let mut qs = fs.needs.iter();
         loop {
             let (a, q) = match (largs.next(), qs.next()) {
-                (None, None) => return Ok((s, inst, ws, used, pu)),
+                (None, None) => return Ok((s, inst)),
                 (Some(a), Some(q)) => (a, q),
                 _ => fail!(
                     Rule::CheckCall,
@@ -1821,11 +1817,6 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             let name = &q.name;
             match a {
                 LArg::Term { t } => {
-                    need!(
-                        !q.perm,
-                        Rule::CheckCall,
-                        "{name} is a permission and a term is passed"
-                    );
                     let want = k.subst(self.st, &inst, &q.ty);
                     let t = self.term_here(&s, t, &want).map_err(|err| {
                         // A hole inside a supplied proof can ask for a different fact.
@@ -1846,185 +1837,6 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         return Err(proof_argument_error(fs, err));
                     }
                     inst = inst.bind(name, t);
-                }
-                LArg::Perm {
-                    k: p,
-                    mode: Mode::Val,
-                } => {
-                    need!(
-                        q.perm && q.mode == Mode::Val,
-                        Rule::CheckCall,
-                        "{name} is not a permission taken by value"
-                    );
-                    let Some(pv) = lookup(&s.perms, p.as_str()).cloned() else {
-                        fail!(Rule::CheckCall, "no permission {p} in L")
-                    };
-                    need!(
-                        pv.lent.is_none(),
-                        Rule::CheckCall,
-                        "the permission {p} is borrowed and is not passed by value"
-                    );
-                    need!(
-                        {
-                            let w = k.subst(self.st, &inst, &q.ty);
-                            k.conv(self.st, &s.logic, &pv.ty, &w)
-                        },
-                        Rule::CheckCall,
-                        Cause::PermissionType,
-                        "the permission {p} has another type"
-                    );
-                    need!(
-                        !s.pinned(p),
-                        Rule::CheckEnterPinned,
-                        "the pinned permission {p} is passed by value"
-                    );
-                    need!(
-                        !s.perm_held(p, false),
-                        Rule::CheckHold,
-                        "the permission {p} is held"
-                    );
-                    s = s.remove_perm(p);
-                    inst = inst.bind(name, pv.snap);
-                    pu.push((p.clone(), Mode::Val));
-                }
-                LArg::Perm {
-                    k: p,
-                    mode: Mode::Shr,
-                } => {
-                    need!(
-                        q.perm && q.mode == Mode::Shr,
-                        Rule::CheckCall,
-                        "{name} is not a permission taken by &"
-                    );
-                    let Some(pv) = lookup(&s.perms, p.as_str()).cloned() else {
-                        fail!(Rule::CheckCall, "no permission {p} in L")
-                    };
-                    need!(
-                        {
-                            let w = k.subst(self.st, &inst, &q.ty);
-                            k.conv(self.st, &s.logic, &pv.ty, &w)
-                        },
-                        Rule::CheckCall,
-                        Cause::PermissionType,
-                        "the permission {p} has another type"
-                    );
-                    need!(
-                        !fs.erased || !s.pinned(p),
-                        Rule::CheckEnterPinned,
-                        "the pinned permission {p} is an argument of an erased call"
-                    );
-                    need!(
-                        !s.perm_held(p, true),
-                        Rule::CheckHold,
-                        "the permission {p} is held by &mut"
-                    );
-                    inst = inst.bind(name, pv.snap);
-                    pu.push((p.clone(), Mode::Shr));
-                }
-                LArg::Perm {
-                    k: p,
-                    mode: Mode::Mut,
-                } => {
-                    need!(
-                        q.perm && q.mode == Mode::Mut,
-                        Rule::CheckCall,
-                        "{name} is not a permission taken by &mut"
-                    );
-                    let Some(pv) = lookup(&s.perms, p.as_str()).cloned() else {
-                        fail!(Rule::CheckCall, "no permission {p} in L")
-                    };
-                    need!(
-                        pv.lent != Some(false),
-                        Rule::CheckCall,
-                        "the permission {p} is borrowed by &"
-                    );
-                    need!(
-                        {
-                            let w = k.subst(self.st, &inst, &q.ty);
-                            k.conv(self.st, &s.logic, &pv.ty, &w)
-                        },
-                        Rule::CheckCall,
-                        Cause::PermissionType,
-                        "the permission {p} has another type"
-                    );
-                    need!(
-                        !fs.erased || !s.pinned(p),
-                        Rule::CheckEnterPinned,
-                        "the pinned permission {p} is an argument of an erased call"
-                    );
-                    need!(
-                        !s.perm_held(p, false),
-                        Rule::CheckHold,
-                        "the permission {p} is held"
-                    );
-                    let v = self.fresh(&s)?;
-                    let after = match &q.after {
-                        Some(a) => k.subst(self.st, &inst, a),
-                        None => pv.ty.clone(),
-                    };
-                    let snap = k.perm_snap(self.st, &after);
-                    s = s
-                        .set_perm(
-                            p,
-                            PermVar {
-                                ty: after,
-                                snap: var(self.st, &v),
-                                lent: pv.lent,
-                            },
-                        )
-                        .add_logic([(v.clone(), snap)]);
-                    inst = inst
-                        .bind(name, pv.snap)
-                        .bind(&final_name(name), var(self.st, &v));
-                    pu.push((p.clone(), Mode::Mut));
-                }
-                LArg::Place { p, exclusive } => {
-                    need!(
-                        q.perm && q.mode == mode_of(*exclusive),
-                        Rule::CheckCall,
-                        "{name} is not a permission taken by that mode"
-                    );
-                    let (rp, t, c) = self.place(&s, p)?;
-                    let Ty::Logical { ty: a } = t else {
-                        fail!(Rule::CheckCall, "the place does not hold a permission")
-                    };
-                    let Content::Whole(v) = c else {
-                        fail!(
-                            Rule::CheckCall,
-                            "the place holding the permission is not whole"
-                        )
-                    };
-                    need!(
-                        {
-                            let w = k.subst(self.st, &inst, &q.ty);
-                            k.conv(self.st, &s.logic, &a, &w)
-                        },
-                        Rule::CheckCall,
-                        Cause::PermissionType,
-                        "the permission for {name} has another type"
-                    );
-                    if *exclusive {
-                        need!(
-                            self.can_write(&s, &rp),
-                            Rule::CheckHold,
-                            "the place is held, or is not exclusive"
-                        );
-                        let fv = self.fresh(&s)?;
-                        s = s.add_logic([(fv.clone(), k.perm_snap(self.st, &a))]);
-                        inst = inst
-                            .bind(name, v)
-                            .bind(&final_name(name), var(self.st, &fv));
-                        ws.push((rp.clone(), var(self.st, &fv)));
-                        used.push((rp, Mode::Mut));
-                    } else {
-                        need!(
-                            self.can_read(&s, &rp),
-                            Rule::CheckHold,
-                            "the place is held by &mut"
-                        );
-                        inst = inst.bind(name, v);
-                        used.push((rp, Mode::Shr));
-                    }
                 }
             }
         }
@@ -2047,20 +1859,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         for (x, (w, a)) in xs.iter().zip(gs) {
             need!(!s.has_name(x), Rule::CheckCall, "the name {x} is not fresh");
             let a = k.subst(self.st, &inst, a);
-            if k.is_perm(&a) {
-                let snap = k.perm_snap(self.st, &a);
-                s.logic.push((x.clone(), snap));
-                s.perms.push((
-                    x.clone(),
-                    PermVar {
-                        ty: a,
-                        snap: var(self.st, x),
-                        lent: None,
-                    },
-                ));
-            } else {
-                s.logic.push((x.clone(), a));
-            }
+            s.logic.push((x.clone(), a));
             inst = inst.bind(w, var(self.st, x));
         }
         need!(
@@ -2080,11 +1879,10 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         args: &[Arg],
         largs: &[LArg],
         us: &[Tm],
-    ) -> Chk<(FnSig, Inst, State, Writes, Uses, Vec<(String, Mode)>)> {
+    ) -> Chk<(FnSig, Inst, State, Writes, Uses)> {
         let Some(fs) = self.k.sig(self.st, &f.callee) else {
             return Err(no_sig(&f.callee));
         };
-        let fs = self.k.settle_sig(self.st, &fs, &f.types);
         let f = &self.target_here(s, &fs, f)?;
         let inst0 = self.instantiate(&s.logic, &fs.type_params, &fs.generic, f)?;
         self.closed_args(s, &fs, f)?;
@@ -2093,7 +1891,6 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 !fs.closed.contains(&q.name)
                     || match a {
                         LArg::Term { t } => self.tm_closed(s, t),
-                        _ => true,
                     }
             }),
             Rule::AnyWitness,
@@ -2106,43 +1903,29 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             Cause::NoDrop,
             "no drop exists for the type"
         );
-        let (s1, inst1, mut ws, mut used, mut held) =
-            self.args(s.clone(), args, &fs.params, inst0)?;
-        let (s2, inst2, lws, lused, pu) = self.largs(&fs, s1, largs, inst1)?;
-        used.extend(lused.iter().cloned());
+        let (s1, inst1, ws, used, held) = self.args(s.clone(), args, &fs.params, inst0)?;
+        let (s2, inst2) = self.largs(&fs, s1, largs, inst1)?;
         self.apart_all(s, &used, us)?;
-        need!(
-            perms_apart(&pu),
-            Rule::CheckCall,
-            "one permission is passed twice and not both by &"
-        );
-        ws.extend(lws);
-        held.extend(lused);
-        Ok((fs, inst2, s2, ws, held, pu))
+        Ok((fs, inst2, s2, ws, held))
     }
 
     /// `JumpArgsOk`.
     fn jump_args(
         &mut self,
-        mut s: State,
+        s: &State,
         mut inst: Inst,
         args: &[LArg],
         ps: &[(String, LogicalTy)],
-    ) -> Chk<State> {
+    ) -> Chk<()> {
         let k = self.k;
         let mut args = args.iter();
         let mut ps = ps.iter();
         loop {
             match (args.next(), ps.next()) {
-                (None, None) => return Ok(s),
+                (None, None) => return Ok(()),
                 (Some(LArg::Term { t }), Some((y, a))) => {
-                    need!(
-                        !k.is_perm(a),
-                        Rule::CheckJoin,
-                        "{y} is a permission and a term is passed"
-                    );
                     let want = k.subst(self.st, &inst, a);
-                    let t = self.term_here(&s, t, &want)?;
+                    let t = self.term_here(s, t, &want)?;
                     if !k.has_type(self.st, &s.logic, &t, &want) {
                         let error = CoreError::new(
                             Rule::CheckJoin,
@@ -2154,44 +1937,6 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         return Err(error);
                     }
                     inst = inst.bind(y, t);
-                }
-                (
-                    Some(LArg::Perm {
-                        k: p,
-                        mode: Mode::Val,
-                    }),
-                    Some((y, a)),
-                ) => {
-                    need!(k.is_perm(a), Rule::CheckJoin, "{y} is not a permission");
-                    let Some(pv) = lookup(&s.perms, p.as_str()).cloned() else {
-                        fail!(Rule::CheckCall, "no permission {p} in L")
-                    };
-                    need!(
-                        pv.lent.is_none(),
-                        Rule::CheckCall,
-                        "the permission {p} is borrowed and is not passed by value"
-                    );
-                    need!(
-                        {
-                            let w = k.subst(self.st, &inst, a);
-                            k.conv(self.st, &s.logic, &pv.ty, &w)
-                        },
-                        Rule::CheckCall,
-                        Cause::PermissionType,
-                        "the permission {p} has another type"
-                    );
-                    need!(
-                        !s.pinned(p),
-                        Rule::CheckEnterPinned,
-                        "the pinned permission {p} is an argument of a jump or return"
-                    );
-                    need!(
-                        !s.perm_held(p, false),
-                        Rule::CheckHold,
-                        "the permission {p} is held"
-                    );
-                    s = s.remove_perm(p);
-                    inst = inst.bind(y, pv.snap);
                 }
                 _ => fail!(
                     Rule::CheckJoin,
@@ -2227,21 +1972,6 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             }
         }
         Ok(inst)
-    }
-
-    /// `NoLinear`.
-    fn no_linear(&mut self, s: &State) -> bool {
-        s.perms
-            .iter()
-            .all(|e| e.1.lent.is_some() || !self.k.is_linear(&e.1.ty))
-    }
-
-    /// `NoLinearAtJump`: as [`Self::no_linear`], but a permission pinned to
-    /// a hold in force stays, as the hold does (`core.check.join`).
-    fn no_linear_at_jump(&mut self, s: &State) -> bool {
-        s.perms
-            .iter()
-            .all(|e| e.1.lent.is_some() || s.pinned(&e.0) || !self.k.is_linear(&e.1.ty))
     }
 
     /// `Mergeable`.
@@ -2351,8 +2081,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     /// `Arrives`, with the unavailable locals computed.
     fn arrives(&mut self, s: &State, j: &str, sig: &JoinSig, args: &[LArg]) -> Chk<()> {
         let inst = self.listed_whole(s, &sig.listed, Inst::default())?;
-        let (s2, edge) = match self.placeholder(&sig.params) {
-            None => (self.jump_args(s.clone(), inst, args, &sig.params)?, None),
+        let edge = match self.placeholder(&sig.params) {
+            None => {
+                self.jump_args(s, inst, args, &sig.params)?;
+                None
+            }
             Some((i, _)) => {
                 let hole = match args.get(i) {
                     Some(LArg::Term { t }) => match self.st.tm_view(*t) {
@@ -2365,7 +2098,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     ),
                 };
                 let (args, params) = (without(args, i), without(&sig.params, i));
-                let s2 = self.jump_args(s.clone(), inst, &args, &params)?;
+                self.jump_args(s, inst, &args, &params)?;
                 let mut contents = vec![];
                 for l in &sig.listed {
                     if let Some(Local {
@@ -2381,15 +2114,9 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     logic: s.logic.clone(),
                     contents,
                 };
-                (s2, Some(edge))
+                Some(edge)
             }
         };
-        need!(
-            self.no_linear_at_jump(&s2),
-            Rule::CheckReturn,
-            Cause::NoDrop,
-            "a linear permission is left in L at a jump"
-        );
         let d = Self::differing(&sig.listed, s, &sig.base)?;
         let moved: Vec<String> = s
             .locals
@@ -2414,11 +2141,6 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             s.holds == sig.base.holds,
             Rule::CheckHoldExit,
             "the holds in force differ from those at the join point"
-        );
-        need!(
-            s2.kept_perms() == sig.base.kept_perms(),
-            Rule::CheckJoin,
-            "a lent or pinned permission differs from its state at the join point"
         );
         self.record_diffs(
             j,
@@ -2710,27 +2432,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         let mut logic = base.logic.clone();
         logic.extend(typed);
         logic.extend(shape_vars);
-        logic.extend(params.iter().map(|q| {
-            (
-                q.0.clone(),
-                if k.is_perm(&q.1) {
-                    k.perm_snap(self.st, &q.1)
-                } else {
-                    q.1.clone()
-                },
-            )
-        }));
-        let mut perms = base.kept_perms();
-        perms.extend(params.iter().filter(|q| k.is_perm(&q.1)).map(|q| {
-            (
-                q.0.clone(),
-                PermVar {
-                    ty: q.1.clone(),
-                    snap: var(self.st, &q.0),
-                    lent: None,
-                },
-            )
-        }));
+        logic.extend(params.iter().cloned());
         Ok(State {
             locals: base
                 .locals
@@ -2762,7 +2464,6 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 .collect(),
             holds: base.holds.clone(),
             logic,
-            perms,
             known: base
                 .known
                 .iter()
@@ -2903,11 +2604,6 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let Ty::Logical { ty } = dest else {
                     fail!(Rule::CheckAssign, "a term requires a logical destination")
                 };
-                need!(
-                    !k.is_perm(ty),
-                    Rule::CheckPut,
-                    "a place of permission type is not assigned"
-                );
                 let value = self.term_here(s, value, ty)?;
                 need!(
                     k.has_type(self.st, &s.logic, &value, ty),
@@ -2931,47 +2627,35 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 };
                 let mut unpinned;
                 let s = if fs.scope_exit {
-                    // `RValOk.exitCall`
+                    // `RValOk.exitCall`: `f(&x, move q)` for the hold `x`
+                    // whose pinned place is `q`.
                     let [
                         Arg::Shr {
                             p: Place::Loc { x },
+                        },
+                        Arg::Val {
+                            o: Operand::Move { p: q },
                         },
                     ] = args.as_slice()
                     else {
                         fail!(
                             Rule::CheckEnterPinned,
-                            "exit is called with &x for the hold"
-                        )
-                    };
-                    let [
-                        LArg::Perm {
-                            k: pin,
-                            mode: Mode::Val,
-                        },
-                    ] = largs.as_slice()
-                    else {
-                        fail!(
-                            Rule::CheckEnterPinned,
-                            "exit takes the pinned permission by value"
+                            "exit is called with &x for the hold and the pinned place moved"
                         )
                     };
                     let Some(h) = s.holds.iter().find(|h| h.name == *x) else {
                         fail!(Rule::CheckEnterPinned, "{x} is not a hold")
                     };
+                    let (rq, _, _) = self.place(s, q)?;
                     need!(
                         h.entered
-                            && h.pinned.as_ref() == Some(pin)
+                            && h.pinned.as_ref() == Some(&rq)
                             && h.exit_fn.as_ref() == Some(f),
                         Rule::CheckEnterPinned,
-                        "the permission is not the one pinned to this hold, or the function is not its exit"
+                        "the place is not the one pinned to this hold, or the function is not its exit"
                     );
-                    need!(
-                        lookup(&s.perms, pin.as_str()).is_some(),
-                        Rule::CheckCall,
-                        "no permission {pin} in L"
-                    );
-                    // Only this call may consume the pin. Its signature and
-                    // logical obligations still check like any other call.
+                    // Only this call may move the pinned place. Its signature
+                    // and logical obligations still check like any other call.
                     unpinned = s.clone();
                     for h in &mut unpinned.holds {
                         if h.name == *x {
@@ -2983,7 +2667,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 } else {
                     s
                 };
-                let (fs, inst, s2, ws, _, _) = self.passes(s, f, args, largs, apart)?;
+                let (fs, inst, s2, ws, _) = self.passes(s, f, args, largs, apart)?;
                 need!(
                     fs.scope_enter.is_none(),
                     Rule::CheckEnter,
@@ -3075,7 +2759,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let mut lf_filled: Vec<(String, Tm)> = vec![];
                 for (f, t) in lf {
                     let t = match lookup(&fs, f.as_str()) {
-                        Some(Ty::Logical { ty: a }) if !k.is_perm(a) => {
+                        Some(Ty::Logical { ty: a }) => {
                             let inst = Inst {
                                 types: vec![],
                                 terms: values.clone(),
@@ -3095,30 +2779,55 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     terms: values.clone(),
                     params: vec![],
                 };
-                need!(
-                    rf.iter()
-                        .zip(&types)
-                        .all(|(e, t)| match lookup(&fs, e.0.as_str()) {
-                            Some(u) => {
-                                let w = k.subst_ty(self.st, &inst, u);
-                                k.conv_ty(self.st, t, &w)
-                            }
-                            None => true,
-                        }),
-                    Rule::SyntaxStatements,
-                    "a field's operand has another type"
-                );
+                for (e, t) in rf.iter().zip(&types) {
+                    let Some(u) = lookup(&fs, e.0.as_str()) else {
+                        continue;
+                    };
+                    let w = k.subst_ty(self.st, &inst, u);
+                    if k.conv_ty(self.st, t, &w) {
+                        continue;
+                    }
+                    let mut error = CoreError::new(
+                        Rule::SyntaxStatements,
+                        "a field's operand has another type".to_string(),
+                    );
+                    // the same struct at other indices: which index of the
+                    // field disagrees with the struct built, for the source
+                    // diagnostic only
+                    if let (
+                        Ty::Named {
+                            name: a,
+                            args: xs,
+                            indices: i,
+                        },
+                        Ty::Named {
+                            name: b,
+                            args: ys,
+                            indices: j,
+                        },
+                    ) = (t, &w)
+                        && a == b
+                        && xs == ys
+                        && let Some(at) = i.iter().zip(j).position(|(x, y)| x != y)
+                    {
+                        error = error.because(Cause::FieldIndex(Box::new(FieldIndex {
+                            field: e.0.clone(),
+                            permission: a.rsplit("::").next().unwrap_or(a).to_string(),
+                            index: xs.len() + at,
+                        })));
+                    }
+                    return Err(error);
+                }
                 need!(
                     lf.iter().all(|e| match lookup(&fs, e.0.as_str()) {
-                        Some(Ty::Logical { ty: a }) =>
-                            !k.is_perm(a) && {
-                                let w = k.subst(self.st, &inst, a);
-                                k.has_type(self.st, &s.logic, &e.1, &w)
-                            },
+                        Some(Ty::Logical { ty: a }) => {
+                            let w = k.subst(self.st, &inst, a);
+                            k.has_type(self.st, &s.logic, &e.1, &w)
+                        }
                         _ => true,
                     }),
                     Rule::CheckConstruct,
-                    "a logical field is a permission, or its term does not check"
+                    "a logical field's term does not check"
                 );
                 Ok((ty.clone(), k.struct_(self.st, ty, &values), s1))
             }
@@ -3151,8 +2860,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 need!(
                     logical.len() == logic.len()
                         && logical.iter().zip(&logic).all(|(t, u)| match u {
-                            Ty::Logical { ty: a } =>
-                                !k.is_perm(a) && k.has_type(self.st, &s.logic, t, a),
+                            Ty::Logical { ty: a } => k.has_type(self.st, &s.logic, t, a),
                             _ => false,
                         }),
                     Rule::SyntaxStatements,
@@ -3469,7 +3177,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         let on_payload = rp.push(RProj::Any);
         if !matches!(*payload, Content::Whole(_))
             || m == Mode::Val
-            || s.held().any(|e| on_payload.prefix_of(&e.0))
+            || s.held().any(|e| on_payload.prefix_of(e.0))
         {
             return Ok(None);
         }
@@ -3553,16 +3261,6 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         !ex || Self::exclusive(s, rp),
                         Rule::CheckAccessorDef,
                         "a &mut result needs a &mut root"
-                    );
-                    need!(
-                        h.perms
-                            .iter()
-                            .all(|e| sig.needs.iter().any(|q| q.name == e.0
-                                && q.perm
-                                && q.mode != Mode::Val
-                                && (e.1 != Mode::Mut || q.mode == Mode::Mut))),
-                        Rule::CheckAccessorDef,
-                        "the hold borrows a permission the needs block does not lend"
                     );
                     let mut out = vec![x.clone()];
                     for e in &h.held {
@@ -3737,37 +3435,30 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 &mut_params(sig),
                 Inst {
                     types: vec![],
-                    terms: perm_finals(s),
+                    terms: vec![],
                     params: vec![],
                 },
             )
             .map_err(|e| e.because(Cause::IncompleteReturn))?;
         let mut terms = inst0.terms;
         terms.extend(inst.terms);
-        let s2 = self
-            .jump_args(
-                s.clone(),
-                Inst {
-                    types: inst.types,
-                    terms,
-                    params: inst.params,
-                },
-                gs,
-                &sig.gives,
-            )
-            .map_err(|e| {
-                if e.rule == Rule::ElabHole && e.cause.is_none() {
-                    e.because(Cause::ReturnGuarantee)
-                } else {
-                    e
-                }
-            })?;
-        need!(
-            self.no_linear(&s2),
-            Rule::CheckReturn,
-            Cause::NoDrop,
-            "a linear permission is left in L"
-        );
+        self.jump_args(
+            s,
+            Inst {
+                types: inst.types,
+                terms,
+                params: inst.params,
+            },
+            gs,
+            &sig.gives,
+        )
+        .map_err(|e| {
+            if e.rule == Rule::ElabHole && e.cause.is_none() {
+                e.because(Cause::ReturnGuarantee)
+            } else {
+                e
+            }
+        })?;
         Ok(())
     }
 
@@ -3791,9 +3482,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         let mut inst = Inst::default();
         let mut out = Vec::with_capacity(gives.len());
         for (g, (y, a)) in gives.iter().zip(&sig.gives).take(n) {
-            let LArg::Term { t } = g else {
-                fail!(Rule::CheckReturn, "the logical result {y} is not a term")
-            };
+            let LArg::Term { t } = g;
             let want = k.subst(self.st, &inst, a);
             let t = self.term_here(s, t, &want)?;
             inst = inst.bind(y, t);
@@ -3945,11 +3634,6 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     Rule::SyntaxStatements,
                     "the name {x} is not fresh"
                 );
-                need!(
-                    !k.is_perm(ty),
-                    Rule::SyntaxTerms,
-                    "a term never has a permission type"
-                );
                 let ty = self.ty_here(&s, ty)?;
                 let value = self.term_here(&s, value, &ty)?;
                 need!(
@@ -3967,157 +3651,26 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let s = s.add_logic([(x.clone(), ty)]);
                 Ok(Some((s, rest)))
             }
-            Stmt::Take { k: name, p, rest } => {
-                let (rp, t, c) = self.place(&s, p)?;
-                // a permission, or a logical trait value (`core.any.held`)
-                let a = match t {
-                    Ty::Logical { ty: a } if k.is_perm(&a) => a,
-                    Ty::Logical { .. } => {
-                        fail!(Rule::CheckTake, "the place does not hold a permission")
-                    }
-                    t => match k.any_lt(self.st, &t) {
-                        Some(a) => a,
-                        None => fail!(Rule::CheckTake, "the place does not hold a permission"),
-                    },
-                };
-                let Content::Whole(v) = c else {
-                    fail!(Rule::CheckTake, "the place is not whole")
-                };
-                need!(
-                    self.can_write(&s, &rp),
-                    Rule::CheckHold,
-                    "the place is held, or is not exclusive"
-                );
-                need!(
-                    !s.has_name(name),
-                    Rule::CheckTake,
-                    "the name {name} is not fresh"
-                );
-                let mut s1 = self.writes(s, &rp, Content::Moved)?;
-                s1.perms.push((
-                    name.clone(),
-                    PermVar {
-                        ty: a,
-                        snap: v,
-                        lent: None,
-                    },
-                ));
-                Ok(Some((s1, rest)))
-            }
-            Stmt::Put { p, k: name, rest } => {
-                let Some(pv) = lookup(&s.perms, name.as_str()).cloned() else {
-                    fail!(Rule::CheckPut, "no permission {name} in L")
-                };
-                need!(
-                    pv.lent.is_none(),
-                    Rule::CheckPut,
-                    "the permission {name} is borrowed"
-                );
-                need!(
-                    !s.pinned(name),
-                    Rule::CheckEnterPinned,
-                    "the pinned permission {name} is put in a place"
-                );
-                need!(
-                    !s.perm_held(name, false),
-                    Rule::CheckHold,
-                    "the permission {name} is held"
-                );
-                let (rp, t, c) = self.place(&s, p)?;
-                let Content::Moved = c else {
-                    fail!(Rule::CheckPut, "the place is not moved-out")
-                };
-                need!(
-                    self.can_write(&s, &rp),
-                    Rule::CheckHold,
-                    "the place is held, or is not exclusive"
-                );
-                if rp.path.is_empty() {
-                    let a = match t {
-                        Ty::Logical { ty: a } => a,
-                        t => match k.any_lt(self.st, &t) {
-                            Some(a) => a,
-                            None => {
-                                fail!(Rule::CheckPut, "the place does not hold a permission")
-                            }
-                        },
-                    };
-                    need!(
-                        k.conv(self.st, &s.logic, &pv.ty, &a),
-                        Rule::CheckPut,
-                        "the permission's type is not the place's"
-                    );
-                    let s1 = self.writes(s, &rp, Content::Whole(pv.snap))?;
-                    return Ok(Some((s1.remove_perm(name), rest)));
-                }
-                let Place::Field { p: q, f } = p else {
-                    fail!(
-                        Rule::CheckPut,
-                        "the place is not a permission local or a field of an open struct"
-                    )
-                };
-                let (rq, _, cq) = self.place(&s, q)?;
-                let Content::Opened(fs, ob) = cq else {
-                    fail!(Rule::CheckPut, "the field is not a field of an open struct")
-                };
-                need!(
-                    t.is_logical(),
-                    Rule::CheckPut,
-                    "the field does not hold a permission"
-                );
-                need!(
-                    self.can_write(&s, &rq),
-                    Rule::CheckHold,
-                    "the struct is held, or is not exclusive"
-                );
-                let fs = fs
-                    .into_iter()
-                    .map(|e| {
-                        if e.0 == *f {
-                            (
-                                f.clone(),
-                                Ty::Logical { ty: pv.ty.clone() },
-                                Content::Whole(pv.snap),
-                            )
-                        } else {
-                            e
-                        }
-                    })
-                    .collect();
-                let s1 = self.writes(s, &rq, Content::Opened(fs, ob))?;
-                Ok(Some((s1.remove_perm(name), rest)))
-            }
             Stmt::Unpack { p, rest } => {
                 let (rp, t, c) = self.place(&s, p)?;
                 let Some(fs) = k.fields_of(self.st, &t) else {
                     fail!(Rule::CheckUnpack, "not a struct")
                 };
                 self.unsealed(&t, OPENED_SEALED)?;
-                need!(
-                    self.can_write(&s, &rp),
-                    Rule::CheckHold,
-                    "the place is held, or is not exclusive"
-                );
-                let opened = match c {
-                    Content::Whole(w) => {
-                        let sib = self.siblings(&w, &fs);
-                        Content::Opened(
-                            fs.iter()
-                                .map(|e| {
-                                    (
-                                        e.0.clone(),
-                                        k.subst_ty(self.st, &sib, &e.1),
-                                        Content::Whole(k.part(
-                                            self.st,
-                                            &w,
-                                            &RProj::Field(e.0.clone()),
-                                        )),
-                                    )
-                                })
-                                .collect(),
-                            k.linear(&t),
-                        )
+                if !self.can_write(&s, &rp) {
+                    let error =
+                        CoreError::new(Rule::CheckHold, "the place is held, or is not exclusive");
+                    // opening a place a shared parameter or alias names is
+                    // moving out of it, as at a move
+                    if let Root::Loc(x) = &rp.root
+                        && s.lookup(x).is_some_and(|l| l.access == Access::Lent(false))
+                    {
+                        return Err(error.because(Cause::MoveFromShared));
                     }
+                    return Err(error);
+                }
+                let opened = match c {
+                    Content::Whole(w) => self.opened_whole(&w, &t, &fs),
                     Content::Moved => Content::Opened(
                         fs.into_iter().map(|e| (e.0, e.1, Content::Moved)).collect(),
                         false,
@@ -4186,7 +3739,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     );
                     let on_payload = rp.push(RProj::Any);
                     need!(
-                        s.held().all(|e| !on_payload.prefix_of(&e.0)),
+                        s.held().all(|e| !on_payload.prefix_of(e.0)),
                         Rule::AnyClose,
                         "a hold on the payload is in force"
                     );
@@ -4225,48 +3778,17 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 // A field put saves the permission's actual type. At pack,
                 // compare it at the final sibling values with the same
                 // logical conversion as a put into a permission local.
-                for ((field, actual, _), (_, declared)) in cs.iter().zip(&fs) {
+                for ((_, actual, _), (_, declared)) in cs.iter().zip(&fs) {
                     let expected = k.subst_ty(self.st, &inst, declared);
                     let actual = k.norm_ty(self.st, actual);
                     let expected = k.norm_ty(self.st, &expected);
                     if actual == expected {
                         continue;
                     }
-                    if let (Ty::Logical { ty: a }, Ty::Logical { ty: b }) = (&actual, &expected)
-                        && k.is_perm(a)
-                        && k.is_perm(b)
-                        && k.conv(self.st, &s.logic, a, b)
-                    {
-                        continue;
-                    }
-                    let mut error = CoreError::new(
+                    fail!(
                         Rule::CheckPack,
-                        "a field's type is not its declared type at the fields' values",
+                        "a field's type is not its declared type at the fields' values"
                     );
-                    if let (
-                        Ty::Logical {
-                            ty: LogicalTy::Perm { name, indices: a },
-                        },
-                        Ty::Logical {
-                            ty:
-                                LogicalTy::Perm {
-                                    name: permission,
-                                    indices: b,
-                                },
-                        },
-                    ) = (actual, expected)
-                        && name == permission
-                        && a.len() == b.len()
-                        && let Some(index) = a.iter().zip(&b).position(|(x, y)| x != y)
-                    {
-                        error =
-                            error.because(Cause::FieldIndex(Box::new(super::error::FieldIndex {
-                                field: field.clone(),
-                                permission,
-                                index,
-                            })));
-                    }
-                    return Err(error);
                 }
                 need!(
                     self.can_write(&s, &rp),
@@ -4275,81 +3797,6 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 );
                 let v = k.struct_(self.st, &t, &values);
                 let s1 = self.writes(s, &rp, Content::Whole(v))?;
-                Ok(Some((s1, rest)))
-            }
-            Stmt::AnyHold {
-                x,
-                ty: t,
-                witnesses: cs,
-                logical: ts,
-                k: name,
-                rest,
-            } => {
-                let (binders, ls, b) = match t {
-                    Ty::Any {
-                        binders,
-                        logicals,
-                        body,
-                    } if t.is_logical() => (binders, logicals, body),
-                    _ => fail!(
-                        Rule::AnyHeld,
-                        "the type built is not a logical trait value type"
-                    ),
-                };
-                need!(k.any_type(t), Rule::AnyType, "{ANY_TYPE}");
-                let Some(a) = k.any_lt(self.st, t) else {
-                    fail!(Rule::AnyHeld, "the trait value type has no form in L")
-                };
-                need!(
-                    cs.len() == binders.len() && ts.len() == ls.len(),
-                    Rule::AnyConstruct,
-                    "the witnesses differ in number from the binders"
-                );
-                let Some(pv) = lookup(&s.perms, name.as_str()).cloned() else {
-                    fail!(Rule::AnyConstruct, "no permission {name} in L")
-                };
-                need!(
-                    pv.lent.is_none(),
-                    Rule::AnyConstruct,
-                    "the permission {name} is borrowed"
-                );
-                need!(
-                    !s.pinned(name),
-                    Rule::CheckEnterPinned,
-                    "the pinned permission {name} is hidden in a trait value"
-                );
-                need!(
-                    !s.perm_held(name, false),
-                    Rule::CheckHold,
-                    "the permission {name} is held"
-                );
-                let Ty::Logical { ty: b } = super::any::any_at(self.st, cs, ts, b) else {
-                    fail!(
-                        Rule::AnyConstruct,
-                        "the body is not a logical type at the witnesses"
-                    )
-                };
-                need!(
-                    k.conv(self.st, &s.logic, &pv.ty, &b),
-                    Rule::AnyConstruct,
-                    "the value is not of the body's type at the witnesses"
-                );
-                self.witnesses_ok(&s, t, binders, ls, cs, ts)?;
-                need!(
-                    !s.has_name(x),
-                    Rule::AnyConstruct,
-                    "the name {x} is not fresh"
-                );
-                let mut s1 = s.remove_perm(name);
-                s1.logic.push((x.clone(), k.perm_snap(self.st, &a)));
-                s1.perms.push((
-                    x.clone(),
-                    PermVar {
-                        ty: a,
-                        snap: var(self.st, x),
-                        lent: None,
-                    },
-                ));
                 Ok(Some((s1, rest)))
             }
             Stmt::OpenAny {
@@ -4843,22 +4290,6 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 };
                 self.leaves(sig, &s2, inst0, gives).map(|()| None)
             }
-            Stmt::Abort { k: p } => {
-                let Some(pv) = lookup(&s.perms, p.as_str()) else {
-                    fail!(Rule::CheckAbort, "no permission {p} in L")
-                };
-                need!(
-                    k.is_abort(&pv.ty),
-                    Rule::CheckAbort,
-                    "the permission {p} is not Abort"
-                );
-                need!(
-                    !s.perm_held(p, true),
-                    Rule::CheckHold,
-                    "the permission {p} is held by &mut"
-                );
-                Ok(None)
-            }
             Stmt::Absurd { t } => {
                 let f = k.false_prop(self.st);
                 let t = self.term_here(&s, t, &f)?;
@@ -4923,7 +4354,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     "the place is held exclusively"
                 );
                 let a = match t {
-                    Ty::Logical { ty: a } if !k.is_perm(&a) => a,
+                    Ty::Logical { ty: a } => a,
                     _ => fail!(Rule::CheckBind, "the place does not hold a logical value"),
                 };
                 let Content::Whole(value) = c else {
@@ -4959,7 +4390,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     Rule::CheckHold,
                     "a &mut hold of a place that is not exclusive"
                 );
-                let held: Vec<(RPlace, Mode)> = s.held().cloned().collect();
+                let held: Vec<(RPlace, Mode)> = s.held().map(|(p, m)| (p.clone(), m)).collect();
                 let left = self.apart_from(&s, &(rp.clone(), mode_of(*exclusive)), &held, apart)?;
                 need!(
                     left.is_empty(),
@@ -4989,7 +4420,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 apart,
                 rest,
             } => {
-                let (fs, inst, s2, ws, used, pu) = self.passes(&s, f, args, largs, apart)?;
+                let (fs, inst, s2, ws, used) = self.passes(&s, f, args, largs, apart)?;
                 need!(
                     fs.scope_enter.is_none() && !fs.scope_exit,
                     Rule::CheckEnter,
@@ -5038,7 +4469,6 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     .push((x.clone(), self.yielded_local(&inst, cs, &es)));
                 s3.holds.push(Hold {
                     held: used.into_iter().filter(|e| e.1 != Mode::Val).collect(),
-                    perms: pu.into_iter().filter(|e| e.1 != Mode::Val).collect(),
                     kind: HoldKind::Accessor {
                         inst: inst2,
                         finals,
@@ -5120,11 +4550,6 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     &fs.gives[..n],
                 )?;
                 need!(
-                    lookup(&s0.perms, key.as_str()).is_none(),
-                    Rule::CheckEnter,
-                    "the key is a logical value"
-                );
-                need!(
                     !s0.has_name(v),
                     Rule::CheckEnter,
                     "the name {v} is not fresh"
@@ -5140,23 +4565,38 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     },
                 ));
                 s0.logic.push((v.clone(), k.snap(self.st, &r)));
-                let names = std::iter::once(pin)
-                    .chain(facts)
-                    .cloned()
-                    .collect::<Vec<_>>();
-                let (mut s1, _) = self.gives(s0, inst, &names, &fs.gives[n..])?;
+                let (mut s1, _) = self.gives(s0, inst, facts, &fs.gives[n..])?;
+                let (pinned, _, _) = self.place(&s1, pin)?;
                 need!(
-                    lookup(&s1.perms, pin.as_str()).is_some(),
+                    pinned.root == Root::Loc(v.clone()),
                     Rule::CheckEnter,
-                    "enter does not give a permission"
+                    "the pinned place is not a part of the result"
                 );
+                // A pinned field leaves the result open, so the exit call
+                // can move it out without opening a held place.
+                match pinned.path.as_slice() {
+                    [] => {}
+                    [RProj::Field(_)] => {
+                        let Some(fs) = k.fields_of(self.st, &r) else {
+                            fail!(Rule::CheckEnter, "the result has no fields")
+                        };
+                        self.unsealed(&r, OPENED_SEALED)?;
+                        let w = var(self.st, v);
+                        let opened = self.opened_whole(&w, &r, &fs);
+                        s1 = s1.set_content(v, opened);
+                    }
+                    _ => fail!(
+                        Rule::CheckEnter,
+                        "the pinned place is the result or one of its fields"
+                    ),
+                }
                 let mut target = f.clone();
                 target.callee = super::Callee::Fn { g: exit.clone() };
                 target.indices.push(var(self.st, key));
                 for h in &mut s1.holds {
                     if h.name == *x {
                         h.entered = true;
-                        h.pinned = Some(pin.clone());
+                        h.pinned = Some(pinned.clone());
                         h.exit_fn = Some(target.clone());
                     }
                 }
@@ -5279,16 +4719,7 @@ fn check_pass<'k>(
 fn entry_logic(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Vec<(String, LogicalTy)> {
     let mut logic = sig.generic.clone();
     logic.extend(sig.params.iter().map(|q| (q.0.clone(), k.snap(st, &q.1.1))));
-    logic.extend(sig.needs.iter().map(|q| {
-        (
-            q.name.clone(),
-            if q.perm {
-                k.perm_snap(st, &q.ty)
-            } else {
-                q.ty.clone()
-            },
-        )
-    }));
+    logic.extend(sig.needs.iter().map(|q| (q.name.clone(), q.ty.clone())));
     logic
 }
 
@@ -5315,25 +4746,6 @@ fn entry_state(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> State {
             .collect(),
         holds: vec![],
         logic,
-        perms: sig
-            .needs
-            .iter()
-            .filter(|q| q.perm)
-            .map(|q| {
-                (
-                    q.name.clone(),
-                    PermVar {
-                        ty: q.ty.clone(),
-                        snap: var(st, &q.name),
-                        lent: match q.mode {
-                            Mode::Val => None,
-                            Mode::Shr => Some(false),
-                            Mode::Mut => Some(true),
-                        },
-                    },
-                )
-            })
-            .collect(),
         known: vec![],
         payloads: vec![],
         opened: vec![],
@@ -5711,14 +5123,6 @@ fn entries_convert(
     sig: &FnSig,
     other: &FnSig,
 ) -> Result<(), Cause> {
-    let entry = |st: &mut Store, x: &str, a: &LogicalTy| {
-        let a = if k.is_perm(a) {
-            k.perm_snap(st, a)
-        } else {
-            a.clone()
-        };
-        (x.to_string(), a)
-    };
     if sig.generic.len() != other.generic.len()
         || sig.needs.len() != other.needs.len()
         || sig.gives.len() != other.gives.len()
@@ -5749,10 +5153,10 @@ fn entries_convert(
     }
     for (n, m) in sig.needs.iter().zip(&other.needs) {
         let expected = m.ty.subst(st, &rename);
-        if n.mode != m.mode || n.perm != m.perm || !k.conv(st, &l, &n.ty, &expected) {
+        if !k.conv(st, &l, &n.ty, &expected) {
             return Err(Cause::TraitSignature);
         }
-        l.push(entry(st, &n.name, &n.ty));
+        l.push((n.name.clone(), n.ty.clone()));
         bind(st, &mut rename, &m.name, &n.name);
     }
     if let FnResult::Owned { ty } = &sig.ret {
@@ -5775,7 +5179,7 @@ fn entries_convert(
         if !k.conv(st, &l, &g.1, &expected) {
             return Err(Cause::TraitGuarantee(index));
         }
-        l.push(entry(st, &g.0, &g.1));
+        l.push(g.clone());
         bind(st, &mut rename, &h.0, &g.0);
     }
     Ok(())
@@ -5823,11 +5227,19 @@ fn same_scalar(a: &Ty, b: &Ty) -> bool {
 pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
     use super::{ArithOp as A, BitsOp as B, BytesOp, Intrinsic as I, Len, OpMode};
     let proofs = |m: OpMode| usize::from(m == OpMode::Proved);
+    if i == I::Abort {
+        return sig.type_params.is_empty()
+            && sig.generic.is_empty()
+            && matches!(sig.params.as_slice(), [(_, (Mode::Shr, _))])
+            && sig.needs.is_empty()
+            && sig.gives.is_empty()
+            && !sig.erased
+            && matches!(&sig.ret, FnResult::Owned { ty: Ty::Never });
+    }
     let ins: Vec<&Ty> = sig.params.iter().map(|q| &q.1.1).collect();
     // A proved operation's proof is a `needs` entry, after the parameters
     // its proposition mentions.
     if !sig.params.iter().all(|q| q.1.0 == Mode::Val)
-        || !sig.needs.iter().all(|q| !q.perm && q.mode == Mode::Val)
         || sig.erased
         || !sig.generic.is_empty()
         // what the operation gives is its result's content, not a trusted
@@ -7100,73 +6512,18 @@ fn prim_bound_ok(k: &Kernel, st: &mut Store, i: super::Intrinsic, sig: &FnSig) -
     Ok(())
 }
 
-/// A signature's binders in order: its logical arguments, its `needs`, its
-/// `gives` (`sigBinders`).
-fn sig_binders(s: &FnSig) -> Vec<String> {
-    s.generic
-        .iter()
-        .map(|(x, _)| x.clone())
-        .chain(s.needs.iter().map(|n| n.name.clone()))
-        .chain(s.gives.iter().map(|(x, _)| x.clone()))
-        .collect()
-}
-
-/// `s` with its binders renamed, in order, to `names`, and every mention of
-/// one renamed with it (`sigRenamed`).
-fn sig_renamed(st: &mut Store, s: &FnSig, names: &[String]) -> FnSig {
-    let sigma: Vec<(String, Tm)> = sig_binders(s)
-        .into_iter()
-        .zip(names)
-        .map(|(x, y)| (x, var(st, y)))
-        .collect();
-    let (g, n) = (s.generic.len(), s.needs.len());
-    let mut out = s.clone();
-    out.generic = s
-        .generic
-        .iter()
-        .zip(names)
-        .map(|((_, t), y)| (y.clone(), t.subst(st, &sigma)))
-        .collect();
-    out.needs = s
-        .needs
-        .iter()
-        .zip(names.iter().skip(g))
-        .map(|(p, y)| NeedsParam {
-            name: y.clone(),
-            ty: p.ty.subst(st, &sigma),
-            after: p.after.as_ref().map(|a| a.subst(st, &sigma)),
-            ..p.clone()
-        })
-        .collect();
-    out.gives = s
-        .gives
-        .iter()
-        .zip(names.iter().skip(g + n))
-        .map(|((_, t), y)| (y.clone(), t.subst(st, &sigma)))
-        .collect();
-    out
-}
-
 /// Each library declaration bound to a prelude declaration is that
 /// declaration exactly (`Program.boundOk`, `core.check.bound`): an inductive
 /// type with the same parameters, type, and constructors with their names
-/// and types; a trusted rule with the same signature up to the names of its
-/// binders; a trait with the same interface, parameters, indices,
+/// and types; a trait with the same interface, parameters, indices,
 /// associated types, supertraits and members. The prelude's is the one the
 /// program uses; the library's is its readable source.
-fn bound_ok(p: &Program, st: &mut Store) -> Chk<()> {
+fn bound_ok(p: &Program) -> Chk<()> {
     for (name, b) in p.bound.iter() {
         let same = match b {
             super::BoundDecl::Inductive { d } => {
                 p.inductives.iter().find(|i| i.name == *name) == Some(d)
             }
-            super::BoundDecl::Trusted { sig } => match p.trusted.iter().find(|(n, _)| n == name) {
-                Some((_, t)) => {
-                    let names = sig_binders(t);
-                    sig_binders(sig).len() == names.len() && sig_renamed(st, sig, &names) == *t
-                }
-                None => false,
-            },
             super::BoundDecl::Trait { d } => p.traits.iter().find(|t| t.name == *name) == Some(d),
         };
         if !same {
@@ -7304,7 +6661,6 @@ fn copy_decls_ok(p: &Program) -> Chk<()> {
         .map(|d| (&d.name, &d.type_params))
         .chain(p.enums.iter().map(|d| (&d.name, &d.type_params)))
         .chain(p.fns.iter().map(|(n, s)| (n, &s.type_params)))
-        .chain(p.trusted.iter().map(|(n, s)| (n, &s.type_params)))
         .chain(p.erased_fns.iter().map(|(n, (s, _))| (n, &s.type_params)));
     for (name, ps) in params {
         if ps.iter().any(|q| q.copy && q.maybe_linear) {
@@ -7443,45 +6799,6 @@ fn apply_fills(st: &mut Store, p: &mut Program, fills: Answers) {
     }
 }
 
-/// Each opaque premise has one declared type. No other premise may
-/// acquire a different type or permission mode during call substitution.
-fn held_rows_ok(st: &mut Store, sig: &FnSig) -> bool {
-    let mut count = 0;
-    for n in &sig.needs {
-        let LogicalTy::Held { model } = n.ty else {
-            continue;
-        };
-        count += 1;
-        if !n.perm
-            || n.after.is_some()
-            || sig.needs.iter().filter(|q| q.name == n.name).count() != 1
-        {
-            return false;
-        }
-        let variable = match lookup(&sig.held, n.name.as_str()) {
-            Some(Ty::Param { name }) => name.clone(),
-            Some(Ty::Assoc {
-                r#trait,
-                name,
-                args,
-                ..
-            }) => {
-                let Some(Ty::Param { name: a }) = args.first() else {
-                    return false;
-                };
-                super::kernel::assoc_name(a, r#trait, name)
-            }
-            _ => return false,
-        };
-        if model != mk::var(st, &variable)
-            && model != mk::var(st, &super::kernel::model_name(&variable))
-        {
-            return false;
-        }
-    }
-    count == sig.held.len()
-}
-
 /// Normalize the two serialized body representations before checking any
 /// calls. No declaration can shadow another source of callable signatures.
 struct Body<'a> {
@@ -7500,22 +6817,20 @@ struct BodyIndex<'a> {
     defined: Vec<bool>,
 }
 
-fn function_bodies<'a>(
-    st: &mut Store,
-    p: &'a Program,
-    base: Option<&Program>,
-    records: &'a [(String, FnSig)],
-) -> Chk<BodyIndex<'a>> {
+fn function_bodies<'a>(p: &'a Program, base: Option<&Program>) -> Chk<BodyIndex<'a>> {
+    need!(
+        matches!(p.pointer_width, None | Some(32 | 64)),
+        Rule::SyntaxDecls,
+        "unsupported pointer width"
+    );
     // Only ordinary declarations admit a separately supplied body.
-    // All four sources share one namespace. Preserve diagnostic order
+    // Both sources share one namespace. Preserve diagnostic order
     // even for programs with both duplicates and malformed signatures.
     let mut functions = super::kernel::Callables::default();
-    functions.reserve(p.fns.len() + p.trusted.len() + records.len() + p.erased_fns.len());
+    functions.reserve(p.fns.len() + p.erased_fns.len());
     for (index, (name, sig)) in p
         .fns
         .iter()
-        .chain(&p.trusted)
-        .chain(records)
         .map(|(name, sig)| (name, sig))
         .chain(p.erased_fns.iter().map(|(name, (sig, _))| (name, sig)))
         .enumerate()
@@ -7524,23 +6839,6 @@ fn function_bodies<'a>(
             return Err(
                 CoreError::new(Rule::SyntaxFunctions, "duplicate function signature").in_decl(name),
             );
-        }
-    }
-    for (name, sig) in p
-        .fns
-        .iter()
-        .chain(&p.trusted)
-        .chain(records)
-        .chain(p.traits.iter().flat_map(|t| &t.members))
-        .map(|(n, sig)| (n, sig))
-        .chain(p.erased_fns.iter().map(|(n, (sig, _))| (n, sig)))
-    {
-        if !held_rows_ok(st, sig) {
-            return Err(CoreError::new(
-                Rule::SyntaxFunctions,
-                "the held types do not match the opaque premises",
-            )
-            .in_decl(name));
         }
     }
     let mut defined = vec![false; p.fns.len()];
@@ -7812,9 +7110,6 @@ impl Snapshot {
             enums,
             traits,
             impls,
-            perms,
-            records,
-            trusted,
             erased_fns,
             bound,
         ) || p.statics.len() != self.environment.statics.len()
@@ -8024,7 +7319,7 @@ fn declaration_checks(k: &Kernel<'_>, st: &mut Store, defined: &[bool]) -> Chk<(
     // termination by form (RFC 0044) and finite types (RFC 0045)
     super::founded::founded_ok(p)?;
     super::founded::finite_ok(p)?;
-    bound_ok(p, st)?;
+    bound_ok(p)?;
     copy_decls_ok(p)?;
     phantom_decls_ok(k, st)?;
     for (slot, (name, sig)) in p.fns.iter().enumerate() {
@@ -8098,7 +7393,6 @@ fn declaration_checks(k: &Kernel<'_>, st: &mut Store, defined: &[bool]) -> Chk<(
     for (name, sig) in p
         .fns
         .iter()
-        .chain(&p.trusted)
         .map(|(n, s)| (n, s))
         .chain(p.erased_fns.iter().map(|(n, (s, _))| (n, s)))
     {
@@ -8144,26 +7438,12 @@ fn check_program_bodies(
             )
         })?),
     };
-    need!(
-        matches!(p.pointer_width, None | Some(32 | 64)),
-        Rule::SyntaxDecls,
-        "unsupported pointer width"
-    );
-    let records: Vec<_> = p
-        .records
-        .iter()
-        .flat_map(|r| super::kernel::record_fns(st, r))
-        .collect();
     let BodyIndex {
         jobs: mut bodies,
         functions,
         defined,
-    } = function_bodies(st, p, base, &records)?;
-    // Check tuple proof positions and introduce trait value constants
-    // before attempting to reuse an admission.
-    let p = &*super::any::prepare_types(st, p, &records)?;
-    // prepare_types may extend logic and permissions. It preserves all
-    // callable signatures, including the borrowed generated record rows.
+    } = function_bodies(p, base)?;
+    let p = &*super::any::prepare_types(st, p)?;
     // Match only after generating the trait-value declarations: a
     // body edit can change that set without changing a written signature.
     let old = session

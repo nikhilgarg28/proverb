@@ -37,7 +37,6 @@ import Proverb.CoreSpec.Erase
 import Proverb.CoreSpec.Layout
 import Proverb.CoreSpec.IRRun
 import Proverb.CoreSpec.Deeds
-import Proverb.CoreSpec.DeedLitmus
 import Proverb.CoreSpec.Pointers
 import Proverb.CoreSpec.Integers
 import Proverb.CoreSpec.Lists

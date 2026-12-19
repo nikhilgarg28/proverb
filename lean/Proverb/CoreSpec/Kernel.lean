@@ -106,17 +106,10 @@ end
 deriving instance DecidableEq for KTm, KTms, Shape, Fields
 deriving instance Inhabited for KTm, KTms, Shape, Fields
 
-/-- A logical type: a kernel type, the snapshot type of a runtime type, or
-a permission type. -/
+/-- A logical type: a kernel type or the snapshot type of a runtime type. -/
 inductive KTy where
   | ty (type : KTm)
   | snap (s : Shape)
-  | perm (name : String) (indices : KTms)
-  /-- A root permission type (`perm.root`). -/
-  | root (r : RootPerm)
-  /-- An opaque entry over a runtime type not yet known, whose snapshot is
-  a value of the model type `model` (`core.entry.held`). -/
-  | held (model : KTm)
   | none
   /-- A defined variable's type and value, `v : A := t` (`core.ctx`). -/
   | defined (type : KTy) (value : KTm)
@@ -167,11 +160,6 @@ end
 def KTy.key : KTy → String
   | .ty A => s!"(ty {A.key})"
   | .snap s => s!"(snap {s.key})"
-  | .perm n is => s!"(perm {keyName n}{is.key})"
-  | .root .abort => "(root abort)"
-  | .root .heap => "(root heap)"
-  | .root .globals => "(root globals)"
-  | .held m => s!"(held {m.key})"
   | .none => "(none)"
   | .defined A v => s!"(defined {A.key} {v.key})"
 
@@ -532,59 +520,41 @@ end
 def KTy.subst (σ : List (String × KTm)) : KTy → KTy
   | .ty A => .ty (A.subst σ)
   | .snap s => .snap (s.subst σ)
-  | .perm n is => .perm n (is.subst σ)
-  | .root r => .root r
-  | .held m => .held (m.subst σ)
   | .none => .none
   | .defined A v => .defined (A.subst σ) (v.subst σ)
 
 def KTy.instNames (σ : List (String × KTm)) (d : Nat) : KTy → KTy
   | .ty A => .ty (A.instNames σ d)
   | .snap s => .snap (s.instNames σ d)
-  | .perm n is => .perm n (is.instNames σ d)
-  | .root r => .root r
-  | .held m => .held (m.instNames σ d)
   | .none => .none
   | .defined A v => .defined (A.instNames σ d) (v.instNames σ d)
 
 def KTy.mapFree (f : Nat → Nat → KTm) (d : Nat) : KTy → KTy
   | .ty A => .ty (A.mapFree f d)
   | .snap s => .snap (s.mapFree f d)
-  | .perm n is => .perm n (is.mapFree f d)
-  | .root r => .root r
-  | .held m => .held (m.mapFree f d)
   | .none => .none
   | .defined A v => .defined (A.mapFree f d) (v.mapFree f d)
 
 def KTy.fill (σ : List (Nat × KTm)) : KTy → KTy
   | .ty A => .ty (A.fill σ)
   | .snap s => .snap (s.fill σ)
-  | .perm n is => .perm n (is.fill σ)
-  | .held m => .held (m.fill σ)
   | .defined A v => .defined (A.fill σ) (v.fill σ)
   | t => t
 
 def KTy.holes : KTy → List (Nat × Option String)
   | .ty A => A.holes
   | .snap s => s.holes
-  | .perm _ is => is.holes
-  | .held m => m.holes
   | .defined A v => A.holes ++ v.holes
   | _ => []
 
 def KTy.abstr (p : String → Bool) : KTy → StateM (List KTm) KTy
   | .ty A => return .ty (← A.abstr p)
   | .snap s => return .snap (← s.abstr p)
-  | .perm n is => return .perm n (← is.abstr p)
-  | .held m => return .held (← m.abstr p)
   | A => pure A
 
 def KTy.anyVar (p : String → Bool) : KTy → Bool
   | .ty A => A.anyVar p
   | .snap s => s.anyVar p
-  | .perm _ is => is.anyVar p
-  | .root _ => false
-  | .held m => m.anyVar p
   | .none => false
   | .defined A v => A.anyVar p || v.anyVar p
 
@@ -1346,28 +1316,15 @@ def modelName (a : String) : String := a ++ "::model"
 models (`logic.model`). -/
 def modelFnName (a : String) : String := a ++ "::model_of"
 
-/-- A permission record `perm Name(indices) { values; fields }`
-(`perm.record`): its indices with their types, its logical value fields,
-and its permission fields. A value's type may mention the indices; a
-permission field's type may mention the indices and the values. -/
-structure PermRecord where
-  name : String
-  /-- Declared `!Discard` (`perm.linear`). -/
-  linear : Bool := false
-  indices : List (String × KTm) := []
-  values : List (String × KTm) := []
-  fields : List (String × KTy) := []
-
 deriving instance BEq for CTy, NeedsParam, Proverb.CoreSpec.Bound, Proverb.CoreSpec.TyParam,
   Result, FnSig
 deriving instance BEq for TraitDecl
 
 /-- A library declaration bound to the prelude's of the same name by
 language item (`core.check.bound`), as elaboration lowered it: a logical
-type, a trusted rule, or a trait. -/
+type or a trait. -/
 inductive BoundDecl where
   | inductive (d : ProofKernel.Inductive)
-  | trusted (sig : FnSig KTm KTy)
   | trait (d : TraitDecl)
   deriving Inhabited
 
@@ -1394,12 +1351,7 @@ structure Program where
   /-- The type parameters of the function being checked, with their
   bounds. -/
   scope : List TyParam := []
-  /-- Permission types, with whether each is linear. -/
-  perms : List (String × Bool) := []
-  records : List PermRecord := []
   fns : List (String × FnSig KTm KTy) := []
-  /-- Trusted erased functions, with no body: the deed rules. -/
-  trusted : List (String × FnSig KTm KTy) := []
   /-- Erased functions that must have a body (RFC 0023). They call each
   other with no cycle (`fn.erase.body`). -/
   erasedFns : List (String × FnSig KTm KTy × Option (Stmt KTm KTy)) := []
@@ -1788,27 +1740,6 @@ def anyDefinition (skeleton : String) (n : Nat) : ProofKernel.Definition :=
     value := tele .lam (.constant "PUnit" [1]) n
     opaqueBody := true }
 
-/-- The type a logical trait value has as a variable of `L`
-(`core.any.held`): a permission type named by the skeleton of its trait
-value type, indexed by what the skeleton abstracts: the snapshot types of
-the abstracted types, then the abstracted terms. The skeleton does not
-change under substitution, so the type of an instance is the instance of
-the type. -/
-def anyLT (image : Ty → KTm) : Ty → Option KTy
-  | .any bs ls (.logical B) => do
-    let bound (b : String × List Ty) : StateT (List Ty) Option String :=
-      return s!"{b.1}<{", ".intercalate (← b.2.mapM (anySkeletonAt 1))}>"
-    let binderKey (b : List (String × List Ty) × Bool) : StateT (List Ty) Option String :=
-      return (if b.2 then "?Discard + " else "") ++ " + ".intercalate (← b.1.mapM bound)
-    let (binders, tys) ← (bs.mapM binderKey).run []
-    let binder (x : String) : Bool := x.startsWith "%any"
-    let ((ls, B), tms) := (do
-      let ls ← ls.mapM (KTy.abstr binder)
-      return (ls, ← B.abstr binder) : StateM (List KTm) (List KTy × KTy)).run []
-    some (.perm s!"Any#|{", ".intercalate binders}; {", ".intercalate (ls.map KTy.key)}| {B.key}"
-      (.ofList (tys.map image ++ tms)))
-  | _ => none
-
 /-! ## Array and slice contents (RFC 0031) -/
 
 /-- `List E`, the prelude's list (`Lists.listInductive`), the logical
@@ -1877,7 +1808,6 @@ def shapeOfTy (P : Program) : Nat → Ty → Option Shape
   | _, .tuple [] .. => some (.scalar unitTy)
   | _, .int w s _ => some (.scalar (intTy w s))
   | _, .logical (.ty A) => some (.scalar A)
-  | _, .logical (.perm _ _) => some (.scalar unitTy)
   | _, .param a => some (.scalar (.var a))
   | fuel + 1, .ptr T =>
     some (.scalar (.app (.const "Ptr" []) (Shape.asType (shapeOfTy P fuel T))))
@@ -1923,7 +1853,7 @@ def shapeOfTy (P : Program) : Nat → Ty → Option Shape
   | fuel + 1, .array T n => do
     let s ← shapeOfTy P fuel T
     some (.scalar (arrayTy (Shape.asType (some s)) (lenTm n)))
-  -- `core.any.held`: a logical trait value is seen as a permission is.
+  -- a logical trait value is a Phantom value: its snapshot is `()`.
   | _, .any _ _ (.logical _) => some (.scalar unitTy)
   -- `core.any.kernel`: the opaque constant of the skeleton, applied to the
   -- snapshot types of the parts it abstracts.
@@ -1943,8 +1873,6 @@ def modelOfTy (P : Program) : Nat → Ty → Option KTm
   | _, .tuple [] .. => some unitTy
   | _, .int _ s _ => some (c (if s then "Int" else "Nat"))
   | _, .logical (.ty A) => some A
-  -- a permission carries no value: its model is `()` (owner 2026-12-12)
-  | _, .logical (.perm ..) | _, .logical (.root _) => some unitTy
   | _, .param a => some (.var (modelName a))
   | fuel + 1, .named n ts _ => do
     -- a struct's own model, at its type arguments' snapshot and model
@@ -2093,42 +2021,6 @@ def scopeContext (P : Program) : List (String × KTy) :=
             .ty (t.dictTy (.var (modelName a.name)) (b.args.map (modelImage P))
               (assocs.map (.var ∘ modelName))))]
       | none => []
-
-/-- The type of a permission record at the given indices. -/
-def PermRecord.type (r : PermRecord) (indices : List KTm) : KTy :=
-  .perm r.name (.ofList indices)
-
-/-- The snapshot type of a permission record at the given indices: its
-logical values, each mentioning those before it as bound variables
-(`Shape`). -/
-def PermRecord.shape (r : PermRecord) (indices : List KTm) : Shape :=
-  let σ := (r.indices.map Prod.fst).zip indices
-  .record r.name (.ofList (r.values.mapIdx fun j e =>
-    let before := (r.values.take j).reverse.mapIdx fun i f => (f.1, KTm.bound i)
-    (e.1, .scalar ((e.2.instNames before 0).subst σ))))
-
-/-- The two erased functions a permission record's declaration gives
-(`fn.erase.generated`). `Name::new<; indices>(values; fields) -> (r, is)`
-consumes the permission fields and gives the record with a proof that its
-snapshot holds the values. `Name::open<; indices>(r) -> (fields)` consumes
-the record and gives its fields at the values of its snapshot. -/
-def PermRecord.fns (r : PermRecord) : List (String × FnSig KTm KTy) :=
-  let indices := r.indices.map fun e => KTm.var e.1
-  let shape := r.shape indices
-  let fromSnapshot := r.values.map fun e => (e.1, KTm.field (.var "r") e.1)
-  [(r.name ++ "::new",
-    { generic := r.indices.map fun e => (e.1, .ty e.2)
-      erased := true
-      needs := (r.values.map fun e => { name := e.1, ty := .ty e.2 }) ++
-        r.fields.map fun e => { name := e.1, ty := e.2, perm := true }
-      gives := [("r", r.type indices),
-        ("is", .ty (apps (.const "Eq" [1]) [.shapeTy shape, .var "r",
-          .record shape (.ofList (r.values.map fun e => .var e.1))]))] }),
-   (r.name ++ "::open",
-    { generic := r.indices.map fun e => (e.1, .ty e.2)
-      erased := true
-      needs := [{ name := "r", ty := r.type indices, perm := true }]
-      gives := r.fields.map fun e => (e.1, e.2.subst fromSnapshot) })]
 
 /-! ## Lowering to the kernel -/
 
@@ -2310,9 +2202,6 @@ def lowerTy (inds : List ProofKernel.Inductive) (L : List (String × KTy)) (name
     KTy → Except String KTerm
   | .ty A => lower inds L names bound A
   | .snap s => lowerShape inds L names bound s
-  | .perm n _ => throw s!"the permission type {n} is not a type of the kernel"
-  | .root _ => throw "a root permission type is not a type of the kernel"
-  | .held _ => throw "an opaque entry's type is not a type of the kernel"
   | .none => throw "a type that is not represented in the kernel logic"
   | .defined A _ => lowerTy inds L names bound A
 
@@ -2477,14 +2366,6 @@ def convertible (P : Program) (L : List (String × KTy)) (A B : KTy) : Except St
   let L := scopeContext P ++ L
   let (names, types) := telescope P.inductives L
   match A, B with
-  | .perm n is, .perm m js =>
-    unless n == m do throw "permission types of different names"
-    let is ← is.toList.mapM (lower P.inductives L names [])
-    let js ← js.toList.mapM (lower P.inductives L names [])
-    unless is.length == js.length do throw "permission types with different numbers of indices"
-    for (i, j) in is.zip js do sameTerm P types i j
-  | .root r, .root r' => unless r == r' do throw "different root permission types"
-  | .held m, .held m' => sameTerm P types (← lower P.inductives L names [] m) (← lower P.inductives L names [] m')
   | _, _ =>
     let a ← lowerTy P.inductives L names [] A
     let b ← lowerTy P.inductives L names [] B
@@ -2567,29 +2448,6 @@ def logic (P : Program) : Logic KTm KTy where
     match shapeOfTy P fuel T with
     | some s => .snap s
     | none => .none
-  isPerm
-    | .perm _ _ | .root _ | .held _ => true
-    | _ => false
-  isAbort
-    | .root .abort => true
-    | _ => false
-  isLinear
-    | .perm n _ =>
-      match P.records.find? (·.name == n) with
-      | some r => r.linear
-      | none => (P.perms.lookup n).getD true
-    -- an opaque entry may be a linear permission (`core.entry.held`)
-    | .held _ => true
-    | _ => false
-  anyLT T := anyLT (image P) (normTy P T)
-  permSnap
-    | .perm n is =>
-      match P.records.find? (·.name == n) with
-      | some r => .snap (r.shape is.toList)
-      | none => .snap (.scalar unitTy)
-    | .root _ => .snap (.scalar unitTy)
-    | .held m => .ty m
-    | _ => .none
   subst σ A := A.subst (typeModelTerms P (image P) σ.types σ.params ++ σ.terms)
   substTm σ t := t.subst (typeModelTerms P (image P) σ.types σ.params ++ σ.terms)
   mentionsFinal A := A.anyVar isFinal
@@ -2755,7 +2613,6 @@ def isCopyF (P : Program) : Nat → Ty → Bool
     | .tuple ts .. => ts.all (isCopyF P n)
     | .array e _ => isCopyF P n e
     | .any bs _ body => isCopyF (P.inAny bs) n body
-    | .logical (.perm ..) => false
     | .logical _ => true
     | .param x => (P.scope.find? (·.name == x)).any (·.copy)
     -- an abstract associated type, by its declaration (`gen.assoc.copy`)
@@ -2790,7 +2647,6 @@ def isPlainF (P : Program) : Nat → Ty → Bool
     | .tuple ts .. => ts.all (isPlainF P n)
     | .array e _ => isPlainF P n e
     | .any bs _ body => isPlainF (P.inAny bs) n body
-    | .logical (.perm ..) => false
     | .logical _ => true
     | .param x => (P.scope.find? (·.name == x)).any (·.copy)
     | .assoc I N _ _ => (P.traits.find? (·.name == I)).any (·.copyAssocs.contains N)
@@ -2822,10 +2678,6 @@ def isDiscardF (P : Program) : Nat → Ty → Bool
     | .tuple ts .. => ts.all (isDiscardF P n)
     | .array e _ => isDiscardF P n e
     | .any bs _ body => isDiscardF (P.inAny bs) n body
-    | .logical (.perm k _) =>
-      !(match P.records.find? (·.name == k) with
-        | some r => r.linear
-        | none => (P.perms.lookup k).getD true)
     | .param x => (P.scope.find? (·.name == x)).any (!·.maybeLinear)
     | .named nm args _ =>
       match P.structs.find? (·.name == nm), P.enums.find? (·.name == nm) with
@@ -2855,10 +2707,9 @@ def isLinearStruct (P : Program) : Ty → Bool
   | _ => false
 
 /-- Every signature of the program: its functions, the trusted erased
-functions, the functions permission records declare, and the erased
-functions with bodies. -/
+functions, and the erased functions with bodies. -/
 def Program.sigs (P : Program) : List (String × FnSig KTm KTy) :=
-  P.fns ++ P.trusted ++ P.records.flatMap PermRecord.fns ++ P.erasedFns.map fun e => (e.1, e.2.1)
+  P.fns ++ P.erasedFns.map fun e => (e.1, e.2.1)
 
 /-- A Phantom type (`types.class.phantom`): `()`, a
 logical type or a proof, `!`, a tuple or array of Phantom types, a type
@@ -2906,21 +2757,6 @@ def isSealedFrom (P : Program) (t : Ty) (m : Option String) : Bool :=
       | none => false
   | _ => false
 
-/-- A value of the type exists only in checking (`fn.erase.body`): a
-Phantom type, or a struct whose fields all are. -/
-partial def isErasable (P : Program) : Ty → Bool
-  | .logical _ | .tuple [] .. => true
-  | t@(.named n _ _) =>
-    isPhantom P t ||
-    match P.structs.find? (·.name == n) with
-    | some d => d.fields.all fun f => isErasable P f.2
-    | none => false
-  | t => isPhantom P t
-
-def isRoot (_ : Program) : KTy → Bool
-  | .root _ => true
-  | _ => false
-
 mutual
 /-- A runtime type determines its entry once it has no type parameter or
 associated type left (`core.entry.held`). -/
@@ -2936,54 +2772,16 @@ def typesKnown : List Ty → Bool
   | T :: Ts => tyKnown T && typesKnown Ts
 end
 
-/-- `core.entry.held`: a `needs` entry over the runtime type `T`, of type
-`held m` with `m` the model type of `T`, once `T` is replaced: a
-permission where `T` is a permission type, a logical value of the model
-type where `T` is known, and still opaque otherwise. -/
-def heldEntry (T : Ty) (n : NeedsParam KTy) : NeedsParam KTy × Option Ty :=
-  match T, n.ty with
-  | .logical A, _ => if A matches .perm .. | .root _ then ({ n with ty := A, perm := true }, none)
-    else ({ n with ty := A, perm := false }, none)
-  | T, .held m => if tyKnown T then ({ n with ty := .ty m, perm := false }, none)
-    else ({ n with perm := true }, some T)
-  | T, _ => (n, some T)
-
-/-- Instantiate one premise and its optional runtime subject together.
-Calls defer logical substitution until their indices are available.
-Trait members substitute the logical type and its post-state now. -/
-def instantiateNeed (ty : Ty → Ty) (lt : KTy → KTy) (n : NeedsParam KTy)
-    (subject : Option Ty) : NeedsParam KTy × Option Ty :=
-  let n := { n with ty := lt n.ty, after := n.after.map lt }
-  match subject with
-  | some T => heldEntry (ty T) n
-  | none => (n, none)
-
-/-- The parallel lists are the serialized representation. Only a premise
-that remains opaque carries its runtime subject into the new signature. -/
-private def instantiateNeeds (sig : FnSig KTm KTy) (ty : Ty → Ty) (lt : KTy → KTy) :
-    FnSig KTm KTy :=
-  let needs := sig.needs.map fun n => instantiateNeed ty lt n (sig.held.lookup n.name)
-  { sig with needs := needs.map (·.1), held := needs.filterMap fun (n, T) => T.map (n.name, ·) }
-
-/-- `sig` at a call's type arguments `types`, with each entry over a type
-not yet known settled where that type now is (`core.entry.held`); the call's
-substitution replaces the rest. -/
-def settleSig (P : Program) (sig : FnSig KTm KTy) (types : List Ty) : FnSig KTm KTy :=
-  let types := (sig.typeParams.map (·.name)).zip types
-  let σ := typeModelTerms P (image P) types sig.typeParams
-  let ty (T : Ty) : Ty := normTy P (T.subst types (KTm.subst σ) (KTy.subst σ))
-  instantiateNeeds sig ty id
-
 /-- A signature with type parameters replaced by types, and the logical
 variables of those parameters (their snapshot types and dictionaries) by
-terms, as in `StructDecl.fieldsAt`. An entry over a type not yet known is
-settled where the type now is (`core.entry.held`). -/
+terms, as in `StructDecl.fieldsAt`. -/
 def substSig (P : Program) (types : List (String × Ty)) (params : List TyParam)
     (sig : FnSig KTm KTy) (indices : List (String × KTm) := []) : FnSig KTm KTy :=
   let σ := typeModelTerms P (image P) types params ++ indices
   let ty (T : Ty) : Ty := normTy P (T.subst types (KTm.subst σ) (KTy.subst σ))
   let lt (A : KTy) : KTy := A.subst σ
-  { instantiateNeeds sig ty lt with
+  { sig with
+    needs := sig.needs.map fun n => { n with ty := lt n.ty }
     generic := sig.generic.map fun e => (e.1, lt e.2)
     params := sig.params.map fun q => (q.1, q.2.1, ty q.2.2)
     ret := match sig.ret with
@@ -3085,7 +2883,6 @@ def decls (P : Program) : Decls KTm KTy where
   sig
     | .fn f => P.sigs.lookup f
     | .member I ts m idx => memberSig P I ts m idx
-  settle := settleSig P
   implements T b := meets P T b = true
   copy T := isCopy P T = true
   plain T := isPlain P T = true
@@ -3111,8 +2908,7 @@ def decls (P : Program) : Decls KTm KTy where
     (d.ty, (logic P).const d.init)
   usize := P.usize
   complete _ := True
-  erasable T := isErasable P T = true
-  root A := isRoot P A = true
+  erasable T := isPhantom P T = true
   sealedFrom T m := isSealedFrom P T m = true
   phantom T := isPhantom P T = true
   norm := normTy P
@@ -3134,8 +2930,7 @@ def oracle (P : Program) : Oracle KTm KTy where
   destructible _ := true
   linear := isLinearStruct P
   complete _ := true
-  erasable := isErasable P
-  root := isRoot P
+  erasable := isPhantom P
   sealedFrom := isSealedFrom P
   phantom := isPhantom P
   norm := normTy P
@@ -3237,7 +3032,6 @@ So an implementation may write its contract with logic fns unfolded
 def entriesConvert (P : Program) (sig other : FnSig KTm KTy)
     (lead : List (String × KTy) := []) : Bool := Id.run do
   let K := logic P
-  let entry (x : String) (A : KTy) := (x, if K.isPerm A then K.permSnap A else A)
   let conv (L : List (String × KTy)) (A B : KTy) := accepted (convertible P L A B)
   unless sig.generic.length == other.generic.length && sig.needs.length == other.needs.length
       && sig.gives.length == other.gives.length do
@@ -3255,8 +3049,8 @@ def entriesConvert (P : Program) (sig other : FnSig KTm KTy)
     L := L ++ [(q.1, K.snap q.2.2)]
     rename := (r.1, .var q.1) :: rename
   for (n, m) in sig.needs.zip other.needs do
-    unless n.mode == m.mode && n.perm == m.perm && conv L n.ty (m.ty.subst rename) do return false
-    L := L ++ [entry n.name n.ty]
+    unless conv L n.ty (m.ty.subst rename) do return false
+    L := L ++ [(n.name, n.ty)]
     rename := (m.name, .var n.name) :: rename
   if let .owned T := sig.ret then
     L := L ++ [(sig.result, K.snap T)]
@@ -3267,7 +3061,7 @@ def entriesConvert (P : Program) (sig other : FnSig KTm KTy)
       rename := (finalName r.1, .var (finalName q.1)) :: rename
   for (g, h) in sig.gives.zip other.gives do
     unless conv L g.2 (h.2.subst rename) do return false
-    L := L ++ [entry g.1 g.2]
+    L := L ++ [g]
     rename := (h.1, .var g.1) :: rename
   return true
 
@@ -3566,7 +3360,7 @@ def rvalTys : RVal KTm KTy → List Ty
 partial def stmtTys : Stmt KTm KTy → List Ty
   | .var _ T s => T :: stmtTys s
   | .assign _ r s => rvalTys r ++ stmtTys s
-  | .letE _ _ _ s | .bind _ _ s | .take _ _ s | .put _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s
+  | .letE _ _ _ s | .bind _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s
   | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s | .hold _ _ _ _ s
   | .release _ _ s => stmtTys s
   | .holdCall _ f _ _ _ _ s | .enter _ f _ _ _ _ s => targetTys f ++ stmtTys s
@@ -3574,7 +3368,6 @@ partial def stmtTys : Stmt KTm KTy → List Ty
   | .casePlace _ _ _ arms => arms.flatMap fun a => stmtTys a.2
   | .join _ _ _ b s | .loop _ _ _ _ _ _ b s => stmtTys b ++ stmtTys s
   | .openAny _ T _ _ b => T :: stmtTys b
-  | .anyHold _ T Cs _ _ s => T :: Cs ++ stmtTys s
   | _ => []
 
 def sigTys (sig : FnSig KTm KTy) : List Ty :=
@@ -3606,42 +3399,12 @@ def Program.prepareTypes (P : Program) : Chk Program := do
       if acc.any (·.name == anyConst skeleton) || P.definitions.any (·.name == anyConst skeleton) then acc
       else acc ++ [anyDefinition skeleton holes.length]
     | none => acc
-  -- a logical trait value type is a permission type of `L` (`core.any.held`),
-  -- linear exactly when its body is
-  let held := nodes.foldl (init := ([] : List (String × Bool))) fun acc T =>
-    match normTy P T, anyLT (image P) (normTy P T) with
-    | .any _ _ (.logical B), some (.perm n _) =>
-      if acc.any (·.1 == n) || P.perms.any (·.1 == n) then acc
-      else acc ++ [(n, match B with
-        | .perm k _ => match P.records.find? (·.name == k) with
-          | some r => r.linear
-          | none => (P.perms.lookup k).getD true
-        | _ => false)]
-    | _, _ => acc
-  return { P with definitions := P.definitions ++ defs, perms := P.perms ++ held }
-
-/-- A signature's binders in order: its logical arguments, its `needs`,
-its `gives`. -/
-def sigBinders (s : FnSig KTm KTy) : List String :=
-  s.generic.map (·.1) ++ s.needs.map (·.name) ++ s.gives.map (·.1)
-
-/-- `s` with its binders renamed, in order, to `names`, and every mention
-of one renamed with it. -/
-def sigRenamed (s : FnSig KTm KTy) (names : List String) : FnSig KTm KTy :=
-  let σ := ((sigBinders s).zip names).map fun (x, y) => (x, KTm.var y)
-  let g := s.generic.length
-  let n := s.needs.length
-  { s with
-    generic := (s.generic.zip names).map fun ((_, t), y) => (y, t.subst σ)
-    needs := (s.needs.zip (names.drop g)).map fun (p, y) =>
-      { p with name := y, ty := p.ty.subst σ, after := p.after.map (·.subst σ) }
-    gives := (s.gives.zip (names.drop (g + n))).map fun ((_, t), y) => (y, t.subst σ) }
+  return { P with definitions := P.definitions ++ defs }
 
 /-- Each library declaration bound to a prelude declaration is that
 declaration exactly (`core.check.bound`): an inductive type with the same
-parameters, type, and constructors with their names and types; a trusted
-rule with the same signature up to the names of its binders; a trait with
-the same interface, parameters, indices, associated types, supertraits and
+parameters, type, and constructors with their names and types; a trait
+with the same interface, parameters, indices, associated types, supertraits and
 members. The prelude's is the one the program uses; the library's is its
 readable source, and nothing of it is trusted. -/
 def Program.boundOk (P : Program) : Chk Unit := do
@@ -3650,31 +3413,12 @@ def Program.boundOk (P : Program) : Chk Unit := do
       | .inductive d => match P.inductives.find? (fun (i : ProofKernel.Inductive) => i.name == name) with
         | some i => (Lean.toJson i).compress == (Lean.toJson d).compress
         | none => false
-      | .trusted s => match P.trusted.lookup name with
-        | some t => (sigBinders s).length == (sigBinders t).length && sigRenamed s (sigBinders t) == t
-        | none => false
       | .trait d => match P.traits.find? (fun (t : TraitDecl) => t.name == name) with
         | some t => d == t
         | none => false
     unless same do
       throw { decl := name, rule := "core.check.bound",
               detail := "the library's declaration is not the prelude's" }
-
-/-- The serialized held rows describe exactly the opaque premises.
-A row cannot change an ordinary term or permission at a call site. -/
-def heldRowsOk (sig : FnSig KTm KTy) : Bool :=
-  let opaqueEntries := sig.needs.filter fun n => n.ty matches .held _
-  sig.held.length == opaqueEntries.length &&
-    opaqueEntries.all fun n =>
-      n.perm && n.after.isNone && (sig.needs.filter (·.name == n.name)).length == 1 &&
-      match n.ty, sig.held.lookup n.name with
-      | .held (.var m), some T =>
-        let describes (a : String) := m == a || m == modelName a
-        match T with
-        | .param a => describes a
-        | .assoc I N (.param a :: _) _ => describes (assocName a I N)
-        | _ => false
-      | _, _ => false
 
 /-- The conservative by-value fragment of `core.check.foreign`. A
 recursive path cannot describe a finite by-value layout. -/
@@ -3744,9 +3488,6 @@ def Program.check (P : Program) : Chk Unit := do
     if seen.contains name then
       throw { decl := name, rule := "core.syntax.functions", detail := "duplicate function signature" }
     seen := seen.insert name
-  for (name, sig) in P.sigs ++ P.traits.flatMap (·.members) do
-    unless heldRowsOk sig do
-      throw { decl := name, rule := "core.syntax.functions", detail := "the held types do not match the opaque premises" }
   let mut bodies : Std.HashSet String := {}
   for (name, _) in P.bodies do
     if bodies.contains name then
@@ -3842,7 +3583,7 @@ def Program.check (P : Program) : Chk Unit := do
         [KTm.var a.name, .var (modelName a.name), .var (modelFnName a.name)]
       unless accepted (Kernel.check P' [("s", .snap s)] (apps (c o.fn) (args ++ [.var "s"])) (.ty o.ty)) do
         fail "the model definition does not read the struct's snapshot into its model type"
-  for (name, sig) in P.fns ++ P.trusted ++ (P.erasedFns.map fun e => (e.1, e.2.1)) do
+  for (name, sig) in P.fns ++ (P.erasedFns.map fun e => (e.1, e.2.1)) do
     checkTupleSignature P name sig
   -- `core.check.logical-results`: the logical results are among the gives
   for (name, sig) in P.fns do

@@ -14,8 +14,8 @@
 use super::context::RProj;
 use super::terms::{ShapeId, ShapeView, Terms, TmId, View, mk};
 use super::{
-    Bound, Callee, Const, EnumDecl, Integer, Len, LogicalTy, Mode, NeedsParam, PermRecord, Program,
-    Shape, StructDecl, Tm, Ty, TyParam,
+    Bound, Callee, Const, EnumDecl, Integer, Len, LogicalTy, Program, Shape, StructDecl, Tm, Ty,
+    TyParam,
 };
 use crate::layered::LayeredVec;
 use crate::proof_kernel::{CheckedLogicEnv, Definition, Inductive, Term};
@@ -574,14 +574,6 @@ impl LogicalTy {
             LogicalTy::Snap { s: shape } => LogicalTy::Snap {
                 s: shape.subst(st, s),
             },
-            LogicalTy::Perm { name, indices } => LogicalTy::Perm {
-                name: name.clone(),
-                indices: indices.iter().map(|t| t.subst(st, s)).collect(),
-            },
-            LogicalTy::Root { r } => LogicalTy::Root { r: *r },
-            LogicalTy::Held { model } => LogicalTy::Held {
-                model: model.subst(st, s),
-            },
             LogicalTy::None => LogicalTy::None,
             LogicalTy::Defined { r#type, value } => LogicalTy::Defined {
                 r#type: std::sync::Arc::new(r#type.subst(st, s)),
@@ -606,18 +598,11 @@ impl LogicalTy {
             LogicalTy::Snap { s } => LogicalTy::Snap {
                 s: map_free_shape(st, *s, d, f),
             },
-            LogicalTy::Perm { name, indices } => LogicalTy::Perm {
-                name: name.clone(),
-                indices: indices.iter().map(|t| map_free(st, *t, d, f)).collect(),
-            },
-            LogicalTy::Held { model } => LogicalTy::Held {
-                model: map_free(st, *model, d, f),
-            },
             LogicalTy::Defined { r#type, value } => LogicalTy::Defined {
                 r#type: std::sync::Arc::new(r#type.map_free(st, d, f)),
                 value: map_free(st, *value, d, f),
             },
-            LogicalTy::Root { .. } | LogicalTy::None => self.clone(),
+            LogicalTy::None => self.clone(),
         }
     }
 
@@ -625,9 +610,6 @@ impl LogicalTy {
         match self {
             LogicalTy::Ty { r#type } => r#type.any_var(st, p),
             LogicalTy::Snap { s } => s.any_var(st, p),
-            LogicalTy::Perm { indices, .. } => indices.iter().any(|t| t.any_var(st, p)),
-            LogicalTy::Root { .. } => false,
-            LogicalTy::Held { model } => model.any_var(st, p),
             LogicalTy::None => false,
             LogicalTy::Defined { r#type, value } => r#type.any_var(st, p) || value.any_var(st, p),
         }
@@ -640,16 +622,9 @@ impl LogicalTy {
                 r#type: r#type.fill(st, fs),
             },
             LogicalTy::Snap { s } => LogicalTy::Snap { s: s.fill(st, fs) },
-            LogicalTy::Perm { name, indices } => LogicalTy::Perm {
-                name: name.clone(),
-                indices: indices.iter().map(|t| t.fill(st, fs)).collect(),
-            },
             LogicalTy::Defined { r#type, value } => LogicalTy::Defined {
                 r#type: std::sync::Arc::new(r#type.fill(st, fs)),
                 value: value.fill(st, fs),
-            },
-            LogicalTy::Held { model } => LogicalTy::Held {
-                model: model.fill(st, fs),
             },
             t => t.clone(),
         }
@@ -660,8 +635,6 @@ impl LogicalTy {
         match self {
             LogicalTy::Ty { r#type } => r#type.holes(st),
             LogicalTy::Snap { s } => TmId(s.0).holes(st),
-            LogicalTy::Perm { indices, .. } => indices.iter().flat_map(|t| t.holes(st)).collect(),
-            LogicalTy::Held { model } => model.holes(st),
             LogicalTy::Defined { r#type, value } => {
                 let mut out = r#type.holes(st);
                 out.extend(value.holes(st));
@@ -1313,10 +1286,6 @@ fn copy_fuel(c: &Classes, fuel: u32, t: &Ty) -> bool {
         | Ty::ExternFn { .. } => true,
         Ty::Tuple { elems, .. } => elems.iter().all(copy),
         Ty::Array { elem, .. } => copy(&elem),
-        // a proof or logical value holds nothing; a permission is not Copy
-        Ty::Logical {
-            ty: LogicalTy::Perm { .. },
-        } => false,
         Ty::Logical { .. } => true,
         Ty::Param { name } => c.param_copy(&name),
         // an abstract associated type, by its declaration (`gen.assoc.copy`)
@@ -1375,9 +1344,6 @@ fn plain_fuel(c: &Classes, fuel: u32, t: &Ty) -> bool {
         | Ty::Never => true,
         Ty::Tuple { elems, .. } => elems.iter().all(plain),
         Ty::Array { elem, .. } => plain(&elem),
-        Ty::Logical {
-            ty: LogicalTy::Perm { .. },
-        } => false,
         Ty::Logical { .. } => true,
         Ty::Param { name } => c.param_copy(&name),
         Ty::Assoc { r#trait, name, .. } => c.traits.copy_assoc(&r#trait, &name),
@@ -2322,7 +2288,7 @@ impl<'p> Kernel<'p> {
         env: Result<CheckedLogicEnv, Unadmitted>,
     ) -> Kernel<'p> {
         let mut functions = Callables::default();
-        for (index, (name, sig)) in program.fns.iter().chain(&program.trusted).enumerate() {
+        for (index, (name, sig)) in program.fns.iter().enumerate() {
             // Preserve first-match behavior during provisional search.
             functions.entry(name.as_str()).or_insert((index, sig));
         }
@@ -2498,39 +2464,6 @@ impl<'p> Kernel<'p> {
         self.impls().norm_ty(st, t)
     }
 
-    /// `sig` at a call's type arguments `types`, with each entry over a
-    /// type not yet known settled where that type now is
-    /// (`core.entry.held`); the call's substitution replaces the rest.
-    pub fn settle_sig(&self, st: &mut Store, sig: &super::FnSig, types: &[Ty]) -> super::FnSig {
-        if sig.held.is_empty() {
-            return sig.clone();
-        }
-        let types: Vec<(String, Ty)> = sig
-            .type_params
-            .iter()
-            .map(|p| p.name.clone())
-            .zip(types.iter().cloned())
-            .collect();
-        let s = self.type_terms(
-            st,
-            &|st, t| self.image(st, t),
-            &types,
-            &sig.type_params,
-            true,
-        );
-        let mut out = sig.clone();
-        instantiate_needs(
-            st,
-            &mut out,
-            |st, t| {
-                let u = t.subst(st, &types, &s);
-                self.norm_ty(st, &u)
-            },
-            None,
-        );
-        out
-    }
-
     /// A signature with type parameters replaced by types, their logical
     /// variables by terms, and the variables `indices` names by its terms
     /// (`Kernel.substSig`).
@@ -2559,7 +2492,9 @@ impl<'p> Kernel<'p> {
             .iter()
             .map(|(x, (m, t))| (x.clone(), (*m, ty(st, t))))
             .collect();
-        instantiate_needs(st, &mut out, ty, Some(&s));
+        for n in &mut out.needs {
+            n.ty = n.ty.subst(st, &s);
+        }
         out.ret = match &sig.ret {
             super::FnResult::Owned { ty: t } => super::FnResult::Owned { ty: ty(st, t) },
             super::FnResult::Places { components } => super::FnResult::Places {
@@ -2811,12 +2746,6 @@ impl<'p> Kernel<'p> {
             Ty::Logical {
                 ty: LogicalTy::Ty { r#type },
             } => scalar(st, *r#type),
-            Ty::Logical {
-                ty: LogicalTy::Perm { .. },
-            } => {
-                let u = unit_ty(st);
-                scalar(st, u)
-            }
             Ty::Param { name } => {
                 let v = mk::var(st, name);
                 scalar(st, v)
@@ -2969,10 +2898,6 @@ impl<'p> Kernel<'p> {
             Ty::Logical {
                 ty: LogicalTy::Ty { r#type },
             } => Some(*r#type),
-            // a permission carries no value: its model is `()`
-            Ty::Logical {
-                ty: LogicalTy::Perm { .. } | LogicalTy::Root { .. },
-            } => Some(unit_ty(st)),
             Ty::Param { name } => Some(mk::var(st, &model_name(name))),
             Ty::Named { name, args, .. } if fuel > 0 => {
                 // a struct's own model, at its type arguments' snapshot and
@@ -3434,54 +3359,8 @@ impl<'p> Kernel<'p> {
         a: &LogicalTy,
         b: &LogicalTy,
     ) -> Result<(), String> {
-        if let (LogicalTy::Root { r }, LogicalTy::Root { r: s }) = (a, b) {
-            if r != s {
-                return Err("different root permission types".into());
-            }
-            return Ok(());
-        }
         let inds = &self.program.inductives;
         self.under(st, l, |l, names, ids, env| match (a, b) {
-            (
-                LogicalTy::Perm {
-                    name: n,
-                    indices: is,
-                },
-                LogicalTy::Perm {
-                    name: m,
-                    indices: js,
-                },
-            ) => {
-                if n != m {
-                    return Err("permission types of different names".into());
-                }
-                let is = is
-                    .iter()
-                    .map(|t| lower(env.store(), inds, l, names, &[], *t))
-                    .collect::<Result<Vec<_>, _>>()?;
-                let js = js
-                    .iter()
-                    .map(|t| lower(env.store(), inds, l, names, &[], *t))
-                    .collect::<Result<Vec<_>, _>>()?;
-                if is.len() != js.len() {
-                    return Err("permission types with different numbers of indices".into());
-                }
-                for (i, j) in is.iter().zip(&js) {
-                    if i != j && !env.equal_here(i, j)? {
-                        return Err("the indices differ".into());
-                    }
-                }
-                Ok(())
-            }
-            (LogicalTy::Held { model: a }, LogicalTy::Held { model: b }) => {
-                let a = lower(env.store(), inds, l, names, &[], *a)?;
-                let b = lower(env.store(), inds, l, names, &[], *b)?;
-                if a == b || env.equal_here(&a, &b)? {
-                    Ok(())
-                } else {
-                    Err("opaque entries over different types".into())
-                }
-            }
             (LogicalTy::Ty { r#type: a }, LogicalTy::Ty { r#type: b }) => {
                 let a = interned(ids, env, inds, l, names, *a)?;
                 let b = interned(ids, env, inds, l, names, *b)?;
@@ -3712,66 +3591,6 @@ impl<'p> Kernel<'p> {
         match self.shape_of_ty(st, t) {
             Some(s) => LogicalTy::Snap { s },
             None => LogicalTy::None,
-        }
-    }
-
-    pub fn is_perm(&self, a: &LogicalTy) -> bool {
-        matches!(
-            a,
-            LogicalTy::Perm { .. } | LogicalTy::Root { .. } | LogicalTy::Held { .. }
-        )
-    }
-
-    /// The root permission type `Abort`, which `abort` borrows
-    /// (`core.check.abort`).
-    pub fn is_abort(&self, a: &LogicalTy) -> bool {
-        matches!(
-            a,
-            LogicalTy::Root {
-                r: crate::chapter13::RootPerm::Abort
-            }
-        )
-    }
-
-    pub fn is_linear(&self, a: &LogicalTy) -> bool {
-        match a {
-            LogicalTy::Perm { name, .. } => match self.record(name) {
-                Some(r) => r.linear,
-                None => lookup(&self.program.perms, name.as_str())
-                    .copied()
-                    .unwrap_or(true),
-            },
-            // an opaque entry may be a linear permission (`core.entry.held`)
-            LogicalTy::Held { .. } => true,
-            _ => false,
-        }
-    }
-
-    fn record(&self, name: &str) -> Option<&PermRecord> {
-        self.program.records.iter().find(|r| r.name == name)
-    }
-
-    pub fn perm_snap(&self, st: &mut Store, a: &LogicalTy) -> LogicalTy {
-        match a {
-            LogicalTy::Perm { name, indices } => match self.record(name) {
-                Some(r) => LogicalTy::Snap {
-                    s: record_shape(st, r, indices),
-                },
-                None => {
-                    let u = unit_ty(st);
-                    LogicalTy::Snap {
-                        s: mk::scalar(st, u),
-                    }
-                }
-            },
-            LogicalTy::Root { .. } => {
-                let u = unit_ty(st);
-                LogicalTy::Snap {
-                    s: mk::scalar(st, u),
-                }
-            }
-            LogicalTy::Held { model } => LogicalTy::Ty { r#type: *model },
-            _ => LogicalTy::None,
         }
     }
 
@@ -4349,9 +4168,7 @@ impl<'p> Kernel<'p> {
         indices
     }
 
-    /// Every signature of the program: its functions, the trusted erased
-    /// functions, the functions permission records declare, and the erased
-    /// functions with bodies (`Kernel.Program.sigs`).
+    /// Ordinary and erased signatures in `Kernel.Program.sigs` order.
     pub fn sig(&self, st: &mut Store, f: &Callee) -> Option<super::FnSig> {
         let g = match f {
             Callee::Fn { g } => g,
@@ -4376,13 +4193,6 @@ impl<'p> Kernel<'p> {
             }
             return Some(s.clone());
         }
-        for r in &self.program.records {
-            for (name, s) in record_fns(st, r) {
-                if &name == g {
-                    return Some(s);
-                }
-            }
-        }
         self.program
             .erased_fns
             .iter()
@@ -4390,32 +4200,10 @@ impl<'p> Kernel<'p> {
             .map(|e| e.1.0.clone())
     }
 
-    /// A value of the type exists only in checking (`fn.erase.body`): a
-    /// logical type, `()`, or a struct whose fields all are.
     /// A type an erased function may take, give or hold (`fn.erase`):
-    /// `Phantom` (which covers logical types) or, until the permission
-    /// category goes (RFC 0080 slice 5), a struct of such fields.
+    /// `Phantom`, which covers logical types.
     pub fn erasable(&self, st: &mut Store, t: &Ty) -> bool {
-        self.phantom(st, t) || self.erasable_record(t)
-    }
-
-    fn erasable_record(&self, t: &Ty) -> bool {
-        match t {
-            Ty::Logical { .. } => true,
-            Ty::Tuple { elems, .. } => elems.is_empty(),
-            Ty::Named { name, .. } => self
-                .program
-                .structs
-                .iter()
-                .find(|d| &d.name == name)
-                .is_some_and(|d| d.fields.iter().all(|f| self.erasable_record(&f.1))),
-            _ => false,
-        }
-    }
-
-    /// A root permission type (`perm.root`).
-    pub fn root(&self, a: &LogicalTy) -> bool {
-        matches!(a, LogicalTy::Root { .. })
+        self.phantom(st, t)
     }
 
     /// `Classes::copy` under the type parameters in scope.
@@ -4490,7 +4278,6 @@ impl<'p> Kernel<'p> {
             Ty::Any { binders, body, .. } => self
                 .scoped(super::any::in_any(&self.scope, &binders))
                 .discard(st, n, &body),
-            Ty::Logical { ty } if matches!(ty, LogicalTy::Perm { .. }) => !self.is_linear(&ty),
             Ty::Param { name } => self.scope.iter().any(|q| q.name == name && !q.maybe_linear),
             Ty::Named { name, args, .. } => {
                 let sigma = |ps: &[TyParam]| {
@@ -4613,130 +4400,6 @@ impl<'p> Kernel<'p> {
     pub fn complete(&self, _t: &Ty) -> bool {
         true
     }
-}
-
-/// The snapshot type of a permission record at the given indices: its
-/// logical values, each mentioning those before it as bound variables
-/// (`PermRecord.shape`).
-fn record_shape(st: &mut Store, r: &PermRecord, indices: &[Tm]) -> Shape {
-    let s: Vec<(String, Tm)> = r
-        .indices
-        .iter()
-        .map(|e| e.0.clone())
-        .zip(indices.iter().cloned())
-        .collect();
-    let fields: Vec<(String, Shape)> = r
-        .values
-        .iter()
-        .enumerate()
-        .map(|(j, (f, t))| {
-            let before: Vec<_> = r.values[..j]
-                .iter()
-                .rev()
-                .enumerate()
-                .map(|(i, (g, _))| (st.sym(g), i as u32))
-                .collect();
-            let t = super::terms::bind_names(st, *t, &before, 0);
-            let t = t.subst(st, &s);
-            (f.clone(), mk::scalar(st, t))
-        })
-        .collect();
-    mk::record_shape(st, &r.name, &fields)
-}
-
-/// An erased function's signature with no runtime parameters and the
-/// result `()`.
-fn erased_sig(
-    generic: Vec<(String, LogicalTy)>,
-    needs: Vec<NeedsParam>,
-    gives: Vec<(String, LogicalTy)>,
-) -> super::FnSig {
-    super::FnSig {
-        type_params: vec![],
-        generic,
-        params: vec![],
-        needs,
-        ret: super::FnResult::Owned { ty: Ty::unit() },
-        result: "result".into(),
-        gives,
-        results: 0,
-        scope_enter: None,
-        scope_exit: false,
-        c_abi: false,
-        drop_def: false,
-        erased: true,
-        intrinsic: None,
-        closed: vec![],
-        held: vec![],
-        module: None,
-    }
-}
-
-/// The two erased functions a permission record's declaration gives
-/// (`fn.erase.generated`).
-pub(super) fn record_fns(st: &mut Store, r: &PermRecord) -> Vec<(String, super::FnSig)> {
-    let indices: Vec<Tm> = r.indices.iter().map(|e| mk::var(st, &e.0)).collect();
-    let shape = record_shape(st, r, &indices);
-    let ty = LogicalTy::Perm {
-        name: r.name.clone(),
-        indices: indices.clone(),
-    };
-    let rv = mk::var(st, "r");
-    let from_snapshot: Vec<(String, Tm)> = r
-        .values
-        .iter()
-        .map(|e| (e.0.clone(), mk::field(st, rv, &e.0)))
-        .collect();
-    let generic: Vec<(String, LogicalTy)> = r
-        .indices
-        .iter()
-        .map(|e| (e.0.clone(), LogicalTy::Ty { r#type: e.1 }))
-        .collect();
-    let term = |name: &str, ty: LogicalTy| NeedsParam {
-        name: name.into(),
-        mode: Mode::Val,
-        ty,
-        perm: false,
-        after: None,
-    };
-    let perm = |name: &str, ty: LogicalTy| NeedsParam {
-        name: name.into(),
-        mode: Mode::Val,
-        ty,
-        perm: true,
-        after: None,
-    };
-    let values: Vec<Tm> = r.values.iter().map(|e| mk::var(st, &e.0)).collect();
-    let snapshot = mk::record(st, shape, &values);
-    let shape_ty = mk::shape_ty(st, shape);
-    let eq_ty = c(st, "Eq", &[1]);
-    let is = apps(st, eq_ty, [shape_ty, rv, snapshot]);
-    let opened: Vec<(String, LogicalTy)> = r
-        .fields
-        .iter()
-        .map(|e| (e.0.clone(), e.1.subst(st, &from_snapshot)))
-        .collect();
-    vec![
-        (
-            format!("{}::new", r.name),
-            erased_sig(
-                generic.clone(),
-                r.values
-                    .iter()
-                    .map(|e| term(&e.0, LogicalTy::Ty { r#type: e.1 }))
-                    .chain(r.fields.iter().map(|e| perm(&e.0, e.1.clone())))
-                    .collect(),
-                vec![
-                    ("r".into(), ty.clone()),
-                    ("is".into(), LogicalTy::Ty { r#type: is }),
-                ],
-            ),
-        ),
-        (
-            format!("{}::open", r.name),
-            erased_sig(generic, vec![perm("r", ty)], opened),
-        ),
-    ]
 }
 
 // ---------------------------------------------------------------------------
@@ -5482,15 +5145,6 @@ impl Lo<'_> {
         match a {
             LogicalTy::Ty { r#type } => self.tm(bound, *r#type),
             LogicalTy::Snap { s } => self.shape(bound, *s),
-            LogicalTy::Perm { name, .. } => Err(format!(
-                "the permission type {name} is not a type of the kernel"
-            )),
-            LogicalTy::Root { .. } => {
-                Err("a root permission type is not a type of the kernel".into())
-            }
-            LogicalTy::Held { .. } => {
-                Err("an opaque entry's type is not a type of the kernel".into())
-            }
             LogicalTy::None => Err("a type that is not represented in the kernel logic".into()),
             LogicalTy::Defined { r#type, .. } => self.ty(bound, r#type),
         }
@@ -5791,67 +5445,6 @@ pub fn positional(st: &mut Store, name: &str, shapes: Vec<Shape>) -> Shape {
         .map(|(i, s)| (i.to_string(), super::terms::shift_shape(st, s, i as u32)))
         .collect();
     mk::record_shape(st, name, &fields)
-}
-
-/// A type with no type parameter and no associated type left: what an
-/// entry over it is is known (`core.entry.held`).
-fn ty_known(t: &Ty) -> bool {
-    match t {
-        Ty::Param { .. } | Ty::Assoc { .. } => false,
-        Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => ty_known(t),
-        Ty::Tuple { elems: ts, .. } | Ty::Named { args: ts, .. } => ts.iter().all(ty_known),
-        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
-            ty_known(ret) && params.iter().all(ty_known)
-        }
-        _ => true,
-    }
-}
-
-/// Instantiate each need together with its optional runtime subject.
-/// Direct calls defer logical substitution until their indices are known.
-/// Member signatures substitute both the input and the mutable post-state.
-fn instantiate_needs(
-    st: &mut Store,
-    sig: &mut super::FnSig,
-    ty: impl Fn(&mut Store, &Ty) -> Ty,
-    logical: Option<&[(String, Tm)]>,
-) {
-    let held = std::mem::take(&mut sig.held);
-    for n in &mut sig.needs {
-        if let Some(s) = logical {
-            n.ty = n.ty.subst(st, s);
-            n.after = n.after.as_ref().map(|a| a.subst(st, s));
-        }
-        if let Some(t) = lookup(&held, n.name.as_str())
-            && let Some(subject) = held_entry(ty(st, t), n)
-        {
-            sig.held.push((n.name.clone(), subject));
-        }
-    }
-}
-
-/// `core.entry.held`: a `needs` entry over the runtime type `t`, of type
-/// `held m` with `m` the model type of `t`, once `t` is replaced: a
-/// permission where `t` is a permission type, a logical value of the model
-/// type where `t` is known, and still opaque, with its type, otherwise.
-fn held_entry(t: Ty, n: &mut NeedsParam) -> Option<Ty> {
-    match (t, &n.ty) {
-        (Ty::Logical { ty }, _) => {
-            n.perm = matches!(ty, LogicalTy::Perm { .. } | LogicalTy::Root { .. });
-            n.ty = ty;
-            None
-        }
-        (t, LogicalTy::Held { model }) if ty_known(&t) => {
-            n.ty = LogicalTy::Ty { r#type: *model };
-            n.perm = false;
-            None
-        }
-        (t, LogicalTy::Held { .. }) => {
-            n.perm = true;
-            Some(t)
-        }
-        (t, _) => Some(t),
-    }
 }
 
 /// The variables a case arm binds over a payload of `n` components, the

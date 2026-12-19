@@ -2555,7 +2555,7 @@ fn a_charter_proof_erases_after_specialization() {
     }
     // Equal contents do not identify two distinct assets.
     for (bad, message) in [
-        (source.replace("observe<R>(at,", "let (other, _unused) = Deed<R>::create(R::empty(), R::valid_empty());\n    observe<R>(other,"), "the permission does not have the required type"),
+        (source.replace("observe(at,", "let (other, _unused) = Deed::create(R::empty(), R::valid_empty());\n    observe(other,"), "expected `Deed<R, other,"),
         (source.replace("prove(R::valid(R::empty())) by valid", "prove(false) by valid"), "the term does not have the expected logical type"),
     ] {
         w.write("src/main.prvb", bad);
@@ -3103,20 +3103,20 @@ fn deed_records_cross_crates_with_declared_field_visibility() {
 #[derive(!Discard)]
 pub struct Packet {
     place: Address<Piece>,
-    deed: Inventory<Piece>(place, Piece::empty()),
+    stake: Piece,
+    deed: Inventory<Piece, place, stake>,
     value: u32,
 }
 
 pub fn new(value: u32) -> Packet {
-    let (place, deed) = Inventory<Piece>::create(Piece::empty(), Piece::valid_empty());
-    let packet = Packet { place, deed, value };
+    let (place, deed) = Inventory::create(Piece::empty(), Piece::valid_empty());
+    let packet = Packet { place, stake: Piece::empty(), deed, value };
     packet
 }
 
 pub fn read(packet: Packet) -> u32 {
-    let Packet { place, deed, value } = packet;
-    let permission: Inventory<Piece>(place, Piece::empty()) = deed;
-    let valid = Inventory<Piece>::validate(&permission);
+    let Packet { place, stake, deed, value } = packet;
+    let valid = Inventory::validate(&deed);
     value
 }"#,
     );
@@ -3137,7 +3137,7 @@ fn main() -> u32 {
 
     let unpacked = client.replace(
         "    read(output)",
-        "    let Renamed { place, deed, value } = output;\n    value",
+        "    let Renamed { place, stake, deed, value } = output;\n    value",
     );
     w.write("app/src/main.prvb", &unpacked);
     let rejected = w.run(&["check", "app"]);
@@ -3151,6 +3151,7 @@ fn main() -> u32 {
     let public_provider = provider
         .replace("enum Piece", "pub enum Piece")
         .replace("    place: Address", "    pub place: Address")
+        .replace("    stake: Piece,", "    pub stake: Piece,")
         .replace("    deed: Inventory", "    pub deed: Inventory")
         .replace("    value: u32,", "    pub value: u32,");
     let constructed = unpacked
@@ -3160,7 +3161,7 @@ fn main() -> u32 {
         )
         .replace(
             "    let input = new(42);",
-            "    let (place, deed) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let input = Renamed { place, deed, value: 42 };",
+            "    let (place, deed) = Deed::create(Piece::empty(), Piece::valid_empty());\n    let input = Renamed { place, stake: Piece::empty(), deed, value: 42 };",
         );
     w.write("provider/src/lib.prvb", public_provider);
     w.write("app/src/main.prvb", &constructed);
@@ -3169,8 +3170,8 @@ fn main() -> u32 {
     assert_eq!(out.status.code(), Some(42), "{}", text(&out));
 
     let stale = constructed.replace(
-        "    let input = Renamed { place, deed, value: 42 };",
-        "    let (other, other_deed) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let input = Renamed { place: other, deed, value: 42 };",
+        "    let input = Renamed { place, stake: Piece::empty(), deed, value: 42 };",
+        "    let (other, other_deed) = Deed::create(Piece::empty(), Piece::valid_empty());\n    let input = Renamed { place: other, stake: Piece::empty(), deed, value: 42 };",
     );
     w.write("app/src/main.prvb", stale);
     let rejected = w.run(&["check", "app"]);
@@ -4619,7 +4620,17 @@ fn chapter13_reports_the_admitted_environment_and_actual_grants() {
     executable.insert(1, "--executable");
     success(w.run(&executable));
     let report = read();
-    assert_eq!(report["grants"], json!([{"root":{"r":"abort"}}]));
+    // std's `start` grants `main` the roots it takes, as ordinary
+    // parameters (`fn.entry.roots`)
+    assert_eq!(
+        report["grants"].as_array().map(|g| g.len()),
+        Some(1),
+        "{report}"
+    );
+    assert!(
+        report["grants"][0].to_string().contains("std::perm::Abort"),
+        "{report}"
+    );
     assert!(report["entry"].as_str().unwrap().ends_with("main"));
     let out = w.run(&["check", "--loose", "--trust-report", "main.prvb", "."]);
     assert_eq!(out.status.code(), Some(1));
@@ -6489,9 +6500,8 @@ fn chapter13_test_entries_only_grant_explicit_roots() {
     let caller = w.run(&["test", "ok"]);
     assert!(!caller.status.success());
     assert!(
-        text(&caller)
-            .contains("error[P0224]: no permission of type Abort is in scope for this call")
-            && text(&caller).contains("Ask the caller for `Abort`")
+        text(&caller).contains("error[P0224]: no local of type `Abort` is in scope for this call")
+            && text(&caller).contains("add it to this function's `needs`")
             && caller.stdout.is_empty(),
         "{}",
         text(&caller)
@@ -7722,9 +7732,14 @@ fn chapter13_abort_borrows_the_root_only_for_the_bang_form() {
             d["message"]
                 .as_str()
                 .unwrap()
-                .contains("no permission of type Abort")
+                .contains("no local of type `Abort`")
         );
-        assert!(d["help"][0]["text"].as_str().unwrap().contains("`&Abort`"));
+        assert!(
+            d["help"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("this function's `needs`")
+        );
     }
 }
 

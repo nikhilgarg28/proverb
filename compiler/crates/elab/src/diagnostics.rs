@@ -312,8 +312,9 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
                 index,
             } = *info;
             let part = match (permission.as_str(), index) {
-                ("Deed", 2) => "asset".to_owned(),
-                ("Deed", 3) => "stake".to_owned(),
+                // `Deed<C, at, stake>`: its type argument, then its indices
+                ("Deed", 1) => "asset".to_owned(),
+                ("Deed", 2) => "stake".to_owned(),
                 _ => format!("index {}", index + 1),
             };
             Failure::new(

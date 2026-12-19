@@ -36,8 +36,7 @@ def builtin : List (String × String) :=
    ("Nat", "logical"), ("Int", "logical"), ("Set", "logical"),
    ("Prop", "logical"), ("Snap", "logical"), ("Held", "logical"),
    ("snap", "logical"), ("final", "logical"),
-   ("Abort", "perm"), ("Heap", "perm"), ("Globals", "perm"), ("Any", "any"),
-   ("Closed", "marker")]
+   ("Any", "any"), ("Closed", "marker")]
 
 /-- `mod.prelude`: a name, and the module of `std` that declares it. -/
 def prelude : List (String × String) :=
@@ -1544,6 +1543,14 @@ partial def visit (n : Nat) : M Unit := do
           if f.kind part == "PathExpr" then segPath part true else visit part
       else if f.kind child == "PathExpr" then segPath child true
       else visit child
+  -- a dependent tuple type (RFC 0081): a named component is seen by the
+  -- types after it, and nowhere else (`types.tuple.dependent`)
+  | "TupleType" =>
+    if (f.child n "Param").isSome then
+      push
+      params n "component"
+      pop
+    else for c in f.nodes n do visit c
   | "ProofType" =>
     for c in f.nodes n do
       if f.kind c == "PathType" then segPath c false else visit c

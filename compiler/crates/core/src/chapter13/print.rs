@@ -200,17 +200,6 @@ pub fn logical_ty(st: &Store, a: &LogicalTy) -> String {
     match a {
         LogicalTy::Ty { r#type } => term(st, r#type),
         LogicalTy::Snap { s } => format!("Snap({})", shape(st, s)),
-        LogicalTy::Perm { name, indices } if indices.is_empty() => name.clone(),
-        LogicalTy::Perm { name, indices } => {
-            format!("{name}({})", commas(indices.iter().map(|x| term(st, x))))
-        }
-        LogicalTy::Root { r } => match r {
-            crate::chapter13::RootPerm::Abort => "Abort",
-            crate::chapter13::RootPerm::Heap => "Heap",
-            crate::chapter13::RootPerm::Globals => "Globals",
-        }
-        .into(),
-        LogicalTy::Held { model } => format!("held {}", term(st, model)),
         LogicalTy::None => "none".into(),
         LogicalTy::Defined { r#type, value } => {
             format!("{} := {}", logical_ty(st, r#type), term(st, value))
@@ -469,11 +458,6 @@ fn arg(st: &Store, a: &Arg) -> String {
 fn larg(st: &Store, a: &LArg) -> String {
     match a {
         LArg::Term { t } => term(st, t),
-        LArg::Perm { k, mode: Mode::Val } => format!("perm {k}"),
-        LArg::Perm { k, mode: m } => format!("{}{k}", mode(*m)),
-        LArg::Place { p, exclusive } => {
-            format!("{}{}", if *exclusive { "&mut " } else { "&" }, place(st, p))
-        }
     }
 }
 
@@ -681,8 +665,6 @@ pub fn stmt(st: &Store, out: &mut String, d: usize, mut s: &Stmt) {
                 format!("let {x}: {} := {};", logical_ty(st, a), term(st, value)),
                 rest,
             ),
-            Stmt::Take { k, p, rest } => (format!("take {k} := {};", place(st, p)), rest),
-            Stmt::Put { p, k, rest } => (format!("put {} := {k};", place(st, p)), rest),
             Stmt::Unpack { p, rest } => (format!("unpack {};", place(st, p)), rest),
             Stmt::Destruct { p, rest } => (format!("destruct {};", place(st, p)), rest),
             Stmt::Pack { p, proofs, rest } if proofs.is_empty() => {
@@ -834,10 +816,6 @@ pub fn stmt(st: &Store, out: &mut String, d: usize, mut s: &Stmt) {
                 line(out, d, &format!("return places {text}"));
                 return;
             }
-            Stmt::Abort { k } => {
-                line(out, d, &format!("abort &{k}"));
-                return;
-            }
             Stmt::Absurd { t } => {
                 line(out, d, &format!("absurd {}", term(st, t)));
                 return;
@@ -881,26 +859,15 @@ pub fn stmt(st: &Store, out: &mut String, d: usize, mut s: &Stmt) {
                 rest,
             } => (
                 format!(
-                    "enter {v} := {}(&{x}) -> ({});",
+                    "enter {v} := {}(&{x}) -> ({}) pin {};",
                     target(st, f),
                     std::iter::once(key)
-                        .chain(std::iter::once(pin))
                         .chain(facts)
                         .cloned()
                         .collect::<Vec<_>>()
-                        .join(", ")
+                        .join(", "),
+                    place(st, pin)
                 ),
-                rest,
-            ),
-            Stmt::AnyHold {
-                x,
-                ty: t,
-                witnesses,
-                logical,
-                k,
-                rest,
-            } => (
-                format!("{x} := {}({k});", any_built(st, t, witnesses, logical)),
                 rest,
             ),
             Stmt::OpenAny {
@@ -968,21 +935,7 @@ fn ty_param(st: &Store, p: &TyParam) -> String {
 }
 
 fn needs(st: &Store, n: &NeedsParam) -> String {
-    if n.perm {
-        let after = n
-            .after
-            .as_ref()
-            .map(|a| format!(" -> {}", logical_ty(st, a)))
-            .unwrap_or_default();
-        format!(
-            "perm {}: {}{}{after}",
-            n.name,
-            mode(n.mode),
-            logical_ty(st, &n.ty)
-        )
-    } else {
-        format!("{}: {}", n.name, logical_ty(st, &n.ty))
-    }
+    format!("{}: {}", n.name, logical_ty(st, &n.ty))
 }
 
 fn result(st: &Store, r: &FnResult) -> String {
@@ -1038,6 +991,7 @@ fn intrinsic(i: Intrinsic) -> String {
         Intrinsic::Neg { mode: m } => format!("neg {}", op_mode(m)),
         Intrinsic::Convert { mode: m } => format!("convert {}", op_mode(m)),
         Intrinsic::Drop => "drop".into(),
+        Intrinsic::Abort => "abort".into(),
         Intrinsic::Bits { op } => match op {
             BitsOp::CountOnes => "count_ones",
             BitsOp::CountZeros => "count_zeros",
@@ -1262,29 +1216,6 @@ fn impl_decl(st: &Store, i: &Impl) -> String {
     out
 }
 
-fn record(st: &Store, r: &PermRecord) -> String {
-    format!(
-        "{}perm record {}({}) {{ {}; {} }}\n",
-        if r.linear { "linear " } else { "" },
-        r.name,
-        commas(
-            r.indices
-                .iter()
-                .map(|(i, t)| format!("{i}: {}", term(st, t)))
-        ),
-        commas(
-            r.values
-                .iter()
-                .map(|(v, t)| format!("{v}: {}", term(st, t)))
-        ),
-        commas(
-            r.fields
-                .iter()
-                .map(|(f, a)| format!("{f}: {}", logical_ty(st, a)))
-        )
-    )
-}
-
 fn static_decl(st: &Store, s: &StaticDecl) -> String {
     format!(
         "static {}{}: {} = {};\n",
@@ -1304,22 +1235,11 @@ pub fn program(st: &Store, p: &Program) -> String {
     let lookup = |n: &str| p.bodies.iter().find(|(m, _)| m == n).map(|(_, b)| b);
     let mut decls: Vec<String> = Vec::new();
     decls.extend(p.definitions.iter().map(definition));
-    decls.extend(
-        p.perms
-            .iter()
-            .map(|(n, l)| format!("{}perm {n};\n", if *l { "linear " } else { "" })),
-    );
-    decls.extend(p.records.iter().map(|x| record(st, x)));
     decls.extend(p.structs.iter().map(|x| struct_decl(st, x)));
     decls.extend(p.enums.iter().map(|x| enum_decl(st, x)));
     decls.extend(p.traits.iter().map(|x| trait_decl(st, x)));
     decls.extend(p.impls.iter().map(|x| impl_decl(st, x)));
     decls.extend(p.statics.iter().map(|x| static_decl(st, x)));
-    decls.extend(
-        p.trusted
-            .iter()
-            .map(|(n, s)| format!("{};\n", signature(st, "trusted fn", n, s))),
-    );
     decls.extend(
         p.erased_fns
             .iter()

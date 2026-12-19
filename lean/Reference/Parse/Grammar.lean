@@ -282,6 +282,11 @@ def atTypeStart : P Bool := do
 
 def atTypeElement : P Bool := return (← atTypeStart) || (← atAttribute)
 
+/-- Whether a component of a tuple type begins here: a type element, or
+`name:` (`syntax.type.tuple.dependent`). -/
+def atTupleComponent : P Bool := do
+  return (← atTypeElement) || ((← at_ "Ident") && (← nth 1) == "Colon")
+
 /-- Whether the token `n` ahead can begin the end of a range pattern
 (`ops.pat.range`). -/
 def atRangeEndStart (n : Nat) : P Bool := do
@@ -717,10 +722,13 @@ partial def function : P String := do
 partial def ret : P Unit := do
   let m ← openN
   if (← at_ "LParen") && (← nth 1) == "Ident" && (← nth 2) == "Colon" then
-    list "RParen" "NamedRet" (at_ "Ident") do
+    list "RParen" "NamedRet" atTupleComponent do
+      -- a part may be left unnamed after the first, as in any tuple type
+      -- (`syntax.type.tuple.dependent`)
       let m ← openN
-      bump
-      expect "Colon"
+      if (← at_ "Ident") && (← nth 1) == "Colon" then
+        bump
+        bump
       ty
       discard <| close m "Param"
   else ty
@@ -837,7 +845,7 @@ partial def header (indices : Bool) : P Bool := do
     tupleFields
     tuple := true
   else if indices && (← at_ "LParen") then
-    -- `struct Name(index: T) { .. }`: a permission, now declared with `perm`
+    -- `struct Name(index: T) { .. }`: indices go among the generic parameters
     if keyword.kind == "Struct" then fail OLD_SPELLING keyword.start
     params "RParen"
   if ← at_ "Colon" then
@@ -943,6 +951,8 @@ partial def constant : P String := do
 record `perm K(..) { fields }`, which is a `StructItem`. -/
 partial def proposition : P String := do
   let kind := if ← at_ "Prop" then "PropItem" else "PermItem"
+  -- `perm` declarations are gone (RFC 0080 D12): the old form is one error
+  if kind == "PermItem" then fail OLD_SPELLING (← tok 0).start
   if kind == "PermItem" then
     if ← atPermRecord then
       let w ← openN
@@ -1040,6 +1050,18 @@ partial def typeElement : P Unit := do
     discard <| close a "AttributedForm"
   else ty
 
+/-- A component of a tuple type: a type, or `name: type`, whose name the
+later components' types may mention (`syntax.type.tuple.dependent`). The
+named form is a `Param`. -/
+partial def tupleComponent : P Unit := do
+  if (← at_ "Ident") && (← nth 1) == "Colon" then
+    let m ← openN
+    bump
+    bump
+    typeElement
+    discard <| close m "Param"
+  else typeElement
+
 /-- A type. `A -> B` binds loosest. -/
 partial def ty : P Unit := do
   let start := (← get).pos
@@ -1106,7 +1128,7 @@ partial def tyNoArrow : P Nat := do
       if !(← eat "RBracket") then unclosed o
       pure kind
     | "LParen" =>
-      listHere "RParen" atTypeElement typeElement
+      listHere "RParen" atTupleComponent tupleComponent
       pure "TupleType"
     | "Fn" | "Extern" =>
       discard <| eat "Extern"

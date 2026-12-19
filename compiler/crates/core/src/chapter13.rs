@@ -172,19 +172,6 @@ pub enum LogicalTy {
     Snap {
         s: Shape,
     },
-    Perm {
-        name: String,
-        indices: Vec<Tm>,
-    },
-    /// A root permission type (`perm.root`), declared by the specification.
-    Root {
-        r: RootPerm,
-    },
-    /// An opaque entry over a runtime type not yet known, whose snapshot
-    /// is a value of the model type `model` (`core.entry.held`).
-    Held {
-        model: Tm,
-    },
     None,
     /// A defined variable's type and value, `v : A := t` (`core.ctx`).
     /// Shared: the checker's state holds one for each primitive result
@@ -193,15 +180,6 @@ pub enum LogicalTy {
         r#type: std::sync::Arc<LogicalTy>,
         value: Tm,
     },
-}
-
-/// The root permission types (`perm.root`, RFC 0003).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum RootPerm {
-    Abort,
-    Heap,
-    Globals,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -461,13 +439,11 @@ pub enum Arg {
     },
 }
 
-/// `a ::= t | k | &k | &mut k | &p | &mut p`.
+/// `a ::= t`: a logical argument, a term.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum LArg {
     Term { t: Tm },
-    Perm { k: String, mode: Mode },
-    Place { p: Place, exclusive: bool },
 }
 
 /// What a call names: a declared function, or a trait member for a
@@ -676,16 +652,6 @@ pub enum Stmt {
         value: Tm,
         rest: Box<Stmt>,
     },
-    Take {
-        k: String,
-        p: Place,
-        rest: Box<Stmt>,
-    },
-    Put {
-        p: Place,
-        k: String,
-        rest: Box<Stmt>,
-    },
     Unpack {
         p: Place,
         rest: Box<Stmt>,
@@ -767,11 +733,6 @@ pub enum Stmt {
         ps: Vec<Place>,
         gives: Vec<LArg>,
     },
-    /// `abort &k`: the permission `k`, of the root type `Abort`, borrowed
-    /// (`ops.abort.authority`, `core.check.abort`).
-    Abort {
-        k: String,
-    },
     /// `absurd t`: `t` proves `False`, so no run reaches this point
     /// (`core.check.absurd`, `logic.unreachable`).
     Absurd {
@@ -816,12 +777,16 @@ pub enum Stmt {
         binds: Vec<String>,
         rest: Box<Stmt>,
     },
+    /// `v := f[key](&x) pin q gives(facts..); s` (`core.check.enter`): the
+    /// `Scope::enter` call for the hold `x`; the place `q` of the result
+    /// stays held by `&` until the exit call moves it
+    /// (`core.check.enter.pinned`).
     Enter {
         v: String,
         f: Target,
         x: String,
         key: String,
-        pin: String,
+        pin: Place,
         facts: Vec<String>,
         rest: Box<Stmt>,
     },
@@ -835,16 +800,6 @@ pub enum Stmt {
         logicals: Vec<String>,
         body: Box<Stmt>,
     },
-    /// `x := Any<..>[C..; t..](k); s` (`core.any.held`): the logical trait
-    /// value built from the permission `k`, as the variable `x` of `L`.
-    AnyHold {
-        x: String,
-        ty: Ty,
-        witnesses: Vec<Ty>,
-        logical: Vec<Tm>,
-        k: String,
-        rest: Box<Stmt>,
-    },
 }
 
 /// A parameter of a `needs` block.
@@ -852,11 +807,7 @@ pub enum Stmt {
 #[serde(rename_all = "camelCase")]
 pub struct NeedsParam {
     pub name: String,
-    pub mode: Mode,
     pub ty: LogicalTy,
-    pub perm: bool,
-    /// The type a `&mut` permission comes back at, where it changes.
-    pub after: Option<LogicalTy>,
 }
 
 /// A bound `I<U..; t..>`: a trait, its arguments after the receiver and
@@ -1122,11 +1073,6 @@ pub struct FnSig {
     /// `Closed` (`core.any.witness`).
     #[serde(default, skip_serializing_if = "terms::omit_empty")]
     pub closed: Vec<String>,
-    /// The `needs` entries declared over a runtime type not yet known, each
-    /// with that type: an entry of the type `held A` until the type is
-    /// known (`core.entry.held`).
-    #[serde(default, skip_serializing_if = "terms::omit_empty")]
-    pub held: Vec<(String, Ty)>,
     /// The module of the function's body (`core.check.sealed`), a path
     /// such as `std::perm`; none for a function the checker places in no
     /// module.
@@ -1211,6 +1157,10 @@ pub enum Intrinsic {
     Bytes {
         op: BytesOp,
     },
+    /// `abort(&a) -> !` (`ops.abort.authority`): ends the run. Its one
+    /// parameter, the authority, is lent; Core does not name its type,
+    /// which only `std` can build (RFC 0080 D7).
+    Abort,
 }
 
 /// The operations on an integer's `W`-bit representation
@@ -1438,17 +1388,6 @@ pub struct Impl {
     pub members: Vec<(String, String)>,
 }
 
-/// A permission record `perm Name(indices) { values; fields }`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PermRecord {
-    pub name: String,
-    pub linear: bool,
-    pub indices: Vec<(String, Tm)>,
-    pub values: Vec<(String, Tm)>,
-    pub fields: Vec<(String, LogicalTy)>,
-}
-
 /// The kernel's prelude as the Lean model exports it
 /// (`litmus-chapter13/prelude.json`): what every program is checked after
 /// (`Program::after`).
@@ -1497,12 +1436,7 @@ pub struct Program {
     pub enums: LayeredVec<EnumDecl>,
     pub traits: LayeredVec<TraitDecl>,
     pub impls: LayeredVec<Impl>,
-    /// Permission types, with whether each is linear.
-    pub perms: LayeredVec<(String, bool)>,
-    pub records: LayeredVec<PermRecord>,
     pub fns: LayeredVec<(String, FnSig)>,
-    /// Trusted erased functions, with no body: the deed rules.
-    pub trusted: LayeredVec<(String, FnSig)>,
     /// Erased functions that must have a body; they call each other with
     /// no cycle (`fn.erase.body`).
     pub erased_fns: LayeredVec<(String, (FnSig, Option<Stmt>))>,
@@ -1528,7 +1462,6 @@ pub struct Program {
 #[serde(rename_all = "camelCase")]
 pub enum BoundDecl {
     Inductive { d: crate::proof_kernel::Inductive },
-    Trusted { sig: FnSig },
     Trait { d: TraitDecl },
 }
 
@@ -1626,10 +1559,7 @@ impl Program {
             enums: self.enums.into_suffix(base.enums.len()).collect(),
             traits: self.traits.into_suffix(base.traits.len()).collect(),
             impls: self.impls.into_suffix(base.impls.len()).collect(),
-            perms: self.perms.into_suffix(base.perms.len()).collect(),
-            records: self.records.into_suffix(base.records.len()).collect(),
             fns: self.fns.into_suffix(base.fns.len()).collect(),
-            trusted: self.trusted.into_suffix(base.trusted.len()).collect(),
             erased_fns: self.erased_fns.into_suffix(base.erased_fns.len()).collect(),
             bodies: self.bodies.into_suffix(base.bodies.len()).collect(),
             statics: self.statics.into_suffix(base.statics.len()).collect(),
@@ -1647,10 +1577,7 @@ impl Program {
         self.enums.freeze();
         self.traits.freeze();
         self.impls.freeze();
-        self.perms.freeze();
-        self.records.freeze();
         self.fns.freeze();
-        self.trusted.freeze();
         self.erased_fns.freeze();
         self.bodies.freeze();
         self.statics.freeze();
@@ -1666,10 +1593,7 @@ impl Program {
             && self.enums.starts_with(&base.enums)
             && self.traits.starts_with(&base.traits)
             && self.impls.starts_with(&base.impls)
-            && self.perms.starts_with(&base.perms)
-            && self.records.starts_with(&base.records)
             && self.fns.starts_with(&base.fns)
-            && self.trusted.starts_with(&base.trusted)
             && self.erased_fns.starts_with(&base.erased_fns)
             && self.bodies.starts_with(&base.bodies)
             && self.statics.starts_with(&base.statics)
@@ -1700,10 +1624,7 @@ impl Program {
             enums: self.enums.after(&prelude.enums),
             traits: self.traits.after(&prelude.traits),
             impls: self.impls.after(&prelude.impls),
-            perms: self.perms.after(&prelude.perms),
-            records: self.records.after(&prelude.records),
             fns: self.fns.after(&prelude.fns),
-            trusted: self.trusted.after(&prelude.trusted),
             erased_fns: self.erased_fns.after(&prelude.erased_fns),
             bodies: self.bodies.after(&prelude.bodies),
             statics: self.statics.after(&prelude.statics),

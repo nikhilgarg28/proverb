@@ -1,3 +1,4 @@
+use std::logical::Snap;
 use std::perm::Fungible;
 struct Counter { n: u32 }
 trait Api {
@@ -8,30 +9,27 @@ trait Api {
     fn valid<T: Fungible>() needs(&T);
     fn proof() needs(@(true));
 }
-use std::marker::{Logical, Copy};
+use std::marker::Copy;
 trait Allowed {}
-#[derive(Logical)]
 struct Tag<T> {}
 impl<T: Allowed> Fungible for Tag<T> {
-    logic fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
+    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }
 }
 trait Conditional {
     fn invalid<T>() needs(&Tag<T>);
     fn valid<T: Allowed>() needs(&Tag<T>);
 }
-#[derive(Logical)]
 struct Token<T> {}
 impl<T: Copy> Fungible for Token<T> {
-    logic fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
+    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }
 }
 trait Classes {
     fn invalid<T>() needs(&Token<T>);
     fn valid<T: Copy>() needs(&Token<T>);
 }
-#[derive(Logical)]
 struct Guard<T> {}
 impl<T> Fungible for Guard<T> where T: Copy {
-    logic fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
+    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }
 }
 trait WhereBound {
     fn invalid<T>() needs(&Guard<T>);

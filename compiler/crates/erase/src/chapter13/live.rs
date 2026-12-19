@@ -426,7 +426,6 @@ fn same_runtime_signature(old: &c::FnSig, new: &c::FnSig) -> bool {
         erased,
         intrinsic,
         closed,
-        held,
         module
     ) || old.needs.len() != new.needs.len()
         || old.gives.len() != new.gives.len()
@@ -437,20 +436,8 @@ fn same_runtime_signature(old: &c::FnSig, new: &c::FnSig) -> bool {
         matches!((x, y), (c::LogicalTy::Ty { .. }, c::LogicalTy::Ty { .. }))
     };
     old.needs.iter().zip(&new.needs).all(|(a, b)| {
-        let c::NeedsParam {
-            name,
-            mode,
-            ty,
-            perm,
-            after,
-        } = a;
-        a == b
-            || (!perm
-                && !b.perm
-                && name == &b.name
-                && mode == &b.mode
-                && after == &b.after
-                && terms(ty, &b.ty))
+        let c::NeedsParam { name, ty } = a;
+        a == b || (name == &b.name && terms(ty, &b.ty))
     }) && old
         .gives
         .iter()

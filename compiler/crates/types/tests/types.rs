@@ -454,7 +454,8 @@ fn reviewed_extern_type_examples_fail_for_one_reason() {
 
 #[test]
 fn permissions_remain_non_copyable() {
-    let source = "perm Deed; #[derive(Copy)] struct Bad { deed: Deed }";
+    let source = "#[derive(Phantom)] struct Deed { _seal: () }
+                  #[derive(Copy)] struct Bad { deed: Deed }";
     let resolved = resolve(PackageSource::from_example(source));
     assert_eq!(resolved.errors(), 0, "{}", resolved.render());
     let checked = check(&resolved, 1);
@@ -817,7 +818,7 @@ fn every_client_declaration_can_be_requested_before_function_typing_finishes() {
          trait Value { type T; fn value(&self) -> u32; }
          impl Value for Pair { type T = u32; fn value(&self) -> u32 { self.first } }
          prop Fact(n: Nat);
-         perm Token(n: Nat);
+         #[derive(Phantom)] struct Token<n: Nat> { _seal: () }
          fn first() -> u32 { 1u32 }
          fn last() -> u32 { 2u32 }",
     );
@@ -980,12 +981,10 @@ fn foreign_call_errors_survive_releasing_the_type_maps() {
 #[test]
 fn written_contract_arguments_take_precedence_over_defaults() {
     let head = r#"
-        use std::perm::Fungible;
-        use std::marker::Logical;
-        #[derive(Logical)]
+        use std::logical::Snap; use std::perm::Fungible;
         struct Tag<T> {}
         impl<T> Fungible for Tag<T> {
-            logic fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
+            logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }
         }
         fn use_tag<T = u32>() needs(v: &Tag<T>) {}
         fn get<T = u32>() -> T needs(v: &Tag<T>) { loop {} }
@@ -1717,8 +1716,8 @@ fn replay_relocates_a_named_permission_output_with_its_call() {
         let source = format!(
             "use std::lifetime::{{Alive, Lifetime}};
             {extra}
-            fn pass<k: Lifetime>() needs(Alive(k)) gives(Alive(k)) {{}}
-            fn caller<k: Lifetime>() needs(own: Alive(k)) gives(Alive(k)) {{
+            fn pass<k: Lifetime>() needs(Alive<k>) gives(Alive<k>) {{}}
+            fn caller<k: Lifetime>() needs(own: Alive<k>) gives(Alive<k>) {{
                 let _ # returned = pass<k>() # (own);
                 pass<k>() # (returned);
             }}"
@@ -1933,13 +1932,13 @@ fn a_generic_model_definition_applies_at_its_declared_head() {
 }
 
 #[test]
-fn replay_keeps_logical_definitions_separate_from_permission_steps() {
+fn replay_keeps_logical_definitions_separate_from_erased_functions() {
     let (std, types) = prefix();
     let cache = Memory::default();
     let sources = PackageSource::from_example(
         "use std::lifetime::{Alive, Lifetime};
          logic fn zero() -> Nat { 0 }
-         logic fn pass<k: Lifetime>() needs(Alive(k)) gives(Alive(k)) {}",
+         #[attr(Erase)] fn pass<k: Lifetime>(a: Alive<k>) -> Alive<k> { a }",
     );
     let parsed = parse_all(&sources, 1);
     let resolved = proverb_resolve::resolve_beside(std, sources, parsed, 1);
@@ -1958,4 +1957,24 @@ fn replay_keeps_logical_definitions_separate_from_permission_steps() {
     let n = checked.bodies.len();
     assert!(checked.logical[n - 2].is_some() && checked.bodies[n - 2].is_none());
     assert!(checked.logical[n - 1].is_none() && checked.bodies[n - 1].is_some());
+}
+
+#[test]
+fn dependent_indices_in_a_fungible_impl_preserve_other_trait_queries() {
+    let (resolved, checked) = after_prefix(PackageSource::from_example(
+        "use std::perm::{Asset, Charter, Deed};
+         use std::iter::Iterator;
+         fn use_deed<R: ?Discard + Charter, key: Asset<R>, stake: R>()
+             needs(&Deed<R, key, stake>) {}
+         fn check_item<I: Iterator>(source: I) {
+             for value in source { let _wrong: bool = value; }
+         }",
+    ));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let errors = checked.render(&resolved);
+    assert_eq!(checked.errors(), 1, "{errors}");
+    assert!(
+        errors.contains("P0200") && errors.contains("Iterator>::Item"),
+        "{errors}"
+    );
 }

@@ -114,3 +114,33 @@ pub fn specialize(files: &mut [(String, String)], target: proverb_target::Target
         files[index].1 = combined_primitives(files.iter().map(|(p, s)| (p.as_str(), s.as_str())));
     }
 }
+
+#[test]
+fn embedded_sources_match_the_current_checkout() {
+    use std::{collections::BTreeMap, fs, path::Path};
+    let root = Path::new("../../../std");
+    let mut dirs = vec![root.to_owned()];
+    let mut files = BTreeMap::from_iter(FILES.iter().copied());
+    assert_eq!(files.len(), FILES.len(), "duplicate embedded path");
+    while let Some(dir) = dirs.pop() {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else if path.extension().is_some_and(|e| e == "prvb") {
+                let name = path
+                    .strip_prefix(root)
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+                    .replace('\\', "/");
+                let source = fs::read_to_string(&path).unwrap();
+                assert!(
+                    files.remove(name.as_str()) == Some(source.as_str()),
+                    "missing or stale {name}"
+                );
+            }
+        }
+    }
+    assert!(files.is_empty(), "stale embedded paths: {:?}", files.keys());
+}

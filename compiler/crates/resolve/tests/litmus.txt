@@ -1,36 +1,6 @@
 const-item/const-static-text.accept.prvb: Static
 core-semantics/charter-no-valid-value.reject.prvb: P0105 P0105 P0105 P0105 P0105 False P0105 P0105 join P0105 P0105 P0105 P0105 empty P0105 P0105 valid
-fn-accessor/generic-accessor-projections-variant-2.accept.prvb: k
-fn-accessor/generic-accessor-projections-variant-3.accept.prvb: k
-fn-accessor/generic-accessor-projections-variant-4.accept.prvb: k
-fn-accessor/generic-accessor-projections.accept.prvb: k
-fn-accessor/shared-accessors-generic-records-variant-2.reject.prvb: k
-fn-accessor/shared-accessors-generic-records.accept.prvb: k
 fn-closure/closure-needs-kept.reject.prvb: Io
-fn-contract/borrowed-permission-and-proof-variant-2.reject.prvb: k
-fn-contract/borrowed-permission-and-proof-variant-3.reject.prvb: k
-fn-contract/borrowed-permission-and-proof.accept.prvb: k
-fn-contract/contract-lookup-order-variant-2.accept.prvb: k e
-fn-contract/contract-lookup-order-variant-3.reject.prvb: k e
-fn-contract/contract-lookup-order.accept.prvb: k e
-fn-contract/data-and-permissions-order-variant-2.reject.prvb: k
-fn-contract/data-and-permissions-order.accept.prvb: k
-fn-contract/mutable-primitive-requirements-variant-2.reject.prvb: key e
-fn-contract/mutable-primitive-requirements-variant-3.reject.prvb: key e
-fn-contract/mutable-primitive-requirements-variant-4.reject.prvb: key e
-fn-contract/mutable-primitive-requirements-variant-5.reject.prvb: key e
-fn-contract/mutable-primitive-requirements-variant-6.accept.prvb: key e
-fn-contract/mutable-primitive-requirements-variant-7.accept.prvb: key e
-fn-contract/mutable-primitive-requirements.accept.prvb: key e
-fn-contract/proof-requirement-shared-record-variant-2.reject.prvb: key e
-fn-contract/proof-requirement-shared-record-variant-3.reject.prvb: key e
-fn-contract/proof-requirement-shared-record.accept.prvb: key e
-fn-contract/sparse-named-inputs-outputs-variant-2.reject.prvb: k e
-fn-contract/sparse-named-inputs-outputs-variant-3.reject.prvb: k e
-fn-contract/sparse-named-inputs-outputs-variant-4.reject.prvb: k e
-fn-contract/sparse-named-inputs-outputs-variant-5.reject.prvb: k e
-fn-contract/sparse-named-inputs-outputs.accept.prvb: k e
-gen-assoc/permission-head-associated-type.reject.prvb: key e
 gen-impl/concrete-equality-conditional-impls.reject.prvb: P0103 P0110
 gen-impl/std-dictionary-selection-variant-2.reject.prvb: P0103 Read Wrap Device
 gen-impl/std-dictionary-selection.reject.prvb: P0103 Read Wrap Other
@@ -43,35 +13,32 @@ gen-trait/bounded-equality-dispatch.reject.prvb: P0112 P0112 P0110
 gen-trait/interface-keyword.reject.prvb: P0017
 gen-trait/supertrait-bounds-generic-callers-variant-2.reject.prvb: P0103 Raw Read
 gen-trait/supertrait-bounds-generic-callers-variant-3.reject.prvb: P0103 Read Raw Device
-gen-trait/typed-members-erased-permissions-variant-2.accept.prvb: key e
-gen-trait/typed-members-erased-permissions-variant-3.accept.prvb: key value
-gen-trait/typed-members-erased-permissions-variant-4.accept.prvb: key e
-gen-trait/typed-members-erased-permissions-variant-5.accept.prvb: key e
-gen-trait/typed-members-erased-permissions-variant-6.accept.prvb: key e
-gen-trait/typed-members-erased-permissions-variant-7.accept.prvb: key e
-gen-trait/typed-members-erased-permissions.accept.prvb: asset e
-life-alive/alive-through-fields-variant-2.reject.prvb: k
-life-alive/alive-through-fields-variant-3.reject.prvb: k
-life-alive/alive-through-fields.accept.prvb: k
-life-alive/alive-through-parameters-variant-2.reject.prvb: k
-life-alive/alive-through-parameters.accept.prvb: k
 life-alive/contract-checks-lifetime-index-variant-2.reject.prvb: std::lifetime
-life-alive/lifetime-arguments-binders-variant-2.reject.prvb: k
-life-alive/lifetime-arguments-binders-variant-3.reject.prvb: k
-life-alive/lifetime-arguments-binders-variant-4.reject.prvb: k
-life-alive/lifetime-arguments-binders.accept.prvb: k
 life-alive/lifetime-charter-same-asset.reject.prvb: std::lifetime
 life-alive/lifetime-contract-live-stake.reject.prvb: std::lifetime
-life-alive/steps-borrow-alive-variant-2.reject.prvb: k
-life-alive/steps-borrow-alive-variant-3.reject.prvb: k
-life-alive/steps-borrow-alive.accept.prvb: k
-life-lend/mutable-scopes-restore-referent.accept.prvb: k
-life-lend/shared-lending-runs.accept.prvb: k
-life-lend/shared-reads-export-model.accept.prvb: k
 logic-prop/std-propositions.reject.prvb: P0103 Fact
 logic-prop/visible-proposition-arms-variant-2.reject.prvb: P0102
-logic-rewrite/snapshot-rewrite-dependent-fields-variant-2.reject.prvb: key e
-logic-rewrite/snapshot-rewrite-dependent-fields.accept.prvb: key e
+machine/assign-replace-then-drop.accept.prvb: P0103 New alloc init take free
+machine/birth-corp-binding.accept.prvb: P0103 Corp Owned Mem Addr Asset corp_asset a Share c s
+machine/birth-foreign-grant.reject.prvb: P0103 Loc Grant a
+machine/birth-own-permission.accept.prvb: Addr a
+machine/birth-wrapped-grant.reject.prvb: P0103 Loc Grant a
+machine/corp-empty-books.reject.prvb: P0103 Corp Owned Mem Addr
+machine/corp-invalid-born.reject.prvb: P0103 Corp Owned Mem Addr
+machine/free-while-init.reject.prvb: P0103 New alloc init free
+machine/halves-read.accept.prvb: P0103 New alloc init halves take whole free
+machine/heap-cycle.accept.prvb: P0103 New alloc init take free
+machine/nested-grant-halves.accept.prvb: P0103 New alloc init Grant b halves take whole free
+machine/place-direct-share-frame.reject.prvb: P0103 Corp Owned Mem Addr Loc Asset corp_asset a Share c s Place reads stakes PlaceMut writes frame
+machine/place-own-wrapper.accept.prvb: P0103 P0103 Loc Grant Place reads stakes a New alloc init take free
+machine/place-set-frame.reject.prvb: P0103 P0103 Loc Grant Place reads stakes a PlaceMut writes frame
+machine/place-snapshot-stake.reject.prvb: P0103 P0103 Loc Grant Place reads stakes a
+machine/place-without-proof.reject.prvb: P0103 P0103 Loc Place reads stakes a
+machine/read-after-take.reject.prvb: P0103 New alloc init take free
+machine/star-on-ptr.reject.prvb: P0103 New alloc init take free
+machine/struct-roundtrip.accept.prvb: P0103 New alloc init take free
+machine/via-mut-half.reject.prvb: P0103 New alloc init halves take whole free
+machine/via-read-write.accept.prvb: P0103 New alloc init take free
 mem-cell/nested-ownership.accept.prvb: halves whole
 mod-method/method-clash.reject.prvb: P0103 P0103 geo
 mod-method/method-outside-not-imported.reject.prvb: geo P0103
@@ -119,293 +86,8 @@ ops-float/float-bits-round-trip.accept.prvb: bits_round_trip
 ops-try/try-past-linear.reject.prvb: Error step redeem
 ops-union/union-unknown-variant.reject.prvb: Full
 ops-using/using-deed-ended.reject.prvb: end
-perm-charter/charter-calls-before-erasure-variant-2.reject.prvb: at value asset
-perm-charter/charter-calls-before-erasure-variant-3.reject.prvb: at value asset
-perm-charter/charter-calls-before-erasure-variant-4.reject.prvb: at value asset
-perm-charter/charter-calls-before-erasure.accept.prvb: at value asset
-perm-charter/charter-member-trait-index.reject.prvb: key e asset
-perm-charter/charter-member.accept.prvb: key e
-perm-charter/charter-relay.accept.prvb: key e
-perm-charter/charter-result-tuples-variant-2.reject.prvb: asset value at
-perm-charter/charter-result-tuples-variant-3.reject.prvb: asset value at
-perm-charter/charter-result-tuples-variant-4.reject.prvb: asset value at
-perm-charter/charter-result-tuples.accept.prvb: asset value at
-perm-charter/charter-results-scope-variant-2.reject.prvb: at value v
-perm-charter/charter-results-scope-variant-3.reject.prvb: at value v
-perm-charter/charter-results-scope-variant-4.reject.prvb: at value v
-perm-charter/charter-results-scope-variant-5.reject.prvb: at value v
-perm-charter/charter-results-scope-variant-6.reject.prvb: at value v
-perm-charter/charter-results-scope-variant-7.accept.prvb: at value v
-perm-charter/charter-results-scope.accept.prvb: at value v
-perm-charter/charter-steps-borrow-records-variant-2.accept.prvb: asset e
-perm-charter/charter-steps-borrow-records-variant-3.reject.prvb: asset e
-perm-charter/charter-steps-borrow-records-variant-4.reject.prvb: asset e
-perm-charter/charter-steps-borrow-records-variant-5.reject.prvb: k e
-perm-charter/charter-steps-borrow-records.accept.prvb: k e
-perm-charter/charter-steps-construct-records-variant-2.reject.prvb: key e
-perm-charter/charter-steps-construct-records.accept.prvb: key e
-perm-charter/charter-steps-proof-requirements-variant-2.reject.prvb: k e
-perm-charter/charter-steps-proof-requirements-variant-3.reject.prvb: k e
-perm-charter/charter-steps-proof-requirements-variant-4.accept.prvb: k e
-perm-charter/charter-steps-proof-requirements.accept.prvb: k e
-perm-charter/charter-steps-proof-results-variant-2.reject.prvb: k e
-perm-charter/charter-steps-proof-results-variant-3.accept.prvb: k e
-perm-charter/charter-steps-proof-results-variant-4.reject.prvb: k e
-perm-charter/charter-steps-proof-results-variant-5.accept.prvb: k e
-perm-charter/charter-steps-proof-results-variant-6.accept.prvb: k e
-perm-charter/charter-steps-proof-results-variant-7.accept.prvb: k e
-perm-charter/charter-steps-proof-results.accept.prvb: k e
-perm-charter/charter-steps-shared-state-variant-2.reject.prvb: key e
-perm-charter/charter-steps-shared-state-variant-3.accept.prvb: key e
-perm-charter/charter-steps-shared-state-variant-4.reject.prvb: key e
-perm-charter/charter-steps-shared-state-variant-5.accept.prvb: key e
-perm-charter/charter-steps-shared-state.accept.prvb: key e
-perm-charter/charter-steps-transfer-records-variant-2.reject.prvb: asset e
-perm-charter/charter-steps-transfer-records-variant-3.reject.prvb: k e
-perm-charter/charter-steps-transfer-records-variant-4.accept.prvb: asset e
-perm-charter/charter-steps-transfer-records.accept.prvb: k e
-perm-charter/erased-charter-snapshots-variant-2.reject.prvb: key e
-perm-charter/erased-charter-snapshots.accept.prvb: key e
-perm-charter/generic-charter-records-variant-2.reject.prvb: asset e e1
-perm-charter/generic-charter-records.accept.prvb: asset e e1
-perm-charter/inherent-charter-contract-variant-2.reject.prvb: key e
-perm-charter/inherent-charter-contract-variant-3.reject.prvb: key e
-perm-charter/inherent-charter-contract-variant-4.reject.prvb: key e
-perm-charter/inherent-charter-contract.accept.prvb: key e
-perm-charter/inherent-charter-owner-index-variant-2.accept.prvb: key e
-perm-charter/inherent-charter-owner-index-variant-3.reject.prvb: key e
-perm-charter/inherent-charter-owner-index.accept.prvb: key e
-perm-charter/methods-charter-impl-bound-variant-2.reject.prvb: at value asset
-perm-charter/methods-charter-impl-bound-variant-3.reject.prvb: at value asset
-perm-charter/methods-charter-impl-bound-variant-4.accept.prvb: at value asset
-perm-charter/methods-charter-impl-bound.accept.prvb: at value asset
-perm-charter/opaque-keys-asset-variant-2.reject.prvb: at e
-perm-charter/opaque-keys-asset-variant-3.reject.prvb: at e
-perm-charter/opaque-keys-asset-variant-4.reject.prvb: at e
-perm-charter/opaque-keys-asset.accept.prvb: at e
-perm-charter/snapshots-with-charter-actions-variant-2.reject.prvb: at value asset
-perm-charter/snapshots-with-charter-actions-variant-3.reject.prvb: at value asset
-perm-charter/snapshots-with-charter-actions.accept.prvb: at value asset
-perm-charter/terminal-conditional-charter-arms-variant-2.reject.prvb: key e
-perm-charter/terminal-conditional-charter-arms.accept.prvb: key e
-perm-deed/contract-indices-written-deeds-variant-2.reject.prvb: k e v
-perm-deed/contract-indices-written-deeds-variant-3.reject.prvb: k e v
-perm-deed/contract-indices-written-deeds.accept.prvb: k e v
-perm-deed/deed-alongside-data-variant-2.reject.prvb: place stake
-perm-deed/deed-alongside-data-variant-3.reject.prvb: place stake
-perm-deed/deed-alongside-data-variant-4.accept.prvb: place stake
-perm-deed/deed-alongside-data.accept.prvb: place stake
-perm-deed/deed-bindings-equal-indices-variant-2.reject.prvb: asset value other other_value
-perm-deed/deed-bindings-equal-indices-variant-3.reject.prvb: asset value other other_value
-perm-deed/deed-bindings-equal-indices.accept.prvb: asset value other other_value
-perm-deed/deed-call-named-proof-argument-variant-2.reject.prvb: asset e e1
-perm-deed/deed-call-named-proof-argument.accept.prvb: asset e e1
-perm-deed/deed-call-returns-named-evidence-variant-2.reject.prvb: asset e e1
-perm-deed/deed-call-returns-named-evidence.accept.prvb: asset e e1
-perm-deed/deed-call-shares-logical-value-variant-2.reject.prvb: asset e e1
-perm-deed/deed-call-shares-logical-value.accept.prvb: asset e e1
-perm-deed/deed-call-with-data-variant-2.reject.prvb: place stake
-perm-deed/deed-call-with-data.accept.prvb: place stake
-perm-deed/deed-calls-data-effects-variant-2.reject.prvb: place stake
-perm-deed/deed-calls-data-effects-variant-3.accept.prvb: place stake
-perm-deed/deed-calls-data-effects.accept.prvb: place stake
-perm-deed/deed-calls-dependent-results-variant-2.reject.prvb: asset value kept
-perm-deed/deed-calls-dependent-results.accept.prvb: asset value kept
-perm-deed/deed-calls-logical-results-variant-2.reject.prvb: asset value e
-perm-deed/deed-calls-logical-results-variant-3.reject.prvb: asset value e
-perm-deed/deed-calls-logical-results-variant-4.reject.prvb: asset value e
-perm-deed/deed-calls-logical-results.accept.prvb: asset value e
-perm-deed/deed-contract-implicit-inputs-variant-2.reject.prvb: k e
-perm-deed/deed-contract-implicit-inputs-variant-3.reject.prvb: k e
-perm-deed/deed-contract-implicit-inputs.accept.prvb: k e
-perm-deed/deed-contract-returns-owned-variant-2.reject.prvb: k e
-perm-deed/deed-contract-returns-owned-variant-3.reject.prvb: k e
-perm-deed/deed-contract-returns-owned-variant-4.reject.prvb: k e
-perm-deed/deed-contract-returns-owned-variant-5.accept.prvb: k e
-perm-deed/deed-contract-returns-owned.accept.prvb: k e
-perm-deed/deed-contracts-loops-variant-2.reject.prvb: k e
-perm-deed/deed-contracts-loops-variant-3.reject.prvb: k e
-perm-deed/deed-contracts-loops.accept.prvb: k e
-perm-deed/deed-create-fresh-asset-variant-2.reject.prvb: at value
-perm-deed/deed-create-fresh-asset-variant-3.accept.prvb: at value e
-perm-deed/deed-create-fresh-asset-variant-4.reject.prvb: at value
-perm-deed/deed-create-fresh-asset-variant-5.reject.prvb: at value
-perm-deed/deed-create-fresh-asset.accept.prvb: at value
-perm-deed/deed-function-own-proof-variant-2.reject.prvb: asset e e1
-perm-deed/deed-function-own-proof.accept.prvb: asset e e1
-perm-deed/deed-helper-input-bound-variant-2.reject.prvb: key e asset
-perm-deed/deed-helper-input-bound.accept.prvb: key e asset
-perm-deed/deed-helper-logical-index-variant-2.reject.prvb: k e
-perm-deed/deed-helper-logical-index.accept.prvb: k e
-perm-deed/deed-helpers-borrow-forward-variant-2.reject.prvb: asset value
-perm-deed/deed-helpers-borrow-forward-variant-3.reject.prvb: asset value
-perm-deed/deed-helpers-borrow-forward-variant-4.reject.prvb: asset value
-perm-deed/deed-helpers-borrow-forward-variant-5.accept.prvb: asset value
-perm-deed/deed-helpers-borrow-forward-variant-6.accept.prvb: asset value
-perm-deed/deed-helpers-borrow-forward.accept.prvb: asset value
-perm-deed/deed-helpers-data-variant-2.reject.prvb: asset e e1
-perm-deed/deed-helpers-data-variant-3.reject.prvb: asset e e1
-perm-deed/deed-helpers-data.accept.prvb: asset e e1
-perm-deed/deed-methods-receiver-modes-variant-2.reject.prvb: key value
-perm-deed/deed-methods-receiver-modes-variant-3.reject.prvb: key e
-perm-deed/deed-methods-receiver-modes-variant-4.accept.prvb: key e
-perm-deed/deed-methods-receiver-modes.accept.prvb: key e
-perm-deed/deed-operands-scalar-snapshots-variant-2.reject.prvb: at value asset
-perm-deed/deed-operands-scalar-snapshots.accept.prvb: at value asset
-perm-deed/deed-primitives-stake-variant-2.reject.prvb: at value out j c b
-perm-deed/deed-primitives-stake-variant-3.reject.prvb: at value out j c
-perm-deed/deed-primitives-stake-variant-4.reject.prvb: at value out j c a other b
-perm-deed/deed-primitives-stake-variant-5.reject.prvb: at value out j c
-perm-deed/deed-primitives-stake-variant-6.reject.prvb: at value out j c
-perm-deed/deed-primitives-stake-variant-7.reject.prvb: at value out j c
-perm-deed/deed-primitives-stake-variant-8.reject.prvb: at value out j c a other b
-perm-deed/deed-primitives-stake-variant-9.reject.prvb: at value out j c
-perm-deed/deed-primitives-stake.accept.prvb: at value out j c
-perm-deed/deed-snapshot-indices-variant-2.reject.prvb: k e
-perm-deed/deed-snapshot-indices-variant-3.reject.prvb: k e
-perm-deed/deed-snapshot-indices.accept.prvb: k e
-perm-deed/deed-validation-proof-variant-2.reject.prvb: at e
-perm-deed/deed-validation-proof.accept.prvb: at e
-perm-deed/erased-deed-helpers-variant-2.reject.prvb: k e
-perm-deed/erased-deed-helpers-variant-3.accept.prvb: k e
-perm-deed/erased-deed-helpers.accept.prvb: k e
-perm-deed/erased-helper-deed-snapshots-variant-2.reject.prvb: k e
-perm-deed/erased-helper-deed-snapshots-variant-3.reject.prvb: k e
-perm-deed/erased-helper-deed-snapshots.accept.prvb: k e
-perm-deed/erased-steps-generic-arguments.accept.prvb: k
-perm-deed/exclusive-deed-reborrow-variant-2.reject.prvb: key e
-perm-deed/exclusive-deed-reborrow-variant-3.reject.prvb: key e
-perm-deed/exclusive-deed-reborrow.accept.prvb: key e
-perm-deed/trait-members-deed-proofs-variant-2.reject.prvb: key e
-perm-deed/trait-members-deed-proofs-variant-3.reject.prvb: key e
-perm-deed/trait-members-deed-proofs.accept.prvb: key e
-perm-deed/unnamed-deed-output-gives-variant-2.reject.prvb: k e
-perm-deed/unnamed-deed-output-gives-variant-3.accept.prvb: k e
-perm-deed/unnamed-deed-output-gives.accept.prvb: k e
-perm-deed/wrapper-index-apart-from-asset-variant-2.reject.prvb: asset e
-perm-deed/wrapper-index-apart-from-asset-variant-3.reject.prvb: asset e
-perm-deed/wrapper-index-apart-from-asset-variant-4.reject.prvb: asset e
-perm-deed/wrapper-index-apart-from-asset-variant-5.reject.prvb: asset e
-perm-deed/wrapper-index-apart-from-asset-variant-6.accept.prvb: asset e
-perm-deed/wrapper-index-apart-from-asset.accept.prvb: asset e
-perm-deed/wrapper-keeps-declared-index-variant-10.accept.prvb: k e
-perm-deed/wrapper-keeps-declared-index-variant-2.accept.prvb: k e
-perm-deed/wrapper-keeps-declared-index-variant-3.reject.prvb: k e
-perm-deed/wrapper-keeps-declared-index-variant-4.reject.prvb: k e
-perm-deed/wrapper-keeps-declared-index-variant-5.accept.prvb: k e
-perm-deed/wrapper-keeps-declared-index-variant-6.reject.prvb: k e
-perm-deed/wrapper-keeps-declared-index-variant-7.reject.prvb: k e
-perm-deed/wrapper-keeps-declared-index-variant-8.reject.prvb: k e
-perm-deed/wrapper-keeps-declared-index-variant-9.reject.prvb: k e
-perm-deed/wrapper-keeps-declared-index.accept.prvb: k e
-perm-fungible/charter-fungible.accept.prvb: key e
-perm-fungible/concrete-fungible-law-records-variant-2.reject.prvb: key e
-perm-fungible/concrete-fungible-law-records.reject.prvb: key e
-perm-fungible/opaque-permission-contract-variant-2.reject.prvb: at e
-perm-fungible/opaque-permission-contract-variant-3.accept.prvb: at e
-perm-fungible/opaque-permission-contract-variant-4.reject.prvb: at e
-perm-fungible/opaque-permission-contract-variant-5.reject.prvb: at e
-perm-fungible/opaque-permission-contract.accept.prvb: at e
-perm-fungible/record-requirement-fungible-variant-2.accept.prvb: key e
-perm-fungible/record-requirement-fungible-variant-3.reject.prvb: key e
-perm-fungible/record-requirement-fungible-variant-4.reject.prvb: key e
-perm-fungible/record-requirement-fungible-variant-5.reject.prvb: key e
-perm-fungible/record-requirement-fungible.accept.prvb: key e
-perm-fungible/record-requirement-law-bounds-variant-2.reject.prvb: key e
-perm-fungible/record-requirement-law-bounds.accept.prvb: key e
-perm-record/calls-pass-owned-records-variant-2.reject.prvb: asset value e saved_asset saved_value
-perm-record/calls-pass-owned-records-variant-3.reject.prvb: asset value e saved_asset saved_value
-perm-record/calls-pass-owned-records.accept.prvb: asset value e saved_asset saved_value
-perm-record/calls-shared-permission-requirements-variant-2.reject.prvb: key e
-perm-record/calls-shared-permission-requirements-variant-3.reject.prvb: key e
-perm-record/calls-shared-permission-requirements.accept.prvb: key e
-perm-record/charter-bounded-permission.accept.prvb: key e
-perm-record/charter-generic-permission.accept.prvb: key e
-perm-record/charter-indexed-owner.accept.prvb: key e
-perm-record/charter-indexed-trait.accept.prvb: key e asset
-perm-record/charter-nominal-permission.accept.prvb: key e
-perm-record/charter-packed-permission.accept.prvb: key e
-perm-record/charter-record-needs.accept.prvb: key e
-perm-record/charter-record-proof-needs.accept.prvb: key e
-perm-record/charter-runtime-record-needs.accept.prvb: key e
-perm-record/charter-shared-permission.accept.prvb: key e
-perm-record/constructed-nominal-permission.reject.prvb: key e
-perm-record/contract-output-rebinds-record-variant-2.reject.prvb: key e
-perm-record/contract-output-rebinds-record-variant-3.accept.prvb: key e
-perm-record/contract-output-rebinds-record-variant-4.accept.prvb: key e
-perm-record/contract-output-rebinds-record.accept.prvb: key e
-perm-record/contract-record-output-key-variant-2.accept.prvb: key e
-perm-record/contract-record-output-key-variant-3.reject.prvb: key e
-perm-record/contract-record-output-key.accept.prvb: key e
-perm-record/erased-record-snapshot-fields-variant-2.reject.prvb: key e
-perm-record/erased-record-snapshot-fields-variant-3.reject.prvb: key e
-perm-record/erased-record-snapshot-fields.accept.prvb: key e
-perm-record/exclusive-record-field-access-variant-2.reject.prvb: asset e key
-perm-record/exclusive-record-field-access-variant-3.reject.prvb: asset e key
-perm-record/exclusive-record-field-access.accept.prvb: asset e key
-perm-record/exclusive-record-reborrow-variant-2.reject.prvb: key e
-perm-record/exclusive-record-reborrow.accept.prvb: key e
-perm-record/generic-payload-records-variant-2.reject.prvb: asset stake
-perm-record/generic-payload-records-variant-3.reject.prvb: asset stake
-perm-record/generic-payload-records.accept.prvb: asset stake
-perm-record/indexed-permission-live-key.reject.prvb: key e
-perm-record/local-records-pack-indices-variant-2.reject.prvb: asset e e1 saved_asset
-perm-record/local-records-pack-indices-variant-3.reject.prvb: asset e e1 saved_asset
-perm-record/local-records-pack-indices.accept.prvb: asset e e1 saved_asset
-perm-record/match-arms-outer-permissions-variant-2.reject.prvb: k
-perm-record/match-arms-outer-permissions.accept.prvb: k
-perm-record/mixed-results-transfer-variant-2.reject.prvb: asset e e1 origin
-perm-record/mixed-results-transfer.accept.prvb: asset e e1 origin
-perm-record/nominal-permission-carrier-bound.reject.prvb: key e
-perm-record/omitted-record-requirements-variant-2.reject.prvb: key e
-perm-record/omitted-record-requirements-variant-3.reject.prvb: key e
-perm-record/omitted-record-requirements.accept.prvb: key e
-perm-record/owned-permissions-loop-backedges-variant-2.reject.prvb: k
-perm-record/owned-permissions-loop-backedges-variant-3.reject.prvb: k
-perm-record/owned-permissions-loop-backedges.accept.prvb: k
-perm-record/owned-permissions-reaching-arms-variant-2.reject.prvb: k
-perm-record/owned-permissions-reaching-arms.accept.prvb: k
-perm-record/owned-record-storage-variant-2.reject.prvb: asset e e1
-perm-record/owned-record-storage.accept.prvb: asset e e1
-perm-record/owned-record-transfer-variant-2.accept.prvb: key e
-perm-record/owned-record-transfer-variant-3.accept.prvb: key e
-perm-record/owned-record-transfer-variant-4.accept.prvb: key e
-perm-record/owned-record-transfer-variant-5.reject.prvb: key e
-perm-record/owned-record-transfer.accept.prvb: key e
-perm-record/owned-records-move-fields-variant-2.reject.prvb: asset e e1 saved_asset
-perm-record/owned-records-move-fields.accept.prvb: asset e e1 saved_asset
-perm-record/owned-wrapper-identity-variant-2.reject.prvb: asset e
-perm-record/owned-wrapper-identity-variant-3.reject.prvb: asset e
-perm-record/owned-wrapper-identity-variant-4.reject.prvb: asset e
-perm-record/owned-wrapper-identity.accept.prvb: asset e
-perm-record/packed-permissions-opaque-index-variant-2.reject.prvb: at e
-perm-record/packed-permissions-opaque-index-variant-3.reject.prvb: at e
-perm-record/packed-permissions-opaque-index.accept.prvb: at e
-perm-record/permission-transfer-erases.accept.prvb: k
-perm-record/requirements-shared-permission-values-variant-2.accept.prvb: key e
-perm-record/requirements-shared-permission-values-variant-3.reject.prvb: key e
-perm-record/requirements-shared-permission-values-variant-4.reject.prvb: key e
-perm-record/requirements-shared-permission-values-variant-5.reject.prvb: key e
-perm-record/requirements-shared-permission-values.accept.prvb: key e
-perm-record/shared-permission-relays-record-variant-2.reject.prvb: key e
-perm-record/shared-permission-relays-record-variant-3.reject.prvb: key e
-perm-record/shared-permission-relays-record.accept.prvb: key e
-perm-record/shared-permission-tuples-erase.accept.prvb: k j
-perm-record/shared-permission-tuples-variant-2.reject.prvb: k j
-perm-record/shared-permission-tuples-variant-3.reject.prvb: k j
-perm-record/shared-permission-tuples-variant-4.reject.prvb: k j
-perm-record/shared-permission-tuples.reject.prvb: k j
-perm-record/shared-permissions-in-bodies-variant-2.reject.prvb: key e
-perm-record/shared-permissions-in-bodies.accept.prvb: key e
-perm-record/shared-record-owned-fields-variant-2.reject.prvb: asset e e1
-perm-record/shared-record-owned-fields-variant-3.reject.prvb: asset e e1
-perm-record/shared-record-owned-fields-variant-4.reject.prvb: asset e e1
-perm-record/shared-record-owned-fields.accept.prvb: asset e e1
-perm-record/short-circuit-permission-change.reject.prvb: k
+perm-record/declared.reject.prvb: P0017
 perm-record/struct-with-indices.reject.prvb: P0017
-perm-record/whole-record-transfers-variant-2.reject.prvb: key e
-perm-record/whole-record-transfers-variant-3.reject.prvb: key e
-perm-record/whole-record-transfers.accept.prvb: key e
 perm-struct/entry-fungible.accept.prvb: Fungible
 perm-struct/entry-runtime-fungible.accept.prvb: Fungible
 perm-struct/index-expression.reject.prvb: P0010
@@ -449,7 +131,6 @@ types-static/static-of-pointer.reject.prvb: Static
 types-static/text-address-for-c.accept.prvb: Static
 types-static/unsized-type-argument.reject.prvb: Literal Static
 values-alias/alias-per-iteration.accept.prvb: Cell
-values-element/generic-enum-shared-array.reject.prvb: k
 values-match/match-moves-per-arm.accept.prvb: Stack Node
 values-match/named-arm-proofs-variant-2.reject.prvb: P0101 h P0101
 values-match/named-arm-proofs-variant-3.reject.prvb: h

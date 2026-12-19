@@ -41,6 +41,6 @@ fn identity<T: ?Discard>(value: T) -> T { value }
 fn main() -> u32 {
     let first = branch_identity(forwarding(42), true);
     let second = branch_identity(forwarding(42), false);
-    assert(first == second); //~ error[P0224]: no permission of type Abort is in scope for this call
+    assert(first == second); //~ error[P0224]: no local of type `Abort` is in scope for this call
     identity(second)
 }

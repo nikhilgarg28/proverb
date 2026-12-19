@@ -69,8 +69,6 @@ fn args(args: &[Arg], p: Is<'_>) -> bool {
 fn largs(args: &[LArg], p: Is<'_>) -> bool {
     args.iter().any(|a| match a {
         LArg::Term { t } => p.tm(t),
-        LArg::Perm { k, .. } => p.var(k),
-        LArg::Place { p: q, .. } => q.mentions(p),
     })
 }
 
@@ -178,12 +176,6 @@ impl Stmt {
                     }
                     rest
                 }
-                Stmt::Take { k, p: q, rest } | Stmt::Put { p: q, k, rest } => {
-                    if p.var(k) || q.mentions(p) {
-                        return true;
-                    }
-                    rest
-                }
                 Stmt::Bind { x, p: q, rest } => {
                     if p.var(x) || q.mentions(p) {
                         return true;
@@ -198,8 +190,10 @@ impl Stmt {
                     }
                     rest
                 }
-                Stmt::Enter { f, key, rest, .. } => {
-                    if terms(&f.indices, p) || p.var(key) {
+                Stmt::Enter {
+                    f, key, pin, rest, ..
+                } => {
+                    if terms(&f.indices, p) || p.var(key) || pin.mentions(p) {
                         return true;
                     }
                     rest
@@ -251,16 +245,7 @@ impl Stmt {
                     return ps.iter().any(|q| q.mentions(p)) || largs(gives, p);
                 }
                 Stmt::OpenAny { p: q, body, .. } => return q.mentions(p) || body.mentions_in(p),
-                Stmt::AnyHold {
-                    logical, k, rest, ..
-                } => {
-                    if terms(logical, p) || p.var(k) {
-                        return true;
-                    }
-                    rest
-                }
                 Stmt::Absurd { t } => return p.tm(t),
-                Stmt::Abort { k } => return p.var(k),
                 Stmt::Var { rest, .. } | Stmt::EndE { rest, .. } | Stmt::Release { rest, .. } => {
                     rest
                 }

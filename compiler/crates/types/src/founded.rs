@@ -1096,7 +1096,6 @@ impl Solver<'_> {
         goal: &TraitApplication,
         validate: &impl Fn(&crate::ty::Types<'_>, crate::check::CallImpl) -> bool,
     ) -> bool {
-        use crate::ty::Std;
         if let Some(evidence) = self.evidence(store, goal, 0) {
             return validate(store, evidence);
         }
@@ -1108,7 +1107,7 @@ impl Solver<'_> {
         }
         let goal = self.normal(store, goal);
         match store.kind(goal.receiver) {
-            Kind::Proof | Kind::Std(Std::Abort | Std::Globals | Std::Heap | Std::Deed, _) => true,
+            Kind::Proof => true,
             Kind::Tuple(parts) => (0..store.len(parts)).all(|i| {
                 let receiver = store.at(parts, i);
                 self.requirement(

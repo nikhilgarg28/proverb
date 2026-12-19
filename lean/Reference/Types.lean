@@ -844,25 +844,11 @@ def standardItem (w : World) (d : RDef) (module kind name : String) : Bool :=
       (tf.src.children node).any (fun child => tf.src.kind child == "Ident" && tf.src.text child == name)
   | _ => false
 
-/-- Read an Alive permission type, preserving the logical binder
-identity. This represents types only; ownership transfers are checked in Core. -/
-private def aliveTy (w : World) (sc : TyScope) (path args : Nat) : Option Ty := do
-  let tf := w.files[sc.file]!
-  let f := tf.src
-  let name ← (segments f path).1.back?
-  let declaration ← tf.names[name]?
-  if !isLang w declaration "alive" then none else do
-    let [arg] := (f.nodes args).toList | some .unknown
-    let found := do
-      let token ← (segments f arg).1.back?
-      let .loc binder "generic" ← tf.names[token]? | none
-      sc.generics.findIdx? fun generic => generic.decl == binder && generic.kind == .logical &&
-        generic.boundNodes.any (fun bound => ((f.child bound "PathType").bind fun ty =>
-          (segments f ty).1.back?).any fun name =>
-            isLang w (tf.names[name]?.getD .unresolved) "lifetime")
-    return match found with
-      | some binder => .adt "Alive" [.param binder]
-      | none => .unknown
+/-- A declared item with no value indices, `(index: T)`, after its name. -/
+private def takesNoIndices (w : World) (declaration : RDef) : Bool := Id.run do
+  let .item key := declaration | return false
+  let some (fi, node) := w.locate key | return false
+  return (w.files[fi]!.src.child node "Params").isNone
 
 private def logicalStructIndices (w : World) (declaration : RDef) : Option Nat := do
   let .item key := declaration | none
@@ -900,17 +886,14 @@ partial def readTy (w : World) (sc : TyScope) (n : Nat) (busy : List String := [
     let (names, generics) := segments f n
     let declaration := (names.back?.bind (fun tok => tf.names[tok]?)).getD .unresolved
     if declaration == .builtin "any" "Any" then anyTy w sc n busy
-    else if isLang w declaration "deed" then
-      match (argNodes f generics).toList, f.child n "ValueArgs" with
-      | [carrier], some indices =>
-        -- The source signature table represents the carrier. The charter
-        -- ledger checks the two dependent indices when checking the body.
-        if (f.nodes indices).size == 2 then .adt "Deed" [readTy w sc carrier busy] else .error
-      | _, _ => .error
     else match f.child n "ValueArgs" with
-      | some args => match logicalStructIndices w declaration with
+      | some args =>
+        -- a type without value indices takes its logical arguments
+        -- between `<` and `>` (`types.param.index`)
+        if takesNoIndices w declaration then .error
+        else match logicalStructIndices w declaration with
         | some count => if (f.nodes args).size == count then pathTy w sc n busy else .error
-        | none => (aliveTy w sc n args).getD .unknown
+        | none => .unknown
       | none => pathTy w sc n busy
   | "QualifiedType" => Id.run do
     let ts := (f.nodes n).filter (fun c => isType (f.kind c))
@@ -933,7 +916,12 @@ partial def readTy (w : World) (sc : TyScope) (n : Nat) (busy : List String := [
     let arguments := (argNodes f (segments f traitPath).2).toList
     if arguments.length != parameters.size then return .unknown
     return .assoc key member (readTy w sc receiver busy :: arguments.map (readTy w sc · busy))
-  | "TupleType" => .tuple ((f.nodes n).toList.map (readTy w sc · busy))
+  -- a named component `x: T` is a component of type `T`
+  -- (`types.tuple.dependent`)
+  | "TupleType" => .tuple ((f.nodes n).toList.map fun c =>
+      if f.kind c == "Param" then
+        (((f.nodes c).find? (fun t => isType (f.kind t))).map (readTy w sc · busy)).getD .unknown
+      else readTy w sc c busy)
   | "ArrayType" =>
     let parts := f.nodes n
     let elem := readTy w sc parts[0]! busy
@@ -1119,8 +1107,6 @@ where
       | .builtin "logical" "Int" => .logicInt
       | .builtin "logical" "Prop" => .prop
       | .builtin "logical" "Snap" => snapOf w sc.file sc.generics ((fit 1).head!)
-      -- the root permissions (`perm.root`), by their bare names
-      | .builtin "perm" name => .adt name []
       | .builtin _ _ => .unknown
       -- `ModelOf<T>`, which std is still to declare as `<T as Model>::M`
       | .planned "logical" "ModelOf" => match args, w.lang.get? "model" with
@@ -1239,7 +1225,10 @@ partial def typeErrors (w : World) (fi : Nat) (n : Nat) (scope : Option TyScope 
               else if candidates.length != 1 then
                 acc := acc.push (if candidates.isEmpty then "P0203" else "P0219",last)
         if let some (.item key) := tf.names[last]? then
-          if let some a := w.adts[key]? then
+          -- value indices on a declaration without them: the one error
+          let noIndices := (f.child n "ValueArgs").isSome && takesNoIndices w (.item key)
+          if noIndices then acc := acc.push ("P0201", n)
+          if let some a := (if noIndices then none else w.adts[key]?) then
             let given := match gargs with
               | some g => (f.nodes g).size
               | none => 0
@@ -1247,14 +1236,6 @@ partial def typeErrors (w : World) (fi : Nat) (n : Nat) (scope : Option TyScope 
             if given > a.generics.size || given < required then acc := acc.push ("P0201", n)
           if let (some arguments, some count) := (f.child n "ValueArgs", logicalStructIndices w (.item key)) then
             if (f.nodes arguments).size != count then acc := acc.push ("P0201", n)
-          -- the lifetime capability takes exactly one key, as `Alive(k)`
-          if isLang w (.item key) "alive" &&
-              ((f.child n "ValueArgs" |>.map f.nodes).getD #[]).size != 1 then
-            acc := acc.push ("P0201", n)
-          if isLang w (.item key) "deed" &&
-              ((argNodes f gargs).size != 1 ||
-                ((f.child n "ValueArgs" |>.map f.nodes).getD #[]).size != 2) then
-            acc := acc.push ("P0201", n)
     -- inside a trait value type, its binders are in scope
     if let some form := anyFormOf w fi n then
       let params := (f.nodes form).filter (f.kind · == "Param")

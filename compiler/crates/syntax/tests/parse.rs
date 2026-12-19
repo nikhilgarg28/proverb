@@ -680,7 +680,6 @@ fn generic_parameter_defaults_are_generic_arguments() {
 #[test]
 fn tuple_structs_are_declared_built_and_taken_apart() {
     let text = "struct P<T>(pub u16, T, @(true)) where T: Copy;\n\
-                perm Deed(asset: Asset, stake: u32);\n\
                 fn f(p: P<u8>) -> u16 { let P(a, .., c) = p; let q = P(1u16, 2u8, _); p.0 }";
     let parsed = parse(text);
     assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
@@ -697,7 +696,11 @@ fn tuple_structs_are_declared_built_and_taken_apart() {
     let old = "struct Deed(asset: Asset, stake: u32) {}";
     let parsed = parse(old);
     assert_eq!(parsed.diags.len(), 1, "{:?}", parsed.diags);
-    assert!(parsed.diags[0].message.contains("perm"));
+    assert!(parsed.diags[0].message.contains("generic parameters"));
+    // and so is a `perm` declaration (RFC 0080 D12)
+    let parsed = parse("perm Deed(asset: Asset, stake: u32);");
+    assert_eq!(parsed.diags.len(), 1, "{:?}", parsed.diags);
+    assert!(parsed.diags[0].message.contains("a permission is a struct"));
 }
 
 #[test]
@@ -805,4 +808,35 @@ fn negative_classes_are_not_bounds() {
     }
     let valid = "#[derive(!Discard)] struct Ticket {} fn take<T: ?Discard>(x: T) -> T { x }";
     assert!(parse(valid).diags.is_empty());
+}
+
+#[test]
+fn a_tuple_type_names_components_for_the_later_ones() {
+    // `syntax.type.tuple.dependent`: `name: type` is a `Param` of the tuple
+    // type, a bare type is not; results may leave a later part unnamed
+    let text = "fn f(t: (r: u32, @(r < 3), u32)) -> Option<(x: u32, @(x < 3))> { None }\n\
+                fn g(n: u32) -> (a: u32, @(a < n)) { (0, _) }\n\
+                fn h(t: (u32,), u: (r: u32,), v: (u32)) {}\n";
+    let parsed = parse(text);
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    check(text, &parsed);
+    let named: Vec<usize> = parsed
+        .tree
+        .all()
+        .filter(|n| n.kind() == Kind::TupleType)
+        .map(|n| n.children().filter(|c| c.kind() == Kind::Param).count())
+        .collect();
+    assert_eq!(named, [1, 1, 0, 1, 0]);
+    let results: Vec<usize> = parsed
+        .tree
+        .all()
+        .filter(|n| n.kind() == Kind::NamedRet)
+        .map(|n| n.children().filter(|c| c.kind() == Kind::Param).count())
+        .collect();
+    assert_eq!(results, [2]);
+    for wrong in ["fn f(t: (r: u32, : u32)) {}", "fn f(t: (r:, u32)) {}"] {
+        let parsed = parse(wrong);
+        assert!(!parsed.diags.is_empty(), "accepted: {wrong}");
+        check(wrong, &parsed);
+    }
 }

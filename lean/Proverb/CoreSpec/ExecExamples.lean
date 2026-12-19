@@ -32,7 +32,6 @@ def oracle : Oracle String LTy where
   destructible _ := true
   complete _ := true
   erasable _ := false
-  root _ := false
 
 /-- The rule that rejects, or `"ok"`. -/
 def verdict (sig : FnSig String LTy) (body : Stmt String LTy) : String :=
@@ -40,12 +39,12 @@ def verdict (sig : FnSig String LTy) (body : Stmt String LTy) : String :=
   | .ok _ => "ok"
   | .error e => e.rule
 
-/-! Seen to fail: with the linear-permission check at `return` removed from
+/-! Seen to fail: with the `!Discard` check at `return` removed from
 `Exec`, the `leak` guard fails; with the missing-proof case of `apartFrom`
 accepted, the `callBoth []` guard fails. -/
 
 #guard verdict mainSig useOnce == "ok"
-#guard verdict mainSig useTwice == "core.check.call"
+#guard verdict mainSig useTwice == "core.check.move"
 #guard verdict mainSig leak == "core.check.return"
 #guard verdict cellSig roundTrip == "ok"
 #guard verdict cellSig packWithoutPut == "core.check.pack"

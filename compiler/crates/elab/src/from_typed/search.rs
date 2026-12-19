@@ -910,6 +910,56 @@ fn reflexivity(
         .then(|| apps(c::tree::c("Eq.refl", levels), [(*ty).clone(), (*x).clone()]))
 }
 
+/// Two values of a type with one value are equal (`perm.fungible`): the
+/// snapshot of a struct whose fields are all `()`, or such structs. The
+/// proof is reflexivity at the type's one value, which the kernel converts
+/// to each side by record and unit eta; it never converts two variables of
+/// the type to each other directly, as Lean's kernel does not.
+fn singleton(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::TmTree,
+) -> Option<c::TmTree> {
+    let ("Eq", levels, args) = spine(goal)? else {
+        return None;
+    };
+    let [ty, _, _] = args.as_slice() else {
+        return None;
+    };
+    let c::TmTree::ShapeTy { s } = ty else {
+        return None;
+    };
+    let value = only_value(s)?;
+    let eq = apps(
+        c::tree::c("Eq", levels),
+        [(*ty).clone(), value.clone(), value.clone()],
+    );
+    let refl = prop(st, &eq);
+    let a = prop(st, goal);
+    k.conv(st, l, &a, &refl)
+        .then(|| apps(c::tree::c("Eq.refl", levels), [(*ty).clone(), value]))
+}
+
+/// The one value of a shape whose every field is `()` or such a record.
+fn only_value(s: &c::ShapeTree) -> Option<c::TmTree> {
+    match s {
+        c::ShapeTree::Scalar { r#type } => match spine(r#type)? {
+            ("PUnit", levels, args) if args.is_empty() => Some(c::tree::c("PUnit.unit", levels)),
+            _ => None,
+        },
+        c::ShapeTree::Record { fields, .. } => Some(c::TmTree::Record {
+            s: s.clone(),
+            values: fields
+                .iter()
+                .map(|(_, f)| only_value(f))
+                .collect::<Option<_>>()?,
+        }),
+        // a proof is not a value of data: no one value stands for it
+        c::ShapeTree::Enum { .. } | c::ShapeTree::Proof { .. } => None,
+    }
+}
+
 /// The equation of an opening, `f(xs) = unfold!(f(xs))` for a fn with a
 /// measure: its theorem `f.unfold` at the call's arguments
 /// (`logic.fn.total`). The right side names the fn's functional.
@@ -1671,7 +1721,7 @@ fn bounded_numerals(
             p = c::TmTree::LetE {
                 ty: Box::new(f.clone()),
                 value: Box::new(pf.clone()),
-                body: Box::new(abstract_var(&p, x, 0)?),
+                body: Box::new(super::binding::var(p, x)?),
             };
         }
         Some(p)
@@ -2266,14 +2316,7 @@ fn along(
     for (e, body) in back.into_iter().rev() {
         p = transport(&e.ty, &e.call, &e.to, &e.h, body, p);
     }
-    for (x, f, pf) in moved.into_iter().rev() {
-        p = c::TmTree::LetE {
-            ty: Box::new(f),
-            value: Box::new(pf),
-            body: Box::new(abstract_var(&p, &x, 0)?),
-        };
-    }
-    Some(p)
+    super::binding::lets(p, moved)
 }
 
 /// [`abstract_term`], leaving alone a proof written into the term (a
@@ -2467,19 +2510,30 @@ fn forward_step(
         let q = prop(st, q);
         wider.push((x.clone(), q));
     }
-    let mut t = derive(k, st, &wider, a)?;
-    // each added fact bound to its proof, innermost last
-    for (x, (proof, q)) in names.iter().zip(&added).rev() {
-        let body = abstract_var(&t, x, 0)?;
-        t = c::TmTree::App {
-            f: Box::new(c::TmTree::Lam {
-                domain: Box::new(q.clone()),
+    let t = derive(k, st, &wider, a)?;
+    apply_facts(t, names, added)
+}
+
+/// Bind the derived facts as lambda arguments. Each fact may refer to
+/// earlier facts. The proof uses the whole telescope.
+fn apply_facts(
+    t: c::TmTree,
+    mut names: Vec<String>,
+    facts: Vec<(c::TmTree, c::TmTree)>,
+) -> Option<c::TmTree> {
+    debug_assert_eq!(names.len(), facts.len());
+    let mut body = super::binding::under(t, &names)?;
+    for (proof, domain) in facts.into_iter().rev() {
+        names.pop();
+        body = c::tree::app(
+            c::TmTree::Lam {
+                domain: Box::new(super::binding::under(domain, &names)?),
                 body: Box::new(body),
-            }),
-            a: Box::new(proof.clone()),
-        };
+            },
+            super::binding::under(proof, &names)?,
+        );
     }
-    Some(t)
+    Some(body)
 }
 
 pub(super) fn derive(
@@ -2571,6 +2625,7 @@ fn derive_with(
     let (head, _, args) = spine(goal)?;
     match (head, args.as_slice()) {
         ("Eq", _) => reflexivity(k, st, l, goal)
+            .or_else(|| singleton(k, st, l, goal))
             .or_else(|| opening(k, st, l, goal))
             .or_else(|| linear(st)),
         ("False", []) => linear(st),
@@ -2940,7 +2995,7 @@ fn intro(
     let proof = solve_t(k, st, &inner, &body)?;
     Some(c::TmTree::Lam {
         domain: domain.clone(),
-        body: Box::new(abstract_var(&proof, &h, 0)?),
+        body: Box::new(super::binding::var(proof, &h)?),
     })
 }
 
@@ -3116,7 +3171,16 @@ pub(super) fn beta_head(t: c::TmTree) -> c::TmTree {
 
 /// `t` occurs in `u`.
 pub(super) fn occurs(t: &c::TmTree, u: &c::TmTree) -> bool {
-    abstract_term(u, t, 0).is_some_and(|a| a != *u)
+    let mut found = false;
+    super::binding::visit(u, 0, &mut |node, depth| {
+        if node != t {
+            return false;
+        }
+        found |= *node != c::TmTree::Bound { i: depth };
+        true
+    })
+    .is_some()
+        && found
 }
 
 /// A proof of `body` at `t` from `p`, a proof of it at `v`, and `h`, a
@@ -3587,84 +3651,7 @@ pub(super) fn abstract_var(t: &c::TmTree, x: &str, depth: u32) -> Option<c::TmTr
 /// `t` with each occurrence of `target`, a term with no loose binder,
 /// replaced by the binder `depth`.
 pub(super) fn abstract_term(t: &c::TmTree, target: &c::TmTree, depth: u32) -> Option<c::TmTree> {
-    if t == target {
-        return Some(c::TmTree::Bound { i: depth });
-    }
-    Some(match t {
-        c::TmTree::Var { .. }
-        | c::TmTree::Const { .. }
-        | c::TmTree::Nat { .. }
-        | c::TmTree::Sort { .. } => t.clone(),
-        c::TmTree::Bound { .. } => t.clone(),
-        c::TmTree::App { f, a } => c::tree::app(
-            abstract_term(f, target, depth)?,
-            abstract_term(a, target, depth)?,
-        ),
-        c::TmTree::Lam { domain, body } => c::TmTree::Lam {
-            domain: Box::new(abstract_term(domain, target, depth)?),
-            body: Box::new(abstract_term(body, target, depth + 1)?),
-        },
-        c::TmTree::Pi { domain, body } => c::TmTree::Pi {
-            domain: Box::new(abstract_term(domain, target, depth)?),
-            body: Box::new(abstract_term(body, target, depth + 1)?),
-        },
-        c::TmTree::Model { t, r } => c::TmTree::Model {
-            t: Box::new(abstract_term(t, target, depth)?),
-            r: Box::new(abstract_term(r, target, depth)?),
-        },
-        c::TmTree::LetE { ty, value, body } => c::TmTree::LetE {
-            ty: Box::new(abstract_term(ty, target, depth)?),
-            value: Box::new(abstract_term(value, target, depth)?),
-            body: Box::new(abstract_term(body, target, depth + 1)?),
-        },
-        c::TmTree::Field { t, f } => c::TmTree::Field {
-            t: Box::new(abstract_term(t, target, depth)?),
-            f: f.clone(),
-        },
-        c::TmTree::SetField { t, f, v } => c::TmTree::SetField {
-            t: Box::new(abstract_term(t, target, depth)?),
-            f: f.clone(),
-            v: Box::new(abstract_term(v, target, depth)?),
-        },
-        c::TmTree::Record { s, values } => c::TmTree::Record {
-            s: abstract_shape(s, target, depth)?,
-            values: abstract_all(values, target, depth)?,
-        },
-        c::TmTree::Variant { s, v, values } => c::TmTree::Variant {
-            s: abstract_shape(s, target, depth)?,
-            v: v.clone(),
-            values: abstract_all(values, target, depth)?,
-        },
-        c::TmTree::IsBool { t, value } => c::TmTree::IsBool {
-            t: Box::new(abstract_term(t, target, depth)?),
-            value: *value,
-        },
-        c::TmTree::Cases { s, t, r, arms } => c::TmTree::Cases {
-            s: abstract_shape(s, target, depth)?,
-            t: Box::new(abstract_term(t, target, depth)?),
-            r: Box::new(abstract_term(r, target, depth)?),
-            arms: abstract_all(arms, target, depth)?,
-        },
-        // a shape's types, which may name a type parameter's model
-        c::TmTree::ShapeTy { s } => c::TmTree::ShapeTy {
-            s: abstract_shape(s, target, depth)?,
-        },
-        // A hole names no variable: its goal, beside it, is abstracted.
-        c::TmTree::Unrepresented { .. } | c::TmTree::Hole { .. } => t.clone(),
-        _ => return None,
-    })
-}
-
-/// [`abstract_term`] in a shape's types: a record's field is under a
-/// binder for each field before it.
-fn abstract_shape(s: &c::ShapeTree, target: &c::TmTree, depth: u32) -> Option<c::ShapeTree> {
-    super::holes::map_shape(s, &mut |t: &c::TmTree, k| {
-        abstract_term(t, target, depth + k)
-    })
-}
-
-fn abstract_all(ts: &[c::TmTree], target: &c::TmTree, depth: u32) -> Option<Vec<c::TmTree>> {
-    ts.iter().map(|t| abstract_term(t, target, depth)).collect()
+    super::binding::bind(t.clone(), &|u| (u == target).then_some(depth))
 }
 
 /// `P` of `P -> False`.
@@ -3909,23 +3896,14 @@ fn cases(
             for (z, (_, q)) in names.iter().zip(&fields) {
                 inner.push((z.clone(), prop(st, q)));
             }
-            let mut p = derive_t(k, st, &inner, goal)?;
-            for (z, (proof, q)) in names.iter().zip(&fields).rev() {
-                p = c::TmTree::App {
-                    f: Box::new(c::TmTree::Lam {
-                        domain: Box::new(q.clone()),
-                        body: Box::new(abstract_var(&p, z, 0)?),
-                    }),
-                    a: Box::new(proof.clone()),
-                };
-            }
+            let p = apply_facts(derive_t(k, st, &inner, goal)?, names, fields)?;
             let under = c::TmTree::Lam {
                 domain: Box::new(fact),
-                body: Box::new(abstract_var(&p, &y, 0)?),
+                body: Box::new(super::binding::var(p, &y)?),
             };
             Some(c::TmTree::Lam {
                 domain: domain.clone(),
-                body: Box::new(abstract_var(&under, &x, 0)?),
+                body: Box::new(super::binding::var(under, &x)?),
             })
         };
         let (Some(no), Some(yes)) = (branch(st, f), branch(st, t)) else {
@@ -3991,7 +3969,7 @@ fn or_cases(
             let proof = solve_t(k, st, &inner, goal)?;
             Some(c::TmTree::Lam {
                 domain: Box::new(side.clone()),
-                body: Box::new(abstract_var(&proof, &h, 0)?),
+                body: Box::new(super::binding::var(proof, &h)?),
             })
         };
         let (Some(left), Some(right)) = (case(st, p), case(st, q)) else {
@@ -4140,7 +4118,7 @@ fn bool_split(
                  binder: bool|
      -> Option<c::TmTree> {
         for (p, x) in ps.iter().zip(names).rev() {
-            let inner = abstract_var(&body, x, 0)?;
+            let inner = super::binding::var(body, x)?;
             body = if binder {
                 c::TmTree::Lam {
                     domain: Box::new(p.clone()),
@@ -4180,7 +4158,7 @@ fn bool_split(
     )?;
     let motive = c::TmTree::Lam {
         domain: Box::new(c::tree::bool_ty()),
-        body: Box::new(abstract_var(&motive_body, &x, 0)?),
+        body: Box::new(super::binding::var(motive_body, &x)?),
     };
     let refl = apps(c::tree::c("Eq.refl", &[1]), [c::tree::bool_ty(), b.clone()]);
     Some(apps(
@@ -5150,6 +5128,10 @@ fn abstraction_counts_record_fields_but_not_enum_alternatives() {
         abstract_term(&shape(target.clone(), target.clone()), &target, 1),
         Some(shape(T::Bound { i: 1 }, T::Bound { i: 3 })),
     );
+    // A match already equal to its replacement is not an occurrence.
+    let bound = |i| T::Bound { i };
+    assert!(!occurs(&bound(2), &shape(target.clone(), bound(2))));
+    assert!(occurs(&bound(1), &shape(target, bound(1))));
 }
 
 #[cfg(test)]

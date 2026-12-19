@@ -225,7 +225,7 @@ fn every_accepted_program_erases_to_verified_ir() {
     let expected: Vec<_> = include_str!("missing-bindings.tsv").lines().collect();
     for (totals, (closures, units)) in coverage
         .iter_mut()
-        .zip([(313, 454), (313, 556), (313, 500)])
+        .zip([(290, 422), (290, 512), (290, 462)])
     {
         totals.missing.sort();
         assert_eq!(totals.missing, expected);
@@ -756,9 +756,6 @@ fn proof_edits_preserve_ir_but_row_and_abi_changes_relink() {
         if let Some(prop) = prop {
             sig.needs.push(c::NeedsParam {
                 name: "h".into(),
-                mode: c::Mode::Val,
-                perm: false,
-                after: None,
                 ty: c::LogicalTy::Ty {
                     r#type: c::tree::id(&mut st, &c::tree::c(prop, &[])),
                 },
@@ -1242,18 +1239,18 @@ fn fixed_projections_use_the_same_shared_abi_as_their_bound_type() {
     }
 }
 
+/// A trait value whose payload is Phantom (RFC 0080 D132) is its witnesses
+/// alone: hiding takes no runtime value and opening gives none.
 #[test]
-fn logical_trait_values_erase_without_a_payload_or_witness_table() {
+fn phantom_trait_values_erase_without_a_payload() {
     use proverb_erase::chapter13::{Specialization, erase_with};
-    for (case, function) in [
+    for (case, function, params) in [
         (
-            "a-logical-trait-value-put-in-a-place-opened-and-its-payload-taken",
+            "a-phantom-trait-value-opened-and-its-payload-moved-out",
             "reveal",
+            1,
         ),
-        (
-            "a-permission-hidden-in-a-logical-trait-value-by-a-step",
-            "hide",
-        ),
+        ("a-linear-phantom-value-hidden-in-a-trait-value", "hide", 0),
     ] {
         let mut st = c::new_store();
         let file = corpus().join(format!("trait-values-{case}.accept.json"));
@@ -1267,13 +1264,19 @@ fn logical_trait_values_erase_without_a_payload_or_witness_table() {
             let ir = erase_with(&checked, proverb_target::Target::LITTLE_64, policy, 1).unwrap();
             proverb_codegen::verify(&ir, 1).unwrap();
             let f = ir.functions.iter().find(|f| f.name == function).unwrap();
-            assert!(f.params.is_empty() && f.locals.is_empty());
-            assert!(
-                f.statements.iter().any(|s| matches!(
+            assert_eq!(f.params.len(), params, "{case}");
+            let package = ir
+                .structs
+                .iter()
+                .find(|s| s.name.starts_with("Any<"))
+                .unwrap_or_else(|| panic!("{case}: no package"));
+            assert!(package.has_erased_fields, "{case}: the payload is a field");
+            if function == "reveal" {
+                assert!(f.statements.iter().any(|s| matches!(
                     s,
                     proverb_erase::Stmt::Return(proverb_erase::Operand::Unit)
-                ))
-            );
+                )));
+            }
         }
     }
 }
@@ -1873,5 +1876,121 @@ fn a_client_supplied_string_length_never_enters_shared_library_ir() {
             assert!(rev.retained_instances > 0);
             assert_eq!(rev.lowered_instances, 1);
         }
+    }
+}
+
+/// `fn abort(a: &()) -> !` (the `abort` intrinsic) and `fn main() -> u32
+/// { u := (); r := abort(&u); case move r {} }`: the call ends the run.
+#[test]
+fn an_abort_call_ends_the_run() {
+    use proverb_erase::chapter13::{Specialization, erase_with};
+    let unit = serde_json::json!({"tuple": {"elems": []}});
+    let sig = |params: serde_json::Value, ret: serde_json::Value, intrinsic: Option<&str>| {
+        serde_json::json!({
+            "typeParams": [], "generic": [], "params": params, "needs": [],
+            "ret": {"owned": {"ty": ret}}, "result": "result", "gives": [],
+            "scopeEnter": false, "scopeExit": false, "cAbi": false, "dropDef": false,
+            "erased": false, "intrinsic": intrinsic,
+        })
+    };
+    let main = serde_json::json!({"var": {"x": "u", "ty": unit, "rest": {"assign": {
+    "p": {"loc": {"x": "u"}}, "r": {"use": {"o": {"const": {"c": "unit"}}}},
+    "rest": {"var": {"x": "r", "ty": "never", "rest": {"assign": {
+        "p": {"loc": {"x": "r"}},
+        "r": {"call": {"f": {"callee": {"fn": {"g": "abort"}}, "types": [], "indices": []},
+                       "args": [{"shr": {"p": {"loc": {"x": "u"}}}}],
+                       "largs": [], "binds": [], "apart": []}},
+        "rest": {"case": {"o": {"move": {"p": {"loc": {"x": "r"}}}}, "h": "h", "arms": []}},
+    }}}}}}}});
+    let json = serde_json::json!({
+        "definitions": [], "enums": [], "traits": [], "impls": [], "perms": [],
+        "records": [], "trusted": [], "erasedFns": [], "structs": [],
+        "fns": [
+            ["abort", sig(serde_json::json!([["a", ["shr", unit]]]), serde_json::json!("never"), Some("abort"))],
+            ["main", sig(serde_json::json!([]), serde_json::json!({"int": {"width": 32, "signed": false}}), None)],
+        ],
+        "bodies": [["main", main]],
+    });
+    let mut st = c::new_store();
+    let program: Program = c::terms::with_store(&mut st, || serde_json::from_value(json)).unwrap();
+    let program = program.after(c::prelude());
+    let checked = Checked13::new(&mut st, &program).unwrap();
+    for policy in [
+        Specialization::AlwaysSpecialize,
+        Specialization::AlwaysShare,
+    ] {
+        let ir = erase_with(&checked, proverb_target::Target::LITTLE_64, policy, 1).unwrap();
+        proverb_codegen::verify(&ir, 1).unwrap();
+        let main = ir.functions.iter().find(|f| f.name == "main").unwrap();
+        assert!(
+            main.statements
+                .iter()
+                .any(|s| matches!(s, proverb_erase::Stmt::Abort)),
+            "{policy:?}"
+        );
+        assert!(ir.functions.iter().all(|f| f.name != "abort"), "{policy:?}");
+    }
+}
+
+/// `fn pair<T: Phantom>(x: T) -> ((), T)`, erased, and a shared
+/// `fn keep<T: Phantom>(x: T) { r := pair<T>(move x); return () }`: the
+/// dropped call's result is the one value of `((), T)`, a struct of its
+/// runtime parts, here `()`.
+#[test]
+fn a_dropped_call_gives_the_one_value_of_its_result() {
+    use proverb_erase::chapter13::{Specialization, erase_with};
+    let st = &mut c::new_store();
+    let text = |p: PathBuf| std::fs::read_to_string(&p).unwrap();
+    let mut f: serde_json::Value = serde_json::from_str(&text(
+        corpus().join("erased-phantom-values-a-phantom-bounded-parameter.accept.json"),
+    ))
+    .unwrap();
+    let t = serde_json::json!({"param": {"name": "T"}});
+    let unit = serde_json::json!({"tuple": {"elems": []}});
+    let pair = serde_json::json!({"tuple": {"elems": [unit, t]}});
+    let mv = |x: &str| serde_json::json!({"move": {"p": {"loc": {"x": x}}}});
+    let call = |g: &str, ty: &serde_json::Value, o: serde_json::Value| {
+        serde_json::json!({"call": {"apart": [], "args": [{"val": {"o": o}}], "binds": [], "largs": [],
+            "f": {"callee": {"fn": {"g": g}}, "indices": [], "types": [ty]}}})
+    };
+    let program = f["program"].as_object_mut().unwrap();
+    let fns = program["fns"].as_array_mut().unwrap();
+    let ghost = fns.iter().find(|e| e[0] == "ghost").unwrap()[1].clone();
+    let mut pair_sig = ghost.clone();
+    pair_sig["ret"] = serde_json::json!({"owned": {"ty": pair}});
+    let mut keep = ghost;
+    keep["erased"] = false.into();
+    keep["ret"] = serde_json::json!({"owned": {"ty": pair}});
+    fns.push(serde_json::json!(["pair", pair_sig]));
+    fns.push(serde_json::json!(["keep", keep]));
+    let bodies = program["bodies"].as_array_mut().unwrap();
+    bodies.retain(|e| e[0] != "main");
+    bodies.push(
+        serde_json::json!(["pair", {"var": {"x": "r", "ty": pair, "rest": {"assign": {
+        "p": {"loc": {"x": "r"}},
+        "r": {"tuple": {"elems": [{"const": {"c": "unit"}}, mv("x")]}},
+        "rest": {"ret": {"gives": [], "o": mv("r")}}}}}}]),
+    );
+    bodies.push(
+        serde_json::json!(["keep", {"var": {"x": "r", "ty": pair, "rest": {"assign": {
+        "p": {"loc": {"x": "r"}}, "r": call("pair", &t, mv("x")),
+        "rest": {"ret": {"gives": [], "o": mv("r")}}}}}}]),
+    );
+    let unit_pair = serde_json::json!({"tuple": {"elems": [unit, unit]}});
+    bodies.push(serde_json::json!(["main", {"var": {"x": "r", "ty": unit_pair, "rest": {"assign": {
+        "p": {"loc": {"x": "r"}}, "r": call("keep", &unit, serde_json::json!({"const": {"c": "unit"}})),
+        "rest": {"ret": {"gives": [], "o": {"const": {"c": "unit"}}}}}}}}]));
+    let f: Fixture = c::terms::with_store(st, || serde_json::from_value(f)).unwrap();
+    let mut prelude = c::prelude().clone();
+    prelude.freeze();
+    let program = f.whole(st, &prelude);
+    let checked = Checked13::new(st, &program).unwrap();
+    for policy in [
+        Specialization::AlwaysShare,
+        Specialization::AlwaysSpecialize,
+    ] {
+        let ir = erase_with(&checked, proverb_target::Target::LITTLE_64, policy, 1)
+            .unwrap_or_else(|e| panic!("{policy:?}: {e}"));
+        proverb_codegen::verify(&ir, 1).unwrap_or_else(|e| panic!("{policy:?}: {e}"));
     }
 }
