@@ -44,9 +44,8 @@ fn grammar_examples_cover_clean_syntax() {
         [true, true],
         "include both module and loose examples"
     );
-    // EOF is a sentinel. Invalid tokens, reserved spellings, error nodes and
-    // the old `perm` declaration (one error since RFC 0080) cannot occur in
-    // a clean parse. Check the exact difference so a newly
+    // EOF is a sentinel. Invalid tokens, reserved spellings and error nodes
+    // cannot occur in a clean parse. Check the exact difference so a newly
     // accepted spelling also has to leave this list.
     let missing: Vec<_> = Kind::ALL
         .iter()
@@ -54,18 +53,25 @@ fn grammar_examples_cover_clean_syntax() {
         .filter(|k| !covered.contains(k))
         .collect();
     use Kind::*;
+    // RFC 0080 leaves these nodes only for reporting retired syntax.
+    // Exercise both recovery paths separately from the clean corpus.
+    for (src, kind) in [
+        ("perm Own(p: Ptr);", PermItem),
+        ("perm Access(p: Ptr) { own: Own<p> }", PermWord),
+    ] {
+        let parsed = SourceKind::Module.parse(src);
+        assert_eq!(parsed.diags.len(), 1, "{src}: {:?}", parsed.diags);
+        assert_eq!(parsed.diags[0].code, proverb_syntax::codes::OLD_SPELLING);
+        assert!(parsed.tree.all().any(|n| n.kind() == kind));
+        assert!(missing.contains(&kind));
+    }
+    let missing: Vec<_> = missing
+        .into_iter()
+        .filter(|k| !matches!(k, PermItem | PermWord))
+        .collect();
     assert_eq!(
         missing,
-        [
-            Unknown,
-            Eof,
-            Export,
-            OldImport,
-            OldInterface,
-            Error,
-            PermItem,
-            PermWord
-        ],
+        [Unknown, Eof, Export, OldImport, OldInterface, Error],
         "add a formatted example for each uncovered kind to syntax/GRAMMAR.md"
     );
 }

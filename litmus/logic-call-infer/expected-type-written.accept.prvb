@@ -1,0 +1,8 @@
+//~ question: May the same call write the parameter that the expected type would have fixed?
+//~ spec: logic.call.infer
+//~ rfc: 0088
+
+logic fn zero_le<a: Nat>() -> @(0 <= a) { _ }
+logic fn use_it(x: Nat) -> @(0 <= x) {
+    zero_le<x>()
+}

@@ -116,3 +116,32 @@ async fn competing_processes_cannot_publish_stale_work() -> Result<()> {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn guards_compare_the_previous_value_and_distinguish_empty_from_absent() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let data = [1; 32];
+    let empty = Bytes::default();
+    {
+        let db = open(tmp.path()).await?;
+        db.put(HEAD, empty.clone()).await?;
+        let mut batch = Batch {
+            guard: Some((HEAD, None)),
+            puts: vec![(HEAD, value(1)), (data, value(2)), (HEAD, value(3))],
+        };
+        assert!(!db.commit(batch.clone()).await?);
+        assert_eq!(
+            db.read_many(&[HEAD, data]).await?,
+            [Some(empty.clone()), None]
+        );
+        batch.guard = Some((HEAD, Some(empty)));
+        assert!(db.commit(batch.clone()).await?);
+        assert!(!db.commit(batch).await?);
+    }
+    let db = open(tmp.path()).await?;
+    assert_eq!(
+        db.read_many(&[HEAD, data]).await?,
+        [Some(value(3)), Some(value(2))]
+    );
+    Ok(())
+}

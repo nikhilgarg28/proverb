@@ -86,6 +86,12 @@ pub logic fn to_nat(i: Int) -> Nat needs(@(0 <= i)) {
     ..
 }
 
+// Core's unsigned representation at modulus m = 2^max(source width, destination width).
+#[attr(Lang { item: "int.to_bits" })]
+pub logic fn integer_bits(m: Nat, x: Int) -> Nat {
+    ..
+}
+
 pub logic fn bit_and(a: Nat, b: Nat) -> Nat {
     a & b
 }

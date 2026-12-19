@@ -279,7 +279,13 @@ impl Emit<'_> {
                     .map(|(i, o)| format!(".f{i} = {}", self.operand(o)))
                     .collect::<Vec<_>>()
                     .join(", ");
-                format!("(pv_e{id}){{.payload.v{v} = {{{fs}}}}}")
+                if fs.is_empty() {
+                    // The C declaration omits variants with no stored fields.
+                    // Initialize storage without naming an absent member.
+                    format!("(pv_e{id}){{0}}")
+                } else {
+                    format!("(pv_e{id}){{.payload.v{v} = {{{fs}}}}}")
+                }
             }
             Value::Enum(id, v, fields) => {
                 if self.p.enums[*id].variants[*v]

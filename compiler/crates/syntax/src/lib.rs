@@ -40,9 +40,11 @@ pub struct Parsed {
 }
 
 impl Parsed {
-    /// Clean parse trees are independent of the subsequent cfg selection.
+    /// Only raw, clean parses are independent of configuration. The
+    /// wire format cannot restore siblings removed during selection or
+    /// the original ordinals of declarations that remain.
     pub fn encode_clean(&self) -> Option<Vec<u8>> {
-        if !self.diags.is_empty() || self.tree.is_empty() {
+        if self.ordinals.is_some() || !self.diags.is_empty() || self.tree.is_empty() {
             return None;
         }
         let mut bytes = Vec::with_capacity(4 + 13 * self.tree.len() + 8 * self.comments.len());
