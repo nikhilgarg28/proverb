@@ -6231,11 +6231,19 @@ fn chapter13_jitter_reports_child_aborts_and_continues_without_fallback() {
     "#,
     );
     let run = |flags: &[&str], jobs: &str| {
-        failing_reports_with(
+        let (out, mut rows) = failing_reports_with(
             &w,
             &[flags, &["--release", "-j", jobs]].concat(),
             &["--test-threads", jobs],
-        )
+        );
+        // The host may collect a core for either child, even under
+        // ulimit -c 0. Compare the signal and all guest output exactly.
+        for row in &mut rows {
+            if row["diagnostic"] == "signal: 6 (SIGABRT) (core dumped)" {
+                row["diagnostic"] = "signal: 6 (SIGABRT)".into();
+            }
+        }
+        (out, rows)
     };
     let (_, eager) = run(&[], "1");
     let aborts = eager
