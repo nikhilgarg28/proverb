@@ -1,7 +1,9 @@
 {
   "question": "Is a rewrite's proof after `using` rejected?",
   "spec": [
-    "logic.rewrite.by"
+    "logic.rewrite.by",
+    "logic.rewrite",
+    "syntax.stmt"
   ],
   "rfc": "0086",
   "entry": "app",

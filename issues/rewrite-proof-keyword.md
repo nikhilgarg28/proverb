@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** RFC 0086; the parser, formatter and Lean reference parser changes for `rewrite .. by p;`, and the migration of existing rewrites
-- **Rules:** `logic.rewrite`, `syntax.stmt`
+- **Rules:** `logic.rewrite`, `syntax.stmt`, `syntax.lex.contextual`
 
 ## Scope
 
@@ -30,3 +30,16 @@ The owner asked for an RFC replacing `using` with `by` in `rewrite`
 both (06:52 UTC). A scan of `main` at d86e2f6 found 2,449 rewrites with a
 proof after `using` in `.prvb` files, all already of the form of
 `ops.by`. R3 is open.
+
+### 2026-12-19, review
+
+A fresh review of the draft found: a `prove!` proof or a quantifier at
+the end of the right side would take the rewrite's `by` in today's parser
+(the rule and the build step now say they do not); `prove!(..)` and
+`unfold!(..)` were not stated to be postfix proofs (now stated); the
+amended rules were missing from the Rules table; the migration list
+missed spec chapters 30, 39 and 84, `.rs` and `.json` sources, a type
+checker message and the P0312 page (now listed by PR); the fix-it for a
+non-postfix proof would not parse (it now adds parentheses); missing
+cases for `by _`, a quantifier, a proof on the left side and `by` as a
+name (added). All fixed in RFC 0086.

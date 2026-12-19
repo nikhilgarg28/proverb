@@ -1,6 +1,6 @@
 # RFC 0086: A rewrite takes its proof after `by`
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/rewrite-proof-keyword.md
 - **Supersedes:** none
 
@@ -20,8 +20,9 @@ form of RFC 0036's `e by p` (`ops.by`): a postfix proof, `_`, `compute` or
 error, P0024, whose fix-it writes `by`. There is no period in which both
 are accepted.
 
-Accepting this RFC changes the accepted rule `logic.rewrite` (RFC 0080) and
-the statement production of `syntax.stmt` (RFC 0028). It adds one rule,
+Accepting this RFC changes the accepted rule `logic.rewrite` (RFC 0080), the
+statement production of `syntax.stmt` and the `by` line of
+`syntax.lex.contextual` (RFC 0028, as RFC 0036 amended it). It adds one rule,
 `logic.rewrite.by`. It changes no meaning: a rewrite needs the same
 proof of the same proposition, and is checked and applied exactly as
 `logic.rewrite.compare` says.
@@ -74,6 +75,12 @@ something in parentheses or braces) whose value is a proof, `_`, or the
 name of one procedure. A call's `#` entries in `p` belong to that call.
 After `p` comes `;`.
 
+`prove!(P)`, `prove(P)` and `unfold!(t)` are primary expressions, so each
+is a postfix proof, like a call. RFC 0036's list of postfix forms does not
+name them; this RFC states it for every `by`, as a clarification of
+`ops.by`. Most existing rewrite proofs have this form: of the 2,449 on
+`main`, 2,043 are `prove!(X === unfold!(X))`.
+
 ```
 rewrite (a <= b) => p by e;
 rewrite free0.push(idx).len() => n + 1 by Seq::push_len(free0, idx);
@@ -85,18 +92,38 @@ rewrite t => u by (prove!(t === u) by h);      // parentheses: one `by` per proo
 
 ### Whose `by` it is
 
-`by` written after the right side `u` of a rewrite is the rewrite's. It is
-never read as `u by p` for the outermost operation of `u`
-(`ops.by.target`). An operation inside `u` that takes its own proof is
-written in parentheses with its `by`, as in the head of an `if`
-(`ops.by.where`). The left side `t` is the same: `t by q` is in
-parentheses, because only `;`, `,` or a closing bracket may follow a proof
-(`ops.by.where`, P0021), and `=>` is none of them.
+`by` written after the right side `u` of a rewrite, outside any bracket,
+is the rewrite's. Nothing inside `u` takes it:
+
+- the outermost operation of `u` (`ops.by.target`): `rewrite c => a + b by h;`
+  is never `a + b by h`;
+- a construct whose last part is an open expression: a `prove!` (its own
+  proof slot), the body of a `forall` or `exists`, the body of a closure,
+  the end of a range. `rewrite p => forall |i: Nat| q(i) by h;` gives `h`
+  to the rewrite, not to the quantifier's body.
+
+An operation inside `u` that takes its own proof is written in parentheses
+with its `by`, as in the head of an `if` (`ops.by.where`). The left side
+`t` is the same: `t by q` is in parentheses, because only `;`, `,` or a
+closing bracket may follow a proof (`ops.by.where`, P0021), and `=>` is
+none of them.
+
+The proof `p` is postfix, so a `prove!` that is the proof does not take a
+second `by` either: `by prove!(P) by h` is a `by` after `e by p`, P0021
+(`ops.by.where`). That is RFC 0036's rule, since its amendment of
+`logic.prove` makes `prove!`'s `by` an ordinary proof slot. Today's Rust
+parser is wider: it reads `prove!(P) by e` with any expression after `by`
+(`exprs.rs`, `expr_bp(0)`), so `by prove!(P) by h` parses as one proof
+with no error. The build of this RFC brings that parse to RFC 0036's rule
+in the two places this RFC uses: a `prove!` that is a postfix proof, and
+one at the end of a rewrite's side.
 
 ```
 rewrite c => a + b by h;                 // h proves c === a + b
 rewrite t => (prove!(P) by q) by h;      // q proves P; h proves the rewrite
 rewrite t => prove!(P) by q by h;        // error P0021: a second `by`
+rewrite p => forall |i: Nat| q(i) by h;  // h proves the rewrite
+rewrite t by q => u;                     // error P0021: `=>` after a proof
 ```
 
 In practice a rewrite's sides are logical terms, and the only operation
@@ -107,11 +134,11 @@ side, and it removes the question for every other operation.
 ### The old spelling
 
 `using` after the right side of a rewrite is an error, P0024, reported by
-the parser. Its fix-it replaces `using` with `by`. After reporting it, the
-parser reads the rest as if `by` had been written, so the statement gets
-no second error (one mistake, one error). A proof after `using` that is
-not of the form of `ops.by` gets P0024 alone, with a help line saying that
-after `by` it needs parentheses.
+the parser. Its fix-it replaces `using` with `by`. To recover, the parser
+reads the proof after `using` as any expression, as it does today, so the
+statement gets no second error (one mistake, one error). When that proof
+is not of the form of `ops.by`, the fix-it also puts it in parentheses
+(`using a && b` becomes `by (a && b)`), so the fixed statement parses.
 
 ```
 rewrite (a <= b) => p using e;   //~ error[P0024]: a rewrite takes its proof after `by`
@@ -131,14 +158,29 @@ side is a name `by` (`rewrite t => by;`) still parses that name, because
 
 | Rule | Examples |
 |---|---|
-| `logic.rewrite.by` | `litmus-packages/rewrite-by/proof-after-by.accept.json`, `litmus-packages/rewrite-by/proof-after-by-procedure.accept.json`, `litmus-packages/rewrite-by/proof-after-by-is-the-rewrites.accept.json`, `litmus-packages/rewrite-by/proof-after-by-parenthesized-prove.accept.json`, `litmus-packages/rewrite-by/proof-after-using.reject.json`, `litmus-packages/rewrite-by/proof-after-by-second-by.reject.json` |
+| `logic.rewrite.by` | `litmus-packages/rewrite-by/proof-after-by.accept.json`, `litmus-packages/rewrite-by/proof-after-by-hole.accept.json`, `litmus-packages/rewrite-by/proof-after-by-procedure.accept.json`, `litmus-packages/rewrite-by/proof-after-by-is-the-rewrites.accept.json`, `litmus-packages/rewrite-by/proof-after-by-quantifier.accept.json`, `litmus-packages/rewrite-by/proof-after-by-parenthesized-prove.accept.json`, `litmus-packages/rewrite-by/proof-after-using.reject.json`, `litmus-packages/rewrite-by/proof-after-by-second-by.reject.json`, `litmus-packages/rewrite-by/proof-on-left-side.reject.json` |
+| `logic.rewrite` | `litmus-packages/rewrite-by/proof-after-by.accept.json`, `litmus-packages/rewrite-by/proof-after-using.reject.json` |
+| `syntax.stmt` | `litmus-packages/rewrite-by/proof-after-by.accept.json`, `litmus-packages/rewrite-by/proof-after-using.reject.json` |
+| `syntax.lex.contextual` | `litmus-packages/rewrite-by/by-as-a-name.accept.json`, `litmus-packages/rewrite-by/proof-after-by.accept.json` |
+
+`syntax.lex.contextual` has no rejected example of its own: it decides
+only whether `by` is a name or the keyword, and a `by` in the wrong place
+is rejected by `ops.by.where` (P0021), as `proof-after-by-second-by` and
+`proof-on-left-side` show. The last three rows are rules this RFC amends (chapter 86, Amended
+rules). This RFC depends on RFC 0036 (accepted): it uses `ops.by`'s proof form and
+`ops.by.where`, and amends `syntax.lex.contextual` as RFC 0036 amended
+it. `logic.prove`'s current text in chapter 5 ("`by` is written only after
+`prove!(...)`") is replaced by RFC 0036's amendment when that lands; until
+then the two chapters disagree, as they already do for `e by p`.
 
 The cases are package cases because today's parser reads both
 `rewrite t => u by p;` (as `u by p`) and `rewrite t => u using p;`, so
 single-file examples would be checked against the wrong parse. The two
 rejections are the parser's, P0024 and P0021; they gain `"stage": "syntax"`
 in the build PR, once the parser reports them. Until then no case's
-verdict has run.
+verdict has run. In the `linear`, is-the-rewrites and quantifier cases the
+final hole would hold without the rewrite too; those cases test the
+parse, which is what the rule is about.
 
 The amended `logic.rewrite` keeps its examples, which this RFC migrates
 on acceptance (below): every one that gives a proof spells it `by`.
@@ -156,18 +198,28 @@ files:
 | ... of which already of the form of `ops.by` (postfix or `_`) | 2,449 |
 | Without a proof (a hole; unchanged) | 73 |
 
-By directory, about 1,900 of the lines are in `litmus/`, 300 in `std/`,
-230 in compiler tests and fixtures, 50 in `examples/`, and a few in spec
-text, RFC 0039's chapter, diagnostics pages and spikes. No proof needs
-parentheses added. Proofs that are written across lines keep their line
-break, before `by`.
+By directory, about 1,900 of them are in `litmus/`, 300 in `std/`, 180
+in `.prvb` compiler tests and fixtures, and 50 in `examples/`. Beyond
+`.prvb` files, about 52 lines of Proverb embedded in `.rs` tests and 42 in
+litmus-packages `.json` cases also change. No proof needs parentheses
+added. Proofs written across lines keep their line break, before `by`.
+
+Which change edits what, since a build PR may not touch `spec/` or
+`design/`:
+
+| Change | Edits |
+|---|---|
+| Acceptance (design) | `spec/05-logic.md` (`logic.rewrite` and its examples, joined by `logic.rewrite.by`), `spec/30-proposed-surface-grammar.md` line 315, `spec/39-proposed-logical-matches.md` line 64, `spec/84-proposed-exact-equivalence.md` line 89, chapter 22's mention, open `issues/*` that show the old form, `CHANGELOG.md`, chapter 86 removed |
+| Build | Rust parser, Lean reference parser, formatter (a break before `by`, with a test on each side of it), `compiler/crates/syntax/GRAMMAR.md` (lines 157 and 514), `compiler/crates/elab/ELABORATION.md`, the message at `compiler/crates/types/src/check.rs` that says "`using` gives a proof", the P0312 page's checked examples, the P0024 page (no longer planned), every `.prvb`, `.rs` and `.json` source above, std included, and `"stage": "syntax"` on the two parser rejections |
+
+`DECISIONS.md`, dated issue log entries and accepted RFCs, including RFC
+0039, are records and keep `using`.
 
 Rule 3 of AGENTS.md protects decided examples from changes to their
 programs. The migration changes only the keyword in those programs, at the
 owner's request; each example's question, outcome, expected error and
 `run` lines stay as they are, and the PR description lists the files.
-Accepted RFCs are immutable and keep `using` in their text; the
-`CHANGELOG.md` entry records the change.
+The `CHANGELOG.md` entry records the change.
 
 ## Interactions
 
@@ -179,17 +231,12 @@ Accepted RFCs are immutable and keep `using` in their text; the
 | Erasure and runtime behavior | None |
 | Modules, compilation and caching | None; the syntax tree keeps one `RewriteStmt` node, with `by` in place of `using` |
 | C interoperability | None |
-| Diagnostics | New P0024 (parser), with a fix-it. P0021 covers a `by` after a rewrite's proof. No message uses `using` for a proof any more |
+| Diagnostics | New P0024 (parser), with a fix-it. P0021 covers a `by` after a rewrite's proof and a proof on the left side. After the build, no message uses `using` for a proof (the one in `types/src/check.rs` changes with it) |
 | Trust model and Lean model | None in the core. The Lean reference parser (`lean/Reference/Parse/Grammar.lean`) changes with the Rust one, and the parse comparison checks that they agree |
 
-`ops.using` and RFC 0030's `using` blocks are untouched. RFC 0039's text
-(`rewrite m => Some(x) using h;`) and chapter 22's mention of a rewrite
-follow the migration.
-
-The Rust parser today reads a `prove!(P) by e` proof as any expression
-(`exprs.rs`, `expr_bp(0)`), wider than the amendment RFC 0036 made to
-`logic.prove`. This RFC does not depend on that difference and does not
-change it; it is noted for the build of RFC 0036.
+`ops.using` and RFC 0030's `using` blocks are untouched. A `using` block
+cannot stand in a rewrite's side, which is a term, so the two never meet
+in one statement.
 
 ## Alternatives
 
@@ -201,7 +248,8 @@ to learn.
 spellings of one statement live side by side, every tool handles both,
 and a second change removes one. There are no users outside this
 repository, and the migration is one mechanical change, so the owner chose
-the hard switch, as for `struct X(a, b)` to `perm` (no alias).
+the hard switch, as RFC 0017 did for `struct X(a, b)`, which became an
+error with a fix that writes `perm`.
 
 **Any expression after `by`, as `using` takes today** (R2 (b)). A
 rewrite's slot would read differently from the one on an operation. No
@@ -227,11 +275,12 @@ None. R1 and R2 were decided by the owner on 2026-12-19
 
 Implementation sequence, after acceptance:
 
-1. A design change records the acceptance: `logic.rewrite.by` and the
-   amended `logic.rewrite` and `syntax.stmt` move into chapters 5 and 30,
-   and the changelog gains an entry.
+1. A design change records the acceptance and makes every spec edit in
+   the table above.
 2. One build PR: the Rust parser (`rewrite`'s right side parsed with `by`
-   reserved for the statement, P0024 with its fix-it), the Lean reference
+   reserved for the statement, also against `prove!`, quantifier and
+   closure bodies and range ends; a `prove!` proof that is postfix; P0024
+   with its fix-it), the Lean reference
    parser, the formatter's break before `by`, `GRAMMAR.md`, the P0024 page
    (planned until then), and the migration of every `.prvb` and test
    source, std included. Verified by `cargo test -p proverb-syntax -p

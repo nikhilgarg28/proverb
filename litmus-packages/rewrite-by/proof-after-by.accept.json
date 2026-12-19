@@ -1,7 +1,10 @@
 {
   "question": "Does a rewrite take its proof after `by`?",
   "spec": [
-    "logic.rewrite.by"
+    "logic.rewrite.by",
+    "logic.rewrite",
+    "syntax.stmt",
+    "syntax.lex.contextual"
   ],
   "rfc": "0086",
   "entry": "app",
