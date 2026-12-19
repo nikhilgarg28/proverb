@@ -15,6 +15,8 @@ Results of checking each item are kept in target/ within a size budget:
 PROVERB_CACHE_BUDGET (bytes, or with a K, M or G suffix; default 2G).
 Over it, the least recently used results are removed.
 
+  --target-cpu <cpu>          LLVM only. x86-64 (default), x86-64-v2, x86-64-v3,
+                              x86-64-v4 or native (use the build host's features)
   --profile dev|release       optimization profile (default: dev)
   --backend cranelift|llvm|c   Linux x86-64: dev uses Cranelift, release LLVM O3;
                               other hosts default to C
@@ -132,6 +134,7 @@ pub struct Options {
     pub test_build: bool,
     pub release: bool,
     pub backend: Backend,
+    pub target_cpu: Option<proverb_backend_llvm::TargetCpu>,
     pub emit: Emit,
     pub emit_given: bool,
     pub output: Option<PathBuf>,
@@ -187,6 +190,7 @@ impl Options {
             test_build: false,
             release: false,
             backend: Backend::C,
+            target_cpu: None,
             emit: Emit::Exe,
             emit_given: false,
             output: None,
@@ -250,6 +254,7 @@ impl Options {
                         s => return Err(format!("unknown profile {s:?}; use dev or release")),
                     }
                 }
+                "--target-cpu" => result.target_cpu = Some(value()?.parse()?),
                 "--backend" => {
                     backend = Some(match value()? {
                         "c" => Backend::C,
@@ -396,6 +401,13 @@ impl Options {
             }
             _ => Backend::C,
         });
+        if result.target_cpu.is_some()
+            && (result.backend != Backend::Llvm
+                || mode == Mode::Check
+                || result.emit == Emit::Header)
+        {
+            return Err("--target-cpu requires LLVM code generation".into());
+        }
         if result.emit == Emit::C && result.backend != Backend::C {
             return Err("--emit c requires --backend c".into());
         }

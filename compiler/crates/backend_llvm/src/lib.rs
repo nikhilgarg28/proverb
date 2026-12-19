@@ -1,4 +1,4 @@
-//! Direct lowering of verified runtime IR to LLVM 19, with checked arithmetic.
+//! Direct lowering of verified runtime IR to LLVM, with checked arithmetic.
 mod abi;
 mod llvm;
 mod lower;
@@ -15,6 +15,35 @@ pub struct NativeOptions {
     pub optimize: bool,
     pub retain_ir: bool,
 }
+
+/// Native includes feature overrides reported by LLVM, including facilities
+/// disabled by a hypervisor. The default requires only baseline x86-64.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TargetCpu {
+    #[default]
+    X86_64,
+    V2,
+    V3,
+    V4,
+    Native,
+}
+
+impl std::str::FromStr for TargetCpu {
+    type Err = String;
+    fn from_str(cpu: &str) -> Result<Self> {
+        match cpu {
+            "x86-64" => Ok(Self::X86_64),
+            "x86-64-v2" => Ok(Self::V2),
+            "x86-64-v3" => Ok(Self::V3),
+            "x86-64-v4" => Ok(Self::V4),
+            "native" => Ok(Self::Native),
+            _ => Err(format!(
+                "unknown target CPU {cpu:?}. Use x86-64, x86-64-v2, x86-64-v3, x86-64-v4 or native"
+            )),
+        }
+    }
+}
+
 pub struct Output {
     pub object: Vec<u8>,
     /// Verified, optimized LLVM IR (O0 in the development profile).
@@ -29,21 +58,27 @@ pub fn emit(p: &Program, options: &Options, native: &NativeOptions) -> Result<Ou
     emit_prepared(&Prepared::new(p, options)?, native)
 }
 pub fn emit_prepared(prepared: &Prepared<'_>, native: &NativeOptions) -> Result<Output> {
-    emit_impl(prepared, native, None)
+    emit_for_cpu(prepared, native, None, TargetCpu::default())
 }
 pub fn emit_executable_prepared(
     prepared: &Prepared<'_>,
     native: &NativeOptions,
     entry: proverb_codegen::Entry<'_>,
 ) -> Result<Output> {
-    entry.check_program(prepared.program())?;
-    emit_impl(prepared, native, Some(entry.function()))
+    emit_for_cpu(prepared, native, Some(entry), TargetCpu::default())
 }
-fn emit_impl(
+pub fn emit_for_cpu(
     prepared: &Prepared<'_>,
     native: &NativeOptions,
-    entry: Option<usize>,
+    entry: Option<proverb_codegen::Entry<'_>>,
+    cpu: TargetCpu,
 ) -> Result<Output> {
+    let entry = if let Some(e) = entry {
+        e.check_program(prepared.program())?;
+        Some(e.function())
+    } else {
+        None
+    };
     if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         return Err("the LLVM backend currently supports Linux x86-64 hosts only; use the C backend on this host".into());
     }
@@ -245,7 +280,7 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
         }
     }
     let lower_ms = start.elapsed().as_secs_f64() * 1000.0;
-    let out = llvm::compile(&ir, native.optimize, native.retain_ir)?;
+    let out = llvm::compile(&ir, native.optimize, native.retain_ir, cpu)?;
     Ok(Output {
         object: out.object,
         ir: out.ir,
@@ -274,3 +309,77 @@ const MESSAGES: &[&str] = &[
     "proverb: negative shift count\n",
     "proverb: slot stack overflow\n",
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_zero_repeats_become_zero_fills() {
+        let ir = |count, element, value| {
+            let mut types = vec![Type::U32, Type::Bool, Type::Unit];
+            let element_id = if element == Type::U32 {
+                TypeId(0)
+            } else {
+                types.push(element);
+                TypeId(3)
+            };
+            let array_id = TypeId(types.len());
+            types.push(Type::Array(element_id, count));
+            let p = Program {
+                types,
+                functions: vec![Function {
+                    name: "repeat".into(),
+                    linkage: Linkage::C,
+                    params: vec![],
+                    result: TypeId(0),
+                    locals: vec![Local {
+                        name: "array".into(),
+                        ty: array_id,
+                    }],
+                    body: Some(StmtId(2)),
+                    statements: vec![
+                        Stmt::Assign(Place::local(LocalId(0)), Value::ArrayRepeat(value)),
+                        Stmt::Return(Operand::U32(0)),
+                        Stmt::Block(vec![StmtId(0), StmtId(1)]),
+                    ],
+                }],
+                ..Program::default()
+            };
+            emit(
+                &p,
+                &Options::default(),
+                &NativeOptions {
+                    optimize: false,
+                    retain_ir: true,
+                },
+            )
+            .unwrap()
+            .ir
+            .unwrap()
+        };
+        for count in [1, 2, 1024, 100_001] {
+            let zero = ir(count, Type::U32, Operand::U32(0));
+            assert_eq!(zero.matches("call void @llvm.memset").count(), 1);
+            assert!(zero.contains(&format!("i8 0, i64 {}, i1 false", count * 4)));
+            // One final copy to the local is allowed, no expanding copies.
+            assert!(zero.matches("call void @llvm.memmove").count() <= 1);
+        }
+        let signed = ir(
+            7,
+            Type::Integer {
+                bits: 16,
+                signed: true,
+            },
+            Operand::Integer {
+                bits: 16,
+                signed: true,
+                value: IntegerValue::Signed(0),
+            },
+        );
+        assert!(signed.contains("i8 0, i64 14, i1 false"));
+        let other = ir(1024, Type::U32, Operand::U32(0x01020304));
+        assert!(!other.contains("call void @llvm.memset"));
+        assert!(other.matches("call void @llvm.memmove").count() > 1);
+    }
+}

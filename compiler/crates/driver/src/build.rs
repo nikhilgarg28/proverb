@@ -642,12 +642,12 @@ fn emit(
                         retain_ir: options.emit == Emit::LlvmIr,
                     };
                     let started = std::time::Instant::now();
-                    let result = match entry {
-                        Some(entry) => proverb_backend_llvm::emit_executable_prepared(
-                            &prepared, &native, entry,
-                        ),
-                        None => proverb_backend_llvm::emit_prepared(&prepared, &native),
-                    }
+                    let result = proverb_backend_llvm::emit_for_cpu(
+                        &prepared,
+                        &native,
+                        entry,
+                        options.target_cpu.unwrap_or_default(),
+                    )
                     .map_err(|error| {
                         timings.add("codegen-llvm", started.elapsed().as_secs_f64() * 1000.0);
                         backend_error(error)
