@@ -11,72 +11,125 @@ pub enum Option<T: ?Discard> {
 
 impl<T: ?Discard> Option<T> {
     pub fn is_some(&self) -> (r: bool)
-        gives(@(r <==> match self { Some(_) => true, None => false }))
-    { match &self { Some(_) => true, None => false } }
+        gives(
+            @(
+                r
+                    <==> match self {
+                        Some(_) => true,
+                        None => false,
+                    }
+            ),
+        )
+    {
+        match &self {
+            Some(_) => true,
+            None => false,
+        }
+    }
 
     pub fn is_none(&self) -> (r: bool)
-        gives(@(r <==> match self { Some(_) => false, None => true }))
-    { match &self { Some(_) => false, None => true } }
+        gives(
+            @(
+                r
+                    <==> match self {
+                        Some(_) => false,
+                        None => true,
+                    }
+            ),
+        )
+    {
+        match &self {
+            Some(_) => false,
+            None => true,
+        }
+    }
 
     // proved: the precondition is about the shape of the value (`ops.split`)
-    pub fn unwrap(self) -> (x: T)
-        needs(@(matches!(self, Some(_))))
-        gives(@(self === Some(x)))
-    {
-        match self { Some(x) => x, None => unreachable(_) }
+    pub fn unwrap(self) -> (x: T) needs(@(matches!(self, Some(_)))) gives(@(self === Some(x))) {
+        match self {
+            Some(x) => x,
+            None => unreachable(_),
+        }
     }
 
     // the value inside, as a place
-    pub fn get(&self) -> (r: &T)
-        needs(@(matches!(self, Some(_))))
-        gives(@(self === Some(r)))
-    {
-        match &self { Some(x) => x, None => unreachable(_) }
+    pub fn get(&self) -> (r: &T) needs(@(matches!(self, Some(_)))) gives(@(self === Some(r))) {
+        match &self {
+            Some(x) => x,
+            None => unreachable(_),
+        }
     }
 }
 
 impl<T: ?Discard + PartialEq> PartialEquiv for ModelOf<Option<T>> {
     logic fn equiv(a: Self, b: Self) -> Prop {
         match a {
-            None => match b { None => true === true, Some(_) => False },
-            Some(x) => match b { None => False, Some(y) => x == y },
+            None => match b {
+                None => true === true,
+                Some(_) => False,
+            },
+            Some(x) => match b {
+                None => False,
+                Some(y) => x == y,
+            },
         }
     }
 }
 
 impl<T: ?Discard + PartialEq> PartialEq for Option<T> {
-    fn eq(&self, other: &Self) -> (r: bool)
-        gives(@(r <==> self == other))
-    {
+    fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
         match &self {
-            None => match &other { None => true, Some(_) => false },
-            Some(a) => match &other { None => false, Some(b) => a == b },
+            None => match &other {
+                None => true,
+                Some(_) => false,
+            },
+            Some(a) => match &other {
+                None => false,
+                Some(b) => a == b,
+            },
         }
     }
 }
 
 impl<T: ?Discard + Eq> Equiv for ModelOf<Option<T>> {}
 
-impl<T: ?Discard + Eq> Eq for Option<T> {
-}
+impl<T: ?Discard + Eq> Eq for Option<T> {}
 
 impl<T: ?Discard + PartialOrd> PartialOrd for Option<T> {
-    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
-    {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
         match &self {
-            None => match &other { None => Some(Ordering::Equal), Some(_) => Some(Ordering::Less) },
-            Some(a) => match &other { None => Some(Ordering::Greater), Some(b) => a.partial_cmp(&b) },
+            None => match &other {
+                None => Some(Ordering::Equal),
+                Some(_) => Some(Ordering::Less),
+            },
+            Some(a) => match &other {
+                None => Some(Ordering::Greater),
+                Some(b) => a.partial_cmp(&b),
+            },
         }
     }
 }
 
 impl<T: ?Discard + Ord> Ord for Option<T> {
     fn cmp(&self, other: &Self) -> (r: Ordering)
-        gives(@(match r { Ordering::Equal => self == other, _ => !(self == other) }))
+        gives(
+            @(
+                match r {
+                    Ordering::Equal => self == other,
+                    _ => !(self == other),
+                }
+            ),
+        )
     {
         match &self {
-            None => match &other { None => Ordering::Equal, Some(_) => Ordering::Less },
-            Some(a) => match &other { None => Ordering::Greater, Some(b) => a.cmp(&b) },
+            None => match &other {
+                None => Ordering::Equal,
+                Some(_) => Ordering::Less,
+            },
+            Some(a) => match &other {
+                None => Ordering::Greater,
+                Some(b) => a.cmp(&b),
+            },
         }
     }
 }

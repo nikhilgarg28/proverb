@@ -1,6 +1,8 @@
 // Combine each odd step with the guaranteed following even step.
 pub extern fn bench(n: u32) -> u32 {
-    if n > 100000 { return 4294967295; }
+    if n > 100000 {
+        return 4294967295;
+    }
     let mut total = 0u32;
     let mut start = 1u32;
     while start <= n {
@@ -9,21 +11,31 @@ pub extern fn bench(n: u32) -> u32 {
             if (x & 1) == 0 {
                 x >>= 1;
                 let (next_total, over_total) = total.overflowing_add(1);
-                if over_total { return 4294967295; }
+                if over_total {
+                    return 4294967295;
+                }
                 total = next_total;
             } else {
                 let (delta, carry) = (x >> 1).overflowing_add(1);
-                if carry { return 4294967295; }
+                if carry {
+                    return 4294967295;
+                }
                 let (next_x, over_x) = x.overflowing_add(delta);
-                if over_x { return 4294967295; }
+                if over_x {
+                    return 4294967295;
+                }
                 x = next_x;
                 let (next_total, over_total) = total.overflowing_add(2);
-                if over_total { return 4294967295; }
+                if over_total {
+                    return 4294967295;
+                }
                 total = next_total;
             }
         }
         let (next_start, over_start) = start.overflowing_add(1);
-        if over_start { return 4294967295; }
+        if over_start {
+            return 4294967295;
+        }
         start = next_start;
     }
     total

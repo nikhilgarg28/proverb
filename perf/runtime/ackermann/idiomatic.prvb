@@ -1,15 +1,26 @@
 fn ack(m: u32, n: u32) -> u32 {
     if m == 0 {
         let (next, over) = n.overflowing_add(1);
-        if over { 4294967295 } else { next }
+        if over {
+            4294967295
+        } else {
+            next
+        }
     } else {
-        if n == 0 { return ack(m - 1, 1); }
+        if n == 0 {
+            return ack(m - 1, 1);
+        }
         let inner = ack(m, n - 1);
-        if inner == 4294967295 { return inner; }
+        if inner == 4294967295 {
+            return inner;
+        }
         ack(m - 1, inner)
     }
 }
+
 pub extern fn bench(n: u32) -> u32 {
-    if n > 12 { return 4294967295; }
+    if n > 12 {
+        return 4294967295;
+    }
     ack(3, n)
 }

@@ -1697,6 +1697,7 @@ dependencies = [
  "proverb-core",
  "proverb-elab",
  "proverb-erase",
+ "proverb-fmt",
  "proverb-resolve",
  "proverb-std",
  "proverb-store",
