@@ -1,5 +1,5 @@
 //~ question: Does a known a === b prove the goal a == b at an Equiv type?
-//~ spec: logic.hole.exact, gen.std.logical.refl
+//~ spec: logic.hole.laws, gen.std.logical.refl
 //~ rfc: 0083
 
 use std::logical::Equiv;

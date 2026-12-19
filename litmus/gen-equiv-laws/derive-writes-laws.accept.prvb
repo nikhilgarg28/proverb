@@ -1,0 +1,8 @@
+//~ question: Does a derived relation come with its laws, nameable by a caller?
+//~ spec: gen.std.logical.laws
+//~ rfc: 0083
+
+use std::logical::PartialEquiv;
+#[derive(Logical, Copy, PartialEquiv)]
+enum Shade { Dark(Nat), Light }
+logic fn back(a: Shade, b: Shade, h: @(a == b)) -> @(b == a) { Shade::symm(a, b, h) }

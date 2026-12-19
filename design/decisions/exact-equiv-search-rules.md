@@ -2,7 +2,7 @@
 
 - **Aliases:** —
 - **Date (UTC):** 2026-12-19 02:01Z
-- **Rules or area:** `logic.hole.exact` (RFC 0083, D3)
+- **Rules or area:** `logic.hole.laws` (RFC 0083, D3)
 - **Source:** project thread "Write RFC for ExactEquiv trait" (card)
 - **Serves:** P1
 - **Recorded in:** RFC 0083 (PR #291), issues/exact-equivalence.md

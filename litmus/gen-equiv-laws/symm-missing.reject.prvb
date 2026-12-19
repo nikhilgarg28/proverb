@@ -1,0 +1,10 @@
+//~ question: Must a PartialEquiv implementation define its laws?
+//~ spec: gen.std.logical.laws
+//~ rfc: 0083
+
+use std::logical::PartialEquiv;
+#[derive(Logical, Copy)]
+struct Rec { key: Nat, note: Nat }
+impl PartialEquiv for Rec { //~ error[P0225]: is missing `symm`
+    logic fn equiv(a: Rec, b: Rec) -> Prop { a.key === b.key }
+}

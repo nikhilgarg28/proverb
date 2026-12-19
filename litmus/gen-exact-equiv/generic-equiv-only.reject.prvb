@@ -1,5 +1,5 @@
 //~ question: Does a bound T: Equiv alone let a hole prove a === b from a == b?
-//~ spec: logic.hole.exact
+//~ spec: logic.hole.laws
 //~ rfc: 0083
 
 use std::logical::Equiv;
