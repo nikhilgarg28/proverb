@@ -170,11 +170,12 @@ fn reparse_region<'a>(
         && fresh.end_index() == replacement.end_index()
         && body_node.end_index() == stop
         && [body_node, fresh].into_iter().all(|n| {
-            !crate::configuration::needs_selection(n)
-                && !n.subtree().any(|item| {
-                    crate::identity::is_declaration(item.kind())
-                        || matches!(item.kind(), Kind::UseItem | Kind::Vis)
-                })
+            // A flat slice of the old block would pack the entire file.
+            !n.subtree().any(|item| {
+                crate::configuration::selection_kind(item.kind())
+                    || crate::identity::is_declaration(item.kind())
+                    || matches!(item.kind(), Kind::UseItem | Kind::Vis)
+            })
         })
     {
         tree.record_body(&old.tree, body_node, next, end as u32);

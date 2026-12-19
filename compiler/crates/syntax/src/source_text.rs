@@ -281,9 +281,24 @@ mod tests {
                 assert!(next.change_since(&original).is_none())
             }
             text.replace_range(r, to);
+            let prior = parsed.tree.clone();
             parsed = reparse_revision(&source, &parsed, &next)
                 .unwrap_or_else(|| panic!("{i} {text} {:?}", parsed.diags));
-            assert_eq!(parsed.encode_clean(), parse_module(&text).encode_clean());
+            assert!(
+                !prior.region_work().1,
+                "flattened old syntax during edit {i}"
+            );
+            assert!(
+                parsed
+                    .tree
+                    .all()
+                    .map(|n| (n.kind(), n.span(), n.end_index()))
+                    .eq(parse_module(&text).tree.all().map(|n| (
+                        n.kind(),
+                        n.span(),
+                        n.end_index()
+                    )))
+            );
             let mut contents = String::new();
             next.visit(0..next.len(), |s| contents.push_str(s));
             assert_eq!(contents, text);
