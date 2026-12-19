@@ -1,6 +1,7 @@
 # Runtime comparison
 
-Reproducible single-threaded integer benchmarks. See [the comparison after
+Reproducible single-threaded integer benchmarks. See [the fixed-array and
+proved arithmetic results](ARRAYS.md), [the comparison after
 integer operations](INTEGER-OPERATIONS.md) for the earlier kernels and
 [the original comparison](REPORT.md) for the compiler at PR #62.
 All Proverb kernels are source programs passed through the normal frontend,
@@ -24,6 +25,14 @@ The original optimized variants came from screening. The refreshed Collatz compa
 | Ackermann A(3,n) | Closed form with a shift | Closed form with a shift | Closed form with a shift |
 | Collatz total stopping times | Fixed-array memoization | Fixed-array memoization | Fixed-array memoization |
 
+The additional Fibonacci `proved` variant uses the same paired loop in all
+three languages. It bounds both incoming values by u32::MAX / 3, enough for
+both additions since the larger result is a + 2b. The input limit guarantees
+at most 23 iterations. At the start of the last iteration the two values are
+at most F(44) and F(45), both within this bound. The Proverb checker can
+use the local guard to prove both additions. The original optimized
+Proverb variant requests overflow flags explicitly.
+
 All three optimized Collatz implementations walk until the first smaller
 start, then add its cached stopping time. They combine each odd step with the
 following even step and use a zero-initialized local array of 100,001 u32s.
@@ -34,8 +43,9 @@ allocate a dynamic table and Proverb walks the fused trajectory without
 memoization. Compare Proverb legacy to optimized to measure the algorithm
 change. Use optimized across languages to compare the same work.
 
-The optimized variants solve the same problem but deliberately do less work. Compare languages within a row; an idiomatic/optimized speedup is
-not solely a compiler optimization. No fixed answer tables are used.
+The optimized variants solve the same problem with different amounts of work.
+Compare languages within a row. Changing the algorithm can account for a
+large part of an idiomatic-to-optimized speedup. No fixed answer tables are used.
 
 The original input domains use u32 throughout: Fibonacci 0..46, Ackermann
 n=0..12, and Collatz N=0..100000. Only those domains are benchmarked. On this
@@ -96,9 +106,11 @@ The three original workloads reserve `4294967295` for out-of-domain inputs and a
 No valid result collides with it. The largest results are Fibonacci(46)
 = 1,836,311,903, Ackermann(3, 12) = 32,765 and the total stopping time
 through 100,000 = 10,753,840. The suite oracle checks the recorded
-results independently. The runner tests
+results independently. For these three workloads the runner checks
 each Proverb export at its first invalid input and at the maximum u32
-value outside the timed loop. C and Rust retain their abort behavior on the original three workloads.
+outside the timed loop. C and Rust retain their original abort behavior
+except on the new Fibonacci `proved` row, where all three return and test
+the same sentinel.
 The earliest timings predate the explicit overflow checks in these
 Proverb sources. Rebenchmark before drawing conclusions about their cost.
 
