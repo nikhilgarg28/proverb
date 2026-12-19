@@ -4459,14 +4459,10 @@ fn function(
             }
         }
     }
+    // a named result of an opaque logical type is a logical result of the
+    // signature (`fn.result.logical`), whether the function has a body or not
     let mut logical_results = Vec::new();
-    if reader
-        .resolved
-        .world
-        .in_std(reader.unrecorded().world.file(file).module)
-        && n.child(K::TrustedNote).is_some()
-        && let Some(named) = n.child(K::Ret).and_then(|ret| ret.child(K::NamedRet))
-    {
+    if let Some(named) = n.child(K::Ret).and_then(|ret| ret.child(K::NamedRet)) {
         for parameter in named.children().filter(|c| c.kind() == K::Param) {
             if let Some(name) = parameter.child(K::Ident)
                 && let Some(ty) = parameter.child(K::PathType)

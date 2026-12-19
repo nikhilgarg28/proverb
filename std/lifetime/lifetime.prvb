@@ -3,7 +3,7 @@
 use std::marker::{Copy, Logical, Phantom};
 use std::logical::{False, Model, ModelOf, sym};
 use std::mem::Ptr;
-use std::perm::{Asset, Charter, Deed};
+use std::perm::{Asset, Charter, Deed, Fungible};
 
 // The key's representation is private. Freshness belongs to the rule New.
 #[attr(Lang { item: "lifetime" })]
@@ -42,6 +42,11 @@ pub struct RefMut<k: Lifetime, T: ?Discard> {
 #[derive(Phantom, !Discard)]
 pub struct Alive<k: Lifetime> {
     _seal: (),
+}
+
+// Its snapshot says nothing its type does not (`perm.fungible`).
+impl<k: Lifetime> Fungible for Alive<k> {
+    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }
 }
 
 trusted "Read copies the referent while its lifetime is alive"
@@ -94,9 +99,9 @@ pub trait Scope {
     // Names one entry.
     type Key: Logical;
     // What the pattern of `using` is bound to.
-    type Inside<k: Self::Key>;
+    type Inside<k: Self::Key>: ?Discard;
     // The permission held while inside (`ops.using.deed`).
-    type Deed<k: Self::Key>;
+    type Deed<k: Self::Key>: ?Discard + Fungible;
 
     fn enter(&self) -> (k: Self::Key, x: Self::Inside<{k}>) gives(Self::Deed<{k}>);
     fn exit<k: Self::Key>(&self) needs(Self::Deed<{k}>);
@@ -113,35 +118,35 @@ pub struct LendingMut<T: ?Discard> { value: T }
 impl<T: ?Discard> Scope for Lending<T> {
     type Key = Lifetime;
     type Inside<k: Lifetime> = Ref<k, T>;
-    type Deed<k: Lifetime> = Alive(k);
+    type Deed<k: Lifetime> = Alive<k>;
 
-    fn enter(&self) -> (k: Lifetime, x: Ref<k, T>) gives(Alive(k)) {
+    fn enter(&self) -> (k: Lifetime, x: Ref<k, T>) gives(Alive<k>) {
         begin_shared(&self.value)
     }
 
-    fn exit<k: Lifetime>(&self) needs(alive: Alive(k)) {
-        end_shared(&self.value) # (alive);
+    fn exit<k: Lifetime>(&self) needs(alive: Alive<k>) {
+        end_shared<k, T>(&self.value);
     }
 }
 
 impl<T: ?Discard> Scope for LendingMut<T> {
     type Key = Lifetime;
     type Inside<k: Lifetime> = RefMut<k, T>;
-    type Deed<k: Lifetime> = Alive(k);
+    type Deed<k: Lifetime> = Alive<k>;
 
-    fn enter(&self) -> (k: Lifetime, x: RefMut<k, T>) gives(Alive(k)) {
+    fn enter(&self) -> (k: Lifetime, x: RefMut<k, T>) gives(Alive<k>) {
         begin_mutable(&self.value)
     }
 
-    fn exit<k: Lifetime>(&self) needs(alive: Alive(k)) {
-        end_mutable(&self.value) # (alive);
+    fn exit<k: Lifetime>(&self) needs(alive: Alive<k>) {
+        end_mutable<k, T>(&self.value);
     }
 }
 
 // Every type lends shared, one way (`gen.impl.no-blanket`: a derived trait).
 pub trait Lend { fn lend(&self) -> &Lending<Self>; }
 
-impl<T: ?Discard> Lend for T {
+derive impl<T: ?Discard> Lend for T {
     trusted "Lend views the held place as a Lending of itself, at the same address"
     fn lend(&self) -> &Lending<T>;
 }
@@ -149,7 +154,7 @@ impl<T: ?Discard> Lend for T {
 // Every type lends exclusively, one way (a derived trait).
 pub trait LendMut { fn lend_mut(&mut self) -> &mut LendingMut<Self>; }
 
-impl<T: ?Discard> LendMut for T {
+derive impl<T: ?Discard> LendMut for T {
     trusted "Lend views the held place as a LendingMut of itself, at the same address"
     fn lend_mut(&mut self) -> &mut LendingMut<T>;
 }
