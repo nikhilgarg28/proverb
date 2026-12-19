@@ -581,18 +581,32 @@ logic fn list_equiv<T: PartialEquiv>(a: List<T>, b: List<T>) -> Prop {
 
 // `list_equiv` is symmetric, by induction on the lists
 logic fn list_symm<T: PartialEquiv>(a: List<T>, b: List<T>, h: @(list_equiv(a, b))) -> @(list_equiv(b, a)) {
-    let ab = prove!(list_equiv(a, b) === unfold!(list_equiv(a, b)));
-    let ba = prove!(list_equiv(b, a) === unfold!(list_equiv(b, a)));
     match a {
         List::Nil => match b {
-            List::Nil => _,
-            List::Cons(_, _) => _,
+            List::Nil => {
+                rewrite list_equiv(b, a) => unfold!(list_equiv(b, a));
+                _
+            },
+            List::Cons(_, _) => {
+                rewrite list_equiv(a, b) => unfold!(list_equiv(a, b));
+                let f: @(true === false) = h;
+                let g: @(list_equiv(b, a)) = unreachable(_);
+                g
+            },
         },
         List::Cons(x, xs) => match b {
-            List::Nil => _,
+            List::Nil => {
+                rewrite list_equiv(a, b) => unfold!(list_equiv(a, b));
+                let f: @(true === false) = h;
+                let g: @(list_equiv(b, a)) = unreachable(_);
+                g
+            },
             List::Cons(y, ys) => {
-                let e = T::symm(x, y, _);
-                let r = list_symm(xs, ys, _);
+                rewrite list_equiv(a, b) => unfold!(list_equiv(a, b));
+                rewrite list_equiv(b, a) => unfold!(list_equiv(b, a));
+                let f: @(x == y && list_equiv(xs, ys)) = h;
+                let e: @(y == x) = T::symm(x, y, _);
+                let r: @(list_equiv(ys, xs)) = list_symm(xs, ys, _);
                 _
             },
         },
@@ -607,24 +621,49 @@ logic fn list_trans<T: PartialEquiv>(
     h1: @(list_equiv(a, b)),
     h2: @(list_equiv(b, c)),
 ) -> @(list_equiv(a, c)) {
-    let ab = prove!(list_equiv(a, b) === unfold!(list_equiv(a, b)));
-    let bc = prove!(list_equiv(b, c) === unfold!(list_equiv(b, c)));
-    let ac = prove!(list_equiv(a, c) === unfold!(list_equiv(a, c)));
     match a {
         List::Nil => match b {
             List::Nil => match c {
-                List::Nil => _,
-                List::Cons(_, _) => _,
+                List::Nil => {
+                    rewrite list_equiv(a, c) => unfold!(list_equiv(a, c));
+                    _
+                },
+                List::Cons(_, _) => {
+                    rewrite list_equiv(b, c) => unfold!(list_equiv(b, c));
+                    let f: @(true === false) = h2;
+                    let g: @(list_equiv(a, c)) = unreachable(_);
+                    g
+                },
             },
-            List::Cons(_, _) => _,
+            List::Cons(_, _) => {
+                rewrite list_equiv(a, b) => unfold!(list_equiv(a, b));
+                let f: @(true === false) = h1;
+                let g: @(list_equiv(a, c)) = unreachable(_);
+                g
+            },
         },
         List::Cons(x, xs) => match b {
-            List::Nil => _,
+            List::Nil => {
+                rewrite list_equiv(a, b) => unfold!(list_equiv(a, b));
+                let f: @(true === false) = h1;
+                let g: @(list_equiv(a, c)) = unreachable(_);
+                g
+            },
             List::Cons(y, ys) => match c {
-                List::Nil => _,
+                List::Nil => {
+                    rewrite list_equiv(b, c) => unfold!(list_equiv(b, c));
+                    let f: @(true === false) = h2;
+                    let g: @(list_equiv(a, c)) = unreachable(_);
+                    g
+                },
                 List::Cons(z, zs) => {
-                    let e = T::trans(x, y, z, _, _);
-                    let r = list_trans(xs, ys, zs, _, _);
+                    rewrite list_equiv(a, b) => unfold!(list_equiv(a, b));
+                    rewrite list_equiv(b, c) => unfold!(list_equiv(b, c));
+                    rewrite list_equiv(a, c) => unfold!(list_equiv(a, c));
+                    let f1: @(x == y && list_equiv(xs, ys)) = h1;
+                    let f2: @(y == z && list_equiv(ys, zs)) = h2;
+                    let e: @(x == z) = T::trans(x, y, z, _, _);
+                    let r: @(list_equiv(xs, zs)) = list_trans(xs, ys, zs, _, _);
                     _
                 },
             },

@@ -508,6 +508,7 @@ impl<
     logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) {
         rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
         rewrite (b == a) => unfold!(<Self as PartialEquiv>::equiv(b, a));
+        let ab2: @(a.0 == b.0 && a.1 == b.1) = _;
         let e0 = A0::symm(a.0, b.0, _);
         let e1 = A1::symm(a.1, b.1, _);
         let e2 = A2::symm(a.2, b.2, _);
@@ -520,6 +521,8 @@ impl<
         rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
         rewrite (b == c) => unfold!(<Self as PartialEquiv>::equiv(b, c));
         rewrite (a == c) => unfold!(<Self as PartialEquiv>::equiv(a, c));
+        let ab2: @(a.0 == b.0 && a.1 == b.1) = _;
+        let bc2: @(b.0 == c.0 && b.1 == c.1) = _;
         let e0 = A0::trans(a.0, b.0, c.0, _, _);
         let e1 = A1::trans(a.1, b.1, c.1, _, _);
         let e2 = A2::trans(a.2, b.2, c.2, _, _);
@@ -669,6 +672,7 @@ impl<
     logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) {
         rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
         rewrite (b == a) => unfold!(<Self as PartialEquiv>::equiv(b, a));
+        let ab3: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2) = _;
         let e0 = A0::symm(a.0, b.0, _);
         let e1 = A1::symm(a.1, b.1, _);
         let e2 = A2::symm(a.2, b.2, _);
@@ -682,6 +686,8 @@ impl<
         rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
         rewrite (b == c) => unfold!(<Self as PartialEquiv>::equiv(b, c));
         rewrite (a == c) => unfold!(<Self as PartialEquiv>::equiv(a, c));
+        let ab3: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2) = _;
+        let bc3: @(b.0 == c.0 && b.1 == c.1 && b.2 == c.2) = _;
         let e0 = A0::trans(a.0, b.0, c.0, _, _);
         let e1 = A1::trans(a.1, b.1, c.1, _, _);
         let e2 = A2::trans(a.2, b.2, c.2, _, _);
@@ -849,6 +855,7 @@ impl<
     logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) {
         rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
         rewrite (b == a) => unfold!(<Self as PartialEquiv>::equiv(b, a));
+        let ab4: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3) = _;
         let e0 = A0::symm(a.0, b.0, _);
         let e1 = A1::symm(a.1, b.1, _);
         let e2 = A2::symm(a.2, b.2, _);
@@ -863,6 +870,8 @@ impl<
         rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
         rewrite (b == c) => unfold!(<Self as PartialEquiv>::equiv(b, c));
         rewrite (a == c) => unfold!(<Self as PartialEquiv>::equiv(a, c));
+        let ab4: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3) = _;
+        let bc4: @(b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3) = _;
         let e0 = A0::trans(a.0, b.0, c.0, _, _);
         let e1 = A1::trans(a.1, b.1, c.1, _, _);
         let e2 = A2::trans(a.2, b.2, c.2, _, _);
@@ -1049,6 +1058,8 @@ impl<
     logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) {
         rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
         rewrite (b == a) => unfold!(<Self as PartialEquiv>::equiv(b, a));
+        let ab5: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4) = _;
+        let ab2: @(a.0 == b.0 && a.1 == b.1) = _;
         let e0 = A0::symm(a.0, b.0, _);
         let e1 = A1::symm(a.1, b.1, _);
         let e2 = A2::symm(a.2, b.2, _);
@@ -1064,6 +1075,10 @@ impl<
         rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
         rewrite (b == c) => unfold!(<Self as PartialEquiv>::equiv(b, c));
         rewrite (a == c) => unfold!(<Self as PartialEquiv>::equiv(a, c));
+        let ab5: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4) = _;
+        let ab2: @(a.0 == b.0 && a.1 == b.1) = _;
+        let bc5: @(b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3 && b.4 == c.4) = _;
+        let bc2: @(b.0 == c.0 && b.1 == c.1) = _;
         let e0 = A0::trans(a.0, b.0, c.0, _, _);
         let e1 = A1::trans(a.1, b.1, c.1, _, _);
         let e2 = A2::trans(a.2, b.2, c.2, _, _);
@@ -1268,6 +1283,10 @@ impl<
     logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) {
         rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
         rewrite (b == a) => unfold!(<Self as PartialEquiv>::equiv(b, a));
+        let ab6: @(
+            a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+        ) = _;
+        let ab3: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2) = _;
         let e0 = A0::symm(a.0, b.0, _);
         let e1 = A1::symm(a.1, b.1, _);
         let e2 = A2::symm(a.2, b.2, _);
@@ -1284,6 +1303,14 @@ impl<
         rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
         rewrite (b == c) => unfold!(<Self as PartialEquiv>::equiv(b, c));
         rewrite (a == c) => unfold!(<Self as PartialEquiv>::equiv(a, c));
+        let ab6: @(
+            a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+        ) = _;
+        let ab3: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2) = _;
+        let bc6: @(
+            b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3 && b.4 == c.4 && b.5 == c.5
+        ) = _;
+        let bc3: @(b.0 == c.0 && b.1 == c.1 && b.2 == c.2) = _;
         let e0 = A0::trans(a.0, b.0, c.0, _, _);
         let e1 = A1::trans(a.1, b.1, c.1, _, _);
         let e2 = A2::trans(a.2, b.2, c.2, _, _);
@@ -1506,6 +1533,11 @@ impl<
     logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) {
         rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
         rewrite (b == a) => unfold!(<Self as PartialEquiv>::equiv(b, a));
+        let ab7: @(
+            a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                && a.6 == b.6
+        ) = _;
+        let ab4: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3) = _;
         let e0 = A0::symm(a.0, b.0, _);
         let e1 = A1::symm(a.1, b.1, _);
         let e2 = A2::symm(a.2, b.2, _);
@@ -1523,6 +1555,16 @@ impl<
         rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
         rewrite (b == c) => unfold!(<Self as PartialEquiv>::equiv(b, c));
         rewrite (a == c) => unfold!(<Self as PartialEquiv>::equiv(a, c));
+        let ab7: @(
+            a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                && a.6 == b.6
+        ) = _;
+        let ab4: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3) = _;
+        let bc7: @(
+            b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3 && b.4 == c.4 && b.5 == c.5
+                && b.6 == c.6
+        ) = _;
+        let bc4: @(b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3) = _;
         let e0 = A0::trans(a.0, b.0, c.0, _, _);
         let e1 = A1::trans(a.1, b.1, c.1, _, _);
         let e2 = A2::trans(a.2, b.2, c.2, _, _);
@@ -1764,6 +1806,13 @@ impl<
     logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) {
         rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
         rewrite (b == a) => unfold!(<Self as PartialEquiv>::equiv(b, a));
+        let ab8: @(
+            a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                && a.6 == b.6
+                && a.7 == b.7
+        ) = _;
+        let ab5: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4) = _;
+        let ab2: @(a.0 == b.0 && a.1 == b.1) = _;
         let e0 = A0::symm(a.0, b.0, _);
         let e1 = A1::symm(a.1, b.1, _);
         let e2 = A2::symm(a.2, b.2, _);
@@ -1782,6 +1831,20 @@ impl<
         rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
         rewrite (b == c) => unfold!(<Self as PartialEquiv>::equiv(b, c));
         rewrite (a == c) => unfold!(<Self as PartialEquiv>::equiv(a, c));
+        let ab8: @(
+            a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                && a.6 == b.6
+                && a.7 == b.7
+        ) = _;
+        let ab5: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4) = _;
+        let ab2: @(a.0 == b.0 && a.1 == b.1) = _;
+        let bc8: @(
+            b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3 && b.4 == c.4 && b.5 == c.5
+                && b.6 == c.6
+                && b.7 == c.7
+        ) = _;
+        let bc5: @(b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3 && b.4 == c.4) = _;
+        let bc2: @(b.0 == c.0 && b.1 == c.1) = _;
         let e0 = A0::trans(a.0, b.0, c.0, _, _);
         let e1 = A1::trans(a.1, b.1, c.1, _, _);
         let e2 = A2::trans(a.2, b.2, c.2, _, _);
@@ -2043,6 +2106,16 @@ impl<
     logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) {
         rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
         rewrite (b == a) => unfold!(<Self as PartialEquiv>::equiv(b, a));
+        let ab9: @(
+            a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                && a.6 == b.6
+                && a.7 == b.7
+                && a.8 == b.8
+        ) = _;
+        let ab6: @(
+            a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+        ) = _;
+        let ab3: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2) = _;
         let e0 = A0::symm(a.0, b.0, _);
         let e1 = A1::symm(a.1, b.1, _);
         let e2 = A2::symm(a.2, b.2, _);
@@ -2062,6 +2135,26 @@ impl<
         rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
         rewrite (b == c) => unfold!(<Self as PartialEquiv>::equiv(b, c));
         rewrite (a == c) => unfold!(<Self as PartialEquiv>::equiv(a, c));
+        let ab9: @(
+            a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                && a.6 == b.6
+                && a.7 == b.7
+                && a.8 == b.8
+        ) = _;
+        let ab6: @(
+            a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+        ) = _;
+        let ab3: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2) = _;
+        let bc9: @(
+            b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3 && b.4 == c.4 && b.5 == c.5
+                && b.6 == c.6
+                && b.7 == c.7
+                && b.8 == c.8
+        ) = _;
+        let bc6: @(
+            b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3 && b.4 == c.4 && b.5 == c.5
+        ) = _;
+        let bc3: @(b.0 == c.0 && b.1 == c.1 && b.2 == c.2) = _;
         let e0 = A0::trans(a.0, b.0, c.0, _, _);
         let e1 = A1::trans(a.1, b.1, c.1, _, _);
         let e2 = A2::trans(a.2, b.2, c.2, _, _);

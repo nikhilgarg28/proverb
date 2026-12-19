@@ -218,16 +218,35 @@ fn tuple_impls(n: usize) -> String {
             })
             .collect()
     };
+    // The search reads the parts of a fact a few conjunctions deep: a
+    // longer chain is read through named prefixes of it, each the part
+    // of the one before.
+    let prefixes = |x: &str, y: &str| -> String {
+        let mut out = String::new();
+        let mut k = n.saturating_sub(3);
+        while k >= 2 {
+            let terms = (0..k)
+                .map(|i| format!("{x}.{i} == {y}.{i}"))
+                .collect::<Vec<_>>()
+                .join(" && ");
+            out.push_str(&format!("        let {x}{y}{k}: @({terms}) = _;\n"));
+            k = k.saturating_sub(3);
+        }
+        out
+    };
     let symm = format!(
-        "{}{}        _\n",
+        "{}{}{}        _\n",
         open(&[("a", "b"), ("b", "a")]),
+        prefixes("a", "b"),
         (0..n)
             .map(|i| format!("        let e{i} = A{i}::symm(a.{i}, b.{i}, _);\n"))
             .collect::<String>()
     );
     let trans = format!(
-        "{}{}        _\n",
+        "{}{}{}{}        _\n",
         open(&[("a", "b"), ("b", "c"), ("a", "c")]),
+        prefixes("a", "b"),
+        prefixes("b", "c"),
         (0..n)
             .map(|i| format!("        let e{i} = A{i}::trans(a.{i}, b.{i}, c.{i}, _, _);\n"))
             .collect::<String>()
