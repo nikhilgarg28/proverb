@@ -2700,10 +2700,17 @@ impl<'p> Kernel<'p> {
                 out.push((dict_name(a, &tr.name), w));
                 for n in &tr.assocs {
                     // an indexed one's are functions of its indices, each
-                    // of its snapshot type
+                    // of its type's model, as the trait's interface takes
+                    // them, with `models`; else of its snapshot type
                     let as_: Vec<Tm> = assoc_index_tys(tr, n, t)
                         .iter()
-                        .map(|u| image(st, u))
+                        .map(|u| {
+                            if models {
+                                self.model_image(st, u)
+                            } else {
+                                image(st, u)
+                            }
+                        })
                         .collect();
                     let indices = (0..as_.len() as u32)
                         .rev()

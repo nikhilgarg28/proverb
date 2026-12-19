@@ -1645,10 +1645,14 @@ partial def typeTermsWith (P : Program) (vars : String → Ty → List (String �
       match P.traits.find? (·.name == b.trait), witnessOf P vars T b.trait b.args with
       | some t, some w => (dictName a b.trait, w) ::
           t.assocs.flatMap fun N =>
-            -- an indexed one's are functions of its indices, each of the
-            -- snapshot type `vars` gives first
+            -- an indexed one's are functions of its indices, each of its
+            -- type's model, as the trait's interface takes them, where
+            -- `vars` gives models (`typeModelTerms`); else of the snapshot
+            -- type it gives
             let As := (t.assocIndexTys N T).map fun U =>
-              ((vars "" U).head?.map (·.2)).getD (.unrepresented "an index type")
+              let us := vars "" U
+              ((us.lookup (modelName "")) <|> (us.head?.map (·.2))).getD
+                (.unrepresented "an index type")
             let idx := (List.range As.length).reverse.map KTm.bound
             (vars (assocName a b.trait N) (.assoc b.trait N (T :: b.args) idx)).map fun (x, m) =>
               (x, As.foldr (fun A body => .lam A body) m)
