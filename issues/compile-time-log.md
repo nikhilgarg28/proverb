@@ -2579,3 +2579,34 @@ a stable identity mapping. A typed hit cannot stand in for a proof.
 The small Core control took 111.53 and 99.18 ms before and after on one
 thread, 87.33 and 70.31 ms with automatic parallelism. It does not exercise
 snapshot replay. No Core speedup is inferred.
+
+### M22 follow-up — indexed restart pages
+
+Repeated the 10,000-function AOT method restart comparison with two
+workers on this Linux host. Each row compares with the same M21 binary,
+uses separate prepared sysroots and stores, alternates execution order
+and excludes population. The 12 pairs per run use the AOT half of
+`perf/session.py --jobs 2 --edit-method --fresh --functions 10000 --samples 12`
+with `--baseline` and `--baseline-sysroot`. The CPU masks below apply to
+both processes via `taskset -c`. Times in ms. CPU covers the entire
+process tree through exit and is available only after instrumentation.
+
+| Candidate | CPUs | M21 wall | Candidate wall | Paired delta | Wins | M21 CPU | Candidate CPU | Production load M21 → candidate |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| aded194c1 | 0-3 | 1672.92 | 1520.51 | -156.47 | 9 | — | — | 469.18 → 407.02 |
+| 19ee95a33 | 0-3 | 1366.05 | 1431.24 | +34.28 | 5 | 2230 | 2240 | 407.10 → 369.12 |
+| 19ee95a33 | 1,2 | 1571.46 | 1534.79 | -92.90 | 8 | 2255 | 2215 | 409.88 → 369.54 |
+
+The original result reversed on repetition. Linking medians stayed
+within 1 ms. The page initializer serialized content hashing, decoding
+and dependency validation across the entire group. A per-row offset
+table moves them to individual workers. With the new format, production
+load improved in 19 of 24 pairs. Test loading increased from 322.59 to
+345.72 ms across both masks. Wall time pooled across both masks was
+1483.07 → 1465.18 ms (13 wins) and CPU was 2230 → 2220 ms.
+This does not establish a general wall-time win or identify the serialized
+work as the sole cause of the original regression.
+
+The small Core control moved from 97.37 to 104.25 ms on one thread
+and 77.87 to 92.69 ms with automatic parallelism. The second run
+overlapped integration tests. The control does not exercise typed replay.
