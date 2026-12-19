@@ -1542,12 +1542,22 @@ mod tests {
                 place(2),
                 Value::Slot(Operand::SizeOf(ty), Operand::AlignOf(ty)),
             ),
+            Stmt::SetBytes(
+                read(1),
+                Operand::Integer {
+                    bits: 8,
+                    signed: false,
+                    value: IntegerValue::Unsigned(0),
+                },
+                Operand::SizeOf(ty),
+            ),
             Stmt::Store(LocalId(1), Operand::U32(73)),
             Stmt::CopyBytes(read(2), read(1), Operand::SizeOf(ty)),
+            Stmt::MoveBytes(read(1), read(2), Operand::SizeOf(ty)),
             Stmt::Assign(place(3), Value::Load(LocalId(2))),
             Stmt::SlotRelease(read(0)),
             Stmt::Return(read(3)),
-            Stmt::Block((0..8).map(StmtId).collect()),
+            Stmt::Block((0..10).map(StmtId).collect()),
         ];
         let f = Function {
             name: "slots".into(),
@@ -1562,12 +1572,22 @@ mod tests {
                     ty,
                 })
                 .collect(),
-            body: Some(StmtId(8)),
+            body: Some(StmtId(10)),
             statements,
         };
         let program = VerifiedProgram::new(
             Program {
-                types: vec![Type::Bool, Type::Unit, Type::U32, word, Type::Pointer(ty)],
+                types: vec![
+                    Type::Bool,
+                    Type::Unit,
+                    Type::U32,
+                    word,
+                    Type::Pointer(ty),
+                    Type::Integer {
+                        bits: 8,
+                        signed: false,
+                    },
+                ],
                 functions: vec![f],
                 ..Default::default()
             },
