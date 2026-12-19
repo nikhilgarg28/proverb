@@ -1064,6 +1064,7 @@ pub(crate) fn check_associated(cx: &Cx<'_>, id: ImplId, k: usize) -> FnResult {
         visibility_file: imp.file,
         generics: imp.generics.clone(),
         logical_results: Vec::new(),
+        logical_result_tys: Vec::new(),
         logical_tys: Vec::new(),
         receiver: None,
         written_receiver: None,
@@ -1126,6 +1127,7 @@ fn item_scope(item: &proverb_resolve::Item, ret: Ty) -> FnSig {
         visibility_file: item.file,
         generics: Vec::new(),
         logical_results: Vec::new(),
+        logical_result_tys: Vec::new(),
         logical_tys: Vec::new(),
         receiver: None,
         written_receiver: None,
@@ -2306,6 +2308,29 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // each named result has its part of the signature's result type
             // a logical result (`key: Lifetime` of a trusted std fn) is a
             // binder of the signature, not a part of its result type
+            // a logical result of a logical associated type of the trait
+            // (`k: Self::Key`) is a value of that type in the logic; an
+            // opaque one is a binder of its index type
+            for (j, g) in self.f.logical_results.clone().into_iter().enumerate() {
+                let (None, Some(ty)) =
+                    (g.opaque_index, self.f.logical_result_tys.get(j).copied().flatten())
+                else {
+                    continue;
+                };
+                let span = self.cx.reader.node(self.file, g.decl).span();
+                self.locals.insert(
+                    g.decl,
+                    Local {
+                        name: g.name.clone(),
+                        ty,
+                        mutable: false,
+                        mode: Mode::Val,
+                        span,
+                        deferred: false,
+                        origin: Origin::Result,
+                    },
+                );
+            }
             let logical = &self.f.logical_results;
             // each part, named or not, keeps its position
             // (`types.tuple.dependent`)

@@ -410,25 +410,6 @@ impl<'a> Emit<'a> {
         }))
     }
 
-    /// `Alive(k)` with its key read from what is written.
-    fn alive_ty(&mut self, syntax: Node<'a>) -> R<t::TyId> {
-        let Some(args) = syntax.child(K::ValueArgs) else {
-            return unsupported(syntax, "a type of the standard library's permissions");
-        };
-        let mut indices = Vec::new();
-        for arg in args.children().filter(|c| !c.is_token()) {
-            let term = self.written_index(arg)?;
-            indices.push(t::TermId(self.terms.len() as u32));
-            self.terms.push(term);
-        }
-        let path = self.path("std::lifetime::Alive".to_string());
-        Ok(self.intern(t::Ty::Adt {
-            path,
-            args: vec![],
-            indices,
-        }))
-    }
-
     /// An associated type written with index terms, `A::Bound<{P}>`: the
     /// type with them, each in the term table.
     pub(super) fn with_indices(&mut self, syntax: Node<'a>, id: t::TyId) -> R<t::TyId> {
