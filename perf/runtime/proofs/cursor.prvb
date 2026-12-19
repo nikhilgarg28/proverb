@@ -1,0 +1,21 @@
+pub extern fn bench(n: u32) -> u32 {
+    let mut seed = n;
+    let mut i = 0u32;
+    let mut cursor = 0u32;
+    let mut bound: @(cursor <= i) = _;
+    let mut total = 0u32;
+    while i < 60000 {
+        let slot = cursor as u16;
+        total = total.wrapping_add(slot as u32);
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        if seed < 2147483648 {
+            cursor = cursor + 1;
+            i = i + 1;
+            bound = _;
+        } else {
+            i = i + 1;
+            bound = _;
+        }
+    }
+    total
+}

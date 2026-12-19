@@ -33,8 +33,8 @@ The i-k-j row alone exaggerates Proverb's advantage over Rust. Native Rust
 emitted 64 packed multiply instructions and 281 `vmovdqu64` instructions
 in the function compared with 8 and 4 in Proverb. These are static counts.
 Rust's two-row kernel is competitive. On this host the native odd-only
-sieve took 18% more time than portable code in Proverb 23. Keeping CPU
-selection and the LLVM upgrade opt-in is worthwhile.
+sieve took 18% more time than portable code in Proverb 23. The follow-up
+keeps native targeting opt-in and measures a pointer-width sieve on LLVM 23.
 
 ## Where to work next
 
@@ -124,7 +124,8 @@ zeros. It leaves nonzero and dynamic initializers on the existing path.
 This removes the exponentially growing copy sizes from the optimizer's
 input. No analysis of later writes or assumptions about aliasing are needed.
 
-The default remains portable x86-64 with LLVM 19. Use `--target-cpu native`
+The measured revision defaulted to portable x86-64 with LLVM 19.
+[Subsequent work](PROOFS.md) changes the default library to LLVM 23. Use `--target-cpu native`
 for a deployment host or select a specific x86-64 level from v2 through v4.
 LLVM sees the CPU and feature overrides in both the optimizer and the
 target machine. Retained IR carries nondefault settings. The driver builds
@@ -196,7 +197,7 @@ To repeat each comparison separately, build the driver in release mode
 and use the [regular runner](README.md). On Linux with this Rust toolchain
 the real shared object is named `libLLVM.so.23.1-rust-1.100.1-stable`.
 Use an absolute path to the ELF library. Some similarly named files are
-linker scripts. Unset the variable to measure the default LLVM 19.
+linker scripts. Set it to the absolute path of libLLVM-19.so for the LLVM 19 control.
 
 ```sh
 (cd compiler && cargo build --release --locked -p proverb-driver)
