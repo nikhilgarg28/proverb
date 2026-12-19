@@ -976,7 +976,24 @@ impl Types<'_> {
         // For a fn whose result is a value, only a `match` in head position
         // does: its arms are the fn's body at its constructors, so a
         // hypothesis there is the fn at the field (`logic.fn.total.nested`).
-        let on_param = match (named_local(scrutinee), &s.this) {
+        // the variable of the logic the scrutinee is: a local, or the model
+        // of one that the logic holds as its model
+        let scrutinee_local = match named_local(scrutinee) {
+            Some(x) => Some(x),
+            None => match &scrutinee.kind {
+                t::ExprKind::Use { place, .. } => match &place.kind {
+                    t::ExprKind::Model(inner) => named_local(inner).filter(|x| {
+                        s.local_at(*x).is_some()
+                            && self.term(scrutinee, s).ok() == s.local_at(*x)
+                    }),
+                    _ => None,
+                },
+                t::ExprKind::Model(inner) => named_local(inner)
+                    .filter(|x| s.local_at(*x).is_some() && self.term(scrutinee, s).ok() == s.local_at(*x)),
+                _ => None,
+            },
+        };
+        let on_param = match (scrutinee_local, &s.this) {
             (Some(x), Some(this))
                 if this.ret_here(s).as_ref() == Some(&result)
                     && this.heads.as_ref().is_none_or(|h| h.contains(&e.node))
@@ -1026,7 +1043,7 @@ impl Types<'_> {
             },
         };
         // A scrutinee that is a variable of the logic (`logic.match.refine`).
-        let refined = named_local(scrutinee).filter(|x| s.local_at(*x).is_some());
+        let refined = scrutinee_local.filter(|x| s.local_at(*x).is_some());
         let mut minors = vec![];
         for (ctor, fields) in &adt.ctors {
             // The first arm that covers the constructor.

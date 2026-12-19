@@ -2646,6 +2646,18 @@ fn derive_reporting(
         let goal = super::holes::instantiate(body, value);
         return derive_t(k, st, l, &goal);
     }
+    // `!p` where `p`, a `match` on a known value, is `False` there: a
+    // catch-all arm's fact that its value missed an earlier pattern
+    // (`logic.match.rest`).
+    if let c::TmTree::Pi { domain, body } = goal
+        && **body == konst("False")
+        && reduces_to_false(k, st, l, domain)
+    {
+        return Some(c::TmTree::Lam {
+            domain: domain.clone(),
+            body: Box::new(c::TmTree::Bound { i: 0 }),
+        });
+    }
     // A `match` goal on a known value is its arm: the recursor reduces by
     // iota, unfolding no definition.
     if spine(goal).is_some_and(|(h, _, _)| h.ends_with(".rec"))
@@ -5152,10 +5164,49 @@ fn ex_falso(
         return None;
     }
     // directly, so that this step, tried at every goal, never searches
-    let p = decided_both_ways(k, st, l, true, known)
+    let p = false_fact(k, st, l, known)
+        .or_else(|| decided_both_ways(k, st, l, true, known))
         .or_else(|| constructors_differ(k, st, l, &falsity, known))
         .or_else(|| refuted(k, st, l, known))?;
     Some(apps(c::tree::c("False.elim", &[0]), [goal.clone(), p]))
+}
+
+/// A known fact that is `False`, or a `match` on a known value whose arm
+/// there is (iota, unfolding no definition): a fact a catch-all arm's
+/// refinement leaves of what an earlier arm would have matched
+/// (`logic.match.rest`).
+fn false_fact(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    known: &Facts,
+) -> Option<c::TmTree> {
+    let falsity = konst("False");
+    for (p, t) in known {
+        if *t == falsity {
+            return Some(p.clone());
+        }
+        if reduces_to_false(k, st, l, t) {
+            return Some(p.clone());
+        }
+    }
+    None
+}
+
+/// Whether `t`, its `let`s read through, is a `match` on a known value
+/// whose arm there is `False` (iota, unfolding no definition).
+fn reduces_to_false(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    t: &c::TmTree,
+) -> bool {
+    let mut t = t.clone();
+    while let c::TmTree::LetE { value, body, .. } = &t {
+        t = super::holes::instantiate(body, value);
+    }
+    spine(&t).is_some_and(|(h, _, _)| h.ends_with(".rec"))
+        && reduce_head(k, st, l, &t).is_some_and(|r| r == konst("False"))
 }
 
 fn absurd(

@@ -1,0 +1,10 @@
+//~ question: Does a fact about a value, taken before a match on it, say in a catch-all arm that an earlier pattern matched, and so close the arm?
+//~ spec: logic.match.rest
+//~ rfc: 0084
+
+logic fn f(b: Option<Nat>, h: @(matches!(b, Some(_)))) -> @(match b { Some(y) => y === y, _ => false }) {
+    match b {
+        Some(_y) => _,
+        _ => _,
+    }
+}
