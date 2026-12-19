@@ -158,6 +158,18 @@ impl<'t> Node<'t> {
         self.kind().is_token()
     }
 
+    /// The type a parenthesized type `(T)` stands for: a tuple type with
+    /// one unnamed component and no comma. `(T,)` is a tuple of one
+    /// (`syntax.type.tuple.dependent`).
+    pub fn paren_type(self) -> Option<Node<'t>> {
+        if self.kind() != Kind::TupleType || self.children().any(|c| c.kind() == Kind::Comma) {
+            return None;
+        }
+        let mut parts = self.children().filter(|c| !c.is_token());
+        let only = parts.next()?;
+        (parts.next().is_none() && only.kind() != Kind::Param).then_some(only)
+    }
+
     pub fn text(self, source: &'t str) -> &'t str {
         &source[self.elem().start as usize..self.elem().end as usize]
     }

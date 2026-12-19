@@ -350,8 +350,16 @@ impl Body<'_> {
             let output = c::LArg::Term {
                 t: self.id(&c::TmTree::Var { x: name }),
             };
-            let o = c::Operand::Move {
-                p: c::Place::Loc { x },
+            // the temporary's value is the return's: nothing left to drop
+            let o = if self.copy(&ty) {
+                c::Operand::Copy {
+                    p: c::Place::Loc { x },
+                }
+            } else {
+                self.seg.flow.whole.remove(&x);
+                c::Operand::Move {
+                    p: c::Place::Loc { x },
+                }
             };
             return self.ret(o, Some(ty), Some(output));
         }
