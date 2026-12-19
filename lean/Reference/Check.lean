@@ -2671,12 +2671,8 @@ partial def bindProofNames (b : Option Nat) : B Unit := do
 and normalization query for its associated value. -/
 private partial def iterationProjection (receiver : Ty) (protocol member : String) : B (Except String (Option Ty)) := do
   let cx ← read
-  for f in cx.w.files do
-    unless f.standard && f.src.dirs == ["iter"] do continue
-    for decl in f.src.nodes 0 do
-      if f.src.kind decl == "TraitItem" && (f.src.child decl "Ident").map f.src.text == some protocol then
-        return Queries.protocolMember cx.w (← scope) (← bounds) (keyOf f decl) member receiver
-  return .error "missing standard iteration protocol"
+  let some key := cx.w.lang.get? protocol | return .error "missing standard iteration protocol"
+  return Queries.protocolMember cx.w (← scope) (← bounds) key member receiver
 
 /-- Give each number in `t` that nothing has fixed its default: `i32`, or
 `f64` (`types.primitive`). -/
@@ -2716,11 +2712,11 @@ partial def recordNext (n : Nat) (item : Ty) : B Unit := do
 
 private partial def iterationItem (head : Nat) (receiver : Ty) : B Ty := do
   let receiver ← zonk receiver
-  let .ok direct ← iterationProjection receiver "Iterator" "Item" | return .unknown
+  let .ok direct ← iterationProjection receiver "iterator" "Item" | return .unknown
   if let some item := direct then return item
-  let .ok owned ← iterationProjection receiver "Consume" "IntoIter" | return .unknown
+  let .ok owned ← iterationProjection receiver "consume" "IntoIter" | return .unknown
   if let some iter := owned then
-    let .ok result ← iterationProjection iter "Iterator" "Item" | return .unknown
+    let .ok result ← iterationProjection iter "iterator" "Item" | return .unknown
     if let some item := result then return item
   report "P0225" head
   return .error
@@ -2747,7 +2743,7 @@ partial def forExpr (n : Nat) (exp : Option Ty) : B Ty := do
           else
           settleNumbers t
           let r ← zonk t
-          match ← iterationProjection r "Iterator" "Item" with
+          match ← iterationProjection r "iterator" "Item" with
           | .ok (some item) =>
             recordNext n item
             pure item
@@ -2763,7 +2759,7 @@ partial def forExpr (n : Nat) (exp : Option Ty) : B Ty := do
           pure item
         else
         settleNumbers r
-        match ← iterationProjection (← zonk r) "Iterator" "Item" with
+        match ← iterationProjection (← zonk r) "iterator" "Item" with
         | .ok (some item) =>
           recordNext n item
           pure item
@@ -5117,20 +5113,13 @@ def checkFn (w : World) (tb : Founded.Tables) (s : FnSig) : Option (Except Strin
         if f.has item "ProofType" then
           modify fun st => { st with locals := st.locals.insert name { ty := .proof, mode := .val, mutable := false, origin := .exempt } }
           continue
-        let some written := (f.child item "RefType").orElse (fun _ => f.child item "PathType") | continue
-        -- a permission the reference represents, by its declaration: its
-        -- type, even when the written type is in error
-        let some path := if f.kind written == "PathType" then some written else f.child written "PathType" | continue
-        let declaration := ((segments f path).1.back?.bind (w.files[s.file]!.names[·]?)).getD .unresolved
-        if !(isLang w declaration "alive" || isLang w declaration "deed") then continue
+        -- A named unconditional entry binds its declared type and mode
+        -- even if the type is ill-formed. No particular std item is required.
+        if f.has item "If" then continue
+        let some written := (f.nodes item).find? (fun c => isType (f.kind c)) | continue
         let (mode, ty) := modeTy w sc written
-        -- any typed entry is a parameter of its type (`fn.contract.entries`),
-        -- and so is a unit entry (`fn.contract.unit`)
-        let path := if f.kind written == "RefType" then (f.nodes written)[0]? else some written
-        let typed := (path.filter (f.kind · == "PathType")).isSome
-        if typed || ty == .tuple [] then
-          let l : Local := { ty, mode, mutable := mode == .mut, origin := .exempt }
-          modify fun st => { st with locals := st.locals.insert name l }
+        let l : Local := { ty, mode, mutable := mode == .mut, origin := .exempt }
+        modify fun st => { st with locals := st.locals.insert name l }
     if let some (m, tok) := s.receiver then
       let l : Local := { ty := (s.writtenReceiver <|> s.owner).getD .unknown, mode := m, mutable := m == .mut, origin := .exempt }
       modify fun st => { st with locals := st.locals.insert tok l }
@@ -5179,8 +5168,8 @@ def checkFn (w : World) (tb : Founded.Tables) (s : FnSig) : Option (Except Strin
   | some why => some (.error why)
   | none =>
     if signatureHasLogicalIndices w s ||
-       st.exprs.any (fun e => hasLogicalIndices w e.2) ||
-       st.locals.toList.any (fun l => hasLogicalIndices w l.2.ty) then
+       st.exprs.any (fun e => unrepresentedIndices w s.generics e.2) ||
+       st.locals.toList.any (fun l => unrepresentedIndices w s.generics l.2.ty) then
       some (.error "logical type-index identity is not represented by the runtime reference")
     else some (.ok st)
 
@@ -6475,7 +6464,13 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
       match a.generics.find? (·.name == name) with
       | some g => logicalParamTy w sc g
       | none => (a.fields.find? (·.name == name)).map (·.ty)
+    let mut visited := []
+    let declared := boundsOf w sc
     for (_, t) in namedFields f a.node do
+      let (failed, seen) := (checkWrittenApplications w sc declared t).run visited
+      visited := seen
+      if failed then
+        out := out.modify a.file fun r => { r with errors := r.errors.push ("P0225", f.line t) }
       for line in logicalArgErrors w sc found t do
         out := out.modify a.file fun r => { r with errors := r.errors.push ("P0200", line) }
   -- the logical code of struct field types

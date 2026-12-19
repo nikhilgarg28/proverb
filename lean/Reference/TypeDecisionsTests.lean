@@ -393,6 +393,10 @@ def run : IO Unit := do
   check "missing nested nominal bound, diagnosed once" [marker, needs, header] ["P0225"]
   let witness := node "ImplItem" [ty "Marker", tok "For" "for", ty "bool", node "ItemList" []]
   check "nested nominal bound with evidence" [marker, needs, witness, header] []
+  let holder := node "StructItem" [tok "Ident" "Holder", node "FieldList"
+    [field "left" needsBool, field "right" needsBool]]
+  check "repeated field bound, diagnosed once" [marker, needs, holder] ["P0225"]
+  check "field bound with evidence" [marker, needs, witness, holder] []
   let indexed := node "StructItem" [tok "Ident" "Sample", node "Generics"
     [node "GenericParam" [tok "Ident" "k", node "Bounds" [node "Bound" [ty "Nat"]]]]]
   -- In an indexed impl a static method may have no dependency on the
@@ -427,6 +431,68 @@ def run : IO Unit := do
       [fnTree (some (ty "bool")) [letTree "h" site, stmt (lit "42u32")]] ["P0200"]
   check "a proof expression cannot supply runtime data"
     [fnTree (some (ty "bool")) [stmt (node "ProveExpr" [path "P"])]] ["P0200"]
+  let entry := node "ContractItem" [tok "Ident" "resource", ty "u32"]
+  let consumer := node "FnItem" [tok "Fn" "fn", tok "Ident" "consume", node "Params" [],
+    node "Needs" [entry], block []]
+  let file := sourceFile [consumer]
+  let (files, _) := checkAll #[file] false
+  assertThat "a named contract entry binds its type without a language item"
+    (files[0]!.uses.any fun (_, desc) => desc == "local u32")
+  let world := build #[file]
+  let (world, _) := Founded.prepare world (Founded.tables world)
+  let scope : TyScope := { file := 0, generics := #[], selfTy := none }
+  let index : Generic := { name := "k", decl := 0, kind := .logical }
+  let value : Generic := { name := "T", decl := 1, kind := .type, copyClass := true }
+  let sample := indexedWorld.adts.toList.head!.1
+  let namedIndex := Ty.adt sample [.param 0]
+  assertThat "only a logical binder identifies a local value index"
+    (!unrepresentedIndices indexedWorld #[index] namedIndex &&
+      unrepresentedIndices indexedWorld #[value] namedIndex &&
+      unrepresentedIndices indexedWorld #[index] (.adt sample [.unknown]))
+  -- Even a query on bool must validate every candidate. A second
+  -- implementation with a bound index must keep that index in its head.
+  for useBinder in [true, false] do
+    let candidate := node "ImplItem" [
+      node "Generics" [node "GenericParam" [tok "Ident" "j", node "Bounds" [node "Bound" [ty "Nat"]]]],
+      ty "Marker", tok "For" "for", node "PathType" [node "PathSeg" [tok "Ident" "Sample",
+        node "GenericArgs" [if useBinder then ty "j" else lit "0"]]], node "ItemList" []]
+    let input := sourceFile [marker, witness, indexed, candidate]
+    let binder := (List.range input.src.elems.size).find? fun i =>
+      input.src.kind i == "Ident" && input.src.text i == "j"
+    let input := named input "j" (.loc binder.get! "generic")
+    let w := build #[input]
+    let (w, _) := Founded.prepare w (Founded.tables w)
+    let goal : TraitApplication := {key := keyOf input (input.src.nodes 0)[0]!, receiver := .bool}
+    match Queries.build w [] scope #[] #[goal] with
+    | .error why => if useBinder then throw (IO.userError why)
+    | .ok (p, _, _, _) =>
+      assertThat "a query retains the indexed candidate and rejects an unrepresented head"
+        (useBinder && p.impls.length == 2 && p.impls.any fun d =>
+          match d.application.receiver with
+          | .apply _ [] [.var x] => d.indices == [x]
+          | _ => false)
+  let impl : TraitInstance := {
+    generics := #[index, value]
+    application := { key := "Law", receiver := .adt "Indexed" [.param 0, .param 1] } }
+  let classes := Queries.instanceClasses world scope #[] impl
+  assertThat "a logical index has no type class of its own" (classes #[.unknown, .int "u32"])
+  assertThat "a logical index cannot fill a missing type argument" (!classes #[.int "u32"])
+  assertThat "the class query still checks the argument after the index"
+    (!classes #[.int "u32", .unknown])
+  let mixed := Queries.instanceClasses world {scope with generics := #[index, value]} #[] impl
+  assertThat "a type binder retains its position after a logical binder"
+    (mixed #[.param 0, .param 1])
+  assertThat "a logical binder cannot stand for a type" (!mixed #[.param 0, .param 0])
+  let concrete := sourceFile [node "StructItem" [tok "Ident" "Payload"]]
+  let concreteWorld := build #[concrete]
+  let (concreteWorld, _) := Founded.prepare concreteWorld (Founded.tables concreteWorld)
+  let payload := Ty.adt (keyOf concrete (concrete.src.nodes 0)[0]!) []
+  let plain := { value with copyClass := false }
+  let caller := { scope with generics := #[index] }
+  assertThat "a concrete argument can satisfy Discard in an index-only caller"
+    (Queries.instanceClasses concreteWorld caller #[] {impl with generics := #[index, plain]} #[.param 0, payload])
+  assertThat "that argument still needs evidence for Copy"
+    (!Queries.instanceClasses concreteWorld caller #[] impl #[.param 0, payload])
   let runtime := fnTree (some (ty "u32")) [stmt (lit "1u32")]
   let call := node "CallExpr" [path "test", node "Args" []]
   let caller := fun e => node "FnItem" [tok "Logic" "logic", tok "Fn" "fn", tok "Ident" "caller",

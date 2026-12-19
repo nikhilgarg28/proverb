@@ -487,23 +487,29 @@ def isModelTrait (w : World) (d : RDef) : Bool := Id.run do
   let .item key := d | return false
   return w.lang.get? "model" == some key
 
-/-- Logical value indices are not runtime type parameters. The reference's
-current `Ty` representation cannot compare their identities. -/
-partial def hasLogicalIndices (w : World) : Ty → Bool
+/-- A body can represent a value index by its logical binder's position.
+A literal, scoped value or absent argument still needs a term identity. -/
+partial def unrepresentedIndices (w : World) (scope : Array Generic) : Ty → Bool
   -- the lifetime capability's one argument is its key (`perm Alive(k)`)
   | .adt "Alive" [_] => true
   | .adt key args =>
     ((w.adts[key]?).map (fun a =>
       let f := w.files[a.file]!.src
-      a.generics.any (·.kind == .logical) ||
+      (a.generics.zipIdx.any fun (g, i) =>
+        g.kind == .logical && !(args[i]?.any fun
+          | .param j => scope[j]?.any (·.kind == .logical)
+          | _ => false)) ||
         (f.child a.node "Params").any fun params => (f.nodes params).any (fun p => f.kind p == "Param"))).getD false ||
-      args.any (hasLogicalIndices w)
-  | .tuple parts | .hidden parts _ | .trait _ parts => parts.any (hasLogicalIndices w)
-  | .any parts body => parts.any (hasLogicalIndices w) || hasLogicalIndices w body
-  | .array t _ | .slice t | .ptr t | .snap t | .hiddenValue t | .lent t _ => hasLogicalIndices w t
-  | .equal a b => hasLogicalIndices w a || hasLogicalIndices w b
-  | .fnPtr ps r _ => ps.any (hasLogicalIndices w) || hasLogicalIndices w r
+      args.any (unrepresentedIndices w scope)
+  | .tuple parts | .hidden parts _ | .trait _ parts => parts.any (unrepresentedIndices w scope)
+  | .any parts body => parts.any (unrepresentedIndices w scope) || unrepresentedIndices w scope body
+  | .array t _ | .slice t | .ptr t | .snap t | .hiddenValue t | .lent t _ => unrepresentedIndices w scope t
+  | .equal a b => unrepresentedIndices w scope a || unrepresentedIndices w scope b
+  | .fnPtr ps r _ => ps.any (unrepresentedIndices w scope) || unrepresentedIndices w scope r
   | _ => false
+
+/-- At a declaration boundary no local index environment has been supplied. -/
+def hasLogicalIndices (w : World) := unrepresentedIndices w #[]
 
 def keyOf (f : TFile) (node : Nat) : String := s!"{f.pkg}/{f.path}#{node}"
 
