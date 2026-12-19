@@ -1,0 +1,12 @@
+//~ question: Can ExactEquiv be derived when a compared field's type is only Equiv?
+//~ spec: gen.derive.exact-equiv
+//~ rfc: 0083
+
+use std::logical::{PartialEquiv, Equiv, ExactEquiv};
+#[derive(Logical, Copy)]
+struct Rec { key: Nat, note: Nat }
+impl PartialEquiv for Rec { logic fn equiv(a: Rec, b: Rec) -> Prop { a.key === b.key } }
+impl Equiv for Rec { logic fn refl(a: Rec) -> @(a == a) { _ } }
+
+#[derive(Logical, Copy, PartialEquiv, Equiv, ExactEquiv)] //~ error[P0225]: ExactEquiv
+struct Outer { r: Rec, n: Nat }

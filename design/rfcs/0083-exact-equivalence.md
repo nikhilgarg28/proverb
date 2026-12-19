@@ -65,14 +65,14 @@ fn needs_same(a: Point, b: Point) needs(@(a === b)) {}
 
 fn f(a: Point, b: Point) {
     if a == b {
-        needs_same(a, b)    // rejected today: P0312, no fact proves a === b
+        needs_same(a, b)    // rejected today: no fact proves a === b
     }
 }
 ```
 
 The branch knows `a == b`, which is the derived relation
 `a.x == b.x && a.y == b.y`. The relation is a logic fn, closed outside
-its module (RFC 0063, `logic.search.bodies`), so search cannot open it,
+its module (RFC 0063, accepted 2026-12-12 but not yet merged to main: PR #191; this RFC depends on it), so search cannot open it,
 and even open it would give only the field equations, never `a === b`.
 Generic code has it worse: under `T: Equiv`, `a == b` is a call through
 evidence that no one can ever open (`logic.unfold.generic`).
@@ -137,10 +137,15 @@ impl ExactEquiv for Rec {
 
 The standing rule is that knowledge the compiler can use goes into
 search as built-in reading rules over the facts, not as lemmas search
-looks up. This RFC adds four rules to the fact reading of `logic.hole.fact`.
-Evidence for a trait at a type `T` means a concrete implementation found
-by the trait solver, or a bound in scope (directly or through a
-supertrait).
+looks up. This RFC adds four rules to the fact reading of `logic.hole.fact`. They
+apply to every *known* fact in the sense of that rule (a part of a `&&`
+fact, the conclusion of a `==>` fact whose premise is known, a side
+decided in a case split, and so on), not only to facts written in scope;
+a `p ==> a == b` fact yields `a === b` once `p` is known. Evidence for a
+trait at a type `T` means a concrete implementation found by the trait
+solver, or a bound in scope (directly or through a supertrait). Elaboration
+runs after type checking, so `T` is fully known when evidence is looked
+up.
 
 At a type `T` with `ExactEquiv` evidence:
 
@@ -158,8 +163,14 @@ At a type `T` with `Equiv` evidence (so also at every exact type):
 4. A fact `!(a == b)` is also the fact `!(a === b)` (by `refl`, the
    contrapositive).
 
-Each rule is applied once per fact or goal: a fact or goal a rule
-produces is not read by these rules again, so they cannot loop. The
+A fact or goal one of these rules produces is not read by these rules
+again, so they cannot loop. A `===` fact that rule 1 produces is still
+read by the other rules of `logic.hole.fact`: its constructor reading
+gives field equations (`===`), which these rules never take as input.
+The rules run in the fact-closure step of `logic.hole`, before `compute`
+and `linear`, and again in each case of a split. Cost: one cached
+evidence query per `==` type, one derived fact per `==` fact, and for
+rule 3 one extra alternative per `==` goal. The
 evidence lookup is one solver query per type, cached like every other.
 A `==` at a type without the evidence is read as today.
 
@@ -201,28 +212,111 @@ logic fn use_it<T: ExactEquiv>(a: T, b: T, p: T -> Prop,
 
 ### Which std types implement it
 
-Every std `Equiv` implementation gains its `refl` body, a hole.
-
-
 | Type | Implements | Why |
 |---|---|---|
-| `Nat`, `Int`, `bool` | yes | their `==` is kernel equality |
-| `()`, tuples up to 12 | when every component does | componentwise relation, generated with the existing tuple impls |
-| `List<T>` | when `T` does | `list_equiv` is elementwise; proved by induction on the list |
+| `Nat`, `Int`, `bool` | yes | their `==` is kernel equality. The models of the integer types and of `char` are `Nat` or `Int` (`types.logical.model`, `text.char`), so these impls cover them; there is no separate impl |
+| bounded integers (`Nat32`, ..) | yes | their `==` is fixed to `===` (`types.logical` in chapter 2) |
+| `()`, tuples up to 12 | when every component does | componentwise; written by the existing tuple generator (`cargo xtask std`) |
+| `List<T>` | when `T` does | `list_equiv` is elementwise; proved by a recursive lemma on the list |
 | `ModelOf<Option<T>>`, `ModelOf<Result<T, E>>` | when the payloads' models do | variant and payload |
-| models of the integer types and of `char` | yes | their models are `Nat`/`Int` values |
-| `f32`, `f64` | no | IEEE `==` relates `0.0` and `-0.0`, whose models differ, and is not reflexive at NaN (RFC 0060), so the model is not even `Equiv` |
-| `Total<F>` (RFC 0060) | yes, once floats are built | its relation is totalOrder equality on the bits, and its model is the bits |
+| `f32`, `f64` | no | today the float model is opaque (`gen.std`), so nothing could prove the law. Under RFC 0060 the model is the IEEE value and `==` is IEEE equality, which relates `0.0` and `-0.0` (different models) and is not reflexive at NaN, so it is not even `Equiv` |
+| `Total<F>` (RFC 0060) | yes, once floats are built | its relation is totalOrder equality on the bits and its model is the bits. RFC 0060's `Equiv` impl for it gains `refl` like every other |
+
+The headers state the model bounds the relations use:
+
+```
+impl<T: ?Discard + Eq> ExactEquiv for ModelOf<Option<T>> where ModelOf<T>: ExactEquiv { .. }
+impl<T: ?Discard + Eq, E: ?Discard + Eq> ExactEquiv for ModelOf<Result<T, E>>
+    where ModelOf<T>: ExactEquiv, ModelOf<E>: ExactEquiv { .. }
+impl<T: ExactEquiv> ExactEquiv for List<T> { .. }
+impl<A0: ?Discard + ExactEquiv, A1: ?Discard + ExactEquiv> ExactEquiv for (A0, A1) { .. }
+```
+
+### How the proofs are written
+
+Search stays as it is apart from the four rules: it does not split an
+enum variable into cases, does not induct, and does not see a closed
+`equiv` body. So `refl` and `exact` bodies are written proofs, not bare
+holes. Each opens the relation with a rewrite to its unfolding (allowed
+in the relation's own module under RFC 0063) and matches on the operands,
+so that `logic.match.refine` puts constructors in place and the
+constructor reading of `logic.hole.fact` closes each case. For
+`Option`'s model:
+
+```
+impl<T: ?Discard + Eq> Equiv for ModelOf<Option<T>> {
+    logic fn refl(a: Self) -> @(a == a) {
+        rewrite (a == a) => unfold!(a == a);   // spelling of the unfolding per RFC 0046/0063
+        match a {
+            None => _,
+            Some(x) => _,     // goal x == x at ModelOf<T>: rule 3, from x === x
+        }
+    }
+}
+impl<T: ?Discard + Eq> ExactEquiv for ModelOf<Option<T>> where ModelOf<T>: ExactEquiv {
+    logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
+        rewrite (a == b) => unfold!(a == b);   // h now reads as the match
+        match a {
+            None => match b { None => _, Some(_) => _ },      // second arm: h is False
+            Some(x) => match b {
+                None => _,                                    // h is False
+                Some(y) => _,  // h: x == y; rule 1 gives x === y; the fields' equation proves Some(x) === Some(y)
+            },
+        }
+    }
+}
+```
+
+`List<T>`'s proofs are one recursive lemma each (`#[decreases(a)]`),
+matching both lists and using the tail's case. A tuple's are a single
+`match` on both operands. Each proof is checked once, when std is
+checked at toolchain build.
 
 ### Derive
 
 `#[model(derive(.., ExactEquiv))]` on a runtime type and
 `#[derive(.., ExactEquiv)]` on a logical type ask for the implementation
-on a structural relation. Derives go through macros (decided 12-10), so
-the derive is a macro that writes the impl and its proof, in the type's
-module, where the derived `equiv` can be opened. It requires every
-compared component's type to implement `ExactEquiv`; a hand-written
-relation gets no derive, its author writes the impl and the proof.
+on a structural relation (`gen.derive.exact-equiv`, extending `gen.derive.model.relations`).
+Derives go through macros (decided 12-10, D6 here), so the derive is a
+macro that writes the impl and its proof, in the type's module. The
+`Equiv` derive now writes `refl` the same way. For a struct the output
+is:
+
+```
+impl ExactEquiv for P {
+    logic fn exact(a: P, b: P, h: @(a == b)) -> @(a === b) {
+        rewrite (a == b) => unfold!(a == b);         // h: a.x == b.x && a.y == b.y
+        match a { P { x: x1, y: y1 } => match b { P { x: x2, y: y2 } => _ } }
+    }
+}
+```
+
+An enum's output matches both operands variant by variant, as for
+`Option` above. The derive requires every compared component's type to
+implement `ExactEquiv`, and reports a missing one at the derive (P0225).
+A hand-written relation gets no derive; its author writes the impl and
+the proof.
+
+### Migration of existing `Equiv` implementations
+
+Adding `refl` makes every `impl Equiv for X {}` incomplete (P0225, "is
+missing `refl`"). The build migrates every site in the same change:
+
+| Site | Change |
+|---|---|
+| `std/logical/mod.prvb` (`Nat`, `Int`, `bool`, `List<T>`) | write `refl`; the scalars' body is `_` (evaluation) |
+| `std/tuple/tuple.prvb` (generated) | the generator in `compiler/xtask/src/stdgen.rs` writes `refl` and `exact` |
+| `std/option/option.prvb`, `std/result/result.prvb` | write `refl` as above |
+| builtin carriers with no source (`Seq`, `Set`, the bounded integers; `mod.std.builtin`) | their builtin declaration supplies `refl` as a checked term, like their `equiv` |
+| derived relations (e.g. `litmus/types-class/structural-enum.accept.prvb`) | the derive macro writes `refl`; outcomes unchanged |
+| compiler tests writing `impl Equiv for X {}` (`compiler/crates/types/tests/type_decisions.rs`, `tests/ui/relation-laws`) | add `refl`, or expect "is missing `refl`" |
+
+The shape check of reflexivity (`Law::Reflexive` and the `Equiv` law in
+`crates/types/src/founded.rs`) is retired, because `refl` now proves
+it. Its message "cannot establish `Equiv`" goes away; a relation that is
+not reflexive is instead rejected at its `refl` body (P0312). The shape
+check of `PartialEquiv`'s symmetry and transitivity stays until the
+companion RFC replaces it.
 
 ### Runtime code
 
@@ -241,9 +335,10 @@ fn same<T: Eq>(a: &T, b: &T) -> (r: bool)
 | Rule | Examples |
 |---|---|
 | `gen.std.logical.refl` | `litmus/gen-exact-equiv/refl-missing.reject.prvb`, `litmus/gen-exact-equiv/refl-written.accept.prvb`, `litmus/gen-exact-equiv/goal-equiv.accept.prvb` |
-| `gen.std.exact-equiv` | `litmus/gen-exact-equiv/key-only.reject.prvb`, `litmus/gen-exact-equiv/struct-derive.accept.prvb`, `litmus/gen-exact-equiv/float-not-exact.reject.prvb` |
-| `logic.hole.exact` | `litmus/gen-exact-equiv/tuple-fact.accept.prvb`, `litmus/gen-exact-equiv/generic-bound.accept.prvb`, `litmus/gen-exact-equiv/generic-equiv-only.reject.prvb`, `litmus/gen-exact-equiv/goal-equiv.accept.prvb`, `litmus/gen-exact-equiv/runtime-branch.accept.prvb` |
-| `gen.std.exact-equiv.helper` | `litmus/gen-exact-equiv/rewrite-helper.accept.prvb`, `litmus/gen-exact-equiv/rewrite-equiv.reject.prvb` |
+| `gen.std.exact-equiv` | `litmus/gen-exact-equiv/key-only.reject.prvb`, `litmus/gen-exact-equiv/float-not-exact.reject.prvb`, `litmus/gen-exact-equiv/option-model.accept.prvb`, `litmus/gen-exact-equiv/list.accept.prvb` |
+| `gen.derive.exact-equiv` | `litmus/gen-exact-equiv/struct-derive.accept.prvb`, `litmus/gen-exact-equiv/derive-inexact-field.reject.prvb` |
+| `logic.hole.exact` | `litmus/gen-exact-equiv/tuple-fact.accept.prvb`, `litmus/gen-exact-equiv/generic-bound.accept.prvb`, `litmus/gen-exact-equiv/generic-equiv-only.reject.prvb`, `litmus/gen-exact-equiv/goal-equiv.accept.prvb`, `litmus/gen-exact-equiv/runtime-branch.accept.prvb`, `litmus/gen-exact-equiv/rewrite-equiv.reject.prvb` |
+| `gen.std.exact-equiv.helper` | `litmus/gen-exact-equiv/rewrite-helper.accept.prvb`, `litmus/gen-exact-equiv/helper-needs-exact.reject.prvb` |
 
 ## Interactions
 
@@ -257,7 +352,7 @@ fn same<T: Eq>(a: &T, b: &T) -> (r: bool)
 | Erasure and runtime behavior | Logical only; erased. Runtime `==` still calls `eq`. |
 | Modules, compilation and caching | One solver query per `==` type at a hole, cached. The law is checked once, at the impl (std: once at toolchain build). |
 | C interoperability | None. |
-| Diagnostics | A failed law is the usual P0312 at the member; a missing impl where a bound needs it is P0225. |
+| Diagnostics | A failed law is the usual P0312 at the member; a missing impl where a bound needs it, or a missing `refl`, is P0225. The reflexivity shape check's "cannot establish `Equiv`" is retired. |
 | Trust model and Lean model | No axiom, no Core primitive. The search rule is new search behavior and goes into the Lean search model before the compiler. |
 
 ## Alternatives
