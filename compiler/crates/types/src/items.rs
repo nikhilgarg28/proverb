@@ -4573,12 +4573,17 @@ fn function(
     // the written type of each logical result that is a member of the
     // trait (`Self::Key`), read once the signature's lowering is set up
     let mut member_results: Vec<Option<Node<'_>>> = Vec::new();
-    // a named result of an opaque, copyable logical type (a key such as
-    // `Lifetime`), or of a logical associated type of the trait the
-    // function is a member of (`k: Self::Key`), is a logical result of a
-    // run-time function, which later results' types may name
+    // a named result of a logical associated type of the trait the
+    // function is a member of (`k: Self::Key`), or, in std, of an opaque,
+    // copyable logical type (a key such as `Lifetime`), is a logical result
+    // of a run-time function, which later results' types may name
     // (`fn.result.logical`), whether the function has a body or not; every
-    // result of a logic function is logical
+    // result of a logic function is logical. Opaque results outside std
+    // wait on an accepted rule for user-declared keys.
+    let in_std = reader
+        .resolved
+        .world
+        .in_std(reader.unrecorded().world.file(file).module);
     if n.child(K::Logic).is_none()
         && let Some(named) = n.child(K::Ret).and_then(|ret| ret.child(K::NamedRet))
     {
@@ -4591,6 +4596,7 @@ fn function(
             };
             let def = last_segment(ty).and_then(|token| reader.def(file, token.index()));
             let opaque = def
+                .filter(|_| in_std)
                 .and_then(|def| opaque_index_type(reader, def))
                 .filter(|&opaque| declared_class(reader, opaque).copy);
             let member = opaque.is_none()

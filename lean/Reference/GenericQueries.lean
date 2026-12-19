@@ -35,6 +35,8 @@ partial def encode (traitScope : Bool) (t : Ty) : Build Proverb.Ty := do
   | .int name => require (.atom name); return .named (atomName name)
   | .float width => require (.atom s!"f{width}"); return .named (atomName s!"f{width}")
   | .char => require (.atom "char"); return .named (atomName "char")
+  -- Core's own `str`, which has no fields and is not `Copy`
+  | .str => require (.atom "str"); return .named (atomName "str")
   | .never => require (.atom "!"); return .named (atomName "!")
   -- the logic's own types, as atoms (`types.logical`)
   | .nat => require (.atom "Nat"); return .named (atomName "Nat")
@@ -313,7 +315,7 @@ private partial def finish (w : World) : Build Unit := do
     | .trait key => readTrait w key
     | .data key => readData w key
     | .atom name => modify fun s => {s with program := {s.program with structs :=
-        s.program.structs ++ [{name := atomName name,fields := [],copy := true,plain := true}]}}
+        s.program.structs ++ [{name := atomName name,fields := [],copy := name != "str",plain := true}]}}
     | .tuple n =>
       let ps := (List.range n).map fun i => ({name := parameter false i,discard := false} : Proverb.TypeParameter)
       let fs := (List.range n).map fun i => (toString i,Proverb.Ty.param (parameter false i))
@@ -378,6 +380,7 @@ partial def decode (traitScope : Bool) (t : Proverb.Ty) : Except String Ty := do
     | "Nat" => return .nat
     | "Int" => return .logicInt
     | "Prop" => return .prop
+    | "str" => return .str
     | _ => throw "unknown source atom"
   | .bool => return .bool
   | .unit => return .tuple []
