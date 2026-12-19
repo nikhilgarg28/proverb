@@ -1323,6 +1323,66 @@ impl Kernel {
             _ => Err("expected a logical type".into()),
         }
     }
+    /// Two transparent definitions can present the same operation under
+    /// different names. Compare the functions on abstract inputs before
+    /// forcing applications to large operands.
+    fn same_operation(&mut self, context: &mut Context, f: Id, g: Id) -> Result<bool> {
+        if f == g {
+            return Ok(true);
+        }
+        if self.preserve_definitions {
+            return Ok(false);
+        }
+        let (Node::Constant(x, _), Node::Constant(y, _)) = (self.node(f), self.node(g)) else {
+            return Ok(false);
+        };
+        let (Some(left), Some(right)) = (
+            self.definitions.get(x.as_str()),
+            self.definitions.get(y.as_str()),
+        ) else {
+            return Ok(false);
+        };
+        if left.opaque || right.opaque || left.ty != right.ty {
+            return Ok(false);
+        }
+        self.equal(context, f, g)
+    }
+
+    fn head_without_definitions(&mut self, context: &mut Context, term: Id) -> Result<Id> {
+        let old = std::mem::replace(&mut self.preserve_definitions, true);
+        let result = self.whnf(context, term);
+        self.preserve_definitions = old;
+        result
+    }
+
+    /// A projection from a concrete dictionary can select a function
+    /// whose body is exactly the other side of a comparison. Check that
+    /// single beta step before reducing an open arithmetic expression
+    /// (for example, subtraction modulo 2^128). A miss leaves ordinary
+    /// conversion in charge. Never open an opaque definition.
+    fn projected_body(&mut self, context: &mut Context, term: Id) -> Result<Option<Id>> {
+        let selected = self.head_without_definitions(context, term)?;
+        if selected == term {
+            return Ok(None);
+        }
+        let (head, args) = self.spine(selected);
+        let (Node::Constant(name, _), [arg]) = (self.node(head), args.as_slice()) else {
+            return Ok(None);
+        };
+        self.read_in(&name)?;
+        let Some(def) = self.definitions.get(name.as_str()) else {
+            return Ok(None);
+        };
+        if def.opaque || def.native {
+            return Ok(None);
+        }
+        let Node::Lam(_, body) = self.node(def.value) else {
+            return Ok(None);
+        };
+        let arg = self.head_without_definitions(context, *arg)?;
+        self.subst(body, arg, 0).map(Some)
+    }
+
     fn equal(&mut self, context: &mut Context, a: Id, b: Id) -> Result<bool> {
         if a == b {
             return Ok(true);
@@ -1367,10 +1427,20 @@ impl Kernel {
         // unfolding it (Lean's lazy delta reduction tries this first).
         let (fa, xs) = self.spine(a);
         let (fb, ys) = self.spine(b);
+        if !self.preserve_definitions && fa != fb {
+            for (head, term, other) in [(fa, a, b), (fb, b, a)] {
+                if matches!(self.node(head), Node::Constant(name, _) if name == "PSigma.fst") {
+                    let projected = self.head_without_definitions(context, term)?;
+                    if projected != term {
+                        return self.equal(context, projected, other);
+                    }
+                }
+            }
+        }
         if !xs.is_empty()
-            && fa == fb
             && xs.len() == ys.len()
             && matches!(self.node(fa), Node::Constant(..))
+            && self.same_operation(context, fa, fb)?
         {
             let mut same = true;
             for (x, y) in xs.iter().zip(&ys) {
@@ -1381,6 +1451,15 @@ impl Kernel {
             }
             if same {
                 return Ok(true);
+            }
+        }
+        if !self.preserve_definitions && fa != fb {
+            for (head, term, other) in [(fb, b, a), (fa, a, b)] {
+                if matches!(self.node(head), Node::Constant(name, _) if name.as_str().ends_with(".rec"))
+                    && self.projected_body(context, term)? == Some(other)
+                {
+                    return Ok(true);
+                }
             }
         }
         let a = self.whnf(context, a)?;
@@ -2403,10 +2482,8 @@ fn with_head(term: &Term, name: &str, value: Term) -> Result<Term> {
 fn whnf_opaque(k: &mut Kernel, context: &mut Context, term: &Term) -> Result<Term> {
     let term = k.input(term)?;
     k.infer(context, term)?;
-    let old = std::mem::replace(&mut k.preserve_definitions, true);
-    let result = k.whnf(context, term);
-    k.preserve_definitions = old;
-    result.map(|term| k.output(term))
+    k.head_without_definitions(context, term)
+        .map(|term| k.output(term))
 }
 
 /// Check the entire environment and final judgement. Used for comparison;
@@ -2707,6 +2784,45 @@ mod let_tests {
             r#type: Box::new(ty),
             value: Box::new(value),
             body: Box::new(body),
+        }
+    }
+
+    #[test]
+    fn comparing_operations_respects_opacity_and_distinct_bodies() {
+        let mut k = Kernel::default();
+        for (name, body, opaque_body) in [
+            ("identity", b(0), false),
+            ("same_identity", b(0), false),
+            ("sealed_identity", b(0), true),
+            ("constant_zero", Term::Nat { value: "0".into() }, false),
+        ] {
+            k.admit(&Definition {
+                name: name.into(),
+                r#type: Term::Pi {
+                    domain: Box::new(c("Nat")),
+                    body: Box::new(c("Nat")),
+                },
+                value: Term::Lam {
+                    domain: Box::new(c("Nat")),
+                    body: Box::new(body),
+                },
+                opaque_body,
+            })
+            .unwrap();
+        }
+        let mut context = Context::default();
+        let f = k.input(&c("identity")).unwrap();
+        for (name, expected) in [
+            ("same_identity", true),
+            ("sealed_identity", false),
+            ("constant_zero", false),
+        ] {
+            let g = k.input(&c(name)).unwrap();
+            assert_eq!(k.same_operation(&mut context, f, g).unwrap(), expected);
+            let n = k.mk_nat(128u32.into());
+            let lhs = k.app(f, n);
+            let rhs = k.app(g, n);
+            assert_eq!(k.equal(&mut context, lhs, rhs).unwrap(), expected);
         }
     }
 

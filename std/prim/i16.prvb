@@ -488,47 +488,52 @@ impl Truncate<u8> for i16 {
 
 impl Truncate<u16> for i16 {
     logic fn truncated(x: ModelOf<u16>) -> Int {
-        ((x + 32768) % 65536 + 65536) % 65536 - 32768
+        ((widen<Nat, Int>(x) + 32768) % 65536 + 65536) % 65536 - 32768
     }
 
     #[attr(Lang { item: "intrinsic.convert.wrapping.u16.i16" })]
-    fn truncate(x: u16) -> (r: i16) gives(@(r === ((x + 32768) % 65536 + 65536) % 65536 - 32768));
+    fn truncate(x: u16) -> (r: i16)
+        gives(@(r === ((widen<Nat, Int>(x) + 32768) % 65536 + 65536) % 65536 - 32768));
 }
 
 impl Truncate<u32> for i16 {
     logic fn truncated(x: ModelOf<u32>) -> Int {
-        ((x + 32768) % 65536 + 65536) % 65536 - 32768
+        ((widen<Nat, Int>(x) + 32768) % 65536 + 65536) % 65536 - 32768
     }
 
     #[attr(Lang { item: "intrinsic.convert.wrapping.u32.i16" })]
-    fn truncate(x: u32) -> (r: i16) gives(@(r === ((x + 32768) % 65536 + 65536) % 65536 - 32768));
+    fn truncate(x: u32) -> (r: i16)
+        gives(@(r === ((widen<Nat, Int>(x) + 32768) % 65536 + 65536) % 65536 - 32768));
 }
 
 impl Truncate<u64> for i16 {
     logic fn truncated(x: ModelOf<u64>) -> Int {
-        ((x + 32768) % 65536 + 65536) % 65536 - 32768
+        ((widen<Nat, Int>(x) + 32768) % 65536 + 65536) % 65536 - 32768
     }
 
     #[attr(Lang { item: "intrinsic.convert.wrapping.u64.i16" })]
-    fn truncate(x: u64) -> (r: i16) gives(@(r === ((x + 32768) % 65536 + 65536) % 65536 - 32768));
+    fn truncate(x: u64) -> (r: i16)
+        gives(@(r === ((widen<Nat, Int>(x) + 32768) % 65536 + 65536) % 65536 - 32768));
 }
 
 impl Truncate<u128> for i16 {
     logic fn truncated(x: ModelOf<u128>) -> Int {
-        ((x + 32768) % 65536 + 65536) % 65536 - 32768
+        ((widen<Nat, Int>(x) + 32768) % 65536 + 65536) % 65536 - 32768
     }
 
     #[attr(Lang { item: "intrinsic.convert.wrapping.u128.i16" })]
-    fn truncate(x: u128) -> (r: i16) gives(@(r === ((x + 32768) % 65536 + 65536) % 65536 - 32768));
+    fn truncate(x: u128) -> (r: i16)
+        gives(@(r === ((widen<Nat, Int>(x) + 32768) % 65536 + 65536) % 65536 - 32768));
 }
 
 impl Truncate<usize> for i16 {
     logic fn truncated(x: ModelOf<usize>) -> Int {
-        ((x + 32768) % 65536 + 65536) % 65536 - 32768
+        ((widen<Nat, Int>(x) + 32768) % 65536 + 65536) % 65536 - 32768
     }
 
     #[attr(Lang { item: "intrinsic.convert.wrapping.usize.i16" })]
-    fn truncate(x: usize) -> (r: i16) gives(@(r === ((x + 32768) % 65536 + 65536) % 65536 - 32768));
+    fn truncate(x: usize) -> (r: i16)
+        gives(@(r === ((widen<Nat, Int>(x) + 32768) % 65536 + 65536) % 65536 - 32768));
 }
 
 impl Truncate<i8> for i16 {
