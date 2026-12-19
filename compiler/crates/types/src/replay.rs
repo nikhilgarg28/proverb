@@ -10,6 +10,9 @@ use proverb_resolve::{Def, FileId, ItemId, ItemKind, Resolved, Use, World};
 use proverb_syntax::{Kind, Node, Span};
 use serde::{Deserialize, Serialize};
 
+#[path = "replay_page.rs"]
+pub(crate) mod page;
+
 pub type Revision = [u8; 32];
 
 /// Storage belongs to the build driver. A missing or invalid entry is a miss.
@@ -48,7 +51,12 @@ pub trait BodyReader: Sync {
     fn read_bodies(&self, rows: &[(Identity, Identity, Revision)]) -> Option<Vec<Option<Vec<u8>>>>;
 }
 
-pub(crate) struct Prefetched {
+pub(crate) enum Prefetched {
+    Restart(std::sync::Arc<Candidate>),
+    History(History),
+}
+
+pub(crate) struct History {
     pub content: Revision,
     pub lists: Vec<Vec<crate::keys::Key>>,
     pub first: Option<(Revision, Option<Vec<u8>>)>,
@@ -61,7 +69,7 @@ pub(crate) fn prefetch(
     reader: &dyn BodyReader,
     current: &crate::keys::Current<'_>,
     jobs: &[Option<(Identity, Identity, Revision)>],
-) -> Option<Vec<Option<Prefetched>>> {
+) -> Option<Vec<Option<History>>> {
     let directories = jobs
         .iter()
         .flatten()
@@ -89,7 +97,7 @@ pub(crate) fn prefetch(
                 bodies.push((a, s, entry_at(content, revision)));
                 (revision, None)
             });
-        rows.push(Some(Prefetched {
+        rows.push(Some(History {
             content,
             lists,
             first,
@@ -111,6 +119,9 @@ pub(crate) fn prefetch(
 pub struct ResidentBodies {
     pub(crate) snapshot: Option<crate::Snapshot>,
     pub visited: usize,
+    pub restart_matches: usize,
+    pub restart_writes: usize,
+    pub restart_pages: usize,
     pub relocated_exports: usize,
     pub sparse: bool,
     pub(crate) declarations: Option<Declarations>,
@@ -274,6 +285,7 @@ impl BodyInputs {
     }
 }
 
+#[derive(Serialize, Deserialize)]
 pub(crate) struct Candidate {
     pub archive: Identity,
     pub slot: Identity,
