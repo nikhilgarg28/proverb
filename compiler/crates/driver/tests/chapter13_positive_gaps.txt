@@ -149,7 +149,6 @@ perm-record/packed-permissions-opaque-index.accept.prvb P0200
 perm-record/requirements-shared-permission-values-variant-2.accept.prvb P0300
 perm-record/requirements-shared-permission-values.accept.prvb P0300
 perm-record/shared-permission-relays-record.accept.prvb P0202
-perm-record/shared-permission-tuples-erase.accept.prvb P0224
 perm-record/shared-permissions-in-bodies.accept.prvb P0300
 perm-record/shared-record-owned-fields.accept.prvb P0300
 perm-record/whole-record-transfers.accept.prvb P0300

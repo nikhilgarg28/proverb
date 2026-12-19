@@ -1398,6 +1398,33 @@ fn erased_charter_relay_must_reborrow_a_linear_record() {
 }
 
 #[test]
+fn shared_tuple_groups_preserve_entry_boundaries() {
+    let source = "use std::lifetime::{Alive, Lifetime};
+        fn pair<k: Lifetime, j: Lifetime>() needs(&(Alive<k>, (Alive<j>, ()))) {}
+        fn relay<k: Lifetime, j: Lifetime>() needs(group: &(Alive<k>, (Alive<j>, ()))) {
+            pair<k, j>() #(&group);
+            pair<k, j>();
+        }
+        fn gather<k: Lifetime>() needs(&Alive<k>) { pair<k, k>(); }";
+    expect_accepted(source);
+    expect_accepted(include_str!(
+        "../../../../litmus/perm-record/shared-permission-tuples-erase.accept.prvb"
+    ));
+}
+
+#[test]
+fn shared_tuple_groups_stop_at_generic_parameters() {
+    expect_accepted(
+        "use std::perm::Fungible;
+        impl Fungible for ((), ()) {
+            logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }
+        }
+        fn take_group<T: Fungible>() needs(&(T, ())) {}
+        fn caller() needs(x: &(((), ()), ())) { take_group<((), ())>() #(&x); }",
+    );
+}
+
+#[test]
 fn shared_tuple_entries_borrow_components_without_consuming_them() {
     let source = "use std::lifetime::{Alive, Lifetime};
         fn pair<k: Lifetime, j: Lifetime>() needs(&(Alive<k>, (), Alive<j>)) {}

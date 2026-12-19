@@ -6100,6 +6100,30 @@ fn failing_reports_with(w: &Workspace, opts: &[&str], harness: &[&str]) -> (Outp
 
 #[cfg(feature = "jitter")]
 #[test]
+fn chapter13_jitter_erases_nested_shared_loans_like_aot() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"suite\"\n");
+    let src =
+        include_str!("../../../../litmus/perm-record/shared-permission-tuples-erase.accept.prvb");
+    w.write(
+        "src/lib.prvb",
+        format!("{src}\n#[test] fn probe() -> Result<(), u32> {{ Err(main()) }}"),
+    );
+    let (cold, lazy) = failing_reports(&w, &["--jitter", "--verify-incremental"]);
+    assert!(lazy.iter().any(|row| row["code"] == 42), "{lazy:?}");
+    let (hits, emitted) = reuse_counts(&cold, "jitter-object");
+    assert_eq!(hits, 0);
+    assert!(emitted > 0);
+    let (warm, cached) = failing_reports(&w, &["--jitter", "--verify-incremental"]);
+    assert_reuse(&warm, "jitter-object", emitted, 0);
+    assert_eq!(cached, lazy);
+    let (_, eager) = failing_reports(&w, &[]);
+    assert_eq!(eager, lazy);
+}
+
+#[cfg(feature = "jitter")]
+#[test]
 fn chapter13_jitter_shares_generic_tables_across_native_readers() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();

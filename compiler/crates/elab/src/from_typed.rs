@@ -10364,6 +10364,7 @@ impl<'a> Body<'a> {
                 ty,
                 mode: m,
                 explicit: Some(x),
+                projection,
             } = q
             else {
                 continue;
@@ -10372,19 +10373,51 @@ impl<'a> Body<'a> {
             if *m == t::Mode::Mut && !l.mutable && l.name != "_" && self.param_mode(*x).is_none() {
                 return Err(self.tys.not_mut_entry(node, &l.name));
             }
-            written[slot] = self.eligible_entries(node, *ty, *m, &[])?.contains(x);
+            let root = projection
+                .as_deref()
+                .and_then(|p| p.first())
+                .map_or(*ty, |p| p.0);
+            written[slot] = self.eligible_entries(node, root, *m, &[])?.contains(x);
         }
         for (slot, q) in ordered_entries(needs) {
             let t::Entry::Perm {
                 ty,
                 mode: m,
                 explicit,
+                projection,
             } = q
             else {
                 continue;
             };
             if !self.tys.value_entry(*ty) {
                 continue;
+            }
+            // Prefer a whole group when available. An explicit argument
+            // must supply that group. Never replace it by unrelated leaves.
+            if let Some(path) = projection {
+                for (i, &(group, _)) in path.iter().enumerate() {
+                    let root = match explicit {
+                        Some(x) if written[slot] => *x,
+                        Some(_) => return Err(self.tys.missing_entry(node, group)),
+                        None => match self.find_entry(node, group, t::Mode::Shr, &used)? {
+                            Some(x) => x,
+                            None => continue,
+                        },
+                    };
+                    let mut p = self.entry_place(root);
+                    for &(_, index) in &path[i..] {
+                        p = c::Place::Field {
+                            p: Box::new(p),
+                            f: index.to_string(),
+                        };
+                    }
+                    used.push((root, t::Mode::Shr));
+                    out[slot] = Some(c::Arg::Shr { p });
+                    break;
+                }
+                if out[slot].is_some() {
+                    continue;
+                }
             }
             let local = match explicit {
                 // a written argument is passed under the ordinary call
@@ -10781,6 +10814,7 @@ impl<'a> Body<'a> {
                 _ => t::Entry::Perm {
                     ty: give,
                     mode: t::Mode::Val,
+                    projection: None,
                     explicit: None,
                 },
             };
@@ -10813,6 +10847,7 @@ impl<'a> Body<'a> {
             {
                 *entry = t::Entry::Perm {
                     ty: give.ty,
+                    projection: None,
                     explicit: None,
                     mode: t::Mode::Val,
                 };

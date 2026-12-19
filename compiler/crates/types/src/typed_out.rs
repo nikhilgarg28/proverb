@@ -1488,12 +1488,62 @@ impl<'a> Emit<'a> {
         proverb_resolve::lang_attr(decl, self.text)
     }
 
+    /// Unnamed shared tuple needs are groups of loans (`perm.tuple`).
+    /// Walk the declared shape on both sides of the call. A type parameter
+    /// stays one slot even when instantiated with a tuple. Unit is a leaf.
+    fn shared_parts(
+        &self,
+        declared: Ty,
+        actual: t::TyId,
+        path: &mut Vec<(t::TyId, u32)>,
+        emit: &mut impl FnMut(t::TyId, &[(t::TyId, u32)]),
+    ) {
+        if let Kind::Tuple(list) = self.view.kind(declared)
+            && !self.view.list(list).is_empty()
+            && let t::Ty::Tuple(parts) = &self.tys[actual.0 as usize]
+            && parts.len() == self.view.list(list).len()
+        {
+            for (i, (&d, &a)) in self.view.list(list).iter().zip(parts).enumerate() {
+                path.push((actual, i as u32));
+                self.shared_parts(d, a, path, emit);
+                path.pop();
+            }
+        } else {
+            emit(actual, path);
+        }
+    }
+
     /// The entries of `needs`, each a local: a proof of a proposition, or
     /// a root permission.
     fn needs(&mut self, decl: Node<'a>, f: &'a FnSig) -> R<Vec<t::Need>> {
         let mut out = Vec::new();
-        for entry in crate::items::contract_entries(decl, K::Needs) {
+        for (i, entry) in crate::items::contract_entries(decl, K::Needs).enumerate() {
             let (local, mode, ty) = self.contract_entry(entry, f)?;
+            if mode == t::Mode::Shr
+                && entry.child(K::Ident).is_none()
+                && let Some(slot) = f.needs.get(i).and_then(|n| n.permission)
+                && matches!(&self.tys[ty.0 as usize], t::Ty::Tuple(parts) if !parts.is_empty())
+            {
+                let mut leaves = Vec::new();
+                self.shared_parts(f.contract_tys[slot].ty, ty, &mut vec![], &mut |part, _| {
+                    leaves.push(part)
+                });
+                for (j, ty) in leaves.into_iter().enumerate() {
+                    let local = if j == 0 {
+                        self.locals[local.0 as usize].ty = ty;
+                        local
+                    } else {
+                        self.declare(entry, "_", ty, false)
+                    };
+                    out.push(t::Need {
+                        local,
+                        mode,
+                        ty,
+                        after: None,
+                    });
+                }
+                continue;
+            }
             out.push(t::Need {
                 local,
                 mode,
@@ -2166,11 +2216,19 @@ impl<'a> Emit<'a> {
                     None => self.ty_in(n, e.ty, Some(types))?,
                 };
                 let explicit = written.map(|arg| self.permission_local(arg)).transpose()?;
-                out.push(t::Entry::Perm {
-                    ty,
-                    explicit,
-                    mode: mode(e.mode),
-                });
+                let mut emit = |ty, path: &[(t::TyId, u32)]| {
+                    out.push(t::Entry::Perm {
+                        ty,
+                        explicit,
+                        mode: mode(e.mode),
+                        projection: (!path.is_empty()).then(|| path.into()),
+                    })
+                };
+                if e.mode == Mode::Shr && entry.label.is_none() {
+                    self.shared_parts(e.ty, ty, &mut vec![], &mut emit);
+                } else {
+                    emit(ty, &[]);
+                }
             }
         }
         Ok(out)

@@ -785,8 +785,8 @@ perm-record/shared-permission-relays-record-variant-2.reject.prvb:68 P0202: repo
 perm-record/shared-permission-relays-record-variant-3.reject.prvb:57 P0230: stopped: P0202 on line 68
 perm-record/shared-permission-tuples-variant-2.reject.prvb:10 P0224: reported
 perm-record/shared-permission-tuples-variant-3.reject.prvb:10 P0224: stopped: P0266 on line 7
-perm-record/shared-permission-tuples-variant-4.reject.prvb:10 P0224: reported
-perm-record/shared-permission-tuples.reject.prvb:10 P0224: reported
+perm-record/shared-permission-tuples-variant-4.reject.prvb:10 P0224: core rejects
+perm-record/shared-permission-tuples.reject.prvb:10 P0224: wrong: reported on line 15
 perm-record/shared-permissions-in-bodies-variant-2.reject.prvb:80 P0312: not yet: a logical member at a type without a model
 perm-record/shared-record-owned-fields-variant-2.reject.prvb:87 P0224: not yet: `_` where no proof is expected
 perm-record/shared-record-owned-fields-variant-3.reject.prvb:87 P0224: not yet: `_` where no proof is expected

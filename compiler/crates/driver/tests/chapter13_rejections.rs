@@ -123,6 +123,39 @@ fn chapter13_rejects_negative_inputs() {
     );
 }
 
+/// The migrated examples mark the valid repeated loan in gather.
+/// Check the actual failing call in each without editing decided sources.
+#[test]
+fn shared_groups_reach_the_missing_lifetime_and_the_failed_proof() {
+    for (file, call, code) in [
+        (
+            "shared-permission-tuples.reject.prvb",
+            "pair<k, j>();",
+            "P0224",
+        ),
+        (
+            "shared-permission-tuples-variant-4.reject.prvb",
+            "identity(41)",
+            "P0312",
+        ),
+    ] {
+        let path = litmus::root().join("perm-record").join(file);
+        let source = std::fs::read_to_string(&path).unwrap();
+        let line = source.lines().position(|s| s.contains(call)).unwrap() + 1;
+        let out = check(&path, &["--json"]);
+        assert!(!out.status.success());
+        let text = String::from_utf8_lossy(&out.stdout);
+        let errors: Vec<_> = text
+            .lines()
+            .map(|s| serde_json::from_str::<serde_json::Value>(s).unwrap())
+            .filter(|d| d["severity"] == "error")
+            .collect();
+        assert_eq!(errors.len(), 1, "{file}: {text}");
+        assert_eq!(errors[0]["code"], code, "{file}: {text}");
+        assert_eq!(errors[0]["primary"]["line"], line, "{file}: {text}");
+    }
+}
+
 /// Closing ordinary source definitions must preserve written openings,
 /// equations obtained through holes and restatements in signatures.
 #[test]
