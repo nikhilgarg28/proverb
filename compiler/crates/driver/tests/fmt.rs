@@ -120,3 +120,9 @@ fn repository_scan_obeys_relative_exclusions_but_checks_new_files() {
         Some(2)
     );
 }
+
+#[test]
+fn repository_sources_are_formatted() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    assert!(fmt(&root).arg("--check").status().unwrap().success());
+}
