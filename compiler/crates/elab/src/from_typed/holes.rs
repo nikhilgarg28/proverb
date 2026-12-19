@@ -112,10 +112,11 @@ pub(super) fn map_free(t: &c::TmTree, d: u32, f: &dyn Fn(u32, u32) -> c::TmTree)
             t: go(t),
             value: *value,
         },
-        c::TmTree::Cases { s, t, r, arms } => c::TmTree::Cases {
+        c::TmTree::Cases { s, t, r, u, arms } => c::TmTree::Cases {
             s: shape(s),
             t: go(t),
             r: go(r),
+            u: *u,
             arms: all(arms),
         },
         c::TmTree::Model { t, r } => c::TmTree::Model { t: go(t), r: go(r) },
@@ -355,10 +356,11 @@ impl Walk<'_, '_> {
                 t: go(self, t)?,
                 value: *value,
             },
-            c::TmTree::Cases { s, t, r, arms } => c::TmTree::Cases {
+            c::TmTree::Cases { s, t, r, u, arms } => c::TmTree::Cases {
                 s: s.clone(),
                 t: go(self, t)?,
                 r: go(self, r)?,
+                u: *u,
                 arms: self.all(arms)?,
             },
             c::TmTree::Model { t, r } => c::TmTree::Model {

@@ -2827,7 +2827,7 @@ def slotIs (A : KTm) (s : KTm) (want : String) : KTy :=
     [("Empty", positional "Slot::Empty" []), ("Full", positional "Slot::Full" [.scalar A])])
   let arm (w : String) (fields : List KTm) : KTm :=
     fields.foldr (fun d body => .lam d body) (c (if w == want then "Bool.true" else "Bool.false"))
-  .ty (eq (c "Bool") (.cases shape s (c "Bool") (.ofList [arm "Empty" [], arm "Full" [.shapeTy (.scalar A)]]))
+  .ty (eq (c "Bool") (.cases shape s (.lam (.shapeTy shape) (c "Bool")) 1 (.ofList [arm "Empty" [], arm "Full" [.shapeTy (.scalar A)]]))
     (c "Bool.true"))
 
 def unionCases : List TraitCase :=

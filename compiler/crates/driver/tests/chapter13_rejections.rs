@@ -367,3 +367,65 @@ fn a_proof_of_the_wrong_proposition_is_a_source_error() {
     assert!(err.contains("main.prvb:2:1"), "{err}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Both bounds follow in every arm. Neither an unknown constructor nor
+/// a nested payload authorizes search to enumerate those arms.
+#[test]
+fn holes_do_not_split_unknown_values() {
+    for (source, line) in [
+        (
+            r#"#[derive(Logical)]
+enum Side { Left, Right }
+logic fn bounded(s: Side, n: Nat,
+  h: @(match s { Side::Left => n === 1, Side::Right => n === 2 }))
+  -> @(n <= 2) { _ }
+fn main() -> u32 { 0 }
+"#,
+            5,
+        ),
+        (
+            r#"#[derive(Logical)]
+enum Side { Left, Right }
+logic fn bounded(o: Option<Option<Side>>, n: Nat,
+  h: @(match o {
+    Some(Some(Side::Left)) => n === 1,
+    Some(Some(Side::Right)) => n === 2,
+    Some(None) => n === 3,
+    None => n === 4,
+  })) -> @(n <= 4) { _ }
+fn main() -> u32 { 0 }
+"#,
+            9,
+        ),
+    ] {
+        let report = litmus::report(source);
+        let errors = report.all().collect::<Vec<_>>();
+        assert_eq!(errors.len(), 1, "{source}");
+        assert_eq!(errors[0].code, "P0312");
+        assert_eq!(errors[0].line, Some(line));
+    }
+}
+
+/// A visible tag predicate for Empty cannot justify selecting Full, even
+/// when replace returns the very same model.
+#[test]
+fn union_selection_requires_the_matching_tag() {
+    let report = litmus::report(
+        r#"use std::mem::{replace};
+union Slot<T> { Empty, Full(T) }
+fn take_full(s: &mut Slot<u32>) -> u32
+    needs(@(match s { Slot::Full(_) => false, Slot::Empty => true }))
+{
+    match replace(&mut s, Slot::Empty) {
+        Slot::Full(x) => x,
+        Slot::Empty => unreachable(_),
+    }
+}
+fn main() {}
+"#,
+    );
+    let errors = report.all().collect::<Vec<_>>();
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].code, "P0312");
+    assert_eq!(errors[0].line, Some(7));
+}

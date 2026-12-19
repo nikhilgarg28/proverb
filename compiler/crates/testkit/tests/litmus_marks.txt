@@ -393,6 +393,7 @@ logic-hole/linear-implies-fact.reject.prvb:5 P0312: reported
 logic-hole/linear-no-unfold.reject.prvb:7 P0312: reported
 logic-hole/linear-nonlinear.reject.prvb:5 P0312: reported
 logic-hole/linear-omega-shadow.reject.prvb:8 P0312: reported
+logic-hole/match-value-case-fails.reject.prvb:9 P0312: reported
 logic-hole/private-witnesses-other-goals-variant-2.reject.prvb:11 P0312: reported
 logic-hole/private-witnesses-other-goals-variant-3.reject.prvb:11 P0312: reported
 logic-hole/proofs-after-calls.reject.prvb:4 P0312: reported
@@ -409,6 +410,7 @@ logic-hole/quantified-not-instantiated-variant-3.reject.prvb:4 P0200: reported
 logic-hole/quantified-not-instantiated-variant-4.reject.prvb:4 P0312: reported
 logic-hole/quantified-not-instantiated-variant-5.reject.prvb:4 P0312: reported
 logic-hole/quantified-not-instantiated.reject.prvb:4 P0300: reported
+logic-hole/snapshot-cases.reject.prvb:11 P0312: reported
 logic-hole/strict-order-facts.reject.prvb:4 P0312: reported
 logic-hole-length/index-past-length.reject.prvb:7 P0312: reported
 logic-kept/backedge-template.reject.prvb:27 P0312: reported
@@ -637,8 +639,8 @@ perm-charter/charter-steps-construct-records-variant-2.reject.prvb:51 P0200: wro
 perm-charter/charter-steps-proof-requirements-variant-2.reject.prvb:62 P0312: reported
 perm-charter/charter-steps-proof-requirements-variant-3.reject.prvb:62 P0200: reported
 perm-charter/charter-steps-proof-results-variant-2.reject.prvb:46 P0312: wrong: reported on line 49
-perm-charter/charter-steps-proof-results-variant-4.reject.prvb:75 P0312: wrong: reported on line 49
-perm-charter/charter-steps-proof-results-variant-8.reject.prvb:64 P0200: core rejects
+perm-charter/charter-steps-proof-results-variant-4.reject.prvb:75 P0312: reported
+perm-charter/charter-steps-proof-results-variant-8.reject.prvb:64 P0200: reported
 perm-charter/charter-steps-shared-state-variant-2.reject.prvb:61 P0312: not yet: returning a standalone logical value from a runtime function is not supported yet
 perm-charter/charter-steps-shared-state-variant-4.reject.prvb:73 P0312: not yet: returning a standalone logical value from a runtime function is not supported yet
 perm-charter/charter-steps-transfer-records-variant-2.reject.prvb:74 P0310: reported
