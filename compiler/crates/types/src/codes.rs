@@ -90,6 +90,9 @@ pub const TUPLE_NAMES_CHANGEABLE: Code = Code(268);
 /// RFC 0081 `types.tuple.dependent`: `_` where inference does not make the
 /// type a proof (nothing is inferred at a join)
 pub const HOLE_NOT_PROOF: Code = Code(270);
+/// RFC 0088 `logic.call.infer`: a logic call's parameter that nothing
+/// determines, in a logic body
+pub const UNDETERMINED_PARAMETER: Code = Code(281);
 /// A `Drop` implementation that is not for its type at the type's own
 /// parameters with exactly its bounds (`core.check.drop-def`)
 pub const DROP_HEAD: Code = Code(259);
@@ -166,5 +169,6 @@ pub const ALL: &[Code] = &[
     LOGIC_REFERENCE,
     TUPLE_NAMES_CHANGEABLE,
     HOLE_NOT_PROOF,
+    UNDETERMINED_PARAMETER,
     DROP_HEAD,
 ];
