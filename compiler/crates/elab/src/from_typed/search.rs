@@ -4368,20 +4368,33 @@ impl<'p> CtorValue<'p> {
     /// recursive field under arguments.
     fn telescope(&self, j: usize) -> Option<(Vec<c::TmTree>, usize)> {
         let mut t = c::tree::embed(&self.ind.ctors[j].r#type);
+        // Count recursive fields on the declaration. Substituting first
+        // would make the parameter of Option<Option<T>> look recursive.
+        let mut declared = &t;
+        for _ in &self.params {
+            let c::TmTree::Pi { body, .. } = declared else {
+                return None;
+            };
+            declared = body;
+        }
+        let mut recursive = 0;
+        let me = konst(&self.ind.name);
+        while let c::TmTree::Pi { domain, body } = declared {
+            if spine(domain).is_some_and(|(n, _, _)| n == self.ind.name) {
+                recursive += 1;
+            } else if occurs(&me, domain) {
+                return None;
+            }
+            declared = body;
+        }
         for a in &self.params {
             let c::TmTree::Pi { body, .. } = t else {
                 return None;
             };
             t = super::holes::instantiate(&body, a);
         }
-        let (mut fields, mut recursive) = (vec![], 0);
-        let me = konst(&self.ind.name);
+        let mut fields = vec![];
         while let c::TmTree::Pi { domain, body } = t {
-            if spine(&domain).is_some_and(|(n, _, _)| n == self.ind.name) {
-                recursive += 1;
-            } else if occurs(&me, &domain) {
-                return None;
-            }
             fields.push(*domain);
             t = *body;
         }

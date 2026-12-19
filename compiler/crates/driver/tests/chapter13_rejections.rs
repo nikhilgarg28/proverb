@@ -318,3 +318,27 @@ fn a_proof_of_the_wrong_proposition_is_a_source_error() {
     assert!(err.contains("main.prvb:2:1"), "{err}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A fourth unknown constructor requires an explicit proof. Its three-level
+/// counterpart runs in source-runs/nested-case-depth.prvb.
+#[test]
+fn search_stops_before_a_fourth_value_split() {
+    let report = litmus::report(
+        r#"#[derive(Logical)]
+enum Side { Left, Right }
+logic fn bounded(o: Option<Option<Option<Side>>>, n: Nat,
+  h: @(match o {
+    Some(Some(Some(Side::Left))) => n === 1,
+    Some(Some(Some(Side::Right))) => n === 2,
+    Some(Some(None)) => n === 3,
+    Some(None) => n === 3,
+    None => n === 4,
+  })) -> @(n <= 4) { _ }
+fn main() -> u32 { 0 }
+"#,
+    );
+    let errors = report.all().collect::<Vec<_>>();
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].code, "P0312");
+    assert_eq!(errors[0].line, Some(10));
+}
