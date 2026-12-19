@@ -1,9 +1,0 @@
-//~ question: Is a `Dyn` kept out of a `Dyn`, the case Cantor's argument needs?
-//~ spec: logic.dyn, logic.large.generic
-//~ rfc: 0085
-
-use foundation::logical::Dyn;
-
-logic fn nest(d: Dyn) -> Dyn { Dyn::of(d) } //~ error[P0291]: `Dyn` is a large type
-
-fn main() {}

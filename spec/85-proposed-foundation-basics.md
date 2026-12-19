@@ -1,4 +1,4 @@
-# 85. Proposed: the basics in `foundation`, and large logical types (RFC 0085)
+# 85. Proposed: the basics in `foundation`, and one value type for memory (RFC 0085)
 
 **Every rule in this chapter is from
 [RFC 0085](../design/rfcs/0085-foundation-basics.md), a proposal the owner
@@ -41,55 +41,39 @@ trusted declarations may be written in `foundation` as they are in `std`.
 prelude is the prelude's names that `foundation` declares; elsewhere the
 prelude is unchanged.
 
-r[logic.large]
-Every logical type is small or large. Size is structural:
+r[logic.val]
+`foundation::logical::Val` is a small logical type. It is `Logical` and
+`Copy`, and it has no constructors and no operations of its own. For any
+`T: Logical + Store` (`logic.store`), `Val::of(v)` encodes `v: T` as a
+`Val`, and `Val::of_inj(a, b, h: @(Val::of(a) === Val::of(b))) ->
+@(a === b)` holds for `a` and `b` of one type. Nothing relates the
+encodings of values of two different types. `Val`, `Val::of` and
+`Val::of_inj` are declarations of the kernel's prelude, which `foundation`
+binds by language item (`core.check.bound`). `Val::of_inj` is assumed, not
+proved: it is the trusted rule `trusted.val-encoding` of `design/TRUST.md`,
+which gives the model that justifies it. A value comes back out of a `Val`
+only by `choose` (`logic.choice`) from a proof that the `Val` is
+`Val::of(v)` for some `v` of a type the code already names.
 
-- `Dyn` is large.
-- A struct, enum or tuple is large when the type of one of its fields or
-  components is large. The types of its generic and logical parameters do
-  not count.
-- A function type is large when its result is large, or when an argument
-  is large and its result is not a proposition.
-- `Prop`, every proposition and every proof type `@P` are small, whatever
-  they mention, because propositions are impredicative.
-- Every other type is small.
+r[logic.store]
+`foundation::marker::Plain` and `foundation::marker::Store` are marker
+classes decided by a type's structure. No `impl` and no `derive` may name
+them (P0291). `Plain` implies `Store`.
 
-A small type is a value of the first universe, and a large type sits one
-universe above it. Only a type that derives `Logical` may be large. A
-runtime type with a large logical field is rejected at the field (P0291).
+- A type is plain when it does not mention `Val`. A type mentions `Val`
+  when `Val` is one of its fields, components, generic arguments, values
+  of associated types, or function arguments or results, or when one of
+  those mentions `Val`.
+- A type is storable when every function type in it, at any depth, has a
+  plain argument type, and every `Set<A>` in it has a plain `A`.
+- A proposition and a proof type `@P` are plain whatever they mention.
+- A type parameter is plain only when it is bounded by `Plain`, and
+  storable only when it is bounded by `Plain` or `Store`.
+- A trait value type is neither plain nor storable.
 
-r[logic.dyn]
-A value of `foundation::logical::Dyn` pairs a small type with a value of
-that type. `Dyn` is `Logical` and `Copy`. `Dyn::of(v)` makes one from `v: T`
-for any small `T`. `Dyn::of_inj(a, b, h: @(Dyn::of(a) === Dyn::of(b))) ->
-@(a === b)` holds for `a` and `b` of one type. `Dyn`, `Dyn::of` and
-`Dyn::of_inj` are declarations of the kernel's prelude: `Dyn` is the
-kernel's dependent pair over the first universe, and the proof of
-`of_inj`, a term of the kernel, is checked when the prelude is admitted. It
-is not assumed. `foundation` binds them by language item
-(`core.check.bound`). `Dyn` has no operation that compares or recovers a
-type. A value comes back out of a `Dyn` only by `choose`
-(`logic.choice`) from a proof that the `Dyn` is `Dyn::of(v)` for some `v` of
-a type the code already names.
-
-r[logic.large.generic]
-A large type is never a generic argument, explicit or inferred, of a type,
-a function or a trait. The program is rejected at the argument (P0291).
-This covers:
-
-- the `Self` of an `impl` or of a bound;
-- the value of an associated type;
-- a type argument that hole search or an inferred call would choose;
-- the generic forms of the logic: `exists`, `choose`, and the equality
-  lemmas of `logic.eq.use`;
-- a type mentioned by a trait value's body.
-
-A logical parameter whose type is large (`d: Dyn`) is not a generic
-argument, and is allowed. Nor is membership in a marker class: a large
-type may derive `Logical` and `Copy`, which are classes of the
-specification and not implementations (`mod.std.builtin`). `===` at a large type is allowed: it is the
-kernel's equality one universe up. Because the operations of typed memory
-(`mach.model`) are generic over the value's type, and a runtime type is
-never large (`logic.large`), no large value is stored in memory. Memory
-itself and its ghost records are large, and `foundation` declares the
-non-generic types it needs for them.
+Where `Store` is needed and the type is not storable, the program is
+rejected at the type (P0291). So `Val`, `Option<Val>` and `Nat -> Val` are
+storable and not plain, and `Val -> Prop` and `Set<Val>` are not storable.
+Typed memory's operations (`mach.model`) are generic over `T: Store`, so a
+value whose logical part is a predicate over a type that mentions `Val` is
+never stored.

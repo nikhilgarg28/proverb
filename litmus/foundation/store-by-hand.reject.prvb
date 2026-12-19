@@ -1,0 +1,13 @@
+//~ question: Is `Store` decided by a type's structure, so that no implementation can claim it?
+//~ spec: logic.store
+//~ rfc: 0085
+
+use foundation::logical::Val;
+use foundation::marker::Store;
+
+#[derive(Logical)]
+struct Pred { p: Val -> Prop }
+
+impl Store for Pred {} //~ error[P0291]: `Store` cannot be implemented
+
+fn main() {}

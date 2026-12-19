@@ -1,0 +1,10 @@
+//~ question: Is a set over a type parameter bounded by `Plain` storable?
+//~ spec: logic.store
+//~ rfc: 0085
+
+use foundation::logical::Val;
+use foundation::marker::Plain;
+
+logic fn record<T: Logical + Plain>(s: Set<T>) -> Val { Val::of(s) }
+
+fn main() {}

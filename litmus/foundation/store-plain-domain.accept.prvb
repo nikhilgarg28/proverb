@@ -1,0 +1,13 @@
+//~ question: Are functions and sets over plain types storable, even when their results mention `Val`?
+//~ spec: logic.store
+//~ rfc: 0085
+
+use foundation::logical::Val;
+use foundation::option::Option;
+
+#[derive(Logical)]
+struct Books { cells: Nat -> Option<Val>, seen: Set<Nat> }
+
+logic fn record(b: Books) -> Val { Val::of(b) }
+
+fn main() {}

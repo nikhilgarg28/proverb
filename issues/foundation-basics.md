@@ -1,16 +1,16 @@
-# The basics in `foundation`, and large logical types
+# The basics in `foundation`, and one value type for memory
 
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** layer 1 of RFC 0082 (typed memory in `foundation`), and through it Corps, the Heap, `Box` and `Vec`
-- **Rules:** `mod.foundation.basics`, `logic.large`, `logic.dyn`, `logic.large.generic`
+- **Rules:** `mod.foundation.basics`, `logic.val`, `logic.store`
 
 ## Question
 
 Accept [RFC 0085](../design/rfcs/0085-foundation-basics.md): the basics that
 `foundation` needs move from `std` into it, and `std` re-exports them;
-logical types are small or large, with `Dyn`, a type paired with a value,
-the one built-in large type; large types are never generic arguments.
+memory's ghost records hold `Val`, one small logical type, with one trusted
+lemma that its encoding is injective at each storable type.
 
 ## Decided in the thread (2026-12-19)
 
@@ -19,6 +19,11 @@ the one built-in large type; large types are never generic arguments.
   `core` and `std` do (02:25Z, card).
 - Ghost records hold `Dyn` (02:27Z, card), one universe above the types it
   holds (02:42Z, card), with large types second-class (04:07Z, card).
+  Superseded at 06:51Z (Q3).
+- **Q3, decided 06:51Z.** The owner asked for full universe polymorphism
+  or a trusted lemma instead. Ghost records hold `Val`, a small type, with
+  the trusted lemma `Val::of_inj` restricted to storable types. The Heap
+  keeps one stake type, so `Grant`, `Box` and `Vec` stay ordinary.
 
 ## Open
 
@@ -34,26 +39,21 @@ the one built-in large type; large types are never generic arguments.
   which owns those traits, so the orphan rule allows it. That leaves
   `foundation` unable to compare two `Option`s or take `&self`, so its own
   code could not be written. Blocks the move.
-- **Q2. Spelling of `Dyn`'s operations.** Recommended: `Dyn::of(v)` and
-  the lemma `Dyn::of_inj`. Alternative: `Dyn::new` and `Dyn::new_inj`.
-  Blocks only naming.
-
-- **Q3. How the Heap keeps its stakes small.** RFC 0082's `Corp` has one
-  stake type. The Heap's stake must record each cell's value of any type,
-  so it holds `Dyn`, which makes it large. Then `Share<HeapStake, ..>`,
-  `Grant`, `Box` and `Vec` cannot be declared. Recommended: a Corp's Shares
-  come in one charter per value type (`CellStake<T>`), so every charter and
-  `Grant` stay small, and a retype is an exchange between two charters.
-  This is spiked in the Lean model first, then RFC 0082's `corp.trait` is
-  amended. Its cost beyond the Lean spike: associated types take no type
-  parameters (`gen.assoc`), so the stake family is spelled as a trait
-  generic over the value type (`impl<T> CorpAt<T> for Heap { type Stake =
-  CellStake<T>; }`), and a Corp's books quantify over every value type, a
-  proposition over types that the logic must allow. Alternatives: a trusted injective encoding into one small value
-  type, which needs no universe work but trusts one lemma; or rethinking
-  whether ghost records hold permissions at all, as Iris keeps them out of
-  the heap. Blocks RFC 0082's Heap and every step after it. Asked on a card
-  2026-12-19.
+- **Q2. Spelling.** Recommended: `Val`, `Val::of(v)`, the lemma
+  `Val::of_inj`, and the classes `Plain` and `Store`. Alternatives: `Code`
+  or `Univ` for `Val`, `Storable` for `Store`. Blocks only naming.
+- **Q4. How code meets `Store`.** Recommended: written as a bound where
+  it is needed, as `T: Copy` is (`Grant<T: Store, ..>`, `Box<T: Store>`,
+  and code generic over them). Alternative: implied on every type
+  parameter, as Rust's `Sized` is, with an opt-out. The implied form makes
+  `Option<Set<T>>` need `T: Plain` everywhere a set is used, because
+  `Store` does not hold for functions over type parameters. Blocks the
+  build of the Heap's signatures.
+- **Q5. Trait values.** A trait value type is neither plain nor storable
+  for now, so a `Box<dyn ..>`-like value cannot be stored. Making it
+  storable needs a model of trait values inside the model of `Val`, with
+  every hidden type storable. Recommended: leave it out of phase 1 and
+  revisit with RFC 0082's later phases. Blocks nothing in phase 1.
 
 ## Log
 
@@ -66,3 +66,8 @@ Adversarial review in a fresh session (21 findings): Q3 added, the move
 list closed under its dependencies, sizes defined structurally, runtime
 types never large, `Dyn` placed in the kernel prelude, the litmus
 examples corrected and extended.
+
+Owner, 06:51Z: universe polymorphism or a trusted lemma instead of `Dyn`
+one universe up. RFC 0085 rewritten to the trusted encoding: `Val`,
+`Val::of_inj`, the classes `Plain` and `Store`, and the model that
+justifies the lemma. Q3 decided, Q4 and Q5 added.

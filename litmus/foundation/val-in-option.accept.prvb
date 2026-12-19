@@ -1,0 +1,15 @@
+//~ question: Is `Val` an ordinary small type, so that it is a generic argument and a stored value itself?
+//~ spec: logic.val, logic.store
+//~ rfc: 0085
+
+use foundation::logical::Val;
+use foundation::option::Option;
+
+#[derive(Logical)]
+struct Record { at: Nat, held: Option<Val> }
+
+logic fn empty(at: Nat) -> Record { Record { at, held: Option::None } }
+
+logic fn nested(v: Val) -> Val { Val::of(Option::Some(v)) }
+
+fn main() {}

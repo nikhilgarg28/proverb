@@ -7,3 +7,4 @@
 - **Serves:** —
 - **Recorded in:** RFC 0082 step 1c; RFC 0085
 - **Audit:** —
+- **Superseded by:** [ghost-records-hold-val](ghost-records-hold-val.md)
