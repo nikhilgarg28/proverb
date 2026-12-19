@@ -3,3 +3,105 @@
 // `Ptr`, `size_of` and `align_of` are declared by `mod.std.builtin` and
 // have no source; they are found here, and at `std::mem`, by rule. The
 // machine model's typed memory (RFC 0082 layer 1) will be written here.
+
+use foundation::logical::Nat;
+
+// ---------------------------------------------------------------------
+// PENDING (RFC 0082 layer 1, RFC 0090). Stubs that `std::heap`,
+// `std::alloc`, `std::boxed` and `std::vec` are written against. Each is
+// the declaration the design gives, with its body still to be written
+// (`mod.std.pending`): a call is checked against the declaration, and a
+// program that reaches one cannot be built. The machine model build
+// replaces this section; nothing here is trusted.
+// ---------------------------------------------------------------------
+
+// An address: a block and a byte offset (`mem.model`).
+#[derive(Logical, Copy)]
+pub struct Addr {
+    block: Nat,
+    offset: Nat,
+}
+
+// A location: an address and a cell identity (RFC 0082 `mach.model`).
+#[derive(Logical, Copy)]
+pub struct Loc {
+    addr: Addr,
+    cell: Nat,
+}
+
+impl Loc {
+    pub logic fn addr(self) -> Addr {
+        self.addr
+    }
+
+    // element `i` of a run of `T` at `self` (`Loc.elem`)
+    pub logic fn elem<T: ?Discard>(self, i: Nat) -> Loc { .. }
+}
+
+// A fraction of a cell (RFC 0082 `heap.grant`).
+#[derive(Logical, Copy)]
+pub struct Frac {
+    num: Nat,
+    den: Nat,
+}
+
+// A pointer's logical description (RFC 0082 `mach.model`): `p.loc`, with
+// `p.loc.addr() === p.addr()`.
+impl<T: ?Discard> Ptr<T> {
+    pub logic fn loc(self) -> Loc { .. }
+
+    pub logic fn addr(self) -> Addr { .. }
+}
+
+// A cell permission that can be read through (`place.trait`). The design's
+// `type C: Corp` and `load_ok` wait for the Corp trait.
+pub trait Place<T: ?Discard, a: Loc> {
+    logic fn ready(self: Snap<Self>) -> Prop;
+
+    logic fn value(self: Snap<Self>, h: @(Self::ready(self))) -> Snap<T>;
+}
+
+// One that can be written through; `store_ok` and `set_frame` wait for the
+// Corp trait.
+pub trait PlaceMut<T: ?Discard, a: Loc>: Place<T, a> {
+    logic fn set(self: Snap<Self>, v: Snap<T>) -> Snap<Self>;
+
+    logic fn set_ready(self: Snap<Self>, v: Snap<T>) -> @(Self::ready(Self::set(self, v)));
+
+    logic fn set_value(self: Snap<Self>, v: Snap<T>) -> @(
+        Self::value(Self::set(self, v), Self::set_ready(self, v)) === v
+    );
+}
+
+// The only access through a pointer (`ptr.via`): built in, lowered to the
+// pointer itself.
+impl<T: ?Discard> Ptr<T> {
+    pub fn via<a: Loc, P: Place<T, a>>(self, c: &P) -> (e: &T)
+        needs(@(self.loc() === a), r: @(P::ready(snap!(c))))
+        gives(@(snap!(e) === P::value(snap!(c), r)))
+    { .. }
+
+    pub fn via_mut<a: Loc, P: PlaceMut<T, a>>(self, c: &mut P) -> (e: &mut T)
+        needs(@(self.loc() === a), r: @(P::ready(snap!(c))))
+        gives(
+            @(snap!(e) === P::value(snap!(c), r)),
+            @(snap!(final!(c)) === P::set(snap!(c), snap!(final!(e)))),
+        )
+    { .. }
+}
+
+// The whole of a cell. The design writes it as the literal `1`; until
+// `Frac` has numerals it is this constant.
+pub const FULL: Frac = Frac { num: 1, den: 1 };
+
+// `a` is aligned to `al` (RFC 0082 `mach.model`).
+pub logic fn aligned(a: Loc, al: Nat) -> Prop { .. }
+
+// Pointer arithmetic and casts (`mem.trusted`; RFC 0082 keeps them
+// trusted until the range permission and phase 2). Element `i` of a run of
+// `T` from `self`, and the same location seen as another type.
+impl<T: ?Discard> Ptr<T> {
+    pub fn add(self, i: usize) -> (q: Ptr<T>) gives(@(q.loc() === self.loc().elem<T>(i))) { .. }
+
+    pub fn cast<U: ?Discard>(self) -> (q: Ptr<U>) gives(@(q.loc() === self.loc())) { .. }
+}

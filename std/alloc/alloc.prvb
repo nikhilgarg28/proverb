@@ -1,12 +1,110 @@
-// Allocation (`mem.alloc`).
+// Allocation (`mem.alloc`, as RFC 0090 revises it): the spec. The bodies
+// are in alloc_impl.prvb.
 //
-// Still to be written here: `Allocator`, `System`, `SYS`, `Block`,
-// `Raw` and `aligned_alloc`. Until then the compiler finds these names here
-// with no declaration (`issues/compiler-reads-std.md`).
+// An allocator hands out Heap `Bytes` whose origin names the allocator
+// that takes them back. Containers do not store their allocator: each
+// call that allocates or frees takes it through `needs(&mut A)`, so an
+// allocator is `Fungible` and its identity is a property of its type.
+//
+// PENDING: `System`'s bodies wait for RFC 0090's fresh blocks and the
+// Heap's `adopt`/`release`, and `Global` waits for ambient entries
+// (`fn.contract.ambient`); see the notes at each.
+
+use foundation::logical::{Nat, Snap, bit_and};
+use foundation::mem::{Loc, aligned};
+use foundation::perm::Fungible;
+use std::heap::Bytes;
+use std::perm::Heap;
 
 // An allocator's identity (`mem.alloc.id`): an opaque logical type, since
 // its field is visible only here (`types.logical.opaque`).
 #[derive(Logical, Copy)]
 pub struct AllocId {
-    key: Nat,
+    ..
+}
+
+// `n` is a power of two.
+pub logic fn is_pow2(n: Nat) -> Prop {
+    0 < n && bit_and(n, n - 1) === 0
+}
+
+// What an allocator hands out: the block's pointer and its bytes.
+#[derive(!Discard)]
+pub struct Raw<a: Loc, n: Nat> {
+    pub ptr: Ptr<u8>,
+    pub at: @(ptr.loc() === a),
+    pub bytes: Bytes<a, n>,
+}
+
+// An allocator (`mem.alloc.trait`). It is `Fungible`: two values of one
+// allocator type never exist together, so `needs(&mut A)` finds the one.
+pub trait Allocator: Fungible {
+    // the identity every block this allocator hands out records
+    logic fn id() -> AllocId;
+
+    // `size` bytes aligned to `align`, or none if there is no room
+    fn alloc(&mut self, size: usize, align: usize) -> (r: Option<(a: Loc, n: Nat, raw: Raw<a, n>)>)
+        needs(&Heap, @(size > 0 && is_pow2(align)))
+        gives(
+            @(
+                match r {
+                    Some((a, n, raw)) => n === size && aligned(a, align) && raw.bytes.origin() === Self::id(),
+                    None => true,
+                }
+            ),
+        );
+
+    // gives a block back to the allocator that handed it out
+    fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>) needs(@(raw.bytes.origin() === Self::id()));
+}
+
+// The C library's allocator (`mem.alloc.sys`).
+pub struct System {}
+
+impl Fungible for System {
+    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b);
+}
+
+impl Allocator for System {
+    logic fn id() -> AllocId;
+
+    fn alloc(&mut self, size: usize, align: usize) -> (r: Option<(a: Loc, n: Nat, raw: Raw<a, n>)>)
+        needs(&Heap, @(size > 0 && is_pow2(align)))
+        gives(
+            @(
+                match r {
+                    Some((a, n, raw)) => n === size && aligned(a, align) && raw.bytes.origin() === Self::id(),
+                    None => true,
+                }
+            ),
+        );
+
+    fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>) needs(@(raw.bytes.origin() === Self::id()));
+}
+
+// The program's allocator (D168): `System` unless the program names
+// another. Containers default to it. It is zero-sized and public, so a
+// call that needs it and finds none in scope makes one (RFC 0090
+// `fn.contract.ambient`; PENDING: not built, so today a caller holds one).
+pub struct Global {}
+
+impl Fungible for Global {
+    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b);
+}
+
+impl Allocator for Global {
+    logic fn id() -> AllocId;
+
+    fn alloc(&mut self, size: usize, align: usize) -> (r: Option<(a: Loc, n: Nat, raw: Raw<a, n>)>)
+        needs(&Heap, @(size > 0 && is_pow2(align)))
+        gives(
+            @(
+                match r {
+                    Some((a, n, raw)) => n === size && aligned(a, align) && raw.bytes.origin() === Self::id(),
+                    None => true,
+                }
+            ),
+        );
+
+    fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>) needs(@(raw.bytes.origin() === Self::id()));
 }

@@ -645,12 +645,21 @@ pub(crate) fn declared_impl(world: &World, file: FileId, n: Node<'_>) -> Option<
             if d.kind() != Kind::ImplItem || (d.child(Kind::For).is_some()) != trait_impl {
                 return None;
             }
+            // two blocks for one type with different parameters or bounds
+            // are different implementations
+            let bounds = |x: Node<'_>, text: &str| -> Vec<String> {
+                x.children()
+                    .filter(|c| matches!(c.kind(), Kind::Generics | Kind::WhereClause))
+                    .map(|c| written(c, text))
+                    .collect()
+            };
             let dh = head_types(d);
             let same = dh.len() == heads.len()
                 && dh
                     .iter()
                     .zip(&heads)
-                    .all(|(a, b)| written(*a, &sf.text) == written(*b, &f.text));
+                    .all(|(a, b)| written(*a, &sf.text) == written(*b, &f.text))
+                && bounds(d, &sf.text) == bounds(n, &f.text);
             same.then_some((spec, d.index()))
         })
     })

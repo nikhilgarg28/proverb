@@ -1,0 +1,106 @@
+// A value on the heap: the implementation of boxed.prvb.
+//
+// PENDING: `Drop` (RFC 0049: `drop` takes `needs`, so that a box gives its
+// block back to `A` at the end of its scope) and `Deref`/`DerefMut`
+// (`ops.deref`: the traits are not declared yet). `release` below is the
+// body `drop` will have; until then a box is linear, as its Grant is.
+
+use std::alloc::Raw;
+use std::heap::{Bytes, Grant, Slot, Spent, init, take, nothing, forget_nothing};
+use foundation::mem::{FULL, Loc};
+use std::ops::{abort, unreachable};
+
+struct Box<T: ?Discard, A: Allocator = Global> {
+    // the cell
+    ptr: Ptr<T>,
+    a: Loc,
+    at: @(ptr.loc() === a),
+    grant: Grant<T, a, FULL>,
+    full: @(matches!(grant.slot, Slot::Init(_))),
+    // the block it was made from, and the allocator that takes it back
+    n: Nat,
+    sized: @(n === size_of<T>()),
+    rest: Spent<a, n>,
+    raw: Ptr<u8>,
+    raw_at: @(raw.loc() === a),
+    from: @(rest.origin() === A::id()),
+}
+
+impl<T: ?Discard, A: Allocator> Box<T, A> {
+    logic fn value(self: Snap<Self>) -> Snap<T> {
+        match self.grant.slot {
+            Slot::Init(v) => v,
+            Slot::Uninit => unreachable(_),
+        }
+    }
+
+    fn try_new_in(x: T) -> (r: Result<Self, T>)
+        needs(&Heap, alloc: &mut A)
+        gives(
+            @(
+                match r {
+                    Ok(b) => Self::value(snap!(b)) === snap!(x),
+                    Err(y) => snap!(y) === snap!(x),
+                }
+            ),
+        )
+    {
+        let size = size_of<T>();
+        let align = align_of<T>();
+        // a zero-sized value takes no memory and never fails
+        let (a, n, block): (a: Loc, n: Nat, r: Raw<a, n>) = if size == 0 {
+            let (a, p, b) = nothing(A::id(), align);
+            (a, 0, Raw { ptr: p, at: _, bytes: b })
+        } else {
+            match alloc.alloc(size, align) {
+                Some(got) => got,
+                None => return Err(x),
+            }
+        };
+        let Raw { ptr: raw, at: raw_at, bytes } = block;
+        let (grant, rest) = bytes.into_grant<T>();
+        let ptr: Ptr<T> = raw.cast();
+        let grant = init(ptr, grant, x);
+        Ok(Box { ptr, a, at: _, grant, full: _, n, sized: _, rest, raw, raw_at, from: _ })
+    }
+
+    fn into_inner(self) -> (x: T)
+        needs(alloc: &mut A)
+        gives(@(snap!(x) === Self::value(snap!(self))))
+    {
+        let Box { ptr, grant, rest, raw, raw_at, .. } = self;
+        let (x, grant) = take(ptr, grant);
+        let bytes = Bytes::from_grant(grant, rest);
+        if size_of<T>() == 0 {
+            forget_nothing(bytes);
+        } else {
+            alloc.free(Raw { ptr: raw, at: raw_at, bytes });
+        }
+        x
+    }
+
+    fn get(&self) -> (e: &T) gives(@(snap!(e) === Self::value(snap!(self)))) {
+        self.ptr.via(&self.grant)
+    }
+
+    fn get_mut(&mut self) -> (e: &mut T)
+        gives(
+            @(snap!(e) === Self::value(snap!(self))),
+            @(Self::value(snap!(final!(self))) === snap!(final!(e))),
+        )
+    {
+        self.ptr.via_mut(&mut self.grant)
+    }
+}
+
+impl<T: ?Discard> Box<T, Global> {
+    fn new(x: T) -> (b: Self)
+        needs(&Heap, &Abort, alloc: &mut Global)
+        gives(@(Self::value(snap!(b)) === snap!(x)))
+    {
+        match Self::try_new_in(x) {
+            Ok(b) => b,
+            Err(_) => abort(),
+        }
+    }
+}

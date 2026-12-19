@@ -1,0 +1,70 @@
+// Allocation: the implementation of alloc.prvb.
+
+struct AllocId {
+    key: Nat,
+}
+
+impl Fungible for System {
+    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) {
+        _
+    }
+}
+
+impl Allocator for System {
+    logic fn id() -> AllocId {
+        AllocId { key: 0 }
+    }
+
+    // PENDING (RFC 0090): `aligned_alloc` gives a `Fresh` block whose
+    // origin is `System::id()` (a trusted C declaration, which needs RFC 0090
+    // accepted), and `Heap::adopt` turns it into `Bytes`.
+    fn alloc(&mut self, size: usize, align: usize) -> (r: Option<(a: Loc, n: Nat, raw: Raw<a, n>)>)
+        needs(&Heap, @(size > 0 && is_pow2(align)))
+        gives(
+            @(
+                match r {
+                    Some((a, n, raw)) => n === size && aligned(a, align) && raw.bytes.origin() === Self::id(),
+                    None => true,
+                }
+            ),
+        )
+    { .. }
+
+    // PENDING (RFC 0090): `Heap::release` gives back the `Fresh`, and C's
+    // `free` takes it.
+    fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>) needs(@(raw.bytes.origin() === Self::id())) { .. }
+}
+
+impl Fungible for Global {
+    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) {
+        _
+    }
+}
+
+// The program names no allocator yet (D168 is not built), so `Global` is
+// `System`.
+impl Allocator for Global {
+    logic fn id() -> AllocId {
+        System::id()
+    }
+
+    fn alloc(&mut self, size: usize, align: usize) -> (r: Option<(a: Loc, n: Nat, raw: Raw<a, n>)>)
+        needs(&Heap, @(size > 0 && is_pow2(align)))
+        gives(
+            @(
+                match r {
+                    Some((a, n, raw)) => n === size && aligned(a, align) && raw.bytes.origin() === Self::id(),
+                    None => true,
+                }
+            ),
+        )
+    {
+        let mut sys = System {};
+        sys.alloc(size, align)
+    }
+
+    fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>) needs(@(raw.bytes.origin() === Self::id())) {
+        let mut sys = System {};
+        sys.free(raw)
+    }
+}

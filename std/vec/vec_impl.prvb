@@ -1,0 +1,265 @@
+// A growable array: the implementation of vec.prvb.
+//
+// PENDING: `Drop` (RFC 0049), `Deref` to a slice and `Index` (the slice
+// view of a run of Grants is not designed yet), and the proofs: the
+// bodies below are type checked, and their proofs wait for the pending
+// functions of `std::heap` to be built.
+
+use foundation::logical;
+use foundation::logical::{repeat, skip};
+use foundation::mem::{FULL, Loc};
+use std::alloc::Raw;
+use std::heap::{Bytes, Grants, Slot, Spent, forget_nothing, init, join, move_cells, nothing, range, single, split_at, take};
+use std::ops::abort;
+use std::mem::replace;
+
+// The first `len` of `cap` cells hold the elements, the rest are empty.
+// A zero-sized `T` has the largest capacity and a block of no bytes.
+struct Vec<T: ?Discard, A: Allocator = Global> {
+    ptr: Ptr<T>,
+    a: Loc,
+    at: @(ptr.loc() === a),
+    len: usize,
+    cap: usize,
+    fits: @(len <= cap),
+    // the elements, and the cells that hold them
+    items: List<Snap<T>>,
+    counted: @(logical::len(items) === len),
+    c: Nat,
+    capped: @(c === cap),
+    cells: Grants<T, a, c, FULL>,
+    filled: @(cells.slots === append(inits(items), repeat(snap!(Slot::Uninit), c - len))),
+    // the block they were made from, and the allocator that takes it back
+    n: Nat,
+    sized: @(n === c * size_of<T>()),
+    rest: Spent<a, n>,
+    raw: Ptr<u8>,
+    raw_at: @(raw.loc() === a),
+    from: @(rest.origin() === A::id()),
+}
+
+// Full cells holding `l`, in order.
+logic fn inits<T: ?Discard>(l: List<Snap<T>>) -> List<Snap<Slot<T>>> {
+    match l {
+        List::Nil => List::Nil,
+        List::Cons(x, more) => {
+            let s: Snap<Slot<T>> = Slot::Init(x);
+            List::Cons(s, inits(more))
+        },
+    }
+}
+
+impl<T: ?Discard, A: Allocator> Vec<T, A> {
+    logic fn elems(self: Snap<Self>) -> List<Snap<T>> {
+        self.items
+    }
+
+    fn new() -> (v: Self) gives(@(Self::elems(snap!(v)) === List::Nil)) {
+        let cap = if size_of<T>() == 0 {
+            usize::MAX
+        } else {
+            0
+        };
+        let (a, p, bytes) = nothing(A::id(), align_of<T>());
+        let (cells, rest) = bytes.into_grants<T>(cap);
+        Vec {
+            ptr: p.cast(),
+            a,
+            at: _,
+            len: 0,
+            cap,
+            fits: _,
+            items: List::Nil,
+            counted: _,
+            c: cap,
+            capped: _,
+            cells,
+            filled: _,
+            n: 0,
+            sized: _,
+            rest,
+            raw: p,
+            raw_at: _,
+            from: _,
+        }
+    }
+
+    fn len(&self) -> (n: usize) gives(@(n === len(Self::elems(snap!(self))))) {
+        self.len
+    }
+
+    fn capacity(&self) -> (n: usize) gives(@(len(Self::elems(snap!(self))) <= n)) {
+        self.cap
+    }
+
+    fn try_push(&mut self, x: T) -> (r: Result<(), T>)
+        needs(&Heap, alloc: &mut A)
+        gives(
+            @(
+                match r {
+                    Ok(_) => Self::elems(snap!(final!(self)))
+                        === append(Self::elems(snap!(self)), List::Cons(snap!(x), List::Nil)),
+                    Err(y) => snap!(y) === snap!(x)
+                        && Self::elems(snap!(final!(self))) === Self::elems(snap!(self)),
+                }
+            ),
+        )
+    {
+        if self.len == self.cap && !self.grow() {
+            return Err(x);
+        }
+        let i = self.len;
+        // cell `i`, alone: split, fill it, join back
+        let (front, b, m, back) = split_at(self.cells, i);
+        let (one, d, k, tail) = split_at(back, 1);
+        let cell = init(self.ptr.add(i), single(one), x);
+        let (_, back) = join(range(cell), tail);
+        let (_, cells) = join(front, back);
+        self.cells = cells;
+        self.items = append(self.items, List::Cons(snap!(x), List::Nil));
+        self.len = i + 1;
+        Ok(())
+    }
+
+    fn pop(&mut self) -> (r: Option<T>)
+        gives(
+            @(
+                match r {
+                    Some(x) => Self::elems(snap!(self))
+                        === append(Self::elems(snap!(final!(self))), List::Cons(snap!(x), List::Nil)),
+                    None => Self::elems(snap!(self)) === List::Nil
+                        && Self::elems(snap!(final!(self))) === List::Nil,
+                }
+            ),
+        )
+    {
+        if self.len == 0 {
+            return None;
+        }
+        let i = self.len - 1;
+        let (front, b, m, back) = split_at(self.cells, i);
+        let (one, d, k, tail) = split_at(back, 1);
+        let (x, cell) = take(self.ptr.add(i), single(one));
+        let (_, back) = join(range(cell), tail);
+        let (_, cells) = join(front, back);
+        self.cells = cells;
+        self.items = logical::take(self.items, i);
+        self.len = i;
+        Some(x)
+    }
+
+    fn at(&self, i: usize) -> (e: &T)
+        needs(@(i < len(Self::elems(snap!(self)))))
+        gives(@(snap!(e) === get(Self::elems(snap!(self)), i)))
+    {
+        // PENDING: reading one cell of a borrowed run needs a borrowed
+        // split (`Grants::at`, RFC 0090 Q4), since `split_at` takes the
+        // run by value and the vector is only borrowed here.
+        { .. }
+    }
+
+    fn at_mut(&mut self, i: usize) -> (e: &mut T)
+        needs(@(i < len(Self::elems(snap!(self)))))
+        gives(
+            @(snap!(e) === get(Self::elems(snap!(self)), i)),
+            @(Self::elems(snap!(final!(self))) === set(Self::elems(snap!(self)), i, snap!(final!(e)))),
+        )
+    { .. }
+
+    fn deinit(self) needs(alloc: &mut A, @(Self::elems(snap!(self)) === List::Nil)) {
+        let Vec { cap, raw, raw_at, cells, rest, .. } = self;
+        Self::give_back(raw, raw_at, cap, cells, rest)
+    }
+
+    // Doubles the capacity: a new block, the elements moved into it, and
+    // the old block given back. False, and nothing changed, if the
+    // allocator has no room or the size overflows.
+    fn grow(&mut self) -> (ok: bool)
+        needs(&Heap, alloc: &mut A)
+        gives(
+            @(Self::elems(snap!(final!(self))) === Self::elems(snap!(self))),
+            @(ok ==> snap!(final!(self)).len < snap!(final!(self)).cap),
+        )
+    {
+        let cap = if self.cap == 0 {
+            4
+        } else {
+            match self.cap.checked_mul(2) {
+                Some(c) => c,
+                None => return false,
+            }
+        };
+        let size = match cap.checked_mul(size_of<T>()) {
+            Some(s) => s,
+            None => return false,
+        };
+        let (a, n, block) = match alloc.alloc(size, align_of<T>()) {
+            Some(got) => got,
+            None => return false,
+        };
+        let Raw { ptr: raw, at: raw_at, bytes } = block;
+        let ptr: Ptr<T> = raw.cast();
+        let (fresh, rest) = bytes.into_grants<T>(cap);
+        // the first `len` cells of each, then the rest
+        let len = self.len;
+        let (old, ob, om, old_spare) = split_at(self.cells, len);
+        let (new, nb, nm, new_spare) = split_at(fresh, len);
+        let (old, new) = move_cells(self.ptr, ptr, len, old, new);
+        let (_, old_cells) = join(old, old_spare);
+        let (_, cells) = join(new, new_spare);
+        // give the old block back
+        let old_raw = replace(&mut self.raw, raw);
+        let old_raw_at = replace(&mut self.raw_at, raw_at);
+        let old_rest = replace(&mut self.rest, rest);
+        Self::give_back(old_raw, old_raw_at, self.cap, old_cells, old_rest);
+        self.ptr = ptr;
+        self.a = a;
+        self.cap = cap;
+        self.c = cap;
+        self.cells = cells;
+        self.n = n;
+        true
+    }
+
+    // Gives back a block whose `cap` cells are all empty: to the allocator,
+    // or, for a block of no bytes, nowhere.
+    fn give_back<a: Loc, c: Nat, n: Nat>(raw: Ptr<u8>, raw_at: @(raw.loc() === a), cap: usize, cells: Grants<T, a, c, FULL>, rest: Spent<a, n>)
+        needs(
+            alloc: &mut A,
+            @(c === cap && n === c * size_of<T>() && rest.origin() === A::id()),
+            @(cells.slots === repeat(snap!(Slot::Uninit), c)),
+        )
+    {
+        let bytes = Bytes::from_grants(cells, rest);
+        if cap == 0 || size_of<T>() == 0 {
+            forget_nothing(bytes);
+        } else {
+            alloc.free(Raw { ptr: raw, at: raw_at, bytes });
+        }
+    }
+}
+
+impl<T: ?Discard> Vec<T, Global> {
+    fn push(&mut self, x: T)
+        needs(&Heap, &Abort, alloc: &mut Global)
+        gives(
+            @(
+                Self::elems(snap!(final!(self)))
+                    === append(Self::elems(snap!(self)), List::Cons(snap!(x), List::Nil))
+            ),
+        )
+    {
+        match self.try_push(x) {
+            Ok(()) => {}
+            Err(_) => abort(),
+        }
+    }
+}
+
+impl<T, A: Allocator> Vec<T, A> {
+    fn clear(&mut self) gives(@(Self::elems(snap!(final!(self))) === List::Nil)) {
+        while self.len > 0 {
+            self.pop();
+        }
+    }
+}

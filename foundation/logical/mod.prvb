@@ -534,6 +534,61 @@ pub logic fn get<T: Logical + Copy>(l: List<T>, i: Nat) -> T needs(@(i < len(l))
     }
 }
 
+// the first `k` elements, or all of them when there are fewer
+pub logic fn take<T: Logical + Copy>(l: List<T>, k: Nat) -> List<T> {
+    match l {
+        List::Nil => List::Nil,
+        List::Cons(x, rest) => if decide!(k === 0) {
+            List::Nil
+        } else {
+            List::Cons(x, take(rest, k - 1))
+        },
+    }
+}
+
+// what follows the first `k` elements
+pub logic fn skip<T: Logical + Copy>(l: List<T>, k: Nat) -> List<T> {
+    match l {
+        List::Nil => List::Nil,
+        List::Cons(x, rest) => if decide!(k === 0) {
+            List::Cons(x, rest)
+        } else {
+            skip(rest, k - 1)
+        },
+    }
+}
+
+// `a`, then `b`
+pub logic fn append<T: Logical + Copy>(a: List<T>, b: List<T>) -> List<T> {
+    match a {
+        List::Nil => b,
+        List::Cons(x, rest) => List::Cons(x, append(rest, b)),
+    }
+}
+
+// `l` with the element at `i` replaced by `v`; unchanged when `i` is past
+// the end
+pub logic fn set<T: Logical + Copy>(l: List<T>, i: Nat, v: T) -> List<T> {
+    match l {
+        List::Nil => List::Nil,
+        List::Cons(x, rest) => if decide!(i === 0) {
+            List::Cons(v, rest)
+        } else {
+            List::Cons(x, set(rest, i - 1, v))
+        },
+    }
+}
+
+// `n` copies of `x`
+#[decreases(n)]
+pub logic fn repeat<T: Logical + Copy>(x: T, n: Nat) -> List<T> {
+    if decide!(n === 0) {
+        List::Nil
+    } else {
+        List::Cons(x, repeat(x, n - 1))
+    }
+}
+
 // The equality lemmas (`logic.eq.use`). Ordinary logic fns with checked
 // bodies: each rewrites along its equation and leaves the rest to search.
 pub logic fn sym<A: Logical, x: A, y: A>(e: @(x === y)) -> @(y === x) {

@@ -1,0 +1,189 @@
+// The Heap's cells (RFC 0082 `heap.grant`; RFC 0090 `heap.bytes` and
+// `heap.grants`): the spec. The bodies are in heap_impl.prvb.
+//
+// PENDING. This module is written against the design while the machine
+// model is being built. The permissions' private fields (each holds a
+// Share at the Heap's asset) wait for the `Corp` trait, and the bodies of
+// the functions that touch memory wait for layer-1 typed memory, so they
+// are pending (`mod.std.pending`): a call is checked against the
+// declaration here, and a program that reaches one cannot be built.
+
+use foundation::logical;
+use foundation::logical::{List, Nat, Snap, append, len, repeat, skip};
+use foundation::mem::{FULL, Frac, Loc, Place, PlaceMut};
+use std::alloc::{AllocId, is_pow2};
+use std::perm::Heap;
+
+// What a cell holds (replaces `Empty`/`Full`).
+pub union Slot<T: ?Discard> {
+    Uninit,
+    Init(T),
+}
+
+// ---------------------------------------------------------------------
+// One cell (`heap.grant`)
+// ---------------------------------------------------------------------
+
+// The right to the cell of `T` at `a`, at fraction `f`; `slot` says
+// whether it holds a value, and which.
+#[derive(Phantom, !Discard)]
+pub struct Grant<T: ?Discard, a: Loc, f: Frac> {
+    pub slot: Snap<Slot<T>>,
+    ..
+}
+
+// A cell is ready when it holds a value; its value is that value.
+impl<T: ?Discard, a: Loc, f: Frac> Place<T, a> for Grant<T, a, f> {
+    logic fn ready(self: Snap<Self>) -> Prop;
+
+    logic fn value(self: Snap<Self>, h: @(Self::ready(self))) -> Snap<T>;
+}
+
+// The whole cell may be written.
+impl<T: ?Discard, a: Loc> PlaceMut<T, a> for Grant<T, a, FULL> {
+    logic fn set(self: Snap<Self>, v: Snap<T>) -> Snap<Self>;
+
+    logic fn set_ready(self: Snap<Self>, v: Snap<T>) -> @(Self::ready(Self::set(self, v)));
+
+    logic fn set_value(self: Snap<Self>, v: Snap<T>) -> @(
+        Self::value(Self::set(self, v), Self::set_ready(self, v)) === v
+    );
+}
+
+// Puts `x` in an empty cell.
+pub fn init<T: ?Discard, a: Loc>(p: Ptr<T>, g: Grant<T, a, FULL>, x: T) -> (h: Grant<T, a, FULL>)
+    needs(@(p.loc() === a), @(g.slot === Slot::Uninit))
+    gives(@(h.slot === Slot::Init(snap!(x))));
+
+// Takes the value out of a full cell.
+pub fn take<T: ?Discard, a: Loc>(p: Ptr<T>, g: Grant<T, a, FULL>) -> (x: T, h: Grant<T, a, FULL>)
+    needs(@(p.loc() === a), @(matches!(g.slot, Slot::Init(_))))
+    gives(@(g.slot === Slot::Init(snap!(x))), @(h.slot === Slot::Uninit));
+
+// ---------------------------------------------------------------------
+// Bytes (`heap.bytes`)
+// ---------------------------------------------------------------------
+
+// `n` uninitialized bytes at `a` in the Heap, from the allocator `origin`.
+#[derive(Phantom, !Discard)]
+pub struct Bytes<a: Loc, n: Nat> {
+    ..
+}
+
+// What a cell made from `Bytes` leaves behind: the rest of the block's
+// record, so that the cell gives back the whole block and no other.
+#[derive(Phantom, !Discard)]
+pub struct Spent<a: Loc, n: Nat> {
+    ..
+}
+
+impl<a: Loc, n: Nat> Bytes<a, n> {
+    pub logic fn align(self: Snap<Self>) -> Nat;
+
+    pub logic fn origin(self: Snap<Self>) -> AllocId;
+
+    // A cell of `T` over the whole block.
+    pub fn into_grant<T: ?Discard>(self) -> (g: Grant<T, a, FULL>, rest: Spent<a, n>)
+        needs(@(size_of<T>() === n && align_of<T>() <= self.align()))
+        gives(
+            @(g.slot === Slot::Uninit),
+            @(rest.origin() === self.origin() && rest.align() === self.align()),
+        );
+
+    // The block back from its empty cell.
+    pub fn from_grant<T: ?Discard>(g: Grant<T, a, FULL>, rest: Spent<a, n>) -> (b: Bytes<a, n>)
+        needs(@(g.slot === Slot::Uninit))
+        gives(@(b.origin() === rest.origin() && b.align() === rest.align()));
+
+    // `count` empty cells of `T` over the whole block (`heap.grants`).
+    pub fn into_grants<T: ?Discard>(self, count: Nat) -> (g: Grants<T, a, count, FULL>, rest: Spent<a, n>)
+        needs(@(count * size_of<T>() === n && align_of<T>() <= self.align()))
+        gives(
+            @(g.slots === repeat(snap!(Slot::Uninit), count)),
+            @(rest.origin() === self.origin() && rest.align() === self.align()),
+        );
+
+    // The block back from its cells, all empty.
+    pub fn from_grants<T: ?Discard, count: Nat>(g: Grants<T, a, count, FULL>, rest: Spent<a, n>) -> (b: Bytes<a, n>)
+        needs(@(g.slots === repeat(snap!(Slot::Uninit), count)))
+        gives(@(b.origin() === rest.origin() && b.align() === rest.align()));
+}
+
+impl<a: Loc, n: Nat> Spent<a, n> {
+    pub logic fn align(self: Snap<Self>) -> Nat;
+
+    pub logic fn origin(self: Snap<Self>) -> AllocId;
+}
+
+// ---------------------------------------------------------------------
+// Ranges of cells (`heap.grants`, RFC 0082 Q4 as RFC 0090 proposes it)
+// ---------------------------------------------------------------------
+
+// The right to the `n` consecutive cells of `T` from `a`, at fraction `f`;
+// `slots` says which hold values.
+#[derive(Phantom, !Discard)]
+pub struct Grants<T: ?Discard, a: Loc, n: Nat, f: Frac> {
+    pub slots: List<Snap<Slot<T>>>,
+    pub count: @(len(slots) === n),
+    ..
+}
+
+// The first `k` cells, and the rest from cell `k`.
+pub fn split_at<T: ?Discard, a: Loc, n: Nat, f: Frac>(g: Grants<T, a, n, f>, k: Nat) -> (
+    l: Grants<T, a, k, f>,
+    b: Loc,
+    m: Nat,
+    r: Grants<T, b, m, f>,
+)
+    needs(@(k <= n))
+    gives(
+        @(b === a.elem<T>(k) && m === n - k),
+        @(l.slots === logical::take(g.slots, k) && r.slots === skip(g.slots, k)),
+    );
+
+// Two adjacent runs as one.
+pub fn join<T: ?Discard, a: Loc, n: Nat, b: Loc, m: Nat, f: Frac>(l: Grants<T, a, n, f>, r: Grants<T, b, m, f>) -> (
+    k: Nat,
+    g: Grants<T, a, k, f>,
+)
+    needs(@(b === a.elem<T>(n)))
+    gives(@(k === n + m && g.slots === append(l.slots, r.slots)));
+
+// One cell of a run of one, and back.
+pub fn single<T: ?Discard, a: Loc, f: Frac>(g: Grants<T, a, 1, f>) -> (c: Grant<T, a, f>)
+    gives(@(List::Cons(c.slot, List::Nil) === g.slots));
+
+pub fn range<T: ?Discard, a: Loc, f: Frac>(c: Grant<T, a, f>) -> (g: Grants<T, a, 1, f>)
+    gives(@(g.slots === List::Cons(c.slot, List::Nil)));
+
+// ---------------------------------------------------------------------
+// Zero-sized cells
+// ---------------------------------------------------------------------
+
+// No bytes, at a fresh location aligned to `align`, recorded as if from
+// the allocator `origin`: a zero-sized cell made from it takes no memory
+// (RFC 0082 `mach.model`), and the container that holds it keeps one
+// shape whatever its element's size. PENDING: RFC 0090 has no such
+// function yet; the machine model thread is asked for one.
+pub fn nothing(origin: AllocId, align: usize) -> (a: Loc, p: Ptr<u8>, b: Bytes<a, 0>)
+    needs(@(is_pow2(align)))
+    gives(@(p.loc() === a && b.origin() === origin && b.align() === align));
+
+// Ends what `nothing` made.
+pub fn forget_nothing<a: Loc, n: Nat>(b: Bytes<a, n>) needs(@(n === 0));
+
+// Moves the values of `n` full cells from `a` to `n` empty cells at `b`
+// (typed `move`, RFC 0082 `mach.model`): the source cells end empty and
+// the destination cells hold what the source held.
+pub fn move_cells<T: ?Discard, a: Loc, b: Loc, n: Nat>(
+    src: Ptr<T>,
+    dst: Ptr<T>,
+    count: usize,
+    from: Grants<T, a, n, FULL>,
+    to: Grants<T, b, n, FULL>,
+) -> (emptied: Grants<T, a, n, FULL>, filled: Grants<T, b, n, FULL>)
+    needs(
+        @(src.loc() === a && dst.loc() === b && count === n),
+        @(to.slots === repeat(snap!(Slot::Uninit), n)),
+    )
+    gives(@(emptied.slots === repeat(snap!(Slot::Uninit), n) && filled.slots === from.slots));

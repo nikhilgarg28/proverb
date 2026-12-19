@@ -1,0 +1,172 @@
+// The Heap's cells: the implementation of heap.prvb.
+
+
+struct Grant<T: ?Discard, a: Loc, f: Frac> {
+    slot: Snap<Slot<T>>,
+    // PENDING (RFC 0082): the Share at the Heap's asset, at stake
+    // `cell<T>(a, f, slot)`, once `Heap` implements `Corp`.
+    _seal: (),
+}
+
+impl<T: ?Discard, a: Loc, f: Frac> Place<T, a> for Grant<T, a, f> {
+    logic fn ready(self: Snap<Self>) -> Prop {
+        matches!(self.slot, Slot::Init(_))
+    }
+
+    logic fn value(self: Snap<Self>, h: @(Self::ready(self))) -> Snap<T> {
+        match self.slot {
+            Slot::Init(v) => v,
+            Slot::Uninit => unreachable(_),
+        }
+    }
+}
+
+impl<T: ?Discard, a: Loc> PlaceMut<T, a> for Grant<T, a, FULL> {
+    logic fn set(self: Snap<Self>, v: Snap<T>) -> Snap<Self> {
+        Grant { slot: Slot::Init(v), _seal: self._seal }
+    }
+
+    logic fn set_ready(self: Snap<Self>, v: Snap<T>) -> @(Self::ready(Self::set(self, v))) {
+        _
+    }
+
+    logic fn set_value(self: Snap<Self>, v: Snap<T>) -> @(
+        Self::value(Self::set(self, v), Self::set_ready(self, v)) === v
+    ) {
+        _
+    }
+}
+
+// PENDING (RFC 0082 layer 1): a typed `store` at `a`.
+fn init<T: ?Discard, a: Loc>(p: Ptr<T>, g: Grant<T, a, FULL>, x: T) -> (h: Grant<T, a, FULL>)
+    needs(@(p.loc() === a), @(g.slot === Slot::Uninit))
+    gives(@(h.slot === Slot::Init(snap!(x))))
+{ .. }
+
+// PENDING (RFC 0082 layer 1): a typed `take` at `a`.
+fn take<T: ?Discard, a: Loc>(p: Ptr<T>, g: Grant<T, a, FULL>) -> (x: T, h: Grant<T, a, FULL>)
+    needs(@(p.loc() === a), @(matches!(g.slot, Slot::Init(_))))
+    gives(@(g.slot === Slot::Init(snap!(x))), @(h.slot === Slot::Uninit))
+{ .. }
+
+// PENDING (RFC 0090): the Born record and the whole born stake.
+struct Bytes<a: Loc, n: Nat> {
+    al: Nat,
+    from: AllocId,
+}
+
+// PENDING (RFC 0090): the rest of the born stake.
+struct Spent<a: Loc, n: Nat> {
+    al: Nat,
+    from: AllocId,
+}
+
+impl<a: Loc, n: Nat> Bytes<a, n> {
+    logic fn align(self: Snap<Self>) -> Nat {
+        self.al
+    }
+
+    logic fn origin(self: Snap<Self>) -> AllocId {
+        self.from
+    }
+
+    // PENDING (RFC 0090): an exchange in the Heap's books.
+    fn into_grant<T: ?Discard>(self) -> (g: Grant<T, a, FULL>, rest: Spent<a, n>)
+        needs(@(size_of<T>() === n && align_of<T>() <= self.align()))
+        gives(
+            @(g.slot === Slot::Uninit),
+            @(rest.origin() === self.origin() && rest.align() === self.align()),
+        )
+    { .. }
+
+    // PENDING (RFC 0090): the inverse exchange.
+    fn from_grant<T: ?Discard>(g: Grant<T, a, FULL>, rest: Spent<a, n>) -> (b: Bytes<a, n>)
+        needs(@(g.slot === Slot::Uninit))
+        gives(@(b.origin() === rest.origin() && b.align() === rest.align()))
+    { .. }
+
+    // PENDING (RFC 0090): an exchange in the Heap's books.
+    fn into_grants<T: ?Discard>(self, count: Nat) -> (g: Grants<T, a, count, FULL>, rest: Spent<a, n>)
+        needs(@(count * size_of<T>() === n && align_of<T>() <= self.align()))
+        gives(
+            @(g.slots === repeat(snap!(Slot::Uninit), count)),
+            @(rest.origin() === self.origin() && rest.align() === self.align()),
+        )
+    { .. }
+
+    // PENDING (RFC 0090): the inverse exchange.
+    fn from_grants<T: ?Discard, count: Nat>(g: Grants<T, a, count, FULL>, rest: Spent<a, n>) -> (b: Bytes<a, n>)
+        needs(@(g.slots === repeat(snap!(Slot::Uninit), count)))
+        gives(@(b.origin() === rest.origin() && b.align() === rest.align()))
+    { .. }
+}
+
+impl<a: Loc, n: Nat> Spent<a, n> {
+    logic fn align(self: Snap<Self>) -> Nat {
+        self.al
+    }
+
+    logic fn origin(self: Snap<Self>) -> AllocId {
+        self.from
+    }
+}
+
+struct Grants<T: ?Discard, a: Loc, n: Nat, f: Frac> {
+    slots: List<Snap<Slot<T>>>,
+    count: @(len(slots) === n),
+    // PENDING (RFC 0090): one Share at stake `cells<T>(a, n, f, slots)`.
+    _seal: (),
+}
+
+// PENDING (RFC 0090): exchanges in the Heap's books, proved once.
+fn split_at<T: ?Discard, a: Loc, n: Nat, f: Frac>(g: Grants<T, a, n, f>, k: Nat) -> (
+    l: Grants<T, a, k, f>,
+    b: Loc,
+    m: Nat,
+    r: Grants<T, b, m, f>,
+)
+    needs(@(k <= n))
+    gives(
+        @(b === a.elem<T>(k) && m === n - k),
+        @(l.slots === logical::take(g.slots, k) && r.slots === skip(g.slots, k)),
+    )
+{ .. }
+
+fn join<T: ?Discard, a: Loc, n: Nat, b: Loc, m: Nat, f: Frac>(l: Grants<T, a, n, f>, r: Grants<T, b, m, f>) -> (
+    k: Nat,
+    g: Grants<T, a, k, f>,
+)
+    needs(@(b === a.elem<T>(n)))
+    gives(@(k === n + m && g.slots === append(l.slots, r.slots)))
+{ .. }
+
+fn single<T: ?Discard, a: Loc, f: Frac>(g: Grants<T, a, 1, f>) -> (c: Grant<T, a, f>)
+    gives(@(List::Cons(c.slot, List::Nil) === g.slots))
+{ .. }
+
+fn range<T: ?Discard, a: Loc, f: Frac>(c: Grant<T, a, f>) -> (g: Grants<T, a, 1, f>)
+    gives(@(g.slots === List::Cons(c.slot, List::Nil)))
+{ .. }
+
+// PENDING: a zero-sized block of the machine model, with its own location.
+fn nothing(origin: AllocId, align: usize) -> (a: Loc, p: Ptr<u8>, b: Bytes<a, 0>)
+    needs(@(is_pow2(align)))
+    gives(@(p.loc() === a && b.origin() === origin && b.align() === align))
+{ .. }
+
+fn forget_nothing<a: Loc, n: Nat>(b: Bytes<a, n>) needs(@(n === 0)) { .. }
+
+// PENDING (RFC 0082 layer 1): typed `move` of `count` elements.
+fn move_cells<T: ?Discard, a: Loc, b: Loc, n: Nat>(
+    src: Ptr<T>,
+    dst: Ptr<T>,
+    count: usize,
+    from: Grants<T, a, n, FULL>,
+    to: Grants<T, b, n, FULL>,
+) -> (emptied: Grants<T, a, n, FULL>, filled: Grants<T, b, n, FULL>)
+    needs(
+        @(src.loc() === a && dst.loc() === b && count === n),
+        @(to.slots === repeat(snap!(Slot::Uninit), n)),
+    )
+    gives(@(emptied.slots === repeat(snap!(Slot::Uninit), n) && filled.slots === from.slots))
+{ .. }

@@ -1,4 +1,57 @@
-// Values on the heap.
+// A value on the heap (`mem.containers`, as RFC 0090 revises it): the
+// spec. The bodies are in boxed_impl.prvb.
 //
-// Still to be written here: `Box`. Until then the compiler finds the name
-// here with no declaration (`issues/compiler-reads-std.md`).
+// A `Box<T, A>` owns one cell of `T` in the Heap, made from a block that
+// the allocator `A` handed out. It does not store its allocator: a call
+// that allocates or frees takes it through `needs(&mut A)`. Over `Global`
+// nothing is written at the call once ambient entries are built.
+
+use std::alloc::{Allocator, Global};
+use std::perm::{Abort, Heap};
+
+// Linear until `Drop` may take `needs` (RFC 0049): then `drop` gives the
+// block back to `A`, and a box is dropped as any value is.
+#[derive(!Discard)]
+pub struct Box<T: ?Discard, A: Allocator = Global> {
+    ..
+}
+
+impl<T: ?Discard, A: Allocator> Box<T, A> {
+    // The value as it is in the box.
+    pub logic fn value(self: Snap<Self>) -> Snap<T>;
+
+    // `x` in a new box, or `x` back if the allocator has no room.
+    pub fn try_new_in(x: T) -> (r: Result<Self, T>)
+        needs(&Heap, alloc: &mut A)
+        gives(
+            @(
+                match r {
+                    Ok(b) => Self::value(snap!(b)) === snap!(x),
+                    Err(y) => snap!(y) === snap!(x),
+                }
+            ),
+        );
+
+    // The value, out of the box; the block goes back to the allocator.
+    pub fn into_inner(self) -> (x: T)
+        needs(alloc: &mut A)
+        gives(@(snap!(x) === Self::value(snap!(self))));
+
+    // The value, read in place.
+    pub fn get(&self) -> (e: &T) gives(@(snap!(e) === Self::value(snap!(self))));
+
+    // The value, written in place.
+    pub fn get_mut(&mut self) -> (e: &mut T)
+        gives(
+            @(snap!(e) === Self::value(snap!(self))),
+            @(Self::value(snap!(final!(self))) === snap!(final!(e))),
+        );
+}
+
+impl<T: ?Discard> Box<T, Global> {
+    // `x` in a new box; ends the run if the system has no room
+    // (`mem.alloc.failure`).
+    pub fn new(x: T) -> (b: Self)
+        needs(&Heap, &Abort, alloc: &mut Global)
+        gives(@(Self::value(snap!(b)) === snap!(x)));
+}
