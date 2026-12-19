@@ -7880,10 +7880,17 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
             .collect();
         if persistent {
             assert_eq!(memory.len(), if i == 3 { 1 } else { 2 });
-            for (entry, (hits, misses)) in memory.iter().zip(counts("typed-body")) {
+            for (index, (entry, (hits, misses))) in
+                memory.iter().zip(counts("typed-body")).enumerate()
+            {
                 assert!(entry["retained_bytes"].as_u64().unwrap() > 0);
                 if i == 0 {
-                    assert_eq!(entry["hits"], 0);
+                    if index == 0 {
+                        assert_eq!(entry["hits"], 0);
+                    } else {
+                        assert!(hits > 0);
+                        assert_eq!(entry["hits"], hits);
+                    }
                 } else if i == 1 {
                     assert!(hits > 0);
                     assert_eq!(entry["hits"], hits);

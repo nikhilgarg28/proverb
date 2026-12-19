@@ -336,6 +336,16 @@ impl ResidentBodies {
         self.namespace = None;
     }
 
+    /// Seed a different configuration with portable candidate bytes only.
+    /// Lookup rechecks source and dependencies and remaps every accepted
+    /// body. A sibling cannot inherit numbered exports or a live snapshot.
+    pub fn portable_candidates(&self) -> Self {
+        Self {
+            entries: self.entries.clone(),
+            ..Default::default()
+        }
+    }
+
     pub(crate) fn fork(&self) -> Self {
         Self {
             entries: self.entries.clone(),

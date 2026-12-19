@@ -160,7 +160,24 @@ impl<'lib> Session<'lib> {
             #[cfg(feature = "jitter")]
             resources: &self.flags.resources,
         };
-        let state = self.targets.entry(options.into()).or_insert_with(make);
+        let key = Key::from(options);
+        // A fresh test target may have different feature selections and
+        // numbering. Share candidates only, before its first load.
+        #[cfg(feature = "kv")]
+        let seed = if key.test_build && !self.targets.contains_key(&key) {
+            let mut production = Key::from(options);
+            production.test_build = false;
+            self.targets
+                .get(&production)
+                .map(|sibling| sibling.frontend.bodies.portable_candidates())
+        } else {
+            None
+        };
+        let state = self.targets.entry(key).or_insert_with(make);
+        #[cfg(feature = "kv")]
+        if let Some(seed) = seed {
+            state.frontend.bodies = seed;
+        }
         // Worker forks seal a store layer. Bound lookup depth and avoid
         // retaining obsolete terms indefinitely in a long-running process.
         if state
