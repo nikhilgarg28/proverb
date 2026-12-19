@@ -52,6 +52,7 @@ when it is out of date.
 | [Entry kind (perm or logical) computed after substitution; unknown kinds opaque (RFC 0071)](entry-kind-after-substitution.md) | 2026-12-13 01:32Z | Core | D70 |
 | [`==` faithful via `PartialEquiv`; custom `Model` impls honoured](equality-faithful-via-partial-equiv.md) | 2026-12-09 | ch07 | D23 |
 | [`sym`/`trans`/`congr`/`subst` are real std logic fns with kernel-checked bodies (M1-212)](equality-lemmas-real-std-fns.md) | 2026-12-16 07:04Z | std | D109 |
+| [The laws of `PartialEquiv` and `Equiv` are logic members whose bodies the kernel checks (Lean's split), not a check of the relation's form; std proves its own](equivalence-laws-as-members.md) | 2026-12-19 02:07Z | `gen.std.logical`, `gen.std.logical.laws` (RFC 0084), `gen.std.logical.refl` (RFC 0083) | — |
 | [Every owner decision goes in this register in the pull request that acts on it](every-decision-in-register.md) | 2026-12-16 09:28Z | process | D117 |
 | [**Every implicit proof or fact can be named by the user; the language is self-consistent**](every-implicit-fact-nameable.md) | 2026-12-09 | all | D27 |
 | [Decision 8: explicit model relation for handwritten and derived `PartialEq`](explicit-model-relation-for-partial-eq.md) | 2026-12-15 | ch07 | D92 |
