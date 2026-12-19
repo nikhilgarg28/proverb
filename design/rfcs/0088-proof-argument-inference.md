@@ -6,12 +6,13 @@
 
 ## Summary
 
-A call of a logic fn may leave out its type parameters and its logical
-parameters. The compiler finds them from the arguments: from their types, as
-for any generic call, and from each proof argument's proposition, which is
-matched against the parameter's proposition as written. The matching is
-first-order. The two propositions are compared constructor by constructor,
-no definition is unfolded and no search runs.
+A call of a logic fn may leave out type and logical generic arguments that
+its proof arguments determine. The type checker finds them, by matching each
+proof parameter's proposition against the argument's proposition as
+written. The matching is first-order and syntactic, on the resolved source:
+the two propositions are compared part by part, no definition is unfolded
+and nothing is searched. What it finds is passed on as if it were written
+in the call.
 
 ```
 pub logic fn exact<T: ExactEquiv, a: T, b: T>(h: @(a == b)) -> @(a === b) { .. }
@@ -21,28 +22,40 @@ logic fn f(x: Point, y: Point, h: @(x == y)) -> @(x === y) {
 }
 ```
 
-Elaboration already finds a left-out *logical* parameter this way, but no
-rule states it. It also finds a *type* parameter fixed only by a proof, but
-only after type checking has finished. At that point a bound on that type
-(`T: ExactEquiv`) has no implementation selected, so the call fails with
-P0300. This RFC:
+Depends on: RFC 0084 (`std::logical::exact`, `gen.std.exact-equiv.helper`)
+for the motivating helper, and RFC 0063 (sealed logic fns), which is why
+matching stops at the written form. Neither is needed for the rule itself.
 
-1. states the inference as a rule (`logic.call.infer`), with its limits
-   (`logic.call.infer.proposition`, `logic.call.infer.agree`);
-2. moves the part that finds *types* into type checking, so a bound on a
-   type found from a proof is resolved and diagnosed like any other bound
-   (P0225 when unmet);
-3. gives the two failures their own errors. A parameter nothing determines
-   is P0281, and proofs that find one parameter as two different terms are
-   P0282. Today both reach the kernel and are reported as P0312, a proof of
-   the wrong proposition.
+Elaboration already finds a left-out *logical* parameter this way, but no
+rule states it, and it matches lowered terms. It also finds a *type*
+parameter fixed only by a proof, but only after type checking has finished.
+At that point a bound on that type (`T: ExactEquiv`) has no implementation
+selected, so the call fails with P0300. This RFC:
+
+1. states the inference as rules (`logic.call.infer`,
+   `logic.call.infer.proposition`, `logic.call.infer.agree`);
+2. moves all of it, types and values, into type checking, on the written
+   propositions. A bound on a type found from a proof is then resolved and
+   diagnosed like any other bound (P0225 when unmet), and elaboration's
+   matching for calls goes away;
+3. treats a disagreement between two places that find one parameter as an
+   equality obligation at the call, as `fn.contract.determined` and
+   `perm.index-eq` already do for permission indices, and gives a
+   parameter that nothing determines its own error, P0281.
 
 Accepting authorizes these rules and their build. The examples below were
 run against the RFC 0084 build branch (`claude/rfc0084-build-members`):
-`lemma-values-from-proofs` and `written-argument-wins` already check there.
-`helper-type-from-proof` and `unmet-bound` fail with P0300, which this RFC
-fixes. `disagreeing-proofs` and `written-form-only` are rejected with P0312
-today and will be rejected with the new codes.
+
+- `lemma-values-from-proofs`, `call-in-proposition` and
+  `written-argument-wins` check there already.
+- `helper-type-from-proof`, `rewrite-helper` and `unmet-bound` stop there
+  with P0300 (no implementation selected), and `hole-argument-finds-nothing`
+  with P0300 (a logical argument not determined).
+- `partly-written` is P0201 there (a short generic list without defaults).
+- `agreeing-by-fact` is P0312 there, and is accepted under `logic.call.infer.agree`.
+- `disagreeing-proofs` and `written-and-found-differ` are P0312 there and
+  stay P0312, now for the agreement hole. `written-form-only` is P0312 there
+  and becomes P0281.
 
 ## Motivation
 
@@ -61,86 +74,106 @@ Today this is P0300. `T` appears in `exact`'s signature only in its logical
 parameters' types and in `h`'s proposition. The type checker treats every
 proof type as the same type (`Kind::Proof`), so it learns nothing from `h`.
 It leaves `T` open and selects no implementation of `ExactEquiv`, and
-elaboration then finds `T = T` from the proposition with no witness to pass.
+elaboration then finds `T` from the proposition with no witness to pass.
 The workaround is `exact<T, a, b>(h)`, which names three things the proof
 already says.
 
-The same pattern recurs for any helper over a generic proposition: std's
-lemma library (`std::logical::or_left(h)` and its kin), user lemmas that
-take their values as logical generic parameters, and RFC 0084's own
-`exact`.
+The same pattern recurs for any helper over a generic proposition: the
+equality lemmas of `logic.eq.use` (`sym<A, x, y>(e)`, `trans`, `subst`),
+which already rely on this inference without a rule, std's lemma library
+(`std::logical::or_left(h)` and its kin), and user lemmas that take their
+values as logical generic parameters.
 
 ## Design
 
-### Where a proof argument's proposition comes from
+### Which parameters, and in what order
 
-An argument passed for a parameter of type `@(P)` has a proposition `Q`
-known at the call when it is one of these:
+The rule covers the type and logical generic parameters of a logic fn
+called anywhere: in a logic body, or in a proof position of a runtime body.
+Ordinary value parameters are not covered (Q3). Each parameter takes, in
+order:
 
-- a local, parameter or field declared with type `@(Q)`;
-- a fact name bound by a condition (`if h: c`, a `match` arm's name, a
-  loop's `gives`), whose proposition is the condition;
-- a call of a logic fn whose result is `@(R)`, with `Q` being `R` at that
-  call's arguments;
-- `prove!(Q)`, or a block whose last expression is one of these.
+1. the argument written for it. A written list may stop early, as in
+   `exact<Nat>(h)`, and the parameters after it are left out. A parameter
+   inherited from a qualified path, as `T` in `T::symm(..)`, is written;
+2. what the proof arguments find for it;
+3. its default (`gen.param.default`). Today a list that stops early needs
+   defaults for the rest; under this rule the rest may also be found.
 
-A `_` argument has no proposition of its own. It is the proof that search
-finds for the parameter's proposition once the parameters are known, as
-today (`elab.hole`). It contributes nothing to inference.
+The type the call is expected to have is not a source. Matching against it
+would make a call's meaning depend on where it stands, and `rewrite` and
+`let` already let a user say the type.
+
+A logical parameter with none of the three is P0281 in a logic body. In a
+runtime body a logic call with such a parameter is handled as today (the
+call is written at the type its position wants and search fills the
+parameter). This RFC neither states nor changes that, and the issue lists
+it as a follow-up.
+
+### Stated propositions
+
+A proof argument contributes when it has a *stated proposition*, one that
+the type checker can read without computing anything:
+
+- a local, parameter or field declared `@(Q)`;
+- a fact name, whose proposition is its condition (`if h: c`, a named
+  `match` arm) or the `gives` it names;
+- a call of a logic fn whose result is `@(R)`, taken at that call's
+  arguments, including generic arguments this rule found for it;
+- `prove!(Q)`;
+- a block whose last expression is one of these.
+
+Anything else contributes nothing. That includes `_`, `unfold!(..)`, a
+`match` or `if` expression, an `Arm(..) @ p` construction, a closure and a
+cast. Such an argument is still checked against its parameter once the
+parameters are known, exactly as today. A `_` argument is searched for only
+then, so `chain(_, q)` finds `b` and `c` from `q`, and `a` must be written.
 
 ### Matching
 
-For each proof argument with a known `Q`, in order, the compiler matches
-`P` (the parameter's proposition, the callee's parameters still unknown)
-against `Q`. A left-out parameter `v` met in `P` is found as the subterm of
-`Q` at the same position. Matching walks the two written terms in step:
+For each proof argument with a stated `Q`, from left to right, the type
+checker matches `P`, the parameter's proposition with the parameters still
+unknown, against `Q`. Both are the source terms with names resolved, the
+same trees the type checker already checks. Matching walks them in step:
 
-- An operator, a call of the same logic fn, a constructor, a field access, a
-  literal or a quantifier matches one of the same kind and name, argument by
-  argument.
-- A parameter already found must meet a term equal to what it was found as.
-  Equality here is the written term, compared after names are resolved.
-- Anything else ends the match at that position without finding anything.
-  That includes a definition that would need unfolding, a different
-  operator, or a `rewrite` in force.
+- An operator, a call of the same fn, a constructor, a field access, a
+  literal and a quantifier each match one of the same kind and name, part
+  by part. `==` matches `==` whatever the type, so `a == b` at `T` meets
+  `x == y` at `Nat`, although the two lower to different Core terms.
+- A variable bound by a quantifier in `P` matches the one at the same
+  place in `Q`.
+- A parameter `v` met in `P` is found as the term `t` at the same place in
+  `Q`, unless `t` mentions a variable bound inside `Q`. A type parameter is
+  then found by unifying `v`'s type with `t`'s, by the type checker's
+  ordinary unification and with no conversion in between. A logical
+  parameter is found as `t` itself.
+- Anything else ends the match at that place and finds nothing there. That
+  includes a definition that would need unfolding, a different operator, and
+  a `rewrite` in force.
 
-A type parameter is found from the types of what matched. When `a: T` is
-found as `x` and `x: Point`, then `T = Point`, by the type checker's
-ordinary unification. A logical parameter is found as the term itself, by
-elaboration, which already does this (`first_order_match` in
-`crates/elab/src/from_typed/logic.rs`).
+A found logical value is recorded as the call's generic argument, as a
+written one is (`types.param.index` already lets the type checker hold a
+term there: a numeral, a local, a parameter or any argument node). The
+call then proceeds as if the value were written, with the conversions a
+written argument would get. For example a `Nat` term found for an `Int`
+parameter is that `Int`, as at any call. Once the types are found, the
+call's bounds are resolved as for any generic call. An unmet bound is
+P0225.
 
-Written arguments come first. A parameter given in `exact<Nat, x, y>(h)` is
-not found again: it is substituted into `P` before matching, and a
-disagreement then is the ordinary mismatch of `h` against its parameter
-(P0312, as today).
+The proposition stays outside type identity (`types.logical`). Two proof
+types still unify with each other. The stated proposition is side
+information that the type checker keeps for each proof-typed local and
+call, and it is only read here.
 
-### What the type checker does
+### Agreement
 
-The type checker already unifies each argument's type with its parameter's.
-For a proof parameter it now also walks `P` and `Q` as above, using only
-their types. At each position where `P` has a logical parameter `v: V` and
-`Q` has a subterm `t: U`, it unifies `V` with `U`. It doesn't need the
-terms' values, so the proposition still stays outside type identity
-(`types.logical`), and two proof types still agree with each other. Once
-the type parameters are found, the call's bounds are resolved as for any
-generic call. An unmet bound is P0225, and a type parameter still open is
-the existing "cannot infer" path.
-
-### What elaboration does
-
-Elaboration keeps its matching for logical parameters, against the
-lowered propositions, and adds two diagnostics:
-
-- **P0281:** a left-out logical parameter that no argument determines, in
-  a logic body (in a runtime body it stays a hole for search, as today).
-  The message names the parameter and the proof arguments whose
-  propositions did not mention it at a matching position.
-- **P0282:** a parameter found as two different terms (`logic.call.infer.agree`).
-  The message names the parameter, the two terms, and the arguments they
-  came from.
-
-### Examples
+Where a parameter is found at more than one place, or is written and also
+met in a proof argument's proposition, the first value stands: the written
+one, else the one from the leftmost proof argument. That each other place
+agrees with it is an obligation at the call, discharged as a hole. This is
+what `fn.contract.determined` does when a call fixes a permission's index
+twice, and what `perm.index-eq` does for a passed permission. The proof
+argument is then checked against its parameter along those equalities.
 
 ```
 logic fn chain<a: Int, b: Int, c: Int>(h1: @(a < b), h2: @(b < c)) -> @(a < c) { _ }
@@ -148,58 +181,118 @@ logic fn chain<a: Int, b: Int, c: Int>(h1: @(a < b), h2: @(b < c)) -> @(a < c) {
 logic fn ok(x: Int, y: Int, z: Int, p: @(x < y), q: @(y < z)) -> @(x < z) {
     chain(p, q)                      // a = x, b = y, c = z
 }
-logic fn clash(w: Int, x: Int, y: Int, z: Int, p: @(w < x), q: @(y < z)) -> @(w < z) {
-    chain(p, q)                      // P0282: `b` is `x` from p and `y` from q
+logic fn via(w: Int, x: Int, y: Int, z: Int, e: @(x === y),
+             p: @(w < x), q: @(y < z)) -> @(w < z) {
+    chain(p, q)                      // b = x; the hole `y === x` is proved by e
 }
+logic fn clash(w: Int, x: Int, y: Int, z: Int, p: @(w < x), q: @(y < z)) -> @(w < z) {
+    chain(p, q)                      // P0312: no fact proves `y === x`
+}
+```
 
+Where the two propositions differ anywhere other than at a parameter's
+place, such as `<` against `<=`, the argument proves the wrong proposition,
+and that is the existing P0312.
+
+### Not determined
+
+```
 logic fn pos(n: Int) -> Prop { 0 < n }
 logic fn widen<a: Int>(h: @(0 < a)) -> @(0 <= a) { _ }
 logic fn hidden(x: Int, p: @(pos(x))) -> @(0 <= x) {
     widen(p)                         // P0281: `pos(x)` is not `0 < _` as written
 }
+logic fn keep<a: Int>(h: @(pos(a))) -> @(pos(a)) { h }
+logic fn shown(x: Int, p: @(pos(x))) -> @(pos(x)) {
+    keep(p)                          // a = x: a call of `pos` meets a call of `pos`
+}
 ```
 
 The fix for `hidden` is `widen<x>(p)`, or a `rewrite` to the unfolding
-before the call.
+before the call. P0281 names the parameter and the proof arguments that
+were matched without mentioning it at a matching place.
+
+### Relation to existing rules
+
+- `fn.contract.determined` says which generic parameters of a function
+  with `needs`/`gives` a call's ordinary argument types determine, counting
+  only places "outside any associated type and any operator". That
+  restriction is about types, whose indices are only variables, named
+  constants and literals (`types.param.index`), so an operator there could
+  not be undone. Here both sides are written terms and an operator is
+  matched as itself, so `a + 1` against `x + 1` finds `a = x`. The two
+  rules share the precedence of written values and the treatment of
+  disagreement.
+- `logic.eq.use` lists lemmas whose calls rely on this inference (`sym(e)`
+  finds `x` and `y` from `e`). This RFC makes that a stated rule.
+- `logic.rewrite.compare` still applies after the parameters are found: a
+  written proof is compared with its parameter along the rewrites in
+  force. Only the finding ignores them.
+
+### What changes in the compiler
+
+- **Type checker** (`crates/types`): keep the stated proposition of each
+  proof-typed local, parameter, field and call result, and run the
+  matching at each logic call with left-out generic arguments. Record
+  found values as the call's generic arguments.
+- **Elaboration** (`crates/elab`): use the recorded arguments, and remove
+  its own matching for calls (`first_order_match` at
+  `from_typed/logic.rs` and `from_typed.rs`). Emit the agreement
+  equalities as holes, and check the argument along them.
+- **Lean model**: the type-checking reference gains the same matching and
+  records found arguments. Its tests plant the mistakes the rules forbid:
+  matching through a definition, taking the later of two values, and
+  finding a term that mentions a bound variable.
 
 ## Rules
 
 | Rule | Examples |
 |---|---|
-| `logic.call.infer` | `litmus/logic-call-infer/helper-type-from-proof.accept.prvb`, `litmus/logic-call-infer/lemma-values-from-proofs.accept.prvb`, `litmus/logic-call-infer/written-argument-wins.accept.prvb`, `litmus/logic-call-infer/unmet-bound.reject.prvb` |
-| `logic.call.infer.proposition` | `litmus/logic-call-infer/written-form-only.reject.prvb` |
-| `logic.call.infer.agree` | `litmus/logic-call-infer/disagreeing-proofs.reject.prvb` |
+| `logic.call.infer` | `litmus/logic-call-infer/helper-type-from-proof.accept.prvb`, `litmus/logic-call-infer/lemma-values-from-proofs.accept.prvb`, `litmus/logic-call-infer/written-argument-wins.accept.prvb`, `litmus/logic-call-infer/partly-written.accept.prvb`, `litmus/logic-call-infer/rewrite-helper.accept.prvb`, `litmus/logic-call-infer/unmet-bound.reject.prvb` |
+| `logic.call.infer.proposition` | `litmus/logic-call-infer/call-in-proposition.accept.prvb`, `litmus/logic-call-infer/written-form-only.reject.prvb`, `litmus/logic-call-infer/hole-argument-finds-nothing.reject.prvb` |
+| `logic.call.infer.agree` | `litmus/logic-call-infer/agreeing-by-fact.accept.prvb`, `litmus/logic-call-infer/disagreeing-proofs.reject.prvb`, `litmus/logic-call-infer/written-and-found-differ.reject.prvb` |
 
 ## Interactions
 
 | Area | Effect |
 |---|---|
-| Types and interfaces | The type checker unifies the types of matched subterms of proof arguments' propositions. Proof types still carry no proposition in type identity. Bounds on types found this way resolve at type checking. |
-| Contracts, logic and proofs | A logic call may omit type and logical generic arguments that its proof arguments determine. Nothing that checks today changes meaning. Matching never unfolds or searches, so which proposition a call proves is fixed by what is written. |
-| Ownership and permissions | None. Permission steps' logical parameters are found the same way. |
+| Types and interfaces | The type checker matches proof arguments' stated propositions and finds type and logical generic arguments from them. The proposition stays out of type identity. Bounds on types found this way resolve at type checking. |
+| Contracts, logic and proofs | A logic call may leave out generic arguments its proof arguments determine. Calls that check today keep their meaning, except that one whose written argument and proof disagree, rejected today with P0312, is accepted if search proves the two agree. Matching never unfolds or searches. |
+| Ownership and permissions | None. A permission is not a proof argument here, and `perm.index-eq` is unchanged. |
 | Erasure and runtime behavior | None: logical parameters and proofs are erased. |
-| Modules, compilation and caching | None. The inference is local to the call. |
+| Modules, compilation and caching | None. The matching is local to the call and reads only signatures. |
 | C interoperability | None. |
-| Diagnostics | New P0281 and P0282, each with a page and a rendered-text test. A call that fails today with P0300 or P0312 for these reasons gets the new code. |
-| Trust model and Lean model | The kernel still checks the elaborated call, so a wrong inference can only cause a rejection, never an unsound acceptance. The Lean model of type checking gains the type-level walk, and its elaboration model already matches logical arguments. |
+| Diagnostics | New P0281, with a page and a rendered-text test. A call that fails today with P0300 or as unsupported for these reasons gets P0281, P0225 or the P0312 of an agreement hole. |
+| Trust model and Lean model | The kernel still checks the elaborated call, so a wrong finding can only cause a rejection, never an unsound acceptance. The Lean model of type checking gains the matching. |
+| Compile time | One walk of two proposition trees per proof argument of a logic call with left-out arguments. Elaboration's matching is removed, so the total work does not grow. |
 
 ## Alternatives
 
+- **Split the work: types in the type checker, values in elaboration.**
+  This was the first draft. The two stages would match different trees:
+  `==` at `Nat` lowers to Core `Eq`, while the callee's `a == b` at `T`
+  lowers to the trait's relation, so the type checker would find `T` and
+  elaboration would then fail to find `a` and `b`. Two matchers would also
+  need to agree on every other form.
+- **Elaboration only.** Elaboration would find types too, and ask the type
+  checker to select an implementation afterwards. That moves part of trait
+  resolution out of the type checker, against the owner's standing rule.
 - **Keep explicit arguments** (`exact<T, a, b>(h)`). This needs no change,
   but it repeats what the proof says, and `rewrite ... using exact(h)`
-  stays P0300 rather than becoming a clear error.
-- **Find types in elaboration** and select the implementation there. That
-  would move impl selection out of the type checker, and the owner's
-  standing rule keeps trait resolution in the type checker.
+  stays P0300.
+- **Disagreement as its own error** instead of an obligation. Simpler to
+  explain, but inconsistent with `fn.contract.determined`, and it rejects
+  calls that a known equality would justify.
 - **Matching up to unfolding** (Lean's definitional unification). It would
   find more parameters, but it costs unfolding at every call, it is less
-  predictable, and it would make the inferred proposition depend on
-  definitions' bodies, which sealing (RFC 0063) hides outside their module.
-- **Proof types carry their proposition** in type identity. The proposition
-  would then be compared by the type checker, but whether two propositions
-  are the same is the kernel's question (`types.logical`). Comparing them
-  here would duplicate the kernel's job and still need unfolding to be
-  complete.
+  predictable, and it would look through bodies that sealing (RFC 0063)
+  hides outside their module.
+- **Proof types carry their proposition** in type identity. Whether two
+  propositions are the same is the kernel's question (`types.logical`), so
+  comparing them in the type checker would duplicate the kernel's job.
+- **Use the expected type as well.** It finds more, but makes a call's
+  meaning depend on its position, which `fn.contract.determined` also
+  refuses ("not from an expected type").
 
 ## Prior art
 
@@ -220,18 +313,24 @@ before the call.
 The decisions are listed in `issues/proof-argument-inference.md`:
 
 - **Q1:** match only as written (recommended) or up to unfolding.
-- **Q2:** new codes P0281/P0282 (recommended) or keep P0312.
+- **Q2:** which stage matches: the type checker, on the written
+  propositions (recommended), the split of the first draft, or elaboration
+  only.
 - **Q3:** whether the same inference may also omit a logic fn's ordinary
   value parameters, so that `T::symm(h)` could stand for
   `T::symm(a, b, h)`. The recommendation is to leave that out of this RFC.
+- **Q4:** a disagreement is an obligation discharged as a hole
+  (recommended, as `fn.contract.determined`), or its own error.
 
 Implementation sequence:
 
-1. Lean model of type checking: the walk that unifies matched subterms'
-   types. Litmus programs and a mutant that drops it.
-2. Rust type checker: the same walk at proof arguments of logic calls.
-3. Elaboration: P0281/P0282 in place of P0312/P0300, with diagnostic pages
-   and rendered-text tests.
+1. Lean model of type checking: stated propositions, the matching, and
+   found arguments. Litmus programs and mutants for the three planted
+   mistakes.
+2. Rust type checker: the same.
+3. Elaboration: use the found arguments, remove its call matching, emit
+   agreement holes, and report P0281, with its page and a rendered-text
+   test.
 4. Verification: the litmus above, `cargo xtask check`,
    `cargo test --workspace`, `cargo xtask lean-compare types` and the Lean
-   suite.
+   suite. Record the litmus marks in the build PR.

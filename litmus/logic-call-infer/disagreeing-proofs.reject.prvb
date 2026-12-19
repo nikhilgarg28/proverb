@@ -1,8 +1,8 @@
-//~ question: Is a call rejected when two proof arguments find one parameter as different terms?
+//~ question: Is a call rejected when two proof arguments find one parameter as terms that nothing proves equal?
 //~ spec: logic.call.infer.agree
 //~ rfc: 0088
 
 logic fn chain<a: Int, b: Int, c: Int>(h1: @(a < b), h2: @(b < c)) -> @(a < c) { _ }
 logic fn use_chain(w: Int, x: Int, y: Int, z: Int, p: @(w < x), q: @(y < z)) -> @(w < z) {
-    chain(p, q) //~ error[P0282]: `b`
+    chain(p, q) //~ error[P0312]: y === x
 }

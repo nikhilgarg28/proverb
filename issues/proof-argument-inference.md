@@ -14,8 +14,13 @@ the RFC 0084 build thread). The questions below remain open.
 | # | Question | Options | Recommendation |
 |---|---|---|---|
 | Q1 | How propositions are compared | as written, first-order, no unfolding; up to unfolding (Lean's definitional unification) | **As written.** It is cheap and predictable, and it doesn't look through sealed bodies (RFC 0063). |
-| Q2 | Errors | new P0281 (not determined) and P0282 (found twice, differently); keep the kernel's P0312 | **New codes.** Each names the parameter and the arguments involved. |
+| Q2 | Which stage matches | type checker, on written propositions; split (types in the type checker, values in elaboration); elaboration only | **Type checker.** One matcher on the source. The split disagrees on `==` and `<` at `Nat`/`Int`, which lower to different Core terms; elaboration only moves trait resolution out of the type checker. **Decided 2026-12-19: type checker** (owner, card). |
 | Q3 | Ordinary value parameters | out of scope; may also be omitted when proofs determine them (`T::symm(h)` for `T::symm(a, b, h)`) | **Out of scope.** That changes call arity, a separate question. |
+| Q4 | Two places find one parameter differently | an obligation at the call, discharged as a hole (as `fn.contract.determined`, `perm.index-eq`); its own error | **Obligation.** Consistent with the existing rules, and accepts calls a known equality justifies. |
+
+Follow-up, not decided here: a logic call in a runtime body whose logical
+parameter nothing determines is today written at the type its position
+wants, for search to fill. No rule states that.
 
 ## Log
 
@@ -23,3 +28,12 @@ the RFC 0084 build thread). The questions below remain open.
 
 The owner agreed to the direction ("yep okay let's do it") and RFC 0088 was
 drafted, with Q1-Q3 open.
+
+The first draft split the work between the type checker (types) and
+elaboration (values) and added P0282 for disagreement. A fresh review found
+17 problems, the main ones being that the two stages match different trees,
+and that P0282 contradicts `fn.contract.determined`. The draft now does all
+matching in the type checker on written propositions (Q2, recommended) and
+treats disagreement as an obligation (Q4). P0282 is withdrawn.
+
+The owner chose the type checker on written propositions (Q2).

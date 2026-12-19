@@ -2,7 +2,7 @@
 //~ spec: logic.call.infer
 //~ rfc: 0088
 
-use std::logical::{ExactEquiv, exact};
+use std::logical::exact;
 logic fn at_nat(x: Nat, y: Nat, h: @(x == y)) -> @(x === y) {
     exact(h)
 }

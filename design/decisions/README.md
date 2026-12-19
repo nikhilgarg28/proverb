@@ -148,6 +148,7 @@ when it is out of date.
 | [A pointer is used only through the built-in `p.via(&g)`/`p.via_mut(&mut g)`; no `*` on `Ptr`](pointers-used-only-through-via.md) | 2026-12-18 06:03Z-06:06Z | `ptr.via`, `place.trait` | D158 |
 | [**Prefer adding knowledge to search over elaboration or Core**; Core's `Lang.pow` removed, search fact `pow(2,n) = pow2(n)`](prefer-knowledge-in-search.md) | 2026-12-12 06:34Z | search | D60 |
 | [Primitive operations take an explicit proof `(a+b) by h`, else search; `+` on non-primitives → `std::ops::Add`](primitive-ops-take-explicit-proof.md) | 2026-12-09 | ch06, 37 | D13 |
+| [The type checker finds a logic call's left-out generic arguments by matching proof arguments' written propositions; elaboration no longer matches calls](proof-argument-inference-in-type-checker.md) | 2026-12-19 16:37Z | `logic.call.infer`, `logic.call.infer.proposition` (RFC 0088, Q2) | — |
 | [A proof argument sees the state at its position (M1-612); a pinned permission stays in L across jumps (M1-613)](proof-argument-sees-state-at-position.md) | 2026-12-16 07:04Z | elab, Core | D110 |
 | [`Proof` class dropped; `Assurance` has `logic fn bound(p) -> Prop`; keep `@p` only](proof-class-dropped-assurance-bound.md) | 2026-12-09 | ch05 | D20 |
 | [An unannotated proof-closure parameter takes its type from the goal's `forall`](proof-closure-parameter-type-from-goal.md) | 2026-12-16 07:34Z | ch05 | D112 |
