@@ -1081,7 +1081,7 @@ impl Fx<'_, '_> {
                 if sig.intrinsic.is_some() {
                     return Err(unsupported("a primitive operation at a type parameter"));
                 }
-                let (closed, out) = self.shared_fn_args(&sig, &types, args)?;
+                let (closed, out) = self.shared_fn_args(sig, &types, args)?;
                 let id = self.shared_callee(g);
                 self.shared_result(&sig.ret, &closed.ret, dest, out, |args| {
                     Value::Call(id, args)
