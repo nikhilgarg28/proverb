@@ -6,22 +6,29 @@
 
 ## Summary
 
-Add a logical trait `std::logical::ExactEquiv: Equiv`. Its one member is
-a proof that, on the type, the type's equivalence `==` and sameness `===`
-are the same relation:
+Add a logical trait `std::logical::ExactEquiv: Equiv` whose one member
+proves that the type's equivalence implies sameness, and give `Equiv` a
+member that names its reflexivity. Together they say that on the type
+`==` and `===` are the same relation. This is Lean's split: `LawfulBEq`
+(`eq_of_beq`) extends `ReflBEq` (`rfl`).
 
 ```
+#[attr(Lang { item: "logic.equiv" })]
+pub trait Equiv: PartialEquiv {
+    logic fn refl(a: Self) -> @(a == a);                 // new member
+}
+
 #[attr(Lang { item: "logic.exact_equiv" })]
 pub trait ExactEquiv: Equiv {
-    logic fn exact(a: Self, b: Self) -> @(a == b <==> a === b);
+    logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b);
 }
 ```
 
-Proof search reads a known fact `a == b` at a type with this evidence as
-the fact `a === b` (and `!(a == b)` as `!(a === b)`), and proves a goal
-`a == b` from a proof of `a === b`. Each such step is an application of
-the member, so every fact search adds this way has a name a user can
-write. `rewrite` is unchanged: it still takes only `===` and `<==>`, and
+Proof search reads a known fact `a == b` at a type with `ExactEquiv`
+evidence as the fact `a === b`, and, through `refl`, proves a goal
+`a == b` at an `Equiv` type from a proof of `a === b`. Each such step is
+an application of a member, so every fact search adds this way has a
+name a user can write. `rewrite` is unchanged: it still takes only `===` and `<==>`, and
 std adds the helper `std::logical::exact(h)` to turn `h: @(a == b)` into
 `@(a === b)` for it.
 
@@ -32,7 +39,8 @@ model derive asks for it on a structural model:
 `#[model(derive(PartialEquiv, Equiv, ExactEquiv))]`. Floats do not
 implement it.
 
-Accepting this RFC authorizes the trait, the search rule
+Accepting this RFC authorizes the trait, the `refl` member of `Equiv`
+(so every `Equiv` implementation proves it), the search rule
 `logic.hole.exact`, the std implementations and the derive. It changes no
 existing decision: `==` still permits no substitution by itself
 (`logic.eq`), and a relation that compares a subset of fields stays a
@@ -80,9 +88,12 @@ proof that needs the values to be the same has to be told so by hand.
 ```
 use std::logical::{PartialEquiv, Equiv, ExactEquiv};
 
-// the law: on this type, == and === are one relation
+pub trait Equiv: PartialEquiv {
+    logic fn refl(a: Self) -> @(a == a);
+}
+// the law: on this type, == implies ===; with refl, they are one relation
 pub trait ExactEquiv: Equiv {
-    logic fn exact(a: Self, b: Self) -> @(a == b <==> a === b);
+    logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b);
 }
 ```
 
@@ -91,10 +102,21 @@ body. It is not a marker the compiler recognizes by the shape of the
 relation. An implementation that cannot prove it is rejected with the
 ordinary error for an unproved goal.
 
-The supertrait is `Equiv`, so that the two relations coincide both ways.
-Its reverse direction, `a === b ==> a == b`, is reflexivity, which
-`Equiv` already promises; the member states both directions so that each
-has a name (`Equiv` has no member that names reflexivity today).
+The supertrait is `Equiv` (decided, D1), so that the two relations
+coincide both ways. The reverse direction, `a === b ==> a == b`, is
+`refl` and substitution. `Equiv` has had no member: its reflexivity was
+promised by the compiler's check of the relation's shape and had no name.
+The new `refl` member names it and makes it a checked proof (D2). The
+same shape check still stands for `PartialEquiv`'s symmetry and
+transitivity; that is left to a later RFC.
+
+Every `Equiv` implementation now writes `refl`. For std's and derived
+relations the body is a hole that evaluation closes; a hand-written one
+is usually the same:
+
+```
+impl Equiv for Rec { logic fn refl(a: Rec) -> @(a == a) { _ } }
+```
 
 ```
 // accept: a structural relation on exact fields
@@ -105,9 +127,9 @@ struct P { x: Nat, y: Nat }
 #[derive(Logical, Copy)]
 struct Rec { key: Nat, note: Nat }
 impl PartialEquiv for Rec { logic fn equiv(a: Rec, b: Rec) -> Prop { a.key === b.key } }
-impl Equiv for Rec {}
+impl Equiv for Rec { logic fn refl(a: Rec) -> @(a == a) { _ } }
 impl ExactEquiv for Rec {
-    logic fn exact(a: Rec, b: Rec) -> @(a == b <==> a === b) { _ }   // P0312
+    logic fn exact(a: Rec, b: Rec, h: @(a == b)) -> @(a === b) { _ }   // P0312
 }
 ```
 
@@ -115,23 +137,29 @@ impl ExactEquiv for Rec {
 
 The standing rule is that knowledge the compiler can use goes into
 search as built-in reading rules over the facts, not as lemmas search
-looks up. This RFC adds one rule to the fact reading of
-`logic.hole.fact`. Let `T` be a type with `ExactEquiv` evidence at the
-hole: a concrete implementation found by the trait solver, or a bound
-in scope (directly or through a supertrait).
+looks up. This RFC adds four rules to the fact reading of `logic.hole.fact`.
+Evidence for a trait at a type `T` means a concrete implementation found
+by the trait solver, or a bound in scope (directly or through a
+supertrait).
 
-1. A fact `a == b` at `T` is also the fact `a === b`, by
-   `T::exact(a, b)`'s left-to-right half. The new fact is read again
-   like any other, so an equation between constructor values gives its
-   fields' equations (`logic.hole.fact`) and `linear` sees equal atoms.
-2. A fact `!(a == b)` at `T` is also the fact `!(a === b)`. (The
-   converse, `!(a === b)` from `!(a == b)`, is already a consequence of
-   `Equiv` and is not part of this RFC.)
-3. A goal `a == b` at `T` is also proved by a proof of the goal
-   `a === b`, through the right-to-left half.
+At a type `T` with `ExactEquiv` evidence:
 
-Each rule is applied once per fact or goal: rule 1 produces a `===`
-fact, which none of the rules reads again, so they cannot loop. The
+1. A fact `a == b` is also the fact `a === b`, by `T::exact(a, b, h)`.
+   The new fact is read again like any other, so an equation between
+   constructor values gives its fields' equations (`logic.hole.fact`)
+   and `linear` sees equal atoms.
+2. A fact `!(a === b)` is also the fact `!(a == b)` (by `exact`, the
+   contrapositive).
+
+At a type `T` with `Equiv` evidence (so also at every exact type):
+
+3. A goal `a == b` is also proved by a proof of the goal `a === b`, by
+   substituting along it in `T::refl(a)`.
+4. A fact `!(a == b)` is also the fact `!(a === b)` (by `refl`, the
+   contrapositive).
+
+Each rule is applied once per fact or goal: a fact or goal a rule
+produces is not read by these rules again, so they cannot loop. The
 evidence lookup is one solver query per type, cached like every other.
 A `==` at a type without the evidence is read as today.
 
@@ -173,6 +201,9 @@ logic fn use_it<T: ExactEquiv>(a: T, b: T, p: T -> Prop,
 
 ### Which std types implement it
 
+Every std `Equiv` implementation gains its `refl` body, a hole.
+
+
 | Type | Implements | Why |
 |---|---|---|
 | `Nat`, `Int`, `bool` | yes | their `==` is kernel equality |
@@ -209,6 +240,7 @@ fn same<T: Eq>(a: &T, b: &T) -> (r: bool)
 
 | Rule | Examples |
 |---|---|
+| `gen.std.logical.refl` | `litmus/gen-exact-equiv/refl-missing.reject.prvb`, `litmus/gen-exact-equiv/refl-written.accept.prvb`, `litmus/gen-exact-equiv/goal-equiv.accept.prvb` |
 | `gen.std.exact-equiv` | `litmus/gen-exact-equiv/key-only.reject.prvb`, `litmus/gen-exact-equiv/struct-derive.accept.prvb`, `litmus/gen-exact-equiv/float-not-exact.reject.prvb` |
 | `logic.hole.exact` | `litmus/gen-exact-equiv/tuple-fact.accept.prvb`, `litmus/gen-exact-equiv/generic-bound.accept.prvb`, `litmus/gen-exact-equiv/generic-equiv-only.reject.prvb`, `litmus/gen-exact-equiv/goal-equiv.accept.prvb`, `litmus/gen-exact-equiv/runtime-branch.accept.prvb` |
 | `gen.std.exact-equiv.helper` | `litmus/gen-exact-equiv/rewrite-helper.accept.prvb`, `litmus/gen-exact-equiv/rewrite-equiv.reject.prvb` |
@@ -234,12 +266,13 @@ fn same<T: Eq>(a: &T, b: &T) -> (r: bool)
   #253). The compiler would accept `impl ExactEquiv for T {}` when it
   recognizes the relation as structural. That is a second, syntactic
   checker beside the kernel, and the fact it adds has no name.
-- **Only one direction** (`a == b ==> a === b`), with reflexivity taken
-  from `Equiv`. Smaller, but `Equiv`'s reflexivity is not nameable today,
-  so goal rule 3 would rest on something users cannot write.
-- **Supertrait `PartialEquiv`.** Allows exact relations that are not
-  reflexive; no real type wants one (floats fail on `±0` anyway), and
-  then `==` and `===` would not coincide.
+- **One `<==>` member on `ExactEquiv`**, leaving `Equiv` without
+  members. Fewer changes, but `Equiv`'s reflexivity stays unnamed, and
+  rules 3 and 4 would not apply at types that are only `Equiv`. (D2:
+  owner chose Lean's split instead.)
+- **Supertrait `PartialEquiv`.** Strictly more general: admits exact
+  relations that are not reflexive. No std type needs that (floats fail
+  on `±0` anyway), and Lean has no such class. (D1: owner chose `Equiv`.)
 - **Let `rewrite` take `==` at exact types.** Saves writing `exact(..)`,
   at the cost of a second meaning for `rewrite`.
 - **Keep today's design.** Users pass `@(a == b ==> a === b)` by hand.
@@ -248,9 +281,13 @@ fn same<T: Eq>(a: &T, b: &T) -> (r: bool)
 
 Rust's `Eq` and `StructuralPartialEq` (the latter gates constant
 patterns on derived structural equality) say nothing usable in proofs.
-Lean's `DecidableEq`/`LawfulBEq` is the closest: `LawfulBEq` states
-`(a == b) = true → a = b` and `a == a`, and simp uses it to turn `==`
-into `=`. This RFC is the same idea, with the relation in `Prop`.
+Lean 4 core is the model followed here. Its `==` is `BEq`, a `Bool`
+function. `ReflBEq` has the member `rfl : a == a`; `LawfulBEq extends
+ReflBEq` adds `eq_of_beq : a == b → a = b`; `PartialEquivBEq` (`symm`,
+`trans`) and `EquivBEq extends PartialEquivBEq, ReflBEq` sit beside them
+(`src/Init/Core.lean`, `src/Init/Data/BEq.lean`). Lean's simplifier
+uses `LawfulBEq` to turn `==` into `=`. This RFC is the same structure,
+with the relation in `Prop`.
 
 ## Unresolved questions
 
