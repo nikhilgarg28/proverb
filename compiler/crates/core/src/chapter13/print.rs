@@ -431,7 +431,9 @@ pub fn operand(st: &Store, o: &Operand) -> String {
         Operand::Copy { p } => format!("copy {}", place(st, p)),
         Operand::Move { p } => format!("move {}", place(st, p)),
         Operand::Const { c } => constant(c),
-        Operand::FnAddr { g, types, indices } => format!(
+        Operand::FnAddr {
+            g, types, indices, ..
+        } => format!(
             "fn {g}{}",
             generics(
                 types.iter().map(|x| ty(st, x)).collect(),

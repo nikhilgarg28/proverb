@@ -37,9 +37,21 @@ def constFn (n : Int) : Sg × S := ({ params := [], ret := .owned u32 }, .ret (i
 /-- `impl Named for u8 { fn id() -> u32 { 10 } }`, `impl Named for u64
 { .. 20 }`, `impl Other for u8 { .. 30 }`. -/
 def impls : List Impl :=
-  [{ ty := u8, trait := "Named", witness := KernelLitmus.star, members := [("id", "u8_id")] },
-   { ty := u64, trait := "Named", witness := KernelLitmus.star, members := [("id", "u64_id")] },
-   { ty := u8, trait := "Other", witness := KernelLitmus.star, members := [("other", "u8_other")] }]
+  [{ name := "named_u8", ty := u8, trait := "Named", witness := KernelLitmus.star, members := [("id", "u8_id")] },
+   { name := "named_u64", ty := u64, trait := "Named", witness := KernelLitmus.star, members := [("id", "u64_id")] },
+   { name := "other_u8", ty := u8, trait := "Other", witness := KernelLitmus.star, members := [("other", "u8_other")] }]
+
+/-- The evidence for `t: Named` (`core.check.evidence`): the first bound at
+a type parameter, opened ones included, else the implementation for `u8`
+or for `u64`. -/
+def namedEv : Ty → Ev
+  | .param a => .bound (.param a) 0 []
+  | .int 8 false false => .impl "named_u8" [] [] []
+  | _ => .impl "named_u64" [] [] []
+
+/-- `f::<t>()` for a function bounded `T: Named`, with its evidence. -/
+def callNamed (f : String) (t : Ty) : RVal KTm KTy :=
+  .call { callee := .fn f, types := [t], evidence := [namedEv t] } [] [] [] []
 
 /-- `#[derive(Phantom)] struct Token { _seal: () }`, declared `!Discard`,
 and the plain Phantom `Coin`: values with no run-time representation, as
@@ -75,7 +87,7 @@ def build (x : String) (T : Ty) (C : Ty) (n : Int) (rest : S) : S :=
 
 /-- `var a: u32; a := I::m<S>();` -/
 def member (a I m : String) (recv : Ty) (rest : S) : S :=
-  .var a u32 (.assign (loc a) (.call { callee := .member I [recv] m } [] [] [] []) rest)
+  .var a u32 (.assign (loc a) (.call { callee := .member I [recv] m, evidence := [.bound recv 0 []] } [] [] [] []) rest)
 
 /-- `var r: u32; r := add(a, b);` -/
 def add (r a b : String) (rest : S) : S :=
@@ -112,7 +124,7 @@ def wrapBody : S := build "v" named (.param "T") 1 <| ret "v"
 
 /-- `fn outer<T: Named>() -> Any<|S: Named| u32> { wrap::<T>() }` -/
 def outerBody : S :=
-  .var "v" named <| .assign (loc "v") (call "wrap" [.param "T"] []) <| ret "v"
+  .var "v" named <| .assign (loc "v") (callNamed "wrap" (.param "T")) <| ret "v"
 
 /-- The kernel's type of `Any<|S: Named| u32>` (`core.any.kernel`): the
 constant of its skeleton at `u32`'s snapshot type. -/
@@ -227,7 +239,7 @@ def cases : List Case := [
   { name := "a Closed type parameter hidden as a witness, the function called at a closed type"
     fns := [("wrap", wrapSig true, wrapBody)]
     body :=
-      .var "v" named <| .assign (loc "v") (call "wrap" [u64] []) <|
+      .var "v" named <| .assign (loc "v") (callNamed "wrap" (u64)) <|
       .openAny (loc "v") named ["S"] [] <|
         member "a" "Named" "id" (.param "S") <|
         .pack (loc "v") [] <| ret "a"
@@ -241,7 +253,7 @@ def cases : List Case := [
     body :=
       build "v" named u8 1 <|
       .openAny (loc "v") named ["S"] [] <|
-        .var "w" named <| .assign (loc "w") (call "wrap" [.param "S"] []) <|
+        .var "w" named <| .assign (loc "w") (callNamed "wrap" (.param "S")) <|
         .pack (loc "v") [] <| .ret (int 0 32 false) []
     expect := "core.any.witness" },
   { name := "a type parameter that is not Closed given for a Closed parameter"
@@ -251,7 +263,7 @@ def cases : List Case := [
   { name := "a Closed type parameter given for a Closed parameter"
     fns := [("wrap", wrapSig true, wrapBody), ("outer", wrapSig true, outerBody)]
     body :=
-      .var "v" named <| .assign (loc "v") (call "outer" [u8] []) <|
+      .var "v" named <| .assign (loc "v") (callNamed "outer" (u8)) <|
       .openAny (loc "v") named ["S"] [] <|
         member "a" "Named" "id" (.param "S") <|
         .pack (loc "v") [] <| ret "a"
@@ -359,7 +371,7 @@ def cases : List Case := [
     body := build "v" named u8 1 <|
       .openAny (loc "v") named ["S"] [] <| member "a" "Other" "other" (.param "S") <|
         .pack (loc "v") [] <| ret "a"
-    expect := "core.check.trait" }]
+    expect := "core.check.evidence" }]
 
 /-- Each case as a program whose `main` returns `u32`. -/
 def program (P : Program) (t : Case) : Program :=

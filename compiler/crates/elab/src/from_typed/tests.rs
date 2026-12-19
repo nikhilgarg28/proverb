@@ -1961,9 +1961,18 @@ fn a_trait_and_its_implementation_reach_core() {
             place: Box::new(place),
         },
     );
+    let me = b.path("app::impl#1");
     let mut call = b.call("app::Size::size", i32, vec![arg]);
     if let K::Call { callee, .. } = &mut call.kind {
         callee.types = vec![point];
+        // the type checker's choice, which elaboration writes as evidence
+        // (`elab.evidence`)
+        callee.impls = vec![t::ImplRef::Impl {
+            path: me,
+            args: vec![],
+            indices: vec![],
+            impls: vec![],
+        }];
     }
     let body = b.block(i32, vec![], Some(call));
     decls.push(b.func("app::use_it", vec![(p, t::Mode::Val)], i32, body));

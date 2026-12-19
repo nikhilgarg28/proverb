@@ -2160,6 +2160,8 @@ pub(crate) fn lower_thunk(
         },
         types: vec![],
         indices: vec![],
+        // erasure selects members by type (RFC 0089 stage 6 moves it to evidence)
+        evidence: vec![],
     };
     let Some((g, types, impl_sig)) = fx.target(&target)? else {
         return Err(unsupported(
@@ -2369,6 +2371,8 @@ fn lower_generic_thunk(
         },
         types: own,
         indices: vec![],
+        // erasure selects members by type (RFC 0089 stage 6 moves it to evidence)
+        evidence: vec![],
     };
     let Some((g, types, _)) = fx.target(&target)? else {
         return Err(unsupported(
@@ -2379,6 +2383,8 @@ fn lower_generic_thunk(
         callee: Callee::Fn { g },
         types,
         indices: vec![],
+        // erasure selects members by type (RFC 0089 stage 6 moves it to evidence)
+        evidence: vec![],
     };
     let args: Vec<CArg> = sig
         .params

@@ -1,0 +1,191 @@
+//! The evidence elaboration writes for each requirement the type checker
+//! met (`elab.evidence`, RFC 0089): which implementation, at which type
+//! arguments, or which bound in scope through which supertraits. Core
+//! checks it by substitution and equality and selects nothing
+//! (`core.check.evidence`).
+
+use super::{MODEL, R, Types, unsupported};
+use proverb_core::chapter13 as c;
+use proverb_store::terms::Store;
+use proverb_typed as t;
+
+impl Types<'_> {
+    /// The evidence for a requirement the type checker met as `r`: an
+    /// implementation by its path, at its type arguments and its opaque
+    /// indices, with the evidence of its own bounds; or a bound in scope.
+    /// What the compiler provides (`ImplRef::Builtin`) has no evidence in
+    /// Core, and a requirement Core sees is not met that way here.
+    pub(super) fn evidence(&self, st: &mut Store, node: t::NodeId, r: &t::ImplRef) -> R<c::Ev> {
+        match r {
+            t::ImplRef::Impl {
+                path,
+                args,
+                indices,
+                impls,
+            } => {
+                let name = self.d.path_of(*path).to_string();
+                let types = self.tys(st, node, args)?;
+                let indices = self.index_ids(st, node, indices)?;
+                let reqs = self.evidence_for_bounds(st, node, &name, impls)?;
+                Ok(c::Ev::Impl {
+                    name,
+                    types,
+                    indices,
+                    reqs,
+                })
+            }
+            t::ImplRef::Bound(by, ty) => {
+                let recv = self.ty(st, node, *ty)?;
+                let Some((k, via)) = self.bound_path(st, node, *ty, by)? else {
+                    return unsupported(node, "a requirement met by a bound not in scope here");
+                };
+                Ok(c::Ev::Bound { recv, k, via })
+            }
+            t::ImplRef::Builtin { .. } => {
+                unsupported(node, "a bound met by a class the compiler provides")
+            }
+        }
+    }
+
+    /// The evidence for each bound Core sees of the type parameters of the
+    /// function or implementation at `path`, from what the type checker met
+    /// each of its bounds with, in order: a `Model` bound is the type's
+    /// structure, and Core sees none.
+    pub(super) fn evidence_for_bounds(
+        &self,
+        st: &mut Store,
+        node: t::NodeId,
+        path: &str,
+        impls: &[t::ImplRef],
+    ) -> R<Vec<c::Ev>> {
+        let bounds = self.env.bound_traits.get(path);
+        let mut met = impls.iter();
+        let mut out = vec![];
+        for tr in bounds.iter().flat_map(|ps| ps.iter().flatten()) {
+            let Some(r) = met.next() else {
+                return unsupported(node, "a call that meets fewer bounds than its callee has");
+            };
+            if tr != MODEL {
+                out.push(self.evidence(st, node, r)?);
+            }
+        }
+        Ok(out)
+    }
+
+    /// The evidence of a call: for a trait member, the receiver's first,
+    /// then that of each bound of the member's own type parameters, after
+    /// the trait's (`Target.evidence`); for a function, each of its bounds'.
+    pub(super) fn call_evidence(
+        &self,
+        st: &mut Store,
+        node: t::NodeId,
+        callee: &t::Callee,
+        trait_arity: Option<usize>,
+    ) -> R<Vec<c::Ev>> {
+        let path = self.d.path_of(callee.item);
+        let Some(arity) = trait_arity else {
+            return self.evidence_for_bounds(st, node, path, &callee.impls);
+        };
+        let Some(bounds) = self.env.bound_traits.get(path) else {
+            return unsupported(node, "a trait member call without its receiver's bound");
+        };
+        let mut met = callee.impls.iter();
+        let mut out = vec![];
+        for (i, q) in bounds.iter().enumerate() {
+            for tr in q {
+                let Some(r) = met.next() else {
+                    return unsupported(node, "a call that meets fewer bounds than its callee has");
+                };
+                // the receiver's `Self: I` first; the trait's other
+                // parameters have no bounds Core sees; then the member's own
+                if (i == 0 || i >= arity) && tr != MODEL {
+                    out.push(self.evidence(st, node, r)?);
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Which bound in scope meets `by` at `ty`, as Core numbers it: the
+    /// position among the bounds Core sees of the type parameter `ty` (or
+    /// of the associated type `ty` of one, among those its trait declares
+    /// on it), and the supertraits from that bound's trait to `by`'s, each
+    /// by its position among its trait's supertraits; the shortest path,
+    /// the first bound with one.
+    fn bound_path(
+        &self,
+        st: &mut Store,
+        node: t::NodeId,
+        ty: t::TyId,
+        by: &t::TraitRef,
+    ) -> R<Option<(usize, Vec<usize>)>> {
+        let want = self.d.path_of(by.r#trait);
+        // the traits of the bounds the receiver has, as Core lists them
+        let declared: Vec<(String, Option<&[t::TyId]>)> = match self.d.ty(ty) {
+            t::Ty::Param(a) => {
+                let Some(q) = self.scope_params().iter().find(|q| q.name == *a) else {
+                    return Ok(None);
+                };
+                q.bounds
+                    .iter()
+                    .filter(|b| self.d.path_of(b.r#trait) != MODEL)
+                    .map(|b| (self.d.path_of(b.r#trait).to_string(), Some(&b.args[..])))
+                    .collect()
+            }
+            t::Ty::Assoc {
+                r#trait,
+                name,
+                args,
+                ..
+            } if matches!(args.first().map(|a| self.d.ty(*a)), Some(t::Ty::Param(_))) => self
+                .env
+                .assoc_bounds
+                .get(self.d.path_of(*r#trait))
+                .into_iter()
+                .flatten()
+                .filter(|(n, _)| n == name)
+                .map(|(_, tr)| (tr.clone(), None))
+                .collect(),
+            _ => return Ok(None),
+        };
+        // a declared bound of the trait at the same arguments first
+        let wanted = self.tys(st, node, &by.args)?;
+        for (k, (tr, args)) in declared.iter().enumerate() {
+            if tr == want
+                && let Some(args) = args
+                && self.tys(st, node, args)? == wanted
+            {
+                return Ok(Some((k, vec![])));
+            }
+        }
+        // else the shortest path through supertraits
+        let mut todo: std::collections::VecDeque<(usize, String, Vec<usize>)> = declared
+            .iter()
+            .enumerate()
+            .map(|(k, (tr, _))| (k, tr.clone(), vec![]))
+            .collect();
+        let mut seen: Vec<(usize, String)> = vec![];
+        while let Some((k, tr, via)) = todo.pop_front() {
+            if tr == want {
+                return Ok(Some((k, via)));
+            }
+            if seen.contains(&(k, tr.clone())) {
+                continue;
+            }
+            seen.push((k, tr.clone()));
+            for (j, s) in self
+                .env
+                .supertraits
+                .get(&tr)
+                .into_iter()
+                .flatten()
+                .enumerate()
+            {
+                let mut next = via.clone();
+                next.push(j);
+                todo.push_back((k, s.clone(), next));
+            }
+        }
+        Ok(None)
+    }
+}

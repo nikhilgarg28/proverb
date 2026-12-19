@@ -666,6 +666,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 .collect(),
             terms: vec![],
             params: fs.type_params.clone(),
+            evidence: vec![],
         };
         let mut indices = vec![];
         for (k, t) in f.indices.iter().enumerate() {
@@ -1170,6 +1171,41 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             Rule::CheckCall,
             "the number of type arguments differs"
         );
+        // `SelfProved`
+        if let super::Callee::Member {
+            r#trait,
+            args,
+            indices,
+            ..
+        } = &f.callee
+        {
+            let Some((recv, rest)) = args.split_first() else {
+                fail!(Rule::CheckTrait, "a member call names no receiver")
+            };
+            let Some(e) = f.evidence.first() else {
+                fail!(
+                    Rule::CheckEvidence,
+                    "a member call has no evidence for its receiver"
+                )
+            };
+            let b = super::Bound {
+                r#trait: r#trait.clone(),
+                args: rest.to_vec(),
+                indices: indices.clone(),
+                bindings: vec![],
+            };
+            need!(
+                self.k.impls().check_evidence(self.st, e, recv, &b),
+                Rule::CheckEvidence,
+                "the evidence for a member call's receiver does not prove its trait"
+            );
+        }
+        let own = f.own_evidence();
+        need!(
+            own.len() == type_params.iter().map(|q| q.bounds.len()).sum::<usize>(),
+            Rule::CheckEvidence,
+            "a call gives the wrong number of pieces of evidence"
+        );
         let sigma: Vec<(String, Ty)> = type_params
             .iter()
             .map(|q| q.name.clone())
@@ -1179,20 +1215,24 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             types: sigma,
             terms: vec![],
             params: type_params.to_vec(),
+            evidence: super::kernel::evidence_for(type_params, own),
         };
         let inst = self.indices(l, inst, &f.indices, generic)?;
         // a bound's indices may name the logical parameters, so it is read
-        // under the whole instantiation (`Logic.substBound`)
+        // under the whole instantiation (`Logic.substBound`); each bound
+        // holds by its evidence
+        let reqs: Vec<(&Ty, &super::Bound)> = type_params
+            .iter()
+            .zip(&f.types)
+            .flat_map(|(q, t)| q.bounds.iter().map(move |b| (t, b)))
+            .collect();
         need!(
-            type_params
-                .iter()
-                .zip(&f.types)
-                .all(|(q, t)| q.bounds.iter().all(|b| {
-                    let b = self.k.subst_bound(self.st, &inst, b);
-                    self.k.meets(self.st, t, &b)
-                })),
-            Rule::CheckTrait,
-            "a type argument does not meet its bound"
+            reqs.iter().zip(own).all(|((t, b), e)| {
+                let b = self.k.subst_bound(self.st, &inst, b);
+                self.k.impls().check_evidence(self.st, e, t, &b)
+            }),
+            Rule::CheckEvidence,
+            "the evidence for a type argument's bound does not prove it"
         );
         need!(
             type_params
@@ -1269,6 +1309,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 })
                 .collect(),
             params: vec![],
+            evidence: vec![],
         }
     }
 
@@ -1511,8 +1552,14 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 );
                 Ok((t, k.const_(self.st, c), s.clone()))
             }
-            Operand::FnAddr { g, types, indices } => {
-                let Some(sig) = k.sig(self.st, &super::Callee::Fn { g: g.clone() }) else {
+            Operand::FnAddr {
+                g,
+                types,
+                indices,
+                evidence,
+            } => {
+                let Some(sig) = k.sig(self.st, &super::Callee::Fn { g: g.clone() }, evidence)
+                else {
                     fail!(Rule::CheckFnAddress, "no function {g}")
                 };
                 need!(
@@ -1532,6 +1579,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     callee: super::Callee::Fn { g: g.clone() },
                     types: types.clone(),
                     indices: indices.clone(),
+                    evidence: evidence.clone(),
                 };
                 let inst = self.instantiate(&s.logic, &sig.type_params, &sig.generic, &target)?;
                 self.closed_args(s, &sig, &target)?;
@@ -1866,7 +1914,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         largs: &[LArg],
         us: &[Tm],
     ) -> Chk<(FnSig, Inst, State, Writes, Uses)> {
-        let Some(fs) = self.k.sig(self.st, &f.callee) else {
+        let Some(fs) = self.k.sig(self.st, &f.callee, &f.evidence) else {
             return Err(no_sig(&f.callee));
         };
         let f = &self.target_here(s, &fs, f)?;
@@ -2623,7 +2671,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 binds,
                 apart,
             } => {
-                let Some(fs) = k.sig(self.st, &f.callee) else {
+                let Some(fs) = k.sig(self.st, &f.callee, &f.evidence) else {
                     return Err(no_sig(&f.callee));
                 };
                 let mut unpinned;
@@ -2765,6 +2813,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                                 types: vec![],
                                 terms: values.clone(),
                                 params: vec![],
+                                evidence: vec![],
                             };
                             let want = k.subst(self.st, &inst, a);
                             self.term_here(s, t, &want)?
@@ -2779,6 +2828,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     types: vec![],
                     terms: values.clone(),
                     params: vec![],
+                    evidence: vec![],
                 };
                 for (e, t) in rf.iter().zip(&types) {
                     let Some(u) = lookup(&fs, e.0.as_str()) else {
@@ -3422,6 +3472,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     types: vec![],
                     terms: vec![],
                     params: vec![],
+                    evidence: vec![],
                 },
             )
             .map_err(|e| e.because(Cause::IncompleteReturn))?;
@@ -3433,6 +3484,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 types: inst.types,
                 terms,
                 params: inst.params,
+                evidence: vec![],
             },
             gs,
             &sig.gives,
@@ -3525,6 +3577,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             types: vec![],
             terms: vec![],
             params: vec![],
+            evidence: vec![],
         };
         for (name, _, c) in &fields {
             if let Content::Whole(t) = c {
@@ -3747,6 +3800,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     types: vec![],
                     terms: values.clone(),
                     params: vec![],
+                    evidence: vec![],
                 };
                 // A field put saves the permission's actual type. At pack,
                 // compare it at the final sibling values with the same
@@ -4198,6 +4252,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     types: vec![],
                     terms: vec![(sig.result.clone(), v)],
                     params: vec![],
+                    evidence: vec![],
                 };
                 self.leaves(sig, &s1, inst0, gives).map(|()| None)
             }
@@ -4260,6 +4315,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         (sig.result.clone(), self.result_term(&tuple_ty, ts)),
                     ],
                     params: vec![],
+                    evidence: vec![],
                 };
                 self.leaves(sig, &s2, inst0, gives).map(|()| None)
             }
@@ -4465,7 +4521,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 facts,
                 rest,
             } => {
-                let Some(fs) = k.sig(self.st, &f.callee) else {
+                let Some(fs) = k.sig(self.st, &f.callee, &f.evidence) else {
                     fail!(Rule::CheckEnter, "no such function")
                 };
                 let Some(exit) = &fs.scope_enter else {
@@ -4745,7 +4801,7 @@ fn impls_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> {
                         t.name
                     )
                 };
-                let Some(fs) = k.sig(st, &super::Callee::Fn { g: f.clone() }) else {
+                let Some(fs) = k.sig(st, &super::Callee::Fn { g: f.clone() }, &[]) else {
                     fail!(Rule::CheckTrait, "no function {f}")
                 };
                 let lead = super::kernel::lead(st, t);
@@ -5000,7 +5056,7 @@ fn impls_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> {
                 )
             };
             (|st: &mut Store| -> Chk<()> {
-            let Some(mut fs) = k.sig(st, &super::Callee::Fn { g: f.clone() }) else {
+            let Some(mut fs) = k.sig(st, &super::Callee::Fn { g: f.clone() }, &[]) else {
                 fail!(Rule::CheckTrait, "no function {f}")
             };
             // The function takes the implementation's parameters first, as
@@ -5036,6 +5092,7 @@ fn impls_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> {
                 &lead,
                 msig,
                 &super::kernel::index_names(&t.indices, &i.trait_indices),
+                &[],
             );
             let tys = |st: &mut Store, s: &FnSig| -> Vec<(Mode, Ty)> {
                 s.params

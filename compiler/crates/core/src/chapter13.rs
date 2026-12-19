@@ -413,6 +413,10 @@ pub enum Operand {
         g: String,
         types: Vec<Ty>,
         indices: Vec<Tm>,
+        /// The evidence for each bound of `g`'s type parameters at `types`
+        /// (`core.check.evidence`).
+        #[serde(default)]
+        evidence: Vec<Ev>,
     },
 }
 
@@ -464,6 +468,30 @@ pub enum Callee {
     },
 }
 
+/// Evidence that a requirement `X: I<B..; t..>` holds
+/// (`core.check.evidence`, `Syntax.Ev`): an implementation by name, at its
+/// type parameters' types and its logical indices, with the evidence of its
+/// requirements (each bound of each of its type parameters, in declaration
+/// order); or a bound in scope, the `k`-th of those its receiver has (a
+/// type parameter, or an associated type of one), followed along `via`,
+/// each step the position of a supertrait in the trait's list. Elaboration
+/// writes it; Core checks it and selects nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Ev {
+    Impl {
+        name: String,
+        types: Vec<Ty>,
+        indices: Vec<Tm>,
+        reqs: Vec<Ev>,
+    },
+    Bound {
+        recv: Ty,
+        k: usize,
+        via: Vec<usize>,
+    },
+}
+
 /// `f ::= g<T..; t..> | I::m<T..; t..>`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -471,6 +499,22 @@ pub struct Target {
     pub callee: Callee,
     pub types: Vec<Ty>,
     pub indices: Vec<Tm>,
+    /// The evidence for each bound of the callee's type parameters at
+    /// `types`, in declaration order, after, for a trait member, the
+    /// receiver's `Self: I` (`core.check.call`, `core.check.evidence`).
+    #[serde(default)]
+    pub evidence: Vec<Ev>,
+}
+
+impl Target {
+    /// The evidence for the callee's own bounds: a trait member call's
+    /// first piece is its receiver's (`Context.Target.ownEvidence`).
+    pub fn own_evidence(&self) -> &[Ev] {
+        match self.callee {
+            Callee::Member { .. } => self.evidence.get(1..).unwrap_or(&[]),
+            Callee::Fn { .. } => &self.evidence,
+        }
+    }
 }
 
 /// `r` of `core.syntax.statements`.
@@ -1402,6 +1446,10 @@ pub struct TraitDecl {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Impl {
+    /// Its name, by which evidence names it (`core.check.evidence`):
+    /// unique in the program.
+    #[serde(default)]
+    pub name: String,
     /// `impl<a..>`: the parameters its receiver and arguments are written
     /// in. Each occurs in the receiver or an argument, and each of its
     /// functions takes them first, by these names (`core.syntax.decls`).
