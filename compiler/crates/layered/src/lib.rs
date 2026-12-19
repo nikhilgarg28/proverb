@@ -752,3 +752,6 @@ mod tests {
         assert_eq!(l, vec![7].into());
     }
 }
+
+mod pages;
+pub use pages::Pages;

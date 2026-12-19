@@ -19,7 +19,7 @@ pub mod organization;
 pub mod package;
 mod resolve;
 mod session;
-pub use session::{DeclarationEpoch, ResolutionSession};
+pub use session::{BodyRevision, DeclarationEpoch, ResolutionSession};
 mod specs;
 
 pub use package::{
@@ -87,6 +87,7 @@ pub struct TraitImport {
 
 pub struct Resolved {
     epoch: Option<DeclarationEpoch>,
+    revision: Option<BodyRevision>,
     pub world: World,
     /// one per file of `world.files`
     pub files: Vec<FileNames>,
@@ -396,6 +397,7 @@ fn resolve_world(mut world: World, threads: usize, prefix: Option<&Resolved>) ->
     }
     Resolved {
         epoch: None,
+        revision: None,
         world,
         files,
         trait_imports,
