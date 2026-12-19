@@ -14,6 +14,54 @@ pub use unit::{
 };
 pub use verify::verify;
 
+/// Recognize only a complete, effect-free wrapper. Match the verified body
+/// rather than a library name. Any additional statement (including a check),
+/// projection, reference parameter or change of operand order keeps the call.
+pub fn wrapping_op(f: &Function) -> Option<Op> {
+    if !f.linkage.is_internal() {
+        return None;
+    }
+    let [
+        Param {
+            local: x,
+            mode: Mode::Value,
+        },
+        Param {
+            local: y,
+            mode: Mode::Value,
+        },
+    ] = f.params.as_slice()
+    else {
+        return None;
+    };
+    let Stmt::Block(block) = &f.statements[f.body?.0] else {
+        return None;
+    };
+    let [assign, ret] = block.as_slice() else {
+        return None;
+    };
+    let Stmt::Assign(
+        dst,
+        proverb_erase::Value::Prim(
+            op @ (Op::Add | Op::Sub | Op::Mul),
+            Overflow::Wrapping,
+            Operand::Read(a),
+            Operand::Read(b),
+        ),
+    ) = &f.statements[assign.0]
+    else {
+        return None;
+    };
+    let Stmt::Return(Operand::Read(result)) = &f.statements[ret.0] else {
+        return None;
+    };
+    (dst.as_local().is_some()
+        && dst == result
+        && a.as_local() == Some(*x)
+        && b.as_local() == Some(*y))
+    .then_some(*op)
+}
+
 #[derive(Clone, Debug)]
 pub enum Binding {
     AllocU32,

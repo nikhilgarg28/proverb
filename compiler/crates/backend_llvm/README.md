@@ -32,6 +32,26 @@ and feature overrides. Those binaries can require instructions unavailable
 on other machines. Both the target machine and retained IR use the selection.
 Objects retain frame pointers. Core target assumptions must match the host.
 
+### Release tuning
+
+[Cost heuristics](src/tuning.rs) have no power to remove an operation
+or assert a new fact. They run in release only. See the
+[measurements and controls](../../../perf/runtime/ASSEMBLY.md).
+
+* For a small internal function of one integer, look for two direct calls
+  in one block on distinct proved decrements of the argument. Emit one
+  private copy. Direct self calls in the original go to the copy, whose
+  calls go back to the original. Ordinary function addresses are unchanged.
+  LLVM can inline the copy and reuse a common result if it proves that
+  legal. No purity, termination or absence of overflow is assumed.
+* On native AVX-512F or fixed x86-64-v4, discourage vectorization of
+  simple nested word-marking loops with a variable step. Vector trip
+  count setup can require several integer divisions. Require a separate
+  enclosing backedge and leave standalone loops alone. The hint changes
+  LLVM's cost decision without changing iteration or dependence semantics.
+  The wrapping arithmetic recognizer in proverb-codegen is shared with
+  Cranelift and checks the wrapper body independently of its name.
+
 ### Proofs and integer lowering
 
 Core's `prim_bound` checks the obligation on a primitive. Chapter 13 erasure
