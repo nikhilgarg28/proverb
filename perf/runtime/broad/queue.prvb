@@ -1,0 +1,18 @@
+// A token bucket with a fixed refill and variable packet sizes.
+pub extern fn bench(n: u32) -> u32 {
+    let mut seed = n;
+    let mut tokens = 256u32;
+    let mut sent = 0u32;
+    let mut i = 0usize;
+    while i < 8192 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let size = seed >> 24;
+        if tokens >= size {
+            tokens = tokens - size;
+            sent = sent.wrapping_add(size);
+        }
+        if tokens > 415 { tokens = 512; } else { tokens = tokens + 97; }
+        i = i + 1;
+    }
+    sent
+}

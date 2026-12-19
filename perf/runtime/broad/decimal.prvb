@@ -1,0 +1,25 @@
+// Parse runs of ASCII decimal digits separated by punctuation.
+pub extern fn bench(n: u32) -> u32 {
+    let mut data = [0u8; 8192];
+    let mut seed = n;
+    let mut i = 0usize;
+    while i < 8192 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        data[i] = u8::truncate((seed >> 28).wrapping_add(44));
+        i = i + 1;
+    }
+    let mut sum = 0u32;
+    let mut value = 0u32;
+    i = 0;
+    while i < 8192 {
+        let c = data[i] as u32;
+        if c >= 48 && c <= 57 {
+            value = value.wrapping_mul(10).wrapping_add(c.wrapping_sub(48));
+        } else {
+            sum = sum.wrapping_add(value);
+            value = 0;
+        }
+        i = i + 1;
+    }
+    sum.wrapping_add(value)
+}
