@@ -255,7 +255,14 @@ impl ResidentBodies {
             .sources
             .get(&at.0)?
             .get(span.start as usize..span.end as usize)?;
-        (text == decl.text(&file.text) && old.entry.valid(ids.file(at.0), current)).then_some(old)
+        if text != decl.text(&file.text) || old.entry.archive != ids.file(at.0) {
+            return None;
+        }
+        let unchanged = self
+            .declarations
+            .as_ref()
+            .is_some_and(|tables| current.unchanged(tables, &old.entry.keys));
+        (unchanged || current.list(&old.entry.keys) == Some(old.entry.revision)).then_some(old)
     }
 
     pub(crate) fn lookup(
