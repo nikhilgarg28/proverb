@@ -1542,3 +1542,35 @@ After the tests finished, a separate release run without
 two jobs. All 62 reports including the two initial requests matched.
 Median and p95 report latency were 61.50 and 94.41 ms in AOT and
 44.49 and 59.88 ms in Jitter. These are candidate timings only.
+
+### M5-19 · Patch parameter changes that preserve discovery
+
+Compared with 27a5b3a4d using release builds with Jitter. The
+`perf/session.py --edit-signature --functions 18 --samples 5 --jobs 2 --verify-incremental`
+probe matched all 12 reports against fresh compilation. On every edit,
+production and test targets both reused the checked type table and
+rechecked the foreign interface. The report bridge index survived.
+The test publication copied two functions instead of 582 and checked
+two bodies instead of three. Production checked one body throughout.
+The shifted-array regression forces a full link in both directions.
+
+The initial implementation cloned the relocation map even on a literal
+edit. In two mixed probes, Jitter's median combined erasure time grew
+by roughly 0.02 ms. The final version borrows unchanged maps.
+
+Alternated the baseline and candidate with `--baseline`, 18 functions,
+two jobs and 100 warm edits per mode, without differential verification.
+All 808 reports matched including cold requests. Times are milliseconds.
+
+| Workload | Mode | Median before → after | p95 before → after | Paired median change | Faster edits |
+| --- | --- | --- | --- | ---: | ---: |
+| `--edit-signature` | AOT | 60.51 → 51.42 | 82.88 → 91.76 | −7.64 | 79 |
+| `--edit-signature` | Jitter | 39.30 → 31.72 | 58.62 → 55.83 | −7.48 | 87 |
+| `--edit-mixed` | AOT | 36.44 → 36.53 | 54.78 → 65.53 | +0.32 | 43 |
+| `--edit-mixed` | Jitter | 21.80 → 22.83 | 43.47 → 40.52 | +0.70 | 42 |
+
+Median combined test-erase time on signature edits fell from 8.96 to
+2.50 ms in AOT and 8.33 to 2.29 ms in Jitter. For mixed edits it rose
+from 0.061 to 0.070 ms and 0.064 to 0.073 ms respectively. That small
+increase only accounts for part of the observed mixed slowdown. AOT
+p95 increased in both workloads. Track both in future session runs.

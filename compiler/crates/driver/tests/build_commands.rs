@@ -6580,6 +6580,10 @@ fn chapter13_live_signature_relocates_a_shifted_type_in_an_unchanged_body() {
             let stages = done["stages"].as_array().unwrap();
             let erased = revision_counts(stages, "erased-instance");
             let linked = revision_counts(stages, "linked-instance");
+            assert_eq!(
+                revision_counts(stages, "verified-type-table"),
+                [(0, 1), (0, 1)]
+            );
             // Only first changes. Later keeps the local body but must
             // use the new dense type slot on both edit and revert.
             assert_eq!(erased[0].1, 1);
@@ -6591,7 +6595,7 @@ fn chapter13_live_signature_relocates_a_shifted_type_in_an_unchanged_body() {
 }
 
 #[test]
-fn chapter13_live_signature_relinks_keep_unrelated_runtime_checks() {
+fn chapter13_live_signature_patch_keeps_unrelated_runtime_checks() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"signatures\"\n");
@@ -6628,6 +6632,15 @@ fn chapter13_live_signature_relinks_keep_unrelated_runtime_checks() {
             let linked = revision_counts(stages, "linked-instance");
             assert_eq!(linked, revision_counts(stages, "erased-instance"));
             assert_eq!((linked[0].1, linked[1].1), (1, 2));
+            assert_eq!(
+                revision_counts(stages, "verified-type-table"),
+                [(1, 0), (1, 0)]
+            );
+            assert_eq!(
+                revision_counts(stages, "verified-foreign"),
+                [(0, 1), (0, 1)]
+            );
+            assert_eq!(revision_counts(stages, "runtime-bridge-index"), [(1, 0)]);
             // The production target publishes directly. The test target
             // additionally changes the caller and republishes its bridge.
             assert!(checks[0].0 > 0 && checks[0].1 == 1, "{checks:?}");

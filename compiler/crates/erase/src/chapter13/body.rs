@@ -40,6 +40,7 @@ impl Lowered {
 
 /// Ordered local indices for one instance. Relocation reads these tables
 /// without changing them. Only the function needs a writable copy.
+#[derive(PartialEq, Eq)]
 pub(crate) struct LocalSlots {
     /// Computed once by the lowering worker and retained across live relinks.
     pub(crate) generated_symbol: Option<[u8; 32]>,

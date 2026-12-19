@@ -227,7 +227,9 @@ only as long as the returned image and its readers.
 When the linker identifies the exact predecessor, check the local indices
 and signatures of the relocated functions. If the modes and types of their
 actual parameter locals and result types match, check only those bodies.
-Otherwise check every body. No caller supplies the change list.
+Otherwise check all initializers and recheck relocated functions plus
+any other body that calls or takes the address of a function whose
+signature changed. No caller supplies the change list.
 
 A full link, an unrelated predecessor or a plain `publish` request
 checks all local indices and initializers. The target and existing type

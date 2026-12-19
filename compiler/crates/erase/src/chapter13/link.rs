@@ -726,6 +726,7 @@ impl Discovery {
 
 /// Dense indices assigned to a local body's ordered imports. Valid only
 /// while the entire discovery order and type environment are unchanged.
+#[derive(Clone)]
 pub(super) struct Relocations {
     function_prefix: usize,
     type_prefix: usize,

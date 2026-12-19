@@ -196,7 +196,14 @@ logical results, permission rows (including lifetime operations), calling
 convention and all other signature fields exactly. Changed bodies or new
 proof solutions still take the usual edit path.
 
-Other ordinary signature edits force fresh discovery, sharing analysis and
+A change confined to the parameters of concrete, non-generic roots
+keeps the same root set. Rebuild sharing analysis and require the same
+choices for every existing instance. Lower the edited functions and all
+instances that read a changed signature. Stage the new bodies and maps
+until every relocation passes the usual local patch checks. A failed
+attempt leaves the old functions and maps paired for full rediscovery.
+
+Other runtime signature edits force fresh discovery, sharing analysis and
 linking. Live lowering records the signature positions each instance reads,
 including erased calls and primitives that leave no callee slot. An edit
 can replace that list even if the IR stays identical. Keep a local body
@@ -243,13 +250,13 @@ that the functions survived unchanged. The patch owns the function rows
 displaced by relocation for the lifetime of the revision. This lets the
 verifier check old signatures even after the old arena has been released.
 
-Runtime signature edits bypass speculative patching. If a consumer holds
-a weak reference, move the prior image into the returned revision for
+On a full signature relink, if a consumer holds a weak reference, move
+the prior image into the returned revision for
 comparison through `relinked_since`. The reference must identify that
 exact input. This provides no change list. Only the new image enters the
 session, so retaining successive revisions cannot form a history chain.
 
-A signature edit still rediscovers the graph. For a retained local body,
+During signature rediscovery, for a retained local body,
 a worker copies its previously linked instructions. The collector rebuilds
 the relocation maps and compares every function, data and type slot. A
 type slot must also have the same type table entry because constructors

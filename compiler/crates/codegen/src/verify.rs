@@ -84,10 +84,21 @@ fn changed_bodies(old: &Program, p: &Program) -> Vec<usize> {
         .enumerate()
         .map(|(i, a)| p.statics.get(i).is_none_or(|b| a.ty != b.ty))
         .collect();
+    dependent_bodies(p, &functions, &statics, |i, f| {
+        old.functions.get(i) != Some(f)
+    })
+}
+
+fn dependent_bodies(
+    p: &Program,
+    functions: &[bool],
+    statics: &[bool],
+    edited: impl Fn(usize, &Function) -> bool,
+) -> Vec<usize> {
     let changed = functions.contains(&true) || statics.contains(&true);
     let mut dirty = Vec::new();
     for (i, f) in p.functions.iter().enumerate() {
-        let mut check = old.functions.get(i) != Some(f);
+        let mut check = edited(i, f);
         if changed && !check {
             references(f, |r| {
                 check |= match r {
@@ -329,8 +340,22 @@ fn verify_program(
         }
     }
     // Keep the original diagnostic order. The cold path needs no index list.
-    let dirty = if patch.is_some() {
-        local.map(|change| std::borrow::Cow::Borrowed(change.functions.as_slice()))
+    let dirty = if let Some(change) = local {
+        Some(std::borrow::Cow::Borrowed(change.functions.as_slice()))
+    } else if let Some(change) = patch {
+        // Same type and data slots. A changed signature still invalidates
+        // unchanged callers and every body taking its address.
+        let mut functions = vec![false; p.functions.len()];
+        for (id, old) in change.replaced() {
+            functions[id] = !same_signature(old, &p.functions[id]);
+        }
+        let statics = vec![false; p.statics.len()];
+        Some(std::borrow::Cow::Owned(dependent_bodies(
+            p,
+            &functions,
+            &statics,
+            |i, _| change.functions.binary_search(&i).is_ok(),
+        )))
     } else {
         previous
             .filter(|old| stable_types(old, p))
