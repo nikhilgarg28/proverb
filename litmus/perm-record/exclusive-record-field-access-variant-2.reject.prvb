@@ -50,10 +50,13 @@ struct Right<R: ?Discard + Charter, asset: Asset<R>> {
 
 #[attr(Erase)] fn verify_deed<R: ?Discard + Charter, key: Asset<R>, e: R>(
     loan: &mut Deed<R, key, e>
-) -> @(R::valid(R::empty())) needs(@(e === R::empty())) { Deed::validate(&loan) }
+) -> @(R::valid(R::empty())) needs(h: @(e === R::empty())) {
+    rewrite e => R::empty() using h;
+    Deed::validate(&loan)
+}
 
 #[attr(Erase)] fn certify<R: ?Discard + Charter, key: Asset<R>>(right: &mut Right<R, key>) -> @(R::valid(R::empty())) {
-    verify_deed(&mut right.owned)
+    verify_deed(&mut right.owned) # (right.et)
 }
 
 #[attr(Erase)] fn relay<R: ?Discard + Charter, key: Asset<R>>(right: &mut Right<R, key>, shared: &Right<R, key>)

@@ -45,31 +45,33 @@ use std::perm::{Asset, Deed};
 
 trait InspectAt<key: Asset<Piece>> {
     #[attr(Erase)] fn observe<e: Piece>(deed: &Deed<Piece, key, e>)
-        -> @(Piece::valid(e)) needs(@(e === Piece::empty()));
+        -> @(Piece::valid(Piece::empty())) needs(@(e === Piece::empty()));
 
     #[attr(Erase)] fn relay<e: Piece>(deed: &Deed<Piece, key, e>)
-        -> @(Piece::valid(e)) needs(@(e === Piece::empty())) {
+        -> @(Piece::valid(Piece::empty())) needs(@(e === Piece::empty())) {
         <Self as InspectAt<key>>::observe(&deed)
     }
 }
 
 impl<asset: Asset<Piece>> InspectAt<asset> for bool {
     #[attr(Erase)] fn observe<e: Piece>(deed: &Deed<Piece, asset, e>)
-        -> @(Piece::valid(e)) needs(@(e === Piece::empty())) {
+        -> @(Piece::valid(Piece::empty())) needs(h: @(e === Piece::empty())) {
+        rewrite e => Piece::empty() using h;
         Deed::validate(&deed)
     }
 }
 
 impl<asset: Asset<Piece>> InspectAt<asset> for u32 {
     #[attr(Erase)] fn observe<e: Piece>(deed: &Deed<Piece, asset, e>)
-        -> @(Piece::valid(e)) needs(@(e === Piece::empty())) {
+        -> @(Piece::valid(Piece::empty())) needs(h: @(e === Piece::empty())) {
+        rewrite e => Piece::empty() using h;
         Deed::validate(&deed)
     }
 }
 
 #[attr(Erase)] fn inspect_through<key: Asset<Piece>, T: ?Discard + InspectAt<key>, e: Piece>(
     deed: &Deed<Piece, key, e>
-) -> @(Piece::valid(e)) needs(@(e === Piece::empty())) {
+) -> @(Piece::valid(Piece::empty())) needs(@(e === Piece::empty())) {
     <T as InspectAt<key>>::observe(&deed)
 }
 
