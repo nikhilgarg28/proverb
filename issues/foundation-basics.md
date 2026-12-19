@@ -65,8 +65,10 @@ lemma that its encoding is injective at each storable type.
   the model interprets a trait value as a pair of a code and a value of
   at most κ₁ elements, which is still at most κ₁. This needs the kernel's
   hypothesis on runtime parameters to say "a runtime type" (a closure fact
-  per runtime type former), not only `Store`. It is checked in the Lean
-  spike of build step 2 before the RFC is accepted. Alternative: keep
+  per runtime type former), not only `Store`. Checked by the Lean spike
+  `lean/Proverb/Machine/ValModel.lean` (PR 324): a trait value is a code
+  with an encoding, and the encoding stays injective at every code,
+  trait values nested at any depth included. Alternative: keep
   trait values unstorable, so a `Box<dyn ..>` cannot be on the heap.
   Blocks `Box<dyn ..>`.
 
@@ -108,3 +110,5 @@ trait values, to be checked in Lean.
 Owner, 15:30Z: regular authors should not think about `Plain` either.
 Every model is plain (`Model::M: Plain`), and a ghost set of snapshots over
 a parameter gets an inferred requirement instead of a written bound.
+
+Lean spike for Q5 (PR 324): storable trait values have a model.
