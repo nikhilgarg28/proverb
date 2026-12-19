@@ -397,6 +397,22 @@ number counts requests in this process. The `success` field covers all
 targets and tests. A failed check or test leaves the process ready for the
 next request. Closing standard input exits with the last request's status.
 
+For an in-memory change to one module in a manifest package, send a line
+like this after revision 1.
+
+```text
+run {"base":1,"path":"src/lib.prvb","start":19,"end":20,"text":"123"}
+```
+
+The half-open byte range refers to the preceding request's clean raw
+parse. Paths resolve from the driver's working directory. Both targets
+use the replacement and the source file stays untouched. Further range
+requests can edit that same module again. Each request overrides just one
+path. Other paths and a plain `run` read from disk. Scripts with embedded
+manifests are disk inputs. A stale base, an unavailable parse, a reversed
+range or a boundary inside a UTF-8 character is a protocol error (exit 2).
+After a syntax error, resume with a plain request.
+
 A name filter such as `proverb test --session --timings parse` gives
 matching tests and their generated report bridges priority during typing, elaboration, Core
 checking and erasure. When a root finishes typing or replays a validated
@@ -454,14 +470,25 @@ derives its own changed rows from the program, compares admission inputs
 and checks replacement bodies before advancing. Any failed guard falls
 back to the ordinary path. No parent chain is needed to find edits.
 
-A change to the width of a single integer expression can preserve the
-selected node numbers. Resolution and signature collection refresh byte
-positions. The typer can retain diagnostic-free exports after comparing
-the ordered jobs, identities, relative content and dependency answers.
-Any retained summary with absolute local positions prevents that reuse.
-The driver rebuilds the interface and source locations when positions
-move. Header probes always use current directories. `relocated_exports`
-counts the retained exports validated individually on this path.
+An integer token can change width without changing the selected nodes.
+The parser validates a fresh function, checks unchanged text on both
+sides, and records the moved boundary on the shared syntax array. Repeated
+edits of one token coalesce. The seventeenth distinct consecutive change
+that cannot coalesce materializes the array. Bulk consumers can request
+a flat view at any time. Selection and generated reports each translate
+their own layouts and require the exact predecessor.
+
+For a module consisting of functions, resolution can project name spans
+and the typer can move the spans in a private, clean signature table.
+The header dependency graph stays shared. Absolute shard keys and the
+portable export namespace are invalidated. The direct parent must match,
+each edited function must still pass checking, and its summaries must
+agree before sparse publication. Local positions, incompatible layouts
+and shared snapshots use ordinary replay or fresh checking. After fresh
+resolution, exports can still be validated individually. In both cases
+`relocated_exports` counts retained exports across the displacement.
+Diagnostics resolve identifier nodes in the current tree. Header probes
+continue to use current directories.
 
 The `resident-bodies` and `elaboration-ready` timing records count
 `visited` jobs. `admission-work` counts `body_jobs`. Their `sparse`
@@ -528,7 +555,8 @@ with the same library prefix, package graph and module inputs. The driver
 still reads and selects the current source. The resolver compares tree
 shape, positions, comments, ordinals and text. The only text it can omit
 is literal expressions inside direct top-level function bodies. Changes
-to names, operators, headers or offsets take ordinary resolution. Local
+to names, operators or headers take ordinary resolution. The width
+exception above requires one validated displacement. Local
 functions, expansions, resolver diagnostics or a still-borrowed snapshot
 also disable this path.
 

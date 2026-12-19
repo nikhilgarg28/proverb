@@ -83,9 +83,9 @@ impl SourceFile {
 pub struct Location {
     pub name: String,
     pub file: usize,
-    pub span: Span,
+    identifier: u32,
 }
-/// All fields depend on declaration names, source positions and the
+/// All fields depend on declaration names, syntax nodes and the
 /// generated adapter mapping. Statement origins and warnings stay local
 /// to the current revision.
 #[derive(Default)]
@@ -436,18 +436,63 @@ struct ManifestSources {
 /// Raw parses have no target configuration, ordinals or generated wrappers.
 /// Keep only the most recent text per path visited in the current request.
 #[derive(Default, Clone)]
-pub(super) struct ModuleParses(
-    std::rc::Rc<std::cell::RefCell<std::collections::BTreeMap<PathBuf, RawModule>>>,
-);
+pub(super) struct ModuleParses(std::rc::Rc<std::cell::RefCell<ModuleInputs>>);
+#[derive(Default)]
+struct ModuleInputs {
+    modules: std::collections::BTreeMap<PathBuf, RawModule>,
+    // Set only for the current request. The next plain run reloads disk.
+    edit: Option<(PathBuf, String, usize)>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SourceEdit {
+    pub base: usize,
+    path: PathBuf,
+    start: usize,
+    end: usize,
+    text: String,
+}
+
 struct RawModule {
     text: String,
     parsed: proverb_syntax::Parsed,
     used: bool,
 }
 impl ModuleParses {
+    pub(super) fn replace(&self, edit: SourceEdit) -> Option<()> {
+        let path = edit.path.canonicalize().ok()?;
+        let mut state = self.0.borrow_mut();
+        let old = &state.modules.get(&path)?.text;
+        let before = old.get(..edit.start)?;
+        let after = old.get(edit.end..)?;
+        if edit.start > edit.end {
+            return None;
+        }
+        state.edit = Some((path, [before, &edit.text, after].concat(), edit.start));
+        Some(())
+    }
+
+    fn source(&self, file: &Path) -> std::io::Result<String> {
+        let state = self.0.borrow();
+        if let Some((path, text, _)) = &state.edit
+            && file == path
+        {
+            return Ok(text.clone());
+        }
+        if let Some(raw) = state.modules.get(file)
+            && raw.used
+        {
+            return Ok(raw.text.clone());
+        }
+        std::fs::read_to_string(file)
+    }
+
     pub(super) fn finish(&self, discard: bool) {
-        self.0
-            .borrow_mut()
+        let mut state = self.0.borrow_mut();
+        state.edit = None;
+        state
+            .modules
             .retain(|_, module| !discard && std::mem::take(&mut module.used));
     }
     fn read(
@@ -457,7 +502,13 @@ impl ModuleParses {
         text: &str,
         splices: &mut usize,
     ) -> (proverb_syntax::Parsed, bool) {
-        let mut modules = self.0.borrow_mut();
+        let mut state = self.0.borrow_mut();
+        let start = state
+            .edit
+            .as_ref()
+            .filter(|(path, source, _)| file == path && text == source)
+            .map(|(_, _, start)| *start);
+        let modules = &mut state.modules;
         let mut old = modules.get_mut(file);
         if let Some(previous) = &mut old
             && previous.text == text
@@ -465,14 +516,16 @@ impl ModuleParses {
             previous.used = true;
             return (previous.parsed.clone(), true);
         }
-        let (parsed, hit) =
-            match old.and_then(|m| proverb_syntax::reparse_module(&m.text, &m.parsed, text)) {
-                Some(parsed) => {
-                    *splices += 1;
-                    (parsed, false)
-                }
-                None => crate::cache::parse(root, file, text),
-            };
+        let (parsed, hit) = match old.and_then(|m| match start {
+            Some(start) => proverb_syntax::reparse_module_at(&m.text, &m.parsed, text, start),
+            None => proverb_syntax::reparse_module(&m.text, &m.parsed, text),
+        }) {
+            Some(parsed) => {
+                *splices += 1;
+                (parsed, false)
+            }
+            None => crate::cache::parse(root, file, text),
+        };
         if parsed.diags.is_empty() {
             modules.insert(
                 file.to_owned(),
@@ -506,6 +559,28 @@ struct Reports {
     wrappers: crate::testing::ReportWrappers,
 }
 
+impl RootMetadata {
+    fn advance(&mut self, layout: &proverb_syntax::Tree) -> bool {
+        if self.layout.shares_layout(layout) {
+            return true;
+        }
+        let Some(edit) = layout.edit_since(&self.layout) else {
+            return false;
+        };
+        if let Some(reports) = &mut self.reports {
+            let Some(tree) = reports.tree.project_edit(edit) else {
+                return false;
+            };
+            reports.tree = tree;
+            for wrapper in reports.wrappers.iter_mut().flatten() {
+                wrapper.project(edit);
+            }
+        }
+        self.layout = layout.clone();
+        true
+    }
+}
+
 impl RootSource {
     /// On a reused physical root only integer expression values can have
     /// changed. A different package name still changes bridge identities.
@@ -516,10 +591,10 @@ impl RootSource {
         wrappers: &mut crate::testing::ReportWrappers,
     ) -> Result<Option<crate::dependency_trust::Declaration>> {
         if self.projection.reused()
-            && let Some(meta) = &self.metadata
+            && let Some(meta) = &mut self.metadata
             && meta.name == input.source.name
-            && meta.layout.shares_layout(&input.parsed[0].tree)
             && tests == meta.reports.is_some()
+            && meta.advance(&input.parsed[0].tree)
         {
             if let Some(reports) = &meta.reports {
                 input.source.files[0].1.push_str(&reports.suffix);
@@ -579,12 +654,12 @@ fn read_manifest_sources(
             .manifest
             .parent()
             .expect("absolute manifest has a parent");
-        let raw = live.as_ref().map(|s| s.modules.clone());
+        // Scripts carry an embedded manifest and must always come from disk.
+        let script = crate::manifest::is_script(&selected.manifest);
+        let raw = live.as_ref().filter(|_| !script).map(|s| s.modules.clone());
         let mut root = live
             .as_deref_mut()
-            .filter(|_| {
-                !options.verify_incremental && !crate::manifest::is_script(&selected.manifest)
-            })
+            .filter(|_| !script)
             .map(|s| &mut s.roots[index]);
         let mut crate_input = timings
             .measure("load-modules", || {
@@ -604,7 +679,7 @@ fn read_manifest_sources(
                     parse_recomputed += usize::from(!hit);
                     parsed
                 };
-                if crate::manifest::is_script(&selected.manifest) {
+                if script {
                     proverb_resolve::organization::read_script_with_parser(
                         &selected.manifest,
                         &selected.name,
@@ -612,11 +687,18 @@ fn read_manifest_sources(
                         parse,
                     )
                 } else if let Some(state) = &mut root {
-                    state.projection.read(
+                    let mut fresh = proverb_resolve::organization::RootProjection::default();
+                    let projection = if options.verify_incremental {
+                        &mut fresh
+                    } else {
+                        &mut state.projection
+                    };
+                    projection.read_with(
                         dir,
                         &selected.root,
                         &selected.name,
                         &selected.configuration,
+                        |path| raw.as_ref().unwrap().source(path),
                         parse,
                     )
                 } else {
@@ -631,7 +713,7 @@ fn read_manifest_sources(
             })
             .map_err(|e| Failure::io(&dir.join(&selected.root), e))?;
         let tests = index == 0 && options.test_build;
-        if let Some(state) = root {
+        if let Some(state) = root.filter(|_| !options.verify_incremental) {
             projections += usize::from(state.projection.reused());
             trusted.push(state.metadata(&mut crate_input, tests, &mut report_wrappers)?);
         } else {
@@ -920,7 +1002,15 @@ pub fn load_in(
             );
             if let Some(check) = &independent
                 && reused
-                && (check.errors() != 0 || check.warnings() != 0 || check.dump() != resolved.dump())
+                && (check.errors() != 0
+                    || check.warnings() != 0
+                    || check.dump() != resolved.dump()
+                    || !check
+                        .world
+                        .items
+                        .iter()
+                        .map(|item| item.name_span)
+                        .eq(resolved.world.items.iter().map(|item| item.name_span)))
             {
                 return Err(Failure::mismatch("resolution"));
             }
@@ -1009,7 +1099,7 @@ pub fn load_in(
     });
     let requests = (!roots.is_empty() && prefix.is_some()).then(proverb_work::Requests::default);
     if let (Some(cache), Some((_, state))) = (cache.as_mut(), session.as_mut()) {
-        cache.begin_session(&mut state.bodies);
+        cache.begin_session(&mut state.bodies, &resolved);
     }
     let export = |prefix: &proverb_types::TypesPrefix, cache| {
         // A one-shot build has no future revision to consume these results.
@@ -1188,7 +1278,16 @@ pub fn load_in(
     }
     source_entry(&resolved, &checked, options)?;
     let tests = if options.test_build {
-        let state = session.as_mut().map(|(_, s)| &mut s.discovery);
+        let mut state = session.as_mut().map(|(_, s)| &mut s.discovery);
+        if let Some((epoch, _)) = state.as_deref_mut().and_then(Option::as_mut)
+            && resolved
+                .body_revision()
+                .and_then(|r| r.displacement(epoch))
+                .is_some()
+        {
+            // Discovery stores paths and bridge names, never byte positions.
+            *epoch = resolved.declaration_epoch().unwrap().clone();
+        }
         if let Some((_, tests)) = state
             .as_deref()
             .and_then(Option::as_ref)
@@ -1228,7 +1327,9 @@ pub fn load_in(
             old.target == options.target
                 && old.executable == executable
                 && !options.verify_incremental
-                && checked.retains_positions(&old.version)
+                && (checked.retains_positions(&old.version)
+                    || (old.interface.unbound_import.is_none()
+                        && checked.replacements(&old.version).is_some()))
         });
     let reused = previous.is_some();
     let interface = if let Some(old) = previous {
@@ -1304,7 +1405,7 @@ pub fn load_in(
     let previous = location_cache
         .as_deref()
         .and_then(Option::as_ref)
-        .filter(|(parent, _)| checked.retains_positions(parent));
+        .filter(|(parent, _)| checked.replacements(parent).is_some());
     let elaborated = timings.measure("chapter13-frontend", || match &library {
         Some(library) => proverb_elab::from_source::chapter13_revision(
             st,
@@ -1430,8 +1531,8 @@ pub fn load_in(
         frontend_key.map(|key| blake3::derive_key("proverb chapter13 runner v1", &key));
     // Use the same source partition for native object reuse as for
     // diagnostics. Generated functions without origins stay together.
-    // Only a position-preserving edit of this exact parent keeps
-    // declaration names, file numbers and identifier offsets unchanged.
+    // A node-preserving edit of this exact parent keeps
+    // declaration names, file numbers and identifier nodes unchanged.
     let declarations = if let Some((_, locations)) = previous.filter(|_| sparse) {
         locations.clone()
     } else {
@@ -1446,7 +1547,7 @@ pub fn load_in(
                     Some(Location {
                         name: origin.name.clone(),
                         file,
-                        span: decl.child(proverb_syntax::Kind::Ident)?.span(),
+                        identifier: decl.child(proverb_syntax::Kind::Ident)?.index(),
                     })
                 })
                 .collect(),
@@ -1628,7 +1729,7 @@ impl Metadata {
             let d = Diagnostic::new(
                 Code(failure.code),
                 &failure.message,
-                l.span,
+                self.files[l.file].span_of(l.identifier),
                 "in this declaration",
             )
             .help(&failure.help);

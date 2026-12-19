@@ -47,6 +47,14 @@ pub struct ReportWrapper {
     span: Span,
 }
 
+impl ReportWrapper {
+    pub(super) fn project(&mut self, edit: proverb_syntax::tree::TokenEdit) {
+        let relative = self.report_start - self.span.start;
+        self.span = edit.span(self.span);
+        self.report_start = self.span.start + relative;
+    }
+}
+
 /// The wrappers of each file of the package being compiled, in order.
 pub type ReportWrappers = Vec<Vec<ReportWrapper>>;
 
