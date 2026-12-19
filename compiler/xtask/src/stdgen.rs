@@ -206,12 +206,42 @@ fn tuple_impls(n: usize) -> String {
             .collect::<Vec<_>>();
         format!("        {}\n", terms.join("\n            && "))
     };
+    // the laws (`gen.std.logical.laws`): open the relation on each side,
+    // then each component's own law
+    let open = |pairs: &[(&str, &str)]| -> String {
+        pairs
+            .iter()
+            .map(|(x, y)| {
+                format!(
+                    "        rewrite ({x} == {y}) => unfold!(<Self as PartialEquiv>::equiv({x}, {y}));\n"
+                )
+            })
+            .collect()
+    };
+    let symm = format!(
+        "{}{}        _\n",
+        open(&[("a", "b"), ("b", "a")]),
+        (0..n)
+            .map(|i| format!("        let e{i} = A{i}::symm(a.{i}, b.{i}, _);\n"))
+            .collect::<String>()
+    );
+    let trans = format!(
+        "{}{}        _\n",
+        open(&[("a", "b"), ("b", "c"), ("a", "c")]),
+        (0..n)
+            .map(|i| format!("        let e{i} = A{i}::trans(a.{i}, b.{i}, c.{i}, _, _);\n"))
+            .collect::<String>()
+    );
     let partial = lex("partial_cmp", "Some(Ordering::Equal)");
     let total = lex("cmp", "Ordering::Equal");
     format!(
         "{relation_head}\n\
          \x20   logic fn equiv(a: Self, b: Self) -> Prop\n\
          \x20   {{\n{relation}    }}\n\
+         \n\
+         \x20   logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) {{\n{symm}    }}\n\
+         \n\
+         \x20   logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) {{\n{trans}    }}\n\
          }}\n\
          \n\
          {eq_head}\n\

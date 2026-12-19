@@ -75,6 +75,43 @@ impl<T: ?Discard + PartialEq, E: ?Discard + PartialEq> PartialEquiv for ModelOf<
             },
         }
     }
+
+    logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) {
+        rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
+        rewrite (b == a) => unfold!(<Self as PartialEquiv>::equiv(b, a));
+        match a {
+            Ok(x) => match b {
+                Ok(y) => <ModelOf<T> as PartialEquiv>::symm(x, y, _),
+                Err(_) => _,
+            },
+            Err(x) => match b {
+                Ok(_) => _,
+                Err(y) => <ModelOf<E> as PartialEquiv>::symm(x, y, _),
+            },
+        }
+    }
+
+    logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) {
+        rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
+        rewrite (b == c) => unfold!(<Self as PartialEquiv>::equiv(b, c));
+        rewrite (a == c) => unfold!(<Self as PartialEquiv>::equiv(a, c));
+        match a {
+            Ok(x) => match b {
+                Ok(y) => match c {
+                    Ok(z) => <ModelOf<T> as PartialEquiv>::trans(x, y, z, _, _),
+                    Err(_) => _,
+                },
+                Err(_) => _,
+            },
+            Err(x) => match b {
+                Ok(_) => _,
+                Err(y) => match c {
+                    Ok(_) => _,
+                    Err(z) => <ModelOf<E> as PartialEquiv>::trans(x, y, z, _, _),
+                },
+            },
+        }
+    }
 }
 
 impl<T: ?Discard + PartialEq, E: ?Discard + PartialEq> PartialEq for Result<T, E> {
