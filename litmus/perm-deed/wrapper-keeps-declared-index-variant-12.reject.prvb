@@ -1,6 +1,5 @@
 //~ question: Does a logical wrapper keep the index in its declared type (a program with `Piece`, `unique`, `join`) (the wrapper indexed by a number)?
 //~ spec: perm.index-eq, types.param.logical
-//~ rfc: 0080
 
 use std::perm::Charter;
 

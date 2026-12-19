@@ -1,6 +1,5 @@
 //~ question: Do generic charter deed records keep the selected witness and asset (a record without the charter bound)?
 //~ spec: perm.charter, perm.record
-//~ rfc: 0080
 
 use std::perm::Charter;
 

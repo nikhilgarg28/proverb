@@ -978,7 +978,7 @@ to existing rules that acceptance would make.
 
 | Rule | Examples |
 |---|---|
-| `perm.fungible` | `litmus-packages/perm-fungible/independent-state.reject.json` |
+| `perm.fungible` | `litmus-packages/perm-fungible/agreeing-state.accept.json`, `litmus-packages/perm-fungible/independent-state.reject.json` |
 | `perm.fungible.same.kind` | `litmus-packages/perm-fungible/pure-concrete-law.accept.json`, `litmus-packages/perm-fungible/abstract-law-as-term.reject.json` |
 | `perm.fungible.builtin` | `litmus-packages/perm-fungible/deed-proof-tuple.accept.json`, `litmus-packages/perm-fungible/struct-not-declared.reject.json` |
 | `fn.contract.fungible` | `litmus-packages/fn-fungible/state-as-parameter.accept.json`, `litmus-packages/fn-fungible/state-in-needs.reject.json`, `litmus-packages/fn-fungible/state-as-result.accept.json`, `litmus-packages/fn-fungible/state-in-gives.reject.json`, `litmus-packages/fn-fungible/associated-bounded.accept.json`, `litmus-packages/fn-fungible/associated-unbounded.reject.json` |

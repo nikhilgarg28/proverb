@@ -1,6 +1,5 @@
 //~ question: Does a logical wrapper check its index apart from its deed's asset (a program with `Piece`, `unique`, `join`) (a returned wrapper bound at another index)?
 //~ spec: perm.index-eq, perm.deed
-//~ rfc: 0080
 
 use std::perm::Charter;
 
