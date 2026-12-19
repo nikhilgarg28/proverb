@@ -1841,6 +1841,7 @@ pub mod error;
 pub mod fill;
 pub mod founded;
 mod functions;
+pub use functions::Functions;
 pub mod ids;
 pub mod kernel;
 pub mod lower;

@@ -145,11 +145,6 @@ impl<'p> Checked13<'p> {
     }
 }
 
-struct RuntimeFunction<'p> {
-    sig: &'p c::FnSig,
-    body: Option<&'p c::Stmt>,
-}
-
 /// The declarations of a program, by name: the frozen input every work item
 /// reads.
 pub(crate) struct Cx<'p> {
@@ -159,8 +154,7 @@ pub(crate) struct Cx<'p> {
     pub(crate) st: &'p proverb_store::terms::Store,
     pub(crate) structs: FxMap<&'p str, &'p c::StructDecl>,
     pub(crate) enums: FxMap<&'p str, &'p c::EnumDecl>,
-    /// The runtime functions: those of `fns` not marked erased.
-    functions: FxMap<&'p str, RuntimeFunction<'p>>,
+    functions: c::Functions<'p>,
     /// The runtime statics, in declaration order: an IR static's index is
     /// its position here.
     pub(crate) statics: Vec<RuntimeStatic<'p>>,
@@ -181,10 +175,10 @@ pub(crate) struct RuntimeStatic<'p> {
 
 impl<'p> Cx<'p> {
     fn signature(&self, name: &str) -> Option<&'p c::FnSig> {
-        self.functions.get(name).map(|f| f.sig)
+        Some(self.functions.runtime(name)?.0)
     }
     fn body(&self, name: &str) -> Option<&'p c::Stmt> {
-        self.functions.get(name)?.body
+        self.functions.runtime(name)?.1
     }
 
     /// `usize` of the target: the type of sizes, offsets and indexes.
@@ -219,23 +213,11 @@ impl<'p> Cx<'p> {
             target,
             structs: p.structs.iter().map(|d| (d.name.as_str(), d)).collect(),
             enums: p.enums.iter().map(|d| (d.name.as_str(), d)).collect(),
-            functions: p
-                .fns
-                .iter()
-                .filter(|(_, s)| !s.erased)
-                .map(|(n, sig)| (n.as_str(), RuntimeFunction { sig, body: None }))
-                .collect(),
+            functions: c::Functions::new(p),
             statics: vec![],
             static_ids: FxMap::default(),
             constraints: Default::default(),
         };
-        // Admission has already rejected orphan and duplicate bodies.
-        // An erased body in ordinary storage has no runtime declaration.
-        for (name, body) in &p.bodies {
-            if let Some(f) = cx.functions.get_mut(name.as_str()) {
-                f.body = Some(body);
-            }
-        }
         for decl in &p.statics {
             let storage = match &decl.init {
                 c::Const::Str { value } => ty::RTy::Array(
