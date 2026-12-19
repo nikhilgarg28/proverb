@@ -1,0 +1,77 @@
+# proverb-fmt
+
+`format_source(source, SourceKind::Module)` returns formatted source or an
+error. Use `SourceKind::Loose` for loose programs. The driver exposes both
+modes through [proverb fmt](../driver/README.md#formatting).
+
+## Layout
+
+The formatter walks the original syntax tree before configuration selection
+or expansion. Every token comes from the input, including parentheses,
+trailing commas and the punctuation of compound operators. Formatting changes
+only the gaps between tokens. The limit is 100 display columns with four
+spaces per indentation level. Comments, literals and unbreakable expressions
+can exceed the limit.
+
+A function or loop header stays on one line when the whole header fits,
+including the opening brace. Attributes and the body have independent layouts.
+
+```proverb
+fn first(v: &Vec<u32>) -> u32 needs(@(v.len() > 0)) {
+    v[0]
+}
+```
+
+When the header breaks, each contract starts on an indented line and the
+brace aligns with the declaration. Contract lists can break independently.
+Keep the order of clauses, predicates and entries.
+
+```proverb
+fn first_element_of_nonempty_vector(v: &Vec<u32>) -> (r: u32)
+    needs(valid: @(v.len() > 0))
+    gives(@(r === v[0]))
+{
+    v[0]
+}
+```
+
+Write proof types as `@(condition)`, witnesses as `value @ proof`, and
+permissions as `let x # deed = read(ptr) # { own: permission };`.
+Quantifiers can break after the binders. Long expressions can break before
+binary operators, `by`, `#` and the parts of a rewrite.
+
+## Implementation and preservation
+
+- `rules.rs` chooses the separator between sibling nodes in context. This
+  distinguishes an infix operator from a prefix, a generic argument or a
+  proof annotation. Comment spans are consumed in source order. An inline
+  comment stays on the preceding token's line.
+- `document.rs` records nested groups and caches their flat display widths.
+  Hard lines force a break. Soft gaps flatten to nothing or one space.
+  Each group makes its own decision at its actual starting column.
+- `lib.rs` reparses changed output in the original mode and checks every
+  node kind, subtree boundary, token spelling and comment position in
+  token order. Rejected input, failed checks and excessive nesting produce
+  errors. No import loading, type checking or proof search is needed.
+
+Keep formatting literals, assertions that capture operand text, opaque
+attributes and configuration predicates verbatim. The lexer supplies the
+shebang and embedded manifest as intact tokens. Line numbers in ordinary
+programs can change. For line-sensitive diagnostic annotations, preserve
+the original line breaks. To preserve hand-arranged whitespace, put
+`// fmt: off` and `// fmt: on` on separate lines around the region.
+
+## Tests
+
+From `compiler/`, run the following commands.
+
+```sh
+cargo test -p proverb-fmt -- --nocapture
+cargo test -p proverb-driver --test fmt
+```
+
+The corpus test tries each source in both parser modes, including generated
+files and negative fixtures. For every clean parse it compares syntax dumps
+and requires a second format to be identical. It checks that parse failures
+produce syntax errors. It never writes the corpus. Add exact examples to
+`tests/style.rs` when changing a layout rule.
