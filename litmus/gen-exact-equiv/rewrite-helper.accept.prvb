@@ -3,7 +3,7 @@
 //~ rfc: 0084
 
 use std::logical::{ExactEquiv, exact};
-logic fn use_it<T: ExactEquiv>(a: T, b: T, p: T -> Prop, h: @(a == b), pa: @(p(a))) -> @(p(b)) {
+logic fn use_it<T: Copy + ExactEquiv>(a: T, b: T, p: T -> Prop, h: @(a == b), pa: @(p(a))) -> @(p(b)) {
     rewrite a => b using exact(h);
     pa
 }

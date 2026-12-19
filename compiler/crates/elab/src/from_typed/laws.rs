@@ -82,10 +82,6 @@ pub(super) fn concrete_entries(
             continue;
         };
         let lowered = c::tree::tree(st, x);
-        // a type with parameters has its laws from the dictionaries in scope
-        if names_variable(&lowered) {
-            continue;
-        }
         let Some(pe) = k.logical_witness(st, x, trait_of(PARTIAL)) else {
             continue;
         };
@@ -803,18 +799,5 @@ fn declared(st: &mut Store, l: &[(String, c::LogicalTy)], a: &c::TmTree) -> Opti
             Some(c::tree::tree(st, t))
         }
         _ => None,
-    }
-}
-
-/// Whether `t` names a free variable.
-fn names_variable(t: &c::TmTree) -> bool {
-    match t {
-        c::TmTree::Var { .. } => true,
-        c::TmTree::App { f, a } => names_variable(f) || names_variable(a),
-        c::TmTree::Pi { domain, body } | c::TmTree::Lam { domain, body } => {
-            names_variable(domain) || names_variable(body)
-        }
-        c::TmTree::ShapeTy { .. } => false,
-        _ => false,
     }
 }

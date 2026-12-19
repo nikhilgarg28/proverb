@@ -1766,8 +1766,7 @@ fn elaborate_with_reads(
                 ty, value, opaque, ..
             } = def;
             let lower = |t: &c::TmTree| {
-                c::tree::lower_closed(t).or_else(|e| {
-                    if std::env::var_os("DBG_LOWER").is_some() { eprintln!("DBG {name}: {e}"); }
+                c::tree::lower_closed(t).or_else(|_| {
                     unsupported(d.node, "a logic fn the proof checker does not represent")
                 })
             };
@@ -2890,7 +2889,7 @@ fn fill_definitions(
         }?;
         let lower = |t: &c::TmTree| {
             c::tree::lower_closed(t)
-                .or_else(|e| { if std::env::var_os("DBG_LOWER").is_some() { eprintln!("DBG2 {name}: {e}"); } unsupported(node, "a logic fn the proof checker does not represent") })
+                .or_else(|_| unsupported(node, "a logic fn the proof checker does not represent"))
         };
         if let Some(shape) = &def.fuel {
             // `f.body`, `f.fuel`, `f`, then the equation `f.unfold`

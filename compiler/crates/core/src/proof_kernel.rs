@@ -1552,7 +1552,6 @@ impl Kernel {
         let value = self.input(&d.value)?;
         let mut context = Context::default();
         if let Err(why) = self.check_in(&mut context, value, ty) {
-            if std::env::var_os("DBG_LOWER").is_some() { let _ = std::fs::write(format!("/tmp/pr/dbg-{}.json", d.name.replace("::", "_")), serde_json::to_string(&(&d.value, &d.r#type)).unwrap_or_default()); }
             if let Some(failed) = context.mismatched_let {
                 let mut body = value;
                 while let Node::Lam(_, inner) = self.node(body) {
@@ -1742,7 +1741,7 @@ impl CheckedLogicEnv {
         std::mem::swap(&mut kernel.store, st);
         let admitted = (|| {
             for i in &inductives {
-                kernel.admit_inductive(i).map_err(|e| { if std::env::var_os("DBG_LOWER").is_some() { eprintln!("DBG ind {}: {e} {:?}", i.name, i.r#type); } e })?;
+                kernel.admit_inductive(i)?;
             }
             for d in &definitions {
                 kernel.admit(d)?;

@@ -3679,7 +3679,6 @@ impl<'p> Kernel<'p> {
                 let (a, w) = env.infer_sort_here(&lowered)?;
                 Ok((a, w, names.to_vec()))
             });
-        if let Err(e) = &r && std::env::var("DBG_LOWER").is_ok() { eprintln!("DBGT type_of: {e}"); }
         let (a, w, names) = r.ok()?;
         Some((embed_named(st, &a, &names), w))
     }
