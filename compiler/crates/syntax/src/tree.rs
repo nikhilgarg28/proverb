@@ -21,7 +21,7 @@ pub struct Elem {
 
 #[derive(Clone)]
 pub struct Tree {
-    pub(crate) elems: Vec<Elem>,
+    pub(crate) elems: std::sync::Arc<Vec<Elem>>,
 }
 
 /// A node or token of a tree.
@@ -32,6 +32,12 @@ pub struct Node<'t> {
 }
 
 impl Tree {
+    /// Equal token kinds, nesting and source offsets by construction.
+    /// Token text lives in the source file, outside this shared array.
+    pub fn shares_layout(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.elems, &other.elems)
+    }
+
     /// The node for the whole file.
     pub fn root(&self) -> Node<'_> {
         Node {
@@ -79,21 +85,24 @@ impl Tree {
             item.append_to(&mut elems);
         }
         elems[0].next = elems.len() as u32;
-        Tree { elems }
+        Tree {
+            elems: elems.into(),
+        }
     }
 
     /// Append separately parsed declarations to a module. Original indices
     /// and source spans stay stable. The suffix is placed at `offset` in text.
     pub fn append_items(&mut self, suffix: &Tree, offset: u32) {
         let base = self.elems.len() as u32 - 1;
-        self.elems.extend(suffix.elems[1..].iter().map(|elem| Elem {
+        let elems = std::sync::Arc::make_mut(&mut self.elems);
+        elems.extend(suffix.elems[1..].iter().map(|elem| Elem {
             start: elem.start + offset,
             end: elem.end + offset,
             next: elem.next + base,
             ..*elem
         }));
-        self.elems[0].end = suffix.elems[0].end + offset;
-        self.elems[0].next = self.elems.len() as u32;
+        elems[0].end = suffix.elems[0].end + offset;
+        elems[0].next = elems.len() as u32;
     }
 
     /// The tree printed one element to a line, indented by depth, with the

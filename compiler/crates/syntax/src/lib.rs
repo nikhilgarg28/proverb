@@ -51,7 +51,7 @@ impl Parsed {
         }
         let mut bytes = Vec::with_capacity(4 + 13 * self.tree.len() + 8 * self.comments.len());
         bytes.extend((self.tree.len() as u32).to_le_bytes());
-        for elem in &self.tree.elems {
+        for elem in self.tree.elems.iter() {
             bytes.push(elem.kind as u8);
             bytes.extend(elem.start.to_le_bytes());
             bytes.extend(elem.end.to_le_bytes());
@@ -118,7 +118,9 @@ impl Parsed {
             })
             .collect::<Option<Vec<_>>>()?;
         Some(Self {
-            tree: Tree { elems },
+            tree: Tree {
+                elems: elems.into(),
+            },
             diags: vec![],
             comments,
             ordinals: None,

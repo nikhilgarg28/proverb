@@ -21,7 +21,8 @@ pub fn reparse_module(before: &str, old: &Parsed, after: &str) -> Option<Parsed>
         .children()
         .find(|n| n.span().end as usize > first)?;
     let span = item.span();
-    let body = item.child(Kind::Block)?.span();
+    let body_node = item.child(Kind::Block)?;
+    let body = body_node.span();
     if item.kind() != Kind::FnItem || body.start as usize >= first || body.end != span.end {
         return None;
     }
@@ -44,6 +45,35 @@ pub fn reparse_module(before: &str, old: &Parsed, after: &str) -> Option<Parsed>
     }
     let start = item.index();
     let stop = item.end_index();
+    // Keep the exact array only for an edit confined to an integer
+    // expression. This excludes attributes, names and configuration
+    // predicates. The fresh parse checks lexical boundaries and grouping.
+    if delta == 0
+        && new.tree.len() - 1 == (stop - start) as usize
+        && item
+            .elements()
+            .iter()
+            .zip(replacement.elements())
+            .all(|(a, b)| {
+                a.kind == b.kind
+                    && a.start - span.start == b.start
+                    && a.end - span.start == b.end
+                    && a.next - start == b.next - 1
+            })
+        && (body_node.index()..body_node.end_index()).any(|i| {
+            let node = old.tree.node(i);
+            node.kind() == Kind::Lit
+                && node.child(Kind::Int).is_some_and(|token| {
+                    let token = token.span();
+                    token.start as usize <= first
+                        && first < token.end as usize
+                        && before.as_bytes()[token.end as usize..end]
+                            == after.as_bytes()[token.end as usize..end]
+                })
+        })
+    {
+        return Some(old.clone());
+    }
     let len = old
         .tree
         .len()
@@ -84,7 +114,9 @@ pub fn reparse_module(before: &str, old: &Parsed, after: &str) -> Option<Parsed>
         comments.push(c);
     }
     Some(Parsed {
-        tree: Tree { elems },
+        tree: Tree {
+            elems: elems.into(),
+        },
         comments,
         diags: Vec::new(),
         ordinals: None,
@@ -94,6 +126,30 @@ pub fn reparse_module(before: &str, old: &Parsed, after: &str) -> Option<Parsed>
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn share_layout_only_for_a_stable_integer_expression() {
+        let text = "fn f(n: u32) -> u32 { n + 12u32 }";
+        let old = parse_module(text);
+        for (next, shared) in [
+            (text.replace("12", "99"), true),
+            (text.replace("12", "101"), false),
+            (text.replace("n +", "m +"), false),
+            (text.replace("12", "13").replace("+", "-"), false),
+            (text.replace("12u32", "true "), false),
+        ] {
+            let mut updated = reparse_module(text, &old, &next).unwrap();
+            assert_eq!(old.tree.shares_layout(&updated.tree), shared);
+            assert_eq!(
+                updated.encode_clean().unwrap(),
+                parse_module(&next).encode_clean().unwrap()
+            );
+            updated
+                .tree
+                .append_items(&parse_module("fn g() {}").tree, next.len() as u32);
+            assert_eq!(old.encode_clean(), parse_module(text).encode_clean());
+        }
+    }
+
     #[test]
     fn only_clean_raw_parses_can_supply_the_prefix_and_suffix() {
         let before = "fn f() { 42u32 }";
