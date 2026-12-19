@@ -1405,3 +1405,28 @@ The release small Core control checked the same 8,913 statements in
 630,490,230 (−0.02%). The first binary was the prebuilt parent xtask
 with unchanged Core. The second was rebuilt at 2bb3dfb6c. Only the
 small workload was measured for this control.
+
+### M6-10 · Reuse the blank worker in test sessions
+
+Compare release drivers ce9ef47e3 and b3a335819 with Jitter enabled and
+a populated sysroot on the same four-core host. Run
+`python3 perf/session.py NEW --baseline OLD --functions 18 --samples 100 --jobs 2 --edit-mixed`.
+The harness alternates revisions across binaries, checks each report and
+excludes the initial request from the result latency distribution.
+
+| Mode | Old median | New median | Old p95 | New p95 | Median paired difference | New faster |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| AOT | 36.28 ms | 36.17 ms | 58.47 ms | 58.11 ms | −0.11 ms | 54/100 |
+| Jitter | 39.53 ms | 22.16 ms | 59.59 ms | 38.14 ms | −16.92 ms | 99/100 |
+
+Median Jitter preparation fell from 18.80 to 3.43 ms. The new process
+started one factory on request zero. Every subsequent image forked from
+that blank worker. It stays resident until the session ends. These times
+exclude cold startup and apply to this small test workload.
+
+In a preliminary 20-pair run Jitter medians were 38.38 and 22.32 ms but
+p95 rose from 52.06 to 61.03 ms. The larger sample did not reproduce the
+tail increase. Part of the AOT control overlapped the end of a separate
+six-edit differential run. That run used the same options on the new
+driver with `--verify-incremental` and no baseline. Both execution modes
+passed the replay checks and reported 100, 101, 100, 100, 102, 103, 103.
