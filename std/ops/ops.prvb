@@ -28,7 +28,8 @@ pub fn unreachable(p: @False) -> ! {
 // Ends the process abnormally (`perm.root`): the one way a program stops
 // other than returning from its entry.
 #[attr(Lang { item: "abort" })]
-pub trusted "Abort ends the run" fn abort() -> ! needs(&Abort);
+pub trusted "Abort ends the run"
+fn abort() -> ! needs(&Abort);
 
 // Aborts when `c` is false: a run-time test turned into a fact
 // (`ops.assert`). It calls `abort`, so it needs `&Abort`.

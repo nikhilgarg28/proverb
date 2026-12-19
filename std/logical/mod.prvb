@@ -540,7 +540,9 @@ pub logic fn trans<A: Logical, x: A, y: A, z: A>(e: @(x === y), f: @(y === z)) -
     f
 }
 
-pub logic fn congr<A: Logical, B: Logical, x: A, y: A>(e: @(x === y), f: A -> B) -> @(f(x) === f(y)) {
+pub logic fn congr<A: Logical, B: Logical, x: A, y: A>(e: @(x === y), f: A -> B) -> @(
+    f(x) === f(y)
+) {
     rewrite x => y using e;
     _
 }
