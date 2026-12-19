@@ -598,11 +598,17 @@ fn close_binders(t: &c::TmTree, n: u32) -> c::TmTree {
 /// than where they were taken; `None` where `t` has a form the walk does
 /// not look into.
 fn open_binders(t: &c::TmTree, n: u32, extra: u32) -> Option<c::TmTree> {
-    let mut t = t.clone();
-    for i in 0..n {
-        t = super::search::abstract_var(&t, &binder_var(i), i + extra)?;
+    if n == 0 {
+        return Some(t.clone());
     }
-    Some(t)
+    let names: Vec<_> = (0..n).map(binder_var).collect();
+    super::binding::bind(t.clone(), &|u| match u {
+        c::TmTree::Var { x } => names
+            .iter()
+            .position(|name| name == x)
+            .map(|i| i as u32 + extra),
+        _ => None,
+    })
 }
 
 fn pi(domain: c::TmTree, body: c::TmTree) -> c::TmTree {

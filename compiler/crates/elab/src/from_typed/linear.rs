@@ -13,9 +13,15 @@
 //! (`logic.hole.linear.certificate`): every row is `Lin.eval env c n + a <=
 //! Lin.eval env d n + b`, restated, scaled, summed and tightened by lemmas
 //! whose side conditions are numeral deciders, and the last row is refuted
-//! by `Lin.farkas`. The search is untrusted: the proof is checked before
+//! by `Lin.farkas`. When no tightening contributes to the contradiction,
+//! a balanced weighted sum can skip intermediate restatements.
+//! The search is untrusted: the proof is checked before
 //! it is proposed, and again where the hole stands.
 
+mod derivation;
+
+use super::binding;
+use derivation::{Derivation, Step};
 use std::collections::BTreeMap;
 
 use num_bigint::BigInt;
@@ -378,8 +384,7 @@ fn fits(e: &[Z], r: &Z) -> bool {
     e.iter().chain([r]).all(|v| v.bits() <= BITS)
 }
 
-/// A row: `Σ e_j x_j <= r`, with the proof of its canonical statement
-/// named by `name`.
+/// An inequality `Σ e_j x_j <= r` and its index in the derivation.
 #[derive(Clone, Debug)]
 struct Row {
     e: Vec<Z>,
@@ -396,8 +401,20 @@ enum Fact {
     Ne(c::TmTree, c::TmTree, c::TmTree),
 }
 
-/// The certificate under construction: each row is a `let` whose value
-/// proves its canonical statement.
+/// A source inequality together with the two expressions read by the solver.
+struct Input {
+    left_expr: Expr,
+    right_expr: Expr,
+    lhs: c::TmTree,
+    rhs: c::TmTree,
+    proof: c::TmTree,
+}
+
+/// Proof of `eval c + a <= eval d + b` and the four terms [c, a, d, b].
+struct Certificate(c::TmTree, [c::TmTree; 4]);
+
+/// The canonical encoding names each intermediate row. The compact
+/// encoding proves the final inequality directly, leaving rows empty.
 struct Proof<'a> {
     env: c::TmTree,
     n: usize,
@@ -514,11 +531,9 @@ impl Proof<'_> {
         le(self.side(c, a), self.side(d, b))
     }
 
-    /// A canonical row from a proof of `Σc + a <= Σd + b` whose
-    /// difference is `e`, `r`, by `Lin.restate`.
-    fn restate(&mut self, proof: c::TmTree, from: [c::TmTree; 4], e: &[Z], r: Z) -> Row {
-        let (c2, a2, d2, b2) = Self::canonical(e, &r);
-        let [c, a, d, b] = from;
+    /// Give the inequality its canonical coefficients and constant by `Lin.restate`.
+    fn restate(&mut self, Certificate(proof, [c, a, d, b]): Certificate, row: &Row) {
+        let [c2, a2, d2, b2] = Self::terms(row);
         let value = apps(
             konst("Lin.restate"),
             [
@@ -537,51 +552,29 @@ impl Proof<'_> {
                 proof,
             ],
         );
-        self.push(value, [&c2, &a2, &d2, &b2], e, r)
+        self.rows.push((self.row_ty(&c2, &a2, &d2, &b2), value));
     }
 
-    fn push(&mut self, value: c::TmTree, statement: [&c::TmTree; 4], e: &[Z], r: Z) -> Row {
-        let [c, a, d, b] = statement;
-        let ty = self.row_ty(c, a, d, b);
-        self.rows.push((ty, value));
-        Row {
-            e: e.to_vec(),
-            r,
-            id: self.rows.len() - 1,
-        }
-    }
-
-    /// The row of a fact `l <= r`.
-    fn fact(
-        &mut self,
-        l: &Expr,
-        r: &Expr,
-        lt: &c::TmTree,
-        rt: &c::TmTree,
-        h: c::TmTree,
-    ) -> Option<Row> {
-        let ((cl, kl), (cr, kr)) = (form(l, self.n)?, form(r, self.n)?);
-        let e: Vec<Z> = cl.iter().zip(&cr).map(|(a, b)| a - b).collect();
-        let rr = kr - kl;
-        let (c, a, hl) = self.nf(l);
-        let (d, b, hr) = self.nf(r);
+    fn fact(&self, input: &Input) -> Certificate {
+        let (c, a, hl) = self.nf(&input.left_expr);
+        let (d, b, hr) = self.nf(&input.right_expr);
         let proof = apps(
             konst("Lin.le_nf"),
             [
                 self.env.clone(),
                 num(self.n),
-                lt.clone(),
-                rt.clone(),
+                input.lhs.clone(),
+                input.rhs.clone(),
                 c.clone(),
                 a.clone(),
                 d.clone(),
                 b.clone(),
                 hl,
                 hr,
-                h,
+                input.proof.clone(),
             ],
         );
-        Some(self.restate(proof, [c, a, d, b], &e, rr))
+        Certificate(proof, [c, a, d, b])
     }
 
     /// The canonical statement terms of a row.
@@ -590,13 +583,15 @@ impl Proof<'_> {
         [c, a, d, b]
     }
 
-    /// `k * row`, as a proof and its statement terms.
-    fn scaled(&self, row: &Row, k: &Z) -> (c::TmTree, [c::TmTree; 4]) {
-        let [c, a, d, b] = Self::terms(row);
-        let h = var(&self.name(row.id));
+    fn named(&self, row: &Row) -> Certificate {
+        Certificate(var(&self.name(row.id)), Self::terms(row))
+    }
+
+    fn scaled(&self, term: Certificate, k: &Z) -> Certificate {
         if k.is_one() {
-            return (h, [c, a, d, b]);
+            return term;
         }
+        let Certificate(h, [c, a, d, b]) = term;
         let k = num(k);
         let proof = apps(
             konst("Lin.scale_le"),
@@ -613,19 +608,12 @@ impl Proof<'_> {
         );
         let s = |t: c::TmTree| apps(konst("Lin.scale"), [k.clone(), t]);
         let m = |t: c::TmTree| apps(konst("Nat.mul"), [k.clone(), t]);
-        (proof, [s(c), m(a), s(d), m(b)])
+        Certificate(proof, [s(c), m(a), s(d), m(b)])
     }
 
-    /// `ka * x + kb * y`, canonical and tightened by the gcd of its
-    /// coefficients.
-    fn combine(&mut self, x: &Row, ka: &Z, y: &Row, kb: &Z) -> Option<Row> {
-        let e: Vec<Z> = x.e.iter().zip(&y.e).map(|(a, b)| a * ka + b * kb).collect();
-        let r = &x.r * ka + &y.r * kb;
-        if !fits(&e, &r) {
-            return None;
-        }
-        let (px, [c, a, d, b]) = self.scaled(x, ka);
-        let (py, [c2, a2, d2, b2]) = self.scaled(y, kb);
+    fn sum(&self, x: Certificate, y: Certificate) -> Certificate {
+        let Certificate(px, [c, a, d, b]) = x;
+        let Certificate(py, [c2, a2, d2, b2]) = y;
         let proof = apps(
             konst("Lin.sum"),
             [
@@ -650,21 +638,14 @@ impl Proof<'_> {
             add("Lin.add", d, d2),
             add("Nat.add", b, b2),
         ];
-        let row = self.restate(proof, from, &e, r);
-        Some(self.tighten(row))
+        Certificate(proof, from)
     }
 
     /// A row with coefficients sharing a factor `g > 1`, divided by it,
     /// its constant rounded down (`Lin.tighten`).
-    fn tighten(&mut self, row: Row) -> Row {
-        let g = row.e.iter().fold(Z::zero(), |g, v| gcd(g, v.abs()));
-        if g <= Z::one() {
-            return row;
-        }
-        let e: Vec<Z> = row.e.iter().map(|v| v / &g).collect();
-        let r = floor_div(&row.r, &g);
-        let [c, a, d, b] = Self::terms(&row);
-        let (c2, p, d2, q) = Self::canonical(&e, &r);
+    fn tighten(&mut self, row: &Row, g: &Z, divided: &Row) {
+        let [c, a, d, b] = Self::terms(row);
+        let [c2, p, d2, q] = Self::terms(divided);
         let value = apps(
             konst("Lin.tighten"),
             [
@@ -685,12 +666,11 @@ impl Proof<'_> {
                 var(&self.name(row.id)),
             ],
         );
-        self.push(value, [&c2, &p, &d2, &q], &e, r)
+        self.rows.push((self.row_ty(&c2, &p, &d2, &q), value));
     }
 
     /// `False` from a row with no negative coefficient and `r < 0`.
-    fn farkas(&self, row: &Row) -> c::TmTree {
-        let [c, a, d, b] = Self::terms(row);
+    fn farkas(&self, Certificate(h, [c, a, d, b]): Certificate) -> c::TmTree {
         apps(
             konst("Lin.farkas"),
             [
@@ -702,33 +682,82 @@ impl Proof<'_> {
                 b,
                 decided(true),
                 decided(true),
-                var(&self.name(row.id)),
+                h,
             ],
         )
     }
 
+    /// Each sum mentions the coefficient terms of both children. Halving
+    /// the slice keeps their nesting logarithmic even for a long chain.
+    fn balanced(&self, inputs: &[Input], terms: &[(usize, Z)]) -> Certificate {
+        debug_assert!(!terms.is_empty());
+        if let [(i, weight)] = terms {
+            return self.scaled(self.fact(&inputs[*i]), weight);
+        }
+        let (left, right) = terms.split_at(terms.len() / 2);
+        self.sum(self.balanced(inputs, left), self.balanced(inputs, right))
+    }
+
+    /// Recreate the original let-bound proof when the derivation uses a
+    /// cut or the combined multipliers exceed the compact encoding's budget.
+    fn canonical_proof(
+        mut self,
+        inputs: &[Input],
+        plan: &Derivation,
+        last: &Row,
+    ) -> Option<c::TmTree> {
+        for (row, step) in &plan.steps[..=last.id] {
+            debug_assert_eq!(row.id, self.rows.len());
+            match step {
+                Step::Input { .. } => self.restate(self.fact(&inputs[row.id]), row),
+                Step::Sum { left, right } => {
+                    let part =
+                        |(id, k): &(usize, Z)| self.scaled(self.named(&plan.steps[*id].0), k);
+                    self.restate(self.sum(part(left), part(right)), row);
+                }
+                Step::Tighten { source, divisor } => {
+                    self.tighten(&plan.steps[*source].0, divisor, row)
+                }
+            }
+        }
+        let body = self.farkas(self.named(last));
+        self.close(body)
+    }
+
     /// `body` under the `let`s of the rows it uses, each after those it
     /// uses.
-    fn close(&self, body: c::TmTree) -> Option<c::TmTree> {
-        let mut out = body;
-        for id in (0..self.rows.len()).rev() {
-            let name = self.name(id);
-            if !mentions(&out, &name) {
-                continue;
+    fn close(self, body: c::TmTree) -> Option<c::TmTree> {
+        // A row can only mention earlier rows. Mark the transitive
+        // dependencies before assigning indices, so discarded rows leave
+        // no gaps. Never walk a growing nest of lets.
+        let names: Vec<_> = (0..self.rows.len()).map(|i| self.name(i)).collect();
+        let ids: BTreeMap<_, _> = names.iter().enumerate().map(|(i, x)| (x, i)).collect();
+        let mut used = vec![false; names.len()];
+        let mark = |t: &c::TmTree, used: &mut [bool]| {
+            binding::visit(t, 0, &mut |u, _| {
+                if let c::TmTree::Var { x } = u
+                    && let Some(&i) = ids.get(x)
+                {
+                    used[i] = true;
+                }
+                false
+            })
+        };
+        mark(&body, &mut used)?;
+        for (i, (ty, value)) in self.rows.iter().enumerate().rev() {
+            if used[i] {
+                mark(ty, &mut used)?;
+                mark(value, &mut used)?;
             }
-            let (ty, value) = &self.rows[id];
-            out = c::TmTree::LetE {
-                ty: Box::new(ty.clone()),
-                value: Box::new(value.clone()),
-                body: Box::new(super::search::abstract_var(&out, &name, 0)?),
-            };
         }
-        Some(out)
+        let defs = names
+            .into_iter()
+            .zip(self.rows)
+            .zip(used)
+            .filter_map(|((x, (ty, value)), used)| used.then_some((x, ty, value)))
+            .collect();
+        binding::lets(body, defs)
     }
-}
-
-fn mentions(t: &c::TmTree, x: &str) -> bool {
-    t.any_var(&|y| y == x)
 }
 
 fn gcd(a: Z, b: Z) -> Z {
@@ -750,17 +779,15 @@ fn floor_div(a: &Z, g: &Z) -> Z {
     }
 }
 
-/// Refutes the rows: the `False` proof's body, under the rows' `let`s, or
-/// why not.
-fn refute(p: &mut Proof<'_>, mut rows: Vec<Row>) -> Result<c::TmTree, GaveUp> {
+/// Find the first contradiction and record how the solver derived it.
+fn refute(p: &mut Derivation, n: usize, mut rows: Vec<Row>) -> Result<Row, GaveUp> {
     let mut inexact = false;
-    let n = p.n;
     loop {
         // Dedupe: the strongest row per coefficient vector.
         let mut best: BTreeMap<Vec<Z>, Row> = BTreeMap::new();
         for row in rows {
             if row.e.iter().all(|v| !v.is_negative()) && row.r.is_negative() {
-                return Ok(p.farkas(&row));
+                return Ok(row);
             }
             if row.e.iter().all(Zero::is_zero) {
                 continue;
@@ -773,7 +800,7 @@ fn refute(p: &mut Proof<'_>, mut rows: Vec<Row>) -> Result<c::TmTree, GaveUp> {
             }
         }
         rows = best.into_values().collect();
-        if p.rows.len() > ROWS {
+        if p.steps.len() > ROWS {
             return Err(GaveUp::Cap("rows", ROWS));
         }
         // Omega's equality step: an equality (`e <= r` and `-e <= -r`)
@@ -848,7 +875,7 @@ fn refute(p: &mut Proof<'_>, mut rows: Vec<Row>) -> Result<c::TmTree, GaveUp> {
             .collect();
         for u in &ups {
             for d in &downs {
-                if p.rows.len() > ROWS {
+                if p.steps.len() > ROWS {
                     return Err(GaveUp::Cap("rows", ROWS));
                 }
                 let row = p
@@ -1463,7 +1490,12 @@ fn subtractions(t: &c::TmTree, out: &mut Vec<(c::TmTree, c::TmTree)>) {
 
 /// `False` from the facts, splitting on `!=` facts and `Nat` subtractions
 /// (at most `SPLITS` deep).
-fn cases(facts: Vec<Fact>, splits: usize, fresh: &mut usize) -> Result<c::TmTree, GaveUp> {
+fn cases(
+    facts: Vec<Fact>,
+    splits: usize,
+    fresh: &mut usize,
+    compact: bool,
+) -> Result<c::TmTree, GaveUp> {
     // A `!=` fact splits first; then a subtraction not yet split.
     if let Some(i) = facts.iter().position(|f| matches!(f, Fact::Ne(..))) {
         let Fact::Ne(s, t, h) = facts[i].clone() else {
@@ -1482,12 +1514,10 @@ fn cases(facts: Vec<Fact>, splits: usize, fresh: &mut usize) -> Result<c::TmTree
             let x = format!("$lin.h{fresh}");
             let mut fs = rest.to_vec();
             fs.push(Fact::Le(cmp.0.clone(), cmp.1.clone(), var(&x)));
-            let body = cases(fs, splits + 1, fresh)?;
+            let body = cases(fs, splits + 1, fresh, compact)?;
             Ok(c::TmTree::Lam {
                 domain: Box::new(le(cmp.0, cmp.1)),
-                body: Box::new(
-                    super::search::abstract_var(&body, &x, 0).ok_or(GaveUp::NotImplied)?,
-                ),
+                body: Box::new(binding::var(body, &x).ok_or(GaveUp::NotImplied)?),
             })
         };
         let k1 = branch((succ(s.clone()), t.clone()), &rest, fresh)?;
@@ -1533,7 +1563,7 @@ fn cases(facts: Vec<Fact>, splits: usize, fresh: &mut usize) -> Result<c::TmTree
                 sum.clone(),
                 apps(konst("Nat.ge_of_eq'"), [sum.clone(), a.clone(), var(&e1)]),
             ));
-            let body = cases(fs, splits + 1, fresh)?;
+            let body = cases(fs, splits + 1, fresh, compact)?;
             let k1 = lam2(
                 le(b.clone(), a.clone()),
                 &h1,
@@ -1551,7 +1581,7 @@ fn cases(facts: Vec<Fact>, splits: usize, fresh: &mut usize) -> Result<c::TmTree
                 num(0),
                 apps(konst("Nat.le_of_eq'"), [diff.clone(), num(0), var(&e2)]),
             ));
-            let body = cases(fs, splits + 1, fresh)?;
+            let body = cases(fs, splits + 1, fresh, compact)?;
             let k2 = lam2(
                 le(succ(a.clone()), b.clone()),
                 &h2,
@@ -1563,7 +1593,7 @@ fn cases(facts: Vec<Fact>, splits: usize, fresh: &mut usize) -> Result<c::TmTree
             Ok(apps(konst("Lin.split_sub"), [a, b, k1, k2]))
         }
         Some(_) => Err(GaveUp::Cap("splits", SPLITS)),
-        None => one_case(facts, fresh),
+        None => one_case(facts, fresh, compact),
     }
 }
 
@@ -1571,27 +1601,27 @@ fn cases(facts: Vec<Fact>, splits: usize, fresh: &mut usize) -> Result<c::TmTree
 fn lam2(a: c::TmTree, x: &str, b: c::TmTree, y: &str, body: c::TmTree) -> Option<c::TmTree> {
     let inner = c::TmTree::Lam {
         domain: Box::new(b),
-        body: Box::new(super::search::abstract_var(&body, y, 0)?),
+        body: Box::new(binding::var(body, y)?),
     };
     Some(c::TmTree::Lam {
         domain: Box::new(a.clone()),
-        body: Box::new(super::search::abstract_var(&inner, x, 0)?),
+        body: Box::new(binding::var(inner, x)?),
     })
 }
 
 /// `False` from the `<=` facts of one case, with each atom's `0 <=` row.
-fn one_case(facts: Vec<Fact>, fresh: &mut usize) -> Result<c::TmTree, GaveUp> {
+fn one_case(facts: Vec<Fact>, fresh: &mut usize, compact: bool) -> Result<c::TmTree, GaveUp> {
     let mut atoms = Atoms::default();
-    let mut read = vec![];
-    for f in &facts {
-        if let Fact::Le(s, t, h) = f {
-            read.push((
-                atoms.read(s)?,
-                atoms.read(t)?,
-                s.clone(),
-                t.clone(),
-                h.clone(),
-            ));
+    let mut inputs = vec![];
+    for fact in facts {
+        if let Fact::Le(lhs, rhs, proof) = fact {
+            inputs.push(Input {
+                left_expr: atoms.read(&lhs)?,
+                right_expr: atoms.read(&rhs)?,
+                lhs,
+                rhs,
+                proof,
+            });
         }
     }
     let n = atoms.terms.len();
@@ -1599,41 +1629,42 @@ fn one_case(facts: Vec<Fact>, fresh: &mut usize) -> Result<c::TmTree, GaveUp> {
     *fresh += 1;
     let env_name = format!("$lin.env{fresh}");
     let prefix = format!("$lin.{fresh}.");
-    let mut p = Proof {
+    let p = Proof {
         env: var(&env_name),
         n,
         rows: vec![],
         prefix: &prefix,
     };
-    let mut rows = vec![];
-    for (ls, rs, lt, rt, h) in &read {
+    for (i, a) in atoms.terms.iter().enumerate() {
+        inputs.push(Input {
+            left_expr: Expr::Lit(num(0), Z::zero()),
+            right_expr: Expr::Atom(a.clone(), i),
+            lhs: num(0),
+            rhs: a.clone(),
+            proof: apps(konst("Nat.zero_le'"), [a.clone()]),
+        });
+    }
+    let mut plan = Derivation::default();
+    let mut rows = Vec::with_capacity(inputs.len());
+    for input in &inputs {
         rows.push(
-            p.fact(ls, rs, lt, rt, h.clone())
+            plan.input(&input.left_expr, &input.right_expr, n)
                 .ok_or(GaveUp::Cap("coefficients", 127))?,
         );
     }
-    for (i, a) in atoms.terms.iter().enumerate() {
-        let zero = Expr::Lit(num(0), Z::zero());
-        let x = Expr::Atom(a.clone(), i);
-        rows.push(
-            p.fact(
-                &zero,
-                &x,
-                &num(0),
-                a,
-                apps(konst("Nat.zero_le'"), [a.clone()]),
-            )
-            .ok_or(GaveUp::Cap("coefficients", 127))?,
-        );
-    }
-    let rows: Vec<Row> = rows.into_iter().map(|r| p.tighten(r)).collect();
-    let body = refute(&mut p, rows).map_err(|e| match e {
+    let rows = rows.into_iter().map(|r| plan.tighten(r)).collect();
+    let last = refute(&mut plan, n, rows).map_err(|e| match e {
         GaveUp::NotImplied | GaveUp::Inexact if !atoms.nonlinear.is_empty() => {
             GaveUp::NonLinear(atoms.nonlinear.clone())
         }
         e => e,
     })?;
-    let body = p.close(body).ok_or(GaveUp::NotImplied)?;
+    let body = if compact && let Some(terms) = plan.weights(&last) {
+        p.farkas(p.balanced(&inputs, &terms))
+    } else {
+        p.canonical_proof(&inputs, &plan, &last)
+            .ok_or(GaveUp::NotImplied)?
+    };
     let env = table(&entries, num(0));
     let body = c::TmTree::LetE {
         ty: Box::new(c::TmTree::Pi {
@@ -1641,16 +1672,16 @@ fn one_case(facts: Vec<Fact>, fresh: &mut usize) -> Result<c::TmTree, GaveUp> {
             body: Box::new(nat_ty()),
         }),
         value: Box::new(env),
-        body: Box::new(super::search::abstract_var(&body, &env_name, 0).ok_or(GaveUp::NotImplied)?),
+        body: Box::new(binding::var(body, &env_name).ok_or(GaveUp::NotImplied)?),
     };
-    Ok(share(body, &atoms))
+    share(body, &atoms).ok_or(GaveUp::NotImplied)
 }
 
 /// `body` with each atom, each numeral written as a term, and each `Int`
 /// they split, written once: a `let` of it over `body`, which names it
 /// everywhere else. Every row and lemma restates its terms, so without
 /// this a certificate repeats each of them once per mention.
-fn share(mut body: c::TmTree, atoms: &Atoms) -> c::TmTree {
+fn share(body: c::TmTree, atoms: &Atoms) -> Option<c::TmTree> {
     let mut shared: Vec<(c::TmTree, c::TmTree)> = vec![];
     for t in atoms.terms.iter().chain(&atoms.numerals) {
         if let Some(("Lin.ipos" | "Lin.ineg", args)) = spine(t)
@@ -1664,8 +1695,28 @@ fn share(mut body: c::TmTree, atoms: &Atoms) -> c::TmTree {
             shared.push((t.clone(), nat_ty()));
         }
     }
-    // Innermost first: a term none of the others still to bind contains,
-    // so that each `let` names the terms within its own value too.
+    share_terms(body, shared)
+}
+
+/// Keep the established order, including swap_remove's tie break. A
+/// containing expression is bound closer to the body so its definition
+/// can refer to the parts it shares with other expressions.
+fn share_terms(body: c::TmTree, mut shared: Vec<(c::TmTree, c::TmTree)>) -> Option<c::TmTree> {
+    if shared.is_empty() {
+        return Some(body);
+    }
+    // An occurrence inside a larger match will move into its let value.
+    // Include those occurrences when deciding which terms to keep.
+    let mut used = vec![false; shared.len()];
+    binding::visit(&body, 0, &mut |t, _| {
+        if !trivial(t)
+            && let Some(i) = shared.iter().position(|(s, _)| s == t)
+        {
+            used[i] = true;
+        }
+        false
+    })?;
+    let mut ordered = Vec::with_capacity(shared.len());
     while !shared.is_empty() {
         let i = (0..shared.len())
             .find(|&i| {
@@ -1673,20 +1724,28 @@ fn share(mut body: c::TmTree, atoms: &Atoms) -> c::TmTree {
                     .any(|j| j != i && super::search::occurs(&shared[i].0, &shared[j].0))
             })
             .unwrap_or(0);
-        let (t, ty) = shared.swap_remove(i);
-        let Some(named) = super::search::abstract_term(&body, &t, 0) else {
-            continue;
-        };
-        if named == body {
-            continue;
+        let def = shared.swap_remove(i);
+        if used.swap_remove(i) {
+            ordered.push(def);
         }
-        body = c::TmTree::LetE {
-            ty: Box::new(ty),
-            value: Box::new(t),
-            body: Box::new(named),
+    }
+    let close = |term, scope: &[(c::TmTree, c::TmTree)]| {
+        binding::bind(term, &|t| {
+            if trivial(t) {
+                return None;
+            }
+            scope.iter().position(|(s, _)| s == t).map(|i| i as u32)
+        })
+    };
+    let mut out = close(body, &ordered)?;
+    for (i, (term, ty)) in ordered.iter().enumerate() {
+        out = c::TmTree::LetE {
+            ty: Box::new(ty.clone()),
+            value: Box::new(close(term.clone(), &ordered[i + 1..])?),
+            body: Box::new(out),
         };
     }
-    body
+    Some(out)
 }
 
 /// A term no larger than its name would be.
@@ -1752,12 +1811,32 @@ pub(super) fn prove(
     l: &[(String, c::LogicalTy)],
     goal: &c::TmTree,
 ) -> Result<c::TmTree, GaveUp> {
+    let goal = normal(k, st, l, goal);
+    let proof = build(k, st, l, &goal, true)?;
+    let a = super::search::prop(st, &goal);
+    if super::search::has_type(k, st, l, &proof, &a) {
+        return Ok(proof);
+    }
+    // The kernel may decline a differently grouped term. Give the
+    // original encoding one checked attempt, never retry a search miss.
+    let proof = build(k, st, l, &goal, false)?;
+    super::search::has_type(k, st, l, &proof, &a)
+        .then_some(proof)
+        .ok_or(GaveUp::NotImplied)
+}
+
+fn build(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::TmTree,
+    compact: bool,
+) -> Result<c::TmTree, GaveUp> {
     let candidates: Vec<Fact> = super::search::facts_in_scope(st, l)
         .into_iter()
         .flat_map(|(h, p)| comparisons(&h, &p))
         .collect();
     let candidates: Vec<Fact> = candidates.into_iter().map(|f| f.normal(k, st, l)).collect();
-    let goal = &normal(k, st, l, goal);
     let mut fresh = 0;
     let refute_with =
         |st: &mut Store, start: Vec<Fact>, fresh: &mut usize| -> Result<c::TmTree, GaveUp> {
@@ -1767,7 +1846,7 @@ pub(super) fn prove(
                 .collect();
             let powers = powers(&facts);
             facts.extend(powers);
-            cases(facts, 0, fresh)
+            cases(facts, 0, fresh, compact)
         };
     let le_goal = |st: &mut Store,
                    x: &c::TmTree,
@@ -1784,7 +1863,7 @@ pub(super) fn prove(
         )?;
         let lam = c::TmTree::Lam {
             domain: Box::new(le(succ(y.clone()), x.clone())),
-            body: Box::new(super::search::abstract_var(&body, &h, 0).ok_or(GaveUp::NotImplied)?),
+            body: Box::new(binding::var(body, &h).ok_or(GaveUp::NotImplied)?),
         };
         Ok(apps(konst("Nat.le_of_not_lt"), [x.clone(), y.clone(), lam]))
     };
@@ -1813,9 +1892,7 @@ pub(super) fn prove(
             let body = refute_with(st, start, &mut fresh)?;
             c::TmTree::Lam {
                 domain: domain.clone(),
-                body: Box::new(
-                    super::search::abstract_var(&body, &h, 0).ok_or(GaveUp::NotImplied)?,
-                ),
+                body: Box::new(binding::var(body, &h).ok_or(GaveUp::NotImplied)?),
             }
         }
         _ => match spine(goal) {
@@ -1849,10 +1926,128 @@ pub(super) fn prove(
             _ => return Err(GaveUp::NotImplied),
         },
     };
-    let a = super::search::prop(st, goal);
-    if super::search::has_type(k, st, l, &proof, &a) {
-        Ok(proof)
-    } else {
-        Err(GaveUp::NotImplied)
+    Ok(proof)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use c::tree::{app, bound, lam, nat};
+
+    fn let_e(ty: c::TmTree, value: c::TmTree, body: c::TmTree) -> c::TmTree {
+        c::TmTree::LetE {
+            ty: Box::new(ty),
+            value: Box::new(value),
+            body: Box::new(body),
+        }
+    }
+
+    #[test]
+    fn only_reachable_rows_take_indices() {
+        let mut p = Proof {
+            env: var("env"),
+            n: 0,
+            rows: vec![],
+            prefix: "$lin.1.",
+        };
+        let row = |i| var(&p.name(i));
+        let last = row(4);
+        // The dead row also references a dead predecessor. The last
+        // row needs one predecessor in its type and one in its value.
+        p.rows = vec![
+            (nat_ty(), nat(1)),
+            (nat_ty(), nat(2)),
+            (nat_ty(), row(1)),
+            (nat_ty(), row(0)),
+            (row(3), lam(nat_ty(), row(0))),
+        ];
+        let expected = let_e(
+            nat_ty(),
+            nat(1),
+            let_e(
+                nat_ty(),
+                bound(0),
+                let_e(bound(0), lam(nat_ty(), bound(2)), bound(0)),
+            ),
+        );
+        assert_eq!(p.close(last), Some(expected));
+    }
+
+    #[test]
+    fn nested_shared_terms_are_bound_in_their_definitions() {
+        let inner = app(var("f"), var("x"));
+        let outer = app(var("g"), inner.clone());
+        let unused = app(var("h"), var("y"));
+        let body = lam(outer.clone(), app(outer.clone(), inner.clone()));
+        let shared = vec![
+            (inner.clone(), nat_ty()),
+            (unused, nat_ty()),
+            (outer, nat_ty()),
+        ];
+        let expected = let_e(
+            nat_ty(),
+            inner,
+            let_e(
+                nat_ty(),
+                app(var("g"), bound(0)),
+                lam(bound(0), app(bound(1), bound(2))),
+            ),
+        );
+        assert_eq!(share_terms(body, shared), Some(expected));
+    }
+
+    #[test]
+    fn both_encodings_check_and_the_compact_one_needs_its_actual_premises() {
+        use super::super::search::{has_type, occurs, prop};
+        let st = &mut c::new_store();
+        let k = c::kernel::Kernel::new(st, c::prelude());
+        // 2*x + y <= 5 and 3 <= x. The second fact must be scaled by two.
+        let left = apps(
+            konst("Nat.add"),
+            [apps(konst("Nat.mul"), [num(2), var("x")]), var("y")],
+        );
+        let mut locals = vec![
+            ("x".into(), prop(st, &nat_ty())),
+            ("y".into(), prop(st, &nat_ty())),
+            ("a".into(), prop(st, &le(left.clone(), num(5)))),
+            ("b".into(), prop(st, &le(num(3), var("x")))),
+        ];
+        let facts = vec![
+            Fact::Le(left, num(5), var("a")),
+            Fact::Le(num(3), var("x"), var("b")),
+        ];
+        let goal = prop(st, &false_ty());
+        let compact = one_case(facts.clone(), &mut 0, true).unwrap();
+        let canonical = one_case(facts, &mut 0, false).unwrap();
+        assert!(occurs(&konst("Lin.scale_le"), &compact));
+        assert!(!occurs(&konst("Lin.restate"), &compact));
+        assert!(occurs(&konst("Lin.restate"), &canonical));
+        for proof in [&compact, &canonical] {
+            assert!(has_type(&k, st, &locals, proof, &goal));
+        }
+        locals[3].1 = prop(st, &le(num(2), var("x")));
+        assert!(!has_type(&k, st, &locals, &compact, &goal));
+    }
+
+    #[test]
+    fn parity_contradiction_keeps_the_checked_rounding_steps() {
+        use super::super::search::{has_type, occurs, prop};
+        let st = &mut c::new_store();
+        let k = c::kernel::Kernel::new(st, c::prelude());
+        let twice = apps(konst("Nat.mul"), [num(2), var("x")]);
+        let locals = vec![
+            ("x".into(), prop(st, &nat_ty())),
+            ("a".into(), prop(st, &le(twice.clone(), num(5)))),
+            ("b".into(), prop(st, &le(num(5), twice.clone()))),
+        ];
+        let facts = vec![
+            Fact::Le(twice.clone(), num(5), var("a")),
+            Fact::Le(num(5), twice, var("b")),
+        ];
+        let proof = one_case(facts.clone(), &mut 0, true).unwrap();
+        assert_eq!(proof, one_case(facts, &mut 0, false).unwrap());
+        assert!(occurs(&konst("Lin.tighten"), &proof));
+        let goal = prop(st, &false_ty());
+        assert!(has_type(&k, st, &locals, &proof, &goal));
     }
 }
