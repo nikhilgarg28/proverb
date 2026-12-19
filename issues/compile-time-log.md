@@ -2475,3 +2475,107 @@ The small Core control before and after measured 111.17 and 115.17 ms
 on one thread, 90.51 and 84.78 ms with automatic parallelism. An interim
 run under load measured 132.31 and 177.08 ms. These controls do not
 exercise image transfer or sibling reuse.
+
+### M22 — persistent typed revision snapshots
+
+Release builds of M21 (fbde916cc) and M22 with Jitter, prepared
+sysroots and separate Gravel stores. Each pair gets the same edit,
+alternating which version runs first. Sample zero populates each store
+and is excluded. Fresh, large and huge restart both processes between
+requests. Warm100 and changed use explicit edit ranges in live sessions.
+Set PROVERB_SYSROOT for the candidate and run from the repository root.
+
+```sh
+measure_pair() {
+    name="$1"
+    shift
+    python3 perf/session.py "$candidate" --baseline "$baseline" \
+        --baseline-sysroot "$old_root" --jobs 2 "$@" > "$name.jsonl"
+    python3 perf/latency.py < "$name.jsonl"
+}
+measure_pair fresh --edit-method --fresh --functions 100 --samples 10
+measure_pair large --edit-method --fresh --functions 1000 --samples 8
+measure_pair huge --edit-method --fresh --functions 10000 --samples 4
+measure_pair warm100 --edit-method --ranges --functions 100 --samples 16
+measure_pair changed --edit-method --ranges --functions 10000 --samples 16
+measure_pair repeat1000 --edit-method --fresh --functions 1000 --samples 16
+measure_pair repeat10000 --edit-method --fresh --functions 10000 --samples 6
+```
+
+Client medians to the first result in ms. Paired delta is the median
+of M22 minus M21 and wins count faster M22 requests. Store time sums
+read durations across workers and can overlap. Reads count logical keys,
+including those looked up together. A page carries multiple bodies so
+read count alone cannot measure bytes transferred or CPU work.
+
+| Workload | Mode | M21 | M22 | Paired delta | Wins | Reads M21 → M22 | Store ms M21 → M22 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| fresh | aot | 183.59 | 180.66 | -5.53 | 6/10 | 212 → 17 | 3.10 → 5.95 |
+| fresh | jitter | 203.67 | 213.11 | +2.37 | 5/10 | 217 → 22 | 4.71 → 7.99 |
+| large | aot | 290.96 | 293.38 | -11.16 | 5/8 | 2012 → 24 | 8.32 → 7.28 |
+| large | jitter | 271.52 | 292.21 | +27.04 | 3/8 | 2017 → 29 | 8.16 → 8.97 |
+| huge | aot | 1457.78 | 1536.69 | +72.58 | 2/4 | 20012 → 95 | 61.66 → 47.44 |
+| huge | jitter | 1517.68 | 1412.78 | -123.18 | 3/4 | 20017 → 100 | 63.10 → 27.33 |
+| warm100 | aot | 33.44 | 32.58 | +0.02 | 7/16 | 10 → 10 | 0.47 → 0.48 |
+| warm100 | jitter | 7.60 | 7.44 | -0.35 | 9/16 | 6 → 6 | 0.29 → 0.30 |
+| changed | aot | 38.48 | 38.11 | -0.72 | 9/16 | 10 → 10 | 0.46 → 0.50 |
+| changed | jitter | 7.84 | 8.92 | +0.55 | 6/16 | 6 → 6 | 0.32 → 0.30 |
+| repeat1000 | aot | 326.43 | 308.71 | -5.06 | 10/16 | 2012 → 24 | 9.83 → 10.52 |
+| repeat1000 | jitter | 321.96 | 322.51 | +1.83 | 8/16 | 2017 → 29 | 9.89 → 11.51 |
+| repeat10000 | aot | 1576.92 | 1712.47 | +187.32 | 1/6 | 20012 → 95 | 60.91 → 32.94 |
+| repeat10000 | jitter | 1572.35 | 1694.25 | +130.26 | 2/6 | 20017 → 100 | 63.63 → 35.65 |
+
+Pooling all measured restart pairs by size gives the following results.
+
+| Functions | Mode | Pairs | M21 ms | M22 ms | Paired delta | Wins | Reads M21 → M22 |
+|---:|---|---:|---:|---:|---:|---:|---:|
+| 100 | aot | 10 | 183.59 | 180.66 | -5.53 | 6 | 212 → 17 |
+| 100 | jitter | 10 | 203.67 | 213.11 | +2.37 | 5 | 217 → 22 |
+| 1000 | aot | 24 | 320.10 | 302.81 | -6.34 | 15 | 2012 → 24 |
+| 1000 | jitter | 24 | 296.96 | 314.11 | +7.00 | 11 | 2017 → 29 |
+| 10000 | aot | 10 | 1497.07 | 1665.69 | +181.66 | 3 | 20012 → 95 |
+| 10000 | jitter | 10 | 1561.09 | 1581.88 | +43.18 | 5 | 20017 → 100 |
+
+A first build queued 1, 8 and 79 production pages respectively. These
+duplicate 2,940, 26,340 and 260,340 bytes of portable body payload from
+the historical store, plus identities, dependency keys, digests and
+encoding overhead. These figures exclude storage-engine overhead.
+The measured one-method restarts matched all other candidates and
+queued zero replacement pages. At 10,000 functions this still visits
+10,002 production jobs. A changed declaration order may invalidate
+page grouping, and changes accumulating across many rows increase
+historical lookups until the base is refreshed.
+
+Jitter store time at 100 and 1,000 functions increased despite fewer
+keys. Repeated process startup remains sensitive to scheduling and
+initialization. Live Jitter at 10,000 functions moved from 7.84 to
+8.92 ms with a paired delta of +0.55 ms. At 100 it moved from 7.60 to
+7.44 ms. Neither live workload visited the snapshot directory.
+
+Both 10,000-function AOT runs regressed end to end. The paired median
+across all ten was +181.66 ms despite median combined type checking
+falling from 535 to 484 ms. There is no demonstrated end-to-end win.
+For Jitter the two runs moved in opposite directions. Combined phase
+medians across both production and test targets are below. Individual
+medians need not sum to the client median. Store reads occur within
+other stages.
+
+| Jitter at 10,000 functions | M21 ms | M22 ms |
+|---|---:|---:|
+| Session startup | 62.56 | 70.39 |
+| Resolve | 47.43 | 46.32 |
+| Type checking | 496.60 | 445.63 |
+| Chapter 13 frontend | 173.25 | 186.26 |
+| Core checking | 334.80 | 339.77 |
+| Erasure | 153.70 | 158.04 |
+| Jitter preparation | 28.61 | 35.22 |
+| Aggregate store reads | 63.63 | 28.89 |
+
+The dominant remaining work scales with declarations. A next experiment
+should separate validation of an unchanged dependency set from decoding
+and exporting all its members. Reusing numbered terms would require
+a stable identity mapping. A typed hit cannot stand in for a proof.
+
+The small Core control took 111.53 and 99.18 ms before and after on one
+thread, 87.33 and 70.31 ms with automatic parallelism. It does not exercise
+snapshot replay. No Core speedup is inferred.
