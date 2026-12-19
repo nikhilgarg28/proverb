@@ -1531,34 +1531,44 @@ pub fn ty_params_of(t: &Ty, out: &mut Vec<String>) {
 /// stands as its snapshot type `a`, its model type `a::model` or its model
 /// function `a::model_of` (`Kernel.tyParamsIn`, `core.check.impl.founded`).
 pub fn ty_params_in(st: &Store, vars: &[String], t: &Ty, out: &mut Vec<String>) {
-    let each =
-        |ts: &[Ty], out: &mut Vec<String>| ts.iter().for_each(|t| ty_params_in(st, vars, t, out));
+    logical_names_in(st, vars, t, out);
+}
+
+/// [`ty_params_in`], and the number of constants the logical types in `t`
+/// write, each occurrence counted (`Kernel.logicalNamesIn`).
+pub fn logical_names_in(st: &Store, vars: &[String], t: &Ty, out: &mut Vec<String>) -> usize {
+    let mut each = |ts: &[Ty], out: &mut Vec<String>| {
+        ts.iter().map(|t| logical_names_in(st, vars, t, out)).sum()
+    };
     match t {
-        Ty::Param { name } => out.push(name.clone()),
+        Ty::Param { name } => {
+            out.push(name.clone());
+            0
+        }
         Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => {
-            ty_params_in(st, vars, t, out)
+            logical_names_in(st, vars, t, out)
         }
         Ty::Tuple { elems: ts, .. } | Ty::Named { args: ts, .. } | Ty::Assoc { args: ts, .. } => {
             each(ts, out)
         }
         Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
-            ty_params_in(st, vars, ret, out);
-            each(params, out)
+            logical_names_in(st, vars, ret, out) + each(params, out)
         }
         Ty::Logical { ty } => {
             let mut xs = vec![];
-            match ty {
-                LogicalTy::Ty { r#type } => super::terms::var_occurrences(st, *r#type, &mut xs),
-                LogicalTy::Snap { s } => super::terms::var_occurrences(st, TmId(s.0), &mut xs),
-                LogicalTy::None | LogicalTy::Defined { .. } => {}
-            }
+            let consts = match ty {
+                LogicalTy::Ty { r#type } => super::terms::name_occurrences(st, *r#type, &mut xs),
+                LogicalTy::Snap { s } => super::terms::name_occurrences(st, TmId(s.0), &mut xs),
+                LogicalTy::None | LogicalTy::Defined { .. } => 0,
+            };
             out.extend(xs.iter().filter_map(|x| {
                 vars.iter()
                     .find(|a| *x == **a || *x == model_name(a) || *x == model_fn_name(a))
                     .cloned()
-            }))
+            }));
+            consts
         }
-        _ => {}
+        _ => 0,
     }
 }
 

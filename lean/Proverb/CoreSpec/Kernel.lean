@@ -236,6 +236,31 @@ def Fields.anyVar (p : String → Bool) : Fields → Bool
 end
 
 mutual
+/-- The constants the term writes, each occurrence counted. -/
+def KTm.constCount : KTm → Nat
+  | .const .. => 1
+  | .app f a => f.constCount + a.constCount
+  | .lam d b | .pi d b => d.constCount + b.constCount
+  | .letE A v b => A.constCount + v.constCount + b.constCount
+  | .field t _ | .isBool t _ => t.constCount
+  | .setField t _ v => t.constCount + v.constCount
+  | .record s vs | .variant s _ vs => s.constCount + vs.constCount
+  | .shapeTy s => s.constCount
+  | .cases s t R arms => s.constCount + t.constCount + R.constCount + arms.constCount
+  | .model t R => t.constCount + R.constCount
+  | _ => 0
+def KTms.constCount : KTms → Nat
+  | .nil => 0
+  | .cons t rest => t.constCount + rest.constCount
+def Shape.constCount : Shape → Nat
+  | .scalar A | .proof A => A.constCount
+  | .record _ fs | .enum _ fs => fs.constCount
+def Fields.constCount : Fields → Nat
+  | .nil => 0
+  | .cons _ s rest => s.constCount + rest.constCount
+end
+
+mutual
 /-- Each variable of the term, once per occurrence, left to right. -/
 def KTm.vars : KTm → List String
   | .var x => [x]
@@ -3178,13 +3203,19 @@ def entriesConvert (P : Program) (sig other : FnSig KTm KTy)
 /-- The size of a type (`core.check.impl.founded`): each name and type
 parameter written in it, each occurrence counted; pointers, arrays,
 slices, tuples and function types count as names; indices count nothing.
-A logical type counts as one name and the type parameters among `vars` its
-term names (`tyParamsIn`), each occurrence counted. -/
+A logical type counts the constants its term writes and the type
+parameters among `vars` it names (`tyParamsIn`), each occurrence counted.
+-/
 partial def tySize (vars : List String) : Ty → Nat
   | .ptr T | .slice T | .array T _ => 1 + tySize vars T
   | .tuple Ts .. | .named _ Ts _ | .assoc _ _ Ts _ => 1 + (Ts.map (tySize vars)).sum
   | .fnPtr _ Ts R | .externFn Ts R => 1 + ((R :: Ts).map (tySize vars)).sum
-  | T@(.logical _) => 1 + (tyParamsIn vars T).length
+  | T@(.logical A) =>
+    let consts := match A with
+      | .ty t => t.constCount
+      | .snap s => s.constCount
+      | _ => 0
+    consts + (tyParamsIn vars T).length
   | _ => 1
 
 /-- `goal` is smaller (`strict`) or not larger than `head`: its size is

@@ -807,22 +807,22 @@ fn any_var_in(
     found
 }
 
-/// Each variable of `t`, once per occurrence, left to right
-/// (`KTm.vars`). Unlike [`any_var`], a part the term shares is walked
+/// Each variable of `t`, once per occurrence, left to right, and the
+/// number of constants it writes, each occurrence counted (`KTm.vars`,
+/// `KTm.constCount`). Unlike [`any_var`], a part the term shares is walked
 /// each time it occurs.
-pub fn var_occurrences(st: &Store, t: TmId, out: &mut Vec<String>) {
-    fn go(st: &Store, id: Id, out: &mut Vec<String>) {
-        if !st.info(id).has_var() {
-            return;
-        }
+pub fn name_occurrences(st: &Store, t: TmId, out: &mut Vec<String>) -> usize {
+    fn go(st: &Store, id: Id, out: &mut Vec<String>, consts: &mut usize) {
         let n = st.node(id);
-        if n.tag == tag::VAR {
-            out.push(st.name(Sym(n.ops[0])).to_string());
-            return;
+        match n.tag {
+            tag::VAR => out.push(st.name(Sym(n.ops[0])).to_string()),
+            tag::CONSTANT => *consts += 1,
+            _ => st.children(id, &mut |c| go(st, c, out, consts)),
         }
-        st.children(id, &mut |c| go(st, c, out));
     }
-    go(st, t.0, out)
+    let mut consts = 0;
+    go(st, t.0, out, &mut consts);
+    consts
 }
 
 /// `t` rebuilt from its parts, each part `p` replaced by `f(st, p,

@@ -22,9 +22,9 @@ struct Sizes<'a> {
 
 impl Sizes<'_> {
     /// Each name and type parameter written in a type, each occurrence
-    /// counted. A logical type counts as one name and the type parameters
-    /// its term names, each occurrence counted; its other names and its
-    /// logical variables count nothing.
+    /// counted. A logical type counts the constants and the type parameters
+    /// its term names, each occurrence counted; its logical variables count
+    /// nothing.
     fn size(&self, t: &Ty) -> usize {
         match t {
             Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => {
@@ -36,7 +36,10 @@ impl Sizes<'_> {
             Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
                 1 + self.size(ret) + params.iter().map(|t| self.size(t)).sum::<usize>()
             }
-            Ty::Logical { .. } => 1 + self.params(std::slice::from_ref(t)).len(),
+            Ty::Logical { .. } => {
+                let mut ps = vec![];
+                super::kernel::logical_names_in(self.st, self.vars, t, &mut ps) + ps.len()
+            }
             _ => 1,
         }
     }
@@ -544,13 +547,12 @@ mod tests {
     }
 
     /// A generic logical type names its parameters through their model
-    /// variables: `LG T::model` has size 2 and mentions `T`.
+    /// variables: `LG T::model` has size 2 and mentions `T`, and
+    /// `LG (LG T::model)` has size 3.
     #[test]
     fn logical_heads_name_their_parameters() {
-        let lg = |t: serde_json::Value| {
-            json!({"logical": {"ty": {"ty": {"type": {"app": {
-                "f": {"const": {"levels": [], "name": "LG"}}, "a": t}}}}}})
-        };
+        let lgt = |t: serde_json::Value| json!({"app": {"f": {"const": {"levels": [], "name": "LG"}}, "a": t}});
+        let lg = |t: serde_json::Value| json!({"logical": {"ty": {"ty": {"type": lgt(t)}}}});
         let model = |x: &str| json!({"var": {"x": format!("{x}::model")}});
         let bound = |tr: &str, args: serde_json::Value| json!([{"name": "T", "bounds": [{"trait": tr, "args": args}]}]);
         let none = json!([{"name": "T", "bounds": []}]);
@@ -567,6 +569,13 @@ mod tests {
                 lg(model("T")),
                 none.clone(),
                 json!([["N", assoc("Tr", "N", param("T"))]]),
+                "ok",
+            ),
+            (
+                "associated type of a smaller logical type",
+                lg(lgt(model("T"))),
+                none.clone(),
+                json!([["N", assoc("Tr", "N", lg(model("T")))]]),
                 "ok",
             ),
             (
