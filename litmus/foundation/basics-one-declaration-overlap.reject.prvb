@@ -1,0 +1,8 @@
+//~ question: Is an implementation for a basic's `foundation` path and another for its `std` path one overlap?
+//~ spec: mod.foundation.basics, gen.impl.coherence
+//~ rfc: 0085
+
+trait Tag { fn tag(&self) -> u32; }
+
+impl Tag for foundation::option::Option<u32> { fn tag(&self) -> u32 { 0 } }
+impl Tag for std::option::Option<u32> { fn tag(&self) -> u32 { 1 } } //~ error[P0235]: Option<u32> already has an implementation of Tag

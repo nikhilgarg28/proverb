@@ -1,0 +1,12 @@
+//~ question: Is a set over a type that mentions `Val` through a generic argument not storable?
+//~ spec: logic.store
+//~ rfc: 0085
+
+use foundation::logical::Val;
+use foundation::option::Option;
+
+logic fn wrap(s: Set<Option<Val>>) -> Val {
+    Val::of(s) //~ error[P0291]: `Set<Option<Val>>` is not storable
+}
+
+fn main() {}

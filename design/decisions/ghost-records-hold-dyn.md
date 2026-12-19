@@ -5,5 +5,6 @@
 - **Rules or area:** `mach.model`, Core logic
 - **Source:** project thread "Build the sequential machine model up to Heap" (card)
 - **Serves:** —
-- **Recorded in:** RFC 0082 step 1c
+- **Recorded in:** RFC 0082 step 1c; RFC 0085
 - **Audit:** —
+- **Superseded by:** [ghost-records-hold-val](ghost-records-hold-val.md)

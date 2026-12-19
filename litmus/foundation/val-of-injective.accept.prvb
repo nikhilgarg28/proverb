@@ -1,0 +1,14 @@
+//~ question: Is `Val::of` injective at one storable type, so equal records hold equal values?
+//~ spec: logic.val, logic.store
+//~ rfc: 0085
+
+use foundation::logical::Val;
+use foundation::marker::Store;
+
+logic fn same<T: Logical + Store>(a: T, b: T, h: @(Val::of(a) === Val::of(b))) -> @(a === b) {
+    Val::of_inj(a, b, h)
+}
+
+logic fn sevens(n: Nat, h: @(Val::of(n) === Val::of(7))) -> @(n === 7) { Val::of_inj(n, 7, h) }
+
+fn main() {}

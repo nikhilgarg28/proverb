@@ -1,0 +1,12 @@
+//~ question: Is `Store` decided by a type's structure, so that no implementation may name it, even for a storable type?
+//~ spec: logic.store
+//~ rfc: 0085
+
+use foundation::marker::Store;
+
+#[derive(Logical)]
+struct Count { n: Nat }
+
+impl Store for Count {} //~ error[P0291]: `Store` cannot be implemented
+
+fn main() {}

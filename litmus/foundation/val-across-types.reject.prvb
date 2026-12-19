@@ -1,0 +1,12 @@
+//~ question: Is a `Val` equality between values of two types never read as an equality of the values?
+//~ spec: logic.val
+//~ rfc: 0085
+
+use foundation::logical::Val;
+
+logic fn cross(a: Nat, b: Int, h: @(Val::of(a) === Val::of(b))) -> @(true === true) {
+    let same = Val::of_inj(a, b, h); //~ error[P0200]: expected `Nat`, found `Int`
+    _
+}
+
+fn main() {}

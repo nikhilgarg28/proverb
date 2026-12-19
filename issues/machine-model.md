@@ -127,3 +127,7 @@ copyable records (D163), and `Step.lowers` with result agreement. The
 ninth review approves the two layers and the Lean milestone; its two
 wording fixes (a copy never duplicates a Share or a linear resource;
 `store` overwrites copyable records only) are in.
+
+### 2026-12-19
+The owner accepted RFC 0082 (06:09Z). Q4, the range permission for `Vec`,
+remains open, so this issue stays open for it.
