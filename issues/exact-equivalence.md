@@ -1,7 +1,8 @@
 # How are the equivalence laws established, and can a type state that its `==` is `===`?
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the owner, 2026-12-19, accepting RFC 0084
 - **Blocks:** acceptance of RFC 0084
 - **Rules:** `gen.std.logical.laws`, `gen.std.logical.refl`, `gen.derive.exact-equiv`, `gen.std.exact-equiv`, `gen.std.exact-equiv.helper`, `logic.hole.laws`, `gen.std.logical`, `logic.eq.equiv`, `logic.hole.fact`
 
@@ -98,3 +99,5 @@ proposed.
 
 Owner asked whether generated enum proofs could use `n` arms plus one
 catch-all, and chose the catch-all rule (card): `logic.match.rest`.
+
+The owner accepted RFC 0084 on 2026-12-19 at 04:44Z (written as "RFC 0083", its number before the renumber) and asked for the build to start.
