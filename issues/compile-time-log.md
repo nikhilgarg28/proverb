@@ -1683,3 +1683,17 @@ to 116.01 ms and automatic checks from 77.18 to 97.16 ms. The second
 run overlapped profiling. Repeating just `bench-one` on that same file
 with six alternating pairs in isolation gave medians of 94.22 to
 90.87 ms single-worker and 70.16 to 71.70 ms automatic.
+
+### M6-12 · Packed IR after a native miss
+
+For an unchanged caller of an edited leaf, the packed hit leaves one
+bound slot (the edited leaf) in the new table. A later pack from source
+still binds the caller to the current arena. In the separate case where
+the old arena has expired, a packed hit leaves the new table empty.
+The tests compare the header and the body digest and retry with a valid
+record after rejecting a stale body with the same header.
+
+The two small generated Core controls recorded 102.33 to 95.81 ms on
+one worker and 74.12 to 72.72 ms with automatic parallelism. These
+controls do not exercise Jitter. The evidence for this change is the
+number of bound slots, with no claim about elapsed time.

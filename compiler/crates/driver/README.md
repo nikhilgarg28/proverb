@@ -370,7 +370,9 @@ survived verification. The driver creates request handles only for
 symbols resolved in this image. The `jitter-plan` row separates reused and newly localized
 functions on this request. The `digest_only` field of `jitter-unit` counts
 the subset resolved using a retained fingerprint without binding a plan
-to the request. A native miss still needs the plan to pack or decode.
+to the request. This includes packed hits validated against a retained
+header and digest after a native miss. If the record is missing or fails
+validation, the compiler binds the plan to pack the current statements.
 Reusing the exact verified revision preserves
 the local signatures, relocations and fingerprints for previously requested
 functions. After a verified local patch, unchanged functions can reuse

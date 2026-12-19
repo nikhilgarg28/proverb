@@ -558,26 +558,43 @@ impl UnitRequest {
         &self.source.functions[self.root]
     }
 
-    /// Resolve an object key without binding the retained recipe to a
-    /// new image. Only the verified patch path can populate prior. Never
-    /// wait for an in-flight localization while holding the table lock.
-    /// On a native miss, plan() still binds to this request's own arena.
-    pub fn fingerprint(&self) -> Option<[u8; 32]> {
+    /// A native lookup and a packed hit need only the verified header
+    /// and digest. An unchanged body may inherit them from a verified
+    /// patch or another request in this arena. Release the table lock
+    /// before hashing, decoding or waiting for a localization.
+    fn with_header<T>(&self, use_header: impl FnOnce(&Program, [u8; 32]) -> T) -> Option<T> {
         if let Some(recipe) = self.plans.prior.get(&self.root)
             && let Some(digest) = recipe.digest.get()
         {
-            return Some(*digest);
+            return Some(use_header(&recipe.header, *digest));
         }
-        if self.reused_qualification {
-            let current = self.plans.current.lock().expect("plan table");
-            if let Some(slot) = current.get(&self.root)
-                && let Some(Some(plan)) = slot.get()
+        if self.reused_qualification && self.local.get().is_none() {
+            let slot = self
+                .plans
+                .current
+                .lock()
+                .expect("plan table")
+                .get(&self.root)
+                .cloned();
+            if let Some(Some(plan)) = slot.as_ref().and_then(|slot| slot.get())
                 && let Some(digest) = plan.recipe.digest.get()
             {
-                return Some(*digest);
+                return Some(use_header(&plan.recipe.header, *digest));
             }
         }
-        Some(self.plan()?.fingerprint())
+        let plan = self.plan()?;
+        Some(use_header(&plan.recipe.header, plan.fingerprint()))
+    }
+
+    pub fn fingerprint(&self) -> Option<[u8; 32]> {
+        self.with_header(|_, digest| digest)
+    }
+
+    /// Validate a cached record without binding a retained recipe to
+    /// source statements. Only a compiler miss needs those for packing.
+    pub fn unpack(&self, bytes: &[u8]) -> Result<Unit, String> {
+        self.with_header(|header, digest| Unit::decode(bytes, header, digest))
+            .ok_or("qualified unit failed localization")?
     }
 
     pub fn plan(&self) -> Option<&UnitPlan> {
@@ -931,14 +948,20 @@ impl UnitPlan {
     /// The native backend needs owned arenas. Decode just the requested
     /// instance and bind every field to the qualified revision before use.
     pub fn unpack(&self, bytes: &[u8]) -> Result<Unit, String> {
+        Unit::decode(bytes, &self.recipe.header, self.fingerprint())
+    }
+}
+
+impl Unit {
+    fn decode(bytes: &[u8], expected: &Program, digest: [u8; 32]) -> Result<Self, String> {
         let wire = bytes
             .strip_prefix(MAGIC)
             .ok_or("unknown packed IR format")?;
         let ((mut header, statements), rest) =
             postcard::take_from_bytes::<(Program, Vec<Stmt>)>(wire).map_err(|e| e.to_string())?;
         if !rest.is_empty()
-            || header != self.recipe.header
-            || fingerprint(&header, statements.iter()) != self.fingerprint()
+            || &header != expected
+            || fingerprint(&header, statements.iter()) != digest
         {
             return Err("packed IR does not match the checked instance".into());
         }
@@ -1267,12 +1290,38 @@ mod tests {
         request.plans = Arc::new(Arc::new(next).after_patch(&patch, &request.source));
         assert_eq!(request.plans.prior.len(), 1);
         assert_eq!(request.fingerprint(), Some(digest));
+        request.unpack(&bytes).unwrap().verify(1).unwrap();
         assert!(request.plans.current.lock().unwrap().is_empty());
         assert!(!request.is_materialized());
         let plan = request.plan().unwrap();
         assert!(request.reused_plan());
         assert!(Arc::ptr_eq(&plan.source, &request.source));
         assert_eq!(plan.pack().unwrap(), bytes);
+    }
+
+    #[test]
+    fn retained_header_rejects_different_statements_without_binding_a_plan() {
+        let (_, old) = plans(false, 42);
+        let digest = old.fingerprint().unwrap();
+        let valid = old.plan().unwrap().pack().unwrap();
+        let (_, other) = plans(false, 43);
+        let stale = other.plan().unwrap().pack().unwrap();
+        assert_eq!(
+            old.plan().unwrap().recipe.header,
+            other.plan().unwrap().recipe.header
+        );
+        let (_, mut request) = plans(false, 42);
+        request.plans = Arc::new(
+            old.plans
+                .clone()
+                .after_patch(&chapter13::LinkedPatch::default(), &request.source),
+        );
+        drop(old);
+        assert!(request.unpack(&stale).is_err());
+        assert_eq!(request.fingerprint(), Some(digest));
+        request.unpack(&valid).unwrap().verify(1).unwrap();
+        assert!(!request.is_materialized());
+        assert!(request.plans.current.lock().unwrap().is_empty());
     }
 
     #[test]
@@ -1293,10 +1342,18 @@ mod tests {
         assert!(leaf.is_materialized());
         assert_eq!(next.current.lock().unwrap().len(), 1);
 
-        // Simulate a native miss after the digest hit. The old recipe must
-        // still support decoding and packing under the current arena.
-        let plan = caller.plan().unwrap();
+        // A native miss and packed hit need no slot for the caller.
         let packed = old_caller.plan().unwrap().pack().unwrap();
+        caller.unpack(&packed).unwrap().verify(1).unwrap();
+        assert!(caller.unpack(&packed[..packed.len() - 1]).is_err());
+        let stale = old_leaf.plan().unwrap().pack().unwrap();
+        assert!(caller.unpack(&stale).is_err());
+        assert!(leaf.unpack(&stale).is_err());
+        assert!(!caller.is_materialized());
+        assert_eq!(next.current.lock().unwrap().len(), 1);
+
+        // A compiler fallback must still pack from the current arena.
+        let plan = caller.plan().unwrap();
         assert_eq!(plan.pack().unwrap(), packed);
         plan.unpack(&packed).unwrap().verify(1).unwrap();
         assert!(Arc::ptr_eq(&plan.source, &caller.source));
@@ -1381,6 +1438,8 @@ mod tests {
         let warm = select(&program);
         let digest = left.plan().unwrap().fingerprint();
         assert_eq!(warm.fingerprint(), Some(digest));
+        let bytes = left.plan().unwrap().pack().unwrap();
+        warm.unpack(&bytes).unwrap().verify(1).unwrap();
         assert!(!warm.is_materialized());
         assert!(std::ptr::eq(left.plan().unwrap(), warm.plan().unwrap()));
         assert!(warm.reused_plan());

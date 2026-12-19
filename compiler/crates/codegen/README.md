@@ -87,9 +87,12 @@ table even if its function numbers or bytes match an earlier program.
 A verified local link patch can transfer the previously demanded recipes.
 Each recipe holds the localized header, relocations and fingerprint.
 `UnitRequest::fingerprint` can read an existing digest directly even
-before the request has a bound plan. A native miss binds the recipe to
-the current arena when packing or validating a record. A cold lookup
-uses ordinary localization to compute the digest. The compiler moves
+before the request has a bound plan. On a native miss,
+`UnitRequest::unpack` checks a packed record against the retained header
+and fingerprint. It releases the plan table lock before decoding.
+Only a missing or rejected record requires binding the recipe to the
+current statements to repack them. A cold lookup uses ordinary
+localization to compute the digest. The compiler moves
 the index in the single-owner case, visits the preceding image's requested
 slots and removes every edited function. Concurrent readers keep their
 old arena and index. In-flight localization never blocks publication.

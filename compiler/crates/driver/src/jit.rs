@@ -125,8 +125,6 @@ impl jitter::Codegen for Compiler {
         let item = self.item(f.name()).context("unknown unit")?;
         let unit = item
             .request
-            .plan()
-            .context("qualified unit failed localization")?
             .unpack(bytes)
             .map_err(anyhow::Error::msg)
             .context(jitter::InvalidIr)?;
