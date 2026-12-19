@@ -1,5 +1,5 @@
 //~ question: Can a rewrite substitute along a == b at a type that is only Equiv?
-//~ spec: gen.std.exact-equiv.helper, logic.rewrite
+//~ spec: logic.hole.exact, logic.rewrite
 //~ rfc: 0083
 
 use std::logical::Equiv;

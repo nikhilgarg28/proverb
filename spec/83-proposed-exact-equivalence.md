@@ -2,14 +2,18 @@
 
 **Every rule in this chapter is from
 [RFC 0083](../design/rfcs/0083-exact-equivalence.md), a draft.** None is
-accepted or implemented. On acceptance `gen.std.logical.refl`,
-`gen.std.exact-equiv` and its helper join chapter 7 and
-`logic.hole.exact` joins chapter 5.
+accepted or implemented. It depends on RFC 0063 (accepted, not yet on
+main). On acceptance `gen.std.logical.refl`, `gen.std.exact-equiv` and
+its helper and `gen.derive.exact-equiv` join chapter 7, the `Equiv` row of `gen.std.logical` gains "named by `refl`",
+and `logic.hole.exact` joins chapter 5.
 
 r[gen.std.logical.refl]
 `Equiv` has one member, `logic fn refl(a: Self) -> @(a == a)`, which every
 implementation defines. It names the reflexivity that `gen.std.logical`
-states for `Equiv`; its body is a proof the kernel checks.
+states for `Equiv`; its body is a proof the kernel checks. The compiler's
+check of reflexivity by the shape of the relation is retired. Builtin
+carriers without source (`Seq`, `Set`, the bounded integers) get `refl`
+from their builtin declaration.
 
 ```
 impl Equiv for Rec {}                                              // reject: missing `refl`
@@ -21,14 +25,11 @@ r[gen.std.exact-equiv]
 member, `logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b)`.
 Its body is a proof the kernel checks like any logic fn body; an
 implementation whose body does not prove it is rejected. With `refl`, it
-makes `==` and `===` one relation on the type. `Nat`, `Int`, `bool`, `()`
-and the integer and `char` models implement it; so do tuples of up to 12
-components, `List<T>`, and the models of `Option<T>` and `Result<T, E>`,
-when their components' types (or models) do. Float types do not.
-`#[model(derive(PartialEquiv, Equiv, ExactEquiv))]`, and `ExactEquiv` in
-the `derive` of a logical type, write the implementation and its proof
-for a structural relation, and require `ExactEquiv` of each compared
-component's type.
+makes `==` and `===` one relation on the type. `Nat`, `Int`, `bool` and
+the bounded integers implement it (which covers the models of the integer
+types and `char`); so do `()` and tuples of up to 12 components, `List<T>`,
+`ModelOf<Option<T>>` and `ModelOf<Result<T, E>>`, when their components'
+types, or the payloads' models, do. Float types do not.
 
 ```
 #[derive(Logical, Copy)]
@@ -40,15 +41,31 @@ impl ExactEquiv for Rec {
 }
 ```
 
+r[gen.derive.exact-equiv]
+Extends `gen.derive.model.relations`: `#[model(derive(PartialEquiv, Equiv, ExactEquiv))]` asks for
+those implementations on the structural model, and `PartialEquiv`,
+`Equiv` and `ExactEquiv` in the `derive` of a logical type ask for them
+on the type. The derive writes each implementation with its `refl` and
+`exact` proofs, which are checked like written ones. `ExactEquiv`
+requires it of every compared component's type. Without a derive the
+structural model has no `==`. A type with a hand-written model uses the
+implementations its model type already has.
+
+```
+#[derive(Logical, Copy, PartialEquiv, Equiv, ExactEquiv)]
+struct Outer { r: Rec, n: Nat }      // reject: Rec is not ExactEquiv
+```
+
 r[gen.std.exact-equiv.helper]
 std's `logic fn exact<T: ExactEquiv, a: T, b: T>(h: @(a == b)) -> @(a === b)`
 names the conversion, for `rewrite .. using` and for arguments.
 `rewrite` itself still needs `===` or `<==>` (`logic.rewrite`).
 
 r[logic.hole.exact]
-The fact reading of `logic.hole.fact` gains four rules. Evidence for a
-trait at a type `T` is an implementation the trait solver finds or a bound
-in scope. Where `T` has `ExactEquiv` evidence, a fact `a == b` at `T` is
+The fact reading of `logic.hole.fact` gains four rules, applied to every
+known fact of that rule and in each case of a split, before `compute` and
+`linear`. Evidence for a trait at a type `T` is an implementation the
+trait solver finds or a bound in scope. Where `T` has `ExactEquiv` evidence, a fact `a == b` at `T` is
 also the fact `a === b`, and a fact `!(a === b)` is also `!(a == b)`
 (each by `T::exact`). Where `T` has `Equiv` evidence, a goal `a == b` at
 `T` also holds when the goal `a === b` does, and a fact `!(a == b)` is

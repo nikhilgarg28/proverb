@@ -1,5 +1,5 @@
 //~ question: Does a derived structural relation on exact fields derive exactness, and does a fact a == b then prove a === b?
-//~ spec: gen.std.exact-equiv, logic.hole.exact
+//~ spec: gen.derive.exact-equiv, logic.hole.exact
 //~ rfc: 0083
 
 use std::logical::{PartialEquiv, Equiv, ExactEquiv};
