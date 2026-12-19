@@ -1,0 +1,7 @@
+# Diagnostic inputs, migration fixtures and program snapshots
+crates/driver/tests
+crates/elab/tests
+crates/resolve/tests
+crates/syntax/tests
+crates/testkit/tests
+crates/types/tests
