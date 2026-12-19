@@ -154,9 +154,6 @@ instance (priority := high) {Tm L : Type} [ToJson Tm] [ToJson L] : ToJson (FnSig
     let j : Lean.Json := match instToJsonFnSig.toJson s, s.closed with
       | .obj kvs, [] => .obj (kvs.erase "closed")
       | j, _ => j
-    let j := match j, s.scopeEnter with
-      | .obj kvs, none => Lean.Json.obj (kvs.insert "scopeEnter" (.bool false))
-      | j, _ => j
     match j, s.module with
     | .obj kvs, none => Lean.Json.obj (kvs.erase "module")
     | j, _ => j
@@ -166,9 +163,6 @@ instance (priority := high) {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson 
     | .obj kvs =>
       let kvs := if kvs.contains "closed" then kvs else kvs.insert "closed" (.arr #[])
       let kvs := if kvs.contains "module" then kvs else kvs.insert "module" .null
-      let kvs := match kvs.get? "scopeEnter" with
-        | some (.bool false) => kvs.insert "scopeEnter" .null
-        | _ => kvs
       instFromJsonFnSig.fromJson? (.obj kvs)
     | _ => instFromJsonFnSig.fromJson? j
 
@@ -399,7 +393,8 @@ def Exported.own (E prelude : Exported) : Except String Exported := do
     bodies := ← rest "bodies" E.bodies prelude.bodies
     statics := ← rest "statics" E.statics prelude.statics
     bound := E.bound
-    reserved := ← rest "reserved" E.reserved prelude.reserved }
+    reserved := ← rest "reserved" E.reserved prelude.reserved
+    scopeTrait := E.scopeTrait }
 
 /-- A program's own declarations after the prelude's. -/
 def Exported.after (E prelude : Exported) : Exported :=
@@ -414,7 +409,8 @@ def Exported.after (E prelude : Exported) : Exported :=
     bodies := prelude.bodies ++ E.bodies
     statics := prelude.statics ++ E.statics
     bound := E.bound
-    reserved := prelude.reserved ++ E.reserved }
+    reserved := prelude.reserved ++ E.reserved
+    scopeTrait := E.scopeTrait }
 
 /-- The program's own declarations written as JSON text, read back, and
 put after the prelude. -/
