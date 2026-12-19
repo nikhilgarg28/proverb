@@ -1,6 +1,6 @@
 # RFC 0086: A rewrite takes its proof after `by`
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/rewrite-proof-keyword.md
 - **Supersedes:** none
 
@@ -162,11 +162,14 @@ side is a name `by` (`rewrite t => by;`) still parses that name, because
 | `logic.rewrite` | `litmus-packages/rewrite-by/proof-after-by.accept.json`, `litmus-packages/rewrite-by/proof-after-using.reject.json` |
 | `syntax.stmt` | `litmus-packages/rewrite-by/proof-after-by.accept.json`, `litmus-packages/rewrite-by/proof-after-using.reject.json` |
 | `syntax.lex.contextual` | `litmus-packages/rewrite-by/by-as-a-name.accept.json`, `litmus-packages/rewrite-by/proof-after-by.accept.json` |
+| `logic.matches.use` | `litmus-packages/logical-matches/from-sameness-explicit.accept.json`, `litmus-packages/logical-matches/from-sameness.accept.json` |
+| `gen.std.exact-equiv.helper` | `litmus/gen-exact-equiv/rewrite-helper.accept.prvb`, `litmus/gen-exact-equiv/helper-needs-exact.reject.prvb` |
 
 `syntax.lex.contextual` has no rejected example of its own: it decides
 only whether `by` is a name or the keyword, and a `by` in the wrong place
 is rejected by `ops.by.where` (P0021), as `proof-after-by-second-by` and
-`proof-on-left-side` show. The last three rows are rules this RFC amends (chapter 86, Amended
+`proof-on-left-side` show. The last five rows are rules this RFC amends; the last two only in the
+spelling of a rewrite their text shows (chapters 39 and 84) (chapter 86, Amended
 rules). This RFC depends on RFC 0036 (accepted): it uses `ops.by`'s proof form and
 `ops.by.where`, and amends `syntax.lex.contextual` as RFC 0036 amended
 it. `logic.prove`'s current text in chapter 5 ("`by` is written only after

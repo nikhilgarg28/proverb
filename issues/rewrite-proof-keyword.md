@@ -1,7 +1,8 @@
 # A rewrite's proof keyword
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the owner, 2026-12-19, accepting RFC 0086
 - **Blocks:** RFC 0086; the parser, formatter and Lean reference parser changes for `rewrite .. by p;`, and the migration of existing rewrites
 - **Rules:** `logic.rewrite`, `syntax.stmt`, `syntax.lex.contextual`
 
@@ -43,3 +44,8 @@ checker message and the P0312 page (now listed by PR); the fix-it for a
 non-postfix proof would not parse (it now adds parentheses); missing
 cases for `by _`, a quantifier, a proof on the left side and `by` as a
 name (added). All fixed in RFC 0086.
+
+### 2026-12-19, accepted
+
+The owner accepted RFC 0086 (16:08 UTC) and asked for the build. R3 is
+decided: accept. Every question is decided, and the issue closes.
