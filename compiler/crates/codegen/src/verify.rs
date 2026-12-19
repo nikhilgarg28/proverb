@@ -14,7 +14,7 @@ pub fn verify(p: &Program, threads: usize) -> Result<()> {
 
 pub(super) fn verify_after(
     p: &Program,
-    previous: Option<&VerifiedProgram>,
+    previous: Option<&Program>,
     patch: Option<Patch<'_>>,
     threads: usize,
 ) -> Result<(usize, Arc<TypeIndex>)> {
@@ -219,7 +219,7 @@ fn verify_program(
     p: &Program,
     threads: usize,
     imports: bool,
-    previous: Option<&VerifiedProgram>,
+    previous: Option<&Program>,
     patch: Option<Patch<'_>>,
 ) -> Result<(usize, Arc<TypeIndex>)> {
     if p.generated_symbols
@@ -333,7 +333,6 @@ fn verify_program(
         local.map(|change| std::borrow::Cow::Borrowed(change.functions.as_slice()))
     } else {
         previous
-            .map(|v| &*v.program)
             .filter(|old| stable_types(old, p))
             .map(|old| std::borrow::Cow::Owned(changed_bodies(old, p)))
     };

@@ -219,9 +219,10 @@ shares the linked program directly. Its `DirectPublication` retains the
 type index and a weak reference to the last successful link. Without a reader, the linker
 can update the same function array while changing its allocation identity.
 The patch carries the displaced functions for signature comparison. If a
-revision was skipped or the link was rebuilt, a weak reference alone gives
-no reusable checks. Native plans live only as long as the returned image
-and its readers.
+runtime signature edit forces a full link, the revision can lend the
+exact prior input to the verifier for the full comparison below. A skipped
+predecessor or a missing image requires fresh checks. Native plans live
+only as long as the returned image and its readers.
 
 When the linker identifies the exact predecessor, check the local indices
 and signatures of the relocated functions. If the modes and types of their

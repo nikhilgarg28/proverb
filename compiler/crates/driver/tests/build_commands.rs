@@ -6549,6 +6549,51 @@ fn chapter13_live_jitter_keeps_memory_artifacts_across_images() {
     exercise_live_requests(true, false);
 }
 
+#[test]
+fn chapter13_live_signature_relinks_keep_unrelated_runtime_checks() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"signatures\"\n");
+    let (mut child, mut request) = live_session(
+        w.command(&[
+            "test",
+            "--session",
+            "--timings",
+            "--verify-incremental",
+            "report",
+        ]),
+        w.0.join("stderr"),
+    );
+    for (ty, arg, code) in [
+        ("u32", "42u32", 10),
+        ("bool", "true", 11),
+        ("u32", "42u32", 12),
+    ] {
+        w.write(
+            "src/lib.prvb",
+            format!(
+                "fn unrelated() -> u32 {{ 7u32 }}
+             fn leaf(_x:{ty}) -> u32 {{ {code}u32 }}
+             #[test] fn report() -> Result<(),u32> {{ Err(leaf({arg})) }}"
+            ),
+        );
+        let (events, done) = request();
+        let report = events.iter().find(|e| e["event"] == "finished").unwrap();
+        assert_eq!(report["code"], code);
+        let stages = done["stages"].as_array().unwrap();
+        let checks = revision_counts(stages, "verified-ir-body");
+        assert_eq!(checks.len(), 2);
+        if code != 10 {
+            // The production target publishes directly. The test target
+            // additionally changes the caller and republishes its bridge.
+            assert!(checks[0].0 > 0 && checks[0].1 == 1, "{checks:?}");
+            assert!(checks[1].0 > 0 && checks[1].1 >= 2, "{checks:?}");
+        }
+    }
+    drop(request);
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+}
+
 #[cfg(feature = "jitter")]
 #[test]
 fn chapter13_live_second_generic_caller_relocates_only_itself() {

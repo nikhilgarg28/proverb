@@ -745,12 +745,21 @@ fn proof_edits_preserve_ir_but_row_and_abi_changes_relink() {
         assert_eq!(live.retained_checks, 0);
         assert_eq!(live.checked().program(), &clean);
         assert_eq!(**live.ir(), reference);
+        let current = Arc::downgrade(live.ir());
         if let Some(ir) = &previous {
-            assert_eq!(Arc::ptr_eq(ir, live.ir()), prop.is_some());
+            assert_eq!(current.ptr_eq(ir), prop.is_some());
             assert_eq!(live.lowered_instances == 0, prop.is_some());
             assert_eq!(live.linked_instances == 0, prop.is_some());
+            assert!(live.relinked_since(&current).is_none());
+            if prop.is_none() {
+                assert!(live.relinked_since(ir).is_some());
+                assert!(live.patch_since(ir).is_none());
+                assert!(ir.upgrade().is_some());
+                drop(live);
+                assert!(ir.upgrade().is_none());
+            }
         }
-        previous = Some(live.ir().clone());
+        previous = Some(current);
     }
 }
 

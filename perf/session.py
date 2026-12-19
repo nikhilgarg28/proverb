@@ -89,6 +89,16 @@ def edits(args):
     if args.edit_mixed:
         yield from mixed_edits(args)
         return
+    if args.edit_signature:
+        prefix = "".join(f"fn unused_{i}() -> u32 {{ {i}u32 }}\n"
+                         for i in range(args.functions - 2))
+        for i in range(args.samples + 1):
+            ty, arg = ("bool", "true") if i % 2 else ("u32", "42u32")
+            value = 10000 + i
+            source = (prefix + f"fn leaf(_x:{ty}) -> u32 {{ {value}u32 }}\n"
+                      f"#[test] fn report() -> Result<(),u32> {{ Err(leaf({arg})) }}\n")
+            yield source, value, None
+        return
     if args.edit_predicates:
         bounds = [10] * (args.functions - 1)
         last = len(bounds) - 1
@@ -205,6 +215,8 @@ def measure(args, root, jitter, compiler, sysroot=None):
                 row["call_chain"] = True
             if args.edit_static:
                 row["edit_static"] = True
+            if args.edit_signature:
+                row["edit_signature"] = True
             if args.edit_generic_body:
                 row["edit_generic_body"] = True
             if args.edit_generic_edge:
@@ -285,6 +297,8 @@ def main():
                           help="alternate first and last predicate edits with a fixed test")
     workload.add_argument("--call-chain", action="store_true",
                           help="execute a chain of unchanged callers above an edited leaf")
+    workload.add_argument("--edit-signature", action="store_true",
+                          help="alternate a leaf parameter and its caller between bool and u32")
     workload.add_argument("--edit-static", action="store_true",
                           help="change a static initializer read through an unchanged caller")
     workload.add_argument("--edit-generic-body", action="store_true",

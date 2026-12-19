@@ -709,6 +709,17 @@ function. The test must return the new value. Watch for a warm revision
 where `elaborated-decl` loses all hits even though the callee and test
 remain unchanged.
 
+To change a runtime signature and its only caller, run
+
+```sh
+python3 perf/session.py /path/to/proverb --edit-signature --functions 18 --samples 5 --verify-incremental
+```
+
+The leaf parameter alternates between u32 and bool. The report must
+return the current revision's value. Compare both `verified-ir-body`
+rows. Production publishes the linked program directly. The test target
+also updates the caller and exports a bridge. Both targets relink.
+
 To change an immutable scalar without editing its reader, run
 
 ```sh

@@ -1500,3 +1500,22 @@ production and test targets.
 The signature probe measures invalidation. Concurrent tests and fresh
 differential checks make these runs unsuitable for latency comparisons.
 Full links still validate the complete type table and initializers.
+
+### M5-17 · Direct publication after a signature edit
+
+Repeated the M5-16 signature probe with the new
+`perf/session.py --edit-signature --functions 18 --samples 5 --jobs 2 --verify-incremental`
+against release build 603621bcd and the candidate. All 24 reports matched.
+The initial request is excluded from the counts below. Each of the five
+edits in AOT and Jitter gave the same counts.
+
+| Target | Bodies | Rechecked before | Rechecked after |
+| --- | ---: | ---: | ---: |
+| Production | 575 | 575 | 1 |
+| Test | 582 | 3 | 3 |
+
+Both targets still relink and compare the full set of slots. The old
+linked image lives through publication for this comparison and is released
+with the revision unless a reader still holds it. This probe checks work
+counts under differential verification with concurrent builds. It does
+not estimate normal edit latency.

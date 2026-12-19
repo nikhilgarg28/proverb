@@ -325,6 +325,9 @@ pub struct Revision<'p> {
     // Only a successful local patch has a predecessor. A weak handle
     // distinguishes allocation identity without keeping the old IR alive.
     patch: Option<(Weak<Program>, LinkedPatch)>,
+    // A signature edit bypasses speculative patching. Move the untouched
+    // image here for comparison during publication, never into the session.
+    relinked_from: Option<Arc<Program>>,
     pub retained_checks: usize,
     pub retained_instances: usize,
     pub lowered_instances: usize,
@@ -338,6 +341,15 @@ impl<'p> Revision<'p> {
     pub fn patch_since(&self, previous: &Weak<Program>) -> Option<&LinkedPatch> {
         let (base, patch) = self.patch.as_ref()?;
         base.ptr_eq(previous).then_some(patch)
+    }
+
+    /// Borrow the exact prior input for a full comparison. This gives no
+    /// evidence about which slots, if any, survived the relink.
+    pub fn relinked_since(&self, previous: &Weak<Program>) -> Option<&Program> {
+        self.relinked_from
+            .as_ref()
+            .filter(|old| previous.ptr_eq(&Arc::downgrade(old)))
+            .map(Arc::as_ref)
     }
 
     pub fn checked(&self) -> &Checked13<'p> {
@@ -555,6 +567,7 @@ impl<'p> PendingRevision<'_, 'p> {
                 retained_instances: old.slots.len(),
                 lowered_instances: 0,
                 linked_instances: 0,
+                relinked_from: None,
                 patch: Some((
                     base,
                     LinkedPatch {
@@ -594,6 +607,7 @@ impl<'p> PendingRevision<'_, 'p> {
                         retained_instances: old.slots.len() - lowered,
                         lowered_instances: lowered,
                         linked_instances: linked.functions.len(),
+                        relinked_from: None,
                         patch: Some((base, linked)),
                     };
                     old.constraints = plan.cx.constraints;
@@ -708,6 +722,9 @@ impl<'p> PendingRevision<'_, 'p> {
             lowered_instances,
             linked_instances,
             patch: None,
+            relinked_from: last
+                .filter(|old| !signatures.is_empty() && Arc::weak_count(&old.ir) != 0)
+                .map(|old| old.ir),
         })
     }
 }

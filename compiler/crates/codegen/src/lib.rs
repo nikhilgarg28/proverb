@@ -156,7 +156,8 @@ impl DirectPublication {
             (old.clone(), ir.functions.len(), true, true)
         } else {
             let patch = prior.and_then(|old| old.patch(revision));
-            let (retained, index) = verify::verify_after(ir, None, patch, threads)?;
+            let previous = prior.and_then(|old| revision.relinked_since(&old.source));
+            let (retained, index) = verify::verify_after(ir, previous, patch, threads)?;
             let stable = patch.is_some_and(|(delta, _)| verify::stable_imports(delta, ir));
             if !stable {
                 foreign::validate_interface(ir)?;
@@ -219,7 +220,12 @@ impl VerifiedProgram {
         // signatures until the new bodies pass, then release cached plans
         // before testing whether any outstanding request pins the image.
         let patch = previous.as_ref().and_then(|old| old.types.patch(revision));
-        let (retained_checks, index) = verify::verify_after(ir, previous.as_ref(), patch, threads)?;
+        let (retained_checks, index) = verify::verify_after(
+            ir,
+            previous.as_ref().map(|v| v.program.as_ref()),
+            patch,
+            threads,
+        )?;
         let patch = patch.map(|(delta, _)| delta);
         let (reuse, plans, reused_foreign) = match (previous, patch) {
             (Some(old), Some(delta)) if old.exports.as_deref() == Some(&exports) => {
@@ -287,7 +293,12 @@ impl VerifiedProgram {
         }
         let source = Arc::downgrade(revision.map_or(&program, |r| r.ir()));
         let patch = previous.and_then(|old| old.types.patch(revision?));
-        let (retained, index) = verify::verify_after(&program, previous, patch, threads)?;
+        let (retained, index) = verify::verify_after(
+            &program,
+            previous.map(|v| v.program.as_ref()),
+            patch,
+            threads,
+        )?;
         let patch = patch.map(|(delta, _)| delta);
         let (plans, reused_foreign) = match (previous, patch) {
             (Some(old), Some(delta))

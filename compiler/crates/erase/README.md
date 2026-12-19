@@ -243,6 +243,12 @@ that the functions survived unchanged. The patch owns the function rows
 displaced by relocation for the lifetime of the revision. This lets the
 verifier check old signatures even after the old arena has been released.
 
+Runtime signature edits bypass speculative patching. If a consumer holds
+a weak reference, move the prior image into the returned revision for
+comparison through `relinked_since`. The reference must identify that
+exact input. This provides no change list. Only the new image enters the
+session, so retaining successive revisions cannot form a history chain.
+
 The batch collector reserves source statics and roots before discovery.
 Keep the instance and type indices and record their sizes immediately
 before each body. A previously discovered instance, including one
