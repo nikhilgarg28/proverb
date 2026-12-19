@@ -5770,6 +5770,7 @@ fn is_expr(k: K) -> bool {
             | K::WithPerms
             | K::ByExpr
             | K::DecideExpr
+            | K::UnfoldExpr
     )
 }
 

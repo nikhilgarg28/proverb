@@ -8304,7 +8304,8 @@ impl<'a> Body<'a> {
             && let Some(layout) = self.split_result
             && (matches!(e.kind, K::Tuple(_))
                 || matches!(e.kind, K::Call { .. })
-                || (layout.tuple.is_none() && e.role == t::Role::Proof))
+                || (layout.tuple.is_none()
+                    && (e.role == t::Role::Proof || t::is_evidence(&self.tys.d.tys, e.ty))))
         {
             return self.return_split(layout, e);
         }
