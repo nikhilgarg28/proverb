@@ -520,8 +520,9 @@ pub(crate) fn bound_tables(cx: &Cx<'_>, p: &c::TyParam) -> Vec<String> {
 
 /// The bounds whose member tables a shared body takes for the type
 /// parameter `p`, as [`bound_tables`] lists them, each with its trait's
-/// arguments over the declaration's type parameters, once per trait
-/// (`Kernel.Program.broughtAt`).
+/// arguments over the declaration's type parameters. Multiple paths to the
+/// same runtime application share one slot. Logical indices and associated
+/// equalities constrain the implementation but do not select it.
 pub(crate) fn bound_refs(cx: &Cx<'_>, p: &c::TyParam) -> Vec<c::Bound> {
     let impls = c::kernel::Impls {
         program: cx.p,
@@ -533,7 +534,11 @@ pub(crate) fn bound_refs(cx: &Cx<'_>, p: &c::TyParam) -> Vec<c::Bound> {
     let mut out: Vec<c::Bound> = vec![];
     for b in &p.bounds {
         for j in impls.closure_types(&me, b) {
-            if !out.iter().any(|o| o.r#trait == j.r#trait) {
+            let j = bound_at(cx, &j, &vec![]);
+            if !out
+                .iter()
+                .any(|o| o.r#trait == j.r#trait && o.args == j.args)
+            {
                 out.push(j);
             }
         }

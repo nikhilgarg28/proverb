@@ -780,3 +780,30 @@ fn named_logical_functions_erase_across_files() {
     let failures = run_files(id, &files, 42, scratch);
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
+
+#[test]
+fn repeated_trait_dispatch_is_independent_of_bound_order() {
+    let scratch = &Workspace::new().0;
+    for (name, source, second, expected) in [
+        (
+            "both",
+            include_str!("../../testkit/tests/source-runs/repeated-trait-dispatch.prvb"),
+            "Read<bool>",
+            40,
+        ),
+        (
+            "proof",
+            include_str!("../../testkit/tests/source-runs/repeated-trait-proof.prvb"),
+            "Read<u64>",
+            29,
+        ),
+    ] {
+        let reversed = source.replace(
+            &format!("Read<u32> + {second}"),
+            &format!("{second} + Read<u32>"),
+        );
+        assert_ne!(source, reversed);
+        let failures = run_source(name, &reversed, expected, scratch);
+        assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+    }
+}

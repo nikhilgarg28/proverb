@@ -8309,3 +8309,39 @@ fn chapter13_live_projection_checks_shared_selected_roots_and_rejects_bad_unsele
     drop(request);
     assert_eq!(child.wait().unwrap().code(), Some(1));
 }
+
+#[test]
+fn core_rechecks_the_dictionary_used_by_a_generic_guarantee() {
+    let ws = Workspace::new();
+    ws.write(
+        "sample.prvb",
+        include_str!("../../testkit/tests/source-runs/repeated-trait-proof.prvb"),
+    );
+    let accepted = success(ws.run(&["elab", "--core", "sample.prvb"]));
+    ws.write("checked.json", &accepted.stdout);
+    success(ws.run(&["check", "--core", "checked.json"]));
+
+    // Reorder just the formal bounds. The stored guarantee now names
+    // Read<u32>, while the body still forwards Read<u64>. Both model as Nat.
+    let mut program: Value = serde_json::from_slice(&accepted.stdout).unwrap();
+    let both = program["program"]["fns"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|f| {
+            f[0].as_str()
+                .is_some_and(|s| s.ends_with("::both") || s == "both")
+        })
+        .unwrap();
+    let bounds = both[1]["typeParams"][0]["bounds"].as_array_mut().unwrap();
+    assert_eq!(bounds.len(), 2);
+    bounds.reverse();
+    ws.write("changed.json", serde_json::to_vec(&program).unwrap());
+    let rejected = ws.run(&["check", "--core", "changed.json"]);
+    assert_eq!(rejected.status.code(), Some(1));
+    assert!(
+        text(&rejected).contains("core.check.join"),
+        "{}",
+        text(&rejected)
+    );
+}
