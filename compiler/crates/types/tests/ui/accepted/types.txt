@@ -1,3 +1,86 @@
+foundation/bytes/bytes.prvb:
+  27:24 i: Nat
+  27:32 j: Nat
+  27:40 d: @(..)
+  32:37 f: Nat -> T
+  32:50 i: Nat
+  32:58 v: T
+  33:6 j: Nat
+  36:42 f: Nat -> T
+  36:55 i: Nat
+  36:63 v: T
+  44:43 f: Nat -> T
+  44:56 i: Nat
+  44:64 v: T
+  44:70 j: Nat
+  44:78 d: @(..)
+  61:24 f: Nat -> AByte
+  61:41 off: Nat
+  61:51 n: Nat
+  66:23 f: Nat -> AByte
+  66:40 off: Nat
+  66:50 bs: List<AByte>
+  67:6 k: Nat
+  73:19 b: Block
+  73:29 off: Nat
+  73:39 n: Nat
+  73:47 al: Nat
+  83:19 m: Mem
+  83:27 i: Nat
+  85:22 b: Block
+  91:18 m: Mem
+  91:26 i: Nat
+  91:34 b: Block
+  96:19 m: Mem
+  96:27 b: Block
+  101:25 m: Mem
+  101:33 i: Nat
+  101:41 b: Block
+  107:23 m: Mem
+  107:31 i: Nat
+  107:39 b: Block
+  107:49 l: @(..)
+  114:9 r: @(..)
+  115:22 c: Block
+  119:22 c: Block
+  127:24 m: Mem
+  127:32 i: Nat
+  127:40 j: Nat
+  127:48 b: Block
+  127:58 d: @(..)
+  139:47 _k: Nat
+  163:24 x: AByte
+  163:34 n: Nat
+  168:20 a: Addr
+  168:29 b: Addr
+  168:38 n: Nat
+  173:25 m: Mem
+  173:33 i: Nat
+  173:41 b: Block
+  173:51 f: Nat -> AByte
+  182:19 m: Mem
+  182:27 op: Op
+  184:18 a: Addr
+  184:21 n: Nat
+  184:24 al: Nat
+  185:26 b: Block
+  190:19 a: Addr
+  190:22 bs: List<AByte>
+  190:26 al: Nat
+  191:26 b: Block
+  196:18 src: Addr
+  196:23 dst: Addr
+  196:28 n: Nat
+  197:26 bs: Block
+  198:30 bd: Block
+  208:24 dst: Addr
+  208:29 n: Nat
+  208:32 byte: u8
+  209:26 bd: Block
+  215:19 n: Nat
+  215:22 al: Nat
+  219:20 i: Nat
+  220:26 b: Block
 foundation/cmp/int.prvb:
   10:12 self: u8, held by `&`
   10:18 other: u8, held by `&`
@@ -392,6 +475,62 @@ foundation/perm/perm.prvb:
   15:34 b: Snap<()>
   57:19 a: Snap<Share<C, asset, stake>>
   57:34 b: Snap<Share<C, asset, stake>>
+foundation/typed/typed.prvb:
+  22:19 a: Loc
+  22:27 b: Loc
+  32:48 v: T
+  32:54 copyable: bool
+  41:23 m: Mem
+  41:31 a: Loc
+  41:39 r: Option<Rec>
+  42:44 b: Loc
+  46:20 m: Mem
+  46:28 a: Loc
+  55:49 m: Mem
+  55:57 a: Loc
+  55:65 d: T
+  57:22 r: Rec
+  64:47 m: Mem
+  64:55 a: Loc
+  64:63 v: T
+  64:69 copyable: bool
+  67:26 old: Rec
+  77:46 m: Mem
+  77:54 a: Loc
+  77:62 d: T
+  80:26 r: Rec
+  87:46 m: Mem
+  87:54 a: Loc
+  87:62 d: T
+  90:26 r: Rec
+  99:29 _i: Nat
+  100:16 _i: Nat
+  101:16 _a: Loc
+  107:20 m: Mem
+  107:28 n: Nat
+  107:36 al: Nat
+  107:45 tag: Nat
+  116:25 m: Mem
+  121:21 m: Mem
+  121:29 i: Nat
+  123:22 b: Block
+  133:24 a: Loc
+  139:28 m: Mem
+  139:36 a: Loc
+  139:44 r: Option<Rec>
+  140:38 b: Loc
+  147:28 m: Mem
+  147:36 a: Loc
+  147:44 r: Option<Rec>
+  148:40 b: Loc
+  150:15 b: Loc
+  151:21 b: Loc
+  158:56 m: Mem
+  158:64 a: Loc
+  158:72 v: T
+  158:78 c: bool
+  158:87 d: T
+  161:9 r: Option<Rec>
 std/cmp/cmp.prvb:
   26:12 self: Self, held by `&`
   26:18 other: Self, held by `&`

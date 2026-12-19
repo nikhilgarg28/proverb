@@ -26,7 +26,7 @@ pub logic fn same(a: Loc, b: Loc) -> bool {
 // What a location holds: the stored value's logical part, and whether it
 // may be copied or overwritten (it holds nothing linear and no Share).
 #[derive(Logical, Copy)]
-pub struct Rec { pub(pkg) val: Val, pub copyable: bool }
+pub struct Rec { val: Val, pub copyable: bool }
 
 // The record of `v`.
 pub logic fn rec_of<T: Logical + Copy + Store>(v: T, copyable: bool) -> Rec {
