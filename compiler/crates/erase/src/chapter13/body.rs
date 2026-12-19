@@ -2150,6 +2150,9 @@ impl Fx<'_, '_> {
         const END: &str = "std::lifetime::end_shared";
         const READ: &str = "std::lifetime::read";
         const DEREF: &str = "$ref.deref";
+        const BEGIN_MUT: &str = "std::lifetime::begin_mutable";
+        const END_MUT: &str = "std::lifetime::end_mutable";
+        const DEREF_MUT: &str = "std::lifetime::RefMut::deref_mut";
         if self.lend_view(name)? {
             // `Lend::lend` and `LendMut::lend_mut`: the held place itself,
             // seen as a `Lending` of it at the same address (`life.lend`)
@@ -2174,16 +2177,24 @@ impl Fx<'_, '_> {
                 (start..self.stmts.len()).map(StmtId).collect(),
             ))));
         }
-        if !matches!(name, BEGIN | END | READ | DEREF) {
+        if !matches!(
+            name,
+            BEGIN | END | READ | DEREF | BEGIN_MUT | END_MUT | DEREF_MUT
+        ) {
             return Ok(None);
         }
+        // a place yielded, by `Ref::deref` and `RefMut::deref_mut`
+        let yields = matches!(name, DEREF | DEREF_MUT);
         let invalid = || unsupported("invalid shared lifetime binding");
         let output = match &sig.ret {
-            FnResult::Owned { ty } if name != DEREF => ty,
-            FnResult::Places { components } if name == DEREF => {
-                let [(false, ty)] = components.as_slice() else {
+            FnResult::Owned { ty } if !yields => ty,
+            FnResult::Places { components } if yields => {
+                let [(exclusive, ty)] = components.as_slice() else {
                     return Err(invalid());
                 };
+                if *exclusive != (name == DEREF_MUT) {
+                    return Err(invalid());
+                }
                 ty
             }
             _ => return Err(invalid()),
@@ -2202,13 +2213,13 @@ impl Fx<'_, '_> {
         };
         let ps: Vec<(CMode, &Ty)> = sig.params.iter().map(|q| (q.1.0, &q.1.1)).collect();
         let (reference, pointee, entered) = match (name, ps.as_slice()) {
-            (END, [(CMode::Shr, _), (CMode::Val, a)])
+            (END | END_MUT, [(CMode::Shr, _), (CMode::Val, a)])
                 if alive(a)
                     && matches!(output, Ty::Tuple { elems, .. } if elems.is_empty()) =>
             {
                 return Ok(Some(self.emit(Stmt::Return(Operand::Unit))));
             }
-            (BEGIN, [(CMode::Shr, input)]) if sig.results == 1 =>
+            (BEGIN | BEGIN_MUT, [(CMode::Shr, input)]) if sig.results == 1 =>
             {
                 let Ty::Tuple { elems, .. } = output else {
                     return Err(invalid());
@@ -2226,9 +2237,17 @@ impl Fx<'_, '_> {
             {
                 (*input, output, false)
             }
+            (DEREF_MUT, [(CMode::Mut, input), (CMode::Shr, a)]) if alive(a) => {
+                (*input, output, false)
+            }
             _ => return Err(invalid()),
         };
-        if !matches!(reference, Ty::Named {name, args, ..} if name == "std::lifetime::Ref" && args.as_slice() == std::slice::from_ref(pointee))
+        let wanted = if matches!(name, BEGIN_MUT | DEREF_MUT) {
+            "std::lifetime::RefMut"
+        } else {
+            "std::lifetime::Ref"
+        };
+        if !matches!(reference, Ty::Named {name, args, ..} if name == wanted && args.as_slice() == std::slice::from_ref(pointee))
         {
             return Err(invalid());
         }
@@ -2246,7 +2265,7 @@ impl Fx<'_, '_> {
         let start = self.stmts.len();
         let arg = Place::local(param.local);
         let ptr = Place::local(self.temp(pointer));
-        let value = if name == DEREF {
+        let value = if yields {
             // Yield the held address. Loading the referent here would
             // copy a possibly linear value and break place identity.
             Operand::Read(arg.field(0))
