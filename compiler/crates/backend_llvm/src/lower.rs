@@ -18,6 +18,13 @@ struct Val {
     ty: TypeId,
     v: String,
 }
+#[derive(Clone, Copy)]
+pub(crate) enum LoopPolicy {
+    Default,
+    ScalarMarks,
+    UnrollFills,
+}
+
 struct Lower<'a> {
     p: &'a Program,
     type_ids: &'a HashMap<&'a Type, TypeId>,
@@ -32,7 +39,7 @@ struct Lower<'a> {
     ranks: &'a BTreeMap<usize, Rank>,
     level: Option<u32>,
     expand: bool,
-    avoid_scatter: bool,
+    policy: LoopPolicy,
     loops: HashMap<usize, (String, String)>,
 }
 impl Lower<'_> {
@@ -912,13 +919,27 @@ impl Lower<'_> {
                 ));
             }
             Stmt::Block(ss) => {
-                let scalar = self.avoid_scatter
-                    && super::tuning::strided_fill(self.p, self.f, &ss, |id| {
-                        self.loops.contains_key(&id)
-                    });
+                let hint = match self.policy {
+                    LoopPolicy::ScalarMarks
+                        if super::tuning::strided_fill(self.p, self.f, &ss, |id| {
+                            self.loops.contains_key(&id)
+                        }) =>
+                    {
+                        Some(0)
+                    }
+                    LoopPolicy::UnrollFills if super::tuning::affine_fill(self.p, self.f, &ss) => {
+                        Some(2)
+                    }
+                    _ => None,
+                };
                 for s in ss {
-                    if scalar && let Stmt::Continue(l) = self.f.statements[s.0] {
-                        self.ins(format!("br label %{}, !llvm.loop !0", self.loops[&l].0));
+                    if let Some(hint) = hint
+                        && let Stmt::Continue(l) = self.f.statements[s.0]
+                    {
+                        self.ins(format!(
+                            "br label %{}, !llvm.loop !{hint}",
+                            self.loops[&l].0
+                        ));
                         return false;
                     }
                     if !self.stmt(s) {
@@ -1170,7 +1191,7 @@ pub(crate) fn function(
     id: usize,
     ranks: &BTreeMap<usize, Rank>,
     optimize: bool,
-    avoid_scatter: bool,
+    policy: LoopPolicy,
 ) -> Result<String> {
     let p = prepared.program();
     let f = &p.functions[id];
@@ -1191,7 +1212,7 @@ pub(crate) fn function(
         ranks,
         level: None,
         expand: false,
-        avoid_scatter,
+        policy,
         loops: HashMap::new(),
     };
     let mut l = make(false);

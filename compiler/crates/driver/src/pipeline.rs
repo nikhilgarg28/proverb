@@ -576,7 +576,27 @@ pub fn load(
     protected: &mut Vec<PathBuf>,
     package: Option<PackageInput<'_>>,
 ) -> Result<Loaded> {
-    load_in(options, timings, protected, package, None, None)
+    if options.core || options.standard.is_some() || proverb_work::workers(options.threads) == 1 {
+        return load_in(options, timings, protected, package, None, None);
+    }
+    // Only the one-shot driver needs this. Live sessions already have
+    // a library. The ordinary std-load stage includes any remaining wait.
+    let target = options.target;
+    std::thread::scope(|scope| {
+        let reader = std::thread::Builder::new().spawn_scoped(scope, move || {
+            let start = std::time::Instant::now();
+            proverb_sysroot::preload(target);
+            start.elapsed().as_secs_f64() * 1000.0
+        });
+        let loaded = load_in(options, timings, protected, package, None, None);
+        if let Ok(reader) = reader {
+            timings.work(
+                "std-preload",
+                reader.join().expect("standard library reader"),
+            );
+        }
+        loaded
+    })
 }
 
 #[derive(Default)]

@@ -296,9 +296,15 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
             || (cpu == TargetCpu::Native && std::is_x86_feature_detected!("avx512f")));
     #[cfg(not(target_arch = "x86_64"))]
     let avoid_scatter = false;
-    if avoid_scatter {
+    let loops = if avoid_scatter {
         ir.push_str("!0 = distinct !{!0, !1}\n!1 = !{!\"llvm.loop.vectorize.enable\", i1 false}\n");
-    }
+        lower::LoopPolicy::ScalarMarks
+    } else if native.optimize && cpu == TargetCpu::X86_64 {
+        ir.push_str("!2 = distinct !{!2, !3}\n!3 = !{!\"llvm.loop.unroll.count\", i32 16}\n");
+        lower::LoopPolicy::UnrollFills
+    } else {
+        lower::LoopPolicy::Default
+    };
     let ids = prepared.emitted_functions().collect::<Vec<_>>();
     let ranks = if native.optimize {
         tuning::ranks(p, &layouts, &ids)
@@ -313,7 +319,7 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
             ids[i],
             &ranks,
             native.optimize,
-            avoid_scatter,
+            loops,
         )
     });
     for result in results {

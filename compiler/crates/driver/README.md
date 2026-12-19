@@ -108,7 +108,16 @@ erasure, backend preparation, C text/native code generation, native object
 assembly, artifact writes, C compilation and linking as applicable. Native
 C compilation is explicitly zero. LLVM reports `codegen-llvm`, `llvm-verify`,
 `llvm-optimize` and `llvm-object`; release uses O3 without LTO or fast math. Samples do not overlap; total also includes
-setup, diagnostics and small gaps. The `chapter13-check` stage checks
+setup, diagnostics and small gaps.
+
+One-shot source builds with multiple workers can read an existing standard
+library concurrently with resolution. The `std-preload` entry reports
+overlapping `work_ms` and contributes zero stage wall time. The `std-load`
+entry includes any remaining wait. A miss takes the normal installation
+path when the library is needed. Single-worker runs, custom libraries,
+Core inputs and live test sessions skip the preload.
+
+The `chapter13-check` stage checks
 proofs before erasure or specialization. Backend admission checks the
 resulting runtime IR. Timing-report serialization and program
 execution are excluded. `--threads N` selects workers, with 0 meaning all

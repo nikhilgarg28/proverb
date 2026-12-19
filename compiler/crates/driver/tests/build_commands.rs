@@ -22,6 +22,50 @@ fn text(out: &Output) -> String {
     String::from_utf8_lossy(&out.stderr).into_owned()
 }
 
+#[test]
+fn computed_window_bounds_and_parallel_library_load() {
+    let w = Workspace::new();
+    let src = "fn read(a: &[u32; 32], i: usize) -> u32 { if i < 29 { a[i + 3] } else { 0 } }";
+    w.write("read.prvb", src);
+    for threads in ["--threads=1", "--threads=2"] {
+        success(w.run(&[
+            "check",
+            "read.prvb",
+            threads,
+            "--timings-json",
+            "times.json",
+        ]));
+        let times: Value =
+            serde_json::from_slice(&fs::read(w.0.join("times.json")).unwrap()).unwrap();
+        let stages = times["stages"].as_array().unwrap();
+        assert!(stages.iter().any(|r| r["stage"] == "std-load"));
+        assert_eq!(
+            stages
+                .iter()
+                .any(|r| r["stage"] == "std-preload" && r["work_ms"].is_number()),
+            threads == "--threads=2"
+        );
+    }
+    w.write("read.prvb", src.replace("29", "30"));
+    let bad = w.run(&["check", "read.prvb", "--threads=2"]);
+    assert!(!bad.status.success());
+    assert!(text(&bad).contains("P0312"), "{}", text(&bad));
+}
+
+#[test]
+fn library_preload_does_not_install_on_parse_failure() {
+    let w = Workspace::new();
+    let missing = w.0.join("missing");
+    w.write("bad.prvb", "fn read(");
+    let bad = w
+        .command(&["check", "bad.prvb", "--threads=2"])
+        .env("PROVERB_SYSROOT", &missing)
+        .output()
+        .unwrap();
+    assert!(!bad.status.success());
+    assert!(!missing.exists());
+}
+
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[test]
 fn pinned_toolchains_use_the_owning_workspace_and_check_the_running_compiler() {

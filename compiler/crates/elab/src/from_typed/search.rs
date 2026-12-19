@@ -245,6 +245,25 @@ fn visible(l: &[(String, c::LogicalTy)]) -> std::borrow::Cow<'_, [(String, c::Lo
     )
 }
 
+// Strict natural bounds on sums are common at computed indices. Give
+// arithmetic a chance before more expensive propositional case analysis.
+// This is only a search-order decision. prove_id checks its candidate
+// against the kernel, and an unsuccessful attempt changes no obligation.
+fn sum_bound(st: &Store, a: &c::LogicalTy) -> Option<c::Tm> {
+    use c::terms::mk;
+    let goal = prop_id(a)?;
+    let (le, args) = mk::spine(st, goal);
+    if mk::as_const(st, le)? != "Nat.le" || args.len() != 2 {
+        return None;
+    }
+    let (succ, args) = mk::spine(st, args[0]);
+    if mk::as_const(st, succ)? != "Nat.succ" || args.len() != 1 {
+        return None;
+    }
+    let (add, args) = mk::spine(st, args[0]);
+    (mk::as_const(st, add)? == "Nat.add" && args.len() == 2).then_some(goal)
+}
+
 /// The caller consumes an ID, so an explicit linear proof need never
 /// be expanded back to a tree after checking.
 fn solve_id(
@@ -263,6 +282,12 @@ fn solve_id(
     }
     if super::holes::procedure(id).is_none()
         && let Some(p) = stored_comparison(k, st, l, a)
+    {
+        return Ok(p);
+    }
+    if super::holes::procedure(id).is_none()
+        && let Some(goal) = sum_bound(st, a)
+        && let Ok(p) = super::linear::prove_id(k, st, l, &c::tree::tree(st, goal), plans)
     {
         return Ok(p);
     }
