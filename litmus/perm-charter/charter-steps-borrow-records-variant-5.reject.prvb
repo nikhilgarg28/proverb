@@ -59,7 +59,7 @@ fn observe<k: Asset<Piece>>(right: Right<k>) -> u32 {
 }
 
 logic fn certify<k: Asset<Piece>>(right: Snap<Right<k>>) -> @(Piece::valid(Piece::empty())) {
-    Deed::validate(&right.owned) //~ error[P0230]: a runtime function called from logical code
+    Deed::validate(right.owned) //~ error[P0230]: logical code cannot call a runtime function
 }
 
 fn main() -> u32 {
@@ -67,6 +67,6 @@ fn main() -> u32 {
     let right: Right<k> = Right { e: Piece::empty(), et: _, owned };
     let right = forward<k>(right);
     let (other, unused) = Deed::create(Piece::empty(), Piece::valid_empty());
-    let valid = certify<other>(&right);
+    let valid = certify<other>(snap!(right));
     observe<k>(right)
 }

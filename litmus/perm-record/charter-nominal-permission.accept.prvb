@@ -43,7 +43,7 @@ logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::joi
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
 use std::perm::{Asset, Deed};
 
-#[derive(Logical, !Discard)]
+#[derive(Phantom, !Discard)]
 struct Right<Carrier: ?Discard> {
     key: Asset<Piece>,
     e: Piece, et: @(e === Piece::empty()), deed: Deed<Piece, key, e>,
@@ -53,7 +53,7 @@ trait Output { type Value; }
 impl Output for Right<bool> { type Value = u32; }
 impl Output for Right<u32> { type Value = bool; }
 
-logic fn inspect(value: Snap<Right<bool>>) -> @(Piece::valid(Piece::empty())) {
+#[attr(Erase)] fn inspect(value: &Right<bool>) -> @(Piece::valid(Piece::empty())) {
     Deed::validate(&value.deed)
 }
 

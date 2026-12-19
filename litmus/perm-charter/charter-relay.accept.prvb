@@ -46,14 +46,14 @@ use std::perm::{Asset, Deed};
 trait CertifyDeed {
     #[attr(Erase)] fn observe<R: ?Discard + Charter, key: Asset<R>, e: R>(
         deed: &Deed<R, key, e>
-    ) -> @(R::valid(R::empty())) needs(@(e === R::empty()));
+    ) -> @(R::valid(e)) needs(@(e === R::empty()));
 }
 
 impl CertifyDeed for bool {
-    logic fn observe<R: ?Discard + Charter, key: Asset<R>, e: R>(
-        deed: Snap<Deed<R, key, e>>
-    ) -> @(R::valid(R::empty())) needs(@(e === R::empty())) {
-        Deed::validate(deed)
+    #[attr(Erase)] fn observe<R: ?Discard + Charter, key: Asset<R>, e: R>(
+        deed: &Deed<R, key, e>
+    ) -> @(R::valid(e)) needs(@(e === R::empty())) {
+        Deed::validate(&deed)
     }
 }
 
@@ -66,7 +66,7 @@ fn main() -> u32 {
 
 #[attr(Erase)] fn certify<S: CertifyDeed, R: ?Discard + Charter, key: Asset<R>, e: R>(
     deed: &Deed<R, key, e>
-) -> @(R::valid(R::empty())) needs(@(e === R::empty())) {
+) -> @(R::valid(e)) needs(@(e === R::empty())) {
     <S as CertifyDeed>::observe(&deed)
 }
 

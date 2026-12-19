@@ -43,7 +43,7 @@ logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::joi
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
 use std::perm::{Asset, Deed};
 
-#[derive(Logical, !Discard)]
+#[derive(Phantom, !Discard)]
 struct PackedRight<R: ?Discard + Charter> {
     key: Asset<R>,
     count: Nat,
@@ -53,13 +53,13 @@ struct PackedRight<R: ?Discard + Charter> {
 
 logic fn count_is_42() -> @(42 === 42) { _ }
 
-logic fn inspect<R: ?Discard + Charter>(view: Snap<PackedRight<R>>) -> @(view.count === 42) {
+#[attr(Erase)] fn inspect<R: ?Discard + Charter>(view: &PackedRight<R>) -> @(view.count === 42) {
     let valid = Deed::validate(&view.deed);
     view.check
 }
 
-logic fn relay<R: ?Discard + Charter>(view: Snap<PackedRight<R>>) -> @(view.count === 42) {
-    inspect<R>(view)
+#[attr(Erase)] fn relay<R: ?Discard + Charter>(view: &PackedRight<R>) -> @(view.count === 42) {
+    inspect<R>(&view)
 }
 
 fn main() -> u32 {
