@@ -1,5 +1,6 @@
 # Character snapshots preserve the full Unicode scalar invariant
 
+- **Aliases:** —
 - **Date (UTC):** 2026-12-19 06:05Z
 - **Rules or area:** text.char, types.logical.snapshot, types.logical.model, core.syntax.types, core.check.prim
 - **Source:** Owner approval in the review of #247 and #248, 2026-12-19
