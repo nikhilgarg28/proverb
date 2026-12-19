@@ -152,24 +152,19 @@ may change through a `&mut` borrow of the permission. A write changes
 `final!(deed).value` and leaves the type alone.
 
 r[perm.state.choose]
-Two permissions of one type may differ in state. A function says which it
-needs by naming the entry and stating propositions about its state. At a
-call, [fn.contract.find.choice](18-proposed-fungible-contracts.md) selects
-an eligible permission by type before the checker tests its state. The checker does not
-try another candidate if they fail.
+Withdrawn by [RFC 0003](../design/rfcs/0003-fungible-contracts.md).
+When two values of the same permission type can differ in state, pass
+the permission as an ordinary parameter. For a `Fungible` entry, the
+checker tests the state of the permission selected by
+[fn.contract.find.choice](18-proposed-fungible-contracts.md). It does
+not retry with another candidate.
 
 ```
-perm Budget(pool: PoolId) {
-    left: Nat,
-    deed: Deed<Credits>(pool.asset, share(left)),
-}
-
-fn spend(pool: &Pool, k: u32)
-    needs(b: &mut Budget(pool.id), @(b.left >= k))
+fn spend(pool: &Pool, k: u32, b: &mut Budget<pool.id>)
+    needs(@(b.left >= k))
     gives(@(final!(b).left === b.left - k))
 
-spend(&pool, 5);                  // one Budget in scope: found, then b.left >= 5 is checked
-spend(&pool, 5) # (&mut b2);      // two in scope: the caller chooses
+spend(&pool, 5, &mut b2);
 ```
 
 r[perm.tuple]

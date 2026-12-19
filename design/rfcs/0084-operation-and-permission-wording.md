@@ -21,8 +21,8 @@ argument even when chapter 18 specifies which permission to take.
 ## Design
 
 [Chapter 18](../../spec/18-proposed-fungible-contracts.md) records RFC
-0003's withdrawal of implicit checks. Keep the identifiers of the two
-withdrawn rules as pointers. RFC 0033 fixes the mathematical meaning of
+0003's withdrawal of implicit checks. Keep the identifiers of the withdrawn
+arithmetic rules as pointers. RFC 0033 fixes the mathematical meaning of
 shifts. Its abort language conflicts with the subsequent amendment of
 `ops.split` in [chapter 37](../../spec/37-proposed-proof-slots.md).
 Apply RFC 0036's explicit fit obligation both with and without `by`.
@@ -31,6 +31,8 @@ and the explicit checked operation in
 [left-shift-overflow](../../litmus/ops-int/left-shift-overflow.accept.prvb)
 exercise different contracts.
 
+RFC 0003 withdraws `perm.state.choose`. A nonfungible budget travels
+as an ordinary argument even when there is only one budget in scope.
 Use RFC 0080's `fn.contract.find.choice` for omitted permissions. In
 [the lookup example](../../litmus/fn-contract/contract-lookup-order.accept.prvb)
 the compiler reserves explicit places first. The

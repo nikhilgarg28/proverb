@@ -71,8 +71,8 @@ fn get(v: &[u8], i: usize) -> u8 { v[i] }      // reject: ops.split (no fact giv
 ```
 
 r[ops.assert]
-`fn assert(c: bool) gives(@c)` is a library function that aborts when `c` is
-false. It needs `&Abort` and turns an explicit runtime test into a fact.
+`fn assert(c: bool) needs(&Abort) gives(@c)` aborts when `c` is
+false. It turns an explicit runtime test into a fact.
 Its body is ordinary checked code that branches on `c` and calls `abort!()`,
 so it adds nothing to what is trusted.
 
