@@ -42,16 +42,29 @@ impl Failure {
     }
 }
 pub type Result<T> = std::result::Result<T, Failure>;
-pub struct SourceFile {
-    pub path: String,
-    pub text: String,
-    tree: proverb_syntax::Tree,
-    expansion: Option<proverb_syntax::Expansion>,
+/// Keep a live snapshot until diagnostics finish. A one-shot build can
+/// drop its resolution tables immediately and keep only the files.
+pub enum SourceFile {
+    Owned(proverb_resolve::package::File),
+    Live(std::sync::Arc<proverb_resolve::Resolved>, usize),
 }
+
+impl std::ops::Deref for SourceFile {
+    type Target = proverb_resolve::package::File;
+
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Owned(file) => file,
+            Self::Live(snapshot, index) => &snapshot.world.files[*index],
+        }
+    }
+}
+
 impl SourceFile {
     pub fn trust_reason(&self, node: u32) -> Option<String> {
         use proverb_syntax::Kind;
         let note = self
+            .parsed
             .tree
             .node(node)
             .child(Kind::TrustedNote)?
@@ -60,11 +73,11 @@ impl SourceFile {
     }
 
     pub fn source(&self) -> (&proverb_syntax::Tree, &str) {
-        (&self.tree, &self.text)
+        (&self.parsed.tree, &self.text)
     }
 
     pub fn span_of(&self, node: u32) -> proverb_syntax::Span {
-        self.tree.node(node).span()
+        self.parsed.tree.node(node).span()
     }
 }
 pub struct Location {
@@ -148,7 +161,7 @@ impl Metadata {
         // The statement's own node where the origins map it, else the
         // function's declaration.
         let node = path.and_then(|p| f.origins.node_at(p)).unwrap_or(f.decl);
-        let at = file.tree.node(node.0);
+        let at = file.parsed.tree.node(node.0);
         let d =
             proverb_elab::diagnostics::Failure::new(failure.code, failure.message, failure.help)
                 .at(at, &file.text);
@@ -823,7 +836,8 @@ pub fn load_in(
             timings.stages.push(serde_json::json!({
                 "stage": "resident-bodies", "ms": 0.0, "hits": next.hits,
                 "retained_bytes": next.bytes, "source_bytes": next.source_bytes(),
-                "signature_hits": next.signature_hits, "declarations_reused":next.declarations_reused,
+                "signature_hits": next.signature_hits,
+                "declarations_reused": next.declarations_reused,
             }));
             cache.end_session(&mut state.bodies, next);
         }
@@ -1146,19 +1160,17 @@ pub fn load_in(
 }
 
 fn source_files(resolved: std::sync::Arc<proverb_resolve::Resolved>) -> Vec<SourceFile> {
-    let files = match std::sync::Arc::try_unwrap(resolved) {
-        Ok(owned) => owned.world.files,
-        Err(shared) => shared.world.files.clone(),
-    };
-    files
-        .into_iter()
-        .map(|f| SourceFile {
-            path: f.path,
-            text: f.text,
-            tree: f.parsed.tree,
-            expansion: f.expansion,
-        })
-        .collect()
+    match std::sync::Arc::try_unwrap(resolved) {
+        Ok(owned) => owned
+            .world
+            .files
+            .into_iter()
+            .map(SourceFile::Owned)
+            .collect(),
+        Err(shared) => (0..shared.world.files.len())
+            .map(|i| SourceFile::Live(shared.clone(), i))
+            .collect(),
+    }
 }
 
 fn discover_tests(
