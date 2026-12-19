@@ -222,6 +222,12 @@ fn solve_id(
     l: &[(String, c::LogicalTy)],
     a: &c::LogicalTy,
 ) -> Result<c::Tm, Option<super::linear::GaveUp>> {
+    // Written proofs also have no procedure, but must never fall through
+    // to automatic search for another proof of the same proposition.
+    if super::holes::is_written(id) {
+        let proof = written(id, k, st, l, a).ok_or(None)?;
+        return Ok(c::tree::id(st, &proof));
+    }
     let mut failure = None;
     let proof = match super::holes::procedure(id) {
         Some(proverb_typed::Procedure::Linear) => {
@@ -5154,6 +5160,24 @@ mod comparison_tests {
     use c::TmTree as T;
     use c::tree::{and_prop, eq, id, lam, not_prop, var};
     use proverb_core::proof_kernel::{Ctor, Inductive, Term};
+
+    #[test]
+    fn written_proof_must_use_the_named_fact() {
+        let st = &mut c::new_store();
+        let k = c::kernel::Kernel::new(st, c::prelude());
+        let goal = prop(st, &konst("True"));
+        let hole = super::super::holes::written_proof(7);
+        let mut l = vec![
+            ("given".into(), goal.clone()),
+            ("other".into(), goal.clone()),
+            (format!("{WRITTEN_FACT}7.given"), goal.clone()),
+        ];
+        // Automatic search would choose the newer fact instead.
+        let given = id(st, &var("given"));
+        assert_eq!(solve_id(hole, &k, st, &l, &goal), Ok(given));
+        l[0].1 = prop(st, &konst("Nat"));
+        assert_eq!(solve_id(hole, &k, st, &l, &goal), Err(None));
+    }
 
     #[test]
     fn order_uses_conversion_and_only_the_visible_conjuncts() {
