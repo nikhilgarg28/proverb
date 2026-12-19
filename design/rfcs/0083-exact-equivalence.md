@@ -458,8 +458,8 @@ with the relation in `Prop`.
 ## Unresolved questions
 
 Decisions in [the issue](../../issues/exact-equivalence.md): the owner
-decided E0-E2 and D1-D7; E3 is open and the text follows its
-recommendation. Acceptance of the RFC as a whole is
+decided E0-E3 and D1-D7 on 2026-12-19; the text follows each
+decision. Acceptance of the RFC as a whole is
 the owner's.
 
 Implementation, after acceptance and after #270 lands: the members and
