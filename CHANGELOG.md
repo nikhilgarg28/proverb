@@ -111,6 +111,10 @@ only the current rules; the history lives here.
   second form (`ops.using.block`), several scopes were a pair pattern
   (`ops.using.pattern`) and the key was named by that pattern. Chapter 32 is
   removed.
+- In chapter 13, an associated type of a type parameter with logical
+  parameters of its own (`Scope::Inside<k>`) is a family over its indices,
+  each typed at its type's model, as the trait's interface takes it. Before,
+  the text did not say how such a member is seen in logic.
 
 ### Arguments choose among the implementations of one trait (RFC 0073)
 

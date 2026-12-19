@@ -1072,7 +1072,12 @@ struct or enum as the inductive type its declaration names as its model
 parameter `a`, and an associated type of one, brings three logical
 variables: its snapshot type `a`, its model type `a::model`, and the model
 function `a::model_of : a -> a::model`; logic reads a value of `a` as
-`a::model_of` of its snapshot. Instantiating `a` at `T` replaces them by
+`a::model_of` of its snapshot. An associated type with logical parameters
+of its own (`type Inside<k: Self::Key>`) is a family over them: each of its
+three variables is a function of its indices, and an index is a logical
+value, of its type's model type, as the interface takes it and as a
+logical result of that type is bound; an implementation's type for it is
+checked as the same family. Instantiating `a` at `T` replaces them by
 `T`'s snapshot type, model type and `fun x => model x : M` (the identity
 where the two types agree), so that at `u32` the model of a value is its
 `Nat`. A logical field of a struct may have the model type `a::model` of
