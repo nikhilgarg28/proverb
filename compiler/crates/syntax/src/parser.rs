@@ -556,6 +556,8 @@ impl<'a> P<'a> {
         debug_assert!(stack.is_empty());
         (
             Tree {
+                slots: None,
+                body_parent: None,
                 offsets: None,
                 elems: elems.into(),
             },

@@ -19,7 +19,11 @@ pub fn reparse_module_at(before: &str, old: &Parsed, after: &str, first: usize) 
     if before.as_bytes().get(..first)? != after.as_bytes().get(..first)? {
         return None;
     }
-    if old.ordinals.is_some() || !old.diags.is_empty() || old.tree.is_empty() {
+    if old.tree.addressed()
+        || old.ordinals.is_some()
+        || !old.diags.is_empty()
+        || old.tree.is_empty()
+    {
         return None;
     }
     let delta =
@@ -137,11 +141,27 @@ pub fn reparse_module_at(before: &str, old: &Parsed, after: &str, first: usize) 
         c.end = shift(c.end)?;
         comments.push(c);
     }
+    let mut tree = Tree {
+        slots: None,
+        body_parent: None,
+        offsets: None,
+        elems: elems.into(),
+    };
+    let fresh = replacement.child(Kind::Block)?;
+    // Selection, ordinal assignment and import discovery cannot be skipped
+    // for an edit that introduces or removes a declaration or attribute.
+    if fresh.span().start + span.start == body.start
+        && fresh.index() - 1 == body_node.index() - start
+        && fresh.end_index() == replacement.end_index()
+        && body_node.end_index() == stop
+        && [body_node, fresh]
+            .into_iter()
+            .all(|n| n.declarations().next().is_none() && !crate::configuration::needs_selection(n))
+    {
+        tree.record_body(&old.tree, body_node, next, end as u32);
+    }
     Some(Parsed {
-        tree: Tree {
-            offsets: None,
-            elems: elems.into(),
-        },
+        tree,
         comments,
         diags: Vec::new(),
         ordinals: None,

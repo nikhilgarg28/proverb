@@ -23,7 +23,38 @@ pub struct Elem {
 #[derive(Clone)]
 pub struct Tree {
     pub(crate) elems: Arc<Vec<Elem>>,
+    pub(crate) body_parent: Option<Arc<BodyParent>>,
+    pub(crate) slots: Option<Arc<Vec<u32>>>,
     pub(crate) offsets: Option<Arc<Offsets>>,
+}
+
+/// Provenance for a single body splice. Weak references keep history bounded.
+pub(crate) struct BodyParent {
+    elems: Weak<Vec<Elem>>,
+    offsets: Option<Weak<Offsets>>,
+    edit: BodyEdit,
+}
+
+#[derive(Clone, Copy)]
+pub struct BodyEdit {
+    bytes: TokenEdit,
+    start: u32,
+    stop: u32,
+    next: u32,
+}
+
+impl BodyEdit {
+    pub fn bytes(self) -> TokenEdit {
+        self.bytes
+    }
+    /// Project a packed index outside the replaced block.
+    pub fn index(self, index: u32) -> u32 {
+        if index < self.start {
+            index
+        } else {
+            self.next + (index - self.stop)
+        }
+    }
 }
 
 /// The byte boundary after one edited integer token in consecutive layouts.
@@ -73,18 +104,113 @@ impl Offsets {
 pub struct Node<'t> {
     tree: &'t Tree,
     index: u32,
+    // External address minus the packed preorder index.
+    bias: u32,
 }
+
+// Reserve *addresses*, never elements. Larger declarations and files
+// retain packed numbering and ordinary replay.
+const STRIDE: u32 = 4096;
 
 impl Tree {
     /// Equal token kinds, nesting and source offsets by construction.
     /// Token text lives in the source file, outside this shared array.
     pub fn shares_layout(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.elems, &other.elems)
+        self.slots.is_some() == other.slots.is_some()
+            && Arc::ptr_eq(&self.elems, &other.elems)
             && match (&self.offsets, &other.offsets) {
                 (None, None) => true,
                 (Some(a), Some(b)) => Arc::ptr_eq(a, b),
                 _ => false,
             }
+    }
+
+    pub(crate) fn record_body(&mut self, old: &Tree, block: Node<'_>, next: u32, end: u32) {
+        self.body_parent = Some(Arc::new(BodyParent {
+            elems: Arc::downgrade(&old.elems),
+            offsets: old.offsets.as_ref().map(Arc::downgrade),
+            edit: BodyEdit {
+                bytes: TokenEdit {
+                    old: block.span(),
+                    end,
+                },
+                start: block.index,
+                stop: block.elem().next,
+                next,
+            },
+        }));
+    }
+
+    pub fn body_since(&self, old: &Self) -> Option<BodyEdit> {
+        let parent = self.body_parent.as_ref()?;
+        if parent.elems.as_ptr() != Arc::as_ptr(&old.elems) {
+            return None;
+        }
+        match (&parent.offsets, &old.offsets) {
+            (None, None) => Some(parent.edit),
+            (Some(a), Some(b)) if a.as_ptr() == Arc::as_ptr(b) => Some(parent.edit),
+            _ => None,
+        }
+    }
+
+    /// Splice into a selection or generated suffix of the same previous
+    /// source. Only the top-level function and root enclose this block.
+    pub fn project_body(&self, old: &Tree, target: &Tree) -> Option<Tree> {
+        let change = self.body_since(old)?;
+        if self.addressed() || old.addressed() || target.addressed() {
+            return None;
+        }
+        if old.shares_layout(target) {
+            return Some(self.clone());
+        }
+        let item = target
+            .root()
+            .children()
+            .find(|n| n.span().end > change.bytes.old.start)?;
+        let block = item.child(Kind::Block)?;
+        if item.kind() != Kind::FnItem
+            || block.span() != change.bytes.old
+            || item.end_index() != block.end_index()
+        {
+            return None;
+        }
+        let start = block.index();
+        let stop = block.end_index();
+        let next = start.checked_add(change.next - change.start)?;
+        let len = next.checked_add(target.root().end_index() - stop)?;
+        let shift = |n: u32| {
+            n.checked_sub(change.bytes.old.end)?
+                .checked_add(change.bytes.end)
+        };
+        let mut elems = Vec::with_capacity(len as usize);
+        let prior = target.flat();
+        elems.extend_from_slice(&prior[..start as usize]);
+        for i in [0, item.index() as usize] {
+            elems[i].end = shift(elems[i].end)?;
+            elems[i].next = next + (elems[i].next - stop);
+        }
+        for e in &self.flat()[change.start as usize..change.next as usize] {
+            elems.push(Elem {
+                next: start + (e.next - change.start),
+                ..*e
+            });
+        }
+        for e in &prior[stop as usize..] {
+            elems.push(Elem {
+                start: shift(e.start)?,
+                end: shift(e.end)?,
+                next: next + (e.next - stop),
+                kind: e.kind,
+            });
+        }
+        let mut tree = Tree {
+            elems: elems.into(),
+            offsets: None,
+            slots: None,
+            body_parent: None,
+        };
+        tree.record_body(target, block, next, change.bytes.end);
+        Some(tree)
     }
 
     pub fn edit_since(&self, old: &Self) -> Option<TokenEdit> {
@@ -124,6 +250,8 @@ impl Tree {
         }
         Some(Self {
             elems: self.elems.clone(),
+            slots: self.slots.clone(),
+            body_parent: None,
             offsets: Some(Arc::new(Offsets {
                 parent: self.offsets.as_ref().map(Arc::downgrade),
                 last: edit,
@@ -151,18 +279,68 @@ impl Tree {
         })
     }
 
-    /// The node for the whole file.
+    /// Finalize a selected module after all structural rewrites. Local
+    /// preorder numbers stay contiguous within each declaration, but edits
+    /// no longer renumber its siblings. Node handles remain revision-local.
+    pub fn address_functions(&mut self) {
+        if self.slots.is_some() {
+            return;
+        }
+        let mut starts = Vec::new();
+        for item in self.root().children() {
+            if item.kind() != Kind::FnItem
+                || item.end_index() - item.index() > STRIDE
+                || starts.len() >= ((u32::MAX - 1) / STRIDE) as usize
+            {
+                return;
+            }
+            starts.push(item.index);
+        }
+        self.slots = Some(Arc::new(starts));
+    }
+
+    pub fn addressed(&self) -> bool {
+        self.slots.is_some()
+    }
+
+    /// Convert a packed index saved before finalization.
+    pub fn address(&self, dense: u32) -> u32 {
+        let Some(starts) = &self.slots else {
+            return dense;
+        };
+        if dense == 0 {
+            return 0;
+        }
+        let slot = starts.partition_point(|&i| i <= dense) - 1;
+        1 + slot as u32 * STRIDE + (dense - starts[slot])
+    }
+
     pub fn root(&self) -> Node<'_> {
         Node {
             tree: self,
             index: 0,
+            bias: 0,
         }
     }
 
-    /// The element at an index that `Node::index` gave.
-    pub fn node(&self, index: u32) -> Node<'_> {
+    /// The node at an address that Node::index gave.
+    pub fn node(&self, address: u32) -> Node<'_> {
+        let index = match &self.slots {
+            Some(starts) if address != 0 => {
+                let slot = ((address - 1) / STRIDE) as usize;
+                let start = starts[slot];
+                let i = start + (address - 1) % STRIDE;
+                assert!(i < self.elems[start as usize].next);
+                i
+            }
+            _ => address,
+        };
         assert!((index as usize) < self.elems.len());
-        Node { tree: self, index }
+        Node {
+            tree: self,
+            index,
+            bias: address - index,
+        }
     }
 
     /// How many nodes and tokens the tree has.
@@ -181,7 +359,7 @@ impl Tree {
 
     /// Every node and token, in order.
     pub fn all(&self) -> impl Iterator<Item = Node<'_>> {
-        (0..self.elems.len() as u32).map(move |index| Node { tree: self, index })
+        self.root().subtree()
     }
 
     /// Project the direct declarations of a source or inline module.
@@ -199,6 +377,8 @@ impl Tree {
         }
         elems[0].next = elems.len() as u32;
         Tree {
+            slots: None,
+            body_parent: None,
             offsets: None,
             elems: elems.into(),
         }
@@ -207,6 +387,8 @@ impl Tree {
     /// Append separately parsed declarations to a module. Original indices
     /// and source spans stay stable. The suffix is placed at `offset` in text.
     pub fn append_items(&mut self, suffix: &Tree, offset: u32) {
+        assert!(!self.addressed(), "append before address assignment");
+        self.body_parent = None;
         let base = self.elems.len() as u32 - 1;
         if self.offsets.is_some() {
             self.elems = Arc::new(self.flat().to_vec());
@@ -249,15 +431,46 @@ impl Tree {
 }
 
 impl<'t> Node<'t> {
-    /// Where this element is in its tree's array. With `Tree::node` it is
-    /// a way to keep hold of an element without borrowing the tree.
     pub fn index(self) -> u32 {
-        self.index
+        self.index + self.bias
     }
 
-    /// The index of the element after this one and everything inside it.
+    /// Exclusive address bound. Only non-root subtrees have dense ranges.
     pub fn end_index(self) -> u32 {
-        self.elem().next
+        if self.index == 0
+            && let Some(slots) = &self.tree.slots
+        {
+            return 1 + slots.len() as u32 * STRIDE;
+        }
+        self.elem().next + self.bias
+    }
+
+    /// Stable exclusive bound for classifying dependencies on a top-level body.
+    pub fn declaration_limit(self) -> u32 {
+        if self.tree.addressed() && self.index != 0 {
+            self.index() + STRIDE
+        } else {
+            self.end_index()
+        }
+    }
+
+    /// Iterate allocated nodes, including the root, skipping address gaps.
+    pub fn subtree(self) -> impl Iterator<Item = Node<'t>> {
+        let mut bias = self.bias;
+        let mut next = 1;
+        let mut slot = 0;
+        (self.index..self.elem().next).map(move |index| {
+            if self.index == 0 && self.tree.addressed() && index == next {
+                bias = 1 + slot * STRIDE - index;
+                slot += 1;
+                next = self.tree.elems[index as usize].next;
+            }
+            Node {
+                tree: self.tree,
+                index,
+                bias,
+            }
+        })
     }
 
     fn elem(self) -> &'t Elem {
@@ -265,7 +478,7 @@ impl<'t> Node<'t> {
     }
 
     pub(crate) fn elements(self) -> &'t [Elem] {
-        &self.tree.flat()[self.index as usize..self.end_index() as usize]
+        &self.tree.flat()[self.index as usize..self.elem().next as usize]
     }
 
     /// Copy this entire subtree while preserving source positions. The
@@ -339,12 +552,20 @@ impl<'t> Node<'t> {
     /// belong to their own parent. Blocks introduce no identity layer.
     pub fn declarations(self) -> impl Iterator<Item = Node<'t>> {
         let mut at = self.index + 1;
-        let end = self.end_index();
+        let end = self.elem().next;
         std::iter::from_fn(move || {
             while at < end {
-                let child = self.tree.node(at);
+                let child = Node {
+                    tree: self.tree,
+                    index: at,
+                    bias: if self.index == 0 {
+                        self.tree.address(at) - at
+                    } else {
+                        self.bias
+                    },
+                };
                 if crate::identity::is_declaration(child.kind()) {
-                    at = child.end_index();
+                    at = child.elem().next;
                     return Some(child);
                 }
                 at += 1;
@@ -356,6 +577,7 @@ impl<'t> Node<'t> {
     /// The nodes and tokens directly inside this node.
     pub fn children(self) -> impl Iterator<Item = Node<'t>> {
         let end = self.elem().next;
+        let mut slot = 0;
         let mut at = self.index + 1;
         std::iter::from_fn(move || {
             if at >= end {
@@ -364,6 +586,13 @@ impl<'t> Node<'t> {
             let child = Node {
                 tree: self.tree,
                 index: at,
+                bias: if self.index == 0 && self.tree.addressed() {
+                    let bias = 1 + slot * STRIDE - at;
+                    slot += 1;
+                    bias
+                } else {
+                    self.bias
+                },
             };
             at = child.elem().next;
             Some(child)
@@ -393,5 +622,39 @@ impl<'t> Node<'t> {
     pub fn has_error(self) -> bool {
         let range = self.index as usize..self.elem().next as usize;
         self.tree.elems[range].iter().any(|e| e.kind == Kind::Error)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::parse_module;
+
+    #[test]
+    fn live_addresses_are_dense_inside_a_function_and_stable_after_it() {
+        let mut last = None;
+        for body in ["1u32", "let n = 2u32; n", "g()"] {
+            let source = format!("fn f() -> u32 {{ {body} }} fn g() -> u32 {{ 3u32 }}");
+            let mut tree = parse_module(&source).tree;
+            let dense = tree.clone();
+            tree.address_functions();
+            assert!(tree.addressed());
+            assert_eq!(tree.dump(&source), dense.dump(&source));
+            assert_eq!(tree.all().count(), dense.len());
+            for (i, n) in tree.all().enumerate() {
+                assert_eq!(tree.address(i as u32), n.index());
+                let found = tree.node(n.index());
+                assert_eq!((found.span(), found.kind()), (n.span(), n.kind()));
+            }
+            let mut declarations = tree.root().declarations();
+            let f = declarations.next().unwrap();
+            let g = declarations.next().unwrap();
+            assert_eq!(f.declaration_limit(), g.index());
+            assert!(f.subtree().map(|n| n.index()).eq(f.index()..f.end_index()));
+            assert_eq!(*last.get_or_insert(g.index()), g.index());
+        }
+        let body = "let x = 2u32; ".repeat(1100);
+        let mut tree = parse_module(&format!("fn huge() -> u32 {{ {body} x }}")).tree;
+        tree.address_functions();
+        assert!(!tree.addressed());
     }
 }
