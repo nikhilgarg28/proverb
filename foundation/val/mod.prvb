@@ -32,11 +32,4 @@ impl Val {
         ..
     }
 
-    // The encoding is injective at each type, proved from `decode_of`.
-    pub(crate) logic fn of_inj<T: Logical + Copy + Store>(a: T, b: T, h: @(Val::of(a) === Val::of(b))) -> @(a === b) {
-        let back = Val::decode_of(a, b);
-        rewrite Val::of(b) => Val::of(a) by h;
-        rewrite Val::decode(a, Val::of(a)) => a by Val::decode_of(a, a);
-        back
-    }
 }

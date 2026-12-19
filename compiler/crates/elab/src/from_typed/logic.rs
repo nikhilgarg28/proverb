@@ -5905,8 +5905,12 @@ impl Types<'_> {
         let mut recursive = false;
         let value = match (&f.body, &f.attrs.lang) {
             _ if !with_body => t_::c("True", &[]),
+            // the prelude's definition at this fn's own generic binders
             (None, Some(item)) => match logic_lang_item(item) {
-                Some(name) => t_::c(name, &[]),
+                Some(name) => t_::apps(
+                    t_::c(name, &[]),
+                    binders.iter().map(|(x, _)| c::TmTree::Var { x: x.clone() }),
+                ),
                 None => return unsupported(node, "this language item in logic"),
             },
             (None, None) => return unsupported(node, "a logic fn without a body"),
