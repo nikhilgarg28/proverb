@@ -2267,6 +2267,30 @@ impl Fx<'_, '_> {
         const END: &str = "std::lifetime::end_shared";
         const READ: &str = "std::lifetime::read";
         const DEREF: &str = "$ref.deref";
+        if self.lend_view(name)? {
+            // `Lend::lend` and `LendMut::lend_mut`: the held place itself,
+            // seen as a `Lending` of it at the same address (`life.lend`)
+            let [param] = params else {
+                return Err(unsupported("a lent place with no run-time value"));
+            };
+            let start = self.stmts.len();
+            let pointer = RTy::Ptr(Box::new(self.rty(&sig.params[0].1.1)?));
+            let ptr = Place::local(self.temp(pointer));
+            self.emit(Stmt::Assign(
+                ptr.clone(),
+                Value::Address(Place::local(param.local)),
+            ));
+            // the same address, as a pointer to the view
+            let view = Place::local(self.temp(self.types[result.0].clone()));
+            self.emit(Stmt::Assign(
+                view.clone(),
+                Value::PointerCast(Operand::Read(ptr), result),
+            ));
+            self.emit(Stmt::Return(Operand::Read(view)));
+            return Ok(Some(self.emit(Stmt::Block(
+                (start..self.stmts.len()).map(StmtId).collect(),
+            ))));
+        }
         if !matches!(name, BEGIN | END | READ | DEREF) {
             return Ok(None);
         }
@@ -2370,6 +2394,48 @@ impl Fx<'_, '_> {
         Ok(Some(self.emit(Stmt::Block(
             (start..self.stmts.len()).map(StmtId).collect(),
         ))))
+    }
+}
+
+impl Fx<'_, '_> {
+    /// Whether `name` is std's trusted view of a held place as a lending of
+    /// itself: a bodyless function of `std::lifetime` with one type
+    /// parameter `T`, taking `&T` and yielding `&Lending<T>`, or `&mut T`
+    /// and `&mut LendingMut<T>` (the derived `Lend` and `LendMut`). The
+    /// declaration selects it, by its module and signature.
+    fn lend_view(&self, name: &str) -> Result<bool> {
+        let Some(sig) = self.cx.sig(name) else {
+            return Ok(false);
+        };
+        if !name.starts_with("std::lifetime::")
+            || sig.c_abi
+            || sig.erased
+            || sig.intrinsic.is_some()
+            || !sig.needs.is_empty()
+            || !sig.gives.is_empty()
+        {
+            return Ok(false);
+        }
+        let ([t], [(_, (mode, Ty::Param { name: x, .. }))]) =
+            (sig.type_params.as_slice(), sig.params.as_slice())
+        else {
+            return Ok(false);
+        };
+        let FnResult::Places { components } = &sig.ret else {
+            return Ok(false);
+        };
+        let [(exclusive, Ty::Named { name: view, args, .. })] = components.as_slice() else {
+            return Ok(false);
+        };
+        let wanted = match mode {
+            CMode::Shr => "std::lifetime::Lending",
+            CMode::Mut => "std::lifetime::LendingMut",
+            CMode::Val => return Ok(false),
+        };
+        Ok(view == wanted
+            && *exclusive == (*mode == CMode::Mut)
+            && *x == t.name
+            && matches!(args.as_slice(), [Ty::Param { name: a, .. }] if *a == t.name))
     }
 }
 
