@@ -135,6 +135,23 @@ ordinary pull requests. Any kind may add, extend and close issues.
    option implies for existing decisions, rather than one question at a
    time.
 
+## Parser and formatter changes
+
+When changing accepted syntax, update the productions and a checked example
+in [GRAMMAR.md](compiler/crates/syntax/GRAMMAR.md) in the same PR. Use a
+`proverb` fence for modules or `proverb-loose` for loose files. Show the
+canonical layout. Exercise both sides of a line break or a punctuation
+ambiguity in [formatter tests](compiler/crates/fmt/tests) when relevant.
+Run `cargo test -p proverb-syntax -p proverb-fmt` from `compiler/`.
+
+The grammar test requires every token and node kind from clean parses
+to occur in a checked example. `cargo xtask pr-check --base origin/main`
+also checks parser edits that reuse existing kinds. Update an executable
+example or formatter test. For changes that leave accepted syntax and
+formatting unchanged, explain why in a commit trailer on the parser edit,
+for example `No-fmt-impact: Only the diagnostic span on a missing ) changes.`
+The trailer never skips the grammar or corpus tests.
+
 ## Diagnostics
 
 Error quality is a first-class requirement. The standard is the Rust
