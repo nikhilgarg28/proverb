@@ -43,8 +43,8 @@ fn corpus() {
             let parsed = mode.parse(&output);
             assert!(parsed.diags.is_empty());
             assert_eq!(
-                original.tree.dump(&source),
-                parsed.tree.dump(&output),
+                normalized(&original.tree.dump(&source)),
+                normalized(&parsed.tree.dump(&output)),
                 "{}",
                 path.display()
             );
@@ -99,4 +99,26 @@ fn corpus() {
     );
     assert!(total >= 1600 && clean >= 1500);
     assert_eq!(failed, 0);
+}
+
+// Independent of the printer's allowlist. Internal commas, tuple node
+// kinds, expression nesting and every other token must still match.
+fn normalized(dump: &str) -> String {
+    let mut lines = dump.lines().peekable();
+    let mut result = String::new();
+    while let Some(line) = lines.next() {
+        if line.trim_start().starts_with("Comma ")
+            && lines.peek().is_some_and(|next| {
+                matches!(
+                    next.split_whitespace().next(),
+                    Some("RParen" | "RBrace" | "RBracket" | "Gt" | "Pipe")
+                )
+            })
+        {
+            continue;
+        }
+        result.push_str(line);
+        result.push('\n');
+    }
+    result
 }

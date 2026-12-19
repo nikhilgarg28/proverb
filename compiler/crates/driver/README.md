@@ -422,6 +422,12 @@ Directory discovery skips symlinks, build and dependency directories,
 generated sources and `//~` fixtures. Pass a fixture by name to format it.
 Regenerate generated files from their templates.
 
+A directory may contain `.proverbfmtignore` with one literal relative
+file or directory path per line. Blank lines and lines starting with
+`#` are ignored. Rules apply when traversing that directory. Explicit
+paths start a fresh scan. Without a manifest, the default scan includes
+nested packages. A package scan stops at nested manifest boundaries.
+
 The default parser supports explicit modules. Use `--loose` for legacy
 programs. A dash reads stdin and writes formatted source to stdout.
 `--stdin-filename` supplies the diagnostic name. Use `--diff` for a unified

@@ -7,9 +7,10 @@ modes through [proverb fmt](../driver/README.md#formatting).
 ## Layout
 
 The formatter walks the original syntax tree before configuration selection
-or expansion. Every token comes from the input, including parentheses,
-trailing commas and the punctuation of compound operators. Formatting changes
-only the gaps between tokens. The limit is 100 display columns with four
+or expansion. It changes whitespace and optional trailing commas. A supported
+list gets a trailing comma when it breaks and loses one when flat. Keep
+the comma in a singleton tuple, even on one line. Keep punctuation in
+suppressed regions, assertion operands and line-sensitive fixtures. The limit is 100 display columns with four
 spaces per indentation level. Comments, literals and unbreakable expressions
 can exceed the limit.
 
@@ -48,7 +49,10 @@ binary operators, `by`, `#` and the parts of a rewrite.
   comment stays on the preceding token's line.
 - `document.rs` records nested groups and caches their flat display widths.
   Hard lines force a break. Soft gaps flatten to nothing or one space.
-  Each group makes its own decision at its actual starting column.
+  A reverse pass reserves space for suffixes such as a return type or
+  semicolon. Each group chooses a layout at its actual starting column.
+- `commas.rs` restricts comma handling to specific parsed list kinds.
+  The verifier ignores only optional terminal commas in those lists.
 - `lib.rs` reparses changed output in the original mode and checks every
   node kind, subtree boundary, token spelling and comment position in
   token order. Rejected input, failed checks and excessive nesting produce
@@ -71,7 +75,15 @@ cargo test -p proverb-driver --test fmt
 ```
 
 The corpus test tries each source in both parser modes, including generated
-files and negative fixtures. For every clean parse it compares syntax dumps
+files and negative fixtures. For every clean parse it compares normalized syntax dumps
 and requires a second format to be identical. It checks that parse failures
 produce syntax errors. It never writes the corpus. Add exact examples to
 `tests/style.rs` when changing a layout rule.
+
+## Benchmark
+
+Run `cargo bench -p proverb-fmt --bench format` from `compiler/`. This
+measures parsing, layout and output validation without disk IO or process
+startup. Each case warms up once and prints the median of five batches.
+Compare results on the same machine. The generated case uses both canonical
+and perturbed source so the latter includes the cost of reparsing.
