@@ -44,7 +44,7 @@ def check_timeline(row):
         raise RuntimeError(f"unexpected persistence path {cache}")
 
 
-def check(row, workload):
+def check(row, workload, full):
     if not row["sample"]:
         return
     if row["fresh"]:
@@ -63,8 +63,16 @@ def check(row, workload):
             budget(row, "typed-body", (1, 2))
             budget(row, "elaboration-ready", (8, 10), "materialized")
             budget(row, "admission-work", (5, 7), "body_jobs")
-            # Includes the fixed shipped library in both targets.
-            budget(row, "erased-instance", (580, 580))
+            # Every omitted declaration here is a monomorphic free
+            # function. Compare against this build's complete revision,
+            # including library instances shared between the two targets.
+            for base, now, projection in zip(records(full, "erased-instance"),
+                                              records(row, "erased-instance"),
+                                              records(row, "checked-components"), strict=True):
+                saved = (base["reused"] + base["recomputed"]
+                         - now["reused"] - now["recomputed"])
+                if saved < projection["omitted"]:
+                    raise RuntimeError(f"only saved {saved} instances for {projection}")
             extra_reads = 0
             if row.get("ranges"):
                 for stage in records(row, "checked-components"):
@@ -191,12 +199,13 @@ def run(compiler, workload, size, samples=2, *extra):
         actual = [row["sample"] for row in rows if row["mode"] == mode]
         if actual != list(range(samples+1)):
             raise RuntimeError(f"{mode} incomplete sample sequence {actual}")
+    initial = {row["mode"]: row for row in rows if not row["sample"]}
     for row in rows:
         check_timeline(row)
     if "--verify-incremental" not in extra or ("--fresh" in extra and workload == "edit-method"):
         for row in rows:
             try:
-                check(row, workload)
+                check(row, workload, initial[row["mode"]])
             except (KeyError, RuntimeError) as error:
                 raise RuntimeError(f"{workload} {row['mode']} sample {row['sample']}: {error}") from error
 
