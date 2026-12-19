@@ -113,3 +113,19 @@ logic fn back<T: Equiv>(a: T, b: T, h: @(a === b)) -> @(a == b) { _ }       // a
 logic fn two<T: Copy + PartialEquiv>(a: T, b: T, c: T, d: T,
     h: @(a == b), g: @(b == c), k: @(c == d)) -> @(a == d) { _ }            // reject: two steps
 ```
+
+r[logic.match.rest]
+In a `match` on a logical variable `v` that is not a proof, an arm after
+arms whose patterns are `p1 .. pk` is checked with the fact
+`!matches!(v, p1) && .. && !matches!(v, pk)`, the patterns taken without
+their guards; an arm with a guard contributes nothing. The fact can be
+named as an arm's fact is (RFC 0039). A hole reduces a `match v` in a
+fact or goal to its first arm that no known fact excludes, where a fact
+`!matches!(v, p)`, with `p` a variant pattern whose payload has only
+bindings and wildcards, excludes every arm of the same variant.
+
+```
+logic fn f(b: Option<Nat>, x: Nat, h: @(x === 0)) -> @(match b { Some(y) => y === y, _ => x === 0 }) {
+    match b { Some(y) => _, _ => _ }   // accept: in the `_` arm the goal reduces to x === 0
+}
+```

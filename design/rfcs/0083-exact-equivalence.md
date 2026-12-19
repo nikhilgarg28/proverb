@@ -189,13 +189,13 @@ impl<T: ?Discard + Eq> ExactEquiv for ModelOf<Option<T>> where ModelOf<T>: Exact
 }
 ```
 
-A catch-all arm does not refine its variable (`logic.match.refine`),
-so the facts and goal under it stay unevaluated matches. Every arm is
-therefore spelled out: for an enum of `n` variants, `symm`, `refl`-free
-`exact` and the relation's own cases need the `n^2` pairs of `a` and
-`b`; `trans` needs those pairs and, where `a` and `b` agree, the `n`
-cases of `c` (an arm where `h1` is `False` closes as it is), so
-`O(n^2)` arms. The same-variant arms are holes the payloads' laws close
+Each match is `n` arms, one per variant, plus one catch-all, using the
+rule of the next section: in the catch-all arm the facts and goal are
+matches on a variable known to miss every variant listed, so they
+reduce to their own catch-all (`false` for a derived relation). For an
+enum of `n` variants `symm` and `exact` take `n` outer arms with `n`
+inner matches of two arms each, and `trans` one more level in the
+same-variant arms: `O(n)` arms in all. The same-variant arms are holes the payloads' laws close
 (rules S, T, R1, X1). A tuple's proofs are one arm: a match on each
 operand's tuple pattern, so that the goal compares constructor values.
 `List<T>`'s proofs are a recursive lemma each (`#[decreases(a)]`).
@@ -208,6 +208,38 @@ explicitly (`Self::symm(l1, l2, h)` on the smaller payloads, allowed by
 cannot be derived, since logic fns admit no mutual recursion; their
 authors write the members. Each std proof is checked once, when std is checked at
 toolchain build.
+
+### Catch-all arms (`logic.match.rest`, decided 2026-12-19 03:29Z)
+
+Today a catch-all arm learns nothing (`logic.match.refine` replaces the
+variable only by a pattern), so a fact like
+`match b { V1(y) => x == y, _ => false }` stays stuck under
+`match b { V1(y) => .., _ => .. }`'s `_` arm. Two additions, general to
+every logical `match`, not only to these proofs:
+
+- In a `match v` on a logical variable that is not a proof, an arm
+  after arms with patterns `p1 .. pk` is checked with the fact
+  `!matches!(v, p1) && .. && !matches!(v, pk)` (each `pi` without its
+  guard; an arm with a guard adds nothing). The fact can be named with
+  RFC 0039's arm naming, so it is capturable like every other.
+- Search reduces a `match v { q1 => e1, .., qm => em }` in a fact or
+  goal to its first arm `qj => ej` when every earlier `qi` is excluded:
+  a known fact `!matches!(v, p)` excludes `qi` when `p` is a variant
+  pattern with only bindings and wildcards in its payload and `qi` has
+  the same variant. The proof is a case split on `v`: each excluded
+  variant contradicts its fact, and the others are the arm `qj`.
+
+```
+logic fn f(b: Option<Nat>, x: Nat, h: @(x === 0)) -> @(match b { Some(y) => y === y, _ => x === 0 }) {
+    match b {
+        Some(y) => _,      // y === y
+        _ => _,            // accept: b is not Some(_), so the goal reduces to x === 0, which h proves
+    }
+}
+```
+
+Cost: one lookup of exclusion facts when search evaluates a `match` on
+a variable, and a proof term linear in the variants.
 
 ### What search does with the laws (`logic.hole.laws`)
 
@@ -425,6 +457,7 @@ fn same<T: Eq>(a: &T, b: &T) -> (r: bool)
 | `gen.std.exact-equiv` | `litmus/gen-exact-equiv/key-only.reject.prvb`, `litmus/gen-exact-equiv/float-not-exact.reject.prvb`, `litmus/gen-exact-equiv/option-model.accept.prvb`, `litmus/gen-exact-equiv/list.accept.prvb` |
 | `gen.derive.exact-equiv` | `litmus/gen-equiv-laws/derive-writes-laws.accept.prvb`, `litmus/gen-exact-equiv/struct-derive.accept.prvb`, `litmus/gen-exact-equiv/derive-inexact-field.reject.prvb` |
 | `logic.hole.laws` | `litmus/gen-exact-equiv/tuple-fact.accept.prvb`, `litmus/gen-exact-equiv/generic-bound.accept.prvb`, `litmus/gen-exact-equiv/generic-equiv-only.reject.prvb`, `litmus/gen-exact-equiv/goal-equiv.accept.prvb`, `litmus/gen-exact-equiv/runtime-branch.accept.prvb`, `litmus/gen-exact-equiv/rewrite-equiv.reject.prvb`, `litmus/gen-equiv-laws/generic-symm.accept.prvb`, `litmus/gen-equiv-laws/generic-trans.accept.prvb`, `litmus/gen-equiv-laws/two-steps.reject.prvb` |
+| `logic.match.rest` | `litmus/gen-equiv-laws/catch-all.accept.prvb`, `litmus/gen-equiv-laws/catch-all-guard.reject.prvb` |
 | `gen.std.exact-equiv.helper` | `litmus/gen-exact-equiv/rewrite-helper.accept.prvb`, `litmus/gen-exact-equiv/helper-needs-exact.reject.prvb` |
 
 Changed legacy rules, revised in the acceptance PR: `gen.std.logical`
@@ -443,7 +476,7 @@ and `gen.derive.model.relations` (derives write the members).
 | Floats (RFC 0060) | `f32`/`f64` cannot implement `ExactEquiv`; `Total<F>` can. RFC 0060's relation impls gain the members. |
 | Ownership and permissions | None. |
 | Erasure and runtime behavior | Logical only; erased. Runtime `==` still calls `eq`, whose contract is unchanged. |
-| Modules, compilation and caching | std: once at toolchain build. User code: up to four proofs per relation, `O(n^2)` arms for an enum of `n` variants, plus the search rules. To be measured against the 5% rule in the build. |
+| Modules, compilation and caching | std: once at toolchain build. User code: up to four proofs per relation, `O(n)` arms for an enum of `n` variants, plus the search rules. To be measured against the 5% rule in the build. |
 | C interoperability | None. |
 | Diagnostics | Two P0225 messages of the form check go away. A false law is P0312 at its member; a missing member, or a missing impl a bound needs, is P0225. |
 | Trust model and Lean model | Removes an unlisted assumption (the form check and the std skip). No axiom, no Core primitive. There is no Lean model of elaboration's search: the rules are not trusted, since the kernel checks every term they produce; they are tested by the litmus examples. The Lean typer reference loses its copy of the form check. TRUST.md gains a line that search applies law members and adds no trust. |
@@ -484,7 +517,7 @@ with the relation in `Prop`.
 ## Unresolved questions
 
 Decisions in [the issue](../../issues/exact-equivalence.md): the owner
-decided E0-E3 and D1-D7 on 2026-12-19; the text follows each
+decided E0-E3, D1-D7 and the catch-all rule on 2026-12-19; the text follows each
 decision. Acceptance of the RFC as a whole is
 the owner's.
 
