@@ -5,8 +5,9 @@
 - **Blocks:** acceptance of RFC 0083
 - **Rules:** `gen.std.exact-equiv`, `gen.std.exact-equiv.helper`, `logic.hole.exact`, `gen.std.logical`, `logic.eq.equiv`, `logic.hole.fact`
 
-RFC 0083 proposes `std::logical::ExactEquiv`. The RFC text follows each
-recommendation below.
+RFC 0083 proposes `std::logical::ExactEquiv`. The owner decided D1-D7 on
+2026-12-19; the RFC text follows each decision. Acceptance of the RFC as
+a whole is still open.
 
 | # | Question | Options | Recommendation |
 |---|---|---|---|
@@ -16,13 +17,13 @@ recommendation below.
 | D4 | Rewriting | `rewrite` unchanged plus std helper `exact(h)`; `rewrite` accepts `==` proofs at exact types | **Decided 2026-12-19: unchanged plus helper** ([record](../design/decisions/exact-equiv-rewrite-unchanged.md)) |
 | D5 | std implementations | Nat, Int, bool, (), tuples, List, Option/Result models, integer and char models; floats never; `Total<F>` once built | **Decided 2026-12-19: full list in the first build** ([record](../design/decisions/exact-equiv-std-impls.md)) |
 | D6 | Derive | macro derive on structural relations, proof emitted and checked; no derive | **Decided 2026-12-19: macro derive** ([record](../design/decisions/exact-equiv-macro-derive.md)) |
-| D7 | Runtime trait | none, bound `where ModelOf<T>: ExactEquiv`; a runtime `ExactEq: Eq` | none |
+| D7 | Runtime trait | none, bound `where ModelOf<T>: ExactEquiv`; a runtime `ExactEq: Eq` | **Decided 2026-12-19: none** ([record](../design/decisions/exact-equiv-no-runtime-trait.md)) |
 
-Not decided here, flagged: the laws of `PartialEquiv` and `Equiv`
-(symmetry, transitivity, reflexivity) are checked today by the shape of
-the relation in `crates/types/src/founded.rs`, not as kernel-checked
-members, and have no names. A later RFC could make them members the
-way this one does for exactness.
+Not decided here: `PartialEquiv`'s symmetry and transitivity are still
+checked by the shape of the relation (`crates/types/src/founded.rs`) and
+have no names. A companion RFC from the equivalence-laws thread proposes
+members `symm` and `trans` (Lean's `PartialEquivBEq`) and reuses this
+RFC's `Equiv::refl` as defined here.
 
 ## Log
 
@@ -59,3 +60,7 @@ Owner chose the full std list in the first build (card).
 ### 2026-12-19, D6
 
 Owner chose the macro derive (card).
+
+### 2026-12-19, D7
+
+Owner chose no runtime trait (card). All of D1-D7 decided.
