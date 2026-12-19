@@ -223,8 +223,9 @@ logic fn congr<A, B, x: A, y: A>(e: @(x === y), f: A -> B) -> @(f(x) === f(y))
 logic fn subst<A, x: A, y: A>(e: @(x === y), p: A -> Prop, h: @(p(x))) -> @(p(y))
 ```
 
-A hole does not rewrite with a known equality, except that `linear` treats
-equal atoms as equal. Rewriting is asked for with `rewrite`
+A hole does not perform general equality rewriting. The exceptions are
+reading a match at a known constructor ([logic.hole.fact](#propositions-and-proofs))
+and treating equal atoms as equal in `linear`. Rewriting is asked for with `rewrite`
 ([logic.rewrite](#propositions-and-proofs)).
 
 r[logic.match.refine]
@@ -321,8 +322,10 @@ form: a part of a `&&` fact; a side of a `||` goal; the conclusion of a
 case with the facts it decides (a `bool` equation and a `||` goal included).
 When a constructor is already known by sameness or by the current arm
 of an explicit match, a fact that matches on that value may be read at
-the determined arm. Search does not enumerate the constructors of an
-unknown enum or struct value. The programmer supplies the match or a
+the determined arm. A single sameness fact relating a returned model
+to the matched model can identify that arm, as for `replace`. Search
+does not enumerate the constructors of an unknown enum or struct value.
+The programmer supplies the match or a
 fact that states the common conclusion.
 An equation between two values of an enum or struct model, after evaluation,
 is read by their constructors: between different constructors it is a

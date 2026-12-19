@@ -31,7 +31,13 @@ reasoning about disjunctions or booleans.
 
 When `replace` returns an option previously known to be `Some`, its
 `None` arm is impossible. This requires reasoning about the snapshot
-before replacement. An opaque predicate such as `is_full()` still
+before replacement. Its `gives` clause identifies the returned model with
+the original in one step. For a written union match, Core requires the
+snapshot tag and the caller supplies the corresponding model predicate.
+An identity proof at each arm of that same tag test can bridge the two
+representations without invoking search on any arm.
+
+An opaque predicate such as `is_full()` still
 requires the programmer to expose the relevant fact.
 
 **Dependent `cases`** (`core.syntax.terms`). `cases t : R {a1, .., an}`
