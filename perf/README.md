@@ -885,3 +885,13 @@ The function count includes the leaf and the test. The runtime also
 demands harness functions. For warm Jitter requests compare `resolved`
 and `digest_only` in `jitter-unit`. Only the edited leaf should need
 localization if the image keeps the verified caller recipes and objects.
+
+### Fixed leaf-edit gate
+
+Run `python3 perf/scale.py /path/to/proverb` with the matching sysroot.
+For each of 100, 1,000 and 10,000 functions this starts separate AOT and
+Jitter sessions with two workers. Each summary reports cold time, warm
+median and nearest-rank p95 over ten edits, and peak driver RSS in KiB.
+The script fails if any edit checks or lowers other than one client body
+in each of the production and test targets. The two counts measure work,
+while report time also includes the remaining full-program passes.
