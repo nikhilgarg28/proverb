@@ -1,6 +1,6 @@
 mod selection;
 use crate::{build_options::Options, timings::Timings};
-use proverb_syntax::{Code, Diagnostic, Source, Span};
+use proverb_syntax::{Code, Diagnostic, Span};
 use std::path::{Path, PathBuf};
 
 pub struct Failure {
@@ -181,7 +181,9 @@ impl Metadata {
 }
 
 pub fn diagnostic(file: &SourceFile, d: &Diagnostic, json: bool) {
-    let source = Source::expanded(&file.path, &file.text, file.expansion.as_ref());
+    let source = file
+        .text
+        .diagnostic_source(&file.path, file.expansion.as_ref());
     if json {
         println!("{}", proverb_syntax::render_json(&source, d));
     } else {
@@ -440,6 +442,12 @@ struct ManifestSources {
 pub(super) struct ModuleParses(std::rc::Rc<std::cell::RefCell<ModuleInputs>>);
 #[derive(Default)]
 struct ModuleInputs {
+    archives: Vec<(
+        std::sync::Arc<crate::restart::archive::Archive>,
+        Vec<proverb_syntax::SourceText>,
+    )>,
+    pinned: Option<std::rc::Rc<SourceEdit>>,
+    base: Option<String>,
     modules: std::collections::BTreeMap<PathBuf, RawModule>,
     // Set only for the current request. The next plain run reloads disk.
     edit: Option<(PathBuf, proverb_syntax::SourceText)>,
@@ -449,10 +457,11 @@ struct ModuleInputs {
 #[serde(deny_unknown_fields)]
 pub(super) struct SourceEdit {
     pub base: usize,
-    path: PathBuf,
-    start: usize,
-    end: usize,
-    text: String,
+    snapshot: Option<String>,
+    pub path: PathBuf,
+    pub start: usize,
+    pub end: usize,
+    pub text: String,
 }
 
 struct RawModule {
@@ -462,13 +471,49 @@ struct RawModule {
     used: bool,
 }
 impl ModuleParses {
-    pub(super) fn replace(&self, edit: SourceEdit) -> Option<()> {
+    pub(super) fn measure(&self, timings: &mut Timings) {
+        for (archive, sources) in self.0.borrow_mut().archives.drain(..) {
+            timings.stages.push(serde_json::json!({"stage":"snapshot-source","ms":0.0,"read_bytes":archive.bytes_read(),"total_bytes":archive.len,"flattened":sources.iter().filter(|s|s.physical_loaded()).count()}));
+        }
+    }
+    pub(super) fn pinned(&self) -> bool {
+        self.0.borrow().pinned.is_some()
+    }
+    pub(super) fn published(&self, id: Option<String>, test: bool) {
+        let mut state = self.0.borrow_mut();
+        if !test || state.base == id {
+            state.base = id;
+        } else {
+            state.base = None;
+        }
+    }
+    pub(super) fn snapshot(&self) -> Option<String> {
+        self.0.borrow().base.clone()
+    }
+    pub(super) fn replace(&self, mut edit: SourceEdit) -> Option<()> {
         let path = edit.path.canonicalize().ok()?;
         let mut state = self.0.borrow_mut();
+        if let Some(id) = &edit.snapshot {
+            if edit.base != 0 || blake3::Hash::from_hex(id).is_err() {
+                return None;
+            }
+            edit.path = path;
+            state.pinned = Some(std::rc::Rc::new(edit));
+            return Some(());
+        }
         let old = state.modules.get(&path)?;
-        let next = old
-            .text
-            .splice(&old.parsed.tree, edit.start..edit.end, &edit.text)?;
+        let next = if old.partial {
+            let text = old.text.physical()?;
+            let parsed = proverb_syntax::parse_module(text);
+            proverb_syntax::SourceText::from(text).splice(
+                &parsed.tree,
+                edit.start..edit.end,
+                &edit.text,
+            )?
+        } else {
+            old.text
+                .splice(&old.parsed.tree, edit.start..edit.end, &edit.text)?
+        };
         state.edit = Some((path, next));
         Some(())
     }
@@ -491,6 +536,8 @@ impl ModuleParses {
     pub(super) fn finish(&self, discard: bool) {
         let mut state = self.0.borrow_mut();
         state.edit = None;
+        state.base = None;
+        state.pinned = None;
         state
             .modules
             .retain(|_, module| !discard && std::mem::take(&mut module.used));
@@ -662,6 +709,9 @@ fn read_manifest_sources(
     let mut report_wrappers = Vec::new();
     let mut inputs: Vec<_> = package.resolution.inputs.iter().cloned().collect();
     protected.extend(inputs.iter().cloned());
+    let pinned = live
+        .as_ref()
+        .and_then(|s| s.modules.0.borrow().pinned.clone());
     let mut projections = 0;
     if let Some(state) = &mut live {
         state.roots.resize_with(graph.units.len(), Default::default);
@@ -701,8 +751,8 @@ fn read_manifest_sources(
         let mut crate_input = timings
             .measure("load-modules", || {
                 if let Some((key, cache)) = &restart
-                    && let Some(record) = cache.components(*key)
-                    && let Some(slice) = crate::restart::restore(&record, |path| {
+                    && let Some(record) = cache.components(*key,pinned.as_ref().and_then(|e|e.snapshot.as_deref()))
+                    && let Some(slice) = crate::restart::restore(record.clone(),pinned.as_deref(), |path| {
                         if !path.starts_with(dir) {
                             return None;
                         }
@@ -717,12 +767,16 @@ fn read_manifest_sources(
                     // Re-run normal package boundary, module visibility and
                     // topology checks against the exact revisions we compared.
                     let mut fresh = proverb_resolve::organization::RootProjection::default();
+                    let mut order=slice.order.iter();
                     let projected = fresh.read_with(
                         dir,
                         &selected.root,
                         &selected.name,
                         &selected.configuration,
                         |path| {
+                            if order.next().map(PathBuf::as_path)!=Some(path){
+                               return Err(std::io::ErrorKind::InvalidData.into())
+                            }
                             slice
                                 .files
                                 .get(path)
@@ -734,9 +788,12 @@ fn read_manifest_sources(
                     if let Ok(input) = projected
                         && input.modules.len() == slice.files.len()
                     {
-                        work = Some((slice.omitted, slice.restored, record.len(), slice.lookups));
+                        work = Some((slice.omitted, slice.restored, record.clone(), slice.lookups));
                         if let Some(raw) = &raw {
                             let mut state = raw.0.borrow_mut();
+                            if pinned.is_some() {
+                                state.archives.push((record,slice.files.values().map(|(t,_)|t.clone()).collect()));
+                            }
                             for (path, (text, parsed)) in slice.files {
                                 state.modules.insert(
                                     path,
@@ -751,6 +808,9 @@ fn read_manifest_sources(
                         }
                         return Ok(input);
                     }
+                }
+                if pinned.is_some(){
+                    return Err(std::io::Error::other("saved source revision unavailable or edit outside one supported body, start with a complete run"))
                 }
                 let parse = |file: &Path, text: &proverb_syntax::SourceText| {
                     let root = &package.resolution.cache_root;
@@ -767,7 +827,7 @@ fn read_manifest_sources(
                     if restart.is_some() {
                         builder
                             .0
-                            .insert(file.to_owned(), (text.clone(), parsed.clone()));
+                            .push((file.to_owned(), (text.clone(), parsed.clone())));
                     }
                     parse_reused += usize::from(hit);
                     parse_recomputed += usize::from(!hit);
@@ -806,11 +866,11 @@ fn read_manifest_sources(
                 }
             })
             .map_err(|e| Failure::io(&dir.join(&selected.root), e))?;
-        if let Some((omitted, restored, bytes, lookups)) = work {
+        if let Some((omitted, restored, record, lookups)) = work {
             timings
                 .stages
                 .push(serde_json::json!({"stage":"checked-components","ms":0.0,
-                "omitted":omitted,"restored":restored,"record_bytes":bytes,"interface_lookups":lookups,"modules":crate_input.modules.len()}));
+                "omitted":omitted,"restored":restored,"record_bytes":record.bytes_read(),"paged":pinned.is_some(),"interface_lookups":lookups,"modules":crate_input.modules.len()}));
         } else if let Some((key, cache)) = restart
             && builder.0.len() == crate_input.modules.len()
         {

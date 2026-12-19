@@ -110,8 +110,11 @@ impl Database {
     }
 
     pub fn publish(&self, puts: Vec<(Key, Bytes)>) {
+        self.try_publish(puts);
+    }
+    pub fn try_publish(&self, puts: Vec<(Key, Bytes)>) -> bool {
         if puts.is_empty() {
-            return;
+            return true;
         }
         // A failed write loses reuse only. No acceptance decisions live here.
         let result = match &self.backend {
@@ -123,7 +126,9 @@ impl Database {
         };
         if let Err(e) = result {
             eprintln!("warning: compiler cache write failed ({e})");
+            return false;
         }
+        true
     }
 }
 

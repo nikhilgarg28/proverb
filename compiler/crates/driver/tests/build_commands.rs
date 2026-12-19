@@ -6745,6 +6745,92 @@ fn chapter13_live_second_generic_caller_relocates_only_itself() {
 
 #[cfg(feature = "kv")]
 #[test]
+fn chapter13_kv_source_revision_pins_the_module_set_and_checks_new_edges() {
+    if std::env::var_os("PROVERB_KV_BACKEND").is_some_and(|v| v != "gravel") {
+        return;
+    }
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"sources\"\n");
+    let root = "mod math;\nfn unused() -> u32 { self::math::answer() }\n#[test] fn report() -> Result<(),u32> { Err(self::math::answer()) }";
+    let math = "pub fn old() -> u32 { 4u32 }\npub fn next() -> u32 { 5u32 }\npub fn answer() -> u32 { old() }";
+    w.write("src/lib.prvb", root);
+    w.write("src/math.prvb", math);
+    let run = |line: &str, expected: Option<u64>| {
+        let mut command = w.command(&["test", "--session", "--timings"]);
+        command.env("PROVERB_KV_DIR", w.0.join("db"));
+        let (mut child, mut request) = live_requests(command, w.0.join("stderr"));
+        let (events, done) = request(line);
+        drop(request);
+        child.wait().unwrap();
+        let result = events
+            .iter()
+            .find(|e| e["event"] == "finished")
+            .and_then(|e| e["code"].as_u64());
+        assert_eq!(result, expected, "{events:?} {done}");
+        if line.contains("missing") {
+            assert!(
+                events.iter().any(|e| e["code"] == "P0100"
+                    && e["primary"]["start"] == math.rfind("old()").unwrap()
+                    && e["primary"]["line"] == 3),
+                "{events:?}"
+            );
+        }
+        if expected.is_none() {
+            assert_eq!(done["success"], false);
+        }
+        done
+    };
+    let base = run("run", Some(4));
+    let id = base["snapshot"].as_str().unwrap();
+    let start = math.rfind("old()").unwrap();
+    let edit = |snapshot: &str, value: &str| {
+        format!(
+            "run {}",
+            serde_json::json!({"base":0,"snapshot":snapshot,"path":"src/math.prvb","start":start,"end":start+5,"text":value})
+        )
+    };
+    // An unrelated disk write must never enter an explicitly pinned input.
+    w.write(
+        "src/lib.prvb",
+        root.replace("unused() -> u32", "unused() -> bool"),
+    );
+    let done = run(&edit(id, "next()"), Some(5));
+    for s in done["stages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["stage"] == "checked-components")
+    {
+        assert_eq!(s["modules"], 2);
+        assert_eq!(s["omitted"], 2);
+    }
+    run(&edit(id, "missing()"), None);
+    run(&edit(id, "false"), None);
+    run(&edit(&"0".repeat(64), "next()"), None);
+    run("run", None);
+    w.write("src/lib.prvb", root);
+    w.write("src/math.prvb", math.replace("{ old() }", "{ next() }"));
+    let disk = run("run", Some(5));
+    assert_eq!(
+        disk["stages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|s| s["stage"] == "checked-components")
+            .count(),
+        2
+    );
+    w.write(
+        "src/math.prvb",
+        math.replace("pub fn old", "fn old")
+            .replace("pub fn answer", "fn answer"),
+    );
+    run("run", None);
+}
+
+#[cfg(feature = "kv")]
+#[test]
 fn chapter13_kv_restart_checks_changed_private_components_and_recovers() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();

@@ -115,7 +115,7 @@ impl TargetCache {
         {
             self.db?.gravel()?;
             let mut hash = blake3::Hasher::new();
-            hash.update(b"checked-components-v1");
+            hash.update(b"checked-components-v2");
             hash.update(&self.configuration_context);
             encode(
                 &mut hash,
@@ -130,32 +130,37 @@ impl TargetCache {
         }
     }
 
-    pub(crate) fn components(&self, key: Digest) -> Option<Vec<u8>> {
+    pub(crate) fn components(
+        &self,
+        key: Digest,
+        expected: Option<&str>,
+    ) -> Option<std::sync::Arc<crate::restart::archive::Archive>> {
         #[cfg(feature = "kv")]
         {
-            let mut bytes = self.db?.read(key)?;
-            let end = bytes.len().checked_sub(32)?;
-            if blake3::keyed_hash(&key, &bytes[..end]).as_bytes() != &bytes[end..] {
-                return None;
-            }
-            bytes.truncate(end);
-            Some(bytes)
+            let db = self.db?;
+            crate::restart::archive::Archive::open(key, &db.read(key)?, expected, move |id| {
+                db.read(id)
+            })
         }
         #[cfg(not(feature = "kv"))]
         {
-            let _ = key;
+            let _ = (key, expected);
             None
         }
     }
 
-    pub(crate) fn publish_components(&self) {
+    pub(crate) fn publish_components(&self) -> Option<String> {
         #[cfg(feature = "kv")]
         if let (Some((key, payload)), Some(db)) = (&self.pending_components, self.db) {
-            let mut record = Vec::with_capacity(payload.len() + 32);
-            record.extend(payload);
-            record.extend(blake3::keyed_hash(key, payload).as_bytes());
-            db.publish(vec![(*key, record.into())]);
+            let puts = crate::restart::archive::pack(*key, payload)
+                .into_iter()
+                .map(|(id, bytes)| (id, bytes.into()))
+                .collect();
+            return db
+                .try_publish(puts)
+                .then(|| blake3::hash(payload).to_hex().to_string());
         }
+        None
     }
 
     // Archive-backed builds track every read for eviction. Only bypass

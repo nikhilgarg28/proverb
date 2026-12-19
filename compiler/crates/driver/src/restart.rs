@@ -69,7 +69,7 @@ fn name_key(name: &str) -> u64 {
 }
 
 #[derive(Default)]
-pub(crate) struct Builder(pub Inputs);
+pub(crate) struct Builder(pub Vec<(PathBuf, (SourceText, Parsed))>);
 impl Builder {
     pub fn record(self) -> Option<Vec<u8>> {
         let mut dir = Directory {
@@ -81,7 +81,11 @@ impl Builder {
         let mut names = Vec::new();
         let mut data = Vec::new();
         let mut sources = Vec::new();
+        let mut paths = BTreeSet::new();
         for (path, (text, parsed)) in self.0 {
+            if !paths.insert(path.clone()) {
+                return None;
+            }
             if !supported(&parsed, &text) {
                 return None;
             }
@@ -142,56 +146,97 @@ impl Builder {
 
 pub(crate) struct Projection {
     pub files: Inputs,
+    pub order: Vec<PathBuf>,
     pub restored: usize,
     pub omitted: usize,
     pub lookups: usize,
 }
-struct Index<'a> {
+pub(crate) mod archive;
+use crate::pipeline::SourceEdit;
+use archive::Archive;
+use std::sync::Arc;
+
+struct Index {
     dir: Directory,
-    items: &'a [[u8; WIDTH]],
-    names: &'a [[u8; WIDTH]],
-    sources: &'a [u8],
+    archive: Arc<Archive>,
+    items: usize,
+    names: usize,
+    sources: usize,
 }
 fn word(bytes: &[u8]) -> usize {
     u32::from_le_bytes(bytes.try_into().unwrap()) as usize
 }
-fn key(row: &[u8; WIDTH]) -> u64 {
-    u64::from_le_bytes(row[..8].try_into().unwrap())
-}
-impl<'a> Index<'a> {
-    fn decode(record: &'a [u8]) -> Option<Self> {
-        let (len, rest) = record.split_first_chunk::<4>()?;
-        let (meta, data) = rest.split_at_checked(word(len))?;
-        let dir: Directory = serde_json::from_slice(meta).ok()?;
-        let (table, sources) =
-            data.split_at_checked(dir.count.checked_add(dir.names)?.checked_mul(WIDTH)?)?;
-        let (items, names) = table.as_chunks::<WIDTH>().0.split_at_checked(dir.count)?;
+impl Index {
+    fn decode(archive: Arc<Archive>) -> Option<Self> {
+        let len = word(&archive.array::<4>(0)?);
+        let dir: Directory = serde_json::from_slice(&archive.read(4, len)?).ok()?;
+        let items = 4 + len;
+        let names = items.checked_add(dir.count.checked_mul(WIDTH)?)?;
+        let sources = names.checked_add(dir.names.checked_mul(WIDTH)?)?;
         let last = dir.modules.last()?;
-        if last.source.checked_add(last.len)? != sources.len() {
+        if sources.checked_add(last.source)?.checked_add(last.len)? != archive.len {
             return None;
         }
         Some(Self {
             dir,
+            archive,
             items,
             names,
             sources,
         })
     }
     fn row(&self, i: usize) -> Option<[usize; 3]> {
-        let r = self.items.get(i)?;
+        if i >= self.dir.count {
+            return None;
+        }
+        let r = self.archive.array::<WIDTH>(self.items + i * WIDTH)?;
         Some([word(&r[..4]), word(&r[4..8]), word(&r[8..])])
     }
-    fn demand(&self, name: &str, pending: &mut BTreeSet<usize>) {
+    fn demand(&self, name: &str, pending: &mut BTreeSet<usize>) -> Option<()> {
         let hash = name_key(name);
-        let first = self.names.partition_point(|r| key(r) < hash);
-        for row in self.names[first..].iter().take_while(|r| key(r) == hash) {
-            pending.insert(word(&row[8..]));
+        let key = |i| {
+            Some(u64::from_le_bytes(
+                self.archive.array(self.names + i * WIDTH)?,
+            ))
+        };
+        let mut at = lower_bound(0, self.dir.names, |i| Some(key(i)? < hash))?;
+        while at < self.dir.names && key(at)? == hash {
+            pending.insert(word(&self.archive.array::<4>(self.names + at * WIDTH + 8)?));
+            at += 1;
         }
+        Some(())
+    }
+    fn source(&self, module: &Module, start: usize, end: usize) -> Option<String> {
+        if end > module.len {
+            return None;
+        }
+        String::from_utf8(self.archive.read(
+            self.sources + module.source + start,
+            end.checked_sub(start)?,
+        )?)
+        .ok()
     }
 }
 
+fn lower_bound(
+    mut start: usize,
+    mut end: usize,
+    mut pred: impl FnMut(usize) -> Option<bool>,
+) -> Option<usize> {
+    while start < end {
+        let mid = start + (end - start) / 2;
+        if pred(mid)? {
+            start = mid + 1
+        } else {
+            end = mid
+        }
+    }
+    Some(start)
+}
+
 pub(crate) fn restore(
-    record: &[u8],
+    record: Arc<Archive>,
+    pinned: Option<&SourceEdit>,
     mut read: impl FnMut(&Path) -> Option<SourceText>,
 ) -> Option<Projection> {
     let index = Index::decode(record)?;
@@ -199,35 +244,60 @@ pub(crate) fn restore(
     let mut files = Inputs::new();
     let mut edit = None;
     for module in &dir.modules {
-        let text = read(&module.path)?;
-        u32::try_from(text.len()).ok()?;
-        let old = index
-            .sources
-            .get(module.source..module.source.checked_add(module.len)?)?;
-        if old != text.as_bytes() {
+        let mut text = SourceText::default();
+        let at = index.sources + module.source;
+        let first = if let Some(e) = pinned {
+            (e.path == module.path).then_some(e.start)
+        } else {
+            text = read(&module.path)?;
+            let n = module.len.min(text.len());
+            let common = index.archive.common_prefix(at, &text.as_bytes()[..n])?;
+            (common != module.len || text.len() != module.len).then_some(common)
+        };
+        if let Some(first) = first {
             if edit.is_some() {
                 return None;
             }
-            let first = old.iter().zip(text.as_bytes()).position(|(a, b)| a != b)?;
-            let rows = index.items.get(module.first..module.end)?;
-            let changed = module.first
-                + rows
-                    .partition_point(|r| word(&r[..4]) <= first)
-                    .checked_sub(1)?;
+            let changed = lower_bound(module.first, module.end, |i| {
+                Some(index.row(i)?[0] <= first)
+            })?
+            .checked_sub(1)?;
+            if changed < module.first {
+                return None;
+            }
             let [start, header, stop] = index.row(changed)?;
-            let delta = isize::try_from(text.len()).ok()? - isize::try_from(module.len).ok()?;
-            let end = stop.checked_add_signed(delta)?;
-            if old.get(stop..)? != text.as_bytes().get(end..)? || (header < stop && first <= header)
-            {
+            if first >= stop || (header < stop && first <= header) {
                 return None;
             }
-            let before = std::str::from_utf8(old.get(start..stop)?).ok()?;
-            let after = text.get(start..end)?;
-            let new = reparse_module(before, &parse_module(before), after)?;
-            if !supported(&new, after) {
+            let old = index.source(module, start, stop)?;
+            let after = if let Some(e) = pinned {
+                if e.start > e.end || e.end >= stop {
+                    return None;
+                }
+                let range = e.start.checked_sub(start)?..e.end.checked_sub(start)?;
+                old.get(range.clone())?;
+                let mut after = old.clone();
+                after.replace_range(range, &e.text);
+                after
+            } else {
+                let suffix = module.len.checked_sub(stop)?;
+                let end = text.len().checked_sub(suffix)?;
+                if index
+                    .archive
+                    .common_prefix(at + stop, &text.as_bytes()[end..])?
+                    != suffix
+                {
+                    return None;
+                }
+                text.get(start..end)?.to_owned()
+            };
+            let delta = isize::try_from(after.len()).ok()? - isize::try_from(old.len()).ok()?;
+            u32::try_from(module.len.checked_add_signed(delta)?).ok()?;
+            let new = reparse_module(&old, &parse_module(&old), &after)?;
+            if !supported(&new, &after) {
                 return None;
             }
-            edit = Some((changed, delta, new));
+            edit = Some((changed, delta, (new, after)));
         }
         files.insert(module.path.clone(), (text, parse_module("")));
     }
@@ -255,16 +325,11 @@ pub(crate) fn restore(
         } else {
             a
         };
-        let end = if slot >= changed {
-            b.checked_add_signed(shift)?
-        } else {
-            b
-        };
-        let source = files.get(&module.path)?.0.get(start..end)?;
-        let item = if slot == changed {
+        let (item, source) = if slot == changed {
             edited.take()?
         } else {
-            parse_module(source)
+            let source = index.source(module, a, b)?;
+            (parse_module(&source), source)
         };
         if !item.diags.is_empty() || item.tree.root().children().count() != 1 {
             return None;
@@ -282,16 +347,30 @@ pub(crate) fn restore(
             .filter(|n| n.kind() == Kind::Ident && Some(n.span()) != own)
         {
             lookups += 1;
-            index.demand(token.text(source), &mut pending);
+            index.demand(token.text(&source), &mut pending)?;
         }
-        active.insert(slot, (&module.path, start as u32, item));
+        active.insert(slot, (&module.path, start as u32, item, source));
     }
     let restored = active.len();
     let omitted = dir.count.checked_sub(restored)?;
-    if omitted == 0 {
+    if omitted == 0 && pinned.is_none() {
         return None;
     }
-    for (path, offset, item) in active.into_values() {
+    let mut segments = BTreeMap::<_, (String, Vec<_>)>::new();
+    for (path, offset, item, source) in active.into_values() {
+        let offset = if pinned.is_some() {
+            let (text, offsets) = segments.entry(path).or_default();
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            let start = u32::try_from(text.len()).ok()?;
+            offsets.push((start, offset));
+            text.push_str(&source);
+            u32::try_from(text.len()).ok()?;
+            start
+        } else {
+            offset
+        };
         let parsed = &mut files.get_mut(path)?.1;
         parsed.tree.append_items(&item.tree, offset);
         parsed
@@ -302,7 +381,25 @@ pub(crate) fn restore(
                 s
             }));
     }
+    if let Some(edit) = pinned {
+        for module in &dir.modules {
+            let changed = module.path == edit.path;
+            let archive = index.archive.clone();
+            let at = index.sources + module.source;
+            let old_len = module.len;
+            let replacement = changed.then(|| (edit.start..edit.end, edit.text.clone()));
+            let (text, offsets) = segments.remove(&module.path).unwrap_or_default();
+            files.get_mut(&module.path)?.0 = SourceText::projected(text, offsets, move || {
+                let mut text = String::from_utf8(archive.read(at, old_len)?).ok()?;
+                if let Some((range, value)) = &replacement {
+                    text.replace_range(range.clone(), value)
+                }
+                Some(text)
+            });
+        }
+    }
     Some(Projection {
+        order: dir.modules.iter().map(|m| m.path.clone()).collect(),
         files,
         omitted,
         restored,
@@ -313,14 +410,20 @@ pub(crate) fn restore(
 mod tests {
     use super::*;
     fn index(parsed: &Parsed, text: &str) -> Option<Vec<u8>> {
-        Builder(BTreeMap::from([(
+        Builder(Vec::from([(
             PathBuf::from("lib"),
             (text.into(), parsed.clone()),
         )]))
         .record()
     }
     fn restore(record: &[u8], text: &str) -> Option<Projection> {
-        super::restore(record, |_| Some(text.into()))
+        let key = [1; 32];
+        let mut parts = archive::pack(key, record);
+        let head = parts.pop()?.1;
+        let input = Archive::open(key, &head, None, move |id| {
+            parts.iter().find(|(k, _)| *k == id).map(|(_, v)| v.clone())
+        })?;
+        super::restore(input, None, |_| Some(text.into()))
     }
 
     #[test]
