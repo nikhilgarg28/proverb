@@ -185,7 +185,10 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
 
 #[derive(Phantom, !Discard)]
 pub struct Spent<a: Loc, n: Nat> { ... }     // what a cell made from Bytes leaves behind
-impl<a: Loc, n: Nat> Spent<a, n> { pub logic fn origin(self: Snap<Self>) -> AllocId; }
+impl<a: Loc, n: Nat> Spent<a, n> {
+    pub logic fn origin(self: Snap<Self>) -> AllocId;
+    pub logic fn align(self: Snap<Self>) -> Nat;
+}
 
 impl Heap {
     pub fn adopt<x: Addr>(p: Ptr<u8>, f: Fresh<x>)
@@ -200,9 +203,10 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
     // a cell of T over the whole block: the exchange RFC 0082's try_alloc makes
     pub fn into_grant<T: ?Discard>(self) -> (g: Grant<T, a, 1>, rest: Spent<a, n>)
         needs(@(size_of<T>() === n && align_of<T>() <= self.align()))
-        gives(@(!ready(g)));
-    pub fn from_grant<T: ?Discard>(g: Grant<T, a, 1>, rest: Spent<a, n>) -> Bytes<a, n>
-        needs(@(!ready(g)));
+        gives(@(!ready(g) && rest.origin() === self.origin() && rest.align() === self.align()));
+    pub fn from_grant<T: ?Discard>(g: Grant<T, a, 1>, rest: Spent<a, n>) -> (b: Bytes<a, n>)
+        needs(@(!ready(g)))
+        gives(@(b.origin() === rest.origin() && b.align() === rest.align()));
 }
 ```
 
@@ -263,7 +267,11 @@ pub fn new_arena(pages: usize) -> (k: Asset<ArenaBook>, arena: Arena<k>) needs(&
 memory it owns (an arena) hands out pieces of its own `Bytes`, which
 uses `Bytes::split_at` below, and keeps chapter 9's `Block` ledger beside them.
 
-`AllocId` stays opaque (`mem.alloc.id`). `SYS` and `MMAP` are constants;
+`AllocId` stays opaque (`mem.alloc.id`). `SYS` and `MMAP` stand for the
+identities `System::id()` and `Pages::id()`: an opaque type has no
+complete constant to write in a spec, so an identity is always an
+allocator's `id`, and `Global::id()` is `System::id()` unless the program
+names another;
 an allocator written in Proverb takes its identity from a ledger `Asset`
 it creates (`mem.alloc.ledger`), so two arenas never share one.
 
@@ -417,8 +425,9 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
         needs(@(k <= n))
         gives(@(b === a.byte(k) && m === n - k && l.align() === self.align()
                 && r.align() === align_after(self.align(), k)));
-    pub fn join<b: Loc, m: Nat>(l: Bytes<a, n>, r: Bytes<b, m>) -> Bytes<a, n + m>
-        needs(@(b === a.byte(n)));
+    pub fn join<b: Loc, m: Nat>(l: Bytes<a, n>, r: Bytes<b, m>) -> (k: Nat, j: Bytes<a, k>)
+        needs(@(b === a.byte(n) && l.origin() === r.origin()))
+        gives(@(k === n + m && j.origin() === l.origin() && j.align() === l.align()));
 }
 
 pub fn split_at<T: ?Discard, a: Loc, n: Nat, f: Frac>(g: Grants<T, a, n, f>, k: Nat)
@@ -427,16 +436,48 @@ pub fn split_at<T: ?Discard, a: Loc, n: Nat, f: Frac>(g: Grants<T, a, n, f>, k: 
     gives(@(b === a.elem<T>(k) && m === n - k
             && l.slots === g.slots.take(k) && r.slots === g.slots.drop(k)));
 pub fn join<T: ?Discard, a: Loc, n: Nat, b: Loc, m: Nat, f: Frac>(
-    l: Grants<T, a, n, f>, r: Grants<T, b, m, f>) -> (g: Grants<T, a, n + m, f>)
+    l: Grants<T, a, n, f>, r: Grants<T, b, m, f>) -> (k: Nat, g: Grants<T, a, k, f>)
     needs(@(b === a.elem<T>(n)))
-    gives(@(g.slots === l.slots ++ r.slots));
+    gives(@(k === n + m && g.slots === l.slots ++ r.slots));
 // one cell as a range of one, and back
 pub fn single<T: ?Discard, a: Loc, f: Frac>(g: Grants<T, a, 1, f>) -> (c: Grant<T, a, f>)
     gives(@(c.slot === g.slots[0]));
 pub fn range<T: ?Discard, a: Loc, f: Frac>(c: Grant<T, a, f>) -> (g: Grants<T, a, 1, f>)
     gives(@(g.slots === [c.slot]));
 // halves and whole as for Grant
+
+// a borrowed cell of a range, without splitting it (RFC 0082's `via`)
+impl<T: ?Discard> Ptr<T> {
+    pub fn via_at<a: Loc, n: Nat, f: Frac>(self, g: &Grants<T, a, n, f>, i: usize) -> &T
+        needs(@(self.loc === a && i < n), r: @(g.slots[i] is Init));
+    pub fn via_at_mut<a: Loc, n: Nat>(self, g: &mut Grants<T, a, n, 1>, i: usize) -> &mut T
+        needs(@(self.loc === a && i < n), r: @(g.slots[i] is Init));
+}
+
+// `count` filled cells moved from one run to another, records with them
+// (`foundation`'s typed `copy`, `mem.copy`)
+pub fn move_cells<T: ?Discard, a: Loc, n: Nat, b: Loc, m: Nat>(
+    src: Ptr<T>, dst: Ptr<T>, count: usize,
+    from: Grants<T, a, n, 1>, to: Grants<T, b, m, 1>)
+    -> (from2: Grants<T, a, n, 1>, to2: Grants<T, b, m, 1>)
+    needs(@(src.loc === a && dst.loc === b && count <= n && count <= m),
+          @(forall i: Nat. i < count ==> from.slots[i] is Init && to.slots[i] === Slot::Uninit))
+    gives(@(forall i: Nat. i < count ==> from2.slots[i] === Slot::Uninit && to2.slots[i] === from.slots[i]),
+          @(forall i: Nat. count <= i ==> from2.slots[i] === from.slots[i] && to2.slots[i] === to.slots[i]));
+
+// a zero-sized block, for a container of a zero-sized T: no allocation
+pub fn nothing(origin: AllocId, align: Nat) -> (a: Loc, p: Ptr<u8>, b: Bytes<a, 0>)
+    gives(@(p.loc === a && b.origin() === origin && b.align() === align));
+pub fn forget_nothing<a: Loc, n: Nat>(b: Bytes<a, n>) needs(@(n === 0));
 ```
+
+`via_at` and `via_at_mut` read and write cell `i` in place, as `via`
+does for one `Grant`, so `Vec::get(&self, i)` needs no split. `nothing`
+gives the zero-byte `Bytes` a container of a zero-sized `T` keeps, so a
+`Box` or `Vec` has one shape whatever `T` is; it touches no memory, as a
+zero-sized cell of RFC 0082 has no block. A sequence of slots is the
+logical `List<Slot<T>>` of `foundation::logical` where this RFC writes
+`Seq`.
 
 `Grants<T, a, n, f>` is the right to `n` consecutive cells of `T` from
 `a`, at fraction `f`, with `slots` saying which hold values. It is one
