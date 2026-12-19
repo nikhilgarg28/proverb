@@ -1328,7 +1328,7 @@ pub struct StructDecl {
     /// representation. Every field is Phantom (`core.check.phantom`).
     #[serde(default, skip_serializing_if = "terms::omit_false")]
     pub phantom: bool,
-    /// The module whose code sees every field (`mod.vis.default`), when
+    /// The module whose code sees the type and every field (`mod.vis.default`), when
     /// some field is not visible everywhere: only a body of that module or
     /// of one of its descendants builds, unpacks or destructs the struct
     /// (`core.check.sealed`).
@@ -1518,12 +1518,21 @@ impl Program {
     /// The program with the holes and current values of each body written
     /// in as `fills` resolves them (`elab.hole`).
     pub fn filled(mut self, st: &mut proverb_store::terms::Store, fills: &Fills) -> Program {
-        for (name, fs) in fills {
-            if let Some(b) = self.bodies.find_mut(|b| b.0 == *name) {
-                b.1.fill(st, fs);
-            } else if let Some((_, (_, Some(body)))) = self.erased_fns.find_mut(|b| b.0 == *name) {
-                body.fill(st, fs);
-            }
+        if fills.is_empty() {
+            return self;
+        }
+        // Resolve before mutation so a library prefix stays shared when
+        // every requested body belongs to the client.
+        let mut slots = crate::intern::FxMap::default();
+        for (name, slot) in self.body_slots() {
+            slots.entry(name).or_insert(slot);
+        }
+        let writes: Vec<_> = fills
+            .iter()
+            .filter_map(|(n, fs)| Some((*slots.get(n.as_str())?, fs)))
+            .collect();
+        for (slot, fs) in writes {
+            slot.body_mut(&mut self).fill(st, fs);
         }
         self
     }
@@ -1544,13 +1553,8 @@ impl Program {
             }
         }
         let mut m = Erased(terms::mk::c(st, "$erased", &[]));
-        for (_, b) in &mut self.bodies {
+        for (_, b) in self.function_bodies_mut() {
             b.map(&mut m);
-        }
-        for (_, (_, b)) in &mut self.erased_fns {
-            if let Some(b) = b {
-                b.map(&mut m);
-            }
         }
         self
     }
@@ -1838,6 +1842,7 @@ pub mod erase;
 pub mod error;
 pub mod fill;
 pub mod founded;
+mod functions;
 pub mod ids;
 pub mod kernel;
 pub mod lower;

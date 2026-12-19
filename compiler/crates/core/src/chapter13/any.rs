@@ -680,13 +680,17 @@ fn sig_tys<'t>(sig: &'t FnSig, out: &mut Vec<&'t Ty>) {
 /// substitution, so the types a program writes give every constant its
 /// checking needs. A program that writes no trait value type is itself.
 pub fn with_any_types<'p>(st: &mut Store, p: &'p Program) -> Cow<'p, Program> {
+    let functions = super::functions::Functions::new(p);
+    with_functions(st, p, &functions)
+}
+
+pub(super) fn with_functions<'p>(
+    st: &mut Store,
+    p: &'p Program,
+    functions: &super::functions::Functions,
+) -> Cow<'p, Program> {
     let mut tys = vec![];
-    let sigs = p
-        .fns
-        .iter()
-        .map(|e| &e.1)
-        .chain(p.erased_fns.iter().map(|e| &e.1.0));
-    for sig in sigs {
+    for (_, sig) in functions.signatures() {
         sig_tys(sig, &mut tys);
     }
     for d in &p.structs {
@@ -702,13 +706,8 @@ pub fn with_any_types<'p>(st: &mut Store, p: &'p Program) -> Cow<'p, Program> {
     }
     tys.extend(p.impls.iter().map(|i| &i.ty));
     tys.extend(p.statics.iter().map(|d| &d.ty));
-    for (_, body) in &p.bodies {
+    for body in functions.bodies() {
         stmt_tys(body, &mut tys);
-    }
-    for (_, (_, body)) in &p.erased_fns {
-        if let Some(body) = body {
-            stmt_tys(body, &mut tys);
-        }
     }
     let mut nodes = vec![];
     tys.into_iter().for_each(|t| any_nodes(t, &mut nodes));

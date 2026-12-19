@@ -80,6 +80,19 @@ def main : IO UInt32 := do
   let base := Lists.withLists (Integers.withIntegers (Pointers.withPointers (Shares.withWitnesses (Shares.withCharters { env }))))
   let P := withDecls base
   let mut bad := 0
+  let locked : StructDecl := { name := "Locked", fields := [("x", .bool)], sealed := some "app::vault", linear := true }
+  let access := oracle { P with structs := locked :: P.structs }
+  let canOpen := access.destructible (.named "Locked" [] [])
+  unless canOpen (some "app::vault") && canOpen (some "app::vault::child") &&
+      !canOpen (some "app::vault2") && !canOpen none &&
+      !access.destructible .bool none && access.destructible (.tuple []) none do
+    IO.println "FAIL destruct visibility"
+    bad := bad + 1
+  -- Unit is allowed as a result only. Check the oracle directly, since
+  -- a separate check at the entry could otherwise mask a constant answer.
+  unless (oracle P).complete .bool && !(oracle P).complete (.tuple []) do
+    IO.println "FAIL foreign completeness"
+    bad := bad + 1
   for target in [32, 64] do
     for width in [32, 64] do
       let test := sliceLengthAt width

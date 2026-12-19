@@ -151,7 +151,11 @@ impl Fx<'_, '_> {
     /// The instance of a function at type arguments. A primitive operation
     /// has none: its calls are machine operations (`Self::intrinsic`).
     fn callee(&mut self, name: &str, types: Vec<Ty>) -> Result<usize> {
-        if self.cx.fns.get(name).is_some_and(|s| s.intrinsic.is_some()) {
+        if self
+            .cx
+            .signature(name)
+            .is_some_and(|s| s.intrinsic.is_some())
+        {
             return Err(unsupported(
                 "a primitive operation used as a function value",
             ));
@@ -517,7 +521,7 @@ impl Fx<'_, '_> {
                 member_fn(self.cx, r#trait, &args, m, types)?
             }
         };
-        let Some(sig) = self.cx.fns.get(g.as_str()).copied() else {
+        let Some(sig) = self.cx.signature(g.as_str()) else {
             return Ok(None);
         };
         let s = bind(&sig.type_params, &types)?;
@@ -607,7 +611,7 @@ impl Fx<'_, '_> {
     /// The target is the `abort` intrinsic (`Intrinsic::Abort`).
     fn aborts(&self, f: &c::Target) -> bool {
         matches!(&f.callee, Callee::Fn { g }
-            if self.cx.fns.get(g.as_str()).is_some_and(|s| s.intrinsic == Some(c::Intrinsic::Abort)))
+            if self.cx.signature(g.as_str()).is_some_and(|s| s.intrinsic == Some(c::Intrinsic::Abort)))
     }
 
     /// The call's value, or nothing for a call of an erased function.
@@ -2214,9 +2218,7 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowere
         InstanceKey::Function { .. } => {}
     }
     let sig = cx
-        .fns
-        .get(inst.name.as_str())
-        .copied()
+        .signature(inst.name.as_str())
         .ok_or_else(|| unsupported("a call of a function the program does not declare"))?;
     let s = bind(&sig.type_params, &inst.types)?;
     let closed = close_sig(cx, sig, &s);
@@ -2227,7 +2229,7 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowere
     }
     let result_rt = result_rty(cx, &closed.ret)?;
     let result = fx.type_id(result_rt);
-    let body = match cx.bodies.get(inst.name.as_str()) {
+    let body = match cx.body(inst.name.as_str()) {
         Some(b) => Some(fx.block(b)?),
         None => fx.shared_lifetime(&inst.name, &closed, &params, result)?,
     };

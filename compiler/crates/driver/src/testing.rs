@@ -1232,7 +1232,7 @@ fn build(
         .measure("test-native-prepare", || {
             proverb_codegen::Prepared::for_roots(interface, &bindings, &roots)
         })
-        .map_err(|e| backend_error(e.to_string()))?;
+        .map_err(|error| crate::build::preparation_error(error, loaded, options))?;
     #[cfg(feature = "jitter")]
     if _flags.jitter && !_flags.no_run && options.backend == Backend::Cranelift {
         let jobs = _flags

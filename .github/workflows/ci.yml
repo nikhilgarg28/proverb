@@ -77,6 +77,12 @@ jobs:
           sudo sysctl -q -w kernel.core_pattern=core
           ulimit -c 0
           cargo nextest run --workspace --profile ci
+      - name: Replay serialized filled Core without proof search
+        if: steps.validation.outputs.skip_implementation != 'true'
+        working-directory: ${{ steps.validation.outputs.root }}/compiler
+        run: >-
+          cargo nextest run --workspace --profile ci --no-tests=fail
+          -E 'package(proverb-core) & test(=filled_erased_step_replays_in_a_new_store_without_search)'
       - name: Repository checks
         working-directory: compiler
         run: cargo xtask check

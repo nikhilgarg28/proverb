@@ -51,7 +51,7 @@ structure Oracle (Tm LT : Type) where
   anyType : CTy Tm LT → Bool := fun _ => true
   droppable : CTy Tm LT → Bool
   dependedOn : CTy Tm LT → String → Bool
-  destructible : CTy Tm LT → Bool
+  destructible : CTy Tm LT → Option String → Bool
   /-- Declared `!Discard` (`Decls.linear`). -/
   linear : CTy Tm LT → Bool := fun _ => false
   complete : CTy Tm LT → Bool
@@ -1443,8 +1443,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     let (rp, T, c) ← place K D O S p
     let .whole t := c | throw (err "core.check.destruct" "the place is not whole")
     let some fs := D.fieldsOf T | throw (err "core.check.destruct" "not a struct")
-    need (!O.sealedFrom T S.module) (err "perm.struct" "the struct is sealed: its fields are opened only in its own module")
-    need (O.destructible T) (err "core.check.destruct" "the fields may not be taken apart here")
+    need (O.destructible T S.module) (err "perm.struct" "the struct is sealed: its fields are opened only in its own module")
     need (match rp.root with
         | .loc x => (S.lookup x).any fun l => l.access == .owned
         | .stat _ => false)

@@ -31,9 +31,7 @@ pub(crate) use constraints::Constraints;
 /// deciding which arguments and results travel by address.
 fn shared_sig(cx: &Cx<'_>, name: &str) -> Result<c::FnSig> {
     let sig = cx
-        .fns
-        .get(name)
-        .copied()
+        .signature(name)
         .ok_or_else(|| unsupported("a call of a function the program does not declare"))?;
     Ok(close_sig_in(cx, sig, &Subst::new(), &sig.type_params))
 }
@@ -839,7 +837,7 @@ impl Fx<'_, '_> {
             }
             // an erased function's result has no bytes to write
             // (`fn.erase`, `erase.phantom`)
-            c::RVal::Call { f, .. } if matches!(&f.callee, Callee::Fn { g } if !self.cx.fns.contains_key(g.as_str())) =>
+            c::RVal::Call { f, .. } if matches!(&f.callee, Callee::Fn { g } if self.cx.signature(g.as_str()).is_none()) =>
                 {}
             c::RVal::Call { f, args, .. } => {
                 let dest = Operand::Read(Place::local(l));
@@ -1061,7 +1059,7 @@ impl Fx<'_, '_> {
                 // A call of an erased function leaves nothing to lower,
                 // at any type arguments (`fn.erase`): the caller's
                 // `target` settles it.
-                if !types.iter().any(mentions_param) || !self.cx.fns.contains_key(g.as_str()) {
+                if !types.iter().any(mentions_param) || self.cx.signature(g.as_str()).is_none() {
                     return Ok(None);
                 }
                 if self.shared.is_none() {
@@ -1522,7 +1520,7 @@ pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
         fx.names.insert(x, Bind::Dyn(l, t));
     }
     let result_id = fx.type_id(result);
-    let body = match cx.bodies.get(inst.name.as_str()) {
+    let body = match cx.body(inst.name.as_str()) {
         Some(b) => fx.block(b)?,
         None => return Err(unsupported("a bodiless generic function, shared")),
     };
@@ -1806,10 +1804,10 @@ impl Fx<'_, '_> {
             _ => None,
         };
         if let Some((f, args)) = decl_drop {
-            let sig =
-                self.cx.fns.get(f.as_str()).copied().ok_or_else(|| {
-                    unsupported("a call of a function the program does not declare")
-                })?;
+            let sig = self
+                .cx
+                .signature(f.as_str())
+                .ok_or_else(|| unsupported("a call of a function the program does not declare"))?;
             let mut out = vec![];
             for u in &args {
                 let r = self.record(u)?;
@@ -2677,7 +2675,7 @@ fn called<'p>(cx: &Cx<'p>, f: &c::Target) -> Option<Called<'p>> {
     let types: Vec<Ty> = f.types.iter().map(|t| cx.close(t, &vec![])).collect();
     match &f.callee {
         Callee::Fn { g } => {
-            let sig = cx.fns.get(g.as_str())?;
+            let sig = cx.signature(g.as_str())?;
             let subst = bind(&sig.type_params, &types).ok()?;
             Some(Called {
                 g: Some(g.clone()),
@@ -2706,7 +2704,7 @@ fn called<'p>(cx: &Cx<'p>, f: &c::Target) -> Option<Called<'p>> {
                 })
             } else {
                 let (g, types) = member_fn(cx, r#trait, &args, m, types).ok()?;
-                let sig = cx.fns.get(g.as_str())?;
+                let sig = cx.signature(g.as_str())?;
                 let subst = bind(&sig.type_params, &types).ok()?;
                 Some(Called {
                     g: Some(g),
@@ -2729,7 +2727,7 @@ enum Requirement {
 }
 
 fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
-    let sig = cx.fns.get(name)?;
+    let sig = cx.signature(name)?;
     if sig.type_params.is_empty() || sig.intrinsic.is_some() {
         return None;
     }
@@ -2749,7 +2747,7 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
     if sig.type_params.iter().any(|p| sig.closed.contains(&p.name)) {
         return Some(Requirement::Concrete);
     }
-    let Some(body) = cx.bodies.get(name) else {
+    let Some(body) = cx.body(name) else {
         // An external declaration has no body to share.
         return Some(Requirement::Concrete);
     };
