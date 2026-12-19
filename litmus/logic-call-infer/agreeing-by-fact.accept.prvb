@@ -1,5 +1,5 @@
 //~ question: When two proof arguments find one parameter as different terms, does a fact that they are equal let the call stand?
-//~ spec: logic.call.infer.agree
+//~ spec: logic.call.infer.agree, logic.eq.use
 //~ rfc: 0088
 
 logic fn chain<a: Int, b: Int, c: Int>(h1: @(a < b), h2: @(b < c)) -> @(a < c) { _ }

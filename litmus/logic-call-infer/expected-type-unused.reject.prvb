@@ -1,0 +1,8 @@
+//~ question: Is a parameter that only the type the call is expected to have would fix left undetermined?
+//~ spec: logic.call.infer
+//~ rfc: 0088
+
+logic fn zero_le<a: Nat>() -> @(0 <= a) { _ }
+logic fn use_it(x: Nat) -> @(0 <= x) {
+    zero_le() //~ error[P0281]: `a`
+}

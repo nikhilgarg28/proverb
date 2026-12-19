@@ -37,25 +37,35 @@ selected, so the call fails with P0300. This RFC:
 2. moves all of it, types and values, into type checking, on the written
    propositions. A bound on a type found from a proof is then resolved and
    diagnosed like any other bound (P0225 when unmet), and elaboration's
-   matching for calls goes away;
+   matching for logic calls goes away;
 3. treats a disagreement between two places that find one parameter as an
    equality obligation at the call, as `fn.contract.determined` and
    `perm.index-eq` already do for permission indices, and gives a
    parameter that nothing determines its own error, P0281.
 
-Accepting authorizes these rules and their build. The examples below were
-run against the RFC 0084 build branch (`claude/rfc0084-build-members`):
+RFC 0084, already accepted, depends on this inference: its decided
+examples `gen-exact-equiv/rewrite-helper.accept` (`exact(h)` finds `T`) and
+`gen-exact-equiv/helper-needs-exact.reject` (P0225 for a found `T`) assume
+it. This RFC supplies the rule they rely on.
+
+Accepting authorizes these rules and their build. The first draft's
+examples were run against the RFC 0084 build branch
+(`claude/rfc0084-build-members`):
 
 - `lemma-values-from-proofs`, `call-in-proposition` and
   `written-argument-wins` check there already.
-- `helper-type-from-proof`, `rewrite-helper` and `unmet-bound` stop there
-  with P0300 (no implementation selected), and `hole-argument-finds-nothing`
-  with P0300 (a logical argument not determined).
+- `helper-type-from-proof` stops there with P0300 (no implementation
+  selected), and `hole-argument-finds-nothing` with P0300 (a logical
+  argument not determined).
 - `partly-written` is P0201 there (a short generic list without defaults).
-- `agreeing-by-fact` is P0312 there, and is accepted under `logic.call.infer.agree`.
+- `agreeing-by-fact` is P0312 there, and is accepted under
+  `logic.call.infer.agree`.
 - `disagreeing-proofs` and `written-and-found-differ` are P0312 there and
-  stay P0312, now for the agreement hole. `written-form-only` is P0312 there
-  and becomes P0281.
+  stay P0312, now for the agreement hole.
+
+The examples added after the second review (`written-form-only` in its new
+form, `written-after-rewrite`, `expected-type-*`, `nested-call`,
+`bound-variable*`) have not been run.
 
 ## Motivation
 
@@ -63,14 +73,14 @@ RFC 0084 adds `std::logical::exact(h)` so that a `rewrite` can turn a
 `a == b` proof into the `a === b` it needs (`gen.std.exact-equiv.helper`):
 
 ```
-logic fn use_it<T: Copy + ExactEquiv>(a: T, b: T, p: T -> Prop,
-                                      h: @(a == b), pa: @(p(a))) -> @(p(b)) {
+logic fn use_it<T: ExactEquiv>(a: T, b: T, p: T -> Prop,
+                                h: @(a == b), pa: @(p(a))) -> @(p(b)) {
     rewrite a => b using exact(h);
     pa
 }
 ```
 
-Today this is P0300. `T` appears in `exact`'s signature only in its logical
+In the compiler today this is P0300. `T` appears in `exact`'s signature only in its logical
 parameters' types and in `h`'s proposition. The type checker treats every
 proof type as the same type (`Kind::Proof`), so it learns nothing from `h`.
 It leaves `T` open and selects no implementation of `ExactEquiv`, and
@@ -90,21 +100,26 @@ values as logical generic parameters.
 
 The rule covers the type and logical generic parameters of a logic fn
 called anywhere: in a logic body, or in a proof position of a runtime body.
-Ordinary value parameters are not covered (Q3). Each parameter takes, in
-order:
+A trait member's `Self` counts as one of them, so `PartialEquiv::symm(..)`
+may leave it out; a receiver or a qualified path (`T::symm(..)`) writes it.
+Ordinary value parameters are not covered (Q3), and calls of runtime fns
+keep their existing inference (below). Each parameter takes, in order:
 
 1. the argument written for it. A written list may stop early, as in
-   `exact<Nat>(h)`, and the parameters after it are left out. A parameter
-   inherited from a qualified path, as `T` in `T::symm(..)`, is written;
-2. what the proof arguments find for it;
-3. its default (`gen.param.default`). Today a list that stops early needs
+   `exact<Nat>(h)`, and the parameters after it are left out;
+2. what the ordinary arguments' types fix, by unification as today, and
+   for a logical parameter written as a type's index, the argument's value
+   (`types.param.index`);
+3. what the proof arguments find for it;
+4. its default (`gen.param.default`). Today a list that stops early needs
    defaults for the rest; under this rule the rest may also be found.
 
 The type the call is expected to have is not a source. Matching against it
 would make a call's meaning depend on where it stands, and `rewrite` and
 `let` already let a user say the type.
 
-A logical parameter with none of the three is P0281 in a logic body. In a
+A type or logical parameter with none of the four is P0281 in a logic
+body. In a
 runtime body a logic call with such a parameter is handled as today (the
 call is written at the type its position wants and search fills the
 parameter). This RFC neither states nor changes that, and the issue lists
@@ -142,19 +157,33 @@ same trees the type checker already checks. Matching walks them in step:
   `x == y` at `Nat`, although the two lower to different Core terms.
 - A variable bound by a quantifier in `P` matches the one at the same
   place in `Q`.
+- Before matching, the call's written value arguments are put into `P` for
+  the callee's value parameters. An application whose head is not a fn
+  name, such as `p(i)` with `p` a parameter, matches only an application
+  of the same written head.
 - A parameter `v` met in `P` is found as the term `t` at the same place in
-  `Q`, unless `t` mentions a variable bound inside `Q`. A type parameter is
+  `Q`, unless `t` mentions a variable bound inside `Q`, or anything else
+  not in scope at the call (a local bound inside a block argument, a field
+  of a value the call does not have). A field's stated proposition is read
+  with the receiver's place put in for `self`. A type parameter is
   then found by unifying `v`'s type with `t`'s, by the type checker's
   ordinary unification and with no conversion in between. A logical
   parameter is found as `t` itself.
 - Anything else ends the match at that place and finds nothing there. That
   includes a definition that would need unfolding, a different operator, and
-  a `rewrite` in force.
+  a `rewrite` in force. A mismatch is never an error by itself: once the
+  parameters are known, the instantiated call is checked as today, along
+  the rewrites in force (`logic.rewrite.compare`), and only then can it be
+  P0312.
 
-A found logical value is recorded as the call's generic argument, as a
-written one is (`types.param.index` already lets the type checker hold a
-term there: a numeral, a local, a parameter or any argument node). The
-call then proceeds as if the value were written, with the conversions a
+A found logical value is a term built in the caller's scope and is
+recorded as the call's generic argument. The type checker holds it as it
+holds a written logical argument (`Kind::ArgTerm` names a written node
+today; a found term needs a source subterm with the substitution that
+puts it in the caller's scope). Where the parameter is also a type's index
+in the callee's signature, `types.param.index` still allows only a
+variable, a named constant or a literal there, so a found expression is
+not used for it and the parameter must be written. The call then proceeds as if the value were written, with the conversions a
 written argument would get. For example a `Nat` term found for an `Int`
 parameter is that `Int`, as at any call. Once the types are found, the
 call's bounds are resolved as for any generic call. An unmet bound is
@@ -167,13 +196,19 @@ call, and it is only read here.
 
 ### Agreement
 
-Where a parameter is found at more than one place, or is written and also
-met in a proof argument's proposition, the first value stands: the written
-one, else the one from the leftmost proof argument. That each other place
-agrees with it is an obligation at the call, discharged as a hole. This is
+Where a parameter is fixed at more than one place, the first value in the
+order above stands: written, else from the ordinary arguments, else from
+the leftmost proof argument. For a type parameter a second place is
+ordinary unification, and a clash is the existing P0200. For a logical
+parameter each later place `t` gives the obligation `t === v`, with `v`
+the value that stands, at the parameter's type (a `Nat` term at an `Int`
+parameter is converted as a written one is). It is discharged as a hole. This is
 what `fn.contract.determined` does when a call fixes a permission's index
 twice, and what `perm.index-eq` does for a passed permission. The proof
 argument is then checked against its parameter along those equalities.
+This is an exception to `logic.eq.use` ("an equality is used through
+library lemmas, not by the checker"), the same one `perm.index-eq` makes
+for permissions, and the RFC lists `logic.eq.use` as revised.
 
 ```
 logic fn chain<a: Int, b: Int, c: Int>(h1: @(a < b), h2: @(b < c)) -> @(a < c) { _ }
@@ -191,8 +226,8 @@ logic fn clash(w: Int, x: Int, y: Int, z: Int, p: @(w < x), q: @(y < z)) -> @(w 
 ```
 
 Where the two propositions differ anywhere other than at a parameter's
-place, such as `<` against `<=`, the argument proves the wrong proposition,
-and that is the existing P0312.
+place, such as `<` against `<=`, matching finds nothing there, and the
+instantiated call is checked as today (P0312 if it fails).
 
 ### Not determined
 
@@ -200,6 +235,7 @@ and that is the existing P0312.
 logic fn pos(n: Int) -> Prop { 0 < n }
 logic fn widen<a: Int>(h: @(0 < a)) -> @(0 <= a) { _ }
 logic fn hidden(x: Int, p: @(pos(x))) -> @(0 <= x) {
+    rewrite pos(x) => unfold!(pos(x));
     widen(p)                         // P0281: `pos(x)` is not `0 < _` as written
 }
 logic fn keep<a: Int>(h: @(pos(a))) -> @(pos(a)) { h }
@@ -208,8 +244,9 @@ logic fn shown(x: Int, p: @(pos(x))) -> @(pos(x)) {
 }
 ```
 
-The fix for `hidden` is `widen<x>(p)`, or a `rewrite` to the unfolding
-before the call. P0281 names the parameter and the proof arguments that
+The fix for `hidden` is `widen<x>(p)`: once `a` is written, `p` is compared
+with `0 < x` along the rewrite in force. Without the `rewrite`, `pos` is
+sealed at the call and `widen<x>(p)` would be P0312 instead. P0281 names the parameter and the proof arguments that
 were matched without mentioning it at a matching place.
 
 ### Relation to existing rules
@@ -236,28 +273,39 @@ were matched without mentioning it at a matching place.
   matching at each logic call with left-out generic arguments. Record
   found values as the call's generic arguments.
 - **Elaboration** (`crates/elab`): use the recorded arguments, and remove
-  its own matching for calls (`first_order_match` at
-  `from_typed/logic.rs` and `from_typed.rs`). Emit the agreement
-  equalities as holes, and check the argument along them.
+  its own matching for logic calls (`first_order_match` in
+  `from_typed/logic.rs`). Its matching for calls of runtime fns and
+  accessors (`call_indices` in `from_typed.rs`) stays: those calls are
+  outside this rule. Emit the agreement equalities as holes, and check the
+  argument along them.
 - **Lean model**: the type-checking reference gains the same matching and
   records found arguments. Its tests plant the mistakes the rules forbid:
-  matching through a definition, taking the later of two values, and
-  finding a term that mentions a bound variable.
+  matching through a definition, taking the later of two values, finding
+  a term that mentions a bound variable or is out of scope, and skipping
+  an agreement hole. The last is what keeps a wrong finding from being an
+  unsound acceptance.
 
 ## Rules
 
+`logic.eq.use` is revised: the checker uses the agreement equalities of
+`logic.call.infer.agree`. The other three rules are new. RFC 0084's
+`gen-exact-equiv/rewrite-helper.accept` and
+`gen-exact-equiv/helper-needs-exact.reject` also exercise
+`logic.call.infer`.
+
 | Rule | Examples |
 |---|---|
-| `logic.call.infer` | `litmus/logic-call-infer/helper-type-from-proof.accept.prvb`, `litmus/logic-call-infer/lemma-values-from-proofs.accept.prvb`, `litmus/logic-call-infer/written-argument-wins.accept.prvb`, `litmus/logic-call-infer/partly-written.accept.prvb`, `litmus/logic-call-infer/rewrite-helper.accept.prvb`, `litmus/logic-call-infer/unmet-bound.reject.prvb` |
-| `logic.call.infer.proposition` | `litmus/logic-call-infer/call-in-proposition.accept.prvb`, `litmus/logic-call-infer/written-form-only.reject.prvb`, `litmus/logic-call-infer/hole-argument-finds-nothing.reject.prvb` |
+| `logic.call.infer` | `litmus/logic-call-infer/helper-type-from-proof.accept.prvb`, `litmus/logic-call-infer/lemma-values-from-proofs.accept.prvb`, `litmus/logic-call-infer/written-argument-wins.accept.prvb`, `litmus/logic-call-infer/partly-written.accept.prvb`, `litmus/logic-call-infer/expected-type-written.accept.prvb`, `litmus/logic-call-infer/expected-type-unused.reject.prvb` |
+| `logic.call.infer.proposition` | `litmus/logic-call-infer/call-in-proposition.accept.prvb`, `litmus/logic-call-infer/nested-call.accept.prvb`, `litmus/logic-call-infer/bound-variable-outside.accept.prvb`, `litmus/logic-call-infer/written-after-rewrite.accept.prvb`, `litmus/logic-call-infer/written-form-only.reject.prvb`, `litmus/logic-call-infer/hole-argument-finds-nothing.reject.prvb`, `litmus/logic-call-infer/bound-variable.reject.prvb` |
 | `logic.call.infer.agree` | `litmus/logic-call-infer/agreeing-by-fact.accept.prvb`, `litmus/logic-call-infer/disagreeing-proofs.reject.prvb`, `litmus/logic-call-infer/written-and-found-differ.reject.prvb` |
+| `logic.eq.use` | `litmus/logic-call-infer/agreeing-by-fact.accept.prvb`, `litmus/logic-call-infer/nested-call.accept.prvb`, `litmus/logic-call-infer/disagreeing-proofs.reject.prvb` |
 
 ## Interactions
 
 | Area | Effect |
 |---|---|
 | Types and interfaces | The type checker matches proof arguments' stated propositions and finds type and logical generic arguments from them. The proposition stays out of type identity. Bounds on types found this way resolve at type checking. |
-| Contracts, logic and proofs | A logic call may leave out generic arguments its proof arguments determine. Calls that check today keep their meaning, except that one whose written argument and proof disagree, rejected today with P0312, is accepted if search proves the two agree. Matching never unfolds or searches. |
+| Contracts, logic and proofs | A logic call may leave out generic arguments its proof arguments determine. Calls that check today keep their meaning, except that one whose written argument and proof disagree, rejected today with P0312, is accepted if search proves the two agree. That makes `logic.eq.use` revised (the checker uses these equalities). Matching never unfolds or searches. |
 | Ownership and permissions | None. A permission is not a proof argument here, and `perm.index-eq` is unchanged. |
 | Erasure and runtime behavior | None: logical parameters and proofs are erased. |
 | Modules, compilation and caching | None. The matching is local to the call and reads only signatures. |
@@ -313,14 +361,12 @@ were matched without mentioning it at a matching place.
 The decisions are listed in `issues/proof-argument-inference.md`:
 
 - **Q1:** match only as written (recommended) or up to unfolding.
-- **Q2:** which stage matches: the type checker, on the written
-  propositions (recommended), the split of the first draft, or elaboration
-  only.
+- **Q2:** decided: the type checker matches, on the written propositions.
 - **Q3:** whether the same inference may also omit a logic fn's ordinary
   value parameters, so that `T::symm(h)` could stand for
   `T::symm(a, b, h)`. The recommendation is to leave that out of this RFC.
-- **Q4:** a disagreement is an obligation discharged as a hole
-  (recommended, as `fn.contract.determined`), or its own error.
+- **Q4:** decided: a disagreement is an obligation discharged as a hole,
+  as `fn.contract.determined`.
 
 Implementation sequence:
 
