@@ -675,6 +675,9 @@
     }
   ],
   "extra_variants": {
+    "fibonacci": [
+      "proved"
+    ],
     "collatz": [
       "legacy"
     ],

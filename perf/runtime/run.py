@@ -120,6 +120,8 @@ def comparison(algorithm, variant):
         return "historical-different-algorithms"
     if algorithm == "fibonacci" and variant == "optimized":
         return "best-tested-implementation"
+    if algorithm == "fibonacci" and variant == "proved":
+        return "matched-variant"
     if algorithm in BASE:
         return "same-algorithm-different-overflow-policy"
     return "matched-variant"
@@ -259,7 +261,7 @@ def main():
         alg=job["algorithm"]
         workload = programs[alg] if alg != "overhead" else {"input": 9, "expected": [9,8,7,6], "checks": [[0,0],[1,1],[1234,1234]], "optimized_checks": []}
         checks = workload["checks"] + (workload["optimized_checks"] if job["variant"] != "idiomatic" else [])
-        if alg in BASE and job["config"].startswith("proverb"):
+        if (alg in BASE and job["config"].startswith("proverb")) or job["variant"] == "proved":
             # An exported function cannot abort. Check the reserved error
             # result just beyond the domain and at the largest ABI input.
             first_invalid = {"fibonacci": 47, "ackermann": 13, "collatz": 100001}[alg]
