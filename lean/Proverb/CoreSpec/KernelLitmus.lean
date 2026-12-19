@@ -525,9 +525,15 @@ def indexCases : List TraitCase :=
 def strictTrait (supers : List Bound := ["Flag"]) : TraitDecl :=
   { name := "Strict", interface := .lam (.sort 1) boolTy, supers }
 
-def strictImpl (ps : List TyParam := []) (ty : Ty := pair) : Impl :=
+/-- `impl Strict for Pair`, or `impl<T: Strict> Strict for Wrap<T>`, with
+the evidence that its type meets `Flag`: `Wrap<T>`'s implementation at
+`T`, whose `Flag` is its `Strict` bound's supertrait. -/
+def strictImpl (ps : List TyParam := []) (ty : Ty := pair)
+    (supers : List Ev := [match ty with
+      | .named "Wrap" [T] [] => .impl "flag_wrap" [T] [] [.bound T 0 [0]]
+      | T => flagEv T]) : Impl :=
   { name := if ps.isEmpty then "strict_pair" else "strict_wrap", typeParams := ps, ty, trait := "Strict",
-    witness := star }
+    witness := star, supers }
 
 /-- Supertraits (`core.check.trait`): a bound brings its supertraits, and an
 implementation needs one of each supertrait for its type. -/
@@ -538,9 +544,22 @@ def superCases : List TraitCase :=
       body := getOf (.param "T") "x" (.bound (.param "T") 0 [0]), expect := "ok" }
   [ { base with name := "a member of a supertrait called through a bound" },
     { base with name := "a member of a trait called through a bound on another trait"
-                traits := [strictTrait []], expect := "core.check.evidence" },
+                traits := [strictTrait []], impls := [flagImpl, strictImpl (supers := [])]
+                expect := "core.check.evidence" },
     { base with name := "an implementation whose type does not implement its supertrait"
-                impls := [strictImpl], sig := concreteSig, body := getOf pair "p", expect := "core.check.trait" },
+                impls := [strictImpl], sig := concreteSig, body := getOf pair "p", expect := "core.check.evidence" },
+    { base with name := "an implementation with no evidence for its supertrait"
+                impls := [flagImpl, strictImpl (supers := [])], expect := "core.check.evidence" },
+    { base with name := "an implementation whose supertrait evidence names an implementation of another trait"
+                impls := [flagImpl, strictImpl (supers := [.impl "strict_pair" [] [] []])]
+                expect := "core.check.evidence" },
+    { base with name := "a generic implementation whose supertrait evidence is a bound at another type"
+                structs := [wrapDecl]
+                impls := [flagImpl, wrapImpl, strictImpl, strictImpl [{ name := "T", bounds := ["Flag"] }] (wrapOf (.param "T"))
+                  [.bound (wrapOf (.param "T")) 0 []]]
+                fns := [("pair_get", pairGetSig), ("wrap_get", wrapGetSig)]
+                bodies := [("pair_get", pairGetBody), ("wrap_get", retBool true)]
+                expect := "core.check.evidence" },
     { base with name := "a generic implementation whose supertrait holds through its bound"
                 structs := [wrapDecl], impls := [flagImpl, wrapImpl, strictImpl, strictImpl strictT (wrapOf (.param "T"))]
                 fns := [("pair_get", pairGetSig), ("wrap_get", wrapGetSig)]
@@ -558,7 +577,8 @@ def sureTrait (supers superDicts : List Bound := ["Flag"]) : TraitDecl :=
 
 /-- `impl Sure for Pair`: its witness proves the flag of `Pair`'s `Flag`
 implementation is `true`. -/
-def sureImpl : Impl := { name := "sure_pair", ty := pair, trait := "Sure", witness := refl boolTy star }
+def sureImpl : Impl :=
+  { name := "sure_pair", ty := pair, trait := "Sure", witness := refl boolTy star, supers := [flagEv pair] }
 
 /-- Supertrait dictionaries in an interface (`core.check.trait`): the
 witness is checked at the dictionary of the implementation of the
@@ -624,7 +644,7 @@ def bindingCases : List TraitCase :=
     { base with name := "an implementation whose supertrait's bound fixes another type"
                 traits := [strictFixed], impls := [flagImpl (.int 8 false false), strictImpl]
                 fns := [("pair_get", pairGetSig), ("fixed", fixedSig "Strict")]
-                body := retBool true, expect := "core.check.trait" } ]
+                body := retBool true, expect := "core.check.evidence" } ]
 
 /-- `trait Dflt { fn get(x: &Self) -> bool { true } }`: a member with a
 default body, the function `dflt_get<Self: ?Discard + Dflt>`: any type may

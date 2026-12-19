@@ -186,8 +186,9 @@ def bigDefaultBody : S :=
 /-- `impl Big for u8 { fn big(x: &u8) -> u32 { 100 } }`, and `impl Big
 for u64 {}`, which uses the default. -/
 def bigImpls : List Impl :=
-  [{ name := "big_u8", ty := .int 8 false false, trait := "Big", witness := star, members := [("big", "u8_big")] },
-   { name := "big_u64", ty := u64, trait := "Big", witness := star }]
+  [{ name := "big_u8", ty := .int 8 false false, trait := "Big", witness := star, members := [("big", "u8_big")]
+     supers := [valEv (.int 8 false false)] },
+   { name := "big_u64", ty := u64, trait := "Big", witness := star, supers := [valEv u64] }]
 
 /-- `impl<T: Val> Val for GPair<T> { fn val(x: &GPair<T>) -> u32 { 30 } }`:
 its function takes the implementation's parameter first. -/

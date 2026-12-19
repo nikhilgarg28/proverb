@@ -1343,6 +1343,11 @@ structure Impl where
   assocTys : List (String × Ty) := []
   /-- The function it names for each runtime member. -/
   members : List (String × String) := []
+  /-- The evidence that its receiver meets each supertrait of its trait, in
+  the trait's order, at its head and under its own parameters and bounds
+  (`core.check.evidence`): what `bound a I .. via p` follows where a
+  caller's evidence for `a` names this implementation. -/
+  supers : List Ev := []
 
 /-- The type of a witness of the trait `t` (`core.check.trait`): its
 interface applied to the receiver's model type `self`, then the model
@@ -1715,6 +1720,58 @@ partial def checkEvidence (P : Program) (e : Ev) (T : Ty) (b : Bound) : Bool :=
     | some c =>
       c.trait == b.trait && c.args.map (normTy P) == args && c.indices == b.indices &&
         b.bindings.all fun (n, u) => normTy P (.assoc b.trait n (T :: b.args) []) == normTy P u
+
+mutual
+/-- Evidence with the type parameters of `σ` replaced, each carrying the
+evidence `evs` of its bounds, and the indices of `ι` (`core.check.evidence`):
+substitution carries evidence. A bound of a replaced parameter becomes that
+parameter's evidence for it, followed along the bound's path; a bound of a
+parameter `σ` leaves alone stays. `none` where a replaced parameter has no
+evidence for the bound. -/
+partial def Program.substEv (P : Program) (σ : List (String × Ty)) (ι : List (String × KTm))
+    (evs : List (String × List Ev)) : Ev → Option Ev
+  | .impl m ts is rs => do
+    let rs ← rs.mapM (P.substEv σ ι evs)
+    pure (.impl m (ts.map fun T => T.subst σ (KTm.subst ι) (KTy.subst ι)) (is.map (KTm.subst ι)) rs)
+  | .bound (.param a) k via =>
+    match σ.lookup a with
+    | none => pure (.bound (.param a) k via)
+    | some _ => do
+      let e ← ((evs.lookup a).getD [])[k]?
+      via.foldlM P.followEv e
+  | .bound recv k via => pure (.bound (recv.subst σ (KTm.subst ι) (KTy.subst ι)) k via)
+
+/-- Evidence for the supertrait at position `j` of the trait evidence `e`
+proves: a bound's path one step longer, or the supertrait evidence the
+named implementation carries, at the evidence's types, indices and
+requirements (`core.check.evidence`). -/
+partial def Program.followEv (P : Program) (e : Ev) (j : Nat) : Option Ev :=
+  match e with
+  | .bound recv k via => some (.bound recv k (via ++ [j]))
+  | .impl m ts is rs => do
+    let i ← P.implNamed m
+    let s ← i.supers[j]?
+    P.substEv ((i.typeParams.map (·.name)).zip ts) ((i.indices.map (·.1)).zip is)
+      (evidenceFor i.typeParams rs) s
+end
+
+/-- The positions of supertraits from the trait `I` to the trait `J`, one
+per step, along the first such path breadth first through the traits'
+declarations: no implementation is consulted. Empty when `I` is `J`. -/
+def Program.superPath (P : Program) (I J : String) : Option (List Nat) :=
+  go (P.traits.length + 1) [(I, [])] []
+where
+  go : Nat → List (String × List Nat) → List String → Option (List Nat)
+    | 0, _, _ => none
+    | _, [], _ => none
+    | n + 1, (K, p) :: todo, seen =>
+      if K == J then some p
+      else if seen.contains K then go (n + 1) todo seen
+      else
+        let next := match P.traits.find? (·.name == K) with
+          | some t => t.supers.zipIdx.map fun (S, j) => (S.trait, p ++ [j])
+          | none => []
+        go n (todo ++ next) (K :: seen)
 
 /-- The bounds a type parameter brings at the type arguments `types`: its
 declared bounds and their supertraits, with the arguments instantiated,
@@ -3502,12 +3559,16 @@ def Program.implsOk (P : Program) : Chk Unit := do
         throw (err "core.check.trait" s!"two implementations of {i.trait} for one type")
       -- Every supertrait is implemented for the type, under the
       -- implementation's own parameters and bounds.
-      for S in t.supers do
+      -- Its evidence proves each supertrait at its head, under its own
+      -- parameters and bounds (`core.check.evidence`).
+      if i.supers.length != t.supers.length then
+        throw (err "core.check.evidence" s!"the implementation of {i.trait} gives the wrong number of pieces of supertrait evidence")
+      for (S, e) in t.supers.zip i.supers do
         let S := S.subst (("Self", i.ty) :: t.params.zip i.args)
         let ι : List (String × KTm) := (t.indices.map Prod.fst).zip i.traitIndices
         let S : Bound := { S with indices := S.indices.map (KTm.subst ι) }
-        unless meets { P with scope := i.typeParams } i.ty S do
-          throw (err "core.check.trait" s!"the implementation of {i.trait} has no implementation of its supertrait {S.trait}")
+        unless checkEvidence { P with scope := i.typeParams } e i.ty S do
+          throw (err "core.check.evidence" s!"the evidence of the implementation of {i.trait} does not prove its supertrait {S.trait}")
       if i.args.length != t.params.length then
         throw (err "core.check.trait" s!"the implementation of {i.trait} gives the wrong number of arguments")
       for N in t.assocs do
@@ -3524,10 +3585,17 @@ def Program.implsOk (P : Program) : Chk Unit := do
       -- The witness has the trait's interface type at the implementation's
       -- receiver, arguments and associated types, under its parameters.
       let under := { P with scope := i.typeParams }
+      -- each supertrait dictionary the interface takes is the one its
+      -- evidence gives, followed from the trait's own supertraits
       let dicts ← (t.superDictsAt i.ty i.args).mapM fun S =>
-        match witnessOf under (typeVarTerms under (image under)) i.ty S.trait S.args with
+        let w := do
+          let j :: rest ← P.superPath t.name S.trait | none
+          let e ← i.supers[j]?
+          let e ← rest.foldlM P.followEv e
+          evDict under (typeVarTerms under (image under)) e
+        match w with
         | some w => pure w
-        | none => throw (err "core.check.trait" s!"the implementation of {i.trait} has no implementation of its supertrait {S.trait}")
+        | none => throw (err "core.check.evidence" s!"the implementation of {i.trait} has no evidence for its supertrait {S.trait}")
       let A := t.dictTy (modelImage P i.ty) (i.args.map (modelImage P))
         (t.assocs.map fun N => modelImage P ((i.assocTys.lookup N).getD .never)) dicts
       unless accepted (check P (scopeContext { P with scope := i.typeParams }) i.witness (.ty A)) do
