@@ -1,5 +1,10 @@
 # Milestone — inlining and loop unrolling versus Rust
 
+**Recursive inlining follow-up.** [One level of expansion](ASSEMBLY.md)
+exposes overlapping subproblems to LLVM. The release backend now tries
+this for a small, bounded class of sibling calls. The source benchmarks
+and their overflow behavior stay unchanged.
+
 **Evaluated on the shared host.** The [follow-up measurements](OPPORTUNITIES.md)
 cover all 25 release kernels, an edited generic client, grouped inputs and
 targeted unroll experiments. Dedicated hardware confirmation and remaining

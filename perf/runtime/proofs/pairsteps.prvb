@@ -1,0 +1,24 @@
+// An odd step from x > 1 lands on an even number greater than 1.
+// Count that step and the following division together.
+pub extern fn bench(n: u32) -> u32 {
+    if n > 100000 { return 4294967295; }
+    let mut start = 2u32;
+    let mut total = 0u32;
+    while start <= n {
+        let mut x = start;
+        while x > 1 {
+            let mut steps = 1u32;
+            if (x & 1) != 0 {
+                if x > 1431655764 { return 4294967295; }
+                x = 3 * x + 1;
+                steps = 2;
+            }
+            x >>= 1;
+            let (next, over) = total.overflowing_add(steps);
+            if over { return 4294967295; }
+            total = next;
+        }
+        start = start + 1;
+    }
+    total
+}
