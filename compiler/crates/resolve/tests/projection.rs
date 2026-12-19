@@ -29,7 +29,9 @@ fn configuration_and_filesystem_remain_inputs_to_a_reused_root() {
         (false, 11, true),
         (true, 11, false),
         (true, 12, true),
-        (true, 121, false),
+        (true, 121, true),
+        (false, 1234, false),
+        (false, 1, true),
     ] {
         cfg.enabled = if enabled {
             [flag.clone()].into()
