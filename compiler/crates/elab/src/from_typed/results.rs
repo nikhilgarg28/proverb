@@ -128,7 +128,8 @@ impl Types<'_> {
         for ((a, bounds), &u) in r.types.iter().zip(&r.bounds).zip(&callee.types) {
             out.push((a.clone(), self.snapshot_type(node, u)?));
             out.push((k::model_name(a), self.image(node, u)?));
-            for tr in bounds {
+            for (pos, tr) in bounds.iter().enumerate() {
+                let index = bounds[..pos].iter().filter(|i| *i == tr).count();
                 let Some(imp) = impls.next() else {
                     return unsupported(node, "a generic call with a dependent result");
                 };
@@ -147,7 +148,10 @@ impl Types<'_> {
                     }
                     _ => return unsupported(node, "a bound of a dependent result met this way"),
                 };
-                out.push((k::dict_name(a, &self.core_name(tr)), w));
+                out.push((
+                    k::dict_name(a, &k::slot_trait(&self.core_name(tr), index)),
+                    w,
+                ));
             }
         }
         Ok(out)
