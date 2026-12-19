@@ -1,0 +1,15 @@
+//~ question: Is the model of a `RefMut` the lent place's model when the lend began?
+//~ spec: life.shared-model, life.lend, core.check.join
+//~ rfc: 0087
+
+fn starting() -> u32 {
+    let mut n = 5u32;
+    using n.lend_mut() as r {
+        prove!(model!(r) === 5u32);
+        *r += 2;
+        prove!(model!(r) === 5u32);
+    }
+    n
+}
+
+fn main() {}

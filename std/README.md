@@ -93,10 +93,11 @@ A declaration with a pending body cannot supply code.
 
 ```proverb
 fn read_held(n: &u32) -> u32 {
-    using r = n.lend();
-    let value = r.get();
-    prove(value === n);
-    value
+    using n.lend() as r {
+        let value = r.get();
+        prove(value === n);
+        value
+    }
 }
 ```
 

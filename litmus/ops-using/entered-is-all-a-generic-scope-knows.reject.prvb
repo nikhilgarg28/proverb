@@ -1,0 +1,15 @@
+//~ question: Does a block over a scope of a type parameter know more than `entered`?
+//~ spec: ops.using, core.check.trait
+//~ rfc: 0087
+
+use std::lifetime::Scope;
+
+fn inside<S: Scope<Inside = u32>>(s: &S) -> u32 {
+    using s as x {
+        prove!(x === 0u32); //~ error[P0312]: cannot prove
+        x
+    }
+}
+
+fn main() {}
+//~ if-run: an implementation may enter any value; only its own `entered` says which

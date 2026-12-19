@@ -225,6 +225,13 @@ So a trait member's `&Self::N` entry is compared with an implementation's
 own entry after `Self` and `N` are replaced: with `N = Abort` it is the
 permission `Abort`, and with `N = ()` the unit value.
 
+A `gives` entry may be declared over a runtime type in the same way, and
+settles the same way once the type parameters are replaced: `Scope::enter`
+gives `Self::Held<k>`, which is `Alive(k)` for `Lending<T>` and a tuple of
+what the components hold for a tuple of scopes
+([perm.tuple](08-permissions.md)). An opaque `gives` entry is a new
+`held T` in `L`, consumed as an opaque `needs` entry is.
+
 r[core.syntax.decls]
 `D` holds the declarations of a program: structs, enums and unions;
 functions and trusted declarations; logic functions and logical types;
@@ -708,7 +715,21 @@ of mode `&`, and the hold must not have been entered before. `v` is bound to
 the runtime result, and `ys` to the key and the share, as for a call. A
 function that implements `Scope::enter` is called only by `enter`. That the
 key is new on every entry is a promise of the implementation's contract
-([life.rules](10-lifetimes.md) for lending), not of the names `ys`.
+([life.rules](10-lifetimes.md) for lending), not of the names `ys`. The
+built-in implementation for tuples ([gen.scope.tuple](07-generics.md)) is
+checked by `core.check.enter.tuple`.
+
+r[core.check.enter.tuple]
+The implementation of [gen.scope.tuple](07-generics.md) is built in: its
+`enter` and `exit` have no core body. `enter v := f(&x) -> (ys)` with `f`
+its `enter` is checked as the `enter` of each component of `x`, in order,
+on the component places of the hold `x`; `v` is the tuple of their results
+and `ys` the tuple of their keys and the tuple of their deeds. Its `exit`
+is checked as each component's `exit`, in reverse order, with the
+component of the deed. A tuple deed is pinned to `x` as one deed
+(`core.check.enter.pinned`). When types are known, elaboration may emit
+the components' enters and exits directly, which this rule makes
+equivalent.
 
 r[core.check.enter.pinned]
 The permission that `enter` gives is *pinned* to the hold `x`. It may be passed
@@ -780,6 +801,14 @@ about which nothing is known; a loop's exit takes no such shape
 (`core.check.loop`). The checker finds the shape from the jumps, as it
 finds the locals that merge as unavailable, so the statement does not
 write it.
+
+The holds in force agree across the jumps, and so do the permissions kept
+with them: each permission a parameter lends, and each pinned to a hold in
+force (`core.check.enter.pinned`). A kept permission is in `L` in `s1` as at
+the `join` statement, each jump requires it unchanged, and it is not a
+permission left behind at the jump. So a scope's deed stays with its hold
+through every branch of the scope's body, and only `exit` takes it. The
+same holds at a loop's head and its exit.
 
 r[core.check.loop]
 A loop is a join point that its own body may jump to. On entry and at each
@@ -1043,7 +1072,12 @@ struct or enum as the inductive type its declaration names as its model
 parameter `a`, and an associated type of one, brings three logical
 variables: its snapshot type `a`, its model type `a::model`, and the model
 function `a::model_of : a -> a::model`; logic reads a value of `a` as
-`a::model_of` of its snapshot. Instantiating `a` at `T` replaces them by
+`a::model_of` of its snapshot. An associated type with logical parameters
+of its own (`type Inside<k: Self::Key>`) is a family over them: each of its
+three variables is a function of its indices, and an index is a logical
+value, of its type's model type, as the interface takes it and as a
+logical result of that type is bound; an implementation's type for it is
+checked as the same family. Instantiating `a` at `T` replaces them by
 `T`'s snapshot type, model type and `fun x => model x : M` (the identity
 where the two types agree), so that at `u32` the model of a value is its
 `Nat`. A logical field of a struct may have the model type `a::model` of
