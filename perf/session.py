@@ -91,6 +91,7 @@ def check_leaf_replay(row):
         return
     n = row["functions"]
     for stage, expected in [
+        ("module-revisions", [(0, 1), (1, 0)]),
         ("resolved-environment", [(1, 0), (1, 0)]),
         ("typed-export", [(n - 2, 1), (n, 1)]),
         ("elaborated-decl", [(n - 2, 1), (n, 1)]),
