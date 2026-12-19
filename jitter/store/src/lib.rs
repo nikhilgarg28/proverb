@@ -85,14 +85,14 @@ pub struct Disk {
     hot: Memory,
 }
 const LIMIT: u64 = 64 * 1024 * 1024;
-fn decode_record(key: &Key, record: &[u8]) -> Result<Bytes> {
+fn decode_record<'a, T: From<&'a [u8]>>(key: &Key, record: &'a [u8]) -> Result<T> {
     ensure!(
         (32..=LIMIT + 32).contains(&(record.len() as u64)),
         "invalid record size"
     );
     let (digest, data) = record.split_at(32);
     ensure!(hash(&[key, data]) == digest, "cache checksum mismatch");
-    Ok(Bytes::from(data))
+    Ok(T::from(data))
 }
 impl Disk {
     pub async fn open(path: impl Into<PathBuf>) -> Result<Self> {

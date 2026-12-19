@@ -35,3 +35,1829 @@ The owner accepted decisions T1 to T5 of [design/performance.md](../design/perfo
 `cargo xtask bench-gate` builds the base beside the working tree and compares instruction counts on the same machine. Continuous integration runs it on every pull request with a limit of 5%; the label `compile-time-change` skips it.
 
 Not done: per-stage figures, since there is one stage; and budgets, which the record says are set once there is a first measurement. The first measurement is now in the log.
+
+### 2026-12-18 · PR #273 · Multiple bodies for one declaration
+
+In a fixed pass a single duplicate used to disable reverse lookup for
+every request. In 4b9ec89ea the dispatcher keeps pending positions in
+publication order and resumes at the next sibling. In 1a846d119 the index
+uses the first eight bytes of an identity as a bucket. Dispatch still
+checks the complete identity. This index is private to the pass and
+cannot authorize reuse. Cancellation and renewal restart the lookup
+without dispatching a job twice. A generated contract adapter has its
+own runtime symbol and shares the source method's scheduling key.
+
+The following probe includes building the index. Run one optimized
+Rust process per cell with Callgrind, one worker, 100,000 pending slots,
+and a blocking request for slot 99,998. Reserve the index, insert all
+keys in order, and stop on the first publication. In the second row the
+last slot repeats its predecessor's key. For slot i the four little-endian
+words of the key are (i + 100000 × j) times 0x517c_c1b7_2722_0a95 modulo
+2⁶⁴, rotated left by 8 × j bits for j from 0 through 3. Both indexes
+use the compiler's FxHasher. The instruction counts cover the whole probe,
+including input construction. They do not predict package speedups.
+
+| Keys | Original instructions | Full-key groups | Prefix buckets | Identity checks before first publication |
+| --- | ---: | ---: | ---: | ---: |
+| Unique | 11,496,286 | 14,819,940 | 10,633,628 | 1 → 1 |
+| Last two share a declaration | 19,332,766 | 14,821,348 | 10,634,998 | 100,000 → 2 |
+
+The scheduler tests force a prefix collision and renew an interest during
+lookup. The elaborator test pulls a method and its contract adapter, then
+compares the filled program with the serial result.
+
+### 2026-12-18 · PR #273 · Client environments and Core admission
+
+Compared 0d14e5ac0 with 72ac3caec on one pinned CPU. For each of 300
+indices the package declares a one-field struct and a field reader. A leaf
+alternates between 1u32 and 2u32 every second request. A filtered test
+returns Ok. Each compiler runs a separate warm `test --session --release
+--timings -j 1 --jitter report` in a separate package directory. Alternate
+which runs first for each kind of request. Discard five requests per
+process and take the median of twenty samples of each kind. Sum typecheck
+and chapter13-frontend over production and test before taking medians.
+Worker preparation is billed to typing, so a separate elaboration time
+would overstate the savings.
+
+| Request | Run 1, ms | Run 2, ms | Run 3, ms |
+|---|---|---|---|
+| One edited body | 20.36 → 19.13 | 22.36 → 20.65 | 20.42 → 18.82 |
+| Unchanged | 20.44 → 18.46 | 21.83 → 20.22 | 20.86 → 18.53 |
+
+The new environment was retained on both targets in every measured request.
+Both still verify the program. These numbers exclude execution and do not
+measure cold builds. Initial unpinned comparisons under competing builds
+disagreed on the direction of the change.
+
+The single-thread small Chapter 13 checker measured 656,116,829 instructions
+before sharing record signatures and collecting admission nodes directly,
+and 655,851,233 afterward (−0.04%, including the SelectVal fix). This
+workload measures the general pass cost. It does not isolate records.
+
+### 2026-12-18 · PR #273 · Linear search plans
+
+A package with twelve u32 parameters, eleven adjacent strict inequalities
+and a single explicit linear proof of the first versus the last took
+28.69 ms without KV and 27.12 ms with a warm plan (median Chapter 13
+check, c73b34982). Each pair ran in separate processes on CPU 1 with
+the same release binary, alternating order. Discard the first two of
+twelve pairs. This includes proof checking and excludes startup.
+
+An earlier trial computed the compiler identity for loose files solely to
+access plans. That raised the loose median from 30.75 to 45.23 ms.
+Restricting plans to existing package caches gave loose medians of
+29.87 and 30.38 ms with KV off and on respectively, with no plan lookup
+in either run. This is a single synthetic proof, not a package-wide estimate.
+
+### 2026-12-18 · PR #273 · Contract edits and lazy tables
+
+The small single-thread Chapter 13 checker went from 655,851,305 to
+656,132,832 instructions (+0.04%) across 658cab17d. In the live driver
+fixture, changing a requirement and its uncalled reader retained 562 of
+563 production and 565 of 566 test instances through linking. Changing the
+test report in the same revision kept 564 test instances through erasure
+but required a full test relink. The old path discarded all instances
+on either edit. Serial checks compared all filled, erased and published
+results before execution.
+
+A local release harness at 969212fb9 measured worker setup plus the first
+import of one table with two pointers to the same target. Each pair used
+fresh ORC sessions with the same declared functions. Compare prebinding
+every target and patching one aligned allocation with loading the table
+object and resolving just its gate. Median microseconds across three runs
+pinned to CPU 1, twelve alternating pairs per run after two warmups.
+
+| Distinct targets in image | Prebind all | On import |
+| ---: | ---: | ---: |
+| 1 | 32.76 | 68.40 |
+| 128 | 881.63 | 71.92 |
+| 1024 | 7077.38 | 85.15 |
+
+This isolates the worker. It excludes session construction, host validation,
+IPC, guest execution and promotion. A single fully used table costs more.
+The intended saving is on images with many unused targets. No body was
+loaded in either case. Tables aligned beyond a page still prebind.
+
+At 3d7284d59 the same combined edit relinks 2 of 566 test functions.
+The new local type imports were already numbered before the report.
+Type or call imports that would change discovery still need a full link.
+
+At 56d4f188f the live Jitter session reuses six of seven requested
+plans on a leaf edit. Reverting localizes the leaf again while all seven
+objects hit. Changing the report to take the success path reuses three
+plans and creates two. The final edit to the uncalled reader reuses
+all five. These counts cover requested functions only. They exclude
+whole-target admission, eligibility checks and interface publication.
+
+### Live header reuse and the session benchmark
+
+At d20f59ea5, three alternating paired runs against 14333f895, one
+pinned CPU, release, no KV. The package had 300 structs and readers
+plus a leaf and a test. A fixed-width local rename now keeps the
+environment in both targets. After five warmups per binary each run
+measured 20 edits and 20 repeats. Median combined typecheck and
+frontend time on edits went from 21.2–21.9 ms to 17.8–18.3 ms and
+on repeats from 18.3–18.8 ms to 17.7–17.8 ms.
+
+On the same revision, perf/session.py defaults, release with Jitter,
+two jobs, shared compiler and execution KV per run, 10,000 functions,
+one warmup then 20 leaf edits per mode. Resident AOT first result
+median 1,525 ms (p95 1,711) and Jitter 1,487 ms (p95 1,632).
+Median typecheck across production and test targets costs 965 and
+906 ms respectively, even with only one typed body miss per target.
+Loading modules costs another 334 and 354 ms. These wall times include
+the test report and all admission work. Each result carries the
+current edited value.
+
+### Compiler reads on blocking workers
+
+Same perf/session.py workload and release settings as d20f59ea5,
+sequential runs on the shared host. Each typed hit normally reads two
+records. Removing the Tokio round trip and intermediate Arc copy on
+synchronous reads reduced resident typecheck medians from 965 to 445 ms
+for AOT and 906 to 412 ms for Jitter. LMDB still verifies the same size
+and digest under a short read transaction. Jitter still uses async batches.
+
+| First result in ms, median / p95 | Before | Direct read |
+| --- | --- | --- |
+| Resident AOT | 1525 / 1711 | 1103 / 1370 |
+| Resident Jitter | 1487 / 1632 | 1055 / 1187 |
+| Fresh AOT | 2556 / 2840 | 2084 / 2218 |
+| Fresh Jitter | 2492 / 2674 | 2010 / 2177 |
+
+All 168 reports (including warmups) matched the edited leaf and
+requested execution mode. These are end-to-end elapsed times, subject
+to host load. The compiler instruction gate runs separately.
+
+### Declaration ordinals by sibling head
+
+Same 10,000-function protocol immediately after aac397d72. Replacing
+the sibling scan with a map brought the median cost of load-modules
+across both targets from 344 to 23 ms (AOT) and 369 to 23 ms (Jitter)
+in the resident run. All 84 reports including warmups matched.
+
+| First result in ms, median / p95 | Direct read | Plus sibling index |
+| --- | --- | --- |
+| Resident AOT | 1103 / 1370 | 693 / 1042 |
+| Resident Jitter | 1055 / 1187 | 679 / 750 |
+| Fresh AOT | 2084 / 2218 | 1870 / 2029 |
+| Fresh Jitter | 2010 / 2177 | 1912 / 2064 |
+
+Resident typing still accounts for 426 and 429 ms respectively.
+
+### Direct worker claims in the bounded window
+
+At dc824623e a sweep of 100, 1,000, 2,500 and 5,000 functions showed
+roughly 40 ms of typing per 1,000 functions across both targets with two
+workers. At 5,000 functions two workers were slower than one. A worker
+waited for another dispatch from the reducer even with jobs queued.
+
+With workers claiming directly, the same 10,000-function resident run
+(two workers, one warmup and 20 leaf edits per mode) measured first
+result median / p95 of 528 / 823 ms AOT and 520 / 594 ms Jitter, down
+from 693 / 1042 and 679 / 750 ms. Typecheck medians were 290 and
+284 ms. No new fresh-process measurement for this change.
+
+Smaller 5,000-function probe, six edits per mode, median ms before and
+after. All returned values and execution modes checked.
+
+| Jobs | AOT before | AOT after | Jitter before | Jitter after |
+| --- | --- | --- | --- | --- |
+| 1 | 310 | 268 | 280 | 247 |
+| 2 | 342 | 289 | 350 | 279 |
+| 4 | 265 | 247 | 266 | 261 |
+
+The serial route is unchanged. Its variation and outliers up to 708 ms
+in the short runs limit the conclusions, especially for four workers.
+Two workers still trail one on this workload. Measurements are sequential
+wall times on a shared host, not a general recommendation on job count.
+
+### Signature storage on fixed-position edits
+
+All 40 measured resident revisions (perf/session.py defaults) reused
+the file signatures in both targets. Median / p95 first report in ms
+was 520 / 794 AOT and 509 / 793 Jitter versus 528 / 823 and 520 / 594
+at 5f210e234. The median differences are small and Jitter's tail grew.
+This is a storage win. No general latency improvement established.
+
+In separate empty KV directories, measured lmdb-v1/data.mdb file
+length after edit 1 and edit 11 of the same workload. At d20f59ea5
+(before the read, sibling and worker changes as well), both AOT and
+Jitter grew from 10,047,488 to 28,971,008 bytes. With signature reuse
+both stayed at 8,110,080 bytes. Other entries can still consume free
+pages. This measures file growth over ten edits, not live record size.
+
+### Repeated parameter flow queries
+
+On a single-worker warm package check with 2,000 unrelated functions
+and one changed leaf, Callgrind inclusive instructions in growing_call
+went from 115,098,583 at dc824623e to 61,412,541 with the bounded
+query table. Both runs reused 2,000 typed bodies. The later compiler
+also reused the signature file and changed worker scheduling. The count
+is restricted to generic growth checking. Valgrind printed brk growth
+warnings in both runs.
+
+Relative to 399239235, perf/session.py defaults, resident growth
+medians across both targets dropped from 19.4 to 15.4 ms AOT and
+19.3 to 14.9 ms Jitter. First result median / p95 was 484 / 767 ms
+and 503 / 859 ms respectively. Jitter's tail is still variable.
+The table keeps at most 1,024 exact pattern queries per pass, including
+failed matches. It retains no term IDs or cycle decisions across edits.
+
+### Resident typed bodies
+
+Same 10,000-function resident session protocol against a56ab2477.
+Every one of the 40 edits found 9,998 production and 10,000 test bodies
+in memory. These hits skip directory and body reads, but still decode
+the portable body. The test target found the new leaf in KV. Timings
+report resident-bodies hits and retained_bytes (wire payloads only).
+
+| Median stage or first report, ms | AOT before | AOT after | Jitter before | Jitter after |
+| --- | --- | --- | --- | --- |
+| Type checking | 266 | 241 | 286 | 255 |
+| First report | 484 | 453 | 503 | 479 |
+| First report p95 | 767 | 859 | 859 | 717 |
+
+Median driver high water in KiB went from 369,044 to 374,712 AOT and
+381,454 to 374,828 Jitter. An intermediate implementation that copied
+dependency lists measured 380,148 and 395,620 respectively. These
+process peaks include other stages. No claim about memory savings.
+
+### Jitter qualification versus execution
+
+At 42283b5bd each selection walked the statements of every eligible
+function. With qualification reuse, perf/session.py --functions 132
+--untaken 128 --samples 3 checked all 141 selected bodies at cold launch,
+localized nine and emitted nine objects. Each following revision qualified
+one new body, retained 140, reused eight native plans and objects, and
+made one of each. AOT and Jitter returned the four current leaf values.
+Closure selection, data, bindings and ABI checks still run. The counts do
+not measure timing or eliminated upstream erasure.
+
+### One leaf edit at three program sizes
+
+At fe17c2a84, run `perf/session.py` with `--functions` set to 100,
+1000 and 10000 in turn. Each mode starts with a new package and store.
+Exclude the first request and measure 20 leaf edits with two jobs. All
+120 measured requests reported the current value on the requested path.
+Times are milliseconds. Type checking sums production and test stages per
+edit before taking the median. Hits count both targets together.
+
+| Functions | Mode | First report median | First report p95 | Type checking median | Resident hits per edit |
+|---:|---|---:|---:|---:|---:|
+| 100 | AOT | 56.76 | 110.29 | 6.3 | 198 |
+| 100 | Jitter | 61.87 | 92.13 | 6.8 | 198 |
+| 1000 | AOT | 96.37 | 179.50 | 29.2 | 1998 |
+| 1000 | Jitter | 103.93 | 285.29 | 32.3 | 1998 |
+| 10000 | AOT | 484.18 | 828.71 | 257.6 | 19998 |
+| 10000 | Jitter | 583.49 | 956.76 | 310.2 | 19998 |
+
+Every unchanged typed body hit the resident cache. At 10000 functions the
+type checking stage still accounted for over half the median first report
+time in each mode. It includes validating read sets, decoding, remapping
+and typed export. This experiment does not isolate their individual costs.
+The edit changes no ABI and does not measure the new signature invalidation
+path. Sequential runs on a shared host cannot establish a backend speedup.
+
+### Revision hashing during a warm edit
+
+Use the 1000-function AOT input from `perf/session.py` with one job and
+a new package and KV per process. Start Callgrind 3.24 with instrumentation
+off. After the report for 10001 and revision completion, change the leaf to
+10002, enable instrumentation and request the second revision. Dump after
+its completion. Both reports matched in every run. The counts below are
+inclusive driver instructions from one dump per binary. Rows overlap.
+
+| Scope | 3c2c5ac14 | Lazy streaming state | Separate buffer flush path |
+|---|---:|---:|---:|
+| Revisions::new | 29,091,239 | 23,580,799 | 20,261,666 |
+| Revisions::content | 13,130,619 | 11,761,580 | 9,976,836 |
+| Revisions::signature_content | 4,117,808 | 6,145,834 | 4,351,189 |
+| items::collect_with_cache | 29,226,970 | 31,239,100 | 29,333,842 |
+| proverb_types::run | 139,101,000 | 134,550,370 | 127,534,010 |
+| Whole dump | 409,879,654 | 403,671,418 | 397,623,044 |
+
+The final version uses direct BLAKE3 for keys fitting one buffer and
+streams only on overflow. Keeping the flush path separate recovered most
+of the intermediate regression on file signatures. File signature hashing
+alone still rose 5.7%, collection overall rose 0.37%, and the complete
+type stage fell 8.3%. The driver dump fell 3.0%. Valgrind warned about
+brk growth in each run. These are instruction counts for a live edit,
+not elapsed times or the CI cold compilation workloads.
+
+### Declaration-local path and type tables
+
+Repeat the preceding warm AOT experiment on efd62308e and with a linear
+lookup through four entries, building the reverse index at the fifth
+distinct value. Larger tables and the local token index use the compiler's
+FastMap. IDs still follow insertion order. A regression checks all old
+indices on every insertion through 32 distinct values.
+
+| Inclusive driver instructions | efd62308e | Small tables |
+|---|---:|---:|
+| typed_out::function | 22,002,423 | 17,736,778 |
+| proverb_types::run | 127,534,010 | 124,078,122 |
+| Whole dump | 397,623,044 | 393,256,613 |
+
+One dump per binary with the same brk warning. Typed export fell 19.4%,
+type checking 2.7% and the whole dump 1.1%. The input favors declarations
+with few distinct paths and types. These numbers do not measure larger
+generic bodies or elapsed time. Export still visits each declaration.
+
+### Elaborating changed leaves on type workers
+
+Run `perf/session.py` with the default 10000 functions, two jobs, one
+warmup and 20 edits per mode. Every measured edit produced the expected
+report. On all 40 edits the production target accepted 9998 previously
+elaborated declarations and one freshly elaborated leaf from the typing
+workers. The test target accepted 10000 prior results and one fresh leaf.
+Both targets validated the complete environment before using the products.
+
+| Mode | First report median (ms) | First report p95 (ms) | Type checking (ms) | Remaining frontend (ms) | Core check (ms) |
+|---|---:|---:|---:|---:|---:|
+| AOT | 478.47 | 796.32 | 256.90 | 58.89 | 21.67 |
+| Jitter | 460.80 | 506.01 | 251.15 | 54.51 | 21.55 |
+
+Stage times are medians of the sum across the two targets. Type checking
+includes early elaboration. This measures where the work ran. It cannot
+isolate a latency benefit from overlapping the single small leaf. The
+remaining full-target work still dominates.
+
+### M5-04 · Test preparation after a literal edit
+
+Run `python3 perf/session.py /path/to/proverb --functions 132 --untaken 128 --samples 5`
+with the release driver and Jitter enabled. Each mode runs a cold test and
+five edits. The harness checks the reported value each time. Before this
+change each preparation unconditionally scanned exports and traversed the
+selected instructions. Both modes now reported one cold traversal and
+five `runtime-closure` hits. Each edit still checks references in changed
+selected bodies and validates the required runtime bindings.
+
+Jitter qualified 141 functions cold and one per edit. Nine resolved each
+time, with eight object hits and one new object on each edit. Median warm
+report latency was 74.76 ms for AOT and 80.92 ms for Jitter. The sample
+maxima were 80.76 and 638.70 ms respectively. This small run establishes
+the change in work counts only. The driver still enumerates selected
+requests and checks the entire target before launch.
+
+### M6-04 · Selected native layouts
+
+The codegen test `sparse_layouts_follow_only_dependencies_and_match_dense_offsets`
+places a record at slot 9,999. The focused layout table now contains four
+entries for the record, array, element and flag, down from 10,000 initialized
+slots. The test compares each layout with the complete AOT pass. The count
+measures table entries, excluding hash table capacity and metadata.
+
+### M5-05 · Runtime initializer verification
+
+The maximum-array-length regression checks two supplied elements against
+4,294,967,295 declared elements. The verifier now compares lengths in
+constant space. The previous temporary would have needed 4,294,967,295
+TypeId slots. We did not allocate it to time the old path. On exact
+signature-preserving link patches the verifier checks only the written
+data slots. The live scalar regression compares a two-static patch with
+a clean check and retains every function check. The negative test changes
+one of three statics and compares the diagnostic with a full check.
+
+### M5-06 · Verified type tables
+
+Run `perf/session.py` with 1,000 functions and five edits in both modes.
+Before the change every edited image rebuilt its type index and traversed
+the aggregate layout graph. The four cold target publications each checked
+a table. All 20 warm target publications reported a `verified-type-table`
+hit, with one changed body per target still verified. All 12 guest results
+matched the edit. Only work counts are comparable during concurrent builds.
+Keeping the index owns one copy of the type keys per live namespace,
+including function pointer argument lists. It retains no body arenas.
+
+### M5-07 · Foreign validation
+
+On the same 1,000-function workload with five edits per execution mode,
+four cold target publications performed the foreign checks. All 20 warm
+publications retained those checks. Each local patch still validates
+the changed slots before comparing parameter types and linkage. The
+separate publication test changes the export mapping, observes a fresh
+check and confirms rejection of the reserved C name `main`.
+
+### M5-08 · Publication after leaf edits
+
+Run `python3 perf/session.py /path/to/proverb --functions 10000 --samples 20`
+with two workers. Compare with the recorded c4a8d2d4c run using the same
+inputs. Times are warm medians in milliseconds. Publication sums the two
+`test-verify-interface` stages per request. This comparison includes M5-04
+through M5-08 and M6-04.
+
+| Mode | Earlier publication | Current publication | Earlier first result | Current first result |
+| --- | ---: | ---: | ---: | ---: |
+| AOT | 2.887 | 0.035 | 478.47 | 495.74 |
+| Jitter | 2.794 | 0.043 | 460.80 | 470.21 |
+
+All 42 results matched the edited leaf. Each warm revision retained both
+type and foreign checks for both targets, verified one body per target
+and reused the runtime bridge slots and selected closure. This removes
+most publication time. The runs show no end-to-end speedup. Type checking
+still took 256.5 ms AOT and 246.4 ms Jitter across the two targets.
+
+### M3-05 · Ordered header reads and borrowed signature payloads
+
+Repeat the warm 1,000-function AOT Callgrind protocol above on 987c1533c
+and with the cursor and decoder changes. The first revision prepared the
+library before instrumentation. Both runs checked reports 10001 and 10002.
+One dump per binary, same Valgrind brk warning. Inclusive rows overlap.
+
+| Scope | Before | After |
+| --- | ---: | ---: |
+| Revisions::new | 20,257,578 | 17,495,815 |
+| Shard::lookup | 10,317,832 | 8,466,442 |
+| items::collect_with_cache | 29,456,472 | 27,500,571 |
+| proverb_types::run | 124,173,525 | 118,942,096 |
+| Whole dump | 393,123,977 | 388,200,701 |
+
+Type checking used 4.2% fewer instructions and the full dump 1.3% fewer.
+The cursor relies on the resolver sorting uses by syntax index. The
+portable bytes, identity remapping and dependency checks are unchanged.
+
+Repeat the 10,000-function edit sequence from M5-08. The type column
+sums type checking of both targets per request. Warm medians in ms.
+
+| Mode | Earlier type | Current type | Earlier first report | Current first report |
+| --- | ---: | ---: | ---: | ---: |
+| AOT | 256.54 | 233.45 | 495.74 | 431.63 |
+| Jitter | 246.45 | 229.24 | 470.21 | 437.79 |
+
+Both runs checked all 42 reports and retained the type table, foreign
+interface, bridge slots and runtime closure on all 40 edits. Host variance
+affects wall time. The instruction measurements above better isolate the
+type change.
+
+The small release benchmark in perf/log.jsonl measures cold backend
+preparation, including the M5 verifier changes. Its generated workload
+does not exercise signature replay. The last earlier record at 658cab17d
+measured 0.198 ms serial and 0.374 ms with automatic parallelism. The new
+record measured 0.185 and 0.532 ms during concurrent profiling. A separate
+record after the suites finished measured 0.183 and 0.356 ms. In three
+quiet repeats the serial display read 0.18 ms each time and the parallel
+display read 0.36, 0.36 and 0.51 ms. Core instructions in the quiet
+record were 655,583,240 versus 656,132,832 in the earlier record.
+
+### M4-06 · Ordered logical admission
+
+On the small cold benchmark, Core went from 655,581,630 to 655,733,255
+instructions (+0.023%). The intervening record preceded the counter fix.
+
+Using the session runner with two workers and persistent KV, generate 200
+predicates of the form `logic fn p0(n: Nat) -> Prop { n < 10 }` with
+successive names and one test returning Err(73u32). After a warmup,
+toggle the bound between 10 and 11 at indices 0, 199, 199, 0 four times.
+Each runner returned 73 throughout. Both targets rechecked 200 definitions
+for the first edit position and one for the last. The median summed
+chapter13-check times for eight edits per position were 6.52 and 5.14 ms
+for AOT, 6.97 and 5.66 ms for Jitter. This compares two edit positions
+within one build. The end-to-end medians (56.59 and 57.26 ms for AOT,
+81.28 and 95.05 ms for Jitter) show no overall speedup. The generic growth
+pass alone took 12 to 15 ms across the two targets despite identical calls.
+
+### M3-06 · Generic growth in live targets
+
+Repeat the M4-06 workload with the command in perf/README.md. Both
+targets retained finite instantiation on all 32 warm revisions across
+the two runners. The median sum of generic-growth times across targets
+was 0.005 to 0.006 ms for each position and runner, down from 12 to
+15 ms. Completion medians for first and last edits were 52.72 and
+45.41 ms for AOT and 66.95 and 62.82 ms for Jitter. The runs include
+other variable costs, so only the stage measurement isolates the change.
+The small cold benchmark measured 656,127,933 Core instructions versus
+655,733,255 before (+0.06%). It does not exercise the live graph cache.
+
+### M3-07 · Temporary term layers
+
+The three-function caller edit in perf/README.md crosses the session
+layer limit on 65d8fdbf3. Out of 75 warm edits, both runners lost
+all elaboration hits on edit 59 (80.7 ms AOT and 84.3 ms Jitter).
+With retained environment terms and rejoined worker layers, all 75
+edits per runner retained one production declaration and three test
+declarations, elaborating one per target. Every returned code tracked
+the edit. Edit 59 took 40.7 ms AOT and 45.8 ms Jitter. The earlier
+run overlapped a build, so the counts are the reliable comparison.
+The cold small benchmark measured 655,841,126 Core instructions
+versus 656,127,933 before (−0.044%).
+
+### M6-05 · Symbol lookup in a verified selection
+
+Run perf/session.py with eight samples and two jobs. For 128 and
+1,024 untaken calls use 132 and 1,028 functions respectively. All
+36 reports across AOT and Jitter matched the edited value. On every
+warm Jitter request the directory was reused, one body requalified,
+nine functions resolved and one object emitted. The two closures
+contained 141 and 1,037 eligible functions. Median jitter-prepare time,
+including worker startup, was 18.76 and 30.31 ms respectively. These
+counts establish which work was skipped. They do not establish constant
+startup latency. Static provisioning and export checks remain per image.
+
+The small cold benchmark measured 0.183 ms for serial backend
+preparation on both builds. Core instructions changed from 655,841,126
+to 655,986,342 (+0.022%). That benchmark does not run Jitter.
+
+### M6-06 · Static layout and relocation reuse
+
+Repeat M6-05 after the release builds finish. All 36 reports matched.
+For each workload the first Jitter request checked four nonempty data
+initializers. Each of eight edits retained all four, resolved nine
+functions and emitted one object. Median jitter-prepare time including
+worker startup was 19.99 ms with 128 untaken calls and 21.17 ms with
+1,024. The previous medians were 18.76 and 30.31 ms. Startup varies,
+so the work counts provide stronger evidence than the latency change.
+The cold small benchmark measured 0.183 ms serial backend preparation on
+both builds and 655,994,759 versus 655,986,342 Core instructions.
+
+### M3-08 · Caller elaboration on typing workers
+
+Run perf/session.py --edit-caller --functions 3 with two jobs. Before,
+zero of 20 warm edits per runner delivered a fresh elaboration on a type
+worker. After, all 20 did on both production and test targets. All reports
+matched. First-result medians changed from 41.19 to 43.88 ms AOT and
+43.11 to 45.43 ms Jitter. Repeating with 75 edits gave 41.04 and 41.24 ms
+and the same scheduling counts per edit. A run concurrent with the type
+suite gave 116.54 and 146.29 ms. No consistent latency improvement
+established. The cold small Core count was 655,991,868 instructions,
+previously 655,994,759. Cold checking does not exercise this path.
+
+### M4-07 · Typed cache addresses
+
+Repeat M3-08 after adding the ordered keys to each dependency digest.
+All 194 reports matched, including the four cold launches. Each warm
+edit produced one fresh caller on the typing worker for each target.
+For 75 edits at three functions, median first report took 41.95 ms AOT
+and 42.69 ms Jitter. For 20 edits at 1,000 functions, the medians were
+74.06 and 71.39 ms. Median combined typecheck time across the two
+targets grew from 4.22 to 27.37 ms across the two workloads. This
+includes typed export and worker elaboration. The cold small Core
+benchmark measured 655,820,330 instructions, previously 655,991,868.
+
+### M4-08 · Live typed exports
+
+The first version cloned each retained tree into the next revision. At
+1,000 functions and 20 edits the first report medians went from 74.06
+to 78.45 ms AOT and 71.39 to 81.08 ms Jitter. Repeating the prototype
+for 60 edits gave 79.23 and 76.13 ms. Share immutable trees between
+the resident table and elaboration instead.
+
+Run `perf/session.py --edit-caller` in baseline, candidate,
+candidate, baseline order with two jobs, warm standard libraries and
+separate KV stores per process. The baseline binary is 6cf43972f, so
+the comparison also includes M4-07. All 456 reports matched including
+16 initial launches. Each warm candidate edit rebuilt one export per
+target. The baseline exported every function. Times are pooled medians
+in milliseconds, first report for each runner and combined typecheck
+time across targets for both runners. Memory is maximum driver VmHWM.
+
+| Workload per process | Build | AOT | Jitter | Typecheck | Peak KiB |
+|---|---|---:|---:|---:|---:|
+| --functions 1000 --samples 35 | baseline | 78.54 | 81.60 | 28.35 | 180668 |
+| same | shared | 80.90 | 82.10 | 28.94 | 182560 |
+| --functions 300 --samples 20 --call-depth 12 | baseline | 68.55 | 64.72 | 18.15 | 195872 |
+| same | shared | 63.06 | 60.23 | 13.49 | 198376 |
+
+Tiny functions regressed by 3.0% AOT and 0.6% Jitter with substantial
+run variation. Nested calls reduced typecheck time by 25.7% and first
+report latency by 8.0% and 6.9%. The namespace comparison and tree
+retention have costs even for trivial bodies. The cold small Core count
+was 655,999,259 instructions versus 655,820,330 before this change.
+
+### M5-09 · Edges to existing specializations
+
+Run `perf/session.py --edit-generic-edge --functions 12 --samples 25`
+with two workers, first on d9b30ce23, twice on the candidate and again
+on d9b30ce23. Each process gets a new KV directory and a warm standard
+library. An unselected root requests identity<u32> before the edited body
+alternately adds and removes a call to that specialization. All 208
+reports matched, including eight initial launches.
+
+| Median over warm edits | Before | After |
+|---|---:|---:|
+| First AOT report, ms | 55.11 | 43.79 |
+| First Jitter report, ms | 56.74 | 44.47 |
+| Erasure and link for both targets, ms | 8.347 | 0.305 |
+| Interface verification for both targets, ms | 1.075 | 0.031 |
+
+Each build lowered one instance per target on all 100 warm edits.
+The original relocated 572 production and 578 test functions each time.
+The candidate relocated one per target. Peak driver memory was 159,412
+and 158,996 KiB. The cold small Core check measured 656,017,014
+instructions versus 655,999,259. Changing a first discovery can still
+require full linking. Cold erasure still validates all batch roots.
+
+### M5-10 · Share admitted library roots between targets
+
+Compared eb93c5760 with the shared library implementation using
+`perf/session.py --fresh --functions 12`. Each sample starts a driver.
+The KV directory survives within each mode of a run. Ran old, new,
+new, old with 10 samples and reversed the order with 25 samples.
+All 296 reports matched, including 16 initial reports excluded from
+the medians. The first series moved first AOT report time from 229.94
+to 249.55 ms. The repeat moved it from 232.09 to 219.91 ms. Startup is
+noisy. Both series consistently spent less time in erasure.
+
+| Median over 70 fresh processes per mode per build | Before | After |
+|---|---:|---:|
+| AOT erasure and link, both targets, ms | 10.067 | 9.174 |
+| Jitter erasure and link, both targets, ms | 10.047 | 9.212 |
+| First AOT report, ms | 231.91 | 225.07 |
+| First Jitter report, ms | 231.88 | 226.57 |
+
+Production lowered 570 instances each time. The test target went from
+577 to 18, reusing 559 roots. Both targets still relocated and verified
+their full image. Peak driver memory was 155,048 and 153,416 KiB. The
+small cold Core check used 655,823,297 instructions versus 656,017,014.
+Additional runtime types, implementations or statics preclude sharing.
+
+### M4-09 · Logical function exports in a live session
+
+Ran `perf/session.py --edit-predicates --functions 129 --samples 10`
+before and after the logical export change, then in reverse order. The
+harness checked 88 AOT and Jitter reports including the cold requests.
+Across 40 warm edits per build, each target formerly rebuilt all 128
+predicate trees. Each now rebuilt one. The two test-only exports hit
+on both builds.
+
+| Median over warm edits | Before | After |
+|---|---:|---:|
+| AOT type checking, both targets, ms | 7.26 | 7.15 |
+| Jitter type checking, both targets, ms | 7.95 | 7.54 |
+| First AOT report, ms | 36.78 | 36.93 |
+| First Jitter report, ms | 55.47 | 54.35 |
+
+This measures reduced work with little effect on total time for small
+predicates. The peak driver high-water mark rose from 160,548 to
+160,840 KiB. Logical exports occupy session memory and have no portable
+body payload. The small cold Core check used 656,014,867 instructions
+versus 655,823,297. The proof regression requires a typed hit followed
+by rejection after an equation changes.
+
+### M5-11 · Client statics and shared library roots
+
+Compared 5061eef84 using `perf/session.py --edit-static --fresh
+--functions 12 --samples 10` in old, new, new, old order. All 88 reports
+returned the current initializer. Per test target, 559 library roots
+were reused and 18 instances lowered, versus 577 lowered before. First
+report medians rose from 225.00 to 245.02 ms for AOT and from 220.35 to
+246.33 ms for Jitter. Several unrelated stages also slowed down,
+including loading the standard prefix and generic growth checking.
+
+Repeated with the same session harness, alternating binaries on every
+initializer and reversing their order on alternate edits. Each binary
+and mode kept its own KV directory across restarts. All 204 reports
+matched. Excluding the four initial runs gave 50 pairs per mode.
+
+| Paired series medians | Before | After |
+|---|---:|---:|
+| AOT erasure and link, both targets, ms | 9.405 | 9.096 |
+| Jitter erasure and link, both targets, ms | 9.099 | 8.901 |
+| First AOT report, ms | 228.53 | 223.58 |
+| First Jitter report, ms | 225.40 | 217.08 |
+
+The timings disagree on direction. The repeatable result is the saved
+lowering work. In the separate resident run all 20 warm edits returned
+the new value with zero instances lowered. Peak driver memory in the
+paired run was 152,724 and 152,476 KiB. The small cold Core check used
+655,995,663 instructions versus 656,014,867.
+
+### M6-07 · Resolve retained fingerprints before binding native plans
+
+Ran `perf/session.py --call-chain --functions 32 --samples 10` on
+e44a07f01 and the changed driver, then repeated in reverse order.
+All 88 reports matched the edited leaf. The 20 warm Jitter requests
+per build resolved 38 functions each, including the harness. The
+baseline bound a plan on every resolution. The new driver answered 37
+from retained fingerprints each time. Only the edited leaf needed a
+bound plan, packing and decoding 50 bytes. Both builds lowered one
+instance per target on every edit.
+
+| Warm median | Before | After |
+|---|---:|---:|
+| First AOT report, ms | 43.21 | 43.08 |
+| First Jitter report, ms | 54.02 | 49.05 |
+| Jitter children, ms | 13.19 | 12.42 |
+
+The two baseline Jitter series differed by 12 ms. The saved bindings
+are repeatable. A precise time saving is uncertain. Peak driver memory
+was 156,872 and 156,544 KiB. Cold small Core checking used 655,815,475
+instructions versus 655,995,663. First demand on a fresh revision with
+no verified recipe still localizes to establish the object key.
+
+### M4-10 · Portable logical typing across restarts
+
+M4-09 incorrectly described the portable format as unable to represent
+logical bodies. The record already distinguished them. This change removes
+the logical-only replay path and uses the existing identity remapping,
+visibility checks and dependency validation for both roles. No proof
+judgment is stored.
+
+Ran `perf/session.py --fresh --edit-predicates --functions 129 --samples 10`
+on 60e491102 and the unified path, then repeated in reverse order. All 88
+reports matched. Over 40 measured restarts per build, the baseline retyped
+128 logical definitions per target without counting them in `typed-body`.
+The new driver recovered all 128 from disk in production 32 times and
+127 on the other eight requests. The test target hit on all 128 predicates
+and both test functions every time. Edits alternate between two previously
+seen bounds, so the store can return a historical result.
+
+| Fresh process median | Before | After |
+|---|---:|---:|
+| AOT typing, both targets, ms | 8.89 | 8.27 |
+| Jitter typing, both targets, ms | 9.73 | 9.65 |
+| First AOT report, ms | 210.55 | 213.89 |
+| First Jitter report, ms | 234.90 | 242.38 |
+
+These small predicates saw no end-to-end speedup. Portable decoding,
+resolution and admission still have costs. Peak driver memory was
+154,704 and 154,420 KiB. The cold small Core check executed 655,992,319
+instructions versus 655,815,475.
+
+### M5-12 · One-shot test targets
+
+Compared ad6962a3e with batch sharing in release drivers, alternating
+order for 16 edits after one warmup per driver and mode. Each edit changed
+a scalar static read through two functions. Each fresh process ran
+`test --timings -j 2` with its own driver's warm sysroot and KV directory.
+All 68 JSON reports had the expected changed error code. Every candidate
+production target lowered 561 functions and every test target reused 559
+and lowered nine. Previously both targets lowered all their functions.
+
+| Median, ms | Before | After |
+|---|---:|---:|
+| AOT erasure, both targets | 8.67 | 8.37 |
+| Jitter erasure, both targets | 8.98 | 8.59 |
+| AOT command | 232.96 | 230.15 |
+| Jitter command | 230.27 | 229.88 |
+
+The first link now saves copies and tracks dependencies. Both links still
+relocate every function. The wall time changes are too small to establish
+a user-visible speedup. The small cold Core check executed 655,991,534
+instructions versus 655,992,319.
+
+### M4-11 · Finite instantiation across targets
+
+Repeated the M5-12 scalar static experiment against 11d6759b1. Each
+candidate checked the production graph once and reused it for the test
+target. All 68 expected AOT and Jitter reports matched. Timings below
+exclude warmup and combine the two targets.
+
+| Median, ms | Before | After |
+|---|---:|---:|
+| AOT generic growth | 12.41 | 6.53 |
+| Jitter generic growth | 12.81 | 6.41 |
+| AOT command | 231.46 | 223.89 |
+| Jitter command | 230.74 | 228.51 |
+
+This workload adds only monomorphic test declarations. A test-only
+generic function still requires its own analysis. The small cold Core
+check executed 656,008,733 instructions versus 655,991,534.
+
+### M4-12 · Share each retained tree with elaboration
+
+M4-08 shared the handoff with the typer but copied the tree again on
+insertion into the elaboration snapshot. The live cache now retains
+the original allocation. Equality still falls back to the full structure
+when an independent export replaces it.
+
+Ran `perf/session.py --edit-caller --functions 1000 --samples 30` with
+two jobs and warm standard libraries in baseline (a2bebb526), candidate,
+candidate, baseline order. All 248 AOT and Jitter reports matched including
+the eight initial launches. Pooled medians exclude those launches.
+
+| Metric | Before | After |
+|---|---:|---:|
+| Peak driver KiB across runs | 181708 | 176624 |
+| First AOT report, ms | 71.74 | 72.66 |
+| First Jitter report, ms | 78.60 | 74.14 |
+| AOT typecheck, both targets, ms | 27.18 | 27.14 |
+| Jitter typecheck, both targets, ms | 27.88 | 27.32 |
+
+Peak memory fell by about 5 MiB. Latency was mixed and Jitter p95 varied
+widely. The small cold Core check executed 656,009,741 instructions
+versus 656,008,733.
+
+### M1-923 · Defaulted contract parameters
+
+Compared f652b2072 to the written-entry fix. Ran release
+`xtask bench-one <package> types 1 once` under Callgrind with collection
+limited to the measured region. Each binary processed the same saved
+litmus package copy (`c0`) and a second package with 100 copies of the
+new contract-default UI fixture in separate modules.
+
+| Single-thread typecheck | Before | After |
+|---|---:|---:|
+| Litmus instructions | 2,620,716,279 | 2,621,233,118 |
+| Litmus errors | 2,236 | 2,236 |
+| Contract-default instructions | 1,351,878,847 | 1,349,483,067 |
+| Contract-default errors | 400 | 0 |
+
+The litmus instruction count rose 0.02%. Valgrind warned about brk
+growth for both litmus runs. The second comparison includes the change
+in diagnostic work. The cold small Core check executed 656,009,842
+instructions versus 656,009,741.
+
+### M1-925 · Generic addresses in accessor arguments
+
+Core now inspects callback arguments to held calls, cases and value
+selections in the generic growth pass. The cold small Core check took
+655,859,480 instructions, down 0.02% from 656,009,842. The new regression
+checks unused functions in both profiles so it exercises admission
+independently of runtime reachability.
+
+### M1-926 and M3-09 · Discover calls and function addresses once per walk
+
+The same traversal now drives generic growth checking, the retained
+request list and shared ABI constraints. A generic address depending
+on a parameter needs a concrete adapter. Development and release
+Cranelift both return 42 on the callback example. The session test
+changes only the address to introduce a growing cycle and checks
+recovery with fresh verification in both runners.
+
+Ran perf/session.py with --edit-generic-body --functions 128 --samples 15
+twice per binary in baseline, candidate, candidate, baseline order.
+Medians over 30 warm edits per runner per version, milliseconds.
+Growth sums both targets. Every edit returned the updated literal.
+
+| Runner | First result at f554fe295 | First result now | Growth before | Growth now |
+| --- | ---: | ---: | ---: | ---: |
+| AOT | 56.70 | 47.46 | 6.655 | 0.129 |
+| Jitter | 60.29 | 55.61 | 6.849 | 0.142 |
+
+The baseline rebuilt the graph for production and reused it for tests.
+Both targets reused it on every warm candidate edit. First result
+timings had outliers above 200 ms in both versions. This workload
+isolates literal edits in generic bodies. It does not measure changing
+calls or types. The cold small Core check executed 655,826,727
+instructions versus 655,859,480.
+
+### M3-10 · Share dependency traversal and bound generic growth work
+
+Core used to search for a return path from each expanding parameter edge.
+A component now labels all edges in one pass. Scanning the original flow
+list afterward preserves the first diagnostic. Revision hashing consumes
+each component in dependency order and reuses its scratch vectors. Typing
+and Core still build their own dependency graphs and decide what a cycle
+means independently.
+
+For an isolated measurement, compile both versions of growing_edge with
+rustc -O. Supply the edges (i-1, i, true) for i from 1 to n-1 in order,
+passing the slice through std::hint::black_box. Time seven calls per
+version per size, including adjacency construction. Both report no cycle.
+
+| Parameters | Previous median (ms) | Shared traversal (ms) |
+| ---: | ---: | ---: |
+| 1,000 | 2.247 | 0.045 |
+| 2,000 | 10.622 | 0.152 |
+| 4,000 | 42.019 | 0.178 |
+| 8,000 | 158.908 | 0.390 |
+
+This synthetic chain exercises a worst case. Other builds were active on
+the host. The cold small Core check executed 655,409,055 instructions
+versus 655,826,727, down 0.06%. No whole-program latency claim.
+
+### M3-11 · Reuse the declaration index in revision tracking
+
+Compared 3dddfde43 with this change. On the resident AOT workload in
+perf/session.py, 1,000 functions, one worker, enable Callgrind immediately
+before the second request (leaf 10001 to 10002) and dump after completion.
+Both runs reported the new literal.
+
+| Instructions | Before | After | Change |
+| --- | ---: | ---: | ---: |
+| Identities::extend | 9,578,862 | 5,808,312 | −39.4% |
+| Revisions::new | 15,790,715 | 15,468,026 | −2.0% |
+| proverb_types::run | 88,259,918 | 84,286,722 | −4.5% |
+| Driver dump | 231,944,056 | 227,258,287 | −2.0% |
+
+These inclusive counts overlap. One dump per binary. The cold litmus
+typing measurement with one worker moved from 2,621,640,424 to
+2,592,560,745 instructions, down 1.1%. Valgrind reported brk growth
+warnings on both versions. The small Core check executed 655,405,092
+instructions versus 655,409,055.
+
+### M3-12 · Skip configuration traversal of ordinary declarations
+
+Measured the selector with the previous ordinal counter, switching
+between forced traversal and the shortcut on one optimized binary.
+10,000 ordinary functions, parsed once, clone before timing. Medians
+of 20 calls each after two warmups under concurrent builds.
+
+| Source | Full walk | Skip ordinary syntax |
+| --- | ---: | ---: |
+| Ordinary file | 4.143 ms | 2.478 ms |
+| With one trailing test | 4.078 ms | 2.604 ms |
+
+Compared the same selector variants on 2,019 inputs under litmus,
+litmus-packages and the type UI suite, each with test enabled and
+disabled. All 4,038 comparisons agreed on tree elements, diagnostics,
+comments and ordinals. The separate shared declaration iterator has
+nested-scope coverage.
+
+With both changes, the 1,000-function warm AOT edit from M3-11 used
+220,682,908 driver instructions versus 227,258,287 on f3b812db9,
+down 2.9%. One Callgrind dump per version, with brk growth warnings.
+The cold small Core check used 655,390,452 versus 655,405,092.
+
+### M3-13 · Share frozen library signatures
+
+Same single-worker 1,000-function warm leaf edit as M3-12. One
+Callgrind dump for each version, including the brk growth warnings on
+both. Counts include callees, so the rows overlap.
+
+| Instructions | 44159e0c8 | Shared signatures | Change |
+| --- | ---: | ---: | ---: |
+| Signature collection | 27,399,838 | 17,814,126 | −35.0% |
+| Typing | 84,084,949 | 74,440,402 | −11.5% |
+| Whole driver | 220,682,908 | 205,722,888 | −6.8% |
+
+The old function vector clone alone used 6,320,992 instructions. Sharing
+also avoids dropping the copies. The cold litmus package typing pass
+used 2,501,789,312 versus 2,497,778,788 instructions (+0.16%). This
+workload includes diagnostics. The small cold Core check used
+655,387,423 versus 655,390,452.
+
+For M3-11 through M3-13 together, ran `perf/session.py --functions
+10000 --samples 10` with two workers in baseline, candidate, candidate,
+baseline order. Each run used both modes. Each row gives medians for
+20 warm edits per version in ms. Stage times sum the two targets
+within each request before taking the median.
+
+| Mode | Metric | 3dddfde43 | M3-13 |
+| --- | --- | ---: | ---: |
+| AOT | Load modules | 19.45 | 11.19 |
+| AOT | Typing | 232.31 | 247.09 |
+| AOT | First result | 402.97 | 413.63 |
+| Jitter | Load modules | 19.46 | 11.45 |
+| Jitter | Typing | 251.81 | 248.36 |
+| Jitter | First result | 416.25 | 405.91 |
+
+Loading improved consistently. First-result timings moved in opposite
+directions. Even the two baseline Jitter runs differed by 49 ms in
+their medians, so this does not establish an overall latency gain.
+
+Repeated with one worker and only the M3-13 change, candidate first and
+last. AOT went from 301.96 to 306.21 ms and Jitter from 300.07 to
+325.68 ms (+8.5%). Treat that Jitter slowdown as open. The driver's
+largest observed peak across the warm Jitter requests fell from 391,040
+to 378,780 KiB. Counts for a single 10,000-function AOT edit under
+Callgrind (same brk warning) fell from 1,342,079,906 to 1,325,425,520
+overall, 656,917,757 to 645,960,765 for typing, and 163,887,718 to
+153,963,693 for signature collection. The savings from sharing library
+rows are roughly fixed as the client grows. Two workers cost more than
+one here. Measure dispatch overhead separately from signature reuse.
+
+Follow-up on the one-worker Jitter result above. Kept both 10k drivers
+resident in separate packages with separate stores and sysroots. Used
+the same session.py workload, alternating which version received each
+edit first. Waited for completion before starting the other request.
+Across 50 warm pairs, each version won 25. First-result medians were
+302.89 and 300.31 ms, with a median paired difference of −0.49 ms.
+Typing medians were 140.62 and 141.42 ms. Median driver high-water
+marks were 386,368 and 372,776 KiB. The earlier 8.5% slowdown did
+not reproduce. Neither run establishes a latency gain at this size.
+
+The paired procedure is now available via `perf/session.py --baseline`.
+A separate 20-pair run at 10,000 functions with one worker measured
+median paired differences of +11.46 ms for AOT and +5.53 ms for Jitter
+(8 of 20 faster in each mode). First-result medians were 298.40 vs
+322.67 ms AOT and 327.08 vs 330.47 ms Jitter. Retain both results
+when evaluating scheduling changes. All 84 reports including warmups
+gave the expected edited values and execution mode.
+
+### M3-14 · Replay validated exports at dispatch
+
+Measured against the M3-13 release driver using `perf/session.py
+--baseline`, 10,000 functions, 20 alternating pairs per mode and worker
+count. Changed one literal per edit. Both versions produced the requested
+results using the requested execution mode. Each time is in milliseconds.
+The difference column takes a median after subtracting within each pair.
+
+| Workers | Mode | Before | After | Paired difference | Faster pairs |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 2 | AOT | 402.37 | 305.13 | −70.89 | 18/20 |
+| 2 | Jitter | 404.76 | 289.80 | −129.86 | 20/20 |
+| 1 | AOT | 304.59 | 307.63 | −0.67 | 10/20 |
+| 1 | Jitter | 309.17 | 316.89 | −1.82 | 10/20 |
+
+Two-worker typing fell from 238.46 to 139.58 ms for AOT and 246.99
+to 135.75 ms for Jitter. AOT p95 rose from 449.69 to 507.30 ms with
+two workers. The small sample cannot establish a tail improvement.
+The one-worker comparison was inconclusive. This change saves queue
+traffic. It still visits the declaration list and validates content
+and dependencies on every live hit.
+
+The opposite workload, now reproducible with `--edit-many --functions
+1000 --samples 10`, changed 998 bodies per edit with two workers.
+Median AOT time went from 151.48 to 152.72 ms and Jitter from 152.58
+to 152.05 ms. The paired differences were −1.36 and −4.52 ms.
+Both versions saw large outliers. All 100 warm pairs across the three
+experiments had identical counts for body reuse, typed exports, logical
+admission, finite instantiation and priority dispatch. All 212 results
+including warmups matched the expected value and execution mode.
+
+The small cold Core check used 655,412,717 instructions versus
+655,387,423 (+0.004%).
+
+### M2-04 · Reclaim the dynamic priority index
+
+Measured the scheduler alone against 572a62248 with optimized Rust.
+One worker, 200,000 jobs in total, eight launch interests just beyond
+the last job. Use the little-endian job number in the first eight
+identity bytes and zero for the rest. With N initial jobs, publishing i
+adds i + N while that index is below 200,000. Each worker returns its
+input through `black_box`. Check every publication against its position.
+Medians of twelve fresh processes per version in alternating ABBA order.
+Peak RSS is Linux VmHWM, elapsed time includes process startup.
+
+| Initial jobs | Before KiB | After KiB | Before ms | After ms |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 21,168 | 1,274 | 47.56 | 19.40 |
+| 64 | 21,060 | 1,326 | 50.84 | 23.93 |
+| 200,000 | 18,736 | 18,756 | 33.76 | 33.41 |
+
+The first prototype stored full keys to remove every dispatched job
+immediately. That added roughly 6 MiB to the wide case. Batch reclamation
+keeps the compact lane and link arrays and their peak capacity. It reduces
+growth during discovery. The wide case still requires the initial index.
+
+Compared 256 serial discovery traces with 2,048 jobs each, changing
+subscriptions during publication, varying the number of initial jobs
+from 1 to 65 and using repeated keys. Both versions chose the same order
+for all 524,288 dispatches. Each job's identity was read at most once.
+
+The small cold Core check used 655,412,017 instructions compared with
+655,412,717 at 572a62248.
+
+### M4-13 · Validate declaration spelling under the file signature
+
+Compared with 8b2c366c3 using release drivers and separate prepared
+sysroots. One warm 10,000-function AOT edit under Callgrind with one
+worker went from 1,315,716,494 to 1,207,387,183 driver instructions
+(−8.2%). Inclusive typing went from 635,687,533 to 528,378,220 (−16.9%).
+Both runs reported a brk growth warning. Measurement began after the
+first report. This excludes guest instructions.
+
+Used `perf/session.py --baseline` with 20 alternating pairs of warm
+literal edits per mode and worker count. Milliseconds to first result.
+Paired differences subtract the baseline within each pair before taking
+the median. Typing sums both targets. Both versions rebuilt one export
+in each target on each edit, reusing 9,998 and 10,000 respectively.
+
+| Workers | Mode | Before | After | Paired difference | Faster pairs | Paired typing difference |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 2 | AOT | 284.07 | 275.36 | −7.52 | 13/20 | −15.67 |
+| 2 | Jitter | 275.99 | 262.65 | −11.78 | 17/20 | −17.83 |
+| 1 | AOT | 282.18 | 271.42 | −10.55 | 12/20 | −19.80 |
+| 1 | Jitter | 313.02 | 292.95 | −21.11 | 15/20 | −24.28 |
+
+The snapshots account for 357,788 and 357,997 bytes of source in the
+two targets. Driver peak RSS also includes transient work and allocator
+overhead. The median paired high-water change was +288 KiB and +664 KiB
+for AOT with two and one workers, +5,552 KiB and +14,172 KiB for Jitter.
+The one-worker Jitter candidate plateaued at 376 MiB after six edits.
+The extra source alone does not explain that difference. Each comparison
+used a single pair of processes across all edits.
+
+With `--edit-many --functions 1000 --samples 10 --jobs 2`, 998 exports
+per target rebuilt on each edit. The paired difference was −4.47 ms
+for AOT (7/10 faster) and +0.40 ms for Jitter (4/10 faster). Typing
+changed by −4.24 and +1.50 ms respectively.
+
+The small cold Core check used 655,407,131 instructions compared with
+655,412,017 at 8b2c366c3.
+
+### M4-14 · Keep independent typed exports across a term store reset
+
+Use `perf/session.py --edit-mixed --functions 18 --samples 70` with
+and without `--verify-incremental`. The verified run reached the store
+depth limit at sample 55 in both execution modes on this machine. The
+ordinary run did not. The limit counts layers, not requests.
+
+On 36771b75a that literal edit rebuilt all 17 production and 19 test
+exports. With the source records retained each target rebuilt one.
+Both AOT and Jitter still elaborated and checked all 36 bodies and
+readmitted both logical environments at the reset. All 284 requests
+gave the expected result and the verified and ordinary runs agreed
+on typed export counts at every step. The harness checks the literal
+edit invariant independently of when a store happens to roll over.
+
+Small cold Core used 655,407,140 instructions during the typing suite
+and 656,042,577 on an isolated repeat (+0.10% against 655,407,131).
+The concurrent check took 236.69 ms and the isolated one 99.76 ms,
+compared with 99.11 ms before. This workload never resets a session.
+
+### M3-15 and M3-16 · Build declaration indices once
+
+Measured one warm literal edit per release driver with 10,000 functions
+and a single AOT worker. Callgrind began collecting after the first
+report. Each run emitted a brk growth warning. Inclusive instructions
+overlap between columns.
+
+| Revision | Driver | Typing | Signature collection | Signature shard lookup |
+| --- | ---: | ---: | ---: | ---: |
+| 5c5321430 | 1,208,231,049 | 528,757,588 | 153,945,994 | 87,084,599 |
+| 576149fcf | 1,204,130,698 | 526,116,414 | 153,809,843 | 86,901,820 |
+| c3607ee02 | 1,185,603,015 | 506,259,297 | 134,039,243 | 71,880,254 |
+
+The shared lazy indices saved 0.34% in the driver. Across both changes
+collection fell 12.9%, typing 4.3% and driver work 1.9%. Each file
+still decodes its function signatures on a portable hit. The combined
+cold small Core run used 655,400,330 instructions compared with
+656,042,577 at 5c5321430. It ran concurrently with other tests.
+
+Short paired runs used 12 alternating warm edits per mode. With two
+workers M3-15 alone changed first-result latency by +18.72 ms AOT and
++3.36 ms Jitter. With one worker the changes were +1.49 and +15.06 ms.
+M3-16 alone measured −14.14 and −37.41 ms with two workers, +6.10
+and +12.15 ms with one. The M3-16 runs overlapped compilation of the
+elaboration tests. These differences are too noisy to add together.
+
+Compared c3607ee02 directly with 5c5321430 after builds and tests
+finished. Used `perf/session.py --baseline` and separate prepared
+sysroots. Each row covers 24 alternating warm pairs of one-literal edits.
+First-result times are medians in ms. Differences take the median after
+subtracting within a pair. Peak RSS is the driver high-water mark in KiB
+for a single pair of processes across all edits.
+
+| Workers | Mode | Before | After | Paired difference | Faster | Typing difference | Peak RSS difference |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2 | AOT | 277.62 | 269.89 | −4.03 | 17/24 | −5.65 | −1,848 |
+| 2 | Jitter | 256.92 | 266.39 | +8.96 | 7/24 | −0.74 | +492 |
+| 1 | AOT | 306.79 | 314.14 | +8.28 | 9/24 | −0.87 | −988 |
+| 1 | Jitter | 296.17 | 316.89 | +17.92 | 7/24 | +4.61 | −3,116 |
+
+Both builds reused 9,998 production and 10,000 test exports on each
+warm edit. One-worker Jitter regressed by 6% of the original median.
+Resolution (+1.98 ms), typing (+4.61 ms) and Core (+2.18 ms) all rose.
+These individual medians do not sum to the median across whole requests.
+
+Repeated the one-worker comparison in three fresh process pairs with
+the launch order reversed and 12 warm samples per mode. Expressed as
+new minus old, Jitter paired medians were −8.51, +3.01 and −15.72 ms.
+AOT measured −18.96, −1.46 and −9.66 ms. Across the 60 one-worker
+pairs in each mode, Jitter won 31 (median −1.77 ms) and AOT 33
+(median −5.41 ms). The initial slowdown did not reproduce consistently.
+The launch orders have unequal sample counts and each session shares
+allocator and cache state. Treat the latency result as inconclusive.
+
+### M4-15 · Retain decoded file signatures
+
+Compared with the c3607ee02 driver used at 838448968. One AOT worker,
+10,000 functions and the same one-literal workload as M3-16. Start
+Callgrind just before sending the measured request in a fresh session
+after one or two earlier requests. Each run emitted a brk growth warning.
+Counts are inclusive and the columns overlap.
+
+| Edit | Version | Driver | Typing | Signature collection |
+| --- | --- | ---: | ---: | ---: |
+| First | Before | 1,185,603,015 | 506,259,297 | 134,039,243 |
+| First | After | 1,203,212,680 | 523,067,823 | 149,739,709 |
+| Second | Before | 1,189,161,348 | 508,487,559 | 135,112,601 |
+| Second | After | 1,132,105,224 | 451,672,087 | 76,998,950 |
+
+The first edit after an empty store decodes and retains the portable
+entry (+1.5% driver instructions). The second avoids decoding (−43.0%
+signature collection, −11.2% typing and −4.8% driver instructions).
+The session still copies each retained shard to merge its types and
+local indices. Changes in numbering can require portable decoding again.
+
+Used `perf/session.py --baseline` with separate sysroots. Each row
+covers 18 alternating warm pairs including the first edit. Times are
+milliseconds to the first result. Differences subtract within each pair
+before taking the median. Peak RSS counts the driver's high-water mark
+in KiB across one pair of processes for each row.
+
+| Workers | Mode | Before | After | Paired difference | Faster | Typing difference | Peak RSS difference |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2 | AOT | 287.84 | 291.48 | −9.11 | 10/18 | −6.70 | +6,332 |
+| 2 | Jitter | 269.49 | 270.28 | +3.10 | 9/18 | −6.19 | +9,422 |
+| 1 | AOT | 275.16 | 291.03 | +9.31 | 5/18 | −1.13 | +9,876 |
+| 1 | Jitter | 279.48 | 289.89 | −6.51 | 10/18 | −5.51 | +2,400 |
+
+Both targets hit the decoded cache on every edit after the first.
+For 998 changes in 1,000 functions with two workers, the paired
+difference over ten edits was −4.06 ms AOT and −0.92 ms Jitter.
+The improvement in instruction counts has a measurable memory cost.
+First-result latency shows no consistent improvement.
+
+Cold small Core used 655,411,184 instructions against 655,400,330 (+0.002%).
+
+### M1-928 and M1-929 · Search by predicate shape
+
+Compared 2c284e0ab with the release Jitter driver containing dd5b35f67
+and f3720cc15. Ran Callgrind once per executable on
+`check --loose main.prvb --timings` with a populated sysroot and
+`RAYON_NUM_THREADS=1`. The file imported `std::logical::PartialEquiv`
+and contained 30 declarations like the following with distinct names.
+
+```prvb
+#[derive(Model, PartialEq)] #[model(derive(PartialEquiv))]
+struct Bits0 { enabled: bool, count: u32 }
+```
+
+Whole-command instructions went from 2,779,662,421 to 2,778,367,156
+(−0.05%). Both builds checked all 30 records. On a separate single
+predicate, only the new build accepted the explicit rewrite under both
+names. Without a rewrite the new build reported P0312 for both names.
+
+The small single-thread Core benchmark at 7c0642f12 used 655,424,009
+instructions versus 655,411,184 (+0.002%). Check time was 118.81 ms
+versus 94.64 ms. A repeat after the other jobs finished took 95.23 ms.
+These runs give no evidence of a sustained speedup.
+
+### M5-13 · Retain the checked function directory for erasure
+
+Compared 30be9f752 and 22d01a688 using release Jitter drivers. The new
+directory uses the existing hashbrown 0.17.2 package directly with default
+features disabled. Rows store positions only. The extra live memory stays
+with the link snapshot. A name mismatch after reordering can require a
+second directory during the repair.
+
+Callgrind on the third request to a single-worker test session, editing
+one literal in 10,000 functions, counted 8,908,909 → 25,949 instructions
+inclusive in `PendingRevision::erase_with_library` for the production and
+test targets together. Whole-driver instructions went from 1,131,769,188
+to 1,123,414,245 (−0.74%). Both targets lowered one instance each. These
+numbers exclude the earlier checks from the erasure figure. Cold erasure
+still lowers the complete root set.
+
+The small single-thread Core check went from 655,424,009 to 655,412,582
+instructions (−0.002%). The corresponding single erasure timing went
+from 3.19 to 3.52 ms. In a separate paired fresh-process run of
+`perf/session.py --fresh --jobs 1 --functions 2000 --samples 10` the
+median summed erasure times fell from 19.86 to 17.54 ms for AOT and
+19.82 to 16.98 ms for Jitter.
+
+Warm paired runs used `perf/session.py` with 10,000 functions and a
+populated sysroot per version. Skip the initial request and sum
+`test-erase` across targets. Deltas are median paired differences.
+Positive first-result deltas mean the candidate was slower.
+
+| Workers | Pairs | Runner | Erase before ms | After ms | First result Δ ms | Peak RSS Δ KiB |
+|---|---|---|---:|---:|---:|---:|
+| 2 | 16 | AOT | 2.93 | 0.09 | +6.02 | +1,536 |
+| 2 | 16 | Jitter | 2.85 | 0.09 | +2.48 | +518 |
+| 1 | 24 | AOT | 3.18 | 0.09 | +0.79 | +976 |
+| 1 | 24 | Jitter | 2.92 | 0.09 | −3.37 | −1,184 |
+| 2 | 24 | AOT | 2.87 | 0.09 | −7.38 | +5,816 |
+| 2 | 24 | Jitter | 3.12 | 0.09 | +2.19 | +760 |
+
+Erasure consistently takes less time on the edit. First-result latency
+varies in both directions. The initial version and 35 mixed edits at
+128 functions passed differential verification in both modes.
+
+### M6-08 · Defer implicit operand types to first localization
+
+In 17b2dde21 qualification still visits each selected body and checks
+layouts and callback linkage before launch. It remembers slot use and
+the presence of implicit types. The first request for a body with such
+types makes another operand pass. The C layout walk also uses the shared
+visitor, avoiding a temporary vector per statement.
+
+A local optimized Rust probe counted system allocator calls during
+`UnitCatalog::select` after verification and preparation. Its 10,000
+internal callers each use an immediate function address to call the
+same u32 identity indirectly. All 10,001 functions qualified in both
+versions. Allocation calls fell from 50,044 to 10,043 and requested
+bytes from 4,734,256 to 2,574,216. In a separate run packing every
+unit, the demand phase added 20,000 calls relative to baseline. Total
+calls through packing fell from 260,091 to 240,090. The concatenated
+788,805 packed bytes compared equal. The small cold benchmark recorded
+655,397,478 instructions against 655,412,582 previously (−0.002%).
+
+Without allocation instrumentation the same selection took median
+8.10 → 6.45 ms of process CPU time over 40 alternating pairs (Linux
+`clock()`, paired median −1.71 ms). That isolates catalog construction.
+
+For end-to-end measurements use `perf/session.py --functions 1030
+--untaken 1024 --callbacks --fresh` with the two Jitter-enabled release
+drivers and matching sysroots. Jitter resolved 9 of 1,039 eligible
+functions. Two workers, alternating versions within each pair. The
+second run swapped the baseline and candidate arguments. Deltas below
+always mean new minus old, paired medians in ms.
+
+| Pairs | AOT first result | Jitter first result | Jitter preparation |
+|---:|---:|---:|---:|
+| 10 | −62.78 | +63.27 | +4.29 |
+| 16 | −38.36 | +43.22 | +4.22 |
+
+The unpinned Jitter slowdown warrants follow-up. Repeating the Jitter
+workload with fixed CPU affinity gave +7.98 ms to first result and
+−0.36 ms preparation on CPU 3 (one worker, 24 pairs), then −9.45 ms
+and +0.05 ms on CPUs 2 and 3 (two workers, 28 pairs). Peak driver
+memory changed by −178 and −174 KiB respectively. These runs establish
+a selection allocation saving. End-to-end performance remains uncertain.
+The 128-callback incremental workload passed all 18 AOT and Jitter
+requests with differential checking.
+
+### M3-17 · Share the callable namespace in Core
+
+Measured 72cf83132 against 4cfcf76ed on the c0036c21c parent before
+the RFC 0080 step 8 refresh. Small Core instructions rose from
+655,397,478 to 656,128,652 (+0.11%). With 10,000 functions, two workers
+and 14 live edits per mode, median total chapter13-check across both
+targets went from 18.41 to 16.84 ms for AOT and 20.04 to 17.13 ms for
+Jitter. Paired median first-result deltas were +8.12 and −0.40 ms.
+The check stage improved, with no consistent end-to-end gain.
+All 72 differential requests on 128 functions with mixed edits passed.
+The parent subsequently removed trusted and record signatures, so
+these measurements describe the earlier four-source namespace only.
+
+### M1-937 · Cold tuple comparison search
+
+Compared 2db3b6789 and 7c4ae8d66 with the release Jitter-enabled driver
+on the same checkout. Use a separate empty PROVERB_SYSROOT directory per
+binary and run `proverb check --loose --threads 1 --timings main.prvb`
+on `fn main() -> u32 {42}`. A cold check took 90.24 s before and 34.28 s
+after. The std-load portion accounted for 90.11 s and 34.07 s. This is
+one pair on a shared four-core host during other builds. On seven more
+runs per binary, alternating order with the same populated directories,
+median total time was 158 and 113 ms. Warm samples ranged from 92 to
+296 ms and 97 to 172 ms respectively. Treat warm results as inconclusive.
+
+The small Core control in perf/log.jsonl checks 8,913 statements in
+14,133,412 bytes on both revisions. Single-thread instructions stayed
+effectively flat (630,617,822 to 630,616,635), as expected for a change
+in proof construction. Reported RSS went from 61,276 to 61,572 KiB.
+This control excludes elaboration and cannot establish package speed.
+
+### M1-946 · Keep proof head reduction in the term store
+
+Compared 5f2d58b8a with the same driver after switching head reduction,
+single-definition unfolding and readback to the existing interned lowering
+path. Reproduce with the M1-937 command and source. Run the two release
+drivers concurrently with one worker each and distinct empty sysroots.
+Both checks succeeded. One paired sample on the same host gave these
+process measurements (CPU includes user and system time).
+
+| Driver | Cold check | std-load | CPU | Peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| Parent | 26.747 s | 26.682 s | 26.948 s | 724,308 KiB |
+| Interned | 23.875 s | 23.809 s | 24.089 s | 724,416 KiB |
+
+The 10.7% wall time reduction was concentrated in standard library
+construction. This sample says little about edits with a warm sysroot.
+
+The release small Core control checked the same 8,913 statements in
+14,133,412 bytes. Single-worker instructions went from 630,616,808 to
+630,490,230 (−0.02%). The first binary was the prebuilt parent xtask
+with unchanged Core. The second was rebuilt at 2bb3dfb6c. Only the
+small workload was measured for this control.
+
+### M6-10 · Reuse the blank worker in test sessions
+
+Compare release drivers ce9ef47e3 and b3a335819 with Jitter enabled and
+a populated sysroot on the same four-core host. Run
+`python3 perf/session.py NEW --baseline OLD --functions 18 --samples 100 --jobs 2 --edit-mixed`.
+The harness alternates revisions across binaries, checks each report and
+excludes the initial request from the result latency distribution.
+
+| Mode | Old median | New median | Old p95 | New p95 | Median paired difference | New faster |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| AOT | 36.28 ms | 36.17 ms | 58.47 ms | 58.11 ms | −0.11 ms | 54/100 |
+| Jitter | 39.53 ms | 22.16 ms | 59.59 ms | 38.14 ms | −16.92 ms | 99/100 |
+
+Median Jitter preparation fell from 18.80 to 3.43 ms. The new process
+started one factory on request zero. Every subsequent image forked from
+that blank worker. It stays resident until the session ends. These times
+exclude cold startup and apply to this small test workload.
+
+In a preliminary 20-pair run Jitter medians were 38.38 and 22.32 ms but
+p95 rose from 52.06 to 61.03 ms. The larger sample did not reproduce the
+tail increase. Part of the AOT control overlapped the end of a separate
+six-edit differential run. That run used the same options on the new
+driver with `--verify-incremental` and no baseline. Both execution modes
+passed the replay checks and reported 100, 101, 100, 100, 102, 103, 103.
+
+### M5-14 · Generic library calls across production and test targets
+
+Compare the b03c2bc54 release driver with the same driver after switching
+the library instance map to full instance keys. In a library package use
+the following source and send one run line to `proverb test --session
+--timings --verify-incremental -j 2`. Repeat with `--release`.
+
+```proverb
+fn present() -> bool { Some(42u32).is_some() }
+#[test] fn report() -> Result<(), u32> {
+    if present() { Err(42u32) } else { Err(1u32) }
+}
+```
+
+| Profile | Production lowered | Test reused before → after | Test lowered before → after |
+| --- | ---: | ---: | ---: |
+| Development | 562 | 558 → 560 | 10 → 8 |
+| Release | 560 | 558 → 559 | 5 → 4 |
+
+The same counts held under Jitter with an object timing record for the
+generic call. All reports carried 42. Replacing the body with `true`
+left the AOT controls at eight and four test lowerings respectively.
+These counts measure avoided work at the second target only. Both
+targets still link and verify the full program.
+
+### M5-15 · Size of selected test closures
+
+Use a release Jitter-enabled driver with a populated sysroot. Run
+`python3 perf/session.py DRIVER --jobs 2 --verify-incremental` with
+each set of options below. The initial revision counts as a request.
+The function counts refer to the test target. The production target
+is checked separately.
+
+| Options | Requests per mode | Full link | Selected closure | Resolved by Jitter |
+| --- | ---: | ---: | ---: | ---: |
+| `--functions 18 --samples 5 --edit-mixed` | 6 | 582 | 12 | 9 |
+| `--functions 128 --samples 2 --untaken 30 --callbacks` | 3 | 692 | 45 | 9 |
+
+All 18 requests across AOT and Jitter matched the expected reports.
+For every request the independent projection produced the same packed
+units and relocated initializer definitions as selection from the full
+link. The projected closure includes calls on untaken branches. Jitter
+only resolved nine units even with those extra callbacks. These counts
+measure possible reductions in work. Verification still performs full
+erasure plus an additional projection, and adds no artifact hits to
+the live tables.
+
+### M5-16 · Verify runtime bodies after a signature edit
+
+Compared with 5046263d7 in release sessions with two jobs and
+`--verify-incremental`. Each compiler ran an initial request and
+five edits with each of AOT and Jitter. All 48 reports across both
+workloads and compilers matched. Count checks separately for the
+production and test targets.
+
+- In the 18-function signature probe, generate 16 unchanged functions
+  returning their ordinal as u32. Alternate the last helper between
+  `leaf(_x:u32)` and `leaf(_x:bool)`, returning 10000 plus the revision
+  number as u32. The report returns Err of leaf applied to 42u32 or true.
+  Each edit retained 579 of 582 test body checks, up from zero. The
+  production target retained zero of 575 in both builds. Its direct
+  publication releases the prior image and cannot compare full links.
+- With `perf/session.py --functions 18 --samples 5 --edit-generic-edge`,
+  both compilers retained 576 of 577 production and 582 of 583 test
+  checks on every edit.
+
+The signature probe measures invalidation. Concurrent tests and fresh
+differential checks make these runs unsuitable for latency comparisons.
+Full links still validate the complete type table and initializers.
+
+### M5-17 · Direct publication after a signature edit
+
+Repeated the M5-16 signature probe with the new
+`perf/session.py --edit-signature --functions 18 --samples 5 --jobs 2 --verify-incremental`
+against release build 603621bcd and the candidate. All 24 reports matched.
+The initial request is excluded from the counts below. Each of the five
+edits in AOT and Jitter gave the same counts.
+
+| Target | Bodies | Rechecked before | Rechecked after |
+| --- | ---: | ---: | ---: |
+| Production | 575 | 575 | 1 |
+| Test | 582 | 3 | 3 |
+
+Both targets still relink and compare the full set of slots. The old
+linked image lives through publication for this comparison and is released
+with the revision unless a reader still holds it. This probe checks work
+counts under differential verification with concurrent builds. It does
+not estimate normal edit latency.
+
+### M5-18 · Reuse relocated instructions during signature rediscovery
+
+Repeated the M5-17 probe with the same flags against its recorded
+9dfed49ea results. All 12 candidate reports matched. Every warm edit in
+both AOT and Jitter gave these counts.
+
+| Target | Relocated before | Relocated after | Reverified before and after |
+| --- | ---: | ---: | ---: |
+| Production | 575 | 1 | 1 |
+| Test | 582 | 2 | 3 |
+
+The live collector still copies retained instructions, rebuilds discovery
+and compares the import maps. The counts describe instruction relocation
+only. An unrelated array whose type slot shifts requires relocation even
+though its local body stays unchanged. A separate regression compares
+that edit and its revert with a fresh link.
+
+After the tests finished, a separate release run without
+`--verify-incremental` used 30 warm edits per mode, 18 functions and
+two jobs. All 62 reports including the two initial requests matched.
+Median and p95 report latency were 61.50 and 94.41 ms in AOT and
+44.49 and 59.88 ms in Jitter. These are candidate timings only.
+
+### M5-19 · Patch parameter changes that preserve discovery
+
+Compared with 27a5b3a4d using release builds with Jitter. The
+`perf/session.py --edit-signature --functions 18 --samples 5 --jobs 2 --verify-incremental`
+probe matched all 12 reports against fresh compilation. On every edit,
+production and test targets both reused the checked type table and
+rechecked the foreign interface. The report bridge index survived.
+The test publication copied two functions instead of 582 and checked
+two bodies instead of three. Production checked one body throughout.
+The shifted-array regression forces a full link in both directions.
+
+The initial implementation cloned the relocation map even on a literal
+edit. In two mixed probes, Jitter's median combined erasure time grew
+by roughly 0.02 ms. The final version borrows unchanged maps.
+
+Alternated the baseline and candidate with `--baseline`, 18 functions,
+two jobs and 100 warm edits per mode, without differential verification.
+All 808 reports matched including cold requests. Times are milliseconds.
+
+| Workload | Mode | Median before → after | p95 before → after | Paired median change | Faster edits |
+| --- | --- | --- | --- | ---: | ---: |
+| `--edit-signature` | AOT | 60.51 → 51.42 | 82.88 → 91.76 | −7.64 | 79 |
+| `--edit-signature` | Jitter | 39.30 → 31.72 | 58.62 → 55.83 | −7.48 | 87 |
+| `--edit-mixed` | AOT | 36.44 → 36.53 | 54.78 → 65.53 | +0.32 | 43 |
+| `--edit-mixed` | Jitter | 21.80 → 22.83 | 43.47 → 40.52 | +0.70 | 42 |
+
+Median combined test-erase time on signature edits fell from 8.96 to
+2.50 ms in AOT and 8.33 to 2.29 ms in Jitter. For mixed edits it rose
+from 0.061 to 0.070 ms and 0.064 to 0.073 ms respectively. That small
+increase only accounts for part of the observed mixed slowdown. AOT
+p95 increased in both workloads. Track both in future session runs.
+
+### M2-05 · Cold runtime verification and fixed-size jobs
+
+A discarded prototype kept the production image for comparison with
+the test target. With one helper it reused 559 of 566 body checks. With
+1,000 helpers it reused 1,558 of 1,565. For ten one-worker
+`test --timings --verify-incremental -- --list` requests per size, median
+fresh serial interface validation took 0.132 and 0.323 ms respectively.
+Comparison and publication took 0.204 and 0.410 ms even after fresh
+verification had warmed the inputs. The comparison also extended the
+production image lifetime. Keep fresh one-shot verification.
+
+The fixed-size scheduler used by verification and emission now avoids
+per-item synchronization on serial runs and only publishes errors from
+parallel verification. The normal ordered result vector remains for
+parallel code generation.
+
+The two M2-05 rows in `perf/backends.jsonl` use 100 functions, one
+worker and three runs for each profile and backend. The before binary
+was the retained release xtask from earlier in this branch. It uses
+the original per-item locks. The recorded commit field describes the
+checkout at measurement time, not that binary's exact build revision.
+The after binary was rebuilt with the driver and Jitter feature set.
+Median backend preparation including runtime verification, publication
+and binding across 18 samples was 0.262 ms before and 0.261 ms after.
+Overall median total time was 169.86 and 169.31 ms. Individual backend
+medians varied in both directions. This does not establish a speedup.
+A separate 32-function three-worker run compiled and linked all six
+backend/profile combinations.
+
+### M1-950 · Runtime calls in logic
+
+The two M1-950 records in `perf/log.jsonl` use the small generated
+Core workload. One-worker checking took 106.32 and 102.94 ms. The
+first ran during a Rust build. The workload starts after typing. These
+rows cannot measure the new diagnostic.
+
+The package generator attempted 200 copies and ran out of disk during
+generation. For a smaller measurement, lay out one copy of the current
+1,956 litmus files in the same package structure. Run each release
+xtask with `bench-one <package> types 1` and again with 0 workers
+(automatic). Alternate which binary runs first across six pairs per
+configuration. All runs report 849 errors on this mixed corpus.
+
+| Workers | Earlier median (ms) | Current median (ms) | Change |
+|---|---:|---:|---:|
+| One | 7432.54 | 7756.09 | +4.35% |
+| Automatic | 2547.74 | 2560.05 | +0.48% |
+
+The retained binary was built around b9712b914, before the parent refresh.
+The new one includes 4c4460d98. The commit fields in the Core records name
+the working tree at measurement time. Timing varied considerably, including
+a 7.19–9.51 second range for the earlier serial runs. The six pairs cannot
+separate this patch from the parent changes or establish a consistent speedup.
+
+For a second signal, run Callgrind on `c0/perm_charter` (91 files)
+with the measured-stage collection filter and `types 1 once`. Counts were
+6,513,552,868 and 6,459,724,829 instructions (−0.83%). This subset
+changed from 29 to 26 errors. Both runs reported the Valgrind brk limit
+warning and completed. These are diagnostic workload measurements, not
+a substitute for the CI Core gate.
+
+### M2-06 · Filtered requests with unchanged input
+
+Compared the release Jitter driver from before the routing change with
+the new driver, alternating which ran first. Both used the same sysroot.
+Use `perf/session.py --unchanged --functions 3000 --samples 40` with
+both paths and two workers. Median time to the report, excluding the
+cold request, went from 76.36 to 76.85 ms for AOT and 83.16 to 85.73 ms
+for Jitter. The candidate was faster in 16 and 20 pairs respectively.
+A preliminary 16-pair run gave 89.69 to 90.52 ms and 83.83 to 86.94 ms.
+There is no demonstrated latency improvement.
+
+The driver built the identity index once per cold filtered test target
+and zero times on repeat requests in both modes. A single-worker
+Callgrind dump for the second AOT request with 1,000 functions went
+from 161,329,285 to 160,748,239 instructions (−0.36%). Both runs
+reported the brk limit warning. The measured change is in session
+orchestration outside the standalone Core benchmark. The differential
+control used 18 functions and four repeat samples in each mode.
+
+### M4-17 · Retain signatures on first collection
+
+Compare c0f1aeca2 with the live signature change. One-worker AOT
+Callgrind dumps cover a 1,000-function filtered test request and its
+first unchanged repeat. Use separate prepared sysroots, start counting
+after session startup and an empty package request, then dump after each
+request. Both runs printed a brk limit warning.
+
+| Request | Before | After | Driver instruction change |
+|---|---:|---:|---:|
+| First populated request | 1,093,482,044 | 1,094,170,544 | +0.06% |
+| First repeat | 160,856,854 | 154,933,599 | −3.68% |
+
+In `perf/session.py --functions 1000 --unchanged --samples 6`, production
+and test signature hits on sample 1 changed from [0, 0] to [1, 1] in
+both AOT and Jitter. Sample 2 already hit in both versions. Median
+latencies over six repeat requests went from 34.25 to 36.91 ms for
+AOT and 35.97 to 36.13 ms for Jitter. The first Jitter repeat alone took
+74.23 and 237.44 ms. These timings do not establish a latency gain.
+Both modes also passed 70 mixed edits plus the initial request with
+18 functions and differential checking.
+
+The two `bench --record --only small` controls use generated Core and
+do not exercise file signatures. Single-worker checks went from 112.01
+to 116.01 ms and automatic checks from 77.18 to 97.16 ms. The second
+run overlapped profiling. Repeating just `bench-one` on that same file
+with six alternating pairs in isolation gave medians of 94.22 to
+90.87 ms single-worker and 70.16 to 71.70 ms automatic.
+
+### M6-12 · Packed IR after a native miss
+
+For an unchanged caller of an edited leaf, the packed hit leaves one
+bound slot (the edited leaf) in the new table. A later pack from source
+still binds the caller to the current arena. In the separate case where
+the old arena has expired, a packed hit leaves the new table empty.
+The tests compare the header and the body digest and retry with a valid
+record after rejecting a stale body with the same header.
+
+The two small generated Core controls recorded 102.33 to 95.81 ms on
+one worker and 74.12 to 72.72 ms with automatic parallelism. These
+controls do not exercise Jitter. The evidence for this change is the
+number of bound slots, with no claim about elapsed time.
+
+### M1-955, default arguments in destructor heads
+
+Compared the release typer at 34bf593e2 with the omission check. A
+single-threaded probe resolved and checked 200 declarations of the form
+`struct W0<T = u32> { x:T } impl<X> Drop for W0<X> { fn drop(&mut self){} }`
+with distinct names. Callgrind counted 1,602,282,144 and 1,601,426,888
+instructions across the complete probe (−0.05%). Output was identical.
+
+The recorded small Core controls ran alongside a release rebuild and
+the Lean comparison. Serial time moved from 379.93 to 98.02 ms and
+automatic from 130.03 to 227.62 ms. The controls bypass the typer and
+the competing processes make these times unsuitable for measuring this
+change.
+
+### M4-18, admission after an opaque edit
+
+Against bbff610dc, a single-worker release probe starts a Core session
+with the prelude and 1,000 Boolean definitions. The first is opaque.
+Its value alternates between true and false. Each later definition
+refers to the first. Time only `Session::check`, excluding construction.
+Run old, new, new, old four times, with a cold request followed by 23
+edits per process. The median across 184 warm requests per build fell
+from 37.045 to 9.614 ms. The old path checked all 1,000 definitions per
+edit. The new one checked one and retained 999 plus the prelude.
+The ordinary small Core controls were 96.61 to 92.40 ms serial and
+75.00 to 72.23 ms automatic. These controls have no live edits.
+
+This workload measures the cost of discarding valid admissions. It
+still scans the suffix, compares definitions and reconstructs the
+environment. It does not measure source compilation or test latency.
+
+### M4-19, one snapshot of logical definitions
+
+Repeating the M4-18 experiment against c7b279856 with the same 184
+warm edits per build, median admission fell from 9.387 to 3.000 ms.
+Both retained 1,330 definitions including the prelude and checked one.
+The remaining work includes comparing the client definitions and
+rebuilding the kernel environment. Small generated Core controls moved
+from 102.84 to 88.33 ms serial and 69.86 to 74.69 ms automatic. They do
+not use live admission.
+
+### M1-957–959, proof graphs and search through cc51da827
+
+Compared a426ed871 with the integrated release build. Use a single
+named variable x in a telescope containing x. At each depth construct
+one application of the previous term to itself. Check that lowering
+yields the same graph starting at bound variable zero. Time ten calls
+to lower_id at each depth and take the median per-call time across
+eight processes per build (four old/new/new/old blocks).
+
+| Depth | Before (µs) | Integrated (µs) |
+| --- | ---: | ---: |
+| 14 | 1,023 | 1.23 |
+| 15 | 2,165 | 0.92 |
+| 16 | 3,813 | 0.96 |
+| 17 | 8,258 | 1.07 |
+| 18 | 17,415 | 1.04 |
+
+The graph has depth + 1 nodes. This isolates the pathological cost of
+revisiting each occurrence in the expanded tree. It does not estimate
+typical compiler performance. Small Core controls during other builds
+moved from 93.60 to 94.96 ms serial and 103.22 to 79.10 ms automatic.
+
+### M2-07, direct calls in filtered live requests
+
+Ran the release driver before and after the change with
+`perf/session.py --functions 134 --untaken 128 --callbacks --samples 6`.
+In both AOT and Jitter the first request dispatched 12 priority jobs
+including three erasures, up from eight including two. The next request
+had three priority jobs instead of two, with no priority erasure in
+either version. Two edits per mode also passed with
+`--verify-incremental` on the candidate.
+
+Median warm report latency moved from 41.13 to 43.28 ms for AOT
+(+5.2%) and 30.59 to 26.93 ms for Jitter. A further 40 candidate
+samples measured 46.02 and 28.04 ms respectively. These sequential
+runs have no paired baseline and the first Jitter run had a 142 ms
+outlier. Treat the AOT increase as a signal to remeasure. This shows
+a change in dispatch order without establishing a latency win.
+The small Core control, outside the scheduling path, went from 98.19
+to 90.31 ms serial and 71.30 to 70.24 ms automatic.
+
+Follow-up against 67321dce9 with alternating requests. Sharing a
+sysroot rebuilt the library when changing drivers. The first 60 pairs
+favored the candidate by 3.15 ms AOT and 0.40 ms Jitter, but several
+first requests took 15–17 seconds. Giving each driver its own sysroot
+and warming both reduced first requests to 201–231 ms. Exclude first
+requests and use the separate warmed directories for comparisons.
+
+| Mode | Pairs | Parent median ms | Candidate median ms | Median paired change ms | Candidate faster |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| AOT | 60 | 42.38 | 42.46 | +0.35 | 26 |
+| Jitter | 60 | 24.74 | 25.13 | +0.58 | 23 |
+| AOT | 120 | 43.32 | 43.01 | +0.14 | 58 |
+| Jitter | 120 | 25.19 | 25.59 | +0.46 | 56 |
+
+The initial AOT increase did not reproduce. Neither mode showed a
+consistent improvement. Use `--baseline` and `--baseline-sysroot`
+with the same callback workload. Compare the second and later runs.
+
+### Frozen pipeline gate at 9d2a98758
+
+Linux x86-64, release, LLVM 19, two workers. Reproduce with
+`python3 perf/scale.py /path/to/proverb` and the matching sysroot.
+Each row has one cold request and ten warm leaf edits. Report times
+are in milliseconds. The nearest-rank p95 here is the slowest edit.
+Peak driver RSS includes the cold request.
+
+| Functions | Mode | Cold | Warm median | Warm p95 | Peak KiB |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 100 | AOT | 250.30 | 39.86 | 54.65 | 131756 |
+| 100 | Jitter | 294.02 | 48.11 | 938.65 | 132944 |
+| 1,000 | AOT | 333.49 | 60.05 | 74.99 | 152428 |
+| 1,000 | Jitter | 307.29 | 39.54 | 226.57 | 152728 |
+| 10,000 | AOT | 1639.82 | 267.86 | 944.84 | 359280 |
+| 10,000 | Jitter | 1834.61 | 232.64 | 607.84 | 361624 |
+
+All 60 edits rechecked one client body and lowered one instance in
+each of the two targets. The counts hold while time and RSS still grow.
+Parsing the changed file, validating the complete namespace, comparing
+declaration inputs and publishing the runnable image still touch data
+that grows with the program. The high tails warrant repeated samples
+before making latency claims. These sizes compare workloads on one build.
+
+For the grouped proof annotation fix, the small Core control before was
+124.46 ms serial and 104.73 ms automatic. During parallel integration
+tests these rose to 396.43 and 123.61 ms. Repeating alone produced 91.33
+and 67.75 ms. The slowdown did not reproduce. These controls exercise
+Core directly and do not measure the typing change. See perf/log.jsonl
+for the individual runs.
+
+### Integration repeat at 242f2e0f8
+
+Same scaling command with the compiler from 30746f398, including main
+through 92df34365, and its matching foundation and std. All 60 edits
+again checked one body and lowered one instance per target.
+
+| Functions | Mode | Cold ms | Warm median ms | Warm p95 ms | Peak KiB |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 100 | AOT | 746.55 | 45.12 | 62.40 | 131176 |
+| 100 | Jitter | 252.98 | 27.22 | 32.25 | 132484 |
+| 1,000 | AOT | 311.15 | 66.86 | 573.39 | 151824 |
+| 1,000 | Jitter | 317.73 | 40.94 | 49.74 | 152520 |
+| 10,000 | AOT | 2146.17 | 264.27 | 1373.60 | 357912 |
+| 10,000 | Jitter | 1760.80 | 234.82 | 583.88 | 358872 |
+
+To investigate the increase in small AOT times, alternate requests with
+`perf/session.py`, using `--baseline` for 9d2a98758 and a separate
+`--baseline-sysroot`. Over 25 edits at 1,000 functions the median paired
+increases were 1.19 ms AOT and 1.33 ms Jitter on baseline medians of
+58.10 and 43.88 ms. At 100 functions they were 2.15 and 1.57 ms on
+46.44 and 27.98 ms. Reversing the binaries over 50 edits at 100
+functions gave increases of 2.39 ms AOT and 0.03 ms Jitter on 43.84
+and 26.40 ms. The Jitter increase did not reproduce.
+
+A 100-edit repeat at 100 functions measured +1.40 ms AOT on 42.64 ms
+(+3.3%) and +0.18 ms Jitter on 23.94 ms (+0.8%) by paired medians.
+The largest AOT stage increases by paired median were test linking
+(0.275 ms), Chapter 13 checking (0.128 ms) and resolution (0.079 ms).
+Stage medians do not add up to the median total. There is a small AOT
+cost across runs, with the 5% threshold exceeded only in the 50-edit
+repeat. This comparison includes upstream changes to the compiler
+and library. It cannot attribute the difference to a single patch.

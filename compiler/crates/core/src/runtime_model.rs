@@ -503,30 +503,34 @@ pub fn enum_cases(
     }
 }
 
-/// The scalar snapshot preserves the mathematical value and checked range.
-pub fn integer_snapshot(width: u32, signed: bool) -> Result<(Term, Term)> {
+/// The common domain of an integer snapshot and its named range
+/// predicate. Callers using the predicate do not need its body.
+pub(crate) fn integer_domain(width: u32, signed: bool) -> Result<&'static str> {
     if !matches!(width, 8 | 16 | 32 | 64 | 128) {
         return Err("invalid integer snapshot width".into());
     }
+    Ok(if signed { "Int" } else { "Nat" })
+}
+
+/// The scalar snapshot preserves the mathematical value and checked range.
+pub fn integer_snapshot(width: u32, signed: bool) -> Result<(Term, Term)> {
+    let domain = c(integer_domain(width, signed)?, &[]);
     let parameter = Term::Bound { index: 0 };
-    let (domain, magnitude) = if signed {
+    let magnitude = if signed {
         // Int.negSucc(n) represents -(n+1), so n and the positive magnitude
         // have the same upper bound, even at the least representable value.
         let identity = lam(c("Nat", &[]), parameter.clone());
-        (
-            c("Int", &[]),
-            apps(
-                c("Int.rec", &[1]),
-                [
-                    lam(c("Int", &[]), c("Nat", &[])),
-                    identity.clone(),
-                    identity,
-                    parameter,
-                ],
-            ),
+        apps(
+            c("Int.rec", &[1]),
+            [
+                lam(domain.clone(), c("Nat", &[])),
+                identity.clone(),
+                identity,
+                parameter,
+            ],
         )
     } else {
-        (c("Nat", &[]), parameter)
+        parameter
     };
     let max = Term::Nat {
         value: (u128::MAX >> (128 - (width - u32::from(signed)))).to_string(),

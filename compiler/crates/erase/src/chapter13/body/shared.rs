@@ -29,10 +29,9 @@ pub(crate) use constraints::Constraints;
 /// Choose the shared ABI in the callee's declaration scope. Both
 /// callers and definitions must see the same fixed projections before
 /// deciding which arguments and results travel by address.
-fn shared_sig(cx: &Cx<'_>, name: &str) -> Result<c::FnSig> {
-    let sig = cx
-        .signature(name)
-        .ok_or_else(|| unsupported("a call of a function the program does not declare"))?;
+fn shared_sig(cx: &Cx<'_>, sig: Option<&c::FnSig>) -> Result<c::FnSig> {
+    let sig =
+        sig.ok_or_else(|| unsupported("a call of a function the program does not declare"))?;
     Ok(close_sig_in(cx, sig, &Subst::new(), &sig.type_params))
 }
 
@@ -837,7 +836,7 @@ impl Fx<'_, '_> {
             }
             // an erased function's result has no bytes to write
             // (`fn.erase`, `erase.phantom`)
-            c::RVal::Call { f, .. } if matches!(&f.callee, Callee::Fn { g } if self.cx.signature(g.as_str()).is_none()) =>
+            c::RVal::Call { f, .. } if matches!(&f.callee, Callee::Fn { g } if self.cx.signature(g).is_none()) =>
                 {}
             c::RVal::Call { f, args, .. } => {
                 let dest = Operand::Read(Place::local(l));
@@ -1059,13 +1058,13 @@ impl Fx<'_, '_> {
                 // A call of an erased function leaves nothing to lower,
                 // at any type arguments (`fn.erase`): the caller's
                 // `target` settles it.
-                if !types.iter().any(mentions_param) || self.cx.signature(g.as_str()).is_none() {
+                if !types.iter().any(mentions_param) || self.cx.signature(g).is_none() {
                     return Ok(None);
                 }
                 if self.shared.is_none() {
                     return Err(unsupported("a trait value"));
                 }
-                let sig = &shared_sig(self.cx, g)?;
+                let sig = &shared_sig(self.cx, self.read_sig(g))?;
                 if sig.intrinsic == Some(c::Intrinsic::Drop) {
                     // `drop<T>(move p)` (`core.ctx.drop`): the drop entry of
                     // `T`'s record on `p`.
@@ -1153,7 +1152,7 @@ impl Fx<'_, '_> {
             Callee::Fn { .. } => return Ok(false),
         };
         let start = self.stmts.len();
-        let sig = &shared_sig(self.cx, g)?;
+        let sig = &shared_sig(self.cx, self.read_sig(g))?;
         // `via`, `via_mut` at a type parameter: the dynamic place at the
         // pointer.
         if matches!(
@@ -1445,7 +1444,7 @@ impl Fx<'_, '_> {
 /// The shared body of a generic function: its type parameters stay
 /// parameters, each given by witnesses and member tables at run time.
 pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
-    let sig = &shared_sig(cx, &inst.name)?;
+    let sig = &shared_sig(cx, cx.signature(&inst.name))?;
     let mut fx = Fx::new(cx, vec![]);
     fx.scope = sig.type_params.clone();
     let u64t = cx.usize_rty();
@@ -1805,8 +1804,7 @@ impl Fx<'_, '_> {
         };
         if let Some((f, args)) = decl_drop {
             let sig = self
-                .cx
-                .signature(f.as_str())
+                .read_sig(&f)
                 .ok_or_else(|| unsupported("a call of a function the program does not declare"))?;
             let mut out = vec![];
             for u in &args {
@@ -1980,7 +1978,7 @@ impl Fx<'_, '_> {
 /// shared body: the witnesses of its type arguments, the member tables of
 /// its bounds and the addresses of its arguments of generic type.
 pub(crate) fn lower_adapter(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
-    let sig = &shared_sig(cx, &inst.name)?;
+    let sig = &shared_sig(cx, cx.signature(&inst.name))?;
     let s = bind(&sig.type_params, &inst.types)?;
     let closed = close_sig(cx, sig, &s);
     let mut fx = Fx::new(cx, s.clone());
@@ -2609,57 +2607,6 @@ pub(crate) fn lower_shared_glue(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered>
     ))
 }
 
-/// The call targets of a body, in order.
-fn body_targets<'s>(st: &'s c::Stmt, out: &mut Vec<&'s c::Target>) {
-    use c::Stmt as S;
-    match st {
-        S::Assign {
-            r: c::RVal::Call { f, .. },
-            rest,
-            ..
-        }
-        | S::HoldCall { f, rest, .. }
-        | S::Enter { f, rest, .. } => {
-            out.push(f);
-            body_targets(rest, out);
-        }
-        S::Var { rest, .. }
-        | S::Assign { rest, .. }
-        | S::LetE { rest, .. }
-        | S::Unpack { rest, .. }
-        | S::Destruct { rest, .. }
-        | S::Pack { rest, .. }
-        | S::Select { rest, .. }
-        | S::SelectVal { rest, .. }
-        | S::EndE { rest, .. }
-        | S::Clear { rest, .. }
-        | S::Bind { rest, .. }
-        | S::Hold { rest, .. }
-        | S::Release { rest, .. }
-        | S::OpenAny { body: rest, .. } => body_targets(rest, out),
-        S::Case { arms, .. } => {
-            for (_, (_, b)) in arms {
-                body_targets(b, out);
-            }
-        }
-        S::CasePlace { arms, .. } => {
-            for (_, b) in arms {
-                body_targets(b, out);
-            }
-        }
-        S::Join { body, rest, .. } | S::Loop { body, rest, .. } => {
-            body_targets(body, out);
-            body_targets(rest, out);
-        }
-        S::Jump { .. }
-        | S::Continue { .. }
-        | S::Break { .. }
-        | S::Ret { .. }
-        | S::RetPlaces { .. }
-        | S::Absurd { .. } => {}
-    }
-}
-
 /// What a call target calls, for [`requirement`].
 struct Called<'p> {
     /// The function; none for a member called through its receiver's table.
@@ -2675,7 +2622,7 @@ fn called<'p>(cx: &Cx<'p>, f: &c::Target) -> Option<Called<'p>> {
     let types: Vec<Ty> = f.types.iter().map(|t| cx.close(t, &vec![])).collect();
     match &f.callee {
         Callee::Fn { g } => {
-            let sig = cx.signature(g.as_str())?;
+            let sig = cx.signature(g)?;
             let subst = bind(&sig.type_params, &types).ok()?;
             Some(Called {
                 g: Some(g.clone()),
@@ -2704,7 +2651,7 @@ fn called<'p>(cx: &Cx<'p>, f: &c::Target) -> Option<Called<'p>> {
                 })
             } else {
                 let (g, types) = member_fn(cx, r#trait, &args, m, types).ok()?;
-                let sig = cx.signature(g.as_str())?;
+                let sig = cx.signature(&g)?;
                 let subst = bind(&sig.type_params, &types).ok()?;
                 Some(Called {
                     g: Some(g),
@@ -2751,8 +2698,18 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
         // An external declaration has no body to share.
         return Some(Requirement::Concrete);
     };
+    use proverb_core::generics::chapter13::{InstanceUse, instance_uses};
     let mut targets = vec![];
-    body_targets(body, &mut targets);
+    let mut concrete = false;
+    instance_uses(body, |request, _| match request {
+        InstanceUse::Call(target) => targets.push(target),
+        // A function pointer carries no type records. Its address must
+        // name the adapter for the actual type arguments at this site.
+        InstanceUse::Address(_, types) => concrete |= types.iter().any(mentions_param),
+    });
+    if concrete {
+        return Some(Requirement::Concrete);
+    }
     let mut calls = vec![];
     for target in targets {
         // A shared body has tables for its type parameters' bounds only, not

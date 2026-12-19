@@ -137,7 +137,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> (Vec<(FileId, Diagnosti
         e.dedup();
     }
     let mut out = Vec::new();
-    let looping = crate::founded::on_cycle(&edges);
+    let looping = proverb_work::graph::on_cycle(&edges);
     for (i, id) in adts.iter().enumerate() {
         let Some(path) = looping[i]
             .then(|| crate::founded::path_back(&edges, i))

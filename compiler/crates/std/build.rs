@@ -5,7 +5,7 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-fn visit(dir: &Path, prefix: &str, out: &mut Vec<(String, PathBuf)>) {
+fn visit(dir: &Path, prefix: &str, out: &mut Vec<String>) {
     let mut entries: Vec<_> = std::fs::read_dir(dir)
         .unwrap_or_else(|e| panic!("cannot read {}: {e}", dir.display()))
         .map(|e| e.expect("a directory entry"))
@@ -17,27 +17,24 @@ fn visit(dir: &Path, prefix: &str, out: &mut Vec<(String, PathBuf)>) {
         if path.is_dir() {
             visit(&path, &format!("{prefix}{name}/"), out);
         } else if path.extension().is_some_and(|e| e == "prvb") {
-            out.push((format!("{prefix}{name}"), path));
+            out.push(format!("{prefix}{name}"));
         }
     }
 }
 
-/// The `.prvb` files under `dir` at the top of the repository, as a static
-/// table named `name`.
-fn embed(here: &Path, dir: &str, name: &str, out: &mut String) {
-    let root = here.join("../../..").join(dir);
-    let root = root
-        .canonicalize()
-        .unwrap_or_else(|e| panic!("cannot find {dir} at {}: {e}", root.display()));
+// Cargo runs build scripts from the package root. Keep watched paths
+// relative so sharing a target between worktrees cannot pin one checkout.
+fn embed(dir: &str, name: &str, out: &mut String) {
+    let root = Path::new("../../..").join(dir);
     println!("cargo:rerun-if-changed={}", root.display());
     let mut files = Vec::new();
     visit(&root, "", &mut files);
     writeln!(out, "pub static {name}: &[(&str, &str)] = &[").expect("writing to a string");
-    for (rel, path) in &files {
+    for rel in files {
+        let source = format!("/../../../{dir}/{rel}");
         writeln!(
             out,
-            "    ({rel:?}, include_str!({:?})),",
-            path.display().to_string()
+            r#"    ({rel:?}, include_str!(concat!(env!("CARGO_MANIFEST_DIR"), {source:?}))),"#
         )
         .expect("writing to a string");
     }
@@ -45,11 +42,10 @@ fn embed(here: &Path, dir: &str, name: &str, out: &mut String) {
 }
 
 fn main() {
-    let here = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("set by cargo"));
     let mut out = String::new();
-    embed(&here, "std", "FILES", &mut out);
+    embed("std", "FILES", &mut out);
     // `foundation` (RFC 0082), the crate below `std`.
-    embed(&here, "foundation", "FOUNDATION_FILES", &mut out);
+    embed("foundation", "FOUNDATION_FILES", &mut out);
     let dest = PathBuf::from(std::env::var("OUT_DIR").expect("set by cargo")).join("files.rs");
     std::fs::write(&dest, out).unwrap_or_else(|e| panic!("cannot write {}: {e}", dest.display()));
 }

@@ -1,0 +1,7 @@
+fn identity(n: u32) -> u32 { n }
+
+fn wrong(n: u32) -> (r: u32)
+    gives(@(r === 0))
+{
+    identity(n)
+}

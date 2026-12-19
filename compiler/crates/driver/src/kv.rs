@@ -47,8 +47,7 @@ pub(crate) fn key(context: &Key, stage: &str, archive: &Key, slot: &Key, revisio
 
 impl Database {
     pub fn read(&self, key: Key) -> Option<Vec<u8>> {
-        let rows = self.runtime.block_on(self.store.read_many(&[key])).ok()?;
-        rows.into_iter().next().flatten().map(|b| b.to_vec())
+        self.store.read_blocking(&key).ok().flatten()
     }
 
     pub fn publish(&self, puts: Vec<(Key, Bytes)>) {
@@ -62,5 +61,28 @@ impl Database {
         {
             eprintln!("warning: compiler cache write failed ({e})");
         }
+    }
+}
+
+// Only algebraic cancellation choices cross this boundary. The plan
+// format refers to normalized integer rows, never to a program's terms.
+pub(crate) struct LinearPlans {
+    pub db: &'static Database,
+    pub context: Key,
+}
+
+impl proverb_elab::from_typed::PlanStore for LinearPlans {
+    fn read_plan(&self, key: &Key) -> Option<Vec<u8>> {
+        let address = jitter_store::hash(&[b"proverb/linear/v1", &self.context, key]);
+        let bytes = self.db.read(address)?;
+        let (check, plan) = bytes.split_at_checked(32)?;
+        (jitter_store::hash(&[&address, plan]) == check).then(|| plan.to_vec())
+    }
+
+    fn write_plan(&self, key: Key, plan: Vec<u8>) {
+        let address = jitter_store::hash(&[b"proverb/linear/v1", &self.context, &key]);
+        let check = jitter_store::hash(&[&address, &plan]);
+        self.db
+            .publish(vec![(address, [check.as_slice(), &plan].concat().into())]);
     }
 }

@@ -574,7 +574,7 @@ impl Stmt {
 impl Stmt {
     /// Every operand the statement reads directly (not those of the
     /// statements it contains, nor indices and places).
-    pub fn operands(&self) -> Vec<&Operand> {
+    pub fn for_each_operand<'a>(&'a self, mut visit: impl FnMut(&'a Operand)) {
         fn args(args: &[Arg]) -> impl Iterator<Item = &Operand> {
             args.iter().filter_map(|a| match a {
                 Arg::Value(o) => Some(o),
@@ -591,34 +591,36 @@ impl Stmt {
                 | Value::CharConversion(o)
                 | Value::FloatBitConversion(o)
                 | Value::PointerCast(o, _)
-                | Value::ArrayRepeat(o) => vec![o],
-                Value::Prim(_, _, a, b) | Value::Offset(a, b) | Value::Slot(a, b) => vec![a, b],
-                Value::Call(_, a) => args(a).collect(),
+                | Value::ArrayRepeat(o) => visit(o),
+                Value::Prim(_, _, a, b) | Value::Offset(a, b) | Value::Slot(a, b) => {
+                    visit(a);
+                    visit(b);
+                }
+                Value::Call(_, a) => args(a).for_each(visit),
                 Value::CallPtr(o, a) => {
-                    let mut out = vec![o];
-                    out.extend(args(a));
-                    out
+                    visit(o);
+                    args(a).for_each(visit);
                 }
                 Value::Struct(_, os) | Value::Enum(_, _, os) | Value::Array(os) => {
-                    os.iter().collect()
+                    os.iter().for_each(visit)
                 }
                 Value::Address(_)
                 | Value::Load(_)
                 | Value::Range(..)
                 | Value::Len(..)
-                | Value::SlotMark => vec![],
+                | Value::SlotMark => {}
             },
             Stmt::If(o, ..)
             | Stmt::Case(o, _)
             | Stmt::Return(o)
             | Stmt::Assert(o)
-            | Stmt::Store(_, o) => {
-                vec![o]
-            }
+            | Stmt::Store(_, o) => visit(o),
             Stmt::CopyBytes(a, b, n) | Stmt::MoveBytes(a, b, n) | Stmt::SetBytes(a, b, n) => {
-                vec![a, b, n]
+                visit(a);
+                visit(b);
+                visit(n);
             }
-            Stmt::SlotRelease(o) => vec![o],
+            Stmt::SlotRelease(o) => visit(o),
             Stmt::Block(_)
             | Stmt::CasePlace(..)
             | Stmt::CaseMove(..)
@@ -628,8 +630,14 @@ impl Stmt {
             | Stmt::Continue(_)
             | Stmt::Unreachable
             | Stmt::Abort
-            | Stmt::End(_) => vec![],
+            | Stmt::End(_) => {}
         }
+    }
+
+    pub fn operands(&self) -> Vec<&Operand> {
+        let mut operands = Vec::new();
+        self.for_each_operand(|o| operands.push(o));
+        operands
     }
 }
 

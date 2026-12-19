@@ -64,7 +64,7 @@ pub fn foreign_declarations(
                 }
                 if public {
                     emit(ForeignDecl::Function(
-                        item_path(resolved, id),
+                        item_path(resolved, sigs, id),
                         item.name.clone(),
                     ));
                 }
@@ -84,7 +84,7 @@ pub fn foreign_declarations(
                     ));
                 }
                 emit(ForeignDecl::Struct(
-                    item_path(resolved, id),
+                    item_path(resolved, sigs, id),
                     public.then(|| item.name.clone()),
                 ));
             }
@@ -106,7 +106,7 @@ pub fn foreign_declarations(
                         size: matches!(i, IntTy::Isize | IntTy::Usize),
                     },
                     Kind::Adt(a, _) => Ty::Named {
-                        name: item_path(resolved, a),
+                        name: item_path(resolved, sigs, a),
                         args: vec![],
                         indices: vec![],
                     },
@@ -173,7 +173,7 @@ fn own_trees(
     collect_trees(typed_out::emit_all(resolved, checked))
 }
 
-fn collect_trees(trees: Vec<typed_out::Export>) -> Result<Vec<proverb_typed::TypedDecl>, Stop> {
+fn collect_trees<T>(trees: Vec<(u32, Result<T, typed_out::Unsupported>)>) -> Result<Vec<T>, Stop> {
     let mut own = Vec::with_capacity(trees.len());
     for (file, tree) in trees {
         own.push(tree.map_err(|why| {
@@ -188,7 +188,7 @@ fn collect_trees(trees: Vec<typed_out::Export>) -> Result<Vec<proverb_typed::Typ
                     "Write the lifetime as a generic argument to the call.",
                 ),
                 Some(SourceProblem::RuntimeCallInLogic) => (
-                    crate::codes::RUNTIME_CALL_IN_LOGIC.0,
+                    proverb_types::codes::RUNTIME_CALL_IN_LOGIC.0,
                     SourceMessage::Plain("logical code cannot call a runtime function"),
                     "Call a logic fn here, or compute the value in runtime code and pass it in.",
                 ),
@@ -331,7 +331,7 @@ pub fn chapter13_program_parallel(
 ) -> Result<(c::Program, Vec<FnOrigins>), Stop> {
     let (checked, cache) = checked.into().consume(cache);
     let identities = checked.sigs.identities.clone();
-    let own = collect_trees(typed_out::into_trees(resolved, checked))?;
+    let own = collect_trees(typed_out::into_shared(resolved, checked))?;
     elaborate_client(
         st,
         own,
@@ -345,14 +345,19 @@ pub fn chapter13_program_parallel(
 
 fn elaborate_client(
     st: &mut Store,
-    own: Vec<proverb_typed::TypedDecl>,
+    own: Vec<impl crate::from_typed::Tree>,
     identities: Option<&proverb_types::identity::Identities>,
     std_env: &Env,
     library: &c::Program,
     schedule: proverb_work::Schedule<'_>,
     cache: Option<crate::from_typed::Replay<'_>>,
 ) -> Result<(c::Program, Vec<FnOrigins>), Stop> {
-    let env = std_env.clone().source(&own).with(st, &own);
+    if let Some(mut replay) = cache {
+        let env = replay.environment(st, std_env, &own);
+        return after_with_workers(st, &env, &own, library, schedule, identities, Some(replay))
+            .map_err(elaboration_stop);
+    }
+    let env = std_env.clone().source(&own).with_inputs(st, &own);
     after_with_workers(st, &env, &own, library, schedule, identities, cache)
         .map_err(elaboration_stop)
 }
@@ -861,7 +866,9 @@ mod tests {
                     0 => assert_eq!(reused, 0),
                     1 | 2 | 4 => {
                         assert_eq!(reused, total - 2);
-                        assert!(checker.changes().is_none());
+                        let delta = checker.changes().unwrap();
+                        assert!(!delta.declarations_reused);
+                        assert_eq!(delta.previous_signatures.len(), 1);
                     }
                     3 | 7 => assert_eq!(reused, total),
                     _ => unreachable!(),
@@ -940,6 +947,12 @@ mod tests {
     }
 
     fn checked_example(text: &str) -> Result<(Store, c::Program), c::error::CoreError> {
+        let (mut store, mut program) = unfilled_example(text);
+        crate::from_typed::fill_holes(&mut store, &mut program)?;
+        Ok((store, program))
+    }
+
+    fn unfilled_example(text: &str) -> (Store, c::Program) {
         let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(text));
         let checked = proverb_types::check_with_locals(&resolved, 1);
         assert_eq!(resolved.errors(), 0, "{}", resolved.render());
@@ -949,9 +962,27 @@ mod tests {
         let st = &mut store;
         let env = Env::empty(64).source(&own).with(st, &own);
         let (p, _) = elaborate_program_with_origins(st, &env, &own).expect("source elaboration");
-        let mut program = p.after(c::prelude());
-        crate::from_typed::fill_holes(st, &mut program)?;
-        Ok((store, program))
+        (store, p.after(c::prelude()))
+    }
+
+    #[test]
+    fn an_explicit_rewrite_survives_renaming_the_predicate_to_equiv() {
+        let source = r#"logic fn relation(n: Nat) -> Prop { n === n }
+fn identity(x: u32) -> (r: u32)
+    gives(@(relation(x))) {
+    rewrite relation(x) => x === x using prove!(relation(x) === unfold!(relation(x)));
+    x
+}"#;
+        for name in ["relation", "equiv"] {
+            let named = source.replace("relation", name);
+            check_example(&named).unwrap();
+            let closed = named
+                .lines()
+                .filter(|line| !line.contains("rewrite"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert!(check_example(&closed).is_err());
+        }
     }
 
     #[test]
@@ -1404,9 +1435,7 @@ impl Test for S {
         check_example(text).unwrap();
     }
 
-    #[test]
-    fn restated_contracts_transport_proofs_only_at_the_interface() {
-        let text = r#"
+    const RESTATED: &str = r#"
 struct ResultValue { value: usize }
 trait Test {
     logic fn pred(n: Nat) -> Prop;
@@ -1420,6 +1449,51 @@ impl Test for S {
     fn read(&mut self) -> (n: ResultValue) gives(@(unfold!(Self::pred(n.value)))) { ResultValue { value: 7 } }
 }
  "#;
+
+    #[test]
+    fn pulling_a_method_schedules_its_contract_adapter_too() {
+        use crate::from_typed::FactSearch;
+        use proverb_work::{Priority, Requests, Schedule};
+        let resolved =
+            proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(RESTATED));
+        let checked = proverb_types::check_with_locals(&resolved, 1);
+        let own = own_trees(&resolved, &checked).unwrap();
+        let mut st = c::new_store();
+        let env = Env::empty(64).source(&own).with(&mut st, &own);
+        let (mut p, origins) = after_with_workers(
+            &mut st,
+            &env,
+            &own,
+            c::prelude(),
+            1.into(),
+            Some(&checked.sigs.identities),
+            None,
+        )
+        .unwrap();
+        let method = origins.iter().find(|o| o.contract.is_some()).unwrap();
+        let keys: proverb_core::intern::FxMap<_, _> =
+            origins.iter().flat_map(|o| o.scheduling_keys()).collect();
+        let requests = Requests::default();
+        let _ticket = requests.request(method.identity.unwrap(), Priority::Blocking);
+        let plan = c::check::BodySchedule {
+            schedule: Schedule {
+                threads: 1,
+                requests: Some(&requests),
+            },
+            identity: &|name| keys.get(name).copied(),
+        };
+        let mut control = p.clone();
+        c::check::check_and_fill(&mut st, &mut control, &FactSearch, None, 1).unwrap();
+        c::check::FillingSession::new(FactSearch, None)
+            .check_and_fill(&mut st, &mut p, plan)
+            .unwrap();
+        assert_eq!(requests.dispatched(), 2);
+        assert_eq!(p, control);
+    }
+
+    #[test]
+    fn restated_contracts_transport_proofs_only_at_the_interface() {
+        let text = RESTATED;
         check_example(text).unwrap();
         let written = text.replace("unfold!(Self::pred(n))", "n === 7");
         check_example(&written).unwrap();
@@ -1669,10 +1743,9 @@ impl Get for S {
                 3 => assert_eq!(result.unwrap(), total),
                 4 => {
                     assert_eq!(result.unwrap(), total - 2);
-                    assert!(
-                        live.changes().is_none(),
-                        "signature edit must invalidate erasure"
-                    );
+                    let delta = live.changes().unwrap();
+                    assert!(!delta.declarations_reused);
+                    assert_eq!(delta.previous_signatures.len(), 1);
                 }
                 _ => unreachable!(),
             }
