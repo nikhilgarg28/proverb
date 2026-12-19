@@ -942,6 +942,16 @@ impl Ty {
 // ---------------------------------------------------------------------------
 // The program as the logic sees it
 
+/// Distinguish repeated applications before substituting actual types
+/// (`Kernel.slotTrait`). Keep the original name for a single application.
+pub fn slot_trait(i: &str, n: usize) -> String {
+    if n == 0 {
+        i.to_owned()
+    } else {
+        format!("{i}$bound{n}")
+    }
+}
+
 /// The logical variable for the bound `a: I`.
 pub fn dict_name(a: &str, i: &str) -> String {
     format!("{a}::{i}")
@@ -1930,22 +1940,17 @@ impl<'p> Impls<'p, '_> {
             .collect()
     }
 
-    /// The bounds the type parameter `q` brings at the type arguments
-    /// `types`, `t` its own: its declared bounds and their supertraits, with
-    /// the arguments instantiated, once per trait (`Kernel.broughtAt`).
-    pub fn brought_at(
-        &self,
-        st: &mut Store,
-        q: &TyParam,
-        types: &[(String, Ty)],
-        t: &Ty,
-    ) -> Vec<Bound> {
-        let mut out: Vec<Bound> = vec![];
-        for b in &q.bounds {
-            for c in self.closure_at(st, t, &b.subst(types)) {
-                if !out.iter().any(|o| o.r#trait == c.r#trait) {
-                    out.push(c);
-                }
+    /// Direct bounds first, then inherited applications (`Kernel.boundSlots`).
+    fn bound_slots(&self, st: &mut Store, q: &TyParam) -> Vec<(String, Bound)> {
+        let me = Ty::Param {
+            name: q.name.clone(),
+        };
+        let inherited = q.bounds.iter().flat_map(|b| self.closure_at(st, &me, b));
+        let mut out: Vec<(String, Bound)> = vec![];
+        for b in q.bounds.iter().cloned().chain(inherited) {
+            let family = out.iter().filter(|(_, o)| o.r#trait == b.r#trait);
+            if !family.clone().any(|(_, o)| o.args == b.args) {
+                out.push((slot_trait(&b.r#trait, family.count()), b));
             }
         }
         out
@@ -2558,6 +2563,19 @@ impl<'p> Kernel<'p> {
         Some(self.subst_sig(st, &types, &lead, sig, &index_names(&t.indices, idx)))
     }
 
+    fn bound_key(&self, st: &mut Store, a: &str, i: &str, args: &[Ty]) -> String {
+        self.scope
+            .iter()
+            .find(|q| q.name == a)
+            .and_then(|q| {
+                self.impls()
+                    .bound_slots(st, q)
+                    .into_iter()
+                    .find(|(_, b)| b.r#trait == i && b.args == args)
+            })
+            .map_or_else(|| i.to_owned(), |(key, _)| key)
+    }
+
     /// The dictionary of `T` for `I<args..>`: a bound's variable, or the
     /// witness of the implementation that applies, with its parameters'
     /// logical variables replaced as [`Self::type_terms`] gives them
@@ -2572,9 +2590,10 @@ impl<'p> Kernel<'p> {
         args: &[Ty],
     ) -> Option<Tm> {
         match t {
-            Ty::Param { name } => self
-                .implements(st, t, i, args)
-                .then(|| mk::var(st, &dict_name(name, i))),
+            Ty::Param { name } => self.implements(st, t, i, args).then(|| {
+                let key = self.bound_key(st, name, i, args);
+                mk::var(st, &dict_name(name, &key))
+            }),
             _ => {
                 let (m, sigma) = self.impl_at(st, t, i, args)?;
                 if m.type_params.is_empty() {
@@ -2618,7 +2637,8 @@ impl<'p> Kernel<'p> {
             let Some(q) = params.iter().find(|q| &q.name == a) else {
                 continue;
             };
-            for b in self.impls().brought_at(st, q, types, t) {
+            for (key, formal) in self.impls().bound_slots(st, q) {
+                let b = formal.subst(types);
                 let tr = self.program.traits.iter().find(|tr| tr.name == b.r#trait);
                 let (Some(tr), Some(w)) = (
                     tr,
@@ -2626,7 +2646,7 @@ impl<'p> Kernel<'p> {
                 ) else {
                     continue;
                 };
-                out.push((dict_name(a, &tr.name), w));
+                out.push((dict_name(a, &key), w));
                 for n in &tr.assocs {
                     let assoc = Ty::Assoc {
                         r#trait: tr.name.clone(),
@@ -2636,7 +2656,7 @@ impl<'p> Kernel<'p> {
                             .collect(),
                         indices: vec![],
                     };
-                    vars(st, &mut out, assoc_name(a, &tr.name, n), &assoc);
+                    vars(st, &mut out, assoc_name(a, &key, n), &assoc);
                 }
             }
         }
@@ -2829,7 +2849,8 @@ impl<'p> Kernel<'p> {
                     Some(recv @ Ty::Param { name: a })
                         if self.implements(st, recv, &r#trait, &args[1..]) =>
                     {
-                        let v = mk::var(st, &assoc_name(a, &r#trait, &name));
+                        let key = self.bound_key(st, a, &r#trait, &args[1..]);
+                        let v = mk::var(st, &assoc_name(a, &key, &name));
                         scalar(st, v)
                     }
                     _ => None,
@@ -2947,7 +2968,8 @@ impl<'p> Kernel<'p> {
                     Some(recv @ Ty::Param { name: a })
                         if self.implements(st, recv, &r#trait, &args[1..]) =>
                     {
-                        Some(mk::var(st, &model_name(&assoc_name(a, &r#trait, &name))))
+                        let key = self.bound_key(st, a, &r#trait, &args[1..]);
+                        Some(mk::var(st, &model_name(&assoc_name(a, &key, &name))))
                     }
                     _ => None,
                 },
@@ -3096,7 +3118,8 @@ impl<'p> Kernel<'p> {
                 let Some(Ty::Param { name: a }) = args.first() else {
                     unreachable!()
                 };
-                return mk::var(st, &model_fn_name(&assoc_name(a, &r#trait, &name)));
+                let key = self.bound_key(st, a, &r#trait, &args[1..]);
+                return mk::var(st, &model_fn_name(&assoc_name(a, &key, &name)));
             }
             // a struct's own model: its definition at the type arguments'
             // logical variables, applied to the snapshot
@@ -3164,14 +3187,14 @@ impl<'p> Kernel<'p> {
         let mut out = vec![];
         for a in &self.scope {
             out.extend(type_var_context(st, &a.name));
-            let me = Ty::Param {
-                name: a.name.clone(),
-            };
-            for b in self.impls().brought_at(st, a, &[], &me) {
+            for (key, b) in self.impls().bound_slots(st, a) {
                 let i = &b.r#trait;
                 if let Some(t) = self.program.traits.iter().find(|t| &t.name == i) {
-                    let assocs: Vec<String> =
-                        t.assocs.iter().map(|n| assoc_name(&a.name, i, n)).collect();
+                    let assocs: Vec<String> = t
+                        .assocs
+                        .iter()
+                        .map(|n| assoc_name(&a.name, &key, n))
+                        .collect();
                     for n in &assocs {
                         out.extend(type_var_context(st, n));
                     }
@@ -3189,7 +3212,7 @@ impl<'p> Kernel<'p> {
                         .collect();
                     let me = mk::var(st, &model_name(&a.name));
                     out.push((
-                        dict_name(&a.name, i),
+                        dict_name(&a.name, &key),
                         LogicalTy::Ty {
                             r#type: dict_ty(st, t, me, args, assocs),
                         },
