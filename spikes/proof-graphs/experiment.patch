@@ -1,0 +1,1150 @@
+diff --git a/compiler/crates/core/src/chapter13/kernel.rs b/compiler/crates/core/src/chapter13/kernel.rs
+index 9713978..3bcd855 100644
+--- a/compiler/crates/core/src/chapter13/kernel.rs
++++ b/compiler/crates/core/src/chapter13/kernel.rs
+@@ -3112,8 +3112,9 @@ impl<'p> Kernel<'p> {
+             let ty = match a {
+                 LogicalTy::Ty { r#type } => interned(ids, env, inds, l, names, *r#type)?,
+                 _ => env.input_here(&lower_ty(env.store(), inds, l, names, &[], a)?)?,
+             };
++            let _timer = crate::experiment::Timer::start(3);
+             env.check_ids_here(term, ty)
+         })
+     }
+
+@@ -4375,8 +4376,57 @@ pub fn lower_under(st: &Store, names: &[String], t: Tm) -> Result<Term, String>
+
+ /// [`Telescope::ids`].
+ type Ids = std::collections::HashMap<Tm, proverb_store::terms::Id>;
+
++/// Resolve names within one telescope. A shared open term can occur at two
++/// different binder depths. Keep the memo local to this one call.
++fn graph_lower(
++    st: &mut Store,
++    names: &[String],
++    t: Tm,
++    depth: u32,
++    memo: &mut std::collections::HashMap<(Tm, u32), Tm>,
++) -> Option<Tm> {
++    if !st.info(t.0).has_core() {
++        return Some(t);
++    }
++    if let Some(v) = memo.get(&(t, depth)) {
++        return Some(*v);
++    }
++    let view = st.tm_view(t);
++    let mut go = |x, d| graph_lower(st, names, x, d, memo);
++    let out = match view {
++        View::Var { x } => {
++            let i = var_index(names, depth, st.name(x)).ok()?;
++            mk::bound(st, i)
++        }
++        View::App { f, a } => {
++            let f = go(f, depth)?;
++            let a = go(a, depth)?;
++            mk::app(st, f, a)
++        }
++        View::Pi { domain, body } => {
++            let d = go(domain, depth)?;
++            let b = go(body, depth + 1)?;
++            mk::pi(st, d, b)
++        }
++        View::Lam { domain, body } => {
++            let d = go(domain, depth)?;
++            let b = go(body, depth + 1)?;
++            mk::lam(st, d, b)
++        }
++        View::LetE { ty, value, body } => {
++            let ty = go(ty, depth)?;
++            let v = go(value, depth)?;
++            let b = go(body, depth + 1)?;
++            mk::let_e(st, ty, v, b)
++        }
++        _ => return None,
++    };
++    memo.insert((t, depth), out);
++    Some(out)
++}
++
+ /// `t` lowered and interned under the kept telescope, once per telescope.
+ fn interned(
+     ids: &mut Ids,
+     env: &mut CheckedLogicEnv,
+@@ -4387,8 +4437,27 @@ fn interned(
+ ) -> Result<proverb_store::terms::Id, String> {
+     if let Some(&id) = ids.get(&t) {
+         return Ok(id);
+     }
++    use crate::experiment as e;
++    let _timer = e::Timer::start(2);
++    if e::on(e::LOWER)
++        && let Some(result) =
++            env.take_graph(|st| graph_lower(st, names, t, 0, &mut Default::default()).map(|x| x.0))
++    {
++        e::hit(e::LOWER);
++        if e::on(e::VERIFY) {
++            let expected =
++                lower(env.store(), inds, l, names, &[], t).and_then(|tree| env.input_here(&tree));
++            assert_eq!(
++                result, expected,
++                "graph lowering differs from tree lowering"
++            );
++        }
++        let id = result?;
++        ids.insert(t, id);
++        return Ok(id);
++    }
+     let term = lower(env.store(), inds, l, names, &[], t)?;
+     let id = env.input_here(&term)?;
+     ids.insert(t, id);
+     Ok(id)
+diff --git a/compiler/crates/core/src/experiment.rs b/compiler/crates/core/src/experiment.rs
+new file mode 100644
+index 0000000..1d9ff9e
+--- /dev/null
++++ b/compiler/crates/core/src/experiment.rs
+@@ -0,0 +1,36 @@
++//! Single-worker switches for the proof graph experiment.
++use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
++pub const REUSE: usize = 1;
++pub const BUILD: usize = 2;
++pub const LOWER: usize = 4;
++pub const PATH: usize = 8;
++pub const CUT: usize = 16;
++pub const LAZY: usize = 32;
++pub const VERIFY: usize = 64;
++pub const MUTATE: usize = 128;
++pub static MODE: AtomicUsize = AtomicUsize::new(0);
++pub static HITS: [AtomicUsize; 8] = [const { AtomicUsize::new(0) }; 8];
++pub fn on(flag: usize) -> bool {
++    MODE.load(Relaxed) & flag != 0
++}
++pub fn hit(flag: usize) {
++    HITS[flag.trailing_zeros() as usize].fetch_add(1, Relaxed);
++}
++pub static PROFILE: AtomicUsize = AtomicUsize::new(0);
++pub static NANOS: [AtomicUsize; 4] = [const { AtomicUsize::new(0) }; 4];
++pub struct Timer(usize, Option<std::time::Instant>);
++impl Timer {
++    pub fn start(i: usize) -> Self {
++        Self(
++            i,
++            (PROFILE.load(Relaxed) != 0).then(std::time::Instant::now),
++        )
++    }
++}
++impl Drop for Timer {
++    fn drop(&mut self) {
++        if let Some(t) = self.1 {
++            NANOS[self.0].fetch_add(t.elapsed().as_nanos() as usize, Relaxed);
++        }
++    }
++}
+diff --git a/compiler/crates/core/src/lib.rs b/compiler/crates/core/src/lib.rs
+index baac279..23ef33c 100644
+--- a/compiler/crates/core/src/lib.rs
++++ b/compiler/crates/core/src/lib.rs
+@@ -116,4 +116,6 @@ impl SearchCase {
+     pub fn from_json(text: &str) -> Result<SearchCase, String> {
+         serde_json::from_str(text).map_err(|e| e.to_string())
+     }
+ }
++
++pub mod experiment;
+diff --git a/compiler/crates/core/src/proof_kernel.rs b/compiler/crates/core/src/proof_kernel.rs
+index fd36523..e14659a 100644
+--- a/compiler/crates/core/src/proof_kernel.rs
++++ b/compiler/crates/core/src/proof_kernel.rs
+@@ -2117,8 +2117,17 @@ impl CheckedLogicEnv {
+         self.own();
+         self.in_telescope(&[], |k, c| equal_terms(k, c, left, right))
+     }
+
++    pub(crate) fn take_graph(
++        &mut self,
++        build: impl FnOnce(&mut Store) -> Option<Id>,
++    ) -> Option<Result<Id>> {
++        self.own();
++        let id = build(&mut self.kernel.store)?;
++        Some(self.kernel.take(id))
++    }
++
+     /// `term` interned in the store the environment works in, for the
+     /// `*_ids_here` comparisons: a caller comparing one term many times
+     /// under one telescope interns it once.
+     pub fn input_here(&mut self, term: &Term) -> Result<Id> {
+diff --git a/compiler/crates/elab/examples/graphs.rs b/compiler/crates/elab/examples/graphs.rs
+new file mode 100644
+index 0000000..2284ff9
+--- /dev/null
++++ b/compiler/crates/elab/examples/graphs.rs
+@@ -0,0 +1,263 @@
++//! Run one mode at a time, one worker. Differential and allocation passes
++//! precede the timing passes so neither is charged to production work.
++use proverb_core::{chapter13 as c, experiment as ex};
++use proverb_elab::{
++    from_source,
++    from_typed::{Env, FactSearch},
++};
++use std::{
++    alloc::{GlobalAlloc, Layout, System},
++    path::Path,
++    sync::atomic::{AtomicUsize, Ordering::Relaxed},
++    time::Instant,
++};
++
++struct Counting;
++static ALLOCS: AtomicUsize = AtomicUsize::new(0);
++fn count() {
++    if ex::PROFILE.load(Relaxed) != 0 {
++        ALLOCS.fetch_add(1, Relaxed);
++    }
++}
++// SAFETY: forward every allocation and deallocation to System unchanged.
++unsafe impl GlobalAlloc for Counting {
++    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
++        count();
++        unsafe { System.alloc(l) }
++    }
++    unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 {
++        count();
++        unsafe { System.alloc_zeroed(l) }
++    }
++    unsafe fn realloc(&self, p: *mut u8, l: Layout, s: usize) -> *mut u8 {
++        count();
++        unsafe { System.realloc(p, l, s) }
++    }
++    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
++        unsafe { System.dealloc(p, l) }
++    }
++}
++#[global_allocator]
++static GLOBAL: Counting = Counting;
++
++fn main() {
++    std::thread::Builder::new()
++        .stack_size(128 << 20)
++        .spawn(run)
++        .unwrap()
++        .join()
++        .unwrap();
++}
++fn run() {
++    let mut store = c::new_store();
++    c::check::check_program(&mut store, c::prelude()).unwrap();
++    let runs = std::env::var("RUNS")
++        .unwrap_or("8".into())
++        .parse::<usize>()
++        .unwrap();
++    let modes: Vec<usize> = std::env::var("MODES")
++        .unwrap()
++        .split(',')
++        .map(|s| s.parse().unwrap())
++        .collect();
++    assert_eq!(modes[0], 0);
++    if std::env::var_os("FIXED").is_some() {
++        return fixed(modes, runs);
++    }
++    println!(
++        "case,mode,pass,front,elab,fill,recheck,nodes,allocs,build,intern,lower,check,reuse,builder,lowered,path,cut,lazy,bytes,hash,status"
++    );
++    for path in std::env::args().skip(1) {
++        let name = Path::new(&path).file_name().unwrap().to_str().unwrap();
++        let negative = name.starts_with("reject");
++        let mut baseline = None;
++        let mut sizes = std::collections::HashMap::new();
++        for pass in 0..runs + 2 {
++            let mut order = modes.clone();
++            let len = order.len();
++            if pass >= 2 {
++                order.rotate_left(((pass - 2) / 2) % len);
++                if pass % 2 == 1 {
++                    order.reverse()
++                }
++            }
++            for mode in order {
++                let audit = pass == 0;
++                let profile = pass == 1;
++                ex::MODE.store(if audit { mode | ex::VERIFY } else { mode }, Relaxed);
++                let source = proverb_resolve::PackageSource::read(Path::new(&path)).unwrap();
++                let sources = proverb_resolve::with_std(vec![source]);
++                let start = Instant::now();
++                let parsed = proverb_resolve::parse_all(&sources, 1);
++                let world = proverb_resolve::resolve_parsed(sources, parsed, 1);
++                let checked = proverb_types::check_with_locals(&world, 1);
++                let front = start.elapsed().as_nanos();
++                assert!(
++                    checked.errors() == 0 && world.errors() == 0,
++                    "{path}: {} {}",
++                    world.render(),
++                    checked.render(&world)
++                );
++                let mut st = c::new_store();
++                for v in ex::HITS.iter().chain(&ex::NANOS) {
++                    v.store(0, Relaxed)
++                }
++                ALLOCS.store(0, Relaxed);
++                ex::PROFILE.store(profile as usize, Relaxed);
++                let start = Instant::now();
++                let result = from_source::chapter13_program_parallel(
++                    &mut st,
++                    &world,
++                    checked,
++                    &Env::empty(64),
++                    c::prelude(),
++                    1.into(),
++                    None,
++                );
++                let elab = start.elapsed().as_nanos();
++                ex::PROFILE.store(0, Relaxed);
++                let lib = c::kernel::LibraryKernel::admit(&mut st, c::prelude()).unwrap();
++                ex::PROFILE.store(profile as usize, Relaxed);
++                let start = Instant::now();
++                let filled =
++                    result
++                        .map_err(|e| format!("elab: {}", e.why))
++                        .and_then(|(mut p, _)| {
++                            c::check::check_and_fill(&mut st, &mut p, &FactSearch, Some(&lib), 1)
++                                .map_err(|e| format!("fill: {e:?}"))?;
++                            Ok(p)
++                        });
++                let fill = start.elapsed().as_nanos();
++                ex::PROFILE.store(0, Relaxed);
++                let nodes = st.len();
++                let counts = ex::HITS
++                    .iter()
++                    .take(6)
++                    .map(|v| v.load(Relaxed).to_string())
++                    .collect::<Vec<_>>()
++                    .join(",");
++                let timers = ex::NANOS
++                    .iter()
++                    .map(|v| v.load(Relaxed).to_string())
++                    .collect::<Vec<_>>()
++                    .join(",");
++                let allocs = ALLOCS.load(Relaxed);
++                let mut recheck = 0;
++                let status = match filled {
++                    Ok(p) => {
++                        assert!(!negative, "unexpected acceptance {name} {mode}");
++                        let start = Instant::now();
++                        c::check::check_program_over(&mut st, &p, None, &lib).unwrap();
++                        recheck = start.elapsed().as_nanos();
++                        if audit {
++                            ex::MODE.store(0, Relaxed);
++                            let reference =
++                                c::kernel::LibraryKernel::admit(&mut st, c::prelude()).unwrap();
++                            c::check::check_program_over(&mut st, &p, None, &reference).unwrap();
++                            let json =
++                                c::terms::with_store(&mut st, || serde_json::to_vec(&p).unwrap());
++                            let hash = blake3::hash(&json).to_hex().to_string();
++                            if mode == 0 {
++                                baseline = Some(hash.clone());
++                            }
++                            if mode & (ex::CUT | ex::PATH | ex::LAZY) == 0 {
++                                assert_eq!(
++                                    Some(&hash),
++                                    baseline.as_ref(),
++                                    "different output {name} {mode}"
++                                );
++                            }
++                            sizes.insert(mode, (json.len(), hash));
++                            if let Ok(dir) = std::env::var("EXPORT") {
++                                std::fs::write(format!("{dir}/{name}-{mode}.json"), json).unwrap();
++                            }
++                        }
++                        "ok"
++                    }
++                    Err(why) => {
++                        assert!(negative, "{name} {mode} {why}");
++                        if mode == 0 && audit {
++                            eprintln!("{name} {why}");
++                            baseline = Some(why.clone());
++                        }
++                        assert_eq!(
++                            Some(&why),
++                            baseline.as_ref(),
++                            "different rejection {name} {mode}"
++                        );
++                        sizes.insert(mode, (0, "-".to_string()));
++                        "rejected"
++                    }
++                };
++                let (bytes, hash) = &sizes[&mode];
++                println!(
++                    "{name},{mode},{pass},{front},{elab},{fill},{recheck},{nodes},{allocs},{timers},{counts},{bytes},{hash},{status}"
++                );
++            }
++        }
++    }
++}
++
++/// Isolate the fill step. Keep a single unfilled program and start each
++/// sample with its own overlay. Check every output with search disabled.
++fn fixed(modes: Vec<usize>, runs: usize) {
++    use proverb_store::terms::Store;
++    use std::sync::Arc;
++    println!("case,mode,pass,fill,recheck,allocs,nodes,build,intern,lower,check");
++    for path in std::env::args().skip(1) {
++        ex::MODE.store(0, Relaxed);
++        let name = Path::new(&path).file_name().unwrap().to_str().unwrap();
++        let source = proverb_resolve::PackageSource::read(Path::new(&path)).unwrap();
++        let sources = proverb_resolve::with_std(vec![source]);
++        let parsed = proverb_resolve::parse_all(&sources, 1);
++        let world = proverb_resolve::resolve_parsed(sources, parsed, 1);
++        let checked = proverb_types::check_with_locals(&world, 1);
++        assert_eq!(world.errors() + checked.errors(), 0);
++        let mut st = c::new_store();
++        let (program, _) = from_source::chapter13_program_parallel(
++            &mut st,
++            &world,
++            checked,
++            &Env::empty(64),
++            c::prelude(),
++            1.into(),
++            None,
++        )
++        .map_err(|e| e.why)
++        .unwrap();
++        let lib = c::kernel::LibraryKernel::admit(&mut st, c::prelude()).unwrap();
++        let base = Arc::new(st);
++        for pass in 0..runs + 2 {
++            let mut order = modes.clone();
++            order.rotate_left(pass.saturating_sub(2) / 2 % modes.len());
++            if pass % 2 == 1 {
++                order.reverse();
++            }
++            for mode in order {
++                ex::MODE.store(mode, Relaxed);
++                let mut st = Store::over_sealed(base.clone());
++                let mut p = program.clone();
++                for v in &ex::NANOS {
++                    v.store(0, Relaxed)
++                }
++                ALLOCS.store(0, Relaxed);
++                ex::PROFILE.store((pass == 1) as usize, Relaxed);
++                let t = Instant::now();
++                c::check::check_and_fill(&mut st, &mut p, &FactSearch, Some(&lib), 1).unwrap();
++                let fill = t.elapsed().as_nanos();
++                ex::PROFILE.store(0, Relaxed);
++                let allocs = ALLOCS.load(Relaxed);
++                let nodes = st.len() - base.len();
++                let t = Instant::now();
++                c::check::check_program_over(&mut st, &p, None, &lib).unwrap();
++                let recheck = t.elapsed().as_nanos();
++                let timers = ex::NANOS
++                    .iter()
++                    .map(|v| v.load(Relaxed).to_string())
++                    .collect::<Vec<_>>()
++                    .join(",");
++                println!("{name},{mode},{pass},{fill},{recheck},{allocs},{nodes},{timers}");
++            }
++        }
++    }
++}
+diff --git a/compiler/crates/elab/src/from_typed/linear.rs b/compiler/crates/elab/src/from_typed/linear.rs
+index f70449d..37111c3 100644
+--- a/compiler/crates/elab/src/from_typed/linear.rs
++++ b/compiler/crates/elab/src/from_typed/linear.rs
+@@ -18,8 +18,10 @@
+ //! The search is untrusted: the proof is checked before
+ //! it is proposed, and again where the hole stands.
+
+ mod derivation;
++mod graph;
++use proverb_core::experiment as ex;
+
+ use super::binding;
+ use derivation::{Derivation, Step};
+ use std::collections::BTreeMap;
+@@ -705,9 +707,15 @@ impl Proof<'_> {
+         inputs: &[Input],
+         plan: &Derivation,
+         last: &Row,
+     ) -> Option<c::TmTree> {
++        let live = ex::on(ex::LAZY).then(|| graph::live(plan, last));
+         for (row, step) in &plan.steps[..=last.id] {
++            if live.as_ref().is_some_and(|used| !used[row.id]) {
++                // Retain numbering, close() discards unreachable slots.
++                self.rows.push((num(0), num(0)));
++                continue;
++            }
+             debug_assert_eq!(row.id, self.rows.len());
+             match step {
+                 Step::Input { .. } => self.restate(self.fact(&inputs[row.id]), row),
+                 Step::Sum { left, right } => {
+@@ -1608,10 +1616,9 @@ fn lam2(a: c::TmTree, x: &str, b: c::TmTree, y: &str, body: c::TmTree) -> Option
+         body: Box::new(binding::var(inner, x)?),
+     })
+ }
+
+-/// `False` from the `<=` facts of one case, with each atom's `0 <=` row.
+-fn one_case(facts: Vec<Fact>, fresh: &mut usize, compact: bool) -> Result<c::TmTree, GaveUp> {
++fn prepare(facts: Vec<Fact>) -> Result<(Atoms, Vec<Input>, Derivation, Row), GaveUp> {
+     let mut atoms = Atoms::default();
+     let mut inputs = vec![];
+     for fact in facts {
+         if let Fact::Le(lhs, rhs, proof) = fact {
+@@ -1624,18 +1631,8 @@ fn one_case(facts: Vec<Fact>, fresh: &mut usize, compact: bool) -> Result<c::TmT
+             });
+         }
+     }
+     let n = atoms.terms.len();
+-    let entries: Vec<(usize, c::TmTree)> = atoms.terms.iter().cloned().enumerate().collect();
+-    *fresh += 1;
+-    let env_name = format!("$lin.env{fresh}");
+-    let prefix = format!("$lin.{fresh}.");
+-    let p = Proof {
+-        env: var(&env_name),
+-        n,
+-        rows: vec![],
+-        prefix: &prefix,
+-    };
+     for (i, a) in atoms.terms.iter().enumerate() {
+         inputs.push(Input {
+             left_expr: Expr::Lit(num(0), Z::zero()),
+             right_expr: Expr::Atom(a.clone(), i),
+@@ -1658,13 +1655,42 @@ fn one_case(facts: Vec<Fact>, fresh: &mut usize, compact: bool) -> Result<c::TmT
+             GaveUp::NonLinear(atoms.nonlinear.clone())
+         }
+         e => e,
+     })?;
++    Ok((atoms, inputs, plan, last))
++}
++
++/// `False` from the `<=` facts of one case, with each atom's `0 <=` row.
++fn one_case(facts: Vec<Fact>, fresh: &mut usize, compact: bool) -> Result<c::TmTree, GaveUp> {
++    let (atoms, inputs, plan, last) = prepare(facts)?;
++    let _build = ex::Timer::start(0);
++    let n = atoms.terms.len();
++    let entries: Vec<(usize, c::TmTree)> = atoms.terms.iter().cloned().enumerate().collect();
++    *fresh += 1;
++    let env_name = format!("$lin.env{fresh}");
++    let prefix = format!("$lin.{fresh}.");
++    let p = Proof {
++        env: var(&env_name),
++        n,
++        rows: vec![],
++        prefix: &prefix,
++    };
+     let body = if compact && let Some(terms) = plan.weights(&last) {
+         p.farkas(p.balanced(&inputs, &terms))
+     } else {
+-        p.canonical_proof(&inputs, &plan, &last)
+-            .ok_or(GaveUp::NotImplied)?
++        if compact && ex::on(ex::CUT) {
++            let segmented = Proof {
++                env: p.env.clone(),
++                n,
++                rows: vec![],
++                prefix: &prefix,
++            };
++            graph::sections(segmented, &inputs, &plan, &last)
++        } else {
++            None
++        }
++        .or_else(|| p.canonical_proof(&inputs, &plan, &last))
++        .ok_or(GaveUp::NotImplied)?
+     };
+     let env = table(&entries, num(0));
+     let body = c::TmTree::LetE {
+         ty: Box::new(c::TmTree::Pi {
+@@ -1681,8 +1707,12 @@ fn one_case(facts: Vec<Fact>, fresh: &mut usize, compact: bool) -> Result<c::TmT
+ /// they split, written once: a `let` of it over `body`, which names it
+ /// everywhere else. Every row and lemma restates its terms, so without
+ /// this a certificate repeats each of them once per mention.
+ fn share(body: c::TmTree, atoms: &Atoms) -> Option<c::TmTree> {
++    share_terms(body, share_candidates(atoms))
++}
++
++fn share_candidates(atoms: &Atoms) -> Vec<(c::TmTree, c::TmTree)> {
+     let mut shared: Vec<(c::TmTree, c::TmTree)> = vec![];
+     for t in atoms.terms.iter().chain(&atoms.numerals) {
+         if let Some(("Lin.ipos" | "Lin.ineg", args)) = spine(t)
+             && let [x] = args[..]
+@@ -1694,15 +1724,15 @@ fn share(body: c::TmTree, atoms: &Atoms) -> Option<c::TmTree> {
+         if !trivial(t) && !shared.iter().any(|(s, _)| s == t) {
+             shared.push((t.clone(), nat_ty()));
+         }
+     }
+-    share_terms(body, shared)
++    shared
+ }
+
+ /// Keep the established order, including swap_remove's tie break. A
+ /// containing expression is bound closer to the body so its definition
+ /// can refer to the parts it shares with other expressions.
+-fn share_terms(body: c::TmTree, mut shared: Vec<(c::TmTree, c::TmTree)>) -> Option<c::TmTree> {
++fn share_terms(body: c::TmTree, shared: Vec<(c::TmTree, c::TmTree)>) -> Option<c::TmTree> {
+     if shared.is_empty() {
+         return Some(body);
+     }
+     // An occurrence inside a larger match will move into its let value.
+@@ -1715,8 +1745,16 @@ fn share_terms(body: c::TmTree, mut shared: Vec<(c::TmTree, c::TmTree)>) -> Opti
+             used[i] = true;
+         }
+         false
+     })?;
++    let ordered = share_order(shared, used);
++    close_shared(body, &ordered)
++}
++
++fn share_order(
++    mut shared: Vec<(c::TmTree, c::TmTree)>,
++    mut used: Vec<bool>,
++) -> Vec<(c::TmTree, c::TmTree)> {
+     let mut ordered = Vec::with_capacity(shared.len());
+     while !shared.is_empty() {
+         let i = (0..shared.len())
+             .find(|&i| {
+@@ -1728,8 +1766,11 @@ fn share_terms(body: c::TmTree, mut shared: Vec<(c::TmTree, c::TmTree)>) -> Opti
+         if used.swap_remove(i) {
+             ordered.push(def);
+         }
+     }
++    ordered
++}
++fn close_shared(body: c::TmTree, ordered: &[(c::TmTree, c::TmTree)]) -> Option<c::TmTree> {
+     let close = |term, scope: &[(c::TmTree, c::TmTree)]| {
+         binding::bind(term, &|t| {
+             if trivial(t) {
+                 return None;
+@@ -1810,20 +1851,59 @@ pub(super) fn prove(
+     st: &mut Store,
+     l: &[(String, c::LogicalTy)],
+     goal: &c::TmTree,
+ ) -> Result<c::TmTree, GaveUp> {
++    checked(k, st, l, goal, false).map(|answer| match answer {
++        Answer::Tree(tree, _) => tree,
++        Answer::Stored(id) => c::tree::tree(st, id),
++    })
++}
++
++enum Answer {
++    Tree(c::TmTree, c::Tm),
++    Stored(c::Tm),
++}
++pub(super) fn prove_id(
++    k: &c::kernel::Kernel<'_>,
++    st: &mut Store,
++    l: &[(String, c::LogicalTy)],
++    goal: &c::TmTree,
++) -> Option<c::Tm> {
++    match checked(k, st, l, goal, true).ok()? {
++        Answer::Tree(_, id) | Answer::Stored(id) => Some(id),
++    }
++}
++
++fn checked(
++    k: &c::kernel::Kernel<'_>,
++    st: &mut Store,
++    l: &[(String, c::LogicalTy)],
++    goal: &c::TmTree,
++    ids: bool,
++) -> Result<Answer, GaveUp> {
+     let goal = normal(k, st, l, goal);
+-    let proof = build(k, st, l, &goal, true)?;
+-    let a = super::search::prop(st, &goal);
+-    if super::search::has_type(k, st, l, &proof, &a) {
+-        return Ok(proof);
+-    }
+-    // The kernel may decline a differently grouped term. Give the
+-    // original encoding one checked attempt, never retry a search miss.
+-    let proof = build(k, st, l, &goal, false)?;
+-    super::search::has_type(k, st, l, &proof, &a)
+-        .then_some(proof)
+-        .ok_or(GaveUp::NotImplied)
++    if (ex::on(ex::PATH) || (ids && ex::on(ex::BUILD)))
++        && let Some(p) = graph::candidate(k, st, l, &goal, ids)
++    {
++        let a = super::search::prop(st, &goal);
++        if k.has_type(st, l, &p, &a) {
++            return Ok(Answer::Stored(p));
++        }
++        if ex::on(ex::VERIFY) {
++            panic!("invalid fast proof")
++        }
++    }
++    for compact in [true, false] {
++        let proof = build(k, st, l, &goal, compact)?;
++        let a = super::search::prop(st, &goal);
++        let timer = ex::Timer::start(1);
++        let id = c::tree::id(st, &proof);
++        drop(timer);
++        if k.has_type(st, l, &id, &a) {
++            return Ok(Answer::Tree(proof, id));
++        }
++    }
++    Err(GaveUp::NotImplied)
+ }
+
+ fn build(
+     k: &c::kernel::Kernel<'_>,
+diff --git a/compiler/crates/elab/src/from_typed/linear/derivation.rs b/compiler/crates/elab/src/from_typed/linear/derivation.rs
+index b5acd04..1f3145f 100644
+--- a/compiler/crates/elab/src/from_typed/linear/derivation.rs
++++ b/compiler/crates/elab/src/from_typed/linear/derivation.rs
+@@ -83,8 +83,11 @@ impl Derivation {
+     /// A sum of positive multiples of inputs, or None to keep the
+     /// canonical certificate. Every edge points backwards, so by the
+     /// time we visit a row all its users have contributed their weights.
+     pub(super) fn weights(&self, last: &Row) -> Option<Vec<(usize, Z)>> {
++        self.section(last, false)
++    }
++    pub(super) fn section(&self, last: &Row, cuts: bool) -> Option<Vec<(usize, Z)>> {
+         let mut weights = vec![Z::zero(); last.id + 1];
+         weights[last.id] = Z::one();
+         let mut terms = Vec::new();
+         let mut bound = Z::zero();
+@@ -113,8 +116,17 @@ impl Derivation {
+                     }
+                 }
+                 // Rounding is not a linear combination. Unused cuts
+                 // have zero weight and never reach this branch.
++                Step::Tighten { .. } if cuts => {
++                    let row = &self.steps[i].0;
++                    let largest = row.e.iter().chain([&row.r]).map(|x| x.abs()).max()?;
++                    bound += largest * &w;
++                    if bound.bits() > BITS {
++                        return None;
++                    }
++                    terms.push((i, w));
++                }
+                 Step::Tighten { .. } => return None,
+             }
+         }
+         (!terms.is_empty()).then_some(terms)
+diff --git a/compiler/crates/elab/src/from_typed/linear/graph.rs b/compiler/crates/elab/src/from_typed/linear/graph.rs
+new file mode 100644
+index 0000000..2469e0a
+--- /dev/null
++++ b/compiler/crates/elab/src/from_typed/linear/graph.rs
+@@ -0,0 +1,304 @@
++//! Alternative proof encodings. All candidates still go through has_type.
++use super::*;
++use c::{Tm as Id, TmTree as T, terms::mk};
++
++pub(super) fn live(plan: &Derivation, last: &Row) -> Vec<bool> {
++    let mut live = vec![false; last.id + 1];
++    live[last.id] = true;
++    for i in (0..=last.id).rev() {
++        if !live[i] {
++            continue;
++        }
++        match &plan.steps[i].1 {
++            Step::Sum { left, right } => {
++                live[left.0] = true;
++                live[right.0] = true;
++            }
++            Step::Tighten { source, .. } => live[*source] = true,
++            _ => {}
++        }
++    }
++    if ex::on(ex::LAZY) {
++        ex::hit(ex::LAZY)
++    }
++    live
++}
++
++/// Combine up to a cut. Its output is a named premise of later sections.
++fn sum(
++    p: &Proof<'_>,
++    inputs: &[Input],
++    named: &BTreeMap<usize, Row>,
++    terms: &[(usize, Z)],
++) -> Certificate {
++    if let [(i, k)] = terms {
++        let leaf = match named.get(i) {
++            Some(row) => p.named(row),
++            None => p.fact(&inputs[*i]),
++        };
++        return p.scaled(leaf, k);
++    }
++    let (left, right) = terms.split_at(terms.len() / 2);
++    p.sum(sum(p, inputs, named, left), sum(p, inputs, named, right))
++}
++
++pub(super) fn sections(
++    mut p: Proof<'_>,
++    inputs: &[Input],
++    plan: &Derivation,
++    last: &Row,
++) -> Option<T> {
++    let live = live(plan, last);
++    let mut named = BTreeMap::new();
++    for (i, (row, step)) in plan.steps.iter().enumerate().take(live.len()) {
++        let Step::Tighten { source, divisor } = step else {
++            continue;
++        };
++        if !live[i] {
++            continue;
++        }
++        let mut before = plan.steps[*source].0.clone();
++        let terms = plan.section(&before, true)?;
++        let proof = sum(&p, inputs, &named, &terms);
++        before.id = p.rows.len();
++        p.restate(proof, &before);
++        let mut after = row.clone();
++        after.id = p.rows.len();
++        p.tighten(&before, divisor, &after);
++        named.insert(i, after);
++    }
++    if named.is_empty() {
++        return None;
++    }
++    let terms = plan.section(last, true)?;
++    let body = p.farkas(sum(&p, inputs, &named, &terms));
++    ex::hit(ex::CUT);
++    p.close(body)
++}
++
++fn extend(x: &T, from: &T, edge: &Input, prior: Option<T>) -> T {
++    let mut h = edge.proof.clone();
++    if *from != edge.lhs {
++        h = apps(konst("Nat.lt_le"), [from.clone(), edge.rhs.clone(), h]);
++    }
++    match prior {
++        None => h,
++        Some(pr) => apps(
++            konst("Nat.le_trans"),
++            [x.clone(), from.clone(), edge.rhs.clone(), pr, h],
++        ),
++    }
++}
++
++/// Same breadth-first search in both variants. Eagerly keep prefix proofs,
++/// or keep just predecessor links and emit the winning path afterwards.
++fn path(edges: &[Input], x: &T, y: &T) -> Option<T> {
++    let lazy = ex::on(ex::LAZY);
++    let mut queue = vec![(x, None::<(usize, usize)>, None::<T>)];
++    let mut head = 0;
++    while head < queue.len() {
++        let from = queue[head].0;
++        let strict = succ(from.clone());
++        for (i, edge) in edges.iter().enumerate() {
++            if (edge.lhs != *from && edge.lhs != strict)
++                || queue.iter().any(|(v, _, _)| **v == edge.rhs)
++            {
++                continue;
++            }
++            let proof = (!lazy).then(|| extend(x, from, edge, queue[head].2.clone()));
++            queue.push((&edge.rhs, Some((head, i)), proof));
++            if &edge.rhs == y {
++                if !lazy {
++                    return queue.pop()?.2;
++                }
++                ex::hit(ex::LAZY);
++                let mut chain = vec![];
++                let mut j = queue.len() - 1;
++                while let Some((parent, index)) = queue[j].1 {
++                    chain.push((parent, index));
++                    j = parent;
++                }
++                return chain.into_iter().rev().fold(None, |acc, (parent, index)| {
++                    Some(extend(x, queue[parent].0, &edges[index], acc))
++                });
++            }
++        }
++        head += 1;
++    }
++    None
++}
++
++pub(super) fn candidate(
++    k: &c::kernel::Kernel<'_>,
++    st: &mut Store,
++    l: &[(String, c::LogicalTy)],
++    goal: &T,
++    ids: bool,
++) -> Option<Id> {
++    let ("Nat.le", args) = spine(goal)? else {
++        return None;
++    };
++    let [x, y] = args.as_slice() else { return None };
++    let candidates = super::super::search::facts_in_scope(st, l)
++        .into_iter()
++        .flat_map(|(h, p)| comparisons(&h, &p))
++        .map(|f| f.normal(k, st, l))
++        .collect();
++    let negative = Fact::Le(succ((*y).clone()), (*x).clone(), var("$lin.goal1"));
++    let mut facts: Vec<_> = reach(k, st, l, vec![negative], candidates)
++        .ok()?
++        .into_iter()
++        .map(|f| f.normal(k, st, l))
++        .collect();
++    facts.extend(powers(&facts));
++    let mut subs = vec![];
++    for fact in &facts {
++        let Fact::Le(a, b, _) = fact else { return None };
++        subtractions(a, &mut subs);
++        subtractions(b, &mut subs);
++    }
++    if !subs.is_empty() {
++        return None;
++    }
++    // Keep all original numeric caps. Exclude the negated goal and
++    // synthetic nonnegativity rows from the path.
++    let end = facts.len();
++    let (atoms, inputs, plan, last) = prepare(facts).ok()?;
++    let _timer = ex::Timer::start(0);
++    if ex::on(ex::PATH)
++        && let Some(tree) = path(&inputs[1..end], x, y)
++    {
++        ex::hit(ex::PATH);
++        return Some(c::tree::id(st, &tree));
++    }
++    if !ids || !ex::on(ex::BUILD) || !atoms.numerals.is_empty() {
++        return None;
++    }
++    let terms = plan.weights(&last)?;
++    let result = stored(st, x, y, &atoms, &inputs, &terms)?;
++    ex::hit(ex::BUILD);
++    Some(result)
++}
++
++type Scope = [(T, T)];
++fn bind(st: &mut Store, t: T, scope: &Scope, offset: u32) -> Option<Id> {
++    let t = binding::bind(t, &|u| {
++        if matches!(u,T::Var{x} if x=="$lin.goal1") {
++            return Some(offset + scope.len() as u32);
++        }
++        if trivial(u) {
++            return None;
++        }
++        scope
++            .iter()
++            .position(|(v, _)| v == u)
++            .map(|i| i as u32 + offset)
++    })?;
++    Some(c::tree::id(st, &t))
++}
++
++fn call<const N: usize>(st: &mut Store, name: &str, args: [Id; N]) -> Id {
++    let f = mk::c(st, name, &[]);
++    mk::apps(st, f, args)
++}
++
++struct Stored(Id, [Id; 4]);
++
++/// Leaf normalization still uses the old builder. From there up, the
++/// proof and all coefficient expressions are built as shared nodes.
++struct Builder<'a> {
++    st: &'a mut Store,
++    scope: &'a Scope,
++    inputs: &'a [Input],
++    leaf: Proof<'a>,
++    env: Id,
++    n: Id,
++}
++impl Builder<'_> {
++    fn sum(&mut self, terms: &[(usize, Z)]) -> Option<Stored> {
++        let (env, n) = (self.env, self.n);
++        if let [(i, w)] = terms {
++            let Certificate(proof, values) = self.leaf.fact(&self.inputs[*i]);
++            let mut put = |v| bind(self.st, v, self.scope, 1);
++            let h = put(proof)?;
++            let [c, a, d, b] = values.map(&mut put);
++            let args = [c?, a?, d?, b?];
++            if w.is_one() {
++                return Some(Stored(h, args));
++            }
++            let k = mk::nat(self.st, w);
++            let [c, a, d, b] = args;
++            let proof = call(self.st, "Lin.scale_le", [env, n, k, c, a, d, b, h]);
++            let mut scale = |f, v| call(self.st, f, [k, v]);
++            return Some(Stored(
++                proof,
++                [
++                    scale("Lin.scale", c),
++                    scale("Nat.mul", a),
++                    scale("Lin.scale", d),
++                    scale("Nat.mul", b),
++                ],
++            ));
++        }
++        let (l, r) = terms.split_at(terms.len() / 2);
++        let Stored(p, [c, a, d, b]) = self.sum(l)?;
++        let Stored(q, [e, g, f, h]) = self.sum(r)?;
++        let proof = call(self.st, "Lin.sum", [env, n, c, a, d, b, e, g, f, h, p, q]);
++        let mut add = |f, a, b| call(self.st, f, [a, b]);
++        Some(Stored(
++            proof,
++            [
++                add("Lin.add", c, e),
++                add("Nat.add", a, g),
++                add("Lin.add", d, f),
++                add("Nat.add", b, h),
++            ],
++        ))
++    }
++}
++
++fn stored(
++    st: &mut Store,
++    x: &T,
++    y: &T,
++    atoms: &Atoms,
++    inputs: &[Input],
++    terms: &[(usize, Z)],
++) -> Option<Id> {
++    let entries: Vec<_> = atoms.terms.iter().cloned().enumerate().collect();
++    let shared = share_candidates(atoms);
++    let used = vec![true; shared.len()]; // every atom occurs in the environment
++    let scope = share_order(shared, used);
++    let env = mk::bound(st, 0);
++    let n = mk::nat(st, entries.len());
++    let leaf = Proof {
++        env: c::tree::bound(0),
++        n: entries.len(),
++        prefix: "",
++        rows: vec![],
++    };
++    let Stored(proof, [c, a, d, b]) = Builder {
++        st,
++        scope: &scope,
++        inputs,
++        leaf,
++        env,
++        n,
++    }
++    .sum(terms)?;
++    let yes = c::tree::id(st, &decided(true));
++    let body = call(st, "Lin.farkas", [env, n, c, a, d, b, yes, yes, proof]);
++    let nat = mk::c(st, "Nat", &[]);
++    let ty = mk::pi(st, nat, nat);
++    let value = bind(st, table(&entries, num(0)), &scope, 0)?;
++    let mut out = mk::let_e(st, ty, value, body);
++    for (i, (term, ty)) in scope.iter().enumerate() {
++        let ty = c::tree::id(st, ty);
++        let value = bind(st, term.clone(), &scope[i + 1..], 0)?;
++        out = mk::let_e(st, ty, value, out);
++    }
++    let domain = c::tree::id(st, &le(succ(y.clone()), x.clone()));
++    let lam = mk::lam(st, domain, out);
++    let (x, y) = (c::tree::id(st, x), c::tree::id(st, y));
++    Some(call(st, "Nat.le_of_not_lt", [x, y, lam]))
++}
+diff --git a/compiler/crates/elab/src/from_typed/search.rs b/compiler/crates/elab/src/from_typed/search.rs
+index 57c51cd..ee93da8 100644
+--- a/compiler/crates/elab/src/from_typed/search.rs
++++ b/compiler/crates/elab/src/from_typed/search.rs
+@@ -20,8 +20,9 @@
+ //!   checker rejects it.
+
+ use proverb_core::chapter13 as c;
+ use proverb_core::chapter13::tree::apps;
++use proverb_core::experiment as ex;
+ use proverb_store::terms::Store;
+
+ // The kernel's questions, asked of trees: each term is put in the store
+ // first, and the context `l` is the store's as the checker gave it.
+@@ -60,9 +61,11 @@ pub(super) fn has_type(
+     l: &[(String, c::LogicalTy)],
+     t: &c::TmTree,
+     a: &c::LogicalTy,
+ ) -> bool {
++    let timer = ex::Timer::start(1);
+     let t = c::tree::id(st, t);
++    drop(timer);
+     k.has_type(st, l, &t, a)
+ }
+
+ /// `t` and `u` convert under `l`.
+@@ -240,9 +243,40 @@ impl c::check::Search for FactSearch {
+         t: &c::Tm,
+         a: &c::LogicalTy,
+     ) -> Option<Vec<(u32, c::Tm)>> {
+         let t = c::tree::tree(st, *t);
++        // No later hole can depend on a single explicit fill. Keep its ID
++        // across the candidate check and the hole's own goal check.
++        if ex::on(ex::REUSE) && t.holes().len() == 1 {
++            let mut found = None;
++            super::binding::visit(&t, 0, &mut |u, depth| {
++                if depth == 0
++                    && let c::TmTree::LetE { ty, value, body } = u
++                    && let c::TmTree::Hole { id } = **value
++                    && **body == (c::TmTree::Bound { i: 0 })
++                    && matches!(
++                        super::holes::procedure(id),
++                        Some(proverb_typed::Procedure::Linear)
++                    )
++                {
++                    found = Some((id, ty.clone()));
++                    return true;
++                }
++                false
++            })?;
++            if let Some((id, goal)) = found {
++                let scope = visible(l);
++                let ty = prop(st, &goal);
++                let p = super::linear::prove_id(context.kernel, st, &scope, &goal)?;
++                if !context.kernel.has_type(st, &scope, &p, &ty) {
++                    return None;
++                }
++                ex::hit(ex::REUSE);
++                return Some(vec![(id, p)]);
++            }
++        }
+         let fills = complete_holes(context.kernel, st, &visible(l), &t, a)?;
++        let _timer = ex::Timer::start(1);
+         Some(
+             fills
+                 .into_iter()
+                 .map(|(i, f)| (i, c::tree::id(st, &f)))
+@@ -2341,8 +2375,9 @@ fn forward_step(
+             added.push((p, q));
+         }
+     }
+     let fields = added.len();
++    let mut plans = Vec::new();
+     for (h, t) in &known {
+         let c::TmTree::Pi { domain, body } = t else {
+             continue;
+         };
+@@ -2363,9 +2398,15 @@ fn forward_step(
+         let Some(p) = premise else {
+             continue;
+         };
+         if proof_domain(k, st, l, domain) {
+-            added.push((apps(h.clone(), [p]), q));
++            if ex::on(ex::LAZY) {
++                plans.push((h, p));
++                // Only field proofs can be premises of this round's applications.
++                added.push((c::tree::bound(0), q));
++            } else {
++                added.push((apps(h.clone(), [p]), q));
++            }
+         }
+     }
+     if added.is_empty() {
+         return None;
+@@ -2376,8 +2417,29 @@ fn forward_step(
+         let q = prop(st, q);
+         wider.push((x.clone(), q));
+     }
+     let t = derive(k, st, &wider, a)?;
++    if !plans.is_empty() {
++        ex::hit(ex::LAZY);
++        let mut kept = vec![];
++        let mut binders = vec![];
++        for (i, (name, (proof, q))) in names.into_iter().zip(added).enumerate() {
++            let p = if i < fields {
++                proof
++            } else {
++                // These applications can only mention the original context
++                // or the earlier fields, all of which remain in scope.
++                if !occurs(&c::tree::var(&name), &t) {
++                    continue;
++                }
++                let (h, p) = &plans[i - fields];
++                apps((*h).clone(), [p.clone()])
++            };
++            binders.push(name);
++            kept.push((p, q));
++        }
++        return apply_facts(t, binders, kept);
++    }
+     apply_facts(t, names, added)
+ }
+
+ /// Bind the derived facts as lambda arguments. Each fact may refer to
