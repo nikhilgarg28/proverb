@@ -1,16 +1,26 @@
 pub extern fn bench(n: u32) -> u32 {
-    if n > 46 { return 4294967295; }
+    if n > 46 {
+        return 4294967295;
+    }
     let mut remaining = n >> 1;
     let mut a = 0u32;
     let mut b = 1u32;
     while remaining > 0 {
         let (next_a, over_a) = a.overflowing_add(b);
-        if over_a { return 4294967295; }
+        if over_a {
+            return 4294967295;
+        }
         a = next_a;
         let (next_b, over_b) = b.overflowing_add(a);
-        if over_b { return 4294967295; }
+        if over_b {
+            return 4294967295;
+        }
         b = next_b;
         remaining -= 1;
     }
-    if (n & 1) == 0 { a } else { b }
+    if (n & 1) == 0 {
+        a
+    } else {
+        b
+    }
 }

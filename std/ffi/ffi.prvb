@@ -9,24 +9,34 @@
 
 #[attr(Lang { item: "c.char" })]
 pub type c_char = i8;
+
 #[attr(Lang { item: "c.schar" })]
 pub type c_schar = i8;
+
 #[attr(Lang { item: "c.uchar" })]
 pub type c_uchar = u8;
+
 #[attr(Lang { item: "c.short" })]
 pub type c_short = i16;
+
 #[attr(Lang { item: "c.ushort" })]
 pub type c_ushort = u16;
+
 #[attr(Lang { item: "c.int" })]
 pub type c_int = i32;
+
 #[attr(Lang { item: "c.uint" })]
 pub type c_uint = u32;
+
 #[attr(Lang { item: "c.long" })]
 pub type c_long = i64;
+
 #[attr(Lang { item: "c.ulong" })]
 pub type c_ulong = u64;
+
 #[attr(Lang { item: "c.longlong" })]
 pub type c_longlong = i64;
+
 #[attr(Lang { item: "c.ulonglong" })]
 pub type c_ulonglong = u64;
 

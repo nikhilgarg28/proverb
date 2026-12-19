@@ -15,13 +15,28 @@ use std::perm::Fungible;
 #[attr(Lang { item: "iterator" })]
 pub trait Iterator {
     type Item;
+
     type Needs: Fungible;
-    logic fn step(before: ModelOf<Self>, item: ModelOf<Option<Self::Item>>, after: ModelOf<Self>) -> Prop;
+
+    logic fn step(
+        before: ModelOf<Self>,
+        item: ModelOf<Option<Self::Item>>,
+        after: ModelOf<Self>,
+    ) -> Prop;
+
     logic fn within(origin: ModelOf<Self>, now: ModelOf<Self>) -> Prop;
+
     logic fn within_start(o: ModelOf<Self>) -> @(Self::within(o, o));
-    logic fn within_step(o: ModelOf<Self>, b: ModelOf<Self>, item: ModelOf<Option<Self::Item>>,
-        a: ModelOf<Self>, w: @(Self::within(o, b)), s: @(Self::step(b, item, a)))
-        -> @(Self::within(o, a));
+
+    logic fn within_step(
+        o: ModelOf<Self>,
+        b: ModelOf<Self>,
+        item: ModelOf<Option<Self::Item>>,
+        a: ModelOf<Self>,
+        w: @(Self::within(o, b)),
+        s: @(Self::step(b, item, a)),
+    ) -> @(Self::within(o, a));
+
     fn next(&mut self) -> (item: Option<Self::Item>)
         needs(&Self::Needs)
         gives(@(Self::step(self, item, final!(self))));
@@ -30,5 +45,6 @@ pub trait Iterator {
 #[attr(Lang { item: "consume" })]
 pub trait Consume {
     type IntoIter: Iterator;
+
     fn into_iter(self) -> Self::IntoIter;
 }

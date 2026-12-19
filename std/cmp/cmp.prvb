@@ -14,11 +14,11 @@ pub enum Ordering {
 // 0037). `ne` is provided and is not overridden.
 #[attr(Lang { item: "cmp.partial_eq" })]
 pub trait PartialEq: Model where ModelOf<Self>: PartialEquiv {
-    fn eq(&self, other: &Self) -> (r: bool)
-        gives(@(r <==> self == other));
-    fn ne(&self, other: &Self) -> (r: bool)
-        gives(@(r <==> !(self == other)))
-    { !self.eq(&other) }
+    fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other));
+
+    fn ne(&self, other: &Self) -> (r: bool) gives(@(r <==> !(self == other))) {
+        !self.eq(&other)
+    }
 }
 
 #[attr(Lang { item: "cmp.eq" })]
@@ -31,24 +31,49 @@ pub trait Eq: PartialEq where ModelOf<Self>: Equiv {}
 #[attr(Lang { item: "cmp.partial_ord" })]
 pub trait PartialOrd: PartialEq {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>);
+
     fn lt(&self, other: &Self) -> bool {
-        match self.partial_cmp(&other) { Some(Ordering::Less) => true, _ => false }
+        match self.partial_cmp(&other) {
+            Some(Ordering::Less) => true,
+            _ => false,
+        }
     }
+
     fn le(&self, other: &Self) -> bool {
-        match self.partial_cmp(&other) { Some(Ordering::Less) => true, Some(Ordering::Equal) => true, _ => false }
+        match self.partial_cmp(&other) {
+            Some(Ordering::Less) => true,
+            Some(Ordering::Equal) => true,
+            _ => false,
+        }
     }
+
     fn gt(&self, other: &Self) -> bool {
-        match self.partial_cmp(&other) { Some(Ordering::Greater) => true, _ => false }
+        match self.partial_cmp(&other) {
+            Some(Ordering::Greater) => true,
+            _ => false,
+        }
     }
+
     fn ge(&self, other: &Self) -> bool {
-        match self.partial_cmp(&other) { Some(Ordering::Greater) => true, Some(Ordering::Equal) => true, _ => false }
+        match self.partial_cmp(&other) {
+            Some(Ordering::Greater) => true,
+            Some(Ordering::Equal) => true,
+            _ => false,
+        }
     }
 }
 
 #[attr(Lang { item: "cmp.ord" })]
 pub trait Ord: Eq {
     fn cmp(&self, other: &Self) -> (r: Ordering)
-        gives(@(match r { Ordering::Equal => self == other, _ => !(self == other) }));
+        gives(
+            @(
+                match r {
+                    Ordering::Equal => self == other,
+                    _ => !(self == other),
+                }
+            ),
+        );
 }
 
 // `bool` and `char` implement the comparison traits, so generic code with
@@ -56,53 +81,83 @@ pub trait Ord: Eq {
 // impls are in `prim`). Each body is the primitive comparison. `false` is
 // less than `true`, and a `char` orders by its scalar value.
 impl PartialEq for bool {
-    fn eq(&self, other: &Self) -> (r: bool)
-        gives(@(r <==> self == other))
-    { self == other }
+    fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
+        self == other
+    }
 }
 
 impl Eq for bool {}
 
 impl PartialOrd for bool {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
-        if self == other { Some(Ordering::Equal) }
-        else if other { Some(Ordering::Less) }
-        else { Some(Ordering::Greater) }
+        if self == other {
+            Some(Ordering::Equal)
+        } else if other {
+            Some(Ordering::Less)
+        } else {
+            Some(Ordering::Greater)
+        }
     }
 }
 
 impl Ord for bool {
     fn cmp(&self, other: &Self) -> (r: Ordering)
-        gives(@(match r { Ordering::Equal => self == other, _ => !(self == other) }))
+        gives(
+            @(
+                match r {
+                    Ordering::Equal => self == other,
+                    _ => !(self == other),
+                }
+            ),
+        )
     {
-        if self == other { Ordering::Equal }
-        else if other { Ordering::Less }
-        else { Ordering::Greater }
+        if self == other {
+            Ordering::Equal
+        } else if other {
+            Ordering::Less
+        } else {
+            Ordering::Greater
+        }
     }
 }
 
 impl PartialEq for char {
-    fn eq(&self, other: &Self) -> (r: bool)
-        gives(@(r <==> self == other))
-    { self == other }
+    fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
+        self == other
+    }
 }
 
 impl Eq for char {}
 
 impl PartialOrd for char {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
-        if self < other { Some(Ordering::Less) }
-        else if self == other { Some(Ordering::Equal) }
-        else { Some(Ordering::Greater) }
+        if self < other {
+            Some(Ordering::Less)
+        } else if self == other {
+            Some(Ordering::Equal)
+        } else {
+            Some(Ordering::Greater)
+        }
     }
 }
 
 impl Ord for char {
     fn cmp(&self, other: &Self) -> (r: Ordering)
-        gives(@(match r { Ordering::Equal => self == other, _ => !(self == other) }))
+        gives(
+            @(
+                match r {
+                    Ordering::Equal => self == other,
+                    _ => !(self == other),
+                }
+            ),
+        )
     {
-        if self < other { Ordering::Less }
-        else if self == other { Ordering::Equal }
-        else { Ordering::Greater }
+        if self < other {
+            Ordering::Less
+        } else if self == other {
+            Ordering::Equal
+        } else {
+            Ordering::Greater
+        }
     }
 }
