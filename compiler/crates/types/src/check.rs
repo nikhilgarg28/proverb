@@ -7313,6 +7313,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return self.error_ty();
         };
         let receiver = self.lower(*receiver);
+        let receiver = self.projections_resolved(receiver);
         let Some(arguments) =
             self.trait_arguments(*trait_path, last_args(*trait_path), &tr.generics)
         else {

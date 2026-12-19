@@ -2079,9 +2079,12 @@ partial def shapeOf (L : List (String × KTy)) (bound : List (Option Shape) := [
     match bound.reverse[i]? with
     | some (some s) => pure (s.lift (i + 1) 0)
     | _ => throw "a bound variable that is not a described runtime value"
+  -- a variable of a snapshot type, written as the type or as the term
+  -- `shapeTy s` naming it (`types.logical.snapshot`)
   | .var x =>
     match L.lookup x with
     | some (.snap s) | some (.defined (.snap s) _) => pure s
+    | some (.ty (.shapeTy s)) | some (.defined (.ty (.shapeTy s)) _) => pure s
     | _ => throw s!"{x} is not a described runtime value"
   -- a field read as a struct or enum; one whose snapshot names the
   -- fields before it is not

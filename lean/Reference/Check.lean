@@ -596,7 +596,7 @@ def scalarModel (t : Ty) : B Ty := do
   | _ => return t
 
 /-- The member of a logical operator trait that its operator calls. -/
-def operatorMember : String → Option String
+def logicOperatorMember : String → Option String
   | "logic.partial_equiv" => some "equiv"
   | "logic.sum" => some "sum"
   | "logic.difference" => some "difference"
@@ -622,7 +622,7 @@ def logicMember (n : Nat) (item : String) (operands : List Ty) : B (Option Ty) :
   let w := (← read).w
   let some key := w.lang.get? item | return none
   let some members := w.traitMembers[key]? | return none
-  let some member := operatorMember item | return none
+  let some member := logicOperatorMember item | return none
   let some fid := members.find? (fun fid => w.fns[fid]!.name == member) | return none
   let f := w.fns[fid]!
   if f.params.size != operands.length then return none
@@ -4675,8 +4675,15 @@ private def hasTypedDeedPort (s : FnSig) : Bool :=
     | ty => isToken ty
 
 /-- A type's outermost constructor, as `logic.unfold.context` compares
-them: none for a parameter or a projection. -/
-def unfoldHead : Ty → Option String
+them: none for a parameter or a projection. `ModelOf<S<..>>` for a runtime
+struct or enum with its structural model is that model's own constructor
+(`types.logical.model`, RFC 0044 T6); a replaced model is a projection. -/
+def unfoldHead (w : World) (t : Ty) : Option String :=
+  match structuralSource w t with
+  | some (.adt k _) => some ("model " ++ k)
+  | _ => unfoldHeadOf t
+where
+  unfoldHeadOf : Ty → Option String
   | .adt k _ => some ("adt " ++ k)
   | .tuple ts => some s!"tuple {ts.length}"
   | .array .. => some "array"
@@ -4711,11 +4718,11 @@ def unfoldAccess (w : World) (s : FnSig) (c : Nat) (callee : FnSig) : B Unit := 
       let receiver ← match callee.bounds[0]? with
         | some b => some <$> zonk (b.receiver.subst args)
         | none => pure none
-      match receiver.bind unfoldHead with
+      match receiver.bind (unfoldHead w) with
       | none => report "P0250" c; pure none
       | some head =>
         match w.instances.find? (fun i => i.application.key == tr &&
-            unfoldHead i.application.receiver == some head) with
+            unfoldHead w i.application.receiver == some head) with
         | none => pure none
         | some inst =>
           let src := w.files[inst.file]!.src
@@ -4725,9 +4732,9 @@ def unfoldAccess (w : World) (s : FnSig) (c : Nat) (callee : FnSig) : B Unit := 
             | none => false
           if !supplied then report "P0250" c; pure none
           else pure (some (some head, inst.file))
-    | none, some t => pure (some (unfoldHead t, callee.file))
+    | none, some t => pure (some (unfoldHead w t, callee.file))
   let some (head, file) := impl? | return
-  let mine := if s.traitOwner.isNone then s.owner.bind unfoldHead else none
+  let mine := if s.traitOwner.isNone then s.owner.bind (unfoldHead w) else none
   if !(head.isSome && mine == head) then report "P0250" c
   else if !inModuleOf w file here then report "P0250" c
 

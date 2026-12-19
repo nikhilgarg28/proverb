@@ -1,0 +1,19 @@
+//~ question: Is a recursive call through an inner match's field structural when it passes the parameter an enclosing match refined unchanged?
+//~ spec: logic.fn.total.nested
+//~ rfc: 0031
+
+#[derive(Logical)]
+enum L { Nil, Cons(Nat, L) }
+
+// `a`'s head once for each element of `b`
+logic fn h(a: L, b: L) -> Nat {
+    match a {
+        L::Nil => 0,
+        L::Cons(x, _) => match b {
+            L::Nil => 0,
+            L::Cons(_, ys) => x + h(a, ys),
+        },
+    }
+}
+
+fn main() {}
