@@ -541,6 +541,34 @@ pub struct Sigs {
 }
 
 impl Sigs {
+    /// Resolution certifies that the moved file contains functions only.
+    /// All other signature columns are indexed by nodes or declarations.
+    pub(crate) fn project_positions(
+        &mut self,
+        change: proverb_resolve::Displacement,
+    ) -> Option<()> {
+        for f in self.fns.clients_mut() {
+            if f.file == change.file() {
+                f.name_span = change.project(f.name_span)?;
+                if let Some(span) = &mut f.ret_span {
+                    *span = change.project(*span)?;
+                }
+                for p in &mut f.params {
+                    p.span = change.project(p.span)?;
+                }
+                for n in &mut f.needs {
+                    n.span = change.project(n.span)?;
+                }
+            }
+            for filled in &mut f.filled {
+                if filled.file == change.file() {
+                    filled.at = change.project(filled.at)?;
+                }
+            }
+        }
+        Some(())
+    }
+
     /// Save only the columns of a portable file shard. In particular,
     /// never pin the revision's short-head index or derived lookup tables.
     pub(crate) fn for_replay(&self) -> Self {
