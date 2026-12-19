@@ -404,6 +404,9 @@ pub struct AssocValue {
     pub value: TyId,
 }
 
+/// A bound's trait and what meets it, none where that is structural.
+pub type TraitMet = (PathId, Option<ImplRef>);
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ImplDecl {
     pub type_params: Vec<TyParam>,
@@ -433,7 +436,7 @@ pub struct ImplDecl {
     /// trait's order, none where what meets it is structural (a permission
     /// class, say) and has no evidence (`core.check.evidence`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub assoc_impls: Vec<(String, Vec<(PathId, Option<ImplRef>)>)>,
+    pub assoc_impls: Vec<(String, Vec<TraitMet>)>,
     pub r#trait: Option<TraitRef>,
     pub self_ty: TyId,
     pub assoc_tys: Vec<(String, TyId)>,

@@ -886,19 +886,16 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     /// The witness checks a construction of the trait value type `t`
     /// shares with the step that hides a permission (`core.any.construct`,
     /// `core.any.witness`).
-    fn witnesses_ok(
+    /// `core.check.evidence` for a trait value: one piece of evidence for
+    /// each bound of each binder, which proves it at the binder's witness.
+    fn evidence_ok(
         &mut self,
-        s: &State,
-        t: &Ty,
         binders: &[super::AnyBinder],
-        ls: &[LogicalTy],
         cs: &[Ty],
         ts: &[Tm],
         evs: &[super::Ev],
     ) -> Chk<()> {
         let k = self.k;
-        // one piece of evidence for each bound of each binder, which proves
-        // it at the binder's witness (`core.check.evidence`)
         let mut bs = vec![];
         for (b, c) in binders.iter().zip(cs) {
             for bound in super::any::bounds_at(self.st, cs, ts, &b.0) {
@@ -917,6 +914,19 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             Rule::CheckEvidence,
             "the evidence for a witness's bound does not prove it"
         );
+        Ok(())
+    }
+
+    fn witnesses_ok(
+        &mut self,
+        s: &State,
+        t: &Ty,
+        binders: &[super::AnyBinder],
+        ls: &[LogicalTy],
+        cs: &[Ty],
+        ts: &[Tm],
+    ) -> Chk<()> {
+        let k = self.k;
         need!(
             binders.iter().zip(cs).all(|(b, c)| b.1 || !k.linear(c)),
             Rule::AnyConstruct,
@@ -3113,7 +3123,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     Rule::AnyConstruct,
                     "the value is not of the body's type at the witnesses"
                 );
-                self.witnesses_ok(s, t, binders, ls, cs, ts, evs)?;
+                self.evidence_ok(binders, cs, ts, evs)?;
+                self.witnesses_ok(s, t, binders, ls, cs, ts)?;
                 let x = self.fresh(&s1)?;
                 let snap = k.snap(self.st, t);
                 Ok((t.clone(), var(self.st, &x), s1.add_logic([(x, snap)])))

@@ -1052,6 +1052,9 @@ pub(crate) fn where_evidence(
         .collect()
 }
 
+/// A bound's trait and what meets it, `None` where it is not met.
+pub(crate) type AssocMet = (ItemId, Option<crate::check::CallImpl>);
+
 /// What meets each bound the trait an implementation implements declares
 /// on each of its associated types, at the type the implementation gives
 /// it, under its bounds: the implementation carries that evidence
@@ -1062,7 +1065,7 @@ pub(crate) fn assoc_evidence(
     sigs: &Sigs,
     store: &mut crate::ty::Types<'_>,
     id: crate::items::ImplId,
-) -> Vec<(String, Vec<(ItemId, Option<crate::check::CallImpl>)>)> {
+) -> Vec<(String, Vec<AssocMet>)> {
     let imp = &sigs.impls[id.0 as usize];
     let Some(app) = imp.application() else {
         return Vec::new();
