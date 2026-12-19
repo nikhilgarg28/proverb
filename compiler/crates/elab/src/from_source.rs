@@ -957,8 +957,8 @@ mod tests {
     #[test]
     fn destruct_uses_the_defining_scope_of_the_body() {
         let (mut st, mut p) = checked_example(
-            "#[derive(!Discard)] struct Ticket { pub id: u32 }
-            fn redeem(t: Ticket) -> u32 { let Ticket { id } = t; id }",
+            "#[derive(!Discard)] struct Ticket {}
+            fn redeem(t: Ticket) { let Ticket {} = t; }",
         )
         .unwrap();
         let scope = p

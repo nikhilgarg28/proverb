@@ -26,7 +26,9 @@ generic function separately from the module that defined its body.
 Use a linear struct with one private plain field. Hold the statement,
 type and ownership fixed. Accept inside the defining module and reject
 in an unrelated module with `perm.struct`. Repeat with an accessible
-field in a visible type and with a public field in an inaccessible type.
+field in a visible type and with a private empty linear type. The latter
+isolates type visibility because no fields impose a seal. Source rule
+P0106 already rejects a field more visible than its type.
 Check that leaving a value open still preserves the enclosing obligation.
 Compare both checkers on serialized inputs, including a missing module
 and a reference to an unknown module.
