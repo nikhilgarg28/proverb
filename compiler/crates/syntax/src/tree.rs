@@ -365,9 +365,22 @@ impl Tree {
     /// Project the direct declarations of a source or inline module.
     /// Module declarations are handled by the loader before name resolution.
     pub fn module_items(&self, node: Node<'_>) -> Tree {
+        // A physical leaf module is already the projection. Keeping the
+        // parsed allocation also preserves the parent of a body splice
+        // when the loader has to rediscover a multi-file package.
+        if node.index() == 0
+            && node.kind() == Kind::File
+            && node
+                .children()
+                .all(|n| !n.is_token() && !n.kind().is_module_declaration())
+        {
+            return node.tree.clone();
+        }
         let mut elems = vec![Elem {
             kind: Kind::File,
-            ..*node.elem()
+            start: node.span().start,
+            end: node.span().end,
+            next: 0,
         }];
         for item in node
             .children()
