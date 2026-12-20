@@ -1602,7 +1602,25 @@ fn solve_reporting(
     // join point keeps of a listed place's value (`elab.join.common`):
     // the goal and the facts are compared with each `t` replaced by its
     // `u`, the written rewrites first
-    let written = rewrites(st, l);
+    // read as the goal is: through the definitions it names, a written
+    // record's fields as their values
+    let read = |t: &c::TmTree| {
+        let t = read_through(&defs, t);
+        if has_record_field(&t) {
+            record_fields(&t)
+        } else {
+            t
+        }
+    };
+    let written: Vec<Equation> = rewrites(st, l)
+        .into_iter()
+        .map(|e| Equation {
+            call: read(&e.call),
+            to: read(&e.to),
+            ty: read(&e.ty),
+            h: e.h,
+        })
+        .collect();
     let joined = join_values(st, l, a);
     if !joined.is_empty() {
         let eqs: Vec<Equation> = written.iter().cloned().chain(joined).collect();
