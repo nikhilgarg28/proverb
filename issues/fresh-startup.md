@@ -311,3 +311,9 @@ regression. New language features are outside these gates.
   saved 8 MiB private dirty and median image setup went from 3.89 to
   1.14 ms. At 10K fresh Jitter took 47.58 ms with 13.26 ms startup.
   Next prioritize initialization and the two semantic projections.
+- M27 moves pending standard library diagnostics out of live package
+  interfaces. Across [200 pairs](compile-time-log.md#m27--look-up-pending-declarations-on-binding-failure)
+  interface work fell from 1.60 to 0.03 ms for Jitter. Fresh first
+  result was 47.55 ms. The wait for the execution image grew. Measure
+  factory acquisition separately from template preparation before
+  advancing more work into the startup interval.

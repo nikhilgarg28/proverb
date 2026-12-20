@@ -136,8 +136,7 @@ pub struct Loaded {
 /// Source locations, test registration and artifact context remain
 /// available while checking mutates the program and its term store.
 pub struct Metadata {
-    /// Source declarations with a pending body, keyed by Core path.
-    pub pending_std: std::collections::HashMap<String, (usize, Span)>,
+    pending_std: PendingStd,
     pub files: Vec<SourceFile>,
     pub declarations: std::sync::Arc<DeclarationIndex>,
     pub tests: Vec<crate::testing::Test>,
@@ -145,6 +144,54 @@ pub struct Metadata {
     pub cache: Option<crate::cache::TargetCache>,
     pub frontend_key: Option<[u8; 32]>,
 }
+/// Only a missing runtime binding needs a pending declaration's span.
+/// Live sessions already retain the resolution snapshot. One-shot builds
+/// instead release the tables before codegen and keep just the locations.
+#[derive(Default)]
+enum PendingStd {
+    #[default]
+    None,
+    Owned(std::collections::HashMap<String, (usize, Span)>),
+    Live(
+        std::sync::Arc<proverb_resolve::Resolved>,
+        std::sync::Arc<proverb_types::items::Sigs>,
+    ),
+}
+
+fn pending_declarations<'a>(
+    resolved: &'a proverb_resolve::Resolved,
+    sigs: &'a proverb_types::items::Sigs,
+) -> impl Iterator<Item = (String, (usize, Span))> + 'a {
+    sigs.fns.iter().enumerate().filter_map(move |(i, f)| {
+        let file = resolved.world.file(f.file);
+        (resolved.world.in_std(file.module)
+            && file
+                .parsed
+                .tree
+                .node(f.node)
+                .child(proverb_syntax::Kind::Block)
+                .is_some_and(proverb_resolve::to_come))
+        .then(|| {
+            (
+                proverb_types::typed_out::fn_path(resolved, sigs, proverb_types::FnId(i as u32)),
+                (f.file.0 as usize, f.name_span),
+            )
+        })
+    })
+}
+
+impl Metadata {
+    pub(super) fn pending_location(&self, path: &str) -> Option<(usize, Span)> {
+        match &self.pending_std {
+            PendingStd::None => None,
+            PendingStd::Owned(index) => index.get(path).copied(),
+            PendingStd::Live(resolved, sigs) => pending_declarations(resolved, sigs)
+                .filter_map(|(name, location)| (name == path).then_some(location))
+                .last(),
+        }
+    }
+}
+
 impl From<proverb_elab::diagnostics::Failure> for Failure {
     fn from(error: proverb_elab::diagnostics::Failure) -> Self {
         Failure::new(error.code, error.message, error.help)
@@ -245,12 +292,10 @@ struct PackageInterface {
     foreign: proverb_erase::chapter13::Foreign,
     main: Option<String>,
     start: Option<String>,
-    pending_std: std::collections::HashMap<String, (usize, Span)>,
 }
 
 struct InterfaceRevision {
     target: proverb_target::Target,
-    executable: bool,
     version: proverb_types::ExportVersion,
     interface: PackageInterface,
 }
@@ -259,7 +304,6 @@ fn package_interface(
     resolved: &proverb_resolve::Resolved,
     checked: &proverb_types::Checked,
     options: &Options,
-    executable: bool,
 ) -> Result<PackageInterface> {
     let unbound_import = referenced_import(resolved);
     let (headers, errors) = proverb_c_headers::probes(resolved, &checked.sigs, options.target.c);
@@ -279,29 +323,6 @@ fn package_interface(
         .lang_item("start")
         .and_then(|item| checked.sigs.fn_of_item.get(&item))
         .map(|&id| proverb_types::typed_out::fn_path(resolved, &checked.sigs, id));
-    // Keep pending declarations separate from trusted bindings. Only
-    // executable preparation knows which instances need a runtime body.
-    let mut pending_std = std::collections::HashMap::new();
-    if executable {
-        for (i, f) in checked.sigs.fns.iter().enumerate() {
-            let file = resolved.world.file(f.file);
-            if resolved.world.in_std(file.module)
-                && file
-                    .parsed
-                    .tree
-                    .node(f.node)
-                    .child(proverb_syntax::Kind::Block)
-                    .is_some_and(proverb_resolve::to_come)
-            {
-                let name = proverb_types::typed_out::fn_path(
-                    resolved,
-                    &checked.sigs,
-                    proverb_types::FnId(i as u32),
-                );
-                pending_std.insert(name, (f.file.0 as usize, f.name_span));
-            }
-        }
-    }
     Ok(PackageInterface {
         unbound_import,
         headers,
@@ -309,7 +330,6 @@ fn package_interface(
         foreign,
         main,
         start,
-        pending_std,
     })
 }
 
@@ -1626,13 +1646,21 @@ pub fn load_in(
         vec![]
     };
     let executable = options.mode != crate::build_options::Mode::Check || options.test_build;
+    let pending_std = if !executable {
+        PendingStd::None
+    } else if session.is_some() {
+        PendingStd::Live(resolved.clone(), checked.sigs.clone())
+    } else {
+        PendingStd::Owned(timings.measure("pending-declarations", || {
+            pending_declarations(&resolved, &checked.sigs).collect()
+        }))
+    };
     let interface_slot = session.as_mut().map(|(_, state)| &mut state.interface);
     let previous = interface_slot
         .as_deref()
         .and_then(Option::as_ref)
         .filter(|old| {
             old.target == options.target
-                && old.executable == executable
                 && !options.verify_incremental
                 && (checked.retains_positions(&old.version)
                     || (old.interface.unbound_import.is_none()
@@ -1646,7 +1674,7 @@ pub fn load_in(
         old.interface.clone()
     } else {
         timings.measure("package-interface", || {
-            package_interface(&resolved, &checked, options, executable)
+            package_interface(&resolved, &checked, options)
         })?
     };
     if let Some(slot) = interface_slot {
@@ -1660,7 +1688,6 @@ pub fn load_in(
         *slot = interface.headers.is_empty().then(|| InterfaceRevision {
             version: checked.export_version(),
             target: options.target,
-            executable,
             interface: interface.clone(),
         });
     }
@@ -1671,7 +1698,6 @@ pub fn load_in(
         foreign,
         main,
         start,
-        pending_std,
     } = interface;
     let width = options.target.pointer_width.bits();
     // An override was resolved and type checked together with the

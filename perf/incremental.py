@@ -94,6 +94,9 @@ def check_timeline(row):
         span = lane["end_ns"] - lane["start_ns"]
         if not 0 <= lane["overlap_ns"] <= span:
             raise RuntimeError(f"invalid sibling frontend interval {lane}")
+    # Executing a checked test should never enumerate pending standard
+    # declarations to prepare a possible missing-binding diagnostic.
+    records(row, "pending-declarations", 0)
     phases = row["phases_ms"]
     required = {"request", "manifest", "production-load", "test-load",
                 "test-check", "children", "runner-finish", "report", "cleanup", "summary"}

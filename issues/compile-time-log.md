@@ -5227,3 +5227,92 @@ Keep AOT tails and cold throughput open. With the same small-only
 storage constraint, xtask checking from the previous control went
 from 129.68 / 98.82 to 109.83 / 98.81 ms serial / parallel and
 erasure from 5.19 / 3.83 to 4.19 / 2.00 ms.
+
+### M27 — Look up pending declarations on binding failure
+
+A missing runtime binding needs the exact source location of a pending
+standard library declaration. The test interface was scanning every
+library function and formatting paths for all pending declarations on
+each fresh executable build. It also cloned that index on live edits.
+Keep the resolution and signature snapshots for the lifetime of live
+request metadata. Only search them after a missing binding. The search
+keeps last-match behavior and strips generic arguments as before.
+One-shot builds still discard the full frontend tables before codegen
+and keep a compact index. Move that work out of package-interface timing
+into `pending-declarations`. Live requests must never run that stage.
+A regression alternates a call to an unimplemented primitive between
+unreachable and reachable and checks the diagnostic and recovery.
+
+Two scheduling probes preceded this change. In 45 paired 10K edits,
+passing source pages, type candidates and the finite generic graph to
+a concurrent frontend as each became available cut median production
+load through test load from 15.31 to 14.13 ms Jitter. Median paired
+first result worsened by 1.74 ms. In another 45 pairs, starting the
+blank worker before restoring the compiler improved paired first
+result by 2.74 ms but raised median initialization from 13.54 to
+16.08 ms. Neither experiment is in the candidate below.
+
+Compare c4123ad42 on CPUs 0–3 with the same prepared sysroot and warm
+OS cache. Release, two jobs, Gravel, two modules, explicit method edits,
+alternating order within pairs. Repeat 10K with a host probe on CPU 4.
+Times are median / p95 ms. Exit is additional time after completion,
+once per session on warm runs.
+
+| Functions | Runner | Run | Edits | Initialization | First result | Completion | Exit |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 100 | AOT | baseline | 8 | 14.69 / 20.00 | 67.80 / 73.79 | 69.18 / 75.37 | 5.84 / 8.83 |
+| 100 | AOT | candidate | 8 | 13.56 / 15.51 | 62.76 / 67.79 | 64.90 / 69.27 | 6.73 / 7.67 |
+| 100 | Jitter | baseline | 8 | 14.96 / 17.74 | 47.67 / 177.46 | 49.16 / 186.63 | 5.20 / 23.82 |
+| 100 | Jitter | candidate | 8 | 14.84 / 19.60 | 48.05 / 64.90 | 49.35 / 66.35 | 5.82 / 7.47 |
+| 10,000 | AOT | baseline | 100 | 12.86 / 19.94 | 64.63 / 99.20 | 66.26 / 100.79 | 6.18 / 12.84 |
+| 10,000 | AOT | candidate | 100 | 13.46 / 19.52 | 62.27 / 84.41 | 63.70 / 85.97 | 6.05 / 10.76 |
+| 10,000 | Jitter | baseline | 100 | 13.60 / 20.39 | 49.15 / 81.42 | 50.76 / 81.96 | 6.63 / 10.77 |
+| 10,000 | Jitter | candidate | 100 | 13.64 / 18.91 | 48.53 / 66.40 | 49.88 / 67.84 | 6.82 / 11.15 |
+| 10,000 | AOT | baseline repeat | 100 | 13.48 / 19.30 | 67.01 / 122.06 | 69.14 / 123.32 | 6.39 / 11.95 |
+| 10,000 | AOT | candidate repeat | 100 | 13.51 / 18.97 | 66.35 / 79.57 | 68.30 / 84.12 | 6.26 / 11.49 |
+| 10,000 | Jitter | baseline repeat | 100 | 13.56 / 18.78 | 47.72 / 76.24 | 48.94 / 77.48 | 5.94 / 11.21 |
+| 10,000 | Jitter | candidate repeat | 100 | 12.82 / 20.26 | 45.64 / 66.54 | 46.95 / 68.31 | 5.79 / 13.28 |
+| 100,000 | AOT | baseline | 8 | 12.33 / 17.19 | 62.55 / 69.21 | 64.16 / 70.61 | 5.30 / 6.69 |
+| 100,000 | AOT | candidate | 8 | 11.62 / 15.04 | 60.36 / 76.95 | 61.71 / 78.37 | 5.45 / 6.64 |
+| 100,000 | Jitter | baseline | 8 | 13.40 / 19.86 | 49.31 / 54.97 | 50.65 / 56.13 | 6.94 / 8.66 |
+| 100,000 | Jitter | candidate | 8 | 12.64 / 29.76 | 49.21 / 514.64 | 50.36 / 515.80 | 5.93 / 16.68 |
+| 100 | AOT | baseline warm | 30 | — | 31.89 / 48.01 | 33.25 / 49.21 | 11.72 |
+| 100 | AOT | candidate warm | 30 | — | 31.06 / 51.96 | 32.33 / 53.09 | 20.07 |
+| 100 | Jitter | baseline warm | 30 | — | 6.90 / 10.31 | 8.05 / 11.52 | 11.88 |
+| 100 | Jitter | candidate warm | 30 | — | 6.92 / 11.05 | 8.04 / 14.62 | 9.92 |
+| 10,000 | AOT | baseline warm | 30 | — | 43.00 / 56.96 | 44.43 / 58.63 | 185.57 |
+| 10,000 | AOT | candidate warm | 30 | — | 44.14 / 273.28 | 45.57 / 274.98 | 233.31 |
+| 10,000 | Jitter | baseline warm | 30 | — | 6.67 / 13.92 | 7.82 / 14.86 | 171.00 |
+| 10,000 | Jitter | candidate warm | 30 | — | 7.41 / 17.30 | 8.56 / 18.48 | 191.69 |
+| 10,000 | AOT | baseline repeat warm | 60 | — | 38.15 / 45.10 | 39.42 / 46.34 | 208.03 |
+| 10,000 | AOT | candidate repeat warm | 60 | — | 37.64 / 47.79 | 38.96 / 48.92 | 164.42 |
+| 10,000 | Jitter | baseline repeat warm | 60 | — | 8.08 / 11.72 | 9.26 / 12.88 | 194.57 |
+| 10,000 | Jitter | candidate repeat warm | 60 | — | 7.59 / 9.90 | 8.75 / 11.09 | 172.44 |
+
+Across the two 10K trials median combined package-interface work
+went from 1.484 to 0.031 ms AOT and 1.598 to 0.034 ms Jitter.
+Median exposed test load fell from 3.51 to 1.86 and 5.49 to
+3.87 ms respectively. Jitter image preparation after service startup
+rose from 1.12 to 1.89 ms. This includes any remaining wait for
+the blank worker. Median counts stayed at 32 / 38 reads AOT / Jitter
+and 61,026 pinned bytes.
+
+Over 200 pairs per runner median / p95 first result went from
+66.11 / 114.95 to 64.93 / 82.68 ms AOT and 48.32 / 81.42 to
+47.55 / 66.54 Jitter. Median paired differences were −2.34 ms and
+−1.58 ms. Through exit went from 74.35 / 133.38 to 73.39 / 91.94
+and 56.20 / 90.23 to 55.70 / 76.30 ms. Process-tree CPU went from
+95.10 / 167.37 to 94.17 / 117.00 and 96.53 / 136.14 to 95.30 /
+133.44 ms. Initialization remained above 10 ms.
+
+The worst 100K Jitter sample took 515 ms, including 239 ms of test
+typing. Gravel recorded 108 ms aggregate response time across
+46 reads. These times can overlap. Keep the tail open. Six alternating
+cold pairs gave 1925 to 1958 ms AOT and 1716 to 1704 Jitter with CPU
+2939 to 2992 and 2661 to 2642 ms respectively. Storage limited xtask
+to small. From the preceding control, checking went from 109.83 /
+98.81 to 125.17 / 111.43 ms serial / parallel and erasure from 4.19 /
+2.00 to 3.30 / 2.41 ms. No checker or erasure source changed.
+
+The warm repeat reverses the binary order. The initial warm regression
+did not reproduce at the median. Warm AOT p95 rose in both runs.

@@ -123,6 +123,32 @@ fn a_pending_std_body_can_be_checked_but_cannot_be_linked() {
 }
 
 #[test]
+fn chapter13_live_pending_binding_is_diagnosed_only_when_reached() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"pending\"\n");
+    let command = w.command(&["test", "--session", "--timings", "report"]);
+    let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+    for reach in [false, true, false] {
+        let body = if reach { "pending();" } else { "" };
+        w.write("src/lib.prvb", format!(
+            "fn pending() {{ let _result = 1u32.checked_add(2u32); }}\n#[test] fn report() {{ {body} }}"
+        ));
+        let (events, done) = request();
+        assert_eq!(done["success"], !reach, "{events:?}");
+        if reach {
+            let d = events.iter().find(|d| d["code"] == "P0300").unwrap();
+            assert_eq!(d["file"], "std/prim.prvb");
+            assert_eq!(d["primary"]["column"], 12);
+            assert!(d["message"].as_str().unwrap().contains("checked_add"));
+            assert!(!events.iter().any(|e| e["event"] == "finished"));
+        }
+    }
+    drop(request);
+    assert!(child.wait().unwrap().success());
+}
+
+#[test]
 fn float_abi_limitation_is_reported_at_the_declaration() {
     let w = Workspace::new();
     for (source, label) in [
