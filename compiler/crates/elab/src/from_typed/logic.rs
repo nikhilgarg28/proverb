@@ -1842,7 +1842,8 @@ impl Types<'_> {
                     if let Some((ctor, _, fields)) = super::opening::spine(&dict)
                         && ctor == format!("{}.mk", iface.name)
                         && let Some(field) = fields.get(iface.params.len() + at)
-                        && iface.defaults.contains_key(&m.name)
+                        && (iface.defaults.contains_key(&m.name)
+                            || self.env.filled.get(&m.r#trait) == Some(&m.name))
                     {
                         let ty = self.call_result(self.d.path_of(callee.item), field);
                         return Ok(((*field).clone(), ty));
@@ -2347,6 +2348,14 @@ impl Types<'_> {
                 }
                 continue;
             }
+            // a member the compiler fills: a Corp's tag, its own because
+            // it encodes the implementation's path (`corp.trait`)
+            if self.env.filled.get(self.d.path_of(tr.r#trait)) == Some(m) {
+                fields.push(c::TmTree::Nat {
+                    n: path_tag(self.d.path_of(self.d.path)),
+                });
+                continue;
+            }
             let Some((_, f)) = i.members.iter().find(|(n, _)| n == m) else {
                 let Some(default) = iface.defaults.get(m) else {
                     return unsupported(node, "an implementation without a logical member");
@@ -2375,6 +2384,41 @@ impl Types<'_> {
             args.into_iter().chain(fields),
         );
         Ok((w, assocs))
+    }
+
+    /// What a trait's statement of a law names, at the implementation
+    /// `imp` of the trait `tr`: each of the trait's parameters (the
+    /// receiver's model, the trait's arguments and associated types) and
+    /// each member of its witness, as the implementation's witness has
+    /// them (`gen.trait.contract.restate`).
+    fn law_instance(&self, node: t::NodeId, imp: &str, tr: &str) -> R<Vec<(String, c::TmTree)>> {
+        let (Some((w, _)), Some(iface)) =
+            (self.env.witnesses.get(imp), self.env.interfaces.get(tr))
+        else {
+            return unsupported(
+                node,
+                "a restated law of an implementation without a witness",
+            );
+        };
+        let mut args = vec![];
+        let mut t = w;
+        while let c::TmTree::App { f, a } = t {
+            args.push((**a).clone());
+            t = f;
+        }
+        args.reverse();
+        let names = iface
+            .params
+            .iter()
+            .cloned()
+            .chain(iface.members.iter().map(|(m, _)| field_var(m)));
+        if args.len() != iface.params.len() + iface.members.len() {
+            return unsupported(
+                node,
+                "a restated law of an implementation without a witness",
+            );
+        }
+        Ok(names.zip(args).collect())
     }
 
     /// The variables a generic declaration's binders are, in its own
@@ -5875,12 +5919,17 @@ impl Types<'_> {
             _ => self.logical_type(node, f.ret)?,
         };
         let path = self.d.path_of(self.d.path);
-        if with_body && let Some(calls) = self.env.law_calls.get(path) {
+        if with_body && let Some((imp, tr, calls)) = self.env.law_calls.get(path) {
+            let inst = self.law_instance(node, imp, tr)?;
             let props = domains.iter().chain([&ret]);
             let sites = opened.iter_mut().chain([&mut return_openings]);
             for ((prop, sites), call) in props.zip(sites).zip(calls) {
                 if let Some((pred, args)) = call
-                    && let Some(site) = super::restate::written(self, node, pred, args, prop)?
+                    && let args = args
+                        .iter()
+                        .map(|a| super::holes::subst_under(a, &inst))
+                        .collect::<Vec<_>>()
+                    && let Some(site) = super::restate::written(self, node, pred, &args, prop)?
                 {
                     sites.push(site);
                 }
@@ -6740,4 +6789,30 @@ mod model_tests {
             assert_eq!(actual, expected, "edges: {mask:09b}");
         }
     }
+}
+
+/// A natural number only `path` encodes: its bytes in base 256 after a
+/// leading 1, in decimal. Two implementations of `Corp` have different
+/// paths, so different tags (`corp.trait`).
+pub(super) fn path_tag(path: &str) -> String {
+    // base-256 digits, most significant first
+    let mut digits: Vec<u32> = std::iter::once(1)
+        .chain(path.bytes().map(u32::from))
+        .collect();
+    let mut decimal = vec![];
+    while !digits.is_empty() {
+        let mut rem = 0u32;
+        let mut quotient = Vec::with_capacity(digits.len());
+        for d in &digits {
+            let cur = rem * 256 + d;
+            let q = cur / 10;
+            rem = cur % 10;
+            if !(quotient.is_empty() && q == 0) {
+                quotient.push(q);
+            }
+        }
+        decimal.push(char::from(b'0' + rem as u8));
+        digits = quotient;
+    }
+    decimal.iter().rev().collect()
 }

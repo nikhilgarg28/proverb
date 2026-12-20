@@ -482,6 +482,10 @@ pub struct Sigs {
     /// (`types.logical.model.replace`)
     #[serde(skip)]
     pub model_trait: Option<ItemId>,
+    /// `foundation::corp::Corp` (language item `corp`): the compiler gives
+    /// each implementation its `tag` (RFC 0082 `corp.trait`).
+    #[serde(skip)]
+    pub corp_trait: Option<ItemId>,
     /// `foundation`'s `Plain` and `Store` (language items `plain` and
     /// `store`, RFC 0085 `logic.store`): classes the compiler decides
     /// from a type's structure, so like `Model` every type meets them here
@@ -3259,6 +3263,7 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
         }
     }
     sigs.model_trait = resolved.world.lang_item("model");
+    sigs.corp_trait = resolved.world.lang_item("corp");
     sigs.class_traits = ["plain", "store"]
         .iter()
         .filter_map(|l| resolved.world.lang_item(l))

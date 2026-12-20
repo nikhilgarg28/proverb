@@ -5966,7 +5966,8 @@ partial def unclearTy : Ty → Bool
 implementation. A method can inherit a body and an associated type can
 inherit a value. An explicit type declaration must give its own value.
 An example's `..` stands for declarations omitted from its item list. -/
-def missingMember (traitFile : SFile) (decl : Nat) (file : SFile) (items : Nat) : Bool := Id.run do
+def missingMember (traitFile : SFile) (decl : Nat) (file : SFile) (items : Nat)
+    (filled : String → Bool := fun _ => false) : Bool := Id.run do
   if file.has items "Elided" then return false
   let some required := traitFile.child decl "ItemList" | return false
   let supplied := file.nodes items
@@ -5975,6 +5976,7 @@ def missingMember (traitFile : SFile) (decl : Nat) (file : SFile) (items : Nat) 
     let k := traitFile.kind d
     if k != "TypeItem" && k != "FnItem" then continue
     let some name := (traitFile.child d "Ident").map traitFile.text | continue
+    if filled name then continue
     let own := supplied.find? fun m =>
       file.kind m == k && (file.child m "Ident").map file.text == some name
     if k == "FnItem" then
@@ -6078,10 +6080,18 @@ def memberErrors (w : World) : Array (Nat × String × Nat) := Id.run do
     let declaredFns := ((w.traitMembers[key]?).getD #[]).map (w.fns[·]!)
     let f := w.files[i.file]!.src
     let some items := f.child i.node "ItemList" | continue
-    if missingMember w.files[tfi]!.src tdecl f items then
+    -- A Corp's `tag` is the compiler's, and so it is one per
+    -- implementation: no generic implementation (`corp.trait`).
+    let corp := w.lang.get? "corp" == some key
+    let filled (name : String) := corp && name == "tag"
+    if corp && !i.generics.isEmpty then
+      out := out.push (i.file, "P0225", i.node)
+    if missingMember w.files[tfi]!.src tdecl f items filled then
       out := out.push (i.file, "P0225", i.node)
     for m in f.nodes items do
       if f.kind m != "FnItem" then continue
+      if filled ((f.child m "Ident").map f.text |>.getD "") then
+        out := out.push (i.file, "P0225", (f.child m "Ident").getD m); continue
       let some own := w.fns.find? (fun s => s.file == i.file && s.node == m) | continue
       let some declared := declaredFns.find? (·.name == own.name) | continue
       let nameAt := (f.child m "Ident").getD m

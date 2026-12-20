@@ -46,13 +46,14 @@ pub logic fn drop_block(v: View, i: Nat) -> View {
     }
 }
 
+#[attr(Lang { item: "corp" })]
 pub trait Corp where Self::Stake: Charter {
     // What its Shares hold.
     type Stake: Charter;
 
-    // This Corp's tag: the compiler gives each `impl Corp` a distinct one,
-    // and memory marks each block with the tag of the Corp it was born to.
-    #[attr(Lang { item: "corp.tag" })]
+    // This Corp's tag: the compiler gives each implementation its own, and
+    // memory marks each block with the tag of the Corp it was born to. An
+    // implementation does not write it.
     logic fn tag() -> Nat;
 
     // `v` is a state its blocks may be in when the stakes it has handed out
