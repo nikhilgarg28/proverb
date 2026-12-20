@@ -1,6 +1,7 @@
 //! Mutable locals use entry-block storage; SSA temporaries hold scalars or
 //! aggregate addresses. Structured exits become explicit terminators. LLVM may
 //! promote eligible storage without weakening the checked runtime operations.
+mod diffusion;
 mod threshold;
 mod window;
 use super::tuning::{Rank, WIDTH};
@@ -24,6 +25,7 @@ struct Val {
 #[derive(Clone, Copy)]
 pub(crate) enum LoopPolicy {
     Default,
+    Avx2,
     Avx512 { bytes: bool, vnni: bool },
     UnrollFills,
 }
@@ -1595,6 +1597,7 @@ pub(crate) fn function(
         if let Some(chosen) = strategy.reduction {
             use super::tuning::Chosen;
             match chosen {
+                Chosen::Diffusion(d) => l.diffusion(d),
                 Chosen::ByteProduct { x, y, count, vnni } => l.byte_product(x, y, count, vnni),
                 Chosen::Threshold { source, op, count } => l.threshold(source, op, count),
                 Chosen::Window {

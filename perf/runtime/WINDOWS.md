@@ -1,5 +1,8 @@
 # Sliding windows in LLVM
 
+The [follow-up study](STENCILS.md) extends these results to partial blocks,
+AVX2, direct byte loads and repeated filter passes.
+
 Can the compiler reuse adjacent samples without storing a whole array?
 The [four generated programs](broad/) already expressed the window
 calculation as two loops. Their sources are unchanged. Two new programs

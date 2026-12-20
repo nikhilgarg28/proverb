@@ -1,0 +1,18 @@
+// Sixteen outputs remain after 64 full blocks.
+fn distance(x: &[u8; 4114]) -> u32 {
+    let mut data = [0u32; 4114];
+    let mut i = 0usize;
+    while i < 4114 {
+        data[i] = x[i] as u32;
+        i = i + 1;
+    }
+    let mut sum = 0u32;
+    i = 0;
+    while i < 4112 {
+        let pair = data[i].wrapping_mul(2).wrapping_add(data[i + 1].wrapping_mul(3));
+        let y = pair.wrapping_add(data[i + 2].wrapping_mul(5));
+        sum = sum.wrapping_add(y >> 4);
+        i = i + 1;
+    }
+    sum
+}

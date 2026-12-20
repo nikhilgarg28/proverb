@@ -1,0 +1,19 @@
+// Count peaks, choosing the first point of each flat top.
+fn distance(x: &[u8; 8193]) -> u32 {
+    let mut data = [0u32; 8193];
+    let mut i = 0usize;
+    while i < 8193 {
+        data[i] = x[i] as u32;
+        i = i + 1;
+    }
+    let mut sum = 0u32;
+    i = 0;
+    while i < 8191 {
+        let center = data[i + 1];
+        if center > data[i] && center >= data[i + 2] {
+            sum = sum.wrapping_add(1);
+        }
+        i = i + 1;
+    }
+    sum
+}

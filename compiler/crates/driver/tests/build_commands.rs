@@ -10087,7 +10087,7 @@ fn llvm_closed_reductions_require_the_full_data_flow() {
             .unwrap()
             .iter()
             .find(|s| s["stage"] == "runtime-ir-optimize");
-        assert_eq!(analysis.is_some(), cpu == "x86-64-v4");
+        assert_eq!(analysis.is_some(), matches!(cpu, "x86-64-v3" | "x86-64-v4"));
         if let Some(stage) = analysis {
             assert_eq!(stage["ms"], 0.0);
             assert!(stage["work_ms"].as_f64().unwrap() > 0.0);
@@ -10383,9 +10383,21 @@ fn llvm_window_fusion_preserves_ties_wrapping_and_endpoints() {
     for (src, marker) in [(&peaks, count), (&filter, narrow)] {
         let ir = emit(src, "x86-64-v4");
         assert!(ir.contains(marker) && !ir.contains("alloca ["), "{marker}");
-        assert!(!emit(src, "x86-64-v3").contains(marker));
+        assert!(!emit(src, "x86-64-v2").contains(marker));
+        for cpu in ["x86-64-v3", "x86-64-v4"] {
+            for n in [1088, 1089, 1119, 1151] {
+                let partial = src
+                    .replace("1088", &n.to_string())
+                    .replace("1086", &(n - 2).to_string());
+                let ir = emit(&partial, cpu);
+                assert!(
+                    ir.contains(marker) && !ir.contains("alloca ["),
+                    "{cpu} {n} {marker}"
+                );
+            }
+        }
         for bad in [
-            src.replace("1088", "1089").replace("1086", "1087"),
+            src.replace("1088", "1000").replace("1086", "998"),
             src.replace("1086", "1085"),
             src.replace("i=0;", "i=1;"),
             src.replace("sum=0u32", "sum=1u32"),
@@ -10413,10 +10425,13 @@ fn llvm_window_fusion_preserves_ties_wrapping_and_endpoints() {
     }
     let ir = emit(&wide, "x86-64-v4");
     assert!(ir.contains("call i32 @llvm.vector.reduce.add.v64i32") && !ir.contains(narrow));
-    let mut program = format!("{peaks}\n{filter}\n{wide}\nfn main() -> u32 {{\n");
+    let partial = format!("{peaks}\n{filter}\n{wide}")
+        .replace("1088", "1091")
+        .replace("1086", "1089");
+    let mut program = format!("{partial}\nfn main() -> u32 {{\n");
     for seed in [0u32, 1, 0x12345678, 0x80000000, u32::MAX] {
         let mut state = seed;
-        let data = (0..1088)
+        let data = (0..1091)
             .map(|_| {
                 state = state.wrapping_mul(214013).wrapping_add(2531011);
                 state >> 25
@@ -10440,6 +10455,110 @@ fn llvm_window_fusion_preserves_ties_wrapping_and_endpoints() {
         "stream.prvb",
         "--backend=llvm",
         "--profile=release",
+        "--target-cpu=native",
+    ]));
+}
+
+#[test]
+fn llvm_diffusion_requires_identical_rounded_passes_and_fixed_boundaries() {
+    let w = Workspace::new();
+    let source = r#"pub extern fn process(stride:u32) -> u32 {
+        let mut a=[0u32; 1091];
+        let mut i=0usize;
+        while i < 1091 {
+            let x=(i as u32).wrapping_mul(stride);
+            a[i]=x >> 24;
+            i=i+1;
+        }
+        let mut sum=0u32;
+        i=0;
+        let mut b=[0u32; 1091];
+        a[0]=0;
+        a[1090]=0;
+        let mut p=0usize;
+        while p < 3 {
+            i=0;
+            while i < 1089 {
+                let ends=a[i].wrapping_add(a[i + 2]);
+                b[i + 1]=ends.wrapping_add(a[i + 1].wrapping_mul(6)) >> 3;
+                i=i+1;
+            }
+            i=0;
+            while i < 1089 {
+                let ends=b[i].wrapping_add(b[i + 2]);
+                a[i + 1]=ends.wrapping_add(b[i + 1].wrapping_mul(6)) >> 3;
+                i=i+1;
+            }
+            p=p+1;
+        }
+        i=0;
+        while i < 1091 {
+            sum=sum.wrapping_add(a[i]);
+            i=i+1;
+        }
+        sum
+    }"#;
+    let fused = |src: &str, cpu: &str| {
+        w.write("rows.prvb", src);
+        success(w.run(&[
+            "build",
+            "rows.prvb",
+            "--profile=release",
+            "--backend=llvm",
+            "--target-cpu",
+            cpu,
+            "--emit=llvm-ir",
+            "-o",
+            "rows.ll",
+        ]));
+        let ir = fs::read_to_string(w.0.join("rows.ll")).unwrap();
+        ir.contains("call i32 @llvm.vector.reduce.add.v64i32") && ir.contains("lshr <64 x i16>")
+    };
+    for cpu in ["x86-64-v4", "x86-64-v3"] {
+        assert!(fused(source, cpu), "{cpu}");
+    }
+    assert!(!fused(source, "x86-64-v2"));
+    for bad in [
+        source.replace("a[0]=0", "a[0]=1"),
+        source.replace("a[1090]=0", "a[1089]=0"),
+        source.replace("let mut b=[0", "let mut b=[1"),
+        source.replacen(">> 3", ">> 4", 1),
+        source.replace("wrapping_mul(6)", "wrapping_mul(7)"),
+        source.replacen("1089", "1088", 1),
+        source.replace("b[i + 1]=", "b[i + 2]="),
+        source.replace("b[i + 1]=", "a[i + 1]="),
+        source.replace("p < 3", "p < 0"),
+        source.replace("wrapping_add(a[i]);", "wrapping_add(b[i]);"),
+    ] {
+        assert_ne!(source, bad);
+        assert!(!fused(&bad, "x86-64-v4"), "{bad}");
+    }
+    let mut program = format!("{source}\nfn main() -> u32 {{\n");
+    for stride in [1u32, 0x86a31b43, u32::MAX] {
+        let mut row = (0..1091u32)
+            .map(|i| i.wrapping_mul(stride) >> 24)
+            .collect::<Vec<_>>();
+        row[0] = 0;
+        row[1090] = 0;
+        for _ in 0..6 {
+            let mut next = vec![0; 1091];
+            for i in 1..1090 {
+                next[i] = (row[i - 1] + 6 * row[i] + row[i + 1]) >> 3;
+            }
+            row = next;
+        }
+        let total = row.iter().sum::<u32>();
+        program.push_str(&format!(
+            "if process({stride}u32) != {total}u32 {{return 1;}}\n"
+        ));
+    }
+    program.push_str("0 }");
+    w.write("rows.prvb", &program);
+    success(w.run(&[
+        "run",
+        "rows.prvb",
+        "--profile=release",
+        "--backend=llvm",
         "--target-cpu=native",
     ]));
 }

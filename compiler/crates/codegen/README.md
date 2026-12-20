@@ -55,17 +55,25 @@ decline every candidate and still lower the original body.
    overflow and any unaccounted use or effect. A second shape checks the
    exact branches of a strict rise followed by a non-rise. Both reuse
    existing erasure facts without creating new proof obligations.
+   A separate diffusion plan checks a zero-initialized second row,
+   both endpoint stores, both directions of a three-tap update and
+   the final wrapping sum. Each interior assignment must write exactly
+   the center position and read exclusively from the other row. The
+   two steps must have the same coefficients, bounds and right shift.
 4. [LLVM selection](../backend_llvm/src/tuning.rs) checks target features,
    profitable sizes and exact coverage for paths without a scalar remainder.
    [Emission](../backend_llvm/src/lower.rs) consumes the selected strategy.
-   The current consumer is optimized LLVM on x86-64-v4 and native AVX-512F.
+   Optimized LLVM consumes the plans on x86-64-v4 and native AVX-512F.
+   Fixed x86-64-v3 and native AVX2 additionally support window and diffusion
+   plans. The other plan families retain their existing feature checks.
    Metadata-only unroll hints and recursive cost heuristics remain separate.
 
 Loop-free bodies and functions above 512 statements or 128 parameters
 skip planning. The scan allows 16 loop nodes, including control-flow
 loops introduced by erasure. Each block flattening follows at most 96
 child edges, even with shared subtrees. Closed reductions additionally
-require at most 128 statements and three parameters. A budget miss
+require at most three parameters and 128 statements, except for the
+five-loop diffusion shape which allows 192 statements. A budget miss
 preserves ordinary lowering.
 
 A live `VerifiedProgram` owns a sparse per-function cache, including

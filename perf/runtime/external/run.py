@@ -18,14 +18,16 @@ ROOT = HERE.parents[2]
 BACKEND = Path("compiler/crates/backend_llvm/src")
 CASES = {"distance": 8, "product": 8, "high": 32, "low": 32, "adjacent": 32, "wide": 32,
          "changes": 32, "classify": 32, "crest": 32, "taps": 32}
-SINGLE = {"adjacent", "changes", "classify", "crest", "taps"}
+LENGTHS = {"ridge": 8193, "mix": 8195, "triad": 4114, "spread": 4099, "drift": 3077}
+CASES.update(dict.fromkeys(LENGTHS, 8))
+SINGLE = set(LENGTHS) | {"adjacent", "changes", "classify", "crest", "taps"}
 
 
 def command(*args, **options):
     return subprocess.check_output(args, text=True, **options)
 
 
-def adapter(dest, before=None, debug=False):
+def adapter(dest, before=None, debug=False, trials=False):
     # Reuse the locked dependencies of the current workspace. For A/B
     # measurements only the backend source changes. No edits to the checkout.
     if before:
@@ -38,6 +40,9 @@ def adapter(dest, before=None, debug=False):
             file.write_text(command("git", "show", f"{before}:{path}", cwd=ROOT))
     else:
         shutil.copytree(ROOT / BACKEND, dest)
+    if trials:
+        from stencil_trials import install
+        install(dest)
     src = dest / "lib.rs"
     original = src.read_text()
     anchor = "let out = llvm::compile(&ir,"
@@ -77,18 +82,18 @@ def integers(obj):
     return obj
 
 
-def cases(name):
+def cases(name, n=None):
     rng = random.Random(328)
     bits = CASES[name]
-    n = 8192
+    n = n or LENGTHS.get(name, 8192)
     mask = (1 << bits) - 1
     zero, top = [0] * n, [mask] * n
-    alt = [0, mask] * (n // 2)
+    alt = [mask * (i % 2) for i in range(n)]
     yield zero, top
     yield top, zero
     yield top, top
     yield alt, alt[::-1]
-    for pos in (0, 1, 15, 16, 63, 64, 4095, 4096, n - 2, n - 1):
+    for pos in (0, 1, 15, 16, 63, 64, n//2 - 1, n//2, n - 2, n - 1):
         row = zero.copy()
         row[pos] = mask
         yield row, zero
@@ -97,21 +102,30 @@ def cases(name):
             yield [cut - 1, cut] * (n // 2), zero
             for split in (1, 15, 16, 63, 64, 65, n - 1):
                 yield [cut] * split + [cut - 1] * (n - split), zero
-    if name in ("crest", "taps"):
+    if name in ("crest", "taps") or name in LENGTHS:
         for start in (0, 1, 14, 15, 16, 30, 31, 32, 62, 63, 64, 127, n-3, n-2):
             row = zero.copy()
             row[start:start+2] = [mask, mask]
             yield row, zero
-        yield [(i % 256) << 24 for i in range(n)], zero
-        yield [((255 - i) % 256) << 24 for i in range(n)], zero
+        yield [(i % 256) << (bits-8) for i in range(n)], zero
+        yield [((255 - i) % 256) << (bits-8) for i in range(n)], zero
     for _ in range(64):
         yield [rng.getrandbits(bits) for _ in range(n)], [rng.getrandbits(bits) for _ in range(n)]
 
 
 def reference(name, x, y):
-    if name in ("crest", "taps"):
-        v = [a >> 24 for a in x]
-        if name == "crest":
+    if name in ("spread", "drift"):
+        row = [0, *x[1:-1], 0]
+        for _ in range(6 if name == "spread" else 4):
+            windows = zip(row, row[1:], row[2:])
+            row = [0, *((a + b + c + (b if name == "spread" else c)) // 4
+                        for a, b, c in windows), 0]
+        return sum(row)
+    if name == "triad":
+        return sum((2*a + 3*b + 5*c) // 16 for a, b, c in zip(x, x[1:], x[2:]))
+    if name in ("crest", "taps", "ridge", "mix"):
+        v = x if name in LENGTHS else [a >> 24 for a in x]
+        if name in ("crest", "ridge"):
             return sum(a < b >= c for a, b, c in zip(v, v[1:], v[2:]))
         return sum((a + 2*b + 3*c + 2*d) // 8 for a, b, c, d in zip(v, v[1:], v[2:], v[3:]))
     if name == "changes":
@@ -129,10 +143,12 @@ def reference(name, x, y):
     return sum(abs((a >> shift) - (b >> shift)) for a, b in zip(x, y))
 
 
-def build(root, driver, adapters, name, assembly, compile_only, flags):
+def build(root, driver, adapters, name, assembly, compile_only, flags, cpu="native"):
     flag = "-D" + name
     obj = root / "hand.o"
-    command("cc", "-c", flag, HERE / "peer.S", "-o", obj)
+    peer = "stencil" if name in LENGTHS else "peer"
+    arch = ["-DAVX2"] if cpu == "x86-64-v3" else []
+    command("cc", "-c", flag, *arch, HERE / f"{peer}.S", "-o", obj)
     hand = ["hand"]
     if name == "taps":
         command("cc", "-c", flag, "-DPACKED", HERE / "peer.S", "-o", root / "packed.o")
@@ -146,16 +162,23 @@ def build(root, driver, adapters, name, assembly, compile_only, flags):
     ir = root / "ir.json"
     ir.write_text(json.dumps(program))
     adapters = dict(adapters)
+    if "trial" in adapters:
+        from stencil_trials import controls
+        trial = adapters.pop("trial")
+        adapters.update(dict.fromkeys(controls(name), trial))
     if name == "product" and not compile_only and "vnni" in hand and {"avx512vl", "avx512cd"} <= flags:
         adapters["v4"] = adapters["proverb"]
     for key, compiler in adapters.items():
-        target = "x86-64-v4" if compile_only or key == "v4" else "native"
-        command(compiler, ir, root / f"{key}.o", str(CASES[name]), "1" if name in SINGLE else "2", target)
+        target = "x86-64-v4" if (compile_only and cpu == "native") or key == "v4" else cpu
+        command(compiler, ir, root / f"{key}.o", str(CASES[name]), "1" if name in SINGLE else "2", target,
+                str(LENGTHS.get(name, 8192)), key)
     optimized = (root / "proverb.o.ll").read_text()
     sad = "call <8 x i64> @llvm.x86.avx512.psad.bw.512" in optimized
-    if name in ("crest", "taps") and "alloca [" in optimized:
+    if name in ("mix", "triad", "spread", "drift") and "call i32 @llvm.vector.reduce.add.v64i32" not in optimized:
+        raise ValueError(f"{name} missed vector reduction")
+    if name in ("crest", "taps", "ridge", "mix", "triad") and "alloca [" in optimized:
         raise ValueError("window temporary survived fusion")
-    if name in ("crest", "changes") and "@llvm.ctpop.i64(i64 %" not in optimized:
+    if name in ("crest", "changes", "ridge") and "@llvm.ctpop.i64(i64 %" not in optimized:
         raise ValueError("adjacent predicates did not use a population count")
     if name == "classify" and "@llvm.x86.avx512.permvar.si.512" not in optimized:
         raise ValueError("thresholds did not use a register table")
@@ -166,15 +189,16 @@ def build(root, driver, adapters, name, assembly, compile_only, flags):
         raise ValueError("byte product did not narrow")
     if compile_only:
         return
-    command("rustc", HERE / "peer.rs", "--cfg", name, "--edition=2024", "--crate-type=lib",
-            "-Copt-level=3", "-Ctarget-cpu=native", "-Cpanic=abort", "-Ccodegen-units=1",
+    command("rustc", HERE / f"{peer}.rs", "--cfg", name, "--edition=2024", "--crate-type=lib",
+            "-Copt-level=3", f"-Ctarget-cpu={cpu}", "-Cpanic=abort", "-Ccodegen-units=1",
             "-Coverflow-checks=off", "--emit=obj", "-o", root / "rust.o")
-    command("cc", "-c", "-O3", "-fPIC", "-march=native", flag, HERE / "peer.c", "-o", root / "c.o")
+    command("cc", "-c", "-O3", "-fPIC", f"-march={cpu}", flag, HERE / f"{peer}.c", "-o", root / "c.o")
     bins = {}
     for key in [*adapters, "rust", "c", *hand]:
         so = root / f"{key}.so"
         obj = root / f"{key}.o"
-        command("cc", "-shared", "-fPIC", "-O3", "-Wl,-Bsymbolic", flag, HERE / "repeat.c", obj, "-o", so)
+        command("cc", "-shared", "-fPIC", "-O3", "-Wl,-Bsymbolic", flag,
+                *(["-DSINGLE"] if name in SINGLE else []), HERE / "repeat.c", obj, "-o", so)
         if assembly:
             data = command("objdump", "-Mintel", "--no-show-raw-insn", "--disassemble=bench", obj)
             (assembly / f"{name}-{key}.s").write_text(data)
@@ -187,7 +211,8 @@ def build(root, driver, adapters, name, assembly, compile_only, flags):
 
 def measure(name, bins, rounds, writer, distributions):
     item = ctypes.c_uint8 if CASES[name] == 8 else ctypes.c_uint32
-    array = item * 8192
+    n = LENGTHS.get(name, 8192)
+    array = item * n
     for index, (x, y) in enumerate(cases(name)):
         expected = reference(name, x, y)
         a, b = array(*x), array(*y)
@@ -202,10 +227,10 @@ def measure(name, bins, rounds, writer, distributions):
 
     # Retain the final random pair, allocated and filled outside timing.
     time_calls(name, bins, rounds, writer, a, b, expected)
-    if distributions and name in ("classify", "changes", "crest", "taps"):
+    if distributions and (name in LENGTHS or name in ("classify", "changes", "crest", "taps")):
         for label, values in [
-            ("constant", [0] * 8192),
-            ("alternating", [0, 0xffffffff] * 4096),
+            ("constant", [0] * n),
+            ("alternating", [((1 << CASES[name])-1) * (i % 2) for i in range(n)]),
             ("skewed", [v if i % 64 == 0 else 0 for i, v in enumerate(x)]),
         ]:
             a = array(*values)
@@ -242,6 +267,9 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("driver", type=Path)
     p.add_argument("--before", help="git revision with a compatible backend")
+    p.add_argument("--window-controls", action="store_true",
+                   help="compare the original mask, loading and coefficient choices")
+    p.add_argument("--target-cpu", choices=["native", "x86-64-v3"], default="native")
     p.add_argument("--cpu", type=int, default=min(os.sched_getaffinity(0)))
     p.add_argument("--rounds", type=int, default=21)
     p.add_argument("--assembly-dir", type=Path)
@@ -263,17 +291,24 @@ def main():
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         flags = set(Path("/proc/cpuinfo").read_text().split())
-        if not args.compile_only and {"avx512f", "avx512bw", "avx512dq", "avx2", "bmi1", "popcnt"} - flags:
-            p.error("requires AVX-512F/BW/DQ, AVX2, BMI1 and POPCNT")
+        need = {"avx2", "bmi1", "popcnt"}
+        if args.target_cpu == "native":
+            need.update({"avx512f", "avx512bw", "avx512dq"})
+        elif not set(args.only) <= set(LENGTHS):
+            p.error("AVX2 assembly available for --only ridge mix triad spread drift")
+        if not args.compile_only and need - flags:
+            p.error(f"missing CPU features {sorted(need - flags)}")
         debug = args.driver.parent.name == "debug"
         adapters = {"proverb": adapter(root / "new", debug=debug)}
+        if args.window_controls:
+            adapters["trial"] = adapter(root / "trial", debug=debug, trials=True)
         if args.before:
             adapters["before"] = adapter(root / "old", args.before, debug=debug)
         jobs = {}
         for name in args.only:
             dest = root / name
             dest.mkdir()
-            jobs[name] = build(dest, args.driver, adapters, name, args.assembly_dir, args.compile_only, flags)
+            jobs[name] = build(dest, args.driver, adapters, name, args.assembly_dir, args.compile_only, flags, args.target_cpu)
         if not args.compile_only:
             os.sched_setaffinity(0, {args.cpu})
             for name, bins in jobs.items():
