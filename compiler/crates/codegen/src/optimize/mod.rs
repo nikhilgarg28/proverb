@@ -28,6 +28,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 /// are self-contained replacement bodies with their own statement IDs.
 #[derive(Default)]
 pub struct Plan {
+    pub(crate) packed: crate::packed::Slot,
     pub table: Option<Table>,
     byte_maps: Vec<ByteMap>,
     dense: Option<DenseMap>,
@@ -316,6 +317,7 @@ mod tests {
             statements: vec![Stmt::Return(Operand::U32(0))],
         };
         let plan = Plan {
+            packed: OnceLock::new(),
             without_repeat: None,
             rank: None,
             table: None,

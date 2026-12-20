@@ -18,12 +18,12 @@ const OBJECT_FILE: i32 = 1;
 macro_rules! api {
     ($($name:ident($($arg:ty),*) -> $ret:ty;)+) => {
         #[allow(non_snake_case)]
-        struct Api { _library: Library, $($name: unsafe extern "C" fn($($arg),*) -> $ret,)+ }
+        struct Api { _library: Library, major: u32, $($name: unsafe extern "C" fn($($arg),*) -> $ret,)+ }
         impl Api {
-            unsafe fn load(library: Library) -> Result<Self> {
+            unsafe fn load(library: Library, major: u32) -> Result<Self> {
                 // SAFETY: signatures are from the LLVM 19 and 23 llvm-c headers. The
                 // library remains loaded for the lifetime of every pointer.
-                unsafe { Ok(Self { $($name: *library.get(concat!(stringify!($name), "\0").as_bytes()).map_err(|e| e.to_string())?,)+ _library: library }) }
+                unsafe { Ok(Self { $($name: *library.get(concat!(stringify!($name), "\0").as_bytes()).map_err(|e| e.to_string())?,)+ _library: library, major }) }
             }
         }
     }
@@ -84,7 +84,7 @@ fn api() -> Result<&'static Api> {
             if !matches!(major, 19 | 23) {
                 return Err(format!("LLVM 19 or 23 is required. Loaded {major}.{minor}.{patch}"));
             }
-            let a = Api::load(library)?;
+            let a = Api::load(library, major)?;
             (a.LLVMInitializeX86TargetInfo)();
             (a.LLVMInitializeX86Target)();
             (a.LLVMInitializeX86TargetMC)();
@@ -93,6 +93,11 @@ fn api() -> Result<&'static Api> {
         }
     }).as_ref().map_err(Clone::clone)
 }
+/// The version of the library used for code generation in this process.
+pub fn llvm_major_version() -> Result<u32> {
+    Ok(api()?.major)
+}
+
 unsafe fn message(a: &Api, p: *mut c_char) -> String {
     if p.is_null() {
         return String::new();

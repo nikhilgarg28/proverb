@@ -37,6 +37,7 @@ struct Lower<'a, 'b> {
     b: FunctionBuilder<'b>,
     shared: &'a Shared<'a>,
     f: &'a Function,
+    code: Option<&'a proverb_codegen::packed::Bytecode>,
     abi: &'a Abi,
     locals: Vec<ir::Value>,
     sret: Option<ir::Value>,
@@ -1228,7 +1229,14 @@ impl Lower<'_, '_> {
     }
     /// Return whether control can reach the following statement.
     fn stmt(&mut self, id: StmtId) -> Result<bool> {
-        match &self.f.statements[id.0] {
+        let decoded;
+        let stmt = if let Some(code) = self.code {
+            decoded = code.read(id);
+            &decoded
+        } else {
+            &self.f.statements[id.0]
+        };
+        match stmt {
             Stmt::SlotRelease(mark) => {
                 let mark = self.operand(mark).value;
                 let (_, top) = self.slot_stack();
@@ -1310,7 +1318,7 @@ impl Lower<'_, '_> {
             | Stmt::CasePlace(_, arms)
             | Stmt::CaseMove(_, arms)
             | Stmt::CaseShared(_, arms) => {
-                let (saved, ty) = match &self.f.statements[id.0] {
+                let (saved, ty) = match stmt {
                     Stmt::Case(o, _) => {
                         let value = self.operand(o);
                         let slot = self.stack(value.ty)?;
@@ -1343,7 +1351,7 @@ impl Lower<'_, '_> {
                         let ptr =
                             self.offset(saved, self.shared.layouts[ty.0].variants[arm.variant][i]);
                         let field = self.f.locals[l.0].ty;
-                        let value = if matches!(self.f.statements[id.0], Stmt::CaseShared(..)) {
+                        let value = if matches!(stmt, Stmt::CaseShared(..)) {
                             let Type::Pointer(t) = self.shared.p.types[field.0] else {
                                 unreachable!()
                             };
@@ -1484,7 +1492,7 @@ pub(super) fn function(
     func: &mut ir::Function,
     shared: &Shared<'_>,
     job: &Job,
-    scalar: Option<&proverb_erase::Function>,
+    packed: Option<&proverb_codegen::packed::Packed<'_>>,
 ) -> Result<()> {
     let id = match job.kind {
         Kind::Core(id)
@@ -1493,7 +1501,8 @@ pub(super) fn function(
         | Kind::Entry(id)
         | Kind::Report(id) => id,
     };
-    let f = scalar.unwrap_or(&shared.p.functions[id]);
+    let f = packed.map_or(&shared.p.functions[id], |body| body.header());
+    let code = packed.map(|body| body.code());
     let mut context = FunctionBuilderContext::new();
     let mut b = FunctionBuilder::new(func, &mut context);
     let entry = b.create_block();
@@ -1509,17 +1518,20 @@ pub(super) fn function(
         sret: job.decl.abi.sret.then(|| params[0]),
         refs: HashMap::new(),
         loops: HashMap::new(),
-        breaks: f
-            .statements
-            .iter()
-            .filter_map(|s| {
-                if let Stmt::Break(l) = s {
-                    Some(*l)
-                } else {
-                    None
-                }
-            })
-            .collect(),
+        code,
+        breaks: if let Some(code) = code {
+            code.breaks().iter().copied().collect()
+        } else if matches!(job.kind, Kind::Core(_)) {
+            f.statements
+                .iter()
+                .filter_map(|s| match s {
+                    Stmt::Break(l) => Some(*l),
+                    _ => None,
+                })
+                .collect()
+        } else {
+            HashSet::new()
+        },
     };
     if !matches!(job.kind, Kind::Entry(_) | Kind::Report(_)) {
         for l in &f.locals {

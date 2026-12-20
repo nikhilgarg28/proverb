@@ -20,6 +20,36 @@ LLVM's own analyses and structural IR verification remain enabled.
 CI checks the production Cargo dependency graph for a path back to the
 elaborator. Review new rules for locally implemented search as well.
 
+## Packed bodies for ahead-of-time compilation
+
+The [shared handoff](src/packed.rs) has three steps.
+
+1. `Prepared::plan_body` looks at the linked, verified program. This is
+   where we can see helper bodies, inspect call chains and record all
+   dependencies. The policy allows the original body, portable scalar
+   rewrites, or full planning including summaries for target selection.
+2. `Planned::pack` freezes the selected body. All three AOT emitters
+   consume its counted PVIR instruction stream. They use the same
+   encoder as [packed Jitter units](#packed-ir). AOT keeps module IDs
+   and borrows the matching declaration, local types and entry statement.
+   A Jitter record instead renumbers references locally and includes a
+   versioned header, with signatures for imports and only one definition.
+   Its persistent format and validation rules are unchanged.
+3. The backend reads instructions by statement ID. The offset index,
+   control-flow and call summaries, and result bound come from that
+   exact body. LLVM can also select a complete implementation using
+   the attached plan. Original site IDs never index a rewritten body.
+   No proof search takes place at this boundary.
+
+This is an in-process representation. The verifier and planner retain
+their arenas. Module declarations, layouts and helper recognition still
+use the linked program. Repacking an already validated, decoded Jitter
+unit is unnecessary. A live image caches original streams by function,
+dropping changed items on patch. Replacement streams live on the
+corresponding plan and follow its full dependency invalidation rules.
+Cranelift declines rewrites that would inspect a helper outside the
+current cacheable object.
+
 ## Planning optimizations on verified runtime IR
 
 [Prepared::optimization](src/optimize/mod.rs) analyzes one selected function
@@ -92,10 +122,11 @@ including on failed attempts. A change to any of them evicts the plan.
 Any new cross-function rule must extend dependency tracking. There is
 no persistent cache across CLI processes.
 
-For LLVM the driver reports `runtime-ir-optimize.work_ms` inside `--timings-json`.
-C and Cranelift include planning in the corresponding emission and
-lowering times. The LLVM counter sums worker time for the eligibility scan, plan construction or lookup,
-and target selection. The wall time is already included in `codegen-llvm`.
+LLVM reports two worker-time counters in `--timings-json`.
+`runtime-ir-optimize.work_ms` covers planning and target selection on
+eligible paths. `runtime-ir-pack.work_ms` covers packing or cache lookup.
+Both are included in `codegen-llvm`. Decoding is part of lowering.
+C and Cranelift include these costs in emission and lowering.
 See the [measurements and next candidates](../../../perf/runtime/OPTIMIZATION.md).
 
 ### Scalar alternatives
