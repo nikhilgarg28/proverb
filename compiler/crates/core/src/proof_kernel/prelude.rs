@@ -15,6 +15,7 @@ pub(super) fn arity(name: &str) -> Option<usize> {
         | "False" | "And" | "And.intro" | "And.left" | "And.right" | "Or" | "Or.inl" | "Or.inr"
         | "Or.elim" => 0,
         n if memory(n) => 0,
+        "funext" => 0,
         _ => return None,
     })
 }
@@ -391,6 +392,38 @@ pub(super) fn signature(name: &str, levels: &[u32]) -> Result<Term> {
             ),
         ),
         n if memory(n) => memory_signature(n),
+        // Function extensionality (`logic.funext`), for functions between
+        // two types of the first universe: as the Lean model admits it,
+        // where it is Lean's own theorem.
+        "funext" => {
+            let ty = T::Sort(1);
+            let eq = |t: T, a: T, b: T| apps(cu("Eq", 1), [t, a, b]);
+            let fun = || arrow(v("A"), v("B"));
+            pi(
+                "A",
+                ty.clone(),
+                pi(
+                    "B",
+                    ty,
+                    pi(
+                        "f",
+                        fun(),
+                        pi(
+                            "g",
+                            fun(),
+                            arrow(
+                                pi(
+                                    "x",
+                                    v("A"),
+                                    eq(v("B"), app(v("f"), v("x")), app(v("g"), v("x"))),
+                                ),
+                                eq(fun(), v("f"), v("g")),
+                            ),
+                        ),
+                    ),
+                ),
+            )
+        }
         _ => return Err(format!("unknown primitive {name}")),
     };
     Ok(close(&t, &mut vec![]))

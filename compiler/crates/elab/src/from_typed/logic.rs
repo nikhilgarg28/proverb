@@ -6966,6 +6966,8 @@ fn logic_lang_item(item: &str) -> Option<&'static str> {
         "val.of" => "Val.of",
         "val.decode" => "Val.decode",
         "val.decode_of" => "Val.decode_of",
+        // function extensionality (`logic.funext`)
+        "funext" => "funext",
         _ => return None,
     })
 }
