@@ -6037,3 +6037,89 @@ and CPU 2,732 → 2,533 ms, AOT first result 1,804 → 1,809 and CPU
 xtask serial / parallel checking measured 117.53 / 92.52 → 106.28 /
 92.96 ms and erasure 3.82 / 2.13 → 4.25 / 2.69 ms in the unchanged
 standalone stages.
+
+### M25 — Map checked function signatures and discover sharing constraints on demand
+
+An allocation counter in a release probe around prepared-image restoration
+counted about 21K allocations decoding 272,345 bytes of Core declarations.
+Replaying the individual fields with the numeric term codec attributed
+13,243 allocations and 1,057,021 requested bytes to the 1,103 ordinary
+signatures. The 462 impls came next at 4,747 allocations. These are
+allocation requests, not peak memory.
+
+Keep the signature directory and payloads under the existing Core section
+checksum and compiler stamp. Index names, generic membership and term
+references before first use. Decode rows needed by admission immediately.
+The source and ordinary interchange formats remain eager. A mapped row
+edit detaches the image and invalidates the projection. Client page edits
+retain the original offset. The 64-bit image grew by 7,712 bytes.
+
+The first pilot still decoded all signatures. Skipping already decoded
+rows in the linker incurred their full cost. Starting at the client index
+reduced decoding to 632. Delaying the sharing graph until the first
+generic call still decoded 632. A projected target now closes its graph
+over the demanded callee edges. Existing nodes cannot change when adding
+a new root because every outgoing edge of each existing node has already
+been visited. New callers can inherit concrete ABI requirements from
+those nodes. The graph is private to this immutable projection. Retained
+revisions still maintain all reverse edges for invalidation.
+
+Compare 4686ba739 against both changes, release with matching prepared
+images, packaged LLVM 19, populated Gravel, explicit two-module method
+edit on CPUs 0–3 and two jobs. Same commands as the preceding comparison.
+The 10K repeat adds the CPU 4 host probe. Median / nearest-rank p95 ms.
+Completion includes summary. Exit is additional time and occurs once
+per warm series.
+
+| Functions | Runner | Run | Edits | Initialization | First result | Completion | Exit |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 100 | AOT | baseline | 8 | 15.77 / 25.61 | 65.43 / 101.72 | 67.06 / 103.08 | 6.98 / 8.65 |
+| 100 | AOT | candidate | 8 | 16.08 / 26.53 | 69.46 / 84.83 | 71.29 / 87.02 | 6.41 / 8.12 |
+| 100 | Jitter | baseline | 8 | 14.09 / 94.43 | 40.01 / 381.58 | 41.66 / 388.66 | 6.85 / 106.61 |
+| 100 | Jitter | candidate | 8 | 13.81 / 19.17 | 39.76 / 210.46 | 41.17 / 227.96 | 5.19 / 105.81 |
+| 10,000 | AOT | baseline | 100 | 13.44 / 19.00 | 62.42 / 97.35 | 63.88 / 101.68 | 6.23 / 14.26 |
+| 10,000 | AOT | candidate | 100 | 13.88 / 23.27 | 59.91 / 139.12 | 61.31 / 141.32 | 6.12 / 26.81 |
+| 10,000 | Jitter | baseline | 100 | 12.55 / 17.30 | 37.24 / 69.14 | 38.79 / 72.03 | 5.94 / 8.23 |
+| 10,000 | Jitter | candidate | 100 | 12.95 / 21.72 | 37.12 / 80.63 | 38.41 / 82.07 | 5.77 / 12.48 |
+| 10,000 | AOT | baseline repeat | 100 | 15.69 / 32.58 | 67.20 / 127.12 | 69.10 / 128.69 | 6.89 / 18.87 |
+| 10,000 | AOT | candidate repeat | 100 | 14.65 / 24.25 | 65.34 / 117.68 | 66.94 / 119.21 | 6.22 / 13.52 |
+| 10,000 | Jitter | baseline repeat | 100 | 14.85 / 22.68 | 42.58 / 63.51 | 44.43 / 65.02 | 7.22 / 13.23 |
+| 10,000 | Jitter | candidate repeat | 100 | 13.92 / 20.28 | 41.18 / 67.66 | 42.60 / 69.01 | 6.40 / 14.84 |
+| 100,000 | AOT | baseline | 8 | 13.09 / 18.53 | 62.64 / 84.45 | 63.92 / 86.23 | 5.14 / 12.50 |
+| 100,000 | AOT | candidate | 8 | 12.27 / 14.80 | 55.80 / 71.47 | 57.20 / 72.75 | 4.68 / 6.26 |
+| 100,000 | Jitter | baseline | 8 | 11.85 / 15.05 | 34.71 / 38.89 | 36.11 / 40.11 | 4.37 / 6.76 |
+| 100,000 | Jitter | candidate | 8 | 11.27 / 13.79 | 34.07 / 55.86 | 35.61 / 57.17 | 5.14 / 9.18 |
+| 100 | AOT | baseline warm | 30 | — | 32.05 / 129.33 | 33.54 / 145.10 | 13.32 |
+| 100 | AOT | candidate warm | 30 | — | 32.27 / 38.63 | 33.79 / 39.61 | 11.12 |
+| 100 | Jitter | baseline warm | 30 | — | 5.70 / 10.57 | 6.81 / 11.66 | 10.15 |
+| 100 | Jitter | candidate warm | 30 | — | 5.46 / 6.56 | 6.68 / 10.81 | 9.68 |
+| 10,000 | AOT | baseline warm | 30 | — | 37.02 / 43.80 | 38.25 / 45.08 | 162.09 |
+| 10,000 | AOT | candidate warm | 30 | — | 37.11 / 52.41 | 38.40 / 53.58 | 173.19 |
+| 10,000 | Jitter | baseline warm | 30 | — | 6.11 / 7.16 | 7.19 / 8.29 | 168.44 |
+| 10,000 | Jitter | candidate warm | 30 | — | 6.75 / 9.92 | 7.80 / 10.99 | 162.62 |
+
+All projected method edits at all three sizes opened 346 signatures,
+342 eagerly and four on demand. The clean build can open all 1,103.
+Across 200 fresh 10K pairs per runner, Core header decoding including
+the signature index fell from 2.74 → 1.84 ms Jitter and 2.88 → 1.87
+AOT. Combined erasure fell from 1.53 → 0.86 and 1.60 → 0.91 ms.
+Jitter initialization stayed at 13.60 → 13.54 ms while executable
+identity ran concurrently for 12.26 → 12.15 ms.
+
+First result improved in 116 pairs per runner. Jitter first result
+40.22 / 65.49 → 38.64 / 72.68, through exit 47.77 / 82.85 → 46.66 /
+93.38, process-tree CPU 76.65 / 117.35 → 73.78 / 120.30 ms. AOT first
+result 64.32 / 127.12 → 62.01 / 126.33, through exit 73.19 / 155.45 →
+70.00 / 142.68, CPU 95.54 / 243.91 → 91.61 / 170.11 ms. The two longest
+AOT edits in the repeat coincided with independent work taking 5.68×
+and 4.91× median CPU. Retain all samples. Warm Jitter rose from 6.11
+to 6.75 ms and its p95 from 7.16 to 9.92. Keep both tails open.
+
+Six alternating cold 10K pairs gave median Jitter first result 1,626 →
+1,620 ms and CPU 2,667 → 2,574 ms. AOT first result 1,625 → 1,611 ms
+and CPU 2,554 → 2,552 ms. This small repeat cannot rule out the prior
+cold AOT regression.
+
+The recorded small standalone xtask benchmark measured serial / parallel
+checking 109.00 / 103.25 → 106.13 / 93.77 ms and erasure 5.11 / 2.44 →
+3.85 / 1.84 ms. These standalone stages do not measure restoration.

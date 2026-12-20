@@ -1317,11 +1317,23 @@ target may rebuild the generic graph on that edit. A target library built in thi
 rows. The `index-definitions` interval covers verifying and indexing the
 closed definitions. `validate-program` verifies a shared digest and splits
 the declarations and ordinary bodies. `decode-program` now measures only
-declarations (including erased functions). `decode-bodies` reads the
+declarations (including erased functions). Its input includes a borrowed
+signature directory. `index-signatures` times reading that directory and
+the signatures required by admission. Count the directory bytes once.
+`decode-bodies` reads the
 directory of ordinary bodies and any statements required for type
 admission. Both workers use independent checked term ID decoders. The incremental suite requires each part to be consumed once,
 accounting for the complete section including the 40-byte envelope.
 `freeze` and `admit` are nested in `freeze-admit`.
+
+The `library-signatures` record counts stored ordinary signatures, rows
+opened eagerly for admission, and all rows decoded through the request
+(including eager rows). On an explicit projected method edit the total
+budget is 384, with at most 32 beyond admission. Directory reads for
+names and generic membership do not decode a signature. A projected
+build follows the relevant generic calls on first demand for an ABI.
+It solves the same sharing constraints over the reachable graph. Retained
+revisions keep the full graph for subsequent invalidation.
 
 The `library-bodies` record counts mapped rows, distinct rows decoded
 through the end of the request, and rows loaded eagerly. Fresh Gravel

@@ -367,3 +367,9 @@ regression. New language features are outside these gates.
   Initialization (13.08 ms) and compiler passes (12.62 ms) still
   dominate. [Giving executable identity the full pool first](compile-time-log.md#m24--check-cold-aot-and-scheduling-alternatives)
   moved costs into the first request and slowed the whole edit.
+- M25 [maps checked signatures and follows generic ABI dependencies on demand](compile-time-log.md#m25--map-checked-function-signatures-and-discover-sharing-constraints-on-demand).
+  Projected edits decode 346 of 1,103 signatures across all three sizes.
+  Across 200 10K pairs, header loading fell from 2.74 to 1.84 ms and
+  erasure from 1.53 to 0.86 ms Jitter. First result improved from 40.22
+  to 38.64 ms but p95 rose to 72.68. Initialization remained at 13.54 ms
+  with 12.15 ms spent concurrently on executable identity.

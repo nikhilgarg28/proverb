@@ -45,7 +45,7 @@ def check_timeline(row):
         if "build-library" not in names:
             required.update(("map", "container", "frozen-terms", "prefix-check",
                              "validate-program", "decode-program", "decode-bodies",
-                             "index-definitions", "decode-env",
+                             "index-definitions", "index-signatures", "decode-env",
                              "freeze-admit", "freeze", "admit", "growth-prefix",
                              "restore-resolved", "restore-types"))
             # Account for both halves exactly once. Worker overlap is
@@ -68,6 +68,12 @@ def check_timeline(row):
                     raise RuntimeError(f"expected one {name} job inside prepared startup")
             if section("validate-program") != 40 + section("decode-program") + section("decode-bodies"):
                 raise RuntimeError("unaccounted Core program input")
+            # Signature records are borrowed from the program payload.
+            if section("index-signatures") >= section("decode-program"):
+                raise RuntimeError("signature index exceeds its Core header")
+            signatures, = records(row, "library-signatures", 1)
+            if not 0 < signatures["eager"] <= signatures["decoded"] <= signatures["rows"]:
+                raise RuntimeError(f"inconsistent library signature counts {signatures}")
             for name in ("library-definitions", "library-elaboration", "library-prelude", "library-uses"):
                 table, = records(row, name, 1)
                 if not 0 <= table["decoded"] < table["rows"]:
@@ -79,6 +85,11 @@ def check_timeline(row):
                 budget(row, "finite-instantiation", (0, 0))
                 budget(row, "library-prelude", (0,), "decoded")
                 budget(row, "library-definitions", (24,), "decoded")
+                # This projected closure needs no complete specialization
+                # graph. Do not decode the generic library to skip its roots.
+                budget(row, "library-signatures", (384,), "decoded")
+                if signatures["decoded"] - signatures["eager"] > 32:
+                    raise RuntimeError(f"excess signature demand {signatures}")
                 budget(row, "library-elaboration", (0,), "decoded")
                 budget(row, "library-uses", (512,), "decoded")
                 budget(row, "identity-items", (4, 7), "local")
