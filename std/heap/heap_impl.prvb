@@ -8,6 +8,28 @@ struct Grant<T: ?Discard, a: Loc, f: Frac> {
     _seal: (),
 }
 
+// The value a full slot holds.
+logic fn slot_value<T: ?Discard>(sl: Snap<Slot<T>>, h: @(matches!(sl, Slot::Init(_)))) -> Snap<T> {
+    match sl {
+        Slot::Init(v) => v,
+        // a full slot holds a value
+        Slot::Uninit => unreachable(_),
+    }
+}
+
+// A full slot is the value it holds.
+logic fn slot_value_eq<T: ?Discard>(sl: Snap<Slot<T>>, h: @(matches!(sl, Slot::Init(_))))
+    -> @(sl === Slot::Init(slot_value(sl, h)))
+{
+    match sl {
+        Slot::Init(v) => {
+            rewrite slot_value(Slot::Init(v), h) => v by prove!(slot_value(Slot::Init(v), h) === unfold!(slot_value(Slot::Init(v), h)));
+            _
+        },
+        Slot::Uninit => unreachable(_),
+    }
+}
+
 impl<T: ?Discard, a: Loc, f: Frac> Place<T, a> for Grant<T, a, f> {
     logic fn ready(self: Snap<Self>) -> Prop {
         matches!(self.slot, Slot::Init(_))
@@ -15,11 +37,7 @@ impl<T: ?Discard, a: Loc, f: Frac> Place<T, a> for Grant<T, a, f> {
 
     logic fn value(self: Snap<Self>, h: @(Self::ready(self))) -> Snap<T> {
         let full: @(unfold!(Self::ready(self))) = h;
-        match self.slot {
-            Slot::Init(v) => v,
-            // a ready cell holds a value
-            Slot::Uninit => unreachable(_),
-        }
+        slot_value(self.slot, full)
     }
 }
 
@@ -36,6 +54,15 @@ impl<T: ?Discard, a: Loc, f: Frac> Grant<T, a, f> {
     {
         rewrite <Self as Place<T, a>>::ready(self) => unfold!(<Self as Place<T, a>>::ready(self));
         r
+    }
+
+    logic fn slot_of(self: Snap<Self>, r: @(<Self as Place<T, a>>::ready(self)))
+        -> @(self.slot === Slot::Init(<Self as Place<T, a>>::value(self, r)))
+    {
+        let fu: @(matches!(self.slot, Slot::Init(_))) = Self::full_of(self, r);
+        rewrite <Self as Place<T, a>>::value(self, r) => slot_value(self.slot, fu)
+            by prove!(<Self as Place<T, a>>::value(self, r) === unfold!(<Self as Place<T, a>>::value(self, r)));
+        slot_value_eq(self.slot, fu)
     }
 }
 
