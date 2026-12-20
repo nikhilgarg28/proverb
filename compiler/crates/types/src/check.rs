@@ -3744,6 +3744,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
                 continue;
             }
+            let sigs = self.cx.sigs;
+            let receiver_requirement = |b: &crate::items::TraitApplication| {
+                callee.trait_owner.is_some_and(|owner| owner != b.interface)
+                    && matches!(sigs.interner.global_kind(b.receiver), Kind::Param(0))
+            };
             match crate::queries::call_requirements(
                 &self.cx.reader,
                 self.cx.sigs,
@@ -3777,6 +3782,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 // implementation whose head is the requirement itself
                 Err(_e)
                     if keep_evidence
+                        || callee.bounds.iter().any(receiver_requirement)
                         || !crate::items::projected(self.cx.sigs, callee).is_empty() =>
                 {
                     if let Some(picked) = self.direct_evidence(&required, 0) {
@@ -3790,7 +3796,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         }
                         *call_impls.last_mut().unwrap() = found;
                     } else if let Some(i) = callee.bounds.iter().enumerate().position(|(i, b)| {
-                        matches!(self.tys.kind(b.receiver), Kind::Associated(..))
+                        (matches!(self.tys.kind(b.receiver), Kind::Associated(..))
+                            || receiver_requirement(b))
                             && self.direct_evidence(&required[i..=i], 0).is_none()
                     }) {
                         self.missing_requirement(

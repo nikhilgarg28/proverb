@@ -315,9 +315,21 @@ pub(crate) fn projected(sigs: &Sigs, f: &FnSig) -> Vec<Ty> {
             .map(|b| b.receiver)
             .chain(f.projected_copy.iter().copied())
         {
-            if matches!(sigs.interner.global_kind(t), Kind::Associated(..)) && !types.contains(&t) {
-                types.push(t);
+            // Emit each owner before its child, independently of predicate
+            // order. Callers and definitions use this same ordering.
+            let start = types.len();
+            let mut part = t;
+            while let Kind::Associated(_, _, args) = sigs.interner.global_kind(part) {
+                if types.contains(&part) {
+                    break;
+                }
+                types.push(part);
+                let Some(&receiver) = sigs.interner.global_list(args).first() else {
+                    break;
+                };
+                part = receiver;
             }
+            types[start..].reverse();
         }
     }
     types

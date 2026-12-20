@@ -67,9 +67,11 @@ The compiler gives the projected item a type parameter internally and
 binds it to the source's associated type. Core checks the same evidence
 as for `I: Iterator<Item = A>, A: Ord`. The same mechanism works for
 other traits and for multiple requirements on one associated type.
-The compiler calls constrained defaults statically. Implementations
-cannot currently override them. Required methods and unconstrained
-defaults retain their usual dispatch.
+Implementations can override constrained defaults with owned results.
+For example, [Countdown](../../examples/iterators/tests/countdown.prvb)
+implements `max` by inspecting its remaining count. A generic caller
+still needs `I::Item: Ord`. Constrained accessors that return places,
+including `by_ref`, still use static calls and cannot be overridden.
 
 ## Compatibility with Rust
 
