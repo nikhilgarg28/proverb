@@ -4,7 +4,7 @@
 use std::logical::Nat;
 logic fn pick(i: Nat, j: Nat) -> Nat { if decide!(j === i) { 1 } else { 2 } }
 logic fn pick_same(i: Nat) -> @(pick(i, i) === 1) {
-    rewrite pick(i, i) => unfold!(pick(i, i)) using prove!(pick(i, i) === unfold!(pick(i, i)));
+    rewrite pick(i, i) => unfold!(pick(i, i)) by prove!(pick(i, i) === unfold!(pick(i, i)));
     if decide!(i === i) { _ } else { unreachable(_) }
 }
 fn main() {}

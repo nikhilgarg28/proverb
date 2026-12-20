@@ -154,12 +154,17 @@ binding a value from naming its proof.
 block       = `{` statement* expr? `}`
 statement   = `;` | item
             | `let` pattern bindings? (`:` type)? (`=` expr)? `;`
-            | `rewrite` expr `=>` expr (`using` expr)? `;`
+            | `rewrite` expr `=>` expr (`by` proof)? `;`    -- logic.rewrite.by
             | expr `;`
 bindings    = `#` (binding | `(` list(binding) `)` | `{` list(name `:` (name | `_`)) `}`)
 binding     = `mut`? name | `_`
 entries     = `#` (`(` list(expr) `)` | `{` list(name `:` expr) `}`)
 ```
+
+`proof` after a rewrite is what may follow `by` in `e by p`: a postfix
+expression, `_`, `compute` or `linear`. A `by` after the right side is the
+rewrite's, even when the right side ends in a `prove!`, a quantifier or a
+closure; a proof with a `by` of its own is parenthesized.
 
 An expression that ends with its own block (`if`, `match`, `while`,
 `loop`, `for`, `using .. { }`, a block) needs no `;` as a statement.
@@ -511,7 +516,9 @@ fn reasoning() {
     let h = x !== y;
     let t = Now() @ proof;
     prove!(true) by compute;
-    rewrite a => b using p;
+    rewrite a => b by p;
+    rewrite a => b by (prove!(a === b) by p);
+    rewrite a => b by linear;
     unfold!(valid(0));
     assume!(true);
     decide!(false);

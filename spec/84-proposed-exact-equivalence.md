@@ -86,7 +86,7 @@ struct Outer { r: Rec, n: Nat }      // reject: Rec is not ExactEquiv
 
 r[gen.std.exact-equiv.helper]
 std's `logic fn exact<T: ExactEquiv, a: T, b: T>(h: @(a == b)) -> @(a === b)`
-names the conversion, for `rewrite .. using` and for arguments.
+names the conversion, for `rewrite .. by` and for arguments.
 `rewrite` itself still needs `===` or `<==>` (`logic.rewrite`).
 
 r[logic.hole.laws]

@@ -7,13 +7,13 @@ pub logic fn same<A: Logical + Copy>(a: A,b: A) -> Prop { a === b }
 // file: library/first.prvb
 use std::logical::ModelOf;
 pub fn recurse<T>(again: bool,x: T,y: T) -> (r: T) gives(@(same<ModelOf<T>>(x,r))) {
-    rewrite same<ModelOf<T>>(x,x) => (x === x) using prove!(same<ModelOf<T>>(x,x) === unfold!(same<ModelOf<T>>(x,x)));
+    rewrite same<ModelOf<T>>(x,x) => (x === x) by prove!(same<ModelOf<T>>(x,x) === unfold!(same<ModelOf<T>>(x,x)));
     if again { second<T>(false,x,y) } else { x }
 }
 // file: library/second.prvb
 use std::logical::ModelOf;
 pub fn second<T>(again: bool,x: T,y: T) -> (r: T) gives(@(same<ModelOf<T>>(x,r))) {
-    rewrite same<ModelOf<T>>(x,x) => (x === x) using prove!(same<ModelOf<T>>(x,x) === unfold!(same<ModelOf<T>>(x,x)));
+    rewrite same<ModelOf<T>>(x,x) => (x === x) by prove!(same<ModelOf<T>>(x,x) === unfold!(same<ModelOf<T>>(x,x)));
     if again { recurse<T>(false,y,x) } else { x } //~ error[P0312]: no fact in scope proves what this needs
 }
 fn main() -> u32 { recurse<u32>(true,42,7) }

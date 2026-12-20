@@ -2061,7 +2061,7 @@ struct Equation {
 }
 
 /// The rewrites in force where `l` stands, in the order written
-/// (`logic.rewrite`): elaboration states each `rewrite t => u using h;` of
+/// (`logic.rewrite`): elaboration states each `rewrite t => u by h;` of
 /// a run-time body as the fact `$rewrite{n} : t = u`. The caller has already
 /// removed facts from closed blocks.
 fn rewrites(st: &Store, l: &[(String, c::LogicalTy)]) -> Vec<Equation> {

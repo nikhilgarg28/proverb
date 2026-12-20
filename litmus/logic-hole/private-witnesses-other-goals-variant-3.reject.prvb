@@ -4,7 +4,7 @@
 
         logic fn known(n: Nat) -> Prop { n === n }
         logic fn certificate(n: Nat) -> @(known(n)) {
-            rewrite known(n) => (n === n) using prove!(known(n) === unfold!(known(n))); _
+            rewrite known(n) => (n === n) by prove!(known(n) === unfold!(known(n))); _
         }
         fn consume(p: @(known(42)), n: u32) -> u32 { n }
         fn id(n: u32) -> u32 { n }

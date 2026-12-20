@@ -629,35 +629,35 @@ mod tests {
                 false,
             ),
             (
-                "logic fn cast(a: Nat, b: Nat, h: @(a === b)) -> @(a === b) { rewrite a => b using h; prove!(a === b) by compute }",
+                "logic fn cast(a: Nat, b: Nat, h: @(a === b)) -> @(a === b) { rewrite a => b by h; prove!(a === b) by compute }",
                 true,
             ),
             (
-                "logic fn cast(a: Nat, b: Nat, h: @(a === b)) -> @(a === b) { rewrite a => b using h; prove!(1 === 2) by compute }",
+                "logic fn cast(a: Nat, b: Nat, h: @(a === b)) -> @(a === b) { rewrite a => b by h; prove!(1 === 2) by compute }",
                 false,
             ),
             (
-                "logic fn cast(a: Nat, b: Nat, c: Nat, h: @(a === b), k: @(b === c)) -> @(a === c) { rewrite a => b using h; rewrite b => c using k; prove!(a === c) by compute }",
+                "logic fn cast(a: Nat, b: Nat, c: Nat, h: @(a === b), k: @(b === c)) -> @(a === c) { rewrite a => b by h; rewrite b => c by k; prove!(a === c) by compute }",
                 true,
             ),
             (
-                "logic fn identity(n: Nat) -> Nat { n }\nlogic fn law(n: Nat) -> @(identity(n) === n) { let unrelated: @(n === n) = { rewrite identity(n) => (n) using prove!(identity(n) === unfold!(identity(n))); _ }; _ }",
+                "logic fn identity(n: Nat) -> Nat { n }\nlogic fn law(n: Nat) -> @(identity(n) === n) { let unrelated: @(n === n) = { rewrite identity(n) => (n) by prove!(identity(n) === unfold!(identity(n))); _ }; _ }",
                 false,
             ),
             (
-                "logic fn identity(n: Nat) -> Nat { n }\nlogic fn law(n: Nat) -> @(identity(n) === n) { let h: @(identity(n) === n) = { rewrite identity(n) => (n) using prove!(identity(n) === unfold!(identity(n))); _ }; h }",
+                "logic fn identity(n: Nat) -> Nat { n }\nlogic fn law(n: Nat) -> @(identity(n) === n) { let h: @(identity(n) === n) = { rewrite identity(n) => (n) by prove!(identity(n) === unfold!(identity(n))); _ }; h }",
                 true,
             ),
             (
-                "logic fn same(n: Nat) -> @(n === n) { rewrite n => n using prove!(n === n) by compute; prove!(n === n) by compute }",
+                "logic fn same(n: Nat) -> @(n === n) { rewrite n => n by (prove!(n === n) by compute); prove!(n === n) by compute }",
                 true,
             ),
             (
-                "logic fn same(n: Nat) -> @(n === n) { rewrite n => n using prove!(1 === 2) by compute; prove!(n === n) by compute }",
+                "logic fn same(n: Nat) -> @(n === n) { rewrite n => n by (prove!(1 === 2) by compute); prove!(n === n) by compute }",
                 false,
             ),
             (
-                "logic fn same(n: Nat) -> @(n === n) { rewrite n => n using prove!(1 === 1) by compute; prove!(n === n) by compute }",
+                "logic fn same(n: Nat) -> @(n === n) { rewrite n => n by (prove!(1 === 1) by compute); prove!(n === n) by compute }",
                 false,
             ),
             ("fn sum() { prove!(1 + 2 === 3) by compute; }", true),
@@ -970,7 +970,7 @@ mod tests {
         let source = r#"logic fn relation(n: Nat) -> Prop { n === n }
 fn identity(x: u32) -> (r: u32)
     gives(@(relation(x))) {
-    rewrite relation(x) => x === x using prove!(relation(x) === unfold!(relation(x)));
+    rewrite relation(x) => x === x by prove!(relation(x) === unfold!(relation(x)));
     x
 }"#;
         for name in ["relation", "equiv"] {
@@ -1017,7 +1017,7 @@ fn identity(x: u32) -> (r: u32)
     fn loop_proof_reassignment_on_every_backedge() {
         let source = r#"logic fn same(n: Nat) -> Prop { n === n }
 fn learn(n: u32) -> (r: u32) gives(@(same(r))) {
-    rewrite same(n) => n === n using prove!(same(n) === unfold!(same(n)));
+    rewrite same(n) => n === n by prove!(same(n) === unfold!(same(n)));
     n
 }
 fn example(stop: bool) {
@@ -1281,7 +1281,7 @@ trait Family {
 impl Family for u32 {
     logic fn pred(n: Nat) -> Prop { n === n }
     logic fn law(n: Nat) -> @(Self::pred(n)) {
-        rewrite Self::pred(n) => (n === n) using prove!(Self::pred(n) === unfold!(Self::pred(n)));
+        rewrite Self::pred(n) => (n === n) by prove!(Self::pred(n) === unfold!(Self::pred(n)));
         _
     }
 }

@@ -13,14 +13,14 @@ impl Pair {
 
 fn gap(p: Pair, h: @(Pair::ordered(p))) -> u32 {
     let e = Pair::ordered_eq(p);         // e: ordered(p) === (p.a <= p.b), as the caller sees it
-    rewrite Pair::ordered(p) => p.a <= p.b using e;
+    rewrite Pair::ordered(p) => p.a <= p.b by e;
     p.b - p.a
 }
 
 fn main() -> u32 {
     let p = Pair { a: 3, b: 5 };
     let e = Pair::ordered_eq(p);
-    rewrite Pair::ordered(p) => p.a <= p.b using e;
+    rewrite Pair::ordered(p) => p.a <= p.b by e;
     gap(p, _)
 }
 
