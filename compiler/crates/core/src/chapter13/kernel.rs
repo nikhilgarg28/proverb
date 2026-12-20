@@ -2867,6 +2867,11 @@ impl<'p> Kernel<'p> {
         out
     }
 
+    /// The fields of `d` at type arguments and indices
+    /// (`StructDecl.fieldsAt`). With `bound` ([`fields_bound`]), field `j`
+    /// is under the binders of the `j` fields before it, which an argument
+    /// written outside is not.
+    #[allow(clippy::too_many_arguments)]
     fn fields_at(
         &self,
         st: &mut Store,
@@ -2875,6 +2880,7 @@ impl<'p> Kernel<'p> {
         d: &StructDecl,
         types: &[Ty],
         indices: &[Tm],
+        bound: bool,
     ) -> Option<Vec<(String, Ty)>> {
         let sigma: Vec<(String, Ty)> = d
             .type_params
@@ -2905,7 +2911,20 @@ impl<'p> Kernel<'p> {
         Some(
             d.fields
                 .iter()
-                .map(|(f, t)| (f.clone(), t.subst(st, &types, &s)))
+                .enumerate()
+                .map(|(j, (f, t))| {
+                    let lifted: Vec<(String, Tm)>;
+                    let s = if bound && j > 0 {
+                        lifted = s
+                            .iter()
+                            .map(|(x, v)| (x.clone(), super::terms::shift(st, *v, j as u32)))
+                            .collect();
+                        &lifted
+                    } else {
+                        &s
+                    };
+                    (f.clone(), t.subst(st, &types, s))
+                })
                 .collect(),
         )
     }
@@ -3025,7 +3044,7 @@ impl<'p> Kernel<'p> {
                     None => image(st, t),
                 };
                 let d = &fields_bound(st, d);
-                let fields = self.fields_at(st, &image, &model, d, args, indices)?;
+                let fields = self.fields_at(st, &image, &model, d, args, indices, true)?;
                 let shapes = fields
                     .iter()
                     .map(|(f, t)| {
@@ -3380,6 +3399,7 @@ impl<'p> Kernel<'p> {
                     d,
                     args,
                     indices,
+                    false,
                 )
             }
             _ => None,
@@ -5043,11 +5063,6 @@ impl Lo<'_> {
             .ok_or_else(|| "a shape written outside the term".to_string())
     }
 
-    /// `s`, written at `k`, with its kernel types here.
-    fn lowered_at(&self, bound: &[Option<Shape>], k: At, s: Shape) -> Result<Lowered, String> {
-        self.lowered(&Self::context(bound, k)?, s)?
-            .map(&|t| k.here(t, 0))
-    }
 
     /// Field `f` of `inner`, a struct value.
     fn field(&self, bound: &[Option<Shape>], inner: Tm, f: &str) -> Result<Term, String> {
@@ -5282,9 +5297,8 @@ impl Lo<'_> {
         r: Tm,
     ) -> Result<Term, String> {
         let Some(fields) = self.tuple_model(r) else {
-            let shape = self.lowered_at(bound, k, source)?;
             let model = m.here(&self.tm(&Self::context(bound, m)?, r)?, 0)?;
-            return model_term(self.inds, &shape, value, &model);
+            return self.struct_model(bound, k, None, source, value, &model);
         };
         let Some((name, sources)) = self.record(source) else {
             return Err("the model of a tuple of a value that is not a tuple".into());
@@ -5333,6 +5347,113 @@ impl Lo<'_> {
             );
         }
         self.product(bound, m, "()", &fields, &values)
+    }
+
+    /// The model of `value`, a snapshot of shape `source` written at `k`,
+    /// at the kernel type `r` (`modelOfShape`). `inst` names the binders of
+    /// the fields before it that `k` is under (the nearest first), where
+    /// the shape may mention them. A struct with a proof field or a field
+    /// whose type names the fields before it ([`Self::plain_deep`]) has the
+    /// constructor of `r` applied to `r`'s arguments and the models of its
+    /// other fields; a proof field has no model
+    /// (`types.logical.model.structural`).
+    fn struct_model(
+        &self,
+        bound: &[Option<Shape>],
+        k: At,
+        inst: Option<&[Term]>,
+        source: Shape,
+        value: Term,
+        r: &Term,
+    ) -> Result<Term, String> {
+        let source = match self.st.shape_view(source) {
+            ShapeView::Scalar { r#type } => match self.st.tm_view(r#type) {
+                View::ShapeTy { s } => s,
+                _ => source,
+            },
+            _ => source,
+        };
+        // a term lowered where the shape was written, `d` binders in, here
+        let here = |t: &Term, d: u32| -> Result<Term, String> {
+            match inst {
+                None => k.here(t, d),
+                Some(inst) => runtime_model::map_bound(t, d, &|i, d| {
+                    let j = i - d;
+                    match inst.get(j as usize) {
+                        Some(v) => runtime_model::shift(v, d, 0),
+                        None => Ok(Term::Bound {
+                            index: j - k.under + k.out + d,
+                        }),
+                    }
+                }),
+            }
+        };
+        let ctx = Self::context(bound, k)?;
+        if self.plain_deep(source) {
+            let shape = self.lowered(&ctx, source)?.map(&|t| here(t, 0))?;
+            return model_term(self.inds, &shape, value, r);
+        }
+        let Some((name, fields)) = self.record(source) else {
+            return Err("the model of an enum with proof fields is not represented".into());
+        };
+        let (ctors, args) = ctors_at(self.inds, r)?;
+        let [(ctor, rs)] = &ctors[..] else {
+            return Err(
+                "the model of a struct at a type with other than one constructor".into(),
+            );
+        };
+        let types = self
+            .field_types(&ctx, &fields)?
+            .into_iter()
+            .enumerate()
+            .map(|(j, (t, u))| Ok((here(&t, j as u32)?, u)))
+            .collect::<Result<Vec<_>, String>>()?;
+        let tail = runtime_model::marker(&origin(&name))?.0;
+        let values = (0..fields.len())
+            .map(|i| runtime_model::telescope_project(&types, &tail, value.clone(), i))
+            .collect::<Result<Vec<_>, _>>()?;
+        let runtime: Vec<usize> = (0..fields.len())
+            .filter(|&i| !matches!(self.st.shape_view(fields[i].1), ShapeView::Proof { .. }))
+            .collect();
+        if rs.len() != runtime.len() {
+            return Err(format!("the model {ctor} has a different number of fields"));
+        }
+        // the binders of the record's own field binders outside, unnamed
+        // where the record's shape does not mention them
+        let outer: Vec<Term> = match inst {
+            Some(inst) => inst.to_vec(),
+            None => vec![kc("PUnit.unit", &[1]); k.under as usize],
+        };
+        let mut parts = args;
+        for (&i, r) in runtime.iter().zip(rs) {
+            let mut named: Vec<Term> = values[..i].iter().rev().cloned().collect();
+            named.extend(outer.iter().cloned());
+            let at = At {
+                under: k.under + i as u32,
+                ..k
+            };
+            parts.push(self.struct_model(bound, at, Some(&named), fields[i].1, values[i].clone(), r)?);
+        }
+        Ok(kapps(kc(ctor, &[]), parts))
+    }
+
+    /// Every record in the shape, at any depth, has plain fields
+    /// ([`Self::plain`]) (`Shape.plainDeep`).
+    fn plain_deep(&self, s: Shape) -> bool {
+        match self.st.shape_view(s) {
+            ShapeView::Scalar { r#type } => match self.st.tm_view(r#type) {
+                View::ShapeTy { s } => self.plain_deep(s),
+                _ => true,
+            },
+            ShapeView::Proof { .. } => true,
+            ShapeView::Record { fields, .. } => {
+                let fields = mk::parts_named(self.st, fields);
+                self.plain(&fields) && fields.iter().all(|(_, x)| self.plain_deep(*x))
+            }
+            ShapeView::Enum { variants, .. } => mk::parts_named(self.st, variants)
+                .iter()
+                .all(|(_, p)| self.plain_deep(*p)),
+        }
     }
 
     /// The fields of `r` where it is the type of a tuple's models.

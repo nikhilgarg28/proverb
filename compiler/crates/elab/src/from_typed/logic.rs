@@ -7048,8 +7048,10 @@ impl Types<'_> {
             ctors
                 .into_iter()
                 .map(|(c, fs)| {
+                    // a proof field has no model (`logic.model`)
                     let fields = fs
                         .iter()
+                        .filter(|f| !t::is_evidence(&self.d.tys, f.ty))
                         .map(|f| Ok((f.name.clone(), self.model_type(node, f.ty)?)))
                         .collect::<R<Vec<_>>>()?;
                     Ok((c.to_string(), fields))

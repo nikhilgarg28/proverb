@@ -1669,7 +1669,7 @@ def Shape.asType : Option Shape → KTm
 /-- The fields of a struct at type arguments and indices; none where the
 number of indices or type arguments differs, or a bound is unmet. -/
 def StructDecl.fieldsAt (P : Program) (image model : Ty → KTm) (d : StructDecl)
-    (types : List Ty) (indices : List KTm) : Option (List (String × Ty)) :=
+    (types : List Ty) (indices : List KTm) (bound : Bool := false) : Option (List (String × Ty)) :=
   if indices.length == d.indices.length && types.length == d.typeParams.length &&
       (d.typeParams.zip types).all (fun e => e.1.bounds.all fun b =>
         meets P e.2 (b.subst ((d.typeParams.map TyParam.name).zip types))) then
@@ -1678,7 +1678,11 @@ def StructDecl.fieldsAt (P : Program) (image model : Ty → KTm) (d : StructDecl
     -- argument's model type (`types.logical.model`)
     let models := types.map fun (a, T) => (modelName a, model T)
     let σ := typeTerms P image types d.typeParams ++ models ++ d.indices.zip indices
-    some (d.fields.map fun f => (f.1, f.2.subst types (KTm.subst σ) (KTy.subst σ)))
+    -- with `bound` (`fieldsBound`), field `j` is under the binders of the
+    -- `j` fields before it, which an argument written outside is not
+    some (d.fields.mapIdx fun j f =>
+      let σ := if bound then σ.map fun (x, t) => (x, t.lift j 0) else σ
+      (f.1, f.2.subst types (KTm.subst σ) (KTy.subst σ)))
   else none
 
 /-- The declaration with each field's mention of a field before it made
@@ -1871,7 +1875,7 @@ def shapeOfTy (P : Program) : Nat → Ty → Option Shape
       return .enum n (.ofList shapes)
     let d ← P.structs.find? (·.name == n)
     let fields ← (d.fieldsBound).fieldsAt P (fun T => Shape.asType (shapeOfTy P fuel T))
-      (fun T => (modelOfTy P fuel T).getD (Shape.asType (shapeOfTy P fuel T))) ts is
+      (fun T => (modelOfTy P fuel T).getD (Shape.asType (shapeOfTy P fuel T))) ts is (bound := true)
     let shapes ← fields.mapM fun f => (shapeOfTy P fuel f.2).map fun s =>
       (f.1, match s with
         | .scalar A => if d.proofs.contains f.1 then .proof A else s
@@ -2151,6 +2155,14 @@ def plainFields (fs : List (String × Shape)) : Bool :=
   (fs.zipIdx).all fun ((_, s), i) =>
     !(match s with | .proof _ => true | _ => false) && !s.boundBelow i 0
 
+/-- Every record in the shape, at any depth, has plain fields
+(`plainFields`): a value's model is `EnumModel.modelTerm` of its snapshot. -/
+partial def Shape.plainDeep : Shape → Bool
+  | .scalar (.shapeTy s) => s.plainDeep
+  | .scalar _ | .proof _ => true
+  | .record _ fs => plainFields fs.toList && fs.toList.all (·.2.plainDeep)
+  | .enum _ vs => vs.toList.all fun e => e.2.plainDeep
+
 /-- The index of the variable among the binders: the names of `L` outermost
 first, then `depth` binders of the term itself. -/
 private def varIndex (names : List String) (depth : Nat) (x : String) : Except String Nat :=
@@ -2219,12 +2231,46 @@ partial def lower (inds : List ProofKernel.Inductive) (L : List (String × KTy))
       values := values ++ [if (← lowerShape inds L names bound (r.2.drop i 0)) == (← lower inds L names bound R)
         then field else .model field R]
     lower inds L names bound (.record s (.ofList values))
-  | .model t R => do
-    let x ← lowered inds L names bound (← shapeOf L bound t)
-    EnumModel.modelTerm inds x (← lower inds L names bound t) (← lower inds L names bound R)
+  | .model t R => do modelAt inds L names bound t (← lower inds L names bound R)
   | .unrepresented what => throw s!"{what} is not represented in the kernel logic"
   | .hole _ => throw "a proof is left to find"
   | .now _ x => throw s!"the value of {x} here is left to fill in"
+/-- The model of `t` at the kernel type `r` (`KTm.model`). -/
+partial def modelAt (inds : List ProofKernel.Inductive) (L : List (String × KTy)) (names : List String) (bound : List (Option Shape))
+    (t : KTm) (r : KTerm) : Except String KTerm := do
+  modelOfShape inds L names bound [] (← shapeOf L bound t) (← lower inds L names bound t) r
+/-- The model of `value`, a snapshot of shape `s` written under the binders
+of the fields before it, which `inst` names (the nearest first), at the
+kernel type `r`. A struct with a proof field or a field whose type names
+the fields before it (`Shape.plainDeep`) has the constructor of `r` applied
+to `r`'s arguments and the models of its other fields; a proof field has no
+model (`types.logical.model.structural`). -/
+partial def modelOfShape (inds : List ProofKernel.Inductive) (L : List (String × KTy)) (names : List String) (bound : List (Option Shape))
+    (inst : List KTerm) (s : Shape) (value r : KTerm) : Except String KTerm := do
+  let s := match s with | .scalar (.shapeTy inner) => inner | s => s
+  let k := inst.length
+  let under := bound ++ List.replicate k none
+  -- a term lowered under those binders, `d` more in, with each named
+  let here (d : Nat) (t : KTerm) : KTerm := RuntimeModel.mapBound d (fun j d =>
+    match inst[j]? with
+    | some v => RuntimeModel.shift d v
+    | none => .bound (j - k + d)) t
+  if s.plainDeep then
+    let x ← lowered inds L names under s
+    return ← EnumModel.modelTerm inds (x.mapTerm (here 0)) value r
+  let .record n fs := s | throw "the model of an enum with proof fields is not represented"
+  let (ctors, args) ← EnumModel.ctorsAt inds r
+  let [(ctor, rs)] := ctors | throw "the model of a struct at a type with other than one constructor"
+  let fs := fs.toList
+  let types := (← fieldTypes inds L names under fs).mapIdx fun j (t, u) => (here j t, u)
+  let tail := (RuntimeModel.marker { name := n }).1
+  let values ← (List.range fs.length).mapM (RuntimeModel.telescopeProject types tail value)
+  let runtime := fs.zipIdx.filter fun (e, _) => !(match e.2 with | .proof _ => true | _ => false)
+  unless rs.length == runtime.length do throw s!"the model {ctor} has a different number of fields"
+  let mut parts := args
+  for ((f, i), r) in runtime.zip rs do
+    parts := parts ++ [← modelOfShape inds L names bound ((values.take i).reverse ++ inst) f.2 values[i]! r]
+  return kapps (kc ctor) parts
 partial def lowerShape (inds : List ProofKernel.Inductive) (L : List (String × KTy)) (names : List String) (bound : List (Option Shape)) :
     Shape → Except String KTerm
   | .scalar A | .proof A => lower inds L names bound A

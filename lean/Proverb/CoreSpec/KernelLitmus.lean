@@ -738,13 +738,70 @@ def nestedTupleModelField : TraitCase :=
     sig := { params := [("p", .val, .tuple [.bool, .tuple [.bool, u8]])], ret := .owned .bool
              gives := [("pf", .ty (eq (c "Nat") fld fld))] } }
 
+/-- `struct Agree { a: bool, b: bool, same: @(a = b) }`, whose model
+`AgreeM` leaves the proof field out (`types.logical.model.structural`). -/
+def agreeDecl : StructDecl :=
+  { name := "Agree", fields := [("a", .bool), ("b", .bool),
+      ("same", .logical (.ty (eq boolTy (v "a") (v "b"))))], proofs := ["same"], plain := true }
+
+/-- `struct Holds { inner: Agree, d: bool }`, a plain struct around one
+with a proof field. -/
+def holdsDecl : StructDecl :=
+  { name := "Holds", fields := [("inner", .named "Agree" [] []), ("d", .bool)], plain := true }
+
+def modelInductive (name : String) (fields : List KTerm) : ProofKernel.Inductive :=
+  { name, params := 0, type := .sort 1
+    ctors := [{ name := name ++ ".mk"
+                type := fields.foldr (fun A B => .pi A (RuntimeModel.shift 1 B)) (.constant name []) }] }
+
+/-- `struct Cell2<; k: Nat> { v: bool, at: @(k = k) }` and `struct Tagged
+{ n: Nat, w: Cell2<; n> }`, whose second field's snapshot names the first
+(`types.struct.dependent`). -/
+def cell2Decl : StructDecl :=
+  { name := "Cell2", indices := ["k"], plain := true, proofs := ["at"]
+    fields := [("v", .bool), ("at", .logical (.ty (eq (c "Nat") (.var "k") (.var "k"))))] }
+def taggedDecl : StructDecl :=
+  { name := "Tagged", plain := true
+    fields := [("n", .logical (.ty (c "Nat"))), ("w", .named "Cell2" [] [.var "n"])] }
+def cell2Model : ProofKernel.Inductive := modelInductive "Cell2M" [.constant "Bool" []]
+def taggedModel : ProofKernel.Inductive := modelInductive "TaggedM" [.constant "Nat" [], .constant "Cell2M" []]
+
+def agreeModel : ProofKernel.Inductive := modelInductive "AgreeM" [.constant "Bool" [], .constant "Bool" []]
+def holdsModel : ProofKernel.Inductive := modelInductive "HoldsM" [.constant "AgreeM" [], .constant "Bool" []]
+
+/-- `fn main(x: T) -> (bool; pf: @(model x === rhs : M))` proved by
+reflexivity: the model of a struct with a proof field is its model's
+constructor applied to the models of its other fields. -/
+def proofFieldModel (T : Ty) (M rhs : KTm) (expect name : String) : TraitCase :=
+  let m := KTm.model (v "x") M
+  { name, structs := [agreeDecl, holdsDecl, cell2Decl, taggedDecl]
+    inductives := [agreeModel, holdsModel, cell2Model, taggedModel], expect
+    body := .ret (.const (.bool true)) [.term (refl M m)]
+    sig := { params := [("x", .val, T)], ret := .owned .bool
+             gives := [("pf", .ty (eq M m rhs))] } }
+
+def agreeTy : Ty := .named "Agree" [] []
+def holdsTy : Ty := .named "Holds" [] []
+
+def proofFieldModelCases : List TraitCase := [
+  proofFieldModel agreeTy (c "AgreeM") (apps (c "AgreeM.mk") [.field (v "x") "a", .field (v "x") "b"])
+    "ok" "a struct's model leaves its proof field out",
+  proofFieldModel agreeTy (c "AgreeM") (apps (c "AgreeM.mk") [.field (v "x") "b", .field (v "x") "a"])
+    "core.check.join" "a struct's model keeps its other fields in order",
+  proofFieldModel holdsTy (c "HoldsM")
+    (apps (c "HoldsM.mk") [apps (c "AgreeM.mk") [.field (.field (v "x") "inner") "a", .field (.field (v "x") "inner") "b"],
+      .field (v "x") "d"])
+    "ok" "a field with a proof field of its own has that field's model",
+  proofFieldModel (.named "Tagged" [] []) (c "TaggedM") (.model (v "x") (c "TaggedM"))
+    "ok" "a field whose snapshot names a field before it has a model"]
+
 def tupleModel (a : KTm) : KTm :=
   .record (positional "()" [.scalar (c "Nat"), .scalar boolTy]) (.ofList [a, c "Bool.true"])
 
 def tupleSnapshot (a : KTm) : KTm :=
   .record (positional "()" [.scalar (intTy 8 false), .scalar boolTy]) (.ofList [a, c "Bool.true"])
 
-def traitCases : List TraitCase := [
+def traitCases : List TraitCase := proofFieldModelCases ++ [
   nestedTupleModelField,
   tupleModelField (c "Nat") "ok" "a field of a tuple's model is its component's model",
   tupleModelField (intTy 8 false) "core.check.join"
