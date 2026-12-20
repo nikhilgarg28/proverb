@@ -870,3 +870,61 @@ pub logic fn funext<A: Logical, B: Logical>(
 ) -> @(f === g) {
     ..
 }
+
+// Multiplication on `Nat`, by induction: the facts the search does not
+// find itself (it computes `a * (m + 1)` to `a * m + a`, but not on the
+// left factor, and does not compare products).
+
+// `(k + 1) * (m + 1)` and `k * (m + 1)` by the step of `*` on its right.
+logic fn succ_step(k: Nat, m: Nat, ih: @((k + 1) * m === k * m + m)) -> @((k + 1) * (m + 1) === k * (m + 1) + (m + 1)) {
+    let l: @((k + 1) * (m + 1) === (k + 1) * m + (k + 1)) = _;
+    let r: @(k * (m + 1) === k * m + k) = _;
+    _
+}
+
+#[decreases(n)]
+pub logic fn succ_mul(k: Nat, n: Nat) -> @((k + 1) * n === k * n + n) {
+    if decide!(n === 0) {
+        let z: @(n === 0) = _;
+        rewrite n => 0 by z;
+        prove!((k + 1) * 0 === k * 0 + 0)
+    } else {
+        let p: @(1 <= n) = _;
+        let m: Nat = n - 1;
+        let e: @(m + 1 === n) = _;
+        let s: @((k + 1) * (m + 1) === k * (m + 1) + (m + 1)) = succ_step(k, m, succ_mul(k, m));
+        rewrite m + 1 => n by e;
+        s
+    }
+}
+
+logic fn le_step(a: Nat, b: Nat, m: Nat, h: @(a <= b), ih: @(a * m <= b * m)) -> @(a * (m + 1) <= b * (m + 1)) {
+    let x: @(a * (m + 1) === a * m + a) = _;
+    let y: @(b * (m + 1) === b * m + b) = _;
+    _
+}
+
+#[decreases(c)]
+pub logic fn mul_le(a: Nat, b: Nat, c: Nat, h: @(a <= b)) -> @(a * c <= b * c) {
+    if decide!(c === 0) {
+        let z: @(c === 0) = _;
+        rewrite c => 0 by z;
+        prove!(a * 0 <= b * 0)
+    } else {
+        let p: @(1 <= c) = _;
+        let m: Nat = c - 1;
+        let e: @(m + 1 === c) = _;
+        let s: @(a * (m + 1) <= b * (m + 1)) = le_step(a, b, m, h, mul_le(a, b, m, h));
+        rewrite m + 1 => c by e;
+        s
+    }
+}
+
+// A cell `k` of `count` cells of `sz` bytes ends inside them.
+pub logic fn cell_ends_inside(k: Nat, count: Nat, sz: Nat, h: @(k < count)) -> @(k * sz + sz <= count * sz) {
+    let e: @((k + 1) * sz === k * sz + sz) = succ_mul(k, sz);
+    let le: @(k + 1 <= count) = _;
+    let m: @((k + 1) * sz <= count * sz) = mul_le(k + 1, count, sz, le);
+    _
+}
+
