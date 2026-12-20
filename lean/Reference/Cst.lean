@@ -32,6 +32,9 @@ structure SFile where
   elems : Array Elem
   /-- the byte offset at which each line starts -/
   lines : Array Nat
+  /-- The block of a module with a spec that the file holds (`mod.spec`):
+  `spec` or `impl`; none for a plain module's file. -/
+  block : Option String := none
   deriving Inhabited
 
 structure SPackage where
@@ -99,11 +102,57 @@ def langAttr (f : SFile) (n : Nat) : Option String := Id.run do
   for a in f.nodes n do
     if f.kind a != "Attr" then continue
     let t := String.ofList ((f.text a).toList.filter (fun c => !c.isWhitespace))
-    let pre := "#[attr(Lang{item:\""
-    let post := "\"})]"
+    -- a module's tree spans an attribute without its `#[` and `]`
+    let t := if t.startsWith "#[" then ((t.drop 2).dropEnd 1).toString else t
+    let pre := "attr(Lang{item:\""
+    let post := "\"})"
     if t.startsWith pre && t.endsWith post then
       return some ((t.drop pre.length).dropEnd post.length).toString
   return none
+
+/-- An import's parts (`mod.use`): its path's name tokens, its `as` name,
+and its list's entries, each a name token and that entry's `as` name. A
+file read without module declarations writes these as the item's own tokens;
+one read with them (a standard crate's module) as a use tree. -/
+structure UseParts where
+  segs : Array Nat := #[]
+  alias : Option Nat := none
+  list : Option (Array (Nat × Option Nat)) := none
+
+/-- The parts of the import `it` ([`UseParts`]). -/
+def useParts (f : SFile) (it : Nat) : UseParts := Id.run do
+  let tree := f.child it "UseTree"
+  let top := tree.getD it
+  let mut out : UseParts := {}
+  let mut afterAs := false
+  for t in f.children top do
+    if f.kind t == "As" then afterAs := true
+    else if f.kind t == "Ident" || (tree.isSome && f.kind t == "SelfLower") then
+      if afterAs then out := { out with alias := some t } else out := { out with segs := out.segs.push t }
+  if let some l := f.child top "ImportList" then
+    let mut entries := #[]
+    if tree.isSome then
+      for e in f.nodes l do
+        if f.kind e != "UseTree" then continue
+        let ts := f.children e
+        let names := ts.filter (fun t => f.kind t == "Ident")
+        let as := ts.any (fun t => f.kind t == "As")
+        match names[0]? with
+        | some n => entries := entries.push (n, if as then names[1]? else none)
+        | none => pure ()
+    else
+      let ts := f.children l
+      let mut i := 0
+      while i < ts.size do
+        let t := ts[i]!
+        i := i + 1
+        if f.kind t != "Ident" then continue
+        if i + 1 < ts.size && f.kind ts[i]! == "As" then
+          entries := entries.push (t, some ts[i+1]!)
+          i := i + 2
+        else entries := entries.push (t, none)
+    out := { out with list := some entries }
+  return out
 
 end SFile
 
@@ -128,7 +177,8 @@ def fileOfJson (kinds : Array String) (tokens : Array Bool) (j : Json) : Except 
     elems := elems.push { kind := kinds[k]!, token := tokens[k]!, start := s, stop := e, next := n }
     i := i + 4
   let bytes := text.toUTF8
-  return { path, bytes, elems, lines := lineStarts bytes }
+  let block := (j.getObjValAs? String "block").toOption
+  return { path, bytes, elems, lines := lineStarts bytes, block }
 
 def packageOfJson (kinds : Array String) (tokens : Array Bool) (j : Json) : Except String SPackage := do
   let name ← j.getObjValAs? String "name"
