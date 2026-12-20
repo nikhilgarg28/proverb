@@ -1021,7 +1021,15 @@ impl Types<'_> {
             return Ok(t_::apps(t_::c("False.elim", &[level]), [ty, proof]));
         }
         if let t::Ty::Snap(of) = self.d.ty(scrutinee.ty) {
-            return self.snapshot_match(e, scrutinee, *of, arms, proves, s);
+            return self.snapshot_match(
+                e,
+                scrutinee,
+                *of,
+                arms,
+                proves.then_some(goal).flatten(),
+                proves,
+                s,
+            );
         }
         let (path, adt, args) = self.adt_at(scrutinee.node, scrutinee.ty)?;
         let inst: Vec<(String, c::TmTree)> = adt.params.iter().cloned().zip(args.clone()).collect();
@@ -1867,17 +1875,27 @@ impl Types<'_> {
         scrutinee: &t::Expr,
         of: t::TyId,
         arms: &[t::Arm],
+        goal: Option<c::TmTree>,
         proves: bool,
         s: &mut Scope,
     ) -> R<c::TmTree> {
-        if proves {
-            return unsupported(e.node, "a proof by `match` on a snapshot");
+        // A `match` that proves: each arm proves the proposition due where
+        // it stands, with the arm's equation as a fact; the case analysis
+        // is into `Prop` (`logic.match`, `logic.hole.fact`).
+        if proves && goal.is_none() {
+            return unsupported(
+                e.node,
+                "a proof by `match` whose proposition is not known here",
+            );
         }
         let shape = self.snapshot_shape(scrutinee.node, of, &mut vec![])?;
         let c::ShapeTree::Enum { variants, .. } = &shape else {
             return unsupported(e.node, "a `match` in logic on the snapshot of a struct");
         };
-        let result = self.logical_type(e.node, e.ty)?;
+        let result = match goal {
+            Some(g) => g,
+            None => self.logical_type(e.node, e.ty)?,
+        };
         let whole = shape_type(shape.clone());
         let scrut = self.term(scrutinee, s)?;
         let mut minors = Vec::with_capacity(variants.len());
@@ -1925,10 +1943,10 @@ impl Types<'_> {
             // its proofs may use (`logic.hole.fact`: the current arm of an
             // explicit match)
             s.binders.push(None);
-            s.goal = None;
+            let nf = fields.len() as u32;
+            s.goal = proves.then(|| super::holes::shift(&result, nf + 1));
             let body = self.term(&arm.body, s);
             s.binders.truncate(base);
-            let nf = fields.len() as u32;
             let at = c::TmTree::Variant {
                 s: shape.clone(),
                 v: variant.clone(),
@@ -1965,7 +1983,7 @@ impl Types<'_> {
             c::TmTree::Cases {
                 t: Box::new(scrut.clone()),
                 r: Box::new(motive),
-                u: 1,
+                u: if proves { 0 } else { 1 },
                 s: shape,
                 arms: minors,
             },
@@ -2349,6 +2367,48 @@ impl Types<'_> {
         Ok(None)
     }
 
+    /// `ty`'s key (`logic.typeid`, `Kernel.typeIdOf`): its constructor's
+    /// atom over its parts' keys, a type parameter's read from its bound
+    /// `by`'s dictionary.
+    fn type_key(&self, node: t::NodeId, by: &t::TraitRef, ty: t::TyId) -> R<c::TmTree> {
+        use c::typeid::{atom, path, spine};
+        let keys = |ts: &[t::TyId]| {
+            ts.iter()
+                .map(|u| self.type_key(node, by, *u))
+                .collect::<R<Vec<_>>>()
+        };
+        let flag = |b: bool| atom(b as u64);
+        Ok(match self.d.ty(ty) {
+            t::Ty::Param(a) => {
+                let (_, w) = self.bound_witness(node, by, ty, None)?;
+                c::typeid::typed_key(&self.model_var(a), w)
+            }
+            t::Ty::Adt {
+                path: p,
+                args,
+                indices,
+            } if indices.is_empty() => {
+                let mut parts = vec![path(&self.core_name(self.d.path_of(*p)))];
+                parts.extend(keys(args)?);
+                spine(1, parts)
+            }
+            t::Ty::Int(i) => {
+                let (width, signed) = self.int(*i);
+                let size = matches!(i, t::IntTy::Isize | t::IntTy::Usize);
+                spine(2, vec![atom(width as u64), flag(signed), flag(size)])
+            }
+            t::Ty::Bool => atom(3),
+            t::Ty::Char => atom(4),
+            t::Ty::Float { width } => spine(5, vec![atom(*width as u64)]),
+            t::Ty::Str => atom(6),
+            t::Ty::Never => atom(7),
+            t::Ty::Ptr(u) => spine(8, vec![self.type_key(node, by, *u)?]),
+            t::Ty::Slice(u) => spine(10, vec![self.type_key(node, by, *u)?]),
+            t::Ty::Tuple(ts) => spine(11, keys(ts)?),
+            _ => return unsupported(node, "the key of this type"),
+        })
+    }
+
     /// Whether a bound `a: tr` in scope is on `ty` or its model.
     fn direct_bound(&self, node: t::NodeId, ty: t::TyId, tr: &str) -> R<bool> {
         let Some(a) = self.bound_param(ty) else {
@@ -2424,6 +2484,13 @@ impl Types<'_> {
                 },
             );
             return Ok((args, dict));
+        }
+        // a key, from the type itself (`logic.typeid`, `Kernel.witnessOf`)
+        if self.core_name(tr) == c::typeid::TYPED && self.bound_param(ty).is_none() {
+            let key = self.type_key(node, by, ty)?;
+            let me = self.model_type(node, ty)?;
+            let dict = c::tree::apps(c::tree::c("Typed.interface.mk", &[]), [me.clone(), key]);
+            return Ok((vec![me], dict));
         }
         let Some(a) = self.bound_param(ty) else {
             return unsupported(node, "a bound on something other than a type parameter");
@@ -3710,7 +3777,10 @@ impl Types<'_> {
             && let c::ShapeTree::Proof { prop } = &fields[j].1
         {
             let j = j as u32;
-            let before: Vec<String> = fields[..j as usize].iter().map(|(f, _)| f.clone()).collect();
+            let before: Vec<String> = fields[..j as usize]
+                .iter()
+                .map(|(f, _)| f.clone())
+                .collect();
             return Ok(super::holes::map_free(prop, 0, &|k, d| {
                 if k < j {
                     c::TmTree::Field {
@@ -4118,10 +4188,7 @@ impl Types<'_> {
             // snapshot type where it has no model, as a field's shape does
             // (`Kernel.shapeOfTy`): a logic fn's type parameter stands for
             // the model, so `Ptr<T>` is one type in logic and in a field
-            t::Ty::Ptr(target) => Ok(t_::app(
-                t_::c("Ptr", &[]),
-                self.model_type(node, *target)?,
-            )),
+            t::Ty::Ptr(target) => Ok(t_::app(t_::c("Ptr", &[]), self.model_type(node, *target)?)),
             // a snapshot is logical: its own snapshot (`types.logical.snapshot`)
             t::Ty::Snap(u) => self.snapshot_type(node, *u),
             // RFC 0031: the list of the elements' snapshots, with the proof
@@ -4815,7 +4882,7 @@ impl Types<'_> {
                         x: s.names[x.0 as usize].clone(),
                     })
                 }
-                None => { unsupported(e.node, "a run-time value in this position") }
+                None => unsupported(e.node, "a run-time value in this position"),
             },
             K::Field { base, field } => Ok(c::TmTree::Field {
                 t: Box::new(self.snapshot(base, s)?),
@@ -5051,7 +5118,8 @@ impl Types<'_> {
                 let Some(super::ParamIndices::Logical(at)) = fixed else {
                     continue;
                 };
-                let t::Ty::Adt { indices: have, .. } = self.d.ty(super::unsnap(self.d, a.ty)) else {
+                let t::Ty::Adt { indices: have, .. } = self.d.ty(super::unsnap(self.d, a.ty))
+                else {
                     continue;
                 };
                 if at.len() != have.len() {
@@ -5571,7 +5639,10 @@ impl Types<'_> {
         for (i, (u, (name, _))) in callee.types.iter().zip(generics.iter()).enumerate() {
             if runtime.is_some_and(|r| r.contains(name)) {
                 if matches!(self.d.ty(*u), t::Ty::Infer) {
-                    return unsupported(node, "a call that leaves an implementation's parameter to be found");
+                    return unsupported(
+                        node,
+                        "a call that leaves an implementation's parameter to be found",
+                    );
                 }
                 out.extend(self.type_arg_terms(node, *u)?);
                 continue;
@@ -6676,7 +6747,10 @@ impl Types<'_> {
                     let max = (1u128 << (w - 1)) - 1;
                     // of the snapshot type (`mach.value`): each type
                     // parameter's own binder, not its model's
-                    let snapshots = f.type_params.iter().map(|q| c::TmTree::Var { x: q.name.clone() });
+                    let snapshots = f
+                        .type_params
+                        .iter()
+                        .map(|q| c::TmTree::Var { x: q.name.clone() });
                     t_::apps(
                         t_::app(t_::c(name, &[]), c::TmTree::Nat { n: max.to_string() }),
                         snapshots,

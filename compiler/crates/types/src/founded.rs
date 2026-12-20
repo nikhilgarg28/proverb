@@ -842,6 +842,20 @@ impl Solver<'_> {
         if self.sigs.met_by_every(goal.interface) || self.assumed_bound(store, &goal) {
             return Some(CallImpl::Bound(goal));
         }
+        // `Typed` by the type's structure, its parameters by their bounds
+        // (`logic.typeid`)
+        if Some(goal.interface) == self.sigs.typed_trait {
+            let parts = self.sigs.typed_parts(store, goal.receiver)?;
+            let met = parts.into_iter().all(|t| {
+                let part = TraitApplication {
+                    interface: goal.interface,
+                    receiver: t,
+                    arguments: vec![],
+                };
+                self.assumed_bound(store, &part)
+            });
+            return met.then_some(CallImpl::Bound(goal));
+        }
         let actual: Vec<Ty> = std::iter::once(goal.receiver)
             .chain(goal.arguments.iter().copied())
             .collect();

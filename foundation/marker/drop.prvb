@@ -21,3 +21,29 @@ pub trait Plain {}
 
 #[attr(Lang { item: "store" })]
 pub trait Store {}
+
+// `typeid` (`logic.typeid`): a key the compiler gives each type without
+// logical indices, different for different types, like Rust's `TypeId`.
+// It is computed from the type's path and type arguments, never from its
+// logical image, so two unit structs have different keys. `Typed` says a
+// type has one; the compiler decides it from the type's structure, and no
+// `impl` names it. A type with a logical index has no key, as Rust's
+// `TypeId` needs `'static`.
+
+// A type's key: a tree of numbers, so different trees are different keys.
+#[derive(Logical, Copy)]
+#[attr(Lang { item: "type_id" })]
+pub enum TypeId {
+    Atom(Nat),
+    App(TypeId, TypeId),
+}
+
+#[attr(Lang { item: "typed" })]
+pub trait Typed {
+    logic fn id() -> TypeId;
+}
+
+// The key of `T`.
+pub logic fn typeid<T: ?Discard + Typed>() -> TypeId {
+    <T as Typed>::id()
+}

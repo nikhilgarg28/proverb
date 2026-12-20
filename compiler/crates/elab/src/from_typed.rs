@@ -373,6 +373,9 @@ pub(crate) fn bound_name(lang: &str) -> Option<String> {
         "asset" => "Asset",
         // the logical twin of array and slice contents (RFC 0031)
         "list" => "List",
+        // a type's key and the class of types that have one (`logic.typeid`)
+        "type_id" => "TypeId",
+        "typed" => "Typed",
         _ => return None,
     };
     Some(name.to_string())
@@ -596,7 +599,10 @@ fn impl_indices(d: &t::TypedDecl, i: &t::ImplDecl) -> Vec<String> {
         .filter(|q| indices.iter().any(|&id| is(id, q)))
         .filter(|q| {
             !tr.indices.iter().any(|&id| is(id, q))
-                && !tr.args.iter().any(|&a| ty_names_index(d, a, &|id| is(id, q)))
+                && !tr
+                    .args
+                    .iter()
+                    .any(|&a| ty_names_index(d, a, &|id| is(id, q)))
         })
         .map(|q| q.name.clone())
         .collect()
@@ -1194,7 +1200,11 @@ impl Env {
                     .map(|p| names[p.local.0 as usize].clone())
                     .collect();
                 let types = f.type_params.iter().map(|q| q.name.clone()).collect();
-                let generic = f.generic.iter().map(|(x, _)| names[x.0 as usize].clone()).collect();
+                let generic = f
+                    .generic
+                    .iter()
+                    .map(|(x, _)| names[x.0 as usize].clone())
+                    .collect();
                 env.dependent_results.insert(
                     path.to_string(),
                     DependentResult {
@@ -4573,7 +4583,12 @@ impl Types<'_> {
                 };
                 // an implementation's run-time parameters
                 // (`Env::runtime_params`)
-                if self.env.runtime_params.get(path).is_some_and(|r| r.iter().any(|x| x == a)) {
+                if self
+                    .env
+                    .runtime_params
+                    .get(path)
+                    .is_some_and(|r| r.iter().any(|x| x == a))
+                {
                     return false;
                 }
                 f.type_params.iter().skip(own).any(|q| q.name == a)
@@ -11294,7 +11309,11 @@ impl<'a> Body<'a> {
                 let Some(ParamIndices::Logical(at)) = fixed else {
                     continue;
                 };
-                if !at.iter().flatten().any(|&g| known.get(g).is_some_and(Option::is_none)) {
+                if !at
+                    .iter()
+                    .flatten()
+                    .any(|&g| known.get(g).is_some_and(Option::is_none))
+                {
                     continue;
                 }
                 let c::Ty::Named { indices, .. } = self.ty(a)? else {
@@ -12307,7 +12326,8 @@ impl<'a> Body<'a> {
             return unsupported(node, "a generic call with a dependent result");
         }
         let types: Vec<(String, c::Ty)> = names.into_iter().zip(types).collect();
-        let mut values: Vec<(String, c::Tm)> = generic.into_iter().zip(f.indices.iter().copied()).collect();
+        let mut values: Vec<(String, c::Tm)> =
+            generic.into_iter().zip(f.indices.iter().copied()).collect();
         for (x, a) in params.iter().zip(args) {
             let snapshot = match a {
                 c::Arg::Val { o } => self.integer_snapshot(o),
@@ -13743,7 +13763,8 @@ impl<'a> Body<'a> {
         if self.locals[x.0 as usize].mutable {
             return Ok(false);
         }
-        Ok(self.logical_param_value(id) || matches!(self.binder_ty(node, x)?, c::Ty::Logical { .. }))
+        Ok(self.logical_param_value(id)
+            || matches!(self.binder_ty(node, x)?, c::Ty::Logical { .. }))
     }
 
     /// The Core type of the local `x` a pattern binds: the part of a
@@ -14367,7 +14388,9 @@ impl<'a> Body<'a> {
                     self.binder_tys.insert(*local, ty.clone());
                 }
             }
-            (t::PatKind::Tuple(parts), c::Ty::Tuple { elems, .. }) if parts.len() == elems.len() => {
+            (t::PatKind::Tuple(parts), c::Ty::Tuple { elems, .. })
+                if parts.len() == elems.len() =>
+            {
                 for (p, u) in parts.iter().zip(elems) {
                     self.part_types(p, u)?;
                 }

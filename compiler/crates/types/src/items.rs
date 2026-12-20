@@ -497,6 +497,8 @@ pub struct Sigs {
     /// and elaboration proves them
     #[serde(skip)]
     pub class_traits: Vec<ItemId>,
+    /// `Typed` (`logic.typeid`), decided from a type's structure.
+    pub typed_trait: Option<ItemId>,
     /// std's `List` (lang item `list`): the model of array and slice
     /// contents
     #[serde(skip)]
@@ -561,6 +563,41 @@ impl Sigs {
     /// `Store` (RFC 0085 `logic.store`).
     pub fn met_by_every(&self, id: ItemId) -> bool {
         Some(id) == self.model_trait || self.class_traits.contains(&id)
+    }
+
+    /// `Typed` by a type's structure (`logic.typeid`): `None` when `ty`
+    /// has no key, else the type parameters and associated types it is
+    /// made of, which must have keys of their own. A type with a logical
+    /// index, a function pointer or a trait value has none.
+    pub fn typed_parts(&self, store: &impl crate::ty::Store, ty: Ty) -> Option<Vec<Ty>> {
+        use crate::ty::Kind;
+        let mut out = vec![];
+        let mut todo = vec![ty];
+        while let Some(t) = todo.pop() {
+            match store.kind(t) {
+                Kind::Int(_)
+                | Kind::Float(_)
+                | Kind::Bool
+                | Kind::Char
+                | Kind::Str
+                | Kind::Never => {}
+                Kind::Unknown | Kind::Error => {}
+                Kind::Param(_) | Kind::Associated(..) => out.push(t),
+                Kind::Tuple(l) | Kind::Std(crate::ty::Std::Ptr, l) => {
+                    todo.extend((0..store.len(l)).map(|i| store.at(l, i)))
+                }
+                Kind::Array(e, Some(_)) | Kind::Slice(e) => todo.push(e),
+                Kind::Adt(id, l) => {
+                    let a = self.adts.get(&id)?;
+                    if !a.indices.is_empty() || store.len(l) != a.generics.len() {
+                        return None;
+                    }
+                    todo.extend((0..store.len(l)).map(|i| store.at(l, i)));
+                }
+                _ => return None,
+            }
+        }
+        Some(out)
     }
 }
 
@@ -3274,6 +3311,7 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
     }
     sigs.model_trait = resolved.world.lang_item("model");
     sigs.corp_trait = resolved.world.lang_item("corp");
+    sigs.typed_trait = resolved.world.lang_item("typed");
     sigs.class_traits = ["plain", "store"]
         .iter()
         .filter_map(|l| resolved.world.lang_item(l))

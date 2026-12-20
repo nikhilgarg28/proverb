@@ -518,6 +518,25 @@ and `Store` (RFC 0085 `logic.store`), which elaboration proves. -/
 def metByEvery (w : World) (key : String) : Bool :=
   ["model", "plain", "store"].any fun l => w.lang.get? l == some key
 
+/-- Whether `key` is `foundation`'s `Typed` (`logic.typeid`), which a
+type meets by its structure. -/
+def isTyped (w : World) (key : String) : Bool := w.lang.get? "typed" == some key
+
+/-- `Typed` by a type's structure (`logic.typeid`): none when `t` has no
+key, else the type parameters and associated types it is made of, which
+must have keys of their own. A type with a logical index, a function
+pointer or a trait value has none. -/
+partial def typedParts (w : World) : Ty → Option (List Ty)
+  | .int _ | .float _ | .bool | .char | .str | .never | .unknown | .error => some []
+  | t@(.param _) | t@(.assoc ..) => some [t]
+  | .tuple ts => ts.foldlM (fun acc u => (acc ++ ·) <$> typedParts w u) []
+  | .array e (some _) | .slice e | .ptr e => typedParts w e
+  | .adt k ts => do
+    let a ← w.adts[k]?
+    guard (a.indices.isEmpty && ts.length == a.generics.size)
+    ts.foldlM (fun acc u => (acc ++ ·) <$> typedParts w u) []
+  | _ => none
+
 /-- Whether a name is the library's `Model`, the derive that generates a
 type (`gen.derive.args`). -/
 def isModelTrait (w : World) (d : RDef) : Bool := Id.run do

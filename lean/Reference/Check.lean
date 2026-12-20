@@ -4941,6 +4941,13 @@ partial def holdsWith (classes : TraitInstance → Array Ty → Bool) (w : World
     if metByEvery w goal.key then true else
     let goal := normalApp w s goal
     if assumed.contains goal then true else
+    -- `Typed` by the type's structure, its parameters by what is assumed
+    -- (`logic.typeid`)
+    if isTyped w goal.key && goal.arguments.isEmpty then
+      match typedParts w goal.receiver with
+      | some ps => ps.all fun p => assumed.contains { goal with receiver := p }
+      | none => false
+    else
     let actual := goal.receiver :: goal.arguments.toList
     (tb.byTrait.getD goal.key #[]).any fun jx =>
       let j := w.instances[jx]!

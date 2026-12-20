@@ -1,4 +1,5 @@
 import Proverb.CoreSpec.Exec
+import Proverb.CoreSpec.TypeKey
 import Proverb.RuntimeModel
 import Proverb.EnumModel
 
@@ -1483,6 +1484,57 @@ def implIndices (i : Impl) (ts : List Ty) (idx : Option (List KTm)) :
     guard (pairs.all fun (p, t) => p.subst σ == t)
     pure σ
 
+/-! ## Type keys (`logic.typeid`)
+
+The trait the library binds to `Typed` has one member, the type's key, a
+`TypeId`. The kernel computes it with `TypeKey.enc` over kernel terms
+(`ktmKeys`), reading a type parameter's from its `Typed` dictionary. Two
+ground types with the same key are the same type (`typeIdOf_inj`). -/
+
+/-- Keys as kernel terms: `TypeId.Atom n` and `TypeId.App f x`. -/
+def ktmKeys : TypeKey.KeyAlg KTm where
+  atom n := .app (c "TypeId.Atom") (.nat n)
+  app f x := apps (c "TypeId.App") [f, x]
+
+theorem ktmKeys_lawful : ktmKeys.Lawful where
+  atom_inj := by intro m n h; simp [ktmKeys, c] at h; exact h
+  app_inj := by intro f x g y h; simp [ktmKeys, apps, c] at h; exact h
+  atom_ne_app := by intro n f x h; simp [ktmKeys, apps, c] at h
+
+/-- The key in a dictionary `w` of `Typed` for the type variable `a`: its
+one field. -/
+def typedKey (a : String) (w : KTm) : KTm :=
+  let self := KTm.var (modelName a)
+  apps (c "Typed.interface.rec" [1]) [self, .lam (.app (c "Typed.interface") self) (c "TypeId"),
+    .lam (c "TypeId") (.bound 0), w]
+
+/-- `T`'s key, a type parameter's read from its dictionary `dict`. -/
+def typeIdOf (dict : String → KTm) (T : Ty) : Option KTm :=
+  TypeKey.enc ktmKeys (fun a => some (typedKey a (dict a))) T
+
+/-- Two ground types with the same key are the same type, whatever the
+dictionaries. -/
+theorem typeIdOf_inj {d : String → KTm} {a b : Ty} {k : KTm}
+    (ga : (TypeKey.genc ktmKeys a).isSome) (gb : (TypeKey.genc ktmKeys b).isSome)
+    (ha : typeIdOf d a = some k) (hb : typeIdOf d b = some k) : a = b := by
+  obtain ⟨ka, hka⟩ := Option.isSome_iff_exists.mp ga
+  obtain ⟨kb, hkb⟩ := Option.isSome_iff_exists.mp gb
+  have ea := TypeKey.enc_ground (fun x => some (typedKey x (d x))) a ka hka
+  have eb := TypeKey.enc_ground (fun x => some (typedKey x (d x))) b kb hkb
+  unfold typeIdOf at ha hb
+  rw [ea] at ha; rw [eb] at hb
+  cases ha; cases hb
+  exact TypeKey.key_inj ktmKeys_lawful hka hkb
+
+/-- Whether `T` has a key, its type parameters by `param` (`logic.typeid`). -/
+partial def typedBy (param : String → Bool) : Ty → Bool
+  | .param a => param a
+  | .named _ ts [] => ts.all (typedBy param)
+  | .int .. | .bool | .char | .float _ | .str | .never => true
+  | .ptr t | .array t (.lit _) | .slice t => typedBy param t
+  | .tuple ts [] => ts.all (typedBy param)
+  | _ => false
+
 mutual
 /-- Instantiate an associated type's declared bounds at a particular receiver. -/
 partial def assocRequirements (P : Program) (t : TraitDecl) (N : String) (recv : Ty)
@@ -1511,7 +1563,10 @@ partial def implementsTy (P : Program) (T : Ty) (I : String) (args : List Ty := 
       t.indices.isEmpty && t.params.length == js.length && implementsTy P recv J js (some []) &&
         (assocRequirements P t N recv js []).any fun b =>
           (P.closureAt T b).any fun c => c.trait == I && c.args == args && idx.all (c.indices == ·)
-  | _ => P.impls.any fun i => i.trait == I && (implMatch P i (T :: args) idx).isSome
+  -- `Typed` by the type's structure, never by an implementation
+  | _ => if I == "Typed" && args.isEmpty then
+      typedBy (fun a => implementsTy P (.param a) "Typed" []) T
+    else P.impls.any fun i => i.trait == I && (implMatch P i (T :: args) idx).isSome
 
 /-- The types an implementation's parameters take for the receiver and
 arguments `ts`, and the terms its indices take, when its head matches them
@@ -1634,7 +1689,16 @@ partial def witnessOf (P : Program) (vars : String → Ty → List (String × KT
     (I : String) (args : List Ty) : Option KTm :=
   match T with
   | .param a => if implementsTy P T I args then some (.var (dictName a (boundKey P a I args))) else none
-  | _ => (implAt P T I args).map fun (i, σ, _) =>
+  -- a key, computed from the type itself (`logic.typeid`)
+  | _ => if I == "Typed" && args.isEmpty then
+      if !implementsTy P T I args then none else
+      -- the receiver's model type, as `vars` gives a type variable's,
+      -- its snapshot type where `vars` gives no model
+      let here := vars "%typed" T
+      let self := (here.lookup (modelName "%typed")).getD ((here.lookup "%typed").getD (c "PUnit" [1]))
+      (typeIdOf (fun a => .var (dictName a (boundKey P a "Typed" []))) T).map
+        fun k => apps (c "Typed.interface.mk") [self, k]
+    else (implAt P T I args).map fun (i, σ, _) =>
     if i.typeParams.isEmpty then i.witness
     else i.witness.subst (typeTermsWith P vars σ i.typeParams)
 

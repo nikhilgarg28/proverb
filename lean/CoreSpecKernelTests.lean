@@ -77,7 +77,7 @@ private def lengthSig : FnSig KTm KTy :=
 def main : IO UInt32 := do
   Lean.initSearchPath (← Lean.findSysroot)
   let env ← Lean.importModules #[{ module := `Init }] {}
-  let base := Lists.withLists (Integers.withIntegers (Pointers.withPointers (Shares.withWitnesses (Shares.withCharters { env }))))
+  let base := Lists.withLists (Integers.withIntegers (Pointers.withPointers (Shares.withWitnesses (Shares.withCharters (Shares.withTypeIds { env })))))
   let P := withDecls base
   let mut bad := 0
   let locked : StructDecl := { name := "Locked", fields := [("x", .bool)], sealed := some "app::vault", linear := true }
@@ -109,6 +109,25 @@ def main : IO UInt32 := do
     let ok := rule == t.expect
     unless ok do bad := bad + 1
     IO.println s!"{if ok then "ok  " else "FAIL"} {t.name}: {got}"
+  -- Type keys (`logic.typeid`): a type without logical indices has one,
+  -- distinct types have distinct ones (`Kernel.typeIdOf_inj` proves it).
+  let key (t : Kernel.Ty) := Kernel.typeIdOf (fun _ => .var "d") t
+  for (name, ok) in [
+      ("u32 is Typed", Kernel.implementsTy P (.int 32 false false) "Typed"),
+      ("a tuple of typed types is Typed", Kernel.implementsTy P (.tuple [.bool, .ptr .char]) "Typed"),
+      ("a type with a logical index is not Typed",
+        !Kernel.implementsTy P (.named "Locked" [] [.nat 0]) "Typed"),
+      ("a parameter without the bound is not Typed", !Kernel.implementsTy P (.param "T") "Typed"),
+      ("u32 and u64 have different keys",
+        (key (.int 32 false false)).isSome && key (.int 32 false false) != key (.int 64 false false)),
+      ("u32 and i32 have different keys", key (.int 32 false false) != key (.int 32 true false)),
+      ("two named types have different keys",
+        (key (.named "A" [] [])).isSome && key (.named "A" [] []) != key (.named "B" [] [])),
+      ("an argument is part of a key",
+        key (.named "A" [.bool] []) != key (.named "A" [.char] [])),
+      ("a type with a logical index has no key", (key (.named "A" [] [.nat 0])).isNone)] do
+    unless ok do bad := bad + 1
+    IO.println s!"{if ok then "ok  " else "FAIL"} type keys, {name}"
   -- A Phantom type has no runtime representation (`erase.phantom`); a
   -- struct not declared Phantom keeps its own, even with only unit fields.
   let tokP (phantom : Bool) : Kernel.Program :=
@@ -359,7 +378,7 @@ def main : IO UInt32 := do
     | .error e => s!"reject ({e})"
   -- The JSON form: each program read back from its text is the same
   -- program and gets the same result, message included.
-  let shared := Lists.withLists (Integers.withIntegers (Pointers.withPointers (Shares.withWitnesses (Shares.withCharters { env }))))
+  let shared := Lists.withLists (Integers.withIntegers (Pointers.withPointers (Shares.withWitnesses (Shares.withCharters (Shares.withTypeIds { env })))))
   let all := KernelLitmus.programs shared
   let base := shared.exported
   -- each program independently, in parallel; the results read in order
