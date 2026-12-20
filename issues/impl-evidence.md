@@ -65,3 +65,23 @@ Build choices, also for review:
   callee's rule used to report as `core.check.trait` now reports
   `core.check.evidence`.
 
+- Stages 2, 2b and 3 (an implementation's supertraits, the bounds on the
+  associated types it gives, a trait value's witnesses) are built in the
+  Lean model, in Rust and in elaboration.
+- Stage 5 (projections): named and associated types carry evidence, and
+  type equality ignores it, since evidence is canonical. A projection at a
+  concrete receiver normalizes by its evidence, and a bound's evidence
+  keeps it abstract. Core, not elaboration, gives each projection of a
+  parameter its bound's evidence when a substitution replaces the
+  parameter, and only where the substitution has evidence to carry for
+  that bound; elaboration need not write bound evidence on abstract
+  projections. Until stage 6 a projection without evidence still
+  normalizes by search.
+- Stage 4 (bounded types): Core reads a bounded instance's fields and
+  variants once its evidence proves the bounds, as with an unmet bound
+  before (the error is the same). The type checker records, for each
+  declaration, what meets each bounded instance's bounds where that
+  declaration writes it (`TypedDecl.type_impls`), and elaboration lowers
+  it. An instance first written inside that record itself has none
+  recorded, and one with none still meets its bounds by search until
+  stage 6.
