@@ -400,3 +400,8 @@ regression. New language features are outside these gates.
   Fresh Jitter first result 37.05 / 57.09 ms, warm 7.22 / 9.74,
   fresh AOT 59.88 / 96.68. Cache response improved more consistently
   than first result. The main costs remain startup and compilation.
+- M27 [limits coherence checks to client traits](compile-time-log.md#m27--build-overlap-groups-only-for-client-traits).
+  Across 400 fresh Jitter pairs at 10K, production and test typing
+  fell 2.07 → 1.79 and 1.94 → 1.67 ms. First result 35.39 / 53.54,
+  warm 7.74 / 10.30. Fresh AOT 56.15 / 92.97 over 200 pairs. Cold
+  Jitter regressed in 11/18 pairs despite lower paired typing times.

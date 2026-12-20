@@ -6508,3 +6508,94 @@ concurrent executable identity), request and manifest 1.72, combined
 production and test compilation 11.82, child phase 5.76 and residual
 1.83 ms. These are separate medians. Measure changes to the first two
 large costs against full first result.
+
+### M27 — Build overlap groups only for client traits
+
+On 2fdb8319c a temporary release probe timed the first type check for
+45 fresh 10K Jitter method edits. Median production / test time in
+microseconds was 238 / 43 for revisions, 344 / 296 collecting or
+restoring file signatures, 126 / 107 merging, 496 / 485 checking
+declaration diagnostics and 486 / 564 scheduling and running bodies.
+Probe output was buffered until the end of each check. A separate
+90-iteration release probe over the already checked standard library
+alone spent 191 µs on coherence out of 226 µs in declaration diagnostics.
+
+Two heads can overlap only if they implement the same resolved trait.
+The prefix already has its own diagnostics. On the first implementation
+of a trait in the client suffix, pull its earlier heads in order from the
+existing trait index. With no frozen layer the ordinary check sees all
+rows. Keep orphan checks, unsupported heads, generic candidates and
+diagnostic order. The regression compares the exact library input
+sequence with a full scan, including no library inputs for inherent
+methods and no repeated group for two implementations of one trait.
+Compare rendered diagnostics against full signature collection, including
+the independent overlap errors for foreign implementations on primitives.
+
+Release builds, two jobs, CPUs 0–3, separate prepared sysroots and
+populated Gravel stores, packaged LLVM and explicit two-module method
+edits. Compare with 2fdb8319c, alternating order. The repeat adds an
+independent probe on CPU 4. Median / nearest-rank p95 milliseconds.
+Exit is the additional wait after completion, once per warm session.
+
+| Functions | Runner | Run | Edits | Initialization | First result | Completion | Exit |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 100 | AOT | baseline | 8 | 12.32 / 29.44 | 56.03 / 269.23 | 57.44 / 286.43 | 5.19 / 114.61 |
+| 100 | AOT | candidate | 8 | 10.09 / 37.19 | 49.52 / 137.08 | 51.01 / 138.38 | 4.79 / 6.12 |
+| 100 | Jitter | baseline | 8 | 9.75 / 13.19 | 27.25 / 31.51 | 28.50 / 32.65 | 3.64 / 5.15 |
+| 100 | Jitter | candidate | 8 | 10.87 / 12.75 | 29.84 / 33.60 | 31.14 / 34.90 | 4.53 / 11.82 |
+| 10,000 | AOT | baseline | 100 | 11.33 / 16.51 | 51.91 / 74.76 | 53.39 / 76.38 | 4.98 / 9.11 |
+| 10,000 | AOT | candidate | 100 | 11.11 / 18.17 | 51.53 / 120.12 | 52.99 / 134.18 | 4.70 / 12.53 |
+| 10,000 | Jitter | baseline | 100 | 12.25 / 19.76 | 35.82 / 52.15 | 37.25 / 53.79 | 5.88 / 11.92 |
+| 10,000 | Jitter | candidate | 100 | 12.25 / 17.41 | 35.62 / 51.33 | 36.99 / 53.21 | 5.63 / 12.43 |
+| 10,000 | AOT | baseline repeat | 100 | 13.37 / 20.40 | 62.89 / 177.98 | 64.28 / 180.64 | 6.04 / 16.61 |
+| 10,000 | AOT | candidate repeat | 100 | 12.84 / 22.81 | 61.08 / 92.84 | 62.54 / 94.13 | 5.94 / 15.72 |
+| 10,000 | Jitter | baseline repeat | 100 | 12.83 / 18.39 | 37.56 / 53.72 | 39.05 / 55.73 | 5.51 / 10.87 |
+| 10,000 | Jitter | candidate repeat | 100 | 12.99 / 19.62 | 38.09 / 83.21 | 39.45 / 84.63 | 5.45 / 10.29 |
+| 100,000 | AOT | baseline | 8 | 13.50 / 15.36 | 56.55 / 65.17 | 58.03 / 66.57 | 5.24 / 6.85 |
+| 100,000 | AOT | candidate | 8 | 12.13 / 25.12 | 58.06 / 222.96 | 59.55 / 239.54 | 5.25 / 34.42 |
+| 100,000 | Jitter | baseline | 8 | 11.30 / 15.53 | 30.29 / 40.74 | 31.51 / 41.92 | 4.06 / 5.81 |
+| 100,000 | Jitter | candidate | 8 | 10.79 / 12.43 | 30.21 / 33.19 | 31.56 / 34.43 | 5.09 / 7.22 |
+| 100 | AOT | baseline warm | 30 | — | 33.47 / 48.14 | 35.16 / 50.37 | 10.45 |
+| 100 | AOT | candidate warm | 30 | — | 33.28 / 42.50 | 34.59 / 45.27 | 9.36 |
+| 100 | Jitter | baseline warm | 30 | — | 7.00 / 8.97 | 8.19 / 10.13 | 12.58 |
+| 100 | Jitter | candidate warm | 30 | — | 6.60 / 9.65 | 7.77 / 10.68 | 16.20 |
+| 10,000 | AOT | baseline warm | 30 | — | 44.74 / 87.22 | 46.12 / 88.43 | 194.86 |
+| 10,000 | AOT | candidate warm | 30 | — | 43.92 / 64.67 | 45.26 / 65.85 | 228.75 |
+| 10,000 | Jitter | baseline warm | 30 | — | 7.36 / 9.69 | 8.70 / 14.64 | 180.52 |
+| 10,000 | Jitter | candidate warm | 30 | — | 7.74 / 10.30 | 8.92 / 11.36 | 197.33 |
+
+| 200 pairs per runner at 10K | Jitter before | Jitter after | AOT before | AOT after |
+|---|---:|---:|---:|---:|
+| Production typing | 2.10 / 4.56 | 1.83 / 5.37 | 1.84 / 6.60 | 1.58 / 3.38 |
+| Test typing | 1.95 / 4.22 | 1.71 / 4.34 | 1.79 / 3.92 | 1.51 / 3.12 |
+| Initialization | 12.57 / 18.96 | 12.73 / 19.37 | 12.16 / 20.02 | 12.09 / 22.32 |
+| First result | 36.72 / 53.72 | 36.65 / 83.21 | 56.77 / 110.07 | 56.15 / 92.97 |
+| Completion | 38.14 / 55.73 | 38.14 / 84.63 | 58.29 / 116.49 | 57.67 / 100.04 |
+| Through exit | 43.77 / 69.56 | 44.00 / 94.36 | 64.50 / 131.45 | 62.88 / 110.58 |
+| Process tree CPU | 69.71 / 98.48 | 69.53 / 147.92 | 82.30 / 163.72 | 81.51 / 134.60 |
+
+Production typing improved in 146/200 Jitter pairs and 160/200 AOT.
+Test typing improved in 141/200 for each. Paired median first result
+was +0.02 Jitter (99 wins) and −1.70 AOT (120 wins). Nine candidate
+Jitter edits reached 30 ms. The AOT p95 increase in the first run
+reversed in the repeat. Four of the five slowest Jitter candidates in the
+repeat were samples 33, 53, 73 and 93. The slowest two overlapped
+13.45× and 9.96× independent probe slowdowns. Keep all samples.
+
+Reverse the initial launch order for 200 more isolated Jitter pairs
+with the probe. First result 34.89 / 55.54 → 34.46 / 43.82 ms,
+paired −0.83 ms. Across all 400 pairs, first result 35.83 / 53.77 →
+35.39 / 53.54, paired −0.42 ms (213 wins), completion 37.30 / 56.21
+→ 36.86 / 58.23 and through exit 42.90 / 66.19 → 42.39 / 63.81.
+Process CPU 68.69 / 97.26 → 67.71 / 98.10. Production and test typing
+improved in 298 and 296 pairs. Keep the reduction in typing work.
+No consistent tail improvement.
+
+With empty project stores, 18 separate pairs alternating order, last
+12 with the probe. Jitter first result 1585.99 → 1683.86 ms, paired
++60.19 ms, slower in 11/18. CPU 2504.81 → 2686.74. Median paired
+production and test typing deltas were −1.47 and −15.09 ms. The last
+12 pairs alone gave −2.65 ms first result. Keep cold Jitter open.
+AOT 1798.40 → 1739.87 ms first result, paired −37.27 and CPU 2828.47
+→ 2656.42. Small xtask control serial / parallel checking 135.92 /
+113.76 → 118.96 / 96.47 and erasure 4.97 / 2.35 → 3.48 / 3.41 ms.
