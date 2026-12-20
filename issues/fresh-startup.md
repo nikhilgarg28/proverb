@@ -405,3 +405,10 @@ regression. New language features are outside these gates.
   fell 2.07 → 1.79 and 1.94 → 1.67 ms. First result 35.39 / 53.54,
   warm 7.74 / 10.30. Fresh AOT 56.15 / 92.97 over 200 pairs. Cold
   Jitter regressed in 11/18 pairs despite lower paired typing times.
+- M25 [reduces the release driver's identity input](compile-time-log.md#m25--reduce-the-release-drivers-identity-input).
+  Across 400 pairs at 10K the full executable hash fell 11.70 → 10.64
+  ms, initialization 13.08 → 12.13 and fresh Jitter 37.05 / 66.64 →
+  36.38 / 65.44. Warm Jitter 9.25 / 16.39 and fresh AOT 58.01 /
+  98.54. Release driver rebuild time more than doubled. Further work
+  needs to address both library restoration and the 10.62 ms of
+  production and test compilation.

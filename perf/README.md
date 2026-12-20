@@ -1146,6 +1146,15 @@ cargo --config 'profile.release.package.proverb-driver.strip="none"' build --rel
 That produces a different cache identity. Use separate populated caches
 when comparing these executables.
 
+The release driver also uses one code generation unit. This reduces the
+bytes hashed on every fresh launch at the cost of parallelism when building
+the compiler itself. It does not change code generation for Proverb programs.
+To compare with rustc's usual non-incremental release setting, run
+
+```sh
+cargo --config 'profile.release.package.proverb-driver.codegen-units=16' build --release --locked -p proverb-driver --features jitter
+```
+
 On Linux a prepared session hashes the running executable on the same
 scoped pool as the frontend and Core readers, with at most four workers.
 Other commands use up to four workers and fall back to a serial reader

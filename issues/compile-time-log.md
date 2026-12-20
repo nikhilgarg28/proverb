@@ -6599,3 +6599,125 @@ production and test typing deltas were −1.47 and −15.09 ms. The last
 AOT 1798.40 → 1739.87 ms first result, paired −37.27 and CPU 2828.47
 → 2656.42. Small xtask control serial / parallel checking 135.92 /
 113.76 → 118.96 / 96.47 and erasure 4.97 / 2.35 → 3.48 / 3.41 ms.
+
+### M25 — Reduce the release driver's identity input
+
+Use 2c342d0e5, a prepared sysroot, warm OS caches and CPUs 0–3.
+First, run 80 shuffled rounds with a fresh probe process per observation.
+Hash a hard link to the complete release driver with the driver's
+BLAKE3 and four scoped workers. Also run the same work alongside
+`prepare_session` on its shared startup pool. Median wall ms inside the
+probe, process user / system CPU ms and minor faults follow.
+
+| Work | Wall | User | System | Faults |
+|---|---:|---:|---:|---:|
+| Library alone | 6.70 | 10.73 | 5.39 | 2,280 |
+| Identity alone | 5.80 | 12.98 | 4.99 | 983 |
+| Identity alone with MAP_POPULATE | 6.57 | 12.97 | 4.22 | 979 |
+| Both | 10.63 | 23.15 | 9.46 | 2,908 |
+| Both with MAP_POPULATE | 10.83 | 23.66 | 7.70 | 2,906 |
+| Both with sequential advice | 10.81 | 23.35 | 8.22 | 2,907 |
+| Both after touching each 64 KiB | 10.55 | 22.37 | 9.25 | 2,905 |
+
+Keep ordinary mapped reads. An isolated allocation probe over the
+typed prefix on CPU 1 measured 16,019 allocations requesting 2,108,989
+bytes and median 1.68 ms across 60 decodes. Function signatures alone
+accounted for 9,146 allocations, 967,230 bytes and 0.91 ms. This is a
+candidate for future demand loading.
+
+Use Cargo profile overrides to vary the number of code generation
+units. Compare each release build with the unmodified 40,800,152-byte
+driver on alternating 10K two-module method edits. Keep two jobs, the
+packaged LLVM runtime, explicit ranges and independent populated stores.
+Every process still hashes its complete running executable. Pilots
+use the same prepared library since no source or manifest changed.
+
+| Pilot | Bytes | Jitter pairs | First result median before → after | Paired median | Faster |
+|---|---:|---:|---:|---:|---:|
+| Driver 1 | 37,845,448 | 70 | 30.06 → 28.70 | −1.51 | 47 |
+| Driver 1 reversed, Jitter alone | 37,845,448 | 200 | 29.40 → 29.13 | −0.85 | 113 |
+| Driver 1 repeat | 37,845,448 | 150 | 33.73 → 32.69 | −0.91 | 84 |
+| Driver 2 | 38,338,344 | 100 | 37.41 → 35.91 | −0.63 | 54 |
+| Six crates 4 | 37,236,872 | 100 | 39.92 → 39.89 | +0.54 | 47 |
+
+The six crates were driver, types, core, elab, resolve and erase.
+Across the 420 driver-1 pairs Jitter identity fell 10.16 → 8.91 ms,
+initialization 11.22 → 10.38, first result 31.29 / 44.51 → 30.19 /
+43.85 median / p95 and process CPU 61.77 → 59.59 ms. Driver-only
+release rebuilds took 127 s for one unit and 90 s for two. Trading
+parallelism for smaller generated code makes release builds slower.
+Development builds and guest code generation are unchanged.
+
+Rebuild from the manifest with a separate prepared sysroot and compare
+with 2c342d0e5. Times in ms, median / p95. Exit is additional time
+after completion, once per session. Warm rows exclude startup.
+
+| Functions | Runner | Run | Edits | Initialization | First result | Completion | Exit |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 100 | AOT | baseline | 8 | 14.25 / 25.34 | 63.18 / 358.80 | 64.81 / 426.51 | 7.89 / 107.70 |
+| 100 | AOT | candidate | 8 | 13.19 / 72.55 | 67.21 / 236.80 | 69.00 / 238.07 | 6.18 / 9.28 |
+| 100 | Jitter | baseline | 8 | 12.92 / 42.17 | 35.13 / 93.28 | 37.16 / 94.60 | 6.56 / 10.04 |
+| 100 | Jitter | candidate | 8 | 12.89 / 28.10 | 34.04 / 621.16 | 35.27 / 728.31 | 6.76 / 76.20 |
+| 10,000 | AOT | baseline | 100 | 12.53 / 20.88 | 59.28 / 104.90 | 61.10 / 107.11 | 6.18 / 27.85 |
+| 10,000 | AOT | candidate | 100 | 12.01 / 17.85 | 57.81 / 107.98 | 59.36 / 109.54 | 5.82 / 12.04 |
+| 10,000 | Jitter | baseline | 100 | 12.60 / 20.76 | 34.67 / 53.03 | 36.03 / 54.44 | 5.02 / 11.63 |
+| 10,000 | Jitter | candidate | 100 | 11.68 / 18.29 | 34.78 / 44.35 | 36.19 / 45.77 | 5.00 / 9.88 |
+| 10,000 | AOT | baseline repeat | 100 | 12.56 / 18.24 | 60.01 / 91.38 | 61.33 / 92.83 | 5.75 / 15.94 |
+| 10,000 | AOT | candidate repeat | 100 | 11.63 / 22.70 | 58.45 / 85.24 | 60.10 / 96.12 | 5.64 / 14.63 |
+| 10,000 | Jitter | baseline repeat | 100 | 12.69 / 20.67 | 36.01 / 53.93 | 37.33 / 55.15 | 5.61 / 10.12 |
+| 10,000 | Jitter | candidate repeat | 100 | 11.78 / 20.31 | 34.40 / 50.23 | 35.68 / 51.50 | 5.42 / 13.33 |
+| 100,000 | AOT | baseline | 8 | 13.80 / 23.19 | 64.85 / 75.16 | 66.30 / 76.53 | 9.30 / 32.43 |
+| 100,000 | AOT | candidate | 8 | 13.71 / 19.55 | 61.49 / 726.06 | 63.02 / 732.20 | 5.83 / 27.31 |
+| 100,000 | Jitter | baseline | 8 | 15.52 / 19.26 | 45.97 / 68.32 | 47.56 / 70.10 | 5.82 / 20.52 |
+| 100,000 | Jitter | candidate | 8 | 14.14 / 18.72 | 45.77 / 68.18 | 48.15 / 70.94 | 6.31 / 9.64 |
+| 100 | AOT | baseline warm | 30 | — | 36.17 / 60.57 | 37.64 / 62.23 | 9.45 |
+| 100 | AOT | candidate warm | 30 | — | 34.23 / 106.58 | 35.35 / 108.29 | 11.89 |
+| 100 | Jitter | baseline warm | 30 | — | 5.78 / 11.55 | 6.95 / 12.59 | 11.02 |
+| 100 | Jitter | candidate warm | 30 | — | 5.96 / 10.44 | 7.24 / 11.48 | 8.49 |
+| 10,000 | AOT | baseline warm | 30 | — | 39.29 / 61.12 | 40.62 / 64.40 | 177.55 |
+| 10,000 | AOT | candidate warm | 30 | — | 39.04 / 51.30 | 40.38 / 52.45 | 152.30 |
+| 10,000 | Jitter | baseline warm | 30 | — | 9.55 / 21.59 | 10.58 / 23.49 | 589.90 |
+| 10,000 | Jitter | candidate warm | 30 | — | 9.25 / 16.39 | 10.59 / 17.90 | 226.67 |
+
+Across both sets of 100 fresh pairs per runner at 10K, Jitter first
+result was 34.90 / 53.93 → 34.71 / 50.23, paired median −1.20 ms
+(114/200 faster). Only 33/200 candidate results were within 30 ms.
+Median launch was 2.40, initialization 11.72 (including concurrent
+identity at 9.95), request and manifest 1.61, compiler 10.62,
+children 4.98 and residual 1.59. These are separate medians.
+AOT first result was 59.49 / 104.90 → 58.01 / 98.54, paired −2.12,
+CPU 86.59 / 156.03 → 83.67 / 144.49 and through exit 68.06 /
+126.01 → 65.91 / 123.21. AOT initialization p95 grew from 19.95
+to 20.98 even as the median fell from 12.53 to 11.90.
+
+The eight-pair controls cannot establish flat scaling. At 100K
+candidate AOT edit 7 spent 575 ms linking. At 100 candidate Jitter
+edit 8 spent 260 ms in test checking and 169 in children. Keep those
+samples. With eight observations p95 is the maximum.
+
+With the launch order reversed for 200 more Jitter pairs first result
+was 39.77 / 69.19 → 38.36 / 81.02. The p95 regression in this repeat
+includes higher child and CPU tails. Across all 400 pairs identity
+was 11.70 / 20.18 → 10.64 / 16.84, initialization 13.08 / 22.84 →
+12.13 / 20.57, first result 37.05 / 66.64 → 36.38 / 65.44 (paired
+−1.30, faster in 237), completion 38.63 / 68.51 → 37.98 / 67.22,
+through exit 45.29 / 83.57 → 43.99 / 84.69 and CPU 72.25 / 113.99 →
+69.47 / 113.30. The identity and CPU savings repeat. The end-to-end
+tail does not consistently improve.
+
+With warm dependencies the 16-unit release driver override built in
+59 s versus 127 s in the one-unit pilot. The final manifest build
+also rebuilt sysroot and took 146 s. The 2.95 MB saving matters on
+every launch but this is expensive for Rust release development.
+Use the [profile override](../perf/README.md#release-executable-identity)
+for faster local compiler rebuilds. The small standalone xtask control
+uses a separate executable unaffected by the driver profile. Serial /
+parallel checking took 114.30 / 114.38 → 125.92 / 113.85 ms and erasure
+3.30 / 1.86 → 7.40 / 2.71. No work budget changes.
+
+With empty stores and prepared sysroots in 18 alternating pairs at
+10K, first result was 1733.63 → 1670.74 ms Jitter and 1781.17 →
+1803.55 AOT. Paired medians went the other way (+20.47 and −67.95
+respectively). CPU 2685.53 → 2799.67 and 2813.40 → 2868.65 ms.
+No consistent cold win. All 35 incremental scenarios passed along
+with the fresh 4096-function method, body and 128-sibling controls.
