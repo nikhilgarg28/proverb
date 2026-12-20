@@ -443,6 +443,7 @@ impl ElaborationCache {
                 return;
             }
         }
+        program.inductives.share_clients();
         program.fns.share_clients();
         program.bodies.share_clients();
         program.statics.share_clients();

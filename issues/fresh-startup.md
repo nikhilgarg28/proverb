@@ -354,3 +354,9 @@ regression. New language features are outside these gates.
   5.07 ms and first result from 39.39 to 38.13 ms. Warm Jitter
   rose to 8.29 ms. Initialization and the two compiler projections
   still cost over 13 ms each. Keep the milestone open.
+- M28 [shares library implementation and primitive checks](compile-time-log.md#m28--share-library-implementation-and-primitive-checks).
+  Production checks 12 primitive bounds and tests reuse them with
+  the same logical environment. Combined check time fell from 4.63
+  to 4.13 ms Jitter across 200 fresh 10K pairs. First result was
+  inconclusive at 36.20 ms and p95 rose to 50.35 ms. Keep the fresh
+  target and cold AOT regression open.

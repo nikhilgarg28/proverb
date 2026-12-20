@@ -1436,3 +1436,11 @@ reused. Hit counts depend on how early the batch completes.
 For full replay under `--verify-incremental`, no compiler batch is
 allowed. Beyond the existing replay budget, allow the hint lookup and
 only the requested keys that did not replace a demand read.
+
+On the fresh two-module method edit the two targets have identical
+logical declarations. `primitive-bound` counts library and client
+conversions for proved operations. Require the production target to
+check a nonempty set and the test target to reuse exactly that set.
+Core's program admission tests also change an inductive declaration,
+add a primitive with a wrong obligation and attach a body to a library
+primitive. An unchanged live environment can bypass this pass entirely.

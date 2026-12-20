@@ -5842,3 +5842,100 @@ and erasure from 3.48 / 2.63 to 3.44 / 2.23. Neither runs Jitter.
 A separate warm Jitter repeat with reversed binary order over 100
 10K pairs went from 7.78 / 10.59 to 7.44 / 14.01 ms, faster in 48
 pairs. The higher median did not repeat. The higher p95 did.
+
+### M28 — share library implementation and primitive checks
+
+Separate what the client can affect. Termination by form reads one
+implementation, so check the exact library prefix once per admitted
+library and check each client suffix. Keep the finite-type graph global.
+For proved operations, keep the signature and body-presence checks.
+The library operand conversions use only concrete integer snapshots,
+the fixed signature prefix in the same store lineage and the admitted
+logic. Reuse requires identical target width, no extra logical definitions
+or reserved names, and equal inductives including constructor types.
+Compare owned kernel syntax across stores. Retain one shared immutable
+environment per library. Every client primitive still needs its own proof.
+
+The two projections on a pinned edit both added two inductives and
+no definitions. A 60-pair probe at 10K reduced median check time
+across both targets from 4.67 to 3.99 ms and the test target from
+2.18 to 1.54 ms, faster in 54 pairs for that target. Jitter first
+result went from 35.84 / 51.92 to 35.60 / 47.50 ms. The final build
+shares the inductive suffix and reports conversions separately.
+
+Other probes explain the remaining startup cost. In 80 randomized
+rounds on CPUs 0–3, a temporary release driver example measured
+`prepare_session` with an empty callback, the executable hash alone
+on four scoped workers, and both together. Median internal wall /
+whole process CPU was 7.22 / 18.71, 6.08 / 18.82 and 12.37 / 35.55 ms.
+A separate pool of two to four hash workers cost 14.00–14.80 ms
+against 12.92 shared. A prototype retaining packed syntax after validation
+moved full resolver prefix decoding from 2.24 to 2.10 ms across four
+alternating runs, each the median of 51 decodes pinned to CPU 1.
+Discard both experiments.
+
+Compare the final build against 4acf2f771. Use the [startup worker
+protocol](#m25--share-the-startup-workers), two jobs, alternating
+release builds, separate matching prepared sysroots, packaged LLVM
+19 ORC, populated Gravel projects and warm OS caches. The second
+10K run adds the independent CPU 4 probe. Median / nearest-rank p95
+milliseconds. Exit is additional time, measured once per warm process.
+
+| Functions | Runner | Run | Edits | Initialization | First result | Completion | Exit |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 100 | AOT | baseline | 8 | 14.64 / 18.21 | 60.51 / 486.58 | 61.80 / 495.03 | 5.92 / 19.55 |
+| 100 | AOT | candidate | 8 | 12.53 / 15.73 | 57.16 / 63.02 | 58.85 / 64.29 | 5.61 / 6.65 |
+| 100 | Jitter | baseline | 8 | 10.88 / 13.82 | 35.91 / 39.32 | 37.27 / 40.65 | 4.22 / 7.22 |
+| 100 | Jitter | candidate | 8 | 12.50 / 16.24 | 37.12 / 43.16 | 38.39 / 44.57 | 5.17 / 7.78 |
+| 10,000 | AOT | baseline | 100 | 13.69 / 18.26 | 61.16 / 77.49 | 62.60 / 79.00 | 5.84 / 8.36 |
+| 10,000 | AOT | candidate | 100 | 12.95 / 21.37 | 59.27 / 90.45 | 60.70 / 92.02 | 5.57 / 9.65 |
+| 10,000 | Jitter | baseline | 100 | 12.39 / 16.48 | 36.53 / 44.94 | 37.75 / 46.42 | 5.11 / 8.31 |
+| 10,000 | Jitter | candidate | 100 | 12.81 / 21.05 | 38.01 / 51.21 | 39.34 / 52.52 | 5.37 / 8.86 |
+| 10,000 | AOT | baseline repeat | 100 | 12.78 / 17.53 | 56.32 / 81.97 | 57.84 / 83.42 | 5.27 / 8.44 |
+| 10,000 | AOT | candidate repeat | 100 | 12.88 / 16.97 | 56.08 / 75.10 | 57.46 / 76.66 | 5.36 / 8.44 |
+| 10,000 | Jitter | baseline repeat | 100 | 12.35 / 16.68 | 36.21 / 43.32 | 37.56 / 44.76 | 4.57 / 7.77 |
+| 10,000 | Jitter | candidate repeat | 100 | 12.43 / 17.46 | 35.61 / 47.06 | 37.01 / 48.40 | 4.62 / 7.89 |
+| 100,000 | AOT | baseline | 8 | 13.65 / 18.27 | 63.98 / 531.05 | 65.34 / 547.30 | 5.48 / 73.67 |
+| 100,000 | AOT | candidate | 8 | 13.56 / 17.46 | 64.14 / 73.11 | 65.65 / 82.27 | 6.82 / 11.49 |
+| 100,000 | Jitter | baseline | 8 | 12.30 / 15.69 | 37.09 / 52.63 | 38.18 / 54.39 | 4.12 / 7.39 |
+| 100,000 | Jitter | candidate | 8 | 12.98 / 19.33 | 37.79 / 57.77 | 39.32 / 59.59 | 4.73 / 5.81 |
+| 100 | AOT | baseline warm | 30 | — | 31.67 / 53.14 | 32.98 / 54.26 | 9.55 |
+| 100 | AOT | candidate warm | 30 | — | 31.04 / 54.15 | 32.39 / 55.66 | 11.23 |
+| 100 | Jitter | baseline warm | 30 | — | 5.75 / 104.35 | 6.87 / 106.52 | 11.27 |
+| 100 | Jitter | candidate warm | 30 | — | 5.75 / 32.28 | 6.72 / 32.34 | 15.60 |
+| 10,000 | AOT | baseline warm | 30 | — | 36.84 / 46.92 | 38.07 / 48.67 | 657.04 |
+| 10,000 | AOT | candidate warm | 30 | — | 39.19 / 55.46 | 40.56 / 96.94 | 154.20 |
+| 10,000 | Jitter | baseline warm | 30 | — | 6.37 / 8.10 | 7.46 / 9.67 | 157.81 |
+| 10,000 | Jitter | candidate warm | 30 | — | 6.85 / 10.41 | 7.93 / 11.60 | 153.06 |
+
+Each of 400 candidate 10K fresh edits across both runners checked
+12 primitive bounds on production and reused all 12 in tests. This
+also held with 100 and 100K functions and with 128 sibling modules.
+Over 200 pairs per runner, combined median Core checking went from
+4.63 to 4.13 ms Jitter and 4.86 to 4.17 ms AOT. The test target
+improved in 182 Jitter and 176 AOT pairs.
+
+Jitter first result moved from 36.33 / 44.70 to 36.20 / 50.35 ms,
+faster in 96 pairs with paired median +0.38 ms. CPU went from
+71.13 / 84.49 to 70.56 / 97.69 and time through exit from 43.08 /
+52.22 to 43.00 / 59.55. Both runs had higher p95. Initialization
+took 12.55 ms and both projections together took 12.59 ms median.
+This removes duplicate work without a reliable end-to-end gain.
+
+AOT first result went from 59.08 / 80.02 to 57.54 / 85.29, faster
+in 112 pairs. CPU went from 87.11 / 115.82 to 86.00 / 122.61 and
+through exit from 65.86 / 89.31 to 64.41 / 97.91. P95 improved in
+the repeat. All three edits above 200 ms in that AOT repeat coincided
+with independent probes at over three times median CPU cost.
+
+Both warm medians rose at 10K. In 80 more pairs reversing binary
+order, Jitter went from 6.83 / 10.78 to 6.52 / 10.14 and AOT from
+38.94 / 57.98 to 39.08 / 56.64. Six alternating cold pairs gave
+median first result of 1579 to 1580 ms Jitter and 1605 to 1864 AOT.
+Median CPU rose from 2515 to 2613 and 2641 to 2889 respectively.
+Keep the cold AOT regression and both fresh tails open.
+
+Available disk space limited the recorded xtask control to small.
+Serial / parallel checking went from 125.98 / 112.90 to 109.12 /
+100.43 ms. Erasure went from 3.85 / 2.81 to 3.36 / 2.34. This
+control does not exercise reuse across targets.

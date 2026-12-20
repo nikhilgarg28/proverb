@@ -1056,6 +1056,7 @@ fn admit_after(
 /// trusted by the toolchain. Reuse requires the same declarations and
 /// the same term ids, including in bodies and implementation witnesses.
 pub struct LibraryKernel {
+    primitives: super::check::PrimitiveChecks,
     founded: std::sync::OnceLock<super::check::Chk<()>>,
     body_types: std::sync::OnceLock<super::any::BodyTypes>,
     env: CheckedLogicEnv,
@@ -1068,6 +1069,7 @@ impl LibraryKernel {
     /// This is the trust boundary for library images, not a program check.
     pub fn admit(st: &mut Store, library: &Program) -> Result<LibraryKernel, Unadmitted> {
         Ok(LibraryKernel {
+            primitives: Default::default(),
             founded: Default::default(),
             body_types: Default::default(),
             env: admit_after(st, library, library.definitions.len())?,
@@ -1086,6 +1088,23 @@ impl LibraryKernel {
             .take(self.lineage.len())
             .eq(self.lineage.iter().map(|l| l.serial));
         (same_store && program.extends_library(&self.prefix)).then_some(&self.prefix)
+    }
+
+    /// The caller has already established the exact prefix and store
+    /// lineage. Preparing trait objects can add definitions. Only reuse
+    /// conversions when the complete logical environment matches, with
+    /// the inductive declarations compared separately by value.
+    pub(super) fn primitive_checks(
+        &self,
+        p: &Program,
+    ) -> Option<(&super::check::PrimitiveChecks, usize)> {
+        // Never copy an owned client declaration graph into the library.
+        (p.pointer_width == self.prefix.pointer_width
+            && (p.inductives.shared_clients()
+                || p.inductives.len() == self.prefix.inductives.len())
+            && p.definitions.len() == self.prefix.definitions.len()
+            && p.reserved.len() == self.prefix.reserved.len())
+        .then_some((&self.primitives, self.prefix.fns.len()))
     }
 
     pub(super) fn founded_ok(&self, client: &Program) -> super::check::Chk<()> {

@@ -6877,17 +6877,25 @@ fn function_bodies<'a>(p: &'a Program, base: Option<&Program>) -> Chk<BodyIndex<
     })
 }
 
+/// Declaration work during one successful check. An unchanged
+/// environment bypasses the primitive pass entirely.
+#[derive(Default, Clone, Copy)]
+pub struct AdmissionWork {
+    pub sparse: bool,
+    pub admission_reused: bool,
+    pub definition_reuse: (usize, usize),
+    pub primitive_reuse: (usize, usize),
+}
+
 /// Last successful check of fully elaborated Core in a live store. A
 /// session never imports verdicts from disk. Compare the declarations
 /// visible after admission, including generated logic and equations.
 #[derive(Default)]
 pub struct Session {
     runtime: Option<RuntimeBase>,
-    sparse: bool,
+    work: AdmissionWork,
     previous: Option<Snapshot>,
     changed: Option<Changes>,
-    admission_reused: bool,
-    definition_reuse: (usize, usize),
     reused: usize,
 }
 
@@ -6990,8 +6998,12 @@ impl<'lib, S: Search> FillingSession<'lib, S> {
         Ok(self.session.reused)
     }
 
+    pub fn admission_work(&self) -> AdmissionWork {
+        self.session.work
+    }
+
     pub fn sparse(&self) -> bool {
-        self.session.sparse
+        self.session.work.sparse
     }
 
     pub fn definition_reuse(&self) -> (usize, usize) {
@@ -7008,15 +7020,19 @@ impl<'lib, S: Search> FillingSession<'lib, S> {
 }
 
 impl Session {
+    pub fn admission_work(&self) -> AdmissionWork {
+        self.work
+    }
+
     /// Retained and freshly checked definitions outside the pinned library.
     pub fn definition_reuse(&self) -> (usize, usize) {
-        self.definition_reuse
+        self.work.definition_reuse
     }
 
     /// Whether the last successful check reused the exact admitted logic.
     /// This survives a change of runtime interface that invalidates bodies.
     pub fn admission_reused(&self) -> bool {
-        self.admission_reused
+        self.work.admission_reused
     }
 
     /// Changes since the last successful check. None requires full
@@ -7297,6 +7313,15 @@ fn check_tuple_signature(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()>
     Ok(())
 }
 
+/// One successful set of library integer operand conversions. Owned
+/// inductive trees can be compared across sibling stores. Never compare
+/// or export a client's local term ids. The remaining logical inputs and
+/// the signature prefix are fixed by the admitted library.
+#[derive(Default)]
+pub(super) struct PrimitiveChecks(
+    std::sync::OnceLock<super::LayeredVec<crate::proof_kernel::Inductive>>,
+);
+
 /// Checks decided by the declaration environment, initializers and
 /// body-presence bits. Ordinary body contents must never be consulted
 /// here: their judgments and the erased call graph have separate inputs.
@@ -7304,7 +7329,7 @@ fn declaration_checks(
     k: &Kernel<'_>,
     st: &mut Store,
     library: Option<&super::kernel::LibraryKernel>,
-) -> Chk<()> {
+) -> Chk<(usize, usize)> {
     let p = k.program;
     // termination by form (RFC 0044) and finite types (RFC 0045)
     match library {
@@ -7315,7 +7340,12 @@ fn declaration_checks(
     bound_ok(p)?;
     copy_decls_ok(p, k.functions())?;
     phantom_decls_ok(k, st)?;
-    for (name, sig, defined) in k.functions().ordinary() {
+    let (mut retained, mut checked) = (0, 0);
+    let checks = library.and_then(|lib| lib.primitive_checks(p));
+    let reuse = checks
+        .filter(|(checks, _)| checks.0.get() == Some(&p.inductives))
+        .map_or(0, |(_, end)| end);
+    for (index, (name, sig, defined)) in k.functions().ordinary().enumerate() {
         if let Some(i) = sig.intrinsic {
             if !intrinsic_ok(i, sig) {
                 return Err(CoreError::new(
@@ -7330,10 +7360,20 @@ fn declaration_checks(
                         .in_decl(name),
                 );
             }
+            // These snapshots use only concrete integer widths and
+            // signedness. All other operand types may need client models.
             if i.proved() {
-                prim_bound_ok(k, st, i, sig).map_err(|e| e.in_decl(name))?;
+                if index < reuse && sig.params.iter().all(|q| matches!(q.1.1, Ty::Int { .. })) {
+                    retained += 1;
+                } else {
+                    prim_bound_ok(k, st, i, sig).map_err(|e| e.in_decl(name))?;
+                    checked += 1;
+                }
             }
         }
+    }
+    if let Some((checks, _)) = checks {
+        checks.0.get_or_init(|| p.inductives.clone());
     }
     // `types.logical.model.replace`: a struct's own model is its definition
     // read at its type parameters' logical variables and a snapshot, of the
@@ -7411,7 +7451,7 @@ fn declaration_checks(
             );
         }
     }
-    Ok(())
+    Ok((retained, checked))
 }
 
 /// Input retained by Core after a successful ordinary check. The frontend
@@ -7507,9 +7547,11 @@ impl Session {
             erased_graph_reused: true,
             ..Default::default()
         });
-        self.admission_reused = true;
-        self.definition_reuse = (0, 0);
-        self.sparse = true;
+        self.work = AdmissionWork {
+            sparse: true,
+            admission_reused: true,
+            ..Default::default()
+        };
         self.runtime.as_mut().unwrap().bodies = p.bodies.clone();
         fills.append(&mut replay);
         Some(Ok(fills))
@@ -7601,9 +7643,11 @@ fn check_program_bodies(
         Some((delta, declarations, graph))
     });
     let declarations_reused = changes.as_ref().is_some_and(|(_, reuse, _)| *reuse);
-    if !declarations_reused {
-        declaration_checks(&k, st, library)?;
-    }
+    let primitive_reuse = if declarations_reused {
+        (0, 0)
+    } else {
+        declaration_checks(&k, st, library)?
+    };
     let erased_graph_reused = changes.as_ref().is_some_and(|(_, _, graph)| *graph);
     if !erased_graph_reused {
         let erased_bodies: Vec<_> = bodies
@@ -7747,10 +7791,13 @@ fn check_program_bodies(
                 .solutions
                 .insert(slot.name(p).to_owned(), terms.clone());
         }
-        session.admission_reused = admission_reused;
-        session.definition_reuse = (logic.count - pinned, p.definitions.len() - logic.count);
+        session.work = AdmissionWork {
+            sparse: false,
+            admission_reused,
+            definition_reuse: (logic.count - pinned, p.definitions.len() - logic.count),
+            primitive_reuse,
+        };
         session.reused = reused;
-        session.sparse = false;
         session.runtime = runtime;
         fills.append(&mut replay);
         return Ok(fills);

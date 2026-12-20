@@ -170,6 +170,13 @@ def check(row, workload, full):
             budget(row, "typed-body", (1, 2))
             budget(row, "elaboration-ready", (8, 10), "materialized")
             budget(row, "admission-work", (5, 7), "body_jobs")
+            # Both projections have the same admitted logic. Only
+            # production should discharge the library integer bounds.
+            if workload == "edit-method" and row.get("ranges"):
+                first, second = records(row, "primitive-bound")
+                if (first["reused"] or not first["recomputed"] or second["recomputed"]
+                        or second["reused"] != first["recomputed"]):
+                    raise RuntimeError(f"lost primitive bound reuse {first} {second}")
             # Account for eager admission rows too. A directory containing
             # just a handful of deferred rows cannot satisfy this bound.
             table, = records(row, "library-bodies", 1)

@@ -506,9 +506,7 @@ impl LiveSession {
             .prepare(
                 checked,
                 retained,
-                false,
-                self.checker.admission_reused(),
-                self.checker.definition_reuse(),
+                self.checker.admission_work(),
                 self.checker.changes(),
             )
             .erase(target, policy, threads)
@@ -554,9 +552,7 @@ impl<S: c::check::Search> LiveSession<c::check::FillingSession<'_, S>> {
         Ok(self.link.prepare(
             Checked13 { st, program },
             retained,
-            self.checker.sparse(),
-            self.checker.admission_reused(),
-            self.checker.definition_reuse(),
+            self.checker.admission_work(),
             self.checker.changes(),
         ))
     }
@@ -570,6 +566,7 @@ pub struct PendingRevision<'s, 'p> {
     pub retained_checks: usize,
     pub admission_reused: bool,
     pub definition_reuse: (usize, usize),
+    pub primitive_reuse: (usize, usize),
     edits: Option<&'s c::check::Changes>,
     last: Option<Snapshot>,
     publish: &'s mut Option<Snapshot>,
@@ -625,19 +622,18 @@ impl LinkSession {
         &'s mut self,
         checked: Checked13<'p>,
         retained_checks: usize,
-        sparse: bool,
-        admission_reused: bool,
-        definition_reuse: (usize, usize),
+        work: c::check::AdmissionWork,
         edits: Option<&'s c::check::Changes>,
     ) -> PendingRevision<'s, 'p> {
         // Checking has advanced. Even dropping the request before erasure
         // must prevent applying the next delta to an older IR snapshot.
         PendingRevision {
-            sparse,
+            sparse: work.sparse,
             checked,
             retained_checks,
-            admission_reused,
-            definition_reuse,
+            admission_reused: work.admission_reused,
+            definition_reuse: work.definition_reuse,
+            primitive_reuse: work.primitive_reuse,
             edits,
             last: self.last.take(),
             publish: &mut self.last,
