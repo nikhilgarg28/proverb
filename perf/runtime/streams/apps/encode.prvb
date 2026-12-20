@@ -1,0 +1,41 @@
+fn digit(c: u32) -> u8 {
+    if c < 26 { return u8::truncate(c + 65); }
+    if c < 52 { return u8::truncate(c + 71); }
+    if c < 62 { return u8::truncate(c - 4); }
+    if c == 62 { return 43; }
+    47
+}
+
+fn process(x: &[u8; 2097152], y: &mut [u8; 2097152], n: u32, limit: u32, _mode: u32) -> u32 {
+    if n > 2097152 || limit != 2097152 { return 4294967295; }
+    let end = n as usize;
+    let mut i = 0usize;
+    let mut out = 0usize;
+    // Standard Base64 alphabet, padded final quartet.
+    while i < end {
+        if i >= 2097152 || out >= 2097149 { return 4294967295; }
+        let a = x[i] as u32;
+        i = i + 1;
+        let mut b = 0u32;
+        let mut c = 0u32;
+        let mut remaining = 1u32;
+        if i < end && i < 2097152 {
+            b = x[i] as u32;
+            remaining = 2;
+            i = i + 1;
+        }
+        if i < end && i < 2097152 {
+            c = x[i] as u32;
+            remaining = 3;
+            i = i + 1;
+        }
+        y[out] = digit(a >> 2);
+        y[out+1] = digit(((a & 3).wrapping_shl(4)) | (b >> 4));
+        y[out+2] = 61;
+        y[out+3] = 61;
+        if remaining >= 2 { y[out+2] = digit((b & 15).wrapping_shl(2) | (c >> 6)); }
+        if remaining == 3 { y[out+3] = digit(c & 63); }
+        out = out + 4;
+    }
+    u32::truncate(out)
+}

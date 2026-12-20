@@ -1,0 +1,37 @@
+fn process(x: &[u8; 2097152], y: &mut [u8; 2097152], n: u32, limit: u32, _mode: u32) -> u32 {
+    if n > 2097152 || limit != 2097152 { return 4294967295; }
+    let end = n as usize;
+    let mut i = 0usize;
+    let mut out = 0usize;
+    // Four outgoing u16 edges per node. BFS from zero, emit discovery order.
+    if n == 0 || n > 524288 || (n & 7) != 0 { return 4294967295; }
+    let mut seen = [0u8; 65536];
+    let mut queue = [0u32; 65536];
+    seen[0] = 1;
+    let mut tail = 1usize;
+    while i < tail {
+        if i >= 65536 || out >= 2097151 { return 4294967295; }
+        let node = queue[i];
+        y[out] = u8::truncate(node);
+        y[out+1] = u8::truncate(node >> 8);
+        out = out + 2;
+        i = i + 1;
+        let mut j = 0usize;
+        while j < 8 {
+            let pos = (node as usize).wrapping_mul(8).wrapping_add(j);
+            if pos >= 2097151 { return 4294967295; }
+            if pos + 1 >= end { return 4294967295; }
+            let v = (x[pos] as u32) | (x[pos+1] as u32).wrapping_shl(8);
+            let index = v as usize;
+            if index >= 65536 || v >= (n >> 3) { return 4294967295; }
+            if seen[index] == 0 {
+                if tail >= 65536 { return 4294967295; }
+                seen[index] = 1;
+                queue[tail] = v;
+                tail = tail + 1;
+            }
+            j = j + 2;
+        }
+    }
+    u32::truncate(out)
+}
