@@ -1,6 +1,6 @@
 // Separate translation unit. No LTO, so the calls cannot be hoisted.
 #include <stdint.h>
-#ifdef adjacent
+#if defined(adjacent) || defined(changes) || defined(classify)
 extern uint32_t bench(const void *);
 #else
 extern uint32_t bench(const void *, const void *);
@@ -8,7 +8,7 @@ extern uint32_t bench(const void *, const void *);
 uint64_t repeat(const void *x, const void *y, unsigned calls) {
     uint64_t sum = 0;
     for (unsigned i = 0; i < calls; ++i) {
-#ifdef adjacent
+#if defined(adjacent) || defined(changes) || defined(classify)
         (void)y;
         sum += bench(x);
 #else

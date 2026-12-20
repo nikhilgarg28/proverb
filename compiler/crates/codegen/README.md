@@ -41,6 +41,10 @@ decline every candidate and still lower the original body.
    including initialization, aliasing, control flow and return. A fused dot
    refers to the original producer by statement ID. Both candidates survive
    so a backend can still accelerate the fill if it declines fusion.
+   [Threshold recognition](src/optimize/reduce/threshold.rs) accepts
+   a shared stream or a single affine producer. It checks ordered decision
+   arms, their exact exits and the reduction update. Concrete table size,
+   mask width and CPU requirements belong to the backend.
 4. [LLVM selection](../backend_llvm/src/tuning.rs) checks target features,
    profitable sizes and exact coverage for paths without a scalar remainder.
    [Emission](../backend_llvm/src/lower.rs) consumes the selected strategy.

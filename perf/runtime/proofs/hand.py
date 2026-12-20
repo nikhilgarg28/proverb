@@ -39,6 +39,8 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("driver", type=Path)
     p.add_argument("--before", type=Path)
+    p.add_argument("--unroll-fused", action="store_true",
+                   help="repeat O3 with different unroll counts on an already fused loop")
     p.add_argument("--experiments", action="store_true",
                    help="compare IR unrolling alone and fused Proverb alternatives")
     p.add_argument("--only", nargs="+", choices=CASES, default=list(CASES))
@@ -48,6 +50,8 @@ def main():
     p.add_argument("--validate-only", action="store_true")
     p.add_argument("--assemble-only", action="store_true", help="check assembly syntax without running it")
     args = p.parse_args()
+    if args.unroll_fused and (args.experiments or not set(args.only) <= {"buckets", "crossings", "dot"}):
+        p.error("--unroll-fused requires --only buckets, crossings or dot without --experiments")
     if not args.assemble_only:
         if args.rounds < 1 or not os.environ.get("PROVERB_LLVM_LIBRARY"):
             p.error("select PROVERB_LLVM_LIBRARY and positive rounds")
@@ -63,7 +67,7 @@ def main():
                          "median_ns", "ratio_to_proverb", "wins",
                          *(f"r{i}_seconds" for i in range(1, args.rounds+1))])
     with tempfile.TemporaryDirectory() as tools:
-        compile_ir = adapter(Path(tools)) if args.experiments and not args.assemble_only else None
+        compile_ir = adapter(Path(tools)) if (args.experiments or args.unroll_fused) and not args.assemble_only else None
         run(args, writer, compile_ir)
 
 
@@ -86,7 +90,25 @@ def run(args, writer, compile_ir):
             if args.before:
                 bins["before"] = root / "before"
                 build(src, bins["before"], "native", args.before)
-            if compile_ir:
+            if compile_ir and args.unroll_fused:
+                ll = root / "trial.ll"
+                subprocess.run([args.driver, "build", src, "--backend=llvm", "--profile=release",
+                                "--target-cpu=native", "--emit=llvm-ir", "-o", ll],
+                               check=True, stdout=sys.stderr)
+                ir = ll.read_text()
+                disable = '!"llvm.loop.unroll.disable"'
+                if ir.count(disable) != 1 or ir.count("!llvm.loop ") != 1:
+                    raise ValueError(f"{name} expected exactly one closed vector loop")
+                # Repeat O3 on every variant including the original control.
+                for factor in (1, 2, 4, 8):
+                    trial = "repeat" if factor == 1 else f"unroll{factor}"
+                    if factor != 1:
+                        ll.write_text(ir.replace(disable, f'!"llvm.loop.unroll.count", i32 {factor}'))
+                    obj = root / "trial.o"
+                    subprocess.run([compile_ir, ll, "native", obj], check=True)
+                    bins[trial] = root / trial
+                    subprocess.run(["cc", "-O3", SUITE / "harness.c", obj, "-o", bins[trial]], check=True)
+            elif compile_ir:
                 if name == "edges":
                     for trial in ("adjacent", "fused", "bytes"):
                         bins[trial] = root / trial

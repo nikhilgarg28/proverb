@@ -1,0 +1,12 @@
+// Off-center cutoff, including pairs spanning register and block boundaries.
+fn distance(x: &[u32; 8192]) -> u32 {
+    let mut sum = 0u32;
+    let mut i = 0usize;
+    while i < 8191 {
+        if (x[i] < 1700000000) != (x[i + 1] < 1700000000) {
+            sum = sum.wrapping_add(1);
+        }
+        i = i + 1;
+    }
+    sum
+}

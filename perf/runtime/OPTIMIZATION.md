@@ -1,5 +1,8 @@
 # Planning optimizations before LLVM lowering
 
+The [follow-up study](THRESHOLDS.md) implements the first two patterns
+below. The original census here predates the two new external workloads.
+
 The [shared stage](../../compiler/crates/codegen/README.md#planning-optimizations-on-verified-runtime-ir)
 builds one plan per eligible function from verified runtime IR. It describes legal
 replacements without editing the original program. The backend decides

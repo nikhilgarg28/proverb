@@ -6,6 +6,11 @@ erased runtime IR. [Eligibility and arithmetic](../../../compiler/crates/backend
 describe why each rewrite preserves the result. The checks run only in
 release lowering on supported CPUs. They use no solver or new proof terms.
 
+The [threshold study](../THRESHOLDS.md) adds two single-array kernels,
+[classification](classify.prvb) and [transitions](changes.prvb), to the
+original six described below. The runner checks both by default. Pass
+`--distributions` to time constant, alternating and skewed inputs as well.
+
 ## External inputs
 
 A C harness calls each implementation on the **same two pre-filled

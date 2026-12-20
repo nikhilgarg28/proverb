@@ -1,12 +1,14 @@
 //! Mutable locals use entry-block storage; SSA temporaries hold scalars or
 //! aggregate addresses. Structured exits become explicit terminators. LLVM may
 //! promote eligible storage without weakening the checked runtime operations.
-use super::tuning::Rank;
+mod threshold;
+use super::tuning::{Rank, WIDTH};
 use crate::abi::{Abi, Pass, scalar};
 use crate::facts::{
     ArrayBound, IndexUse, NoWrap, defined_signed_division, direct_shift, repeat_byte,
     sign_bit_clear,
 };
+use proverb_codegen::optimize::{Fill, Step};
 use proverb_codegen::{
     Binding, Prepared, Result,
     native_layout::{Layout, align},
@@ -42,6 +44,17 @@ struct Lower<'a> {
     strategy: &'a super::tuning::Strategy<'a>,
     loops: HashMap<usize, (String, String)>,
 }
+fn vector(words: &[u32]) -> String {
+    format!(
+        "<{}>",
+        words
+            .iter()
+            .map(|x| format!("i32 {x}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    )
+}
+
 impl Lower<'_> {
     fn id(&mut self) -> String {
         let n = self.next;
@@ -885,20 +898,39 @@ impl Lower<'_> {
             }
         }
     }
+    fn affine_start(&mut self, fill: &Fill, input: LocalId) -> (Vec<String>, Step) {
+        let ty = format!("<{WIDTH} x i32>");
+        let seed = self.expr(format!("load i32, ptr {}, align 1", self.locals[input.0]));
+        let first = self.expr(format!("insertelement {ty} poison, i32 {seed}, i32 0"));
+        let broadcast = self.expr(format!(
+            "shufflevector {ty} {first}, {ty} poison, <{WIDTH} x i32> zeroinitializer"
+        ));
+        let (coeffs, jump) = fill.coefficients(WIDTH);
+        let init = coeffs
+            .iter()
+            .map(|c| {
+                let m = vector(&c.iter().map(|a| a.mul).collect::<Vec<_>>());
+                let b = vector(&c.iter().map(|a| a.add).collect::<Vec<_>>());
+                let product = self.expr(format!("mul {ty} {broadcast}, {m}"));
+                self.expr(format!("add {ty} {product}, {b}"))
+            })
+            .collect::<Vec<_>>();
+        (init, jump)
+    }
+    fn advance(&mut self, current: &str, new: &str, jump: Step) {
+        let ty = format!("<{WIDTH} x i32>");
+        let product = self.expr(format!(
+            "mul {ty} {current}, {}",
+            vector(&[jump.mul; WIDTH])
+        ));
+        self.ins(format!(
+            "%{new} = add {ty} {product}, {}",
+            vector(&[jump.add; WIDTH])
+        ));
+    }
     // Issue target-independent vector arithmetic. A nonzero starting
     // counter takes the unmodified loop, including the zero-trip case.
-    fn affine(&mut self, fill: &proverb_codegen::optimize::Fill, dot: Option<LocalId>) {
-        use super::tuning::WIDTH;
-        let vector = |words: &[u32]| {
-            format!(
-                "<{}>",
-                words
-                    .iter()
-                    .map(|x| format!("i32 {x}"))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )
-        };
+    fn affine(&mut self, fill: &Fill, dot: Option<LocalId>) {
         let ty = format!("<{WIDTH} x i32>");
         let pre = self.id();
         let body = self.id();
@@ -918,22 +950,8 @@ impl Lower<'_> {
             (fill.limit - 1) / WIDTH as u64 * WIDTH as u64
         };
         self.label(&pre);
-        let input = dot.map_or(&state, |l| &self.locals[l.0]);
-        let seed = self.expr(format!("load i32, ptr {input}, align 1"));
-        let first = self.expr(format!("insertelement {ty} poison, i32 {seed}, i32 0"));
-        let broadcast = self.expr(format!(
-            "shufflevector {ty} {first}, {ty} poison, <{WIDTH} x i32> zeroinitializer"
-        ));
-        let (coeffs, jump) = fill.coefficients(WIDTH);
-        let init = coeffs
-            .iter()
-            .map(|c| {
-                let m = vector(&c.iter().map(|a| a.mul).collect::<Vec<_>>());
-                let b = vector(&c.iter().map(|a| a.add).collect::<Vec<_>>());
-                let product = self.expr(format!("mul {ty} {broadcast}, {m}"));
-                self.expr(format!("add {ty} {product}, {b}"))
-            })
-            .collect::<Vec<_>>();
+        let input = dot.unwrap_or(fill.state);
+        let (init, jump) = self.affine_start(fill, input);
         self.jump(&body);
         self.label(&body);
         let next = self.id();
@@ -965,14 +983,7 @@ impl Lower<'_> {
                 ));
                 self.ins(format!("store {ty} {data}, ptr {ptr}, align 1"));
             }
-            let product = self.expr(format!(
-                "mul {ty} {current}, {}",
-                vector(&[jump.mul; WIDTH])
-            ));
-            self.ins(format!(
-                "%{new} = add {ty} {product}, {}",
-                vector(&[jump.add; WIDTH])
-            ));
+            self.advance(current, new, jump);
         }
         if let Some((sum, acc)) = &accumulator {
             let product = self.expr(format!("mul {ty} {}, {}", pair[0], pair[1]));
@@ -1570,6 +1581,7 @@ pub(crate) fn function(
             use super::tuning::Chosen;
             match chosen {
                 Chosen::ByteProduct { x, y, count, vnni } => l.byte_product(x, y, count, vnni),
+                Chosen::Threshold { source, op, count } => l.threshold(source, op, count),
                 Chosen::Sad(plan) => l.sad(plan),
                 Chosen::Dot { fill, seed } => l.affine(fill, Some(seed)),
             }

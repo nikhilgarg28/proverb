@@ -5,11 +5,49 @@ use proverb_erase::*;
 use std::collections::BTreeMap;
 
 use super::lower::LoopPolicy;
-use proverb_codegen::optimize::{Fill, Plan, Reduction, Sad};
+use proverb_codegen::optimize::{Fill, Plan, Reduction, Sad, Stream, ThresholdOp};
+
+#[derive(Clone, Copy)]
+pub(super) enum Source<'a> {
+    Words(LocalId),
+    Affine(&'a Fill, LocalId),
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Mapping {
+    Permute { shift: u32, weights: [u32; 16] },
+    Changes(u32),
+}
+
+// Index by the shortest high-bit prefix that distinguishes every cut.
+// An uneven partition repeats the weight in adjacent table slots. LLVM's
+// permvar uses four low index bits, so the table must fit one register.
+fn mapping(op: &ThresholdOp) -> Option<Mapping> {
+    match op {
+        ThresholdOp::Changes(cut) => Some(Mapping::Changes(*cut)),
+        ThresholdOp::Weights(cuts, last) => {
+            let shift = cuts.iter().map(|(cut, _)| cut.trailing_zeros()).min()?;
+            if !(28..32).contains(&shift) {
+                return None;
+            }
+            let weights = std::array::from_fn(|slot| {
+                let value = (slot as u32) << shift;
+                cuts.iter()
+                    .find(|(cut, _)| value < *cut)
+                    .map_or(*last, |&(_, v)| v)
+            });
+            Some(Mapping::Permute { shift, weights })
+        }
+    }
+}
 
 pub(super) const WIDTH: usize = 64;
 #[derive(Clone, Copy)]
 pub(super) enum Chosen<'a> {
+    Threshold {
+        source: Source<'a>,
+        op: Mapping,
+        count: u64,
+    },
     Dot {
         fill: &'a Fill,
         seed: LocalId,
@@ -42,6 +80,19 @@ impl<'a> Strategy<'a> {
             return None;
         };
         match self.plan?.reduction.as_ref()? {
+            Reduction::Threshold(t) if t.count >= 256 && t.count.is_multiple_of(WIDTH as u64) => {
+                let source = match t.stream {
+                    Stream::Words(id) => Source::Words(id),
+                    Stream::Affine { producer, seed } => {
+                        Source::Affine(self.prefix(producer)?, seed)
+                    }
+                };
+                Some(Chosen::Threshold {
+                    source,
+                    op: mapping(&t.op)?,
+                    count: t.count,
+                })
+            }
             Reduction::Dot(dot) => {
                 let fill = self.prefix(dot.producer)?;
                 fill.limit
@@ -402,6 +453,32 @@ pub(super) fn strided_fill(
 mod tests {
     use super::*;
     use proverb_codegen::native_layout::layouts;
+
+    #[test]
+    fn register_tables_match_every_interval_including_unequal_bins() {
+        for bits in 1..=4 {
+            let size = 1u32 << (32 - bits);
+            let cuts = (1..(1 << bits))
+                .step_by(2)
+                .map(|n| (n * size, n * 17))
+                .collect::<Vec<_>>();
+            let op = ThresholdOp::Weights(cuts.clone(), u32::MAX);
+            let Some(Mapping::Permute { shift, weights }) = mapping(&op) else {
+                panic!("missing permutation")
+            };
+            for sample in [0, u32::MAX]
+                .into_iter()
+                .chain(cuts.iter().flat_map(|&(c, _)| [c - 1, c, c + 1]))
+            {
+                let expected = cuts
+                    .iter()
+                    .find(|(c, _)| sample < *c)
+                    .map_or(u32::MAX, |&(_, w)| w);
+                assert_eq!(weights[(sample >> shift) as usize], expected);
+            }
+        }
+        assert!(mapping(&ThresholdOp::Weights(vec![(1 << 27, 1)], 2)).is_none());
+    }
 
     #[test]
     fn byte_products_require_full_blocks_and_target_support_on_every_use() {

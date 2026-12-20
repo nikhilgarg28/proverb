@@ -17,6 +17,21 @@ static inline uint32_t project(sample x) {
 #endif
 }
 
+#if defined(changes) || defined(classify)
+uint32_t bench(const sample *x) {
+    uint32_t sum = 0;
+#ifdef changes
+    for (int i = 0; i < 8191; ++i)
+        sum += (x[i] < 1700000000u) != (x[i+1] < 1700000000u);
+#else
+    for (int i = 0; i < 8192; ++i) {
+        uint32_t v = x[i];
+        sum += v < 536870912u ? 17u : v < 2147483648u ? 4294967291u : v < 3758096384u ? 53u : 9u;
+    }
+#endif
+    return sum;
+}
+#else
 #ifdef adjacent
 uint32_t bench(const sample *x) {
     uint32_t data[8192];
@@ -38,3 +53,4 @@ uint32_t bench(const sample *x, const sample *y) {
     }
     return sum;
 }
+#endif

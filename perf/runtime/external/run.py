@@ -16,7 +16,9 @@ import time
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 BACKEND = Path("compiler/crates/backend_llvm/src")
-CASES = {"distance": 8, "product": 8, "high": 32, "low": 32, "adjacent": 32, "wide": 32}
+CASES = {"distance": 8, "product": 8, "high": 32, "low": 32, "adjacent": 32, "wide": 32,
+         "changes": 32, "classify": 32}
+SINGLE = {"adjacent", "changes", "classify"}
 
 
 def command(*args, **options):
@@ -90,11 +92,21 @@ def cases(name):
         row = zero.copy()
         row[pos] = mask
         yield row, zero
+    if name in ("classify", "changes"):
+        for cut in (536870912, 1700000000, 2147483648, 3758096384):
+            yield [cut - 1, cut] * (n // 2), zero
+            for split in (1, 15, 16, 63, 64, 65, n - 1):
+                yield [cut] * split + [cut - 1] * (n - split), zero
     for _ in range(64):
         yield [rng.getrandbits(bits) for _ in range(n)], [rng.getrandbits(bits) for _ in range(n)]
 
 
 def reference(name, x, y):
+    if name == "changes":
+        return sum((a < 1700000000) != (b < 1700000000) for a, b in zip(x, x[1:]))
+    if name == "classify":
+        return sum(17 if v < 536870912 else -5 if v < 2147483648 else
+                   53 if v < 3758096384 else 9 for v in x) & 0xffffffff
     if name == "product":
         return sum(a*b for a,b in zip(x,y))
     if name == "adjacent":
@@ -123,10 +135,14 @@ def build(root, driver, adapters, name, assembly, compile_only, flags):
         adapters["v4"] = adapters["proverb"]
     for key, compiler in adapters.items():
         target = "x86-64-v4" if compile_only or key == "v4" else "native"
-        command(compiler, ir, root / f"{key}.o", str(CASES[name]), "1" if name == "adjacent" else "2", target)
+        command(compiler, ir, root / f"{key}.o", str(CASES[name]), "1" if name in SINGLE else "2", target)
     optimized = (root / "proverb.o.ll").read_text()
     sad = "call <8 x i64> @llvm.x86.avx512.psad.bw.512" in optimized
-    if sad != (name not in ("wide", "product")):
+    if name == "changes" and "@llvm.ctpop.i64(i64 %" not in optimized:
+        raise ValueError("adjacent predicates did not use a population count")
+    if name == "classify" and "@llvm.x86.avx512.permvar.si.512" not in optimized:
+        raise ValueError("thresholds did not use a register table")
+    if sad != (name in ("distance", "high", "low", "adjacent")):
         raise ValueError(f"{name} unexpected byte reduction selection")
     intrinsic = "vpdpbusd" if "vnni" in hand and not compile_only else "pmaddw.d"
     if name == "product" and f"call <16 x i32> @llvm.x86.avx512.{intrinsic}.512" not in optimized:
@@ -152,7 +168,7 @@ def build(root, driver, adapters, name, assembly, compile_only, flags):
     return bins
 
 
-def measure(name, bins, rounds, writer):
+def measure(name, bins, rounds, writer, distributions):
     item = ctypes.c_uint8 if CASES[name] == 8 else ctypes.c_uint32
     array = item * 8192
     for index, (x, y) in enumerate(cases(name)):
@@ -168,6 +184,21 @@ def measure(name, bins, rounds, writer):
         return
 
     # Retain the final random pair, allocated and filled outside timing.
+    time_calls(name, bins, rounds, writer, a, b, expected)
+    if distributions and name in ("classify", "changes"):
+        for label, values in [
+            ("constant", [0] * 8192),
+            ("alternating", [0, 0xffffffff] * 4096),
+            ("skewed", [v if i % 64 == 0 else 0 for i, v in enumerate(x)]),
+        ]:
+            a = array(*values)
+            expected = reference(name, values, y)
+            time_calls(f"{name}-{label}", bins, rounds, writer, a, b, expected)
+            if list(a) != values:
+                raise ValueError("input was modified")
+
+
+def time_calls(name, bins, rounds, writer, a, b, expected):
     def run(key, count):
         start = time.perf_counter_ns()
         result = bins[key](a, b, count)
@@ -197,6 +228,9 @@ def main():
     p.add_argument("--cpu", type=int, default=min(os.sched_getaffinity(0)))
     p.add_argument("--rounds", type=int, default=21)
     p.add_argument("--assembly-dir", type=Path)
+    p.add_argument("--only", nargs="+", choices=CASES, default=list(CASES))
+    p.add_argument("--distributions", action="store_true",
+                   help="also time constant, alternating and skewed threshold inputs")
     p.add_argument("--compile-only", action="store_true")
     p.add_argument("--validate-only", action="store_true")
     args = p.parse_args()
@@ -219,14 +253,14 @@ def main():
         if args.before:
             adapters["before"] = adapter(root / "old", args.before, debug=debug)
         jobs = {}
-        for name in CASES:
+        for name in args.only:
             dest = root / name
             dest.mkdir()
             jobs[name] = build(dest, args.driver, adapters, name, args.assembly_dir, args.compile_only, flags)
         if not args.compile_only:
             os.sched_setaffinity(0, {args.cpu})
             for name, bins in jobs.items():
-                measure(name, bins, rounds, writer)
+                measure(name, bins, rounds, writer, args.distributions)
 
 
 if __name__ == "__main__":

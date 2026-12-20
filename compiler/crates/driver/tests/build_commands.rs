@@ -10200,3 +10200,127 @@ pub extern fn score(n: u32) -> u32 {
         "--target-cpu=native",
     ]));
 }
+
+#[test]
+fn llvm_threshold_fusion_preserves_edges_and_class_boundaries() {
+    let w = Workspace::new();
+    let emit = |src: &str, cpu: &str| {
+        w.write("stream.prvb", src);
+        success(w.run(&[
+            "build",
+            "stream.prvb",
+            "--profile=release",
+            "--backend=llvm",
+            "--target-cpu",
+            cpu,
+            "--emit=llvm-ir",
+            "-o",
+            "stream.ll",
+        ]));
+        fs::read_to_string(w.0.join("stream.ll")).unwrap()
+    };
+    let fill = r#"
+    let mut samples=[19u32; 1088];
+    let mut state=seed;
+    let mut i=0usize;
+    while i < 1088 {
+        state=state.wrapping_mul(214013).wrapping_add(2531011);
+        samples[i]=state >> 20;
+        i=i+1;
+    }
+    let mut sum=0u32;
+    i=0;
+"#;
+    let classify = format!(
+        r#"pub extern fn score(seed:u32) -> u32 {{
+    {fill}
+    while i < 1088 {{
+        let x=samples[i];
+        let w=if x < 512 {{ 4294967295u32 }} else {{
+            if x < 2560 {{ 4u32 }} else {{ 11u32 }}
+        }};
+        sum=sum.wrapping_add(w);
+        i=i+1;
+    }}
+    sum
+}}"#
+    );
+    let changes = format!(
+        r#"pub extern fn transitions(seed:u32) -> u32 {{
+    {fill}
+    while i < 1087 {{
+        if (samples[i] < 1973) != (samples[i + 1] < 1973) {{
+            sum=sum.wrapping_add(1);
+        }}
+        i=i+1;
+    }}
+    sum
+}}"#
+    );
+    let lookup = "call <16 x i32> @llvm.x86.avx512.permvar.si.512";
+    let count = "@llvm.ctpop.i64(i64 %";
+    for (src, marker) in [(&classify, lookup), (&changes, count)] {
+        let ir = emit(src, "x86-64-v4");
+        assert!(ir.contains(marker) && !ir.contains("alloca ["), "{marker}");
+        assert!(!emit(src, "x86-64-v3").contains(marker));
+        for changed in [
+            src.replace("1088", "1089").replace("1087", "1088"),
+            src.replace("sum=0u32", "sum=1u32"),
+            src.replace("i=0;", "i=1;"),
+            src.replace("    sum\n", "    sum ^ samples[0]\n"),
+            src.replace("    sum\n", "    sum ^ state\n"),
+            src.replacen("while i < 1088", "while i < 1024", 1),
+        ] {
+            assert_ne!(&changed, src);
+            assert!(!emit(&changed, "x86-64-v4").contains(marker), "{changed}");
+        }
+    }
+    for bad in [
+        classify.replace("512", "513"),
+        classify.replace("2560", "4096"),
+        classify.replace("wrapping_add(w)", "wrapping_sub(w)"),
+    ] {
+        assert!(!emit(&bad, "x86-64-v4").contains(lookup));
+    }
+    for bad in [
+        changes.replacen("1973", "1972", 1),
+        changes.replace("!=", "=="),
+        changes.replace("i + 1", "i"),
+        changes.replace("wrapping_add(1)", "wrapping_add(2)"),
+    ] {
+        assert!(!emit(&bad, "x86-64-v4").contains(count));
+    }
+    let mut program = format!("{classify}\n{changes}\nfn main() -> u32 {{\n");
+    for seed in [0u32, 1, 0x12345678, 0x80000000, u32::MAX] {
+        let mut state = seed;
+        let data = (0..1088)
+            .map(|_| {
+                state = state.wrapping_mul(214013).wrapping_add(2531011);
+                state >> 20
+            })
+            .collect::<Vec<_>>();
+        let score = data.iter().fold(0u32, |s, &v| {
+            s.wrapping_add(if v < 512 {
+                u32::MAX
+            } else if v < 2560 {
+                4
+            } else {
+                11
+            })
+        });
+        let transitions = data
+            .windows(2)
+            .filter(|p| (p[0] < 1973) != (p[1] < 1973))
+            .count();
+        program.push_str(&format!("if score({seed}u32) != {score}u32 {{return 1;}}\nif transitions({seed}u32) != {transitions}u32 {{return 2;}}\n"));
+    }
+    program.push_str("0 }");
+    w.write("stream.prvb", &program);
+    success(w.run(&[
+        "run",
+        "stream.prvb",
+        "--backend=llvm",
+        "--profile=release",
+        "--target-cpu=native",
+    ]));
+}

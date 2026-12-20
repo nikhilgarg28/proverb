@@ -3,6 +3,7 @@ type Sample = u8;
 #[cfg(not(any(distance, product)))]
 type Sample = u32;
 
+#[cfg(not(any(changes, classify)))]
 fn project(x: Sample) -> u32 {
     let x = u32::from(x);
     if cfg!(any(distance, product)) {
@@ -26,7 +27,7 @@ pub extern "C" fn bench(x: &[Sample; 8192]) -> u32 {
     data.windows(2).map(|ab| ab[0].abs_diff(ab[1])).sum()
 }
 
-#[cfg(not(adjacent))]
+#[cfg(not(any(adjacent, changes, classify)))]
 #[unsafe(no_mangle)]
 pub extern "C" fn bench(x: &[Sample; 8192], y: &[Sample; 8192]) -> u32 {
     x.iter()
@@ -36,6 +37,32 @@ pub extern "C" fn bench(x: &[Sample; 8192], y: &[Sample; 8192]) -> u32 {
                 project(a) * project(b)
             } else {
                 project(a).abs_diff(project(b))
+            }
+        })
+        .sum()
+}
+
+#[cfg(changes)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bench(x: &[Sample; 8192]) -> u32 {
+    x.windows(2)
+        .filter(|p| (p[0] < 1700000000) != (p[1] < 1700000000))
+        .count() as u32
+}
+
+#[cfg(classify)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bench(x: &[Sample; 8192]) -> u32 {
+    x.iter()
+        .map(|&v| {
+            if v < 536870912 {
+                17
+            } else if v < 2147483648 {
+                4294967291
+            } else if v < 3758096384 {
+                53
+            } else {
+                9
             }
         })
         .sum()
