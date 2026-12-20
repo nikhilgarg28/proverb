@@ -239,3 +239,7 @@ regression. New language features are outside these gates.
   and the client. Combined Core check at 10K fell by 0.70 ms AOT and
   0.56 ms Jitter. The [log](compile-time-log.md) records the end-to-end
   results and regressions.
+- M24 adds an optional [host probe](../perf/README.md#diagnosing-periodic-host-slowdowns)
+  for Linux tail investigations. All nine AOT edits over 175 ms in a
+  separate comparison coincided with slow independent work on CPU 4.
+  Report unadjusted timings, including every tail sample.

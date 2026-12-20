@@ -1300,3 +1300,26 @@ work overlapping compilation. The incremental suite checks that
 the first acquisition consumed the early worker, subsequent revisions
 never launch speculatively again, and AOT never launches it. Compare
 process-tree CPU alongside elapsed time to account for overlap.
+
+### Diagnosing periodic host slowdowns
+
+Use a separate Linux run when long requests recur at similar time
+intervals across binaries or workloads. Keep a CPU outside the measured
+set. The outer taskset pins the probe and the inner one pins the client
+and compiler. Use a new path for each recording.
+
+```sh
+taskset -c 4 python3 perf/host_probe.py probe.txt taskset -c 0-3 python3 perf/session.py "$compiler" --baseline "$base" --baseline-sysroot "$base_root" --jobs 2 --edit-method --modules --ranges --fresh --runner aot --functions 10000 --samples 100 >probe.jsonl
+python3 perf/host_probe.py probe.txt <probe.jsonl
+```
+
+The probe repeatedly computes a checksum of the same 512 KiB in memory,
+sleeping 10 ms between calls. It stores monotonic start, duration and
+thread CPU nanoseconds locally and writes them after the client exits.
+The report pairs each fresh edit with overlapping calls from launch to
+first result, using the original chronological rows. `peak_cpu_x` is
+the maximum thread CPU time divided by the median of the entire probe
+recording. A dash means no overlap. A high ratio can flag a slowdown
+affecting independent work. Long requests have more chances to overlap
+one. The probe also consumes CPU and memory bandwidth. Never filter,
+adjust or replace ordinary p95 measurements using these results.

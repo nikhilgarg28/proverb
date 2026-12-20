@@ -4298,3 +4298,22 @@ A 50-pair warm Jitter repeat at 10K with the executables and sysroots
 reversed went from 9.29 / 13.79 to 8.13 / 12.40 ms median / p95.
 The new build won 32 pairs. The first 30 pairs and this repeat disagree
 on both direction and whether the new build meets the warm target.
+
+### M24 — periodic delays during AOT comparisons
+
+The six slowest candidate AOT edits at 10K spent their longest intervals
+in different stages, including linking (235 ms), production checking
+(232 ms) and test loading (307 ms). Requests over 175 ms recurred about
+every 2.2 seconds in multiple comparisons, on both binaries and in both
+runners. Repeat 100 AOT pairs with the binaries reversed and a separate
+[probe on CPU 4](../perf/README.md#diagnosing-periodic-host-slowdowns).
+Keep this experiment separate from the timings above.
+
+Of 200 fresh edits, nine exceeded 175 ms. Each overlapped a probe using
+at least three times its median thread CPU (159 µs). The median peak in
+these nine was 10.94 times the median. Of 191 faster edits, 19 overlapped
+a probe that slow and the median peak was 1.60 times the median. The
+repeat went from 82.89 / 169.30 ms on eff31bae1 to 82.73 / 135.99 on
+the new compiler. The observation is consistent with a shared host
+slowdown. It cannot distinguish scheduling, frequency and other causes
+or explain all differences. No sample was dropped or corrected.
