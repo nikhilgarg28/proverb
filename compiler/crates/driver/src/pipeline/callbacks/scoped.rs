@@ -1,0 +1,388 @@
+//! Closure-typed parameters. Owned state travels in the ordinary callback
+//! record. A borrowed capture travels as a separate place parameter for the
+//! duration of the call, so the normal alias checker sees every loan.
+use super::{Edit, K, Node, Tokens};
+use proverb_resolve::{Def, FileId, Resolved};
+use proverb_syntax::quote;
+use proverb_types::{Body, Checked, Kind, View};
+
+struct Loan {
+    exclusive: bool,
+    fact: Option<(Tokens, Tokens)>,
+}
+
+pub(super) fn lower(resolved: &Resolved, checked: &Checked, file: FileId) -> Vec<Edit> {
+    let source = resolved.world.file(file);
+    let tree = &source.parsed.tree;
+    let mut changes = Vec::new();
+    for (id, f) in checked.sigs.fns.iter().enumerate() {
+        if f.file != file || f.logic || f.erase || f.owner.is_some() || f.trait_owner.is_some() {
+            continue;
+        }
+        let item = tree.node(f.node);
+        let Some(params) = item.child(K::Params) else {
+            continue;
+        };
+        let typed = params
+            .children()
+            .filter(|n| n.kind() == K::Param)
+            .enumerate()
+            .filter_map(|(i, n)| Some((i, n, n.child(K::ClosureType)?)))
+            .collect::<Vec<_>>();
+        // Expand one parameter per pass. A following parameter then sees
+        // the same generic signature as an explicitly generic function.
+        let Some((index, param, ty)) = typed.first() else {
+            continue;
+        };
+        let Some(binding) = param.child(K::Ident) else {
+            continue;
+        };
+        let Some(name) = item.child(K::Ident) else {
+            continue;
+        };
+        let signature = Signature {
+            resolved,
+            file,
+            item,
+            name,
+            binding,
+            param: *param,
+            ty: *ty,
+        };
+        let mut prefix = format!("ProverbFn{}", item.index());
+        while source.text.contains(&prefix) {
+            prefix.push('_');
+        }
+        let Some((definition, mut declarations)) = signature.variant(&prefix, &[]) else {
+            continue;
+        };
+        for (caller, body) in checked.sigs.fns.iter().zip(&checked.bodies) {
+            if caller.file != file || caller.logic || caller.erase || caller.node == item.index() {
+                continue;
+            }
+            let Some(body) = body else { continue };
+            let mut calls = body
+                .calls
+                .iter()
+                .filter(|(_, c)| c.function.0 as usize == id)
+                .collect::<Vec<_>>();
+            calls.sort_by_key(|(at, _)| **at);
+            for (&at, _) in calls {
+                let call = tree.node(at);
+                let Some(args) = call.child(K::Args) else {
+                    continue;
+                };
+                let Some(c) = args
+                    .children()
+                    .filter(|n| !n.is_token())
+                    .nth(*index)
+                    .filter(|n| n.kind() == K::ClosureExpr)
+                else {
+                    continue;
+                };
+                if let Some((edit, decl)) = signature.borrowed(&prefix, call, c, body, checked) {
+                    declarations.splice(&decl);
+                    changes.push(edit);
+                }
+            }
+        }
+        changes.push((item.index(), definition, declarations));
+    }
+    changes
+}
+
+struct Signature<'a> {
+    resolved: &'a Resolved,
+    file: FileId,
+    item: Node<'a>,
+    name: Node<'a>,
+    binding: Node<'a>,
+    param: Node<'a>,
+    ty: Node<'a>,
+}
+
+impl Signature<'_> {
+    // The callee gets a signature for this loan shape. A shared literal
+    // fact travels in the contract, never in the executable body.
+    fn variant(&self, prefix: &str, loans: &[Loan]) -> Option<(Tokens, Tokens)> {
+        let file = self.resolved.world.file(self.file);
+        let src = &file.text;
+        let tree = &file.parsed.tree;
+        let callback = Tokens::capture(self.binding, src);
+        let function = if loans.is_empty() {
+            Tokens::capture(self.name, src)
+        } else {
+            Tokens::ident(format!("{prefix}Call"))
+        };
+        let interface = Tokens::ident(format!("{prefix}Interface"));
+        let generic = Tokens::ident(format!("{prefix}Callback"));
+        let mut types = Tokens::default();
+        let generics = self.item.child(K::Generics);
+        let mut type_args = Tokens::default();
+        if let Some(params) = generics {
+            for param in params.children().filter(|p| !p.is_token()) {
+                if param.kind() != K::GenericParam || param.child(K::Eq).is_some() {
+                    return None;
+                }
+                let decl = Tokens::capture(param, src);
+                let name = Tokens::capture(param.child(K::Ident)?, src);
+                types.splice(&quote!([decl] ","));
+                type_args.splice(&quote!([name] ","));
+            }
+        }
+        let mut places = Tokens::default();
+        let mut inputs = Tokens::default();
+        let mut forwards = Tokens::default();
+        let mut facts = Tokens::default();
+        for (i, loan) in loans.iter().enumerate() {
+            let ty = Tokens::ident(format!("{prefix}T{i}"));
+            let place = Tokens::ident(format!("{prefix}Place{i}"));
+            let mode = if loan.exclusive {
+                quote!("&mut")
+            } else {
+                quote!("&")
+            };
+            let ty = if let Some((primitive, value)) = &loan.fact {
+                facts.splice(&quote!("@(" [place] "===" [value] "),"));
+                quote!([primitive])
+            } else {
+                types.splice(&quote!([ty] ","));
+                type_args.splice(&quote!([ty] ","));
+                ty
+            };
+            places.splice(&quote!("," [place] ":" [mode] [ty]));
+            inputs.splice(&quote!("," [place] ":" [mode] [ty]));
+            forwards.splice(&quote!([mode] [place] ","));
+        }
+        let parameters = |ts: &Tokens| {
+            if ts.is_empty() {
+                Tokens::default()
+            } else {
+                quote!("<" [ts] ">")
+            }
+        };
+        let declarations = parameters(&types);
+        let arguments = parameters(&type_args);
+        for (i, p) in self
+            .ty
+            .children()
+            .filter(|p| p.kind() == K::Param)
+            .enumerate()
+        {
+            let ty = Tokens::capture(p.children().find(|n| !n.is_token())?, src);
+            let input = Tokens::ident(format!("{prefix}Arg{i}"));
+            inputs.splice(&quote!("," [input] ":" [ty]));
+        }
+        let result = if self.ty.child(K::Arrow).is_some() {
+            Tokens::capture(self.ty.children().last()?, src)
+        } else {
+            quote!("()")
+        };
+        let contract = if facts.is_empty() {
+            Tokens::default()
+        } else {
+            quote!("needs(" [facts] ")")
+        };
+        let block = self.item.child(K::Block)?;
+        let decl = quote!("trait" [interface] [declarations] "{ fn invoke(&mut self" [inputs] ") ->" [result] [contract] "; }");
+        let mut calls = Vec::new();
+        for u in &self.resolved.files[self.file.0 as usize].uses {
+            if !matches!(u.def,Def::Local(l) if l.decl==self.binding.index()) {
+                continue;
+            }
+            let call = (self.item.index()..u.at)
+                .rev()
+                .map(|i| tree.node(i))
+                .find(|n| n.kind() == K::CallExpr && n.end_index() > u.at)?;
+            let target = call.children().next()?;
+            if target.kind() != K::PathExpr || target.span() != tree.node(u.at).span() {
+                return None;
+            }
+            calls.push((u.at, call.child(K::Args)?.children().next()?.index()));
+        }
+        let expanded = Tokens::capture_with(self.item, src, |at| {
+            if block.children().next().is_some_and(|b| at == b.index()) && !contract.is_empty() {
+                return Some(quote!([contract] "{"));
+            }
+            if generics.is_some_and(|g| at == g.index()) {
+                return Some(Tokens::default());
+            }
+            if at == self.name.index() {
+                return Some(
+                    quote!([function] "<" [types] [generic] ":" [interface] [arguments] ">"),
+                );
+            }
+            if at == self.param.index() {
+                return Some(quote!("mut" [callback] ":" [generic] [places]));
+            }
+            if calls.iter().any(|&(i, _)| i == at) {
+                return Some(quote!([callback] ".invoke"));
+            }
+            if calls.iter().any(|&(_, i)| i == at) {
+                return Some(quote!("("[forwards]));
+            }
+            None
+        });
+        Some((expanded, decl))
+    }
+
+    // Carry a stable literal equality as a checked precondition on both
+    // functions. The call site must prove it, and only shared arguments
+    // can preserve it across an arbitrary number of invocations.
+    fn literal_fact(
+        &self,
+        name: Node<'_>,
+        body: &Body,
+        checked: &Checked,
+    ) -> Option<(Tokens, Tokens)> {
+        let uses = &self.resolved.files[self.file.0 as usize].uses;
+        let Def::Local(local) = uses.iter().find(|u| u.at == name.index())?.def else {
+            return None;
+        };
+        if uses
+            .iter()
+            .any(|u| u.at < name.index() && matches!(u.def,Def::Local(l) if l.decl==local.decl))
+        {
+            return None;
+        }
+        let file = self.resolved.world.file(self.file);
+        let tree = &file.parsed.tree;
+        let stmt = (0..local.decl)
+            .rev()
+            .map(|i| tree.node(i))
+            .find(|s| s.kind() == K::LetStmt && s.end_index() > local.decl)?;
+        if stmt.child(K::IdentPat)?.child(K::Ident)?.index() != local.decl {
+            return None;
+        }
+        let value = stmt.child(K::Lit)?.child(K::Int)?;
+        let view = View {
+            global: &checked.sigs.interner,
+            local: &body.local,
+        };
+        let Kind::Int(int) = view.kind(body.locals.get(&local.decl)?.ty) else {
+            return None;
+        };
+        Some((
+            Tokens::ident(int.name()),
+            Tokens::capture(value, &file.text),
+        ))
+    }
+
+    fn borrowed(
+        &self,
+        prefix: &str,
+        call: Node<'_>,
+        c: Node<'_>,
+        body: &Body,
+        checked: &Checked,
+    ) -> Option<(Edit, Tokens)> {
+        let file = self.resolved.world.file(self.file);
+        let src = &file.text;
+        let list = c.child(K::CaptureList)?;
+        let params = c.child(K::Params)?;
+        let prefix = format!("{prefix}At{}", call.index());
+        let mut setup = Tokens::default();
+        let mut earlier = Vec::new();
+        // Evaluate earlier arguments before taking loans. The aliases
+        // must remain live through evaluation of *later* arguments.
+        for arg in call
+            .child(K::Args)?
+            .children()
+            .filter(|a| !a.is_token())
+            .take_while(|a| a.index() != c.index())
+        {
+            // A literal with no owned fields has no evaluation effects.
+            // Keep it at the call so its parameter types remain available.
+            if arg.kind() == K::ClosureExpr
+                && arg
+                    .child(K::CaptureList)
+                    .is_none_or(|list| list.child(K::Capture).is_none())
+            {
+                continue;
+            }
+            let tmp = Tokens::ident(format!("{prefix}Earlier{}", arg.index()));
+            let value = Tokens::capture(arg, src);
+            setup.splice(&quote!("let" [tmp] "=" [value] ";"));
+            let mode = if arg.kind() != K::RefExpr {
+                Tokens::default()
+            } else if arg.child(K::Mut).is_some() {
+                quote!("&mut")
+            } else {
+                quote!("&")
+            };
+            earlier.push((arg.index(), quote!([mode][tmp])));
+        }
+        let mut owned = Tokens::default();
+        let mut borrowed = Tokens::default();
+        let mut arguments = Tokens::default();
+        let mut modes = Vec::new();
+        let mut names = std::collections::HashSet::new();
+        for entry in list.children().filter(|n| n.kind() == K::Capture) {
+            let name = entry.child(K::Ident)?;
+            if !names.insert(name.text(src)) {
+                return None;
+            }
+            let capture = Tokens::capture(entry, src);
+            if entry.child(K::Amp).is_some() {
+                let ident = Tokens::capture(name, src);
+                let exclusive = entry.child(K::Mut).is_some();
+                let fact = if exclusive
+                    || self.item.child(K::Needs).is_some()
+                    || self.item.child(K::Gives).is_some()
+                {
+                    None
+                } else {
+                    self.literal_fact(name, body, checked)
+                };
+                let alias = Tokens::ident(format!("{prefix}Alias{}", modes.len()));
+                setup.splice(&quote!("let" [alias] "=" [capture] ";"));
+                let mode = if exclusive {
+                    quote!("&mut")
+                } else {
+                    quote!("&")
+                };
+                modes.push(Loan { exclusive, fact });
+                borrowed.splice(&quote!([ident] ","));
+                arguments.splice(&quote!(","[mode][alias]));
+            } else {
+                owned.splice(&quote!([capture] ","));
+            }
+        }
+        if modes.is_empty() {
+            return None;
+        }
+        let (variant, interface) = self.variant(&prefix, &modes)?;
+        let function = Tokens::ident(format!("{prefix}Call"));
+        let target = call.children().next()?;
+        let open = params.children().next()?;
+        let literal = Tokens::capture_with(c, src, |at| {
+            if at == list.index() {
+                return Some(quote!("[" [owned] "]"));
+            }
+            if at == open.index() {
+                return Some(quote!("|"[borrowed]));
+            }
+            None
+        });
+        let replacement = Tokens::capture_with(call, src, |at| {
+            if let Some((_, value)) = earlier.iter().find(|(i, _)| *i == at) {
+                return Some(quote!([value]));
+            }
+            if at == target.index() {
+                return Some(quote!([function]));
+            }
+            if at == c.index() {
+                return Some(quote!([literal][arguments]));
+            }
+            None
+        });
+        Some((
+            (
+                call.index(),
+                quote!("{" [setup] [replacement] "}"),
+                Tokens::default(),
+            ),
+            quote!([interface][variant]),
+        ))
+    }
+}

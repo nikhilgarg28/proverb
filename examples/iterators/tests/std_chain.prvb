@@ -98,9 +98,9 @@ fn mapped_sum<A: SumItem, I: Iterator<Item = A>, F: Mapper<A, Output = A>>(
     it.map(f).sum()
 }
 
-fn projected_sum<I: Iterator<Item = u32>, F: Mapper<I::Item, Output = u32>>(
-    it: I, f: F,
-) -> u32 needs(&I::Needs, &Abort) {
+fn projected_sum<I: Iterator<Item = u32>, F: Mapper<I::Item, Output = u32>>(it: I, f: F) -> u32
+    needs(&I::Needs, &Abort)
+{
     it.map(f).sum()
 }
 
@@ -181,4 +181,27 @@ fn defaults_resume_and_short_circuit() needs(Abort) {
     assert(r.position(|x| x == 6) == Some(1));
     assert(r.fold(0, |a, b| a.wrapping_add(b)) == 24);
     assert((1u32..7u32).skip(1).step_by(2).sum() == 12u32);
+}
+
+impl std::iter::ProductItem<u32> for Total {
+    fn one() -> Self {
+        Total { value: 1 }
+    }
+
+    fn mul_checked(self, x: u32) -> Option<Self> {
+        let (value, overflow) = self.value.overflowing_mul(x);
+        if overflow {
+            None
+        } else {
+            Some(Total { value })
+        }
+    }
+}
+
+#[test]
+fn independent_adapter_reductions() needs(Abort) {
+    let sum: Total = (1u32..5u32).iter().map(|x| x).sum();
+    let product: Total = (1u32..5u32).iter().take(3).product();
+    assert(sum.value == 10u32);
+    assert(product.value == 6u32);
 }

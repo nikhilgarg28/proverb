@@ -19,12 +19,31 @@ The result is 30. The range retains its original bounds. The filter borrows
 each item, the mapper doubles 4, 5 and 6, and the take budget stops further
 pulls. `[lower]` copies the outer scalar into the predicate. A callback
 with a mutable receiver can keep private state using `[mut n]`. Omitting
-the list means an empty environment. For a different output type, write
-the result explicitly, as in `map(|n| -> bool n == 1u32)`.
+the list means an empty environment. The body can determine a different
+output type, as in `map(|n| n == 1u32)`. An explicit result annotation
+can disambiguate a body such as `|_| -> Option<u32> None`.
 
 The integer in `take(3)` gets its type from the parameter `n: usize`.
 A suffix such as `3usize` is useful to choose the type when the context
 leaves it open.
+
+## Cursor capabilities
+
+A custom source can override `size_hint` without implementing `ExactSize`.
+The lower bound must never exceed the remaining length, and any upper
+bound must cover it. `ExactSize::len` reports a representable remaining
+length. A chain of two exact sources can overflow, so its hint uses a
+saturating lower bound and drops the upper bound on overflow.
+
+`Back` supports pulling from the opposite end. The two ends share progress.
+A reverse zip needs both lengths to line up the two tails. A reverse take
+skips the suffix outside the budget. `FusedIterator` promises that a cursor
+stays exhausted. `map_while` and `scan` can resume after a callback returns
+`None`. Use `fuse()` to stop permanently at the first `None`.
+
+`Restart` duplicates the current cursor for `cycle()`. Adapters with a
+callback may require a copyable callback. The [custom cursor tests](../../examples/iterators/tests/capabilities.prvb)
+exercise alternating pulls, restarts, caching and size bounds.
 
 ## Generic code
 
@@ -84,13 +103,13 @@ with `proverb test --manifest-path examples/iterators/Proverb.toml`.
 
 | Area | Supported behavior and boundaries |
 |---|---|
-| Sources | Integer ranges have `iter()`. Use `empty`, `once`, `once_with`, `repeat`, `repeat_n`, `repeat_with`, `from_fn`, `successors` and `zip` from std::iter. Generators can use named implementations of Produce or Generate. Arrays, slices and Vec lack equivalent entry points. |
+| Sources | Integer ranges have `iter()`. Use `empty`, `once`, `once_with`, `repeat`, `repeat_n`, `repeat_with`, `from_fn`, `successors`, `chain` and `zip` from std::iter. Generators can use named implementations of Produce or Generate. Arrays, slices and Vec lack equivalent entry points. |
 | Method lookup | All 61 names are on Iterator. Existing Iter methods remain available. Reverse traversal requires Back and rposition also requires ExactSize. Cycle uses Restart. Owning conversion is still Consume, also exported as std::IntoIterator, with explicit identity implementations. |
-| Callbacks | Manifest builds convert direct final arguments with one applicable single-method trait bound. Only owned scalar captures lower today. Named implementations can carry richer state. Borrowed captures, escaping closures, and general output inference are pending. Generated signatures must meet visibility checks. |
-| Adapters | Map and flat_map can change item type. Filter predicates borrow items. Filter_map, find_map, map_while, scan and folds currently reuse the item type. Try operations short-circuit on Option. Comparators return a boolean and key selectors currently return the item type. Some operations require Copy. |
+| Callbacks | A direct argument can target a single-method trait. Owned records and tuples can move into stored adapters. A closure with known Copy captures can be copied, so a mapped cursor can restart if the source supports Restart. Local free functions can take several closure-typed parameters and mixed shared and exclusive captures for direct calls. A borrowed closure cannot be stored in an adapter. See [callback tests](../../examples/iterators/tests/callbacks.prvb). |
+| Adapters | Folds infer a separate accumulator. Filter_map, map_while, find_map and scan infer an optional output, and scan has independent state. Try operations use Fallible for Option and Result and leave the cursor after the stopping item. Comparators can return Ordering or bool. Keys need PartialOrd. Some operations require Copy. |
 | Permissions | Pulls carry the source's Needs. Chain and zip require an unrestricted right cursor. Flatten and flat_map require unrestricted inner cursors. Copied and cloned use a live shared loan. Write a `using` block around the chain or loop for shared or exclusive lending. Loop heads require iterators. Call `into_iter()` explicitly to convert a collection. |
-| Reductions | The Iterator defaults accept a result S implementing SumItem or ProductItem for the source item type. An expected result type can select S. The inherent methods on Iter still accumulate in the item type. These and count need Abort for overflow. The checked variants return None at the first overflowing prefix. Position checks index overflow. Enumerate wraps its usize index. |
-| Cursor behavior | Size hints conservatively return (0, None). Back supports reverse range pulls. ExactSize and rposition apply to usize ranges. Capabilities do not propagate through every adapter. Peekable caches a copy. By_ref permits advancing the original cursor through a mutable alias, with restrictions on consuming the alias. |
+| Reductions | Both Iterator and Iter can sum or multiply into a different result type implementing SumItem or ProductItem. Use an expected result type or an explicit generic argument. These operations and count need Abort for overflow. The checked variants return None at the first overflowing prefix. On Iter the checked versions use the item type. Position checks index overflow. Enumerate wraps its usize index. |
+| Cursor behavior | Range hints use unsigned distance and saturate the lower bound on overflow. Adapters propagate bounds according to their state. Unknown lengths default to (0, None). Back, ExactSize, Restart and FusedIterator are separate capabilities. Peekable caches a copy. By_ref permits advancing the original cursor through a mutable alias, with restrictions on consuming the alias. |
 | Collection | Collect, partition and unzip build user-defined Gather targets. The tests use a total accumulator. A general collection library and FromIterator conversions remain open. |
 
 Most adapter contracts currently assert only the basic iterator laws.

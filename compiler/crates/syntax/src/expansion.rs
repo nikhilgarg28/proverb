@@ -176,7 +176,7 @@ macro_rules! quote {
     }};
 }
 
-/// Replace disjoint expressions without reparsing the selected module.
+/// Replace disjoint expressions or function items without reparsing the selected module.
 /// Selection has already normalized attributes and removed inactive items.
 /// Remap both text and tree offsets, including pre-selection ordinals.
 pub fn expand_expressions(
@@ -208,7 +208,12 @@ pub fn expand_expressions(
             continue;
         };
         let span = node.span();
-        if span.start < prev || !matches!(node.kind(), Kind::ClosureExpr | Kind::MethodCall) {
+        if span.start < prev
+            || !matches!(
+                node.kind(),
+                Kind::ClosureExpr | Kind::MethodCall | Kind::CallExpr | Kind::FnItem
+            )
+        {
             return false;
         }
         source.push_str(&text[prev as usize..span.start as usize]);
@@ -221,7 +226,14 @@ pub fn expand_expressions(
         let mut parser = P::new(&replacement.spellings, &replacement.tokens, vec![]);
         parser.explicit_modules = true;
         parser.direct_captures = true;
-        parser.expr();
+        if node.kind() == Kind::FnItem {
+            parser.item();
+        } else {
+            parser.expr();
+        }
+        if !parser.at(Kind::Eof) {
+            return false;
+        }
         let (expr, errors) = parser.finish();
         if !errors.is_empty() {
             return false;

@@ -1,3 +1,4 @@
+use std::cmp::Ord;
 use std::logical::ModelOf;
 
 pub struct Countdown {
@@ -45,7 +46,11 @@ impl Iterator for Countdown {
 
     // The first value is the largest, even for a very long countdown.
     fn max(self) -> Option<u32> needs(&()) {
-        if self.remaining == 0u32 { None } else { Some(self.remaining) }
+        if self.remaining == 0u32 {
+            None
+        } else {
+            Some(self.remaining)
+        }
     }
 
     fn next(&mut self) -> (item: Option<u32>)
@@ -103,4 +108,153 @@ fn custom_source_through_generic_caller() needs(Abort) {
     assert(first_three(Countdown { remaining: 0 }) == 0);
     assert(first_three(Countdown { remaining: 2 }) == 6);
     assert(first_three(Countdown { remaining: 6 }) == 30);
+}
+
+#[test]
+fn distinct_accumulator_state_and_output() needs(Abort) {
+    let mut x = Countdown { remaining: 4 };
+    let len = x.iter().fold(0usize, |n, _| n.wrapping_add(1usize));
+    assert(len == 4usize);
+    let mut chosen =
+        x.iter()
+            .filter_map(
+                |v| if v > 2 {
+                    Some(v == 4)
+                } else {
+                    None
+                },
+            );
+    assert(chosen.next() == Some(true));
+    assert(chosen.next() == Some(false));
+    assert(chosen.next().is_none());
+    let mut prefix =
+        x.iter()
+            .map_while(
+                |v| if v > 3 {
+                    Some(10usize)
+                } else {
+                    None
+                },
+            );
+    assert(prefix.next() == Some(10usize));
+    assert(prefix.next().is_none());
+    let mut flags =
+        x.iter()
+            .scan(
+                0usize,
+                |n, v| {
+                    n = n.wrapping_add(1usize);
+                    Some(n == 2usize && v == 3u32)
+                },
+            );
+    assert(flags.next() == Some(false));
+    assert(flags.next() == Some(true));
+    assert(
+        x
+            .find_map(
+                |v| if v == 3 {
+                    Some(true)
+                } else {
+                    None
+                },
+            )
+            == Some(true),
+    );
+    assert(x.next() == Some(2u32));
+}
+
+#[test]
+fn distinct_key_type() needs(Abort) {
+    let x = Countdown { remaining: 4 };
+    assert(
+        x.iter()
+            .min_by_key(
+                |v| if v == 2 {
+                    0usize
+                } else {
+                    1usize
+                },
+            )
+            == Some(2u32),
+    );
+    assert(
+        x.iter()
+            .max_by_key(
+                |v| if v == 3 {
+                    1usize
+                } else {
+                    0usize
+                },
+            )
+            == Some(3u32),
+    );
+    assert(
+        x
+            .is_sorted_by_key(
+                |v| if v > 2 {
+                    0usize
+                } else {
+                    1usize
+                },
+            ),
+    );
+}
+
+#[test]
+fn result_short_circuit_resumes() needs(Abort) {
+    let mut it = Countdown { remaining: 4 };
+    let outcome =
+        it
+            .try_fold(
+                0usize,
+                |n, v| if v == 3 {
+                    Err(v)
+                } else {
+                    Ok(n.wrapping_add(1usize))
+                },
+            );
+    match outcome {
+        Err(x) => assert(x == 3u32),
+        Ok(_) => assert(false),
+    }
+    assert(it.next() == Some(2u32));
+    let ok =
+        it
+            .try_for_each(
+                |v| if v == 0 {
+                    Err(v)
+                } else {
+                    Ok(())
+                },
+            );
+    match ok {
+        Ok(_) => {},
+        Err(_) => assert(false),
+    }
+    assert(it.next().is_none());
+}
+
+#[test]
+fn ordering_comparator() needs(Abort) {
+    let x = Countdown { remaining: 5 };
+    assert(x.iter().min_by(|a, b| a.cmp(&b)) == Some(1u32));
+    assert(x.iter().max_by(|a, b| b.cmp(&a)) == Some(1u32));
+    assert(x.is_sorted_by(|a, b| b.cmp(&a)));
+}
+
+#[test]
+fn owned_mutable_fold_callback() needs(Abort) {
+    let count = 0usize;
+    let x = Countdown { remaining: 3 };
+    let total =
+        x
+            .fold(
+                0usize,
+                [mut count] |sum, _| {
+                    count = count.wrapping_add(1usize);
+                    sum.wrapping_add(count)
+                },
+            );
+    assert(total == 6usize);
+    assert(count == 0usize);
 }

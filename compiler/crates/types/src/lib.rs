@@ -1465,17 +1465,16 @@ pub(crate) fn snap_of<S: ty::Store>(
 
 /// Whether values of a type may be used by value any number of times.
 /// `None`: not known here.
-fn copy(sigs: &Sigs, generics: &[items::Generic], t: Ty) -> Option<bool> {
-    let i = &sigs.interner;
-    match i.global_kind(t) {
+pub fn is_copy(i: View<'_>, sigs: &Sigs, generics: &[items::Generic], t: Ty) -> Option<bool> {
+    match i.kind(t) {
         Kind::Int(_) | Kind::Float(_) | Kind::Bool | Kind::Char => Some(true),
         Kind::Std(Std::Ptr, _) | Kind::FnPtr(..) => Some(true),
         Kind::Tuple(l) => i
-            .global_list(l)
+            .list(l)
             .iter()
-            .map(|t| copy(sigs, generics, *t))
+            .map(|t| is_copy(i, sigs, generics, *t))
             .try_fold(true, |all, c| c.map(|c| all && c)),
-        Kind::Array(e, _) => copy(sigs, generics, e),
+        Kind::Array(e, _) => is_copy(i, sigs, generics, e),
         Kind::Adt(id, _) => sigs.adts.get(&id).map(|a| a.copy),
         Kind::Param(p) => generics.get(p as usize).map(|g| g.copy),
         _ => None,
@@ -1691,7 +1690,16 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
             for (name, span, ty, logical) in &parts {
                 let bad = if *logical {
                     Some("holds a non-copyable logical value or permission".to_string())
-                } else if copy(sigs, &adt.generics, *ty) == Some(false) {
+                } else if is_copy(
+                    View {
+                        global: &sigs.interner,
+                        local: &sigs.interner,
+                    },
+                    sigs,
+                    &adt.generics,
+                    *ty,
+                ) == Some(false)
+                {
                     Some(format!("is `{}`, which is not `Copy`", shown(*ty)))
                 } else {
                     None
