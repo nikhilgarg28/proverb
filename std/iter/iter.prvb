@@ -78,3 +78,166 @@ pub trait Consume {
 
     fn into_iter(self) -> Self::IntoIter;
 }
+
+// The explicit A keeps both implementation bounds structural.
+pub trait Mapper<A> {
+    fn apply(&self, x: A) -> A;
+}
+
+pub struct Map<I, F, A> {
+    source: I,
+    pub mapper: F,
+}
+
+impl<A, I: Iterator<Item = A>, F: Mapper<A>> Iterator for Map<I, F, A> {
+    type Item = A;
+
+    type Needs = I::Needs;
+
+    logic fn step(b: ModelOf<Self>, item: ModelOf<Option<A>>, a: ModelOf<Self>) -> Prop {
+        b.mapper === a.mapper
+    }
+
+    logic fn within(o: ModelOf<Self>, n: ModelOf<Self>) -> Prop {
+        true
+    }
+
+    logic fn within_start(o: ModelOf<Self>) -> @(unfold!(Self::within(o, o))) {
+        _
+    }
+
+    logic fn within_step(
+        o: ModelOf<Self>,
+        b: ModelOf<Self>,
+        item: ModelOf<Option<A>>,
+        a: ModelOf<Self>,
+        w: @(unfold!(Self::within(o, b))),
+        s: @(unfold!(Self::step(b, item, a))),
+    ) -> @(unfold!(Self::within(o, a))) {
+        _
+    }
+
+    fn next(&mut self) -> (item: Option<A>)
+        needs(&I::Needs)
+        gives(@(unfold!(Self::step(self, item, final!(self)))))
+    {
+        match self.source.next() {
+            None => None,
+            Some(x) => Some(self.mapper.apply(x)),
+        }
+    }
+}
+
+pub struct Iter<I, A> {
+    pub source: I,
+}
+
+impl<A, I: Iterator<Item = A>> Iterator for Iter<I, A> {
+    type Item = A;
+
+    type Needs = I::Needs;
+
+    logic fn step(b: ModelOf<Self>, item: ModelOf<Option<A>>, a: ModelOf<Self>) -> Prop {
+        <I as Iterator>::step(b.source, item, a.source)
+    }
+
+    logic fn within(o: ModelOf<Self>, n: ModelOf<Self>) -> Prop {
+        <I as Iterator>::within(o.source, n.source)
+    }
+
+    logic fn within_start(o: ModelOf<Self>) -> @(unfold!(Self::within(o, o))) {
+        <I as Iterator>::within_start(o.source)
+    }
+
+    logic fn within_step(
+        o: ModelOf<Self>,
+        b: ModelOf<Self>,
+        item: ModelOf<Option<A>>,
+        a: ModelOf<Self>,
+        w: @(unfold!(Self::within(o, b))),
+        s: @(unfold!(Self::step(b, item, a))),
+    ) -> @(unfold!(Self::within(o, a))) {
+        <I as Iterator>::within_step(o.source, b.source, item, a.source, w, s)
+    }
+
+    fn next(&mut self) -> (item: Option<A>)
+        needs(&I::Needs)
+        gives(@(unfold!(Self::step(self, item, final!(self)))))
+    {
+        self.source.next()
+    }
+}
+
+impl<A, I: Iterator<Item = A>> Iter<I, A> {
+    pub fn map<F: Mapper<A>>(self, mapper: F) -> Map<I, F, A> {
+        Map { source: self.source, mapper }
+    }
+}
+
+// Equal input and output types keep the mapper signature fully determined
+// by the source. A different result type needs additional inference.
+impl<A, I: Iterator<Item = A>, F: Mapper<A>> Map<I, F, A> {
+    pub fn map<G: Mapper<A>>(self, mapper: G) -> Map<Self, G, A> {
+        Map { source: self, mapper }
+    }
+}
+
+pub trait SumItem {
+    fn zero() -> Self;
+
+    fn add_checked(self, x: Self) -> Option<Self>;
+}
+
+impl<A: SumItem, I: Iterator<Item = A>> Iter<I, A> {
+    pub fn sum(self) -> A needs(&I::Needs, &Abort) {
+        match sum_items(self.source, Identity {}) {
+            Some(n) => n,
+            None => abort(),
+        }
+    }
+
+    pub fn checked_sum(self) -> Option<A> needs(&I::Needs) {
+        sum_items(self.source, Identity {})
+    }
+}
+
+impl<A: SumItem, I: Iterator<Item = A>, F: Mapper<A>> Map<I, F, A> {
+    pub fn sum(self) -> A needs(&I::Needs, &Abort) {
+        match sum_items(self.source, self.mapper) {
+            Some(n) => n,
+            None => abort(),
+        }
+    }
+
+    pub fn checked_sum(self) -> Option<A> needs(&I::Needs) {
+        sum_items(self.source, self.mapper)
+    }
+}
+
+struct Identity {}
+
+impl<A> Mapper<A> for Identity {
+    fn apply(&self, x: A) -> A {
+        x
+    }
+}
+
+fn sum_items<A: SumItem, I: Iterator<Item = A>, F: Mapper<A>>(source: I, mapper: F) -> Option<A>
+    needs(&I::Needs)
+{
+    let mut n = <A as SumItem>::zero();
+    let mut it = source;
+    loop {
+        match it.next() {
+            None => return Some(n),
+            Some(x) => {
+                match n.add_checked(mapper.apply(x)) {
+                    None => return None,
+                    Some(next) => {
+                        n = next;
+                    },
+                }
+            },
+        }
+    }
+}

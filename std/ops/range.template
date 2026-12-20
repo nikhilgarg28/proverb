@@ -4,7 +4,7 @@
 // placeholders of `prim/int.template`.
 
 use std::option::Option;
-use std::iter::{Consume as IntoIterator, Iterator};
+use std::iter::{Consume as IntoIterator, Iter, Iterator};
 use std::logical::ModelOf;
 
 // The integers from `start` up to, not including, `end`: what `a..b`
@@ -15,6 +15,14 @@ use std::logical::ModelOf;
 pub struct Range<T> {
     pub start: T,
     pub end: T,
+}
+
+// A fresh cursor over the remaining range. The bounds are copied, so the
+// cursor is independent of subsequent changes to the original range.
+impl<T: Copy> Range<T> {
+    pub fn iter(&self) -> Iter<Self, T> {
+        Iter { source: Range { start: self.start, end: self.end } }
+    }
 }
 //#each
 

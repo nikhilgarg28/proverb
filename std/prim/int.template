@@ -5,9 +5,9 @@
 //# In a contract an unsigned integer is read as its model, a `Nat`, and a
 //# signed one as an `Int` (`ops.int.variants`). A contract left out is one
 //# the specification does not state yet; see issues/std-library-gaps.md.
-// The methods of `{T}`, a {W}-bit integer (`types.primitive`). `{T}` itself
-// is declared by `mod.std.builtin`.
+// Methods of `{T}` ({W} bits, `types.primitive`, declared by `mod.std.builtin`).
 
+use std::iter::SumItem;
 use std::logical::{pow, pow_int, pow2, shl, shr, count_finite, widen, integer_bits, ModelOf};
 use std::ops::{
     Assurance,
@@ -973,4 +973,12 @@ impl {T} {
         prove!(Self::not_value(a) === unfold!(Self::not_value(a)))
     }
 #end
+}
+
+impl SumItem for {T} {
+    fn zero() -> Self { 0{T} }
+    fn add_checked(self, x: Self) -> Option<Self> {
+        let (sum, overflow) = self.overflowing_add(x);
+        if overflow { None } else { Some(sum) }
+    }
 }

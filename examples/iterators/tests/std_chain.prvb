@@ -1,0 +1,100 @@
+// Only std and the prelude are in scope. In particular, none of the
+// teaching adapters from this package's library are imported.
+use std::iter::{Iter, Mapper, SumItem};
+use std::test::{TestResult, expect};
+
+#[test]
+fn range_map_sum() needs(Abort) {
+    let x = 1u32..7u32;
+    let n = x.iter().map(|x| x.wrapping_add(x)).sum();
+    assert(n == 42u32);
+    assert(x.iter().sum() == 21u32);
+}
+
+#[test]
+fn repeated_mapping() needs(Abort) {
+    let x = 1u32..4u32;
+    assert(x.iter().map(|n| n.wrapping_add(1u32)).map(|m| m.wrapping_mul(2u32)).sum() == 18u32);
+}
+
+#[test]
+fn map_is_lazy() -> TestResult {
+    let x = 3u32..6u32;
+    let mut mapped = x.iter().map(|x| x.wrapping_mul(x));
+    match mapped.next() {
+        Some(9u32) => match mapped.checked_count() {
+            Some(n) => expect(n == 2usize),
+            None => expect(false),
+        },
+        _ => expect(false),
+    }
+}
+
+#[test]
+fn empty_sum() needs(Abort) {
+    let x = 3u32..3u32;
+    assert(x.iter().map(|x| x).sum() == 0u32);
+}
+
+#[test]
+fn overflow_stops_at_the_first_bad_prefix() -> TestResult {
+    let x = 0i8..3i8;
+    match x.iter()
+        .map(
+            |x| if x == 0i8 {
+                120i8
+            } else {
+                if x == 1i8 {
+                    10i8
+                } else {
+                    -10i8
+                }
+            },
+        )
+        .checked_sum() {
+        None => expect(true),
+        Some(_) => expect(false),
+    }
+}
+
+#[test]
+fn iter_copies_the_remaining_range() needs(Abort) {
+    let mut x = 1u16..4u16;
+    let _ = x.next();
+    assert(x.iter().map(|x| x).sum() == 5u16);
+    assert(x.count() == 2usize);
+}
+
+// Same contextual conversion with an unrelated trait and free function.
+trait Operation<A> {
+    fn eval(&self, x: A) -> A;
+}
+
+fn evaluate<F: Operation<u32>>(f: F) -> u32 {
+    f.eval(41u32)
+}
+
+#[test]
+fn callback_without_an_iterator() -> TestResult {
+    expect(evaluate(|x| x.wrapping_add(1u32)) == 42u32)
+}
+
+struct Double {}
+
+impl Mapper<u32> for Double {
+    fn apply(&self, x: u32) -> u32 {
+        x.wrapping_add(x)
+    }
+}
+
+fn mapped_sum<A: SumItem, I: Iterator<Item = A>, F: Mapper<A>>(it: Iter<I, A>, f: F) -> A
+    needs(&I::Needs, &Abort)
+{
+    it.map(f).sum()
+}
+
+#[test]
+fn generic_mapper_bound() needs(Abort) {
+    let r = 1u32..7u32;
+    assert(mapped_sum(r.iter(), Double {}) == 42u32);
+}
