@@ -1162,11 +1162,13 @@ target, stamp and payload independently. Run them from compiler/ with
 
 #### Mapped library rows
 
-The `library-definitions` and `library-elaboration` records count indexed
-rows and distinct rows decoded by the end of a request. Counts accumulate
-within one process. They include work in the first request after startup.
-A toolchain built from source in this process has no mapped rows. The
-`index-definitions` startup interval covers verifying and indexing the
+The `library-prelude`, `library-definitions` and `library-elaboration` records
+count indexed rows and distinct rows decoded by the end of a request.
+Counts accumulate within one process and include the first request.
+The prelude counts the compiler’s embedded Lean definitions separately from
+the mapped target library. The two-module fresh method edit must read zero
+embedded definitions. A target library built in this process has no mapped
+rows. The `index-definitions` interval covers verifying and indexing the
 closed definitions. `freeze` and `admit` are nested in `freeze-admit`.
 
 Run the library tests with

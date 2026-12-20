@@ -34,7 +34,7 @@ def check_timeline(row):
                              "decode-program", "index-definitions", "decode-env",
                              "freeze-admit", "freeze", "admit",
                              "restore-resolved", "restore-types"))
-            for name in ("library-definitions", "library-elaboration"):
+            for name in ("library-definitions", "library-elaboration", "library-prelude"):
                 table, = records(row, name, 1)
                 if not 0 <= table["decoded"] < table["rows"]:
                     raise RuntimeError(f"lost demand-driven loading {table}")
@@ -42,6 +42,7 @@ def check_timeline(row):
             # logic helpers. Allow a small fixed prelude for checking it.
             if (row["fresh"] and row["sample"] and row.get("modules")
                     and row.get("ranges") and row.get("edit_method")):
+                budget(row, "library-prelude", (0,), "decoded")
                 budget(row, "library-definitions", (24,), "decoded")
                 budget(row, "library-elaboration", (0,), "decoded")
             if names.intersection(("resolve-prefix", "types-prefix")):

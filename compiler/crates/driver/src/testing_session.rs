@@ -114,6 +114,12 @@ pub(super) fn serve(options: &Options, flags: &HarnessOptions) -> ExitCode {
         timings.mark("request");
         let result = super::run(options, flags, &mut timings, Some(&mut live));
         if options.timings {
+            if options.standard.is_none() {
+                let (rows, decoded) = proverb_core::chapter13::prelude().definitions.image_work();
+                timings.stages.push(
+                    serde_json::json!({"stage":"library-prelude","rows":rows,"decoded":decoded}),
+                );
+            }
             let (rows, decoded) = library.program.definitions.image_work();
             timings.stages.push(
                 serde_json::json!({"stage":"library-definitions","rows":rows,"decoded":decoded}),
