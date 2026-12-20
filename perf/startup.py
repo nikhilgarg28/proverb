@@ -13,7 +13,17 @@ def measurements(row):
             yield key, row[key]
     for name, ms in row.get("startup", {}).items():
         yield "startup." + name, ms
+    # The session fixture has two package loads. Number actual loads in
+    # trace order. Optional stages can be absent from either target.
+    load = 0
     for stage in row["stages"]:
+        name = stage["stage"]
+        if name == "load-modules":
+            load += 1
+        if load and name in ("load-modules", "resolve", "typecheck", "snapshot-index",
+                            "package-interface", "chapter13-frontend", "generic-growth",
+                            "source-artifacts-write"):
+            yield f"load{load}.{name}", stage["ms"]
         if stage["stage"] == "session-startup":
             yield "startup.total", stage["ms"]
             for span in stage.get("intervals", []):
@@ -40,6 +50,9 @@ def report_tails(rows):
                 "request.aot-link", "request.jitter-image", "request.children",
                 "cache.open", "cache.read", "cache.response", "cache.decode")
             if key in sample))
+        for name, ms in sample.items():
+            if name.startswith("load") and ms >= 2:
+                print(f"  {name}={ms:.2f}")
 
 
 def main():
