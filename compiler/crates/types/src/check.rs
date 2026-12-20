@@ -496,6 +496,7 @@ pub struct BodyCall {
     /// projection must be instantiated in the caller's inference arena.
     pub callback_input: Option<Ty>,
     pub function: FnId,
+    /// Declared arguments followed by the resolved projected receivers.
     pub arguments: Vec<Ty>,
     /// The type of each permission entry of the callee's contract at this
     /// call, in signature slot order: its type at the call's arguments, with
@@ -1117,6 +1118,7 @@ pub(crate) fn check_associated(cx: &Cx<'_>, id: ImplId, k: usize) -> FnResult {
         owner: Some(id),
         self_ty: Some(imp.self_ty),
         trait_owner: None,
+        projected_copy: Vec::new(),
         bounds: imp.bounds.clone(),
         equalities: imp.equalities.clone(),
         filled: Vec::new(),
@@ -1179,6 +1181,7 @@ fn item_scope(item: &proverb_resolve::Item, ret: Ty) -> FnSig {
         owner: None,
         self_ty: None,
         trait_owner: None,
+        projected_copy: Vec::new(),
         bounds: Vec::new(),
         equalities: Vec::new(),
         filled: Vec::new(),
@@ -3652,6 +3655,29 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 continue;
             }
             self.closed_arguments(span, callee, arguments);
+            for &projection in &callee.projected_copy {
+                let ty = self.tys.subst(projection, arguments);
+                let ty = self.resolved_type(ty);
+                if !self.f.projected_copy.contains(&ty)
+                    && let Ok(Some(_)) = crate::queries::associated_value_classes(
+                        &self.cx.reader,
+                        self.cx.sigs,
+                        &self.tys,
+                        (self.f.file, &self.f.generics, &self.f.bounds),
+                        ty,
+                        true,
+                        false,
+                    )
+                {
+                    let shown = self.show(ty);
+                    self.report(Diagnostic::new(
+                        codes::GENERIC_REQUIREMENT,
+                        format!("`{}` requires `{shown}: Copy`", callee.name),
+                        span,
+                        "this associated type is not known to be Copy",
+                    ));
+                }
+            }
             let required: Vec<_> = callee
                 .bounds
                 .iter()
@@ -3749,7 +3775,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 // what the solver cannot represent may still be met
                 // directly: by the caller's own requirements, or by the
                 // implementation whose head is the requirement itself
-                Err(_e) if keep_evidence => {
+                Err(_e)
+                    if keep_evidence
+                        || !crate::items::projected(self.cx.sigs, callee).is_empty() =>
+                {
                     if let Some(picked) = self.direct_evidence(&required, 0) {
                         let found = self.call_impls(&required, &picked, 0);
                         if let Some(found) = &found {
@@ -3760,6 +3789,17 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             retain_implementations(&mut implementations, ids);
                         }
                         *call_impls.last_mut().unwrap() = found;
+                    } else if let Some(i) = callee.bounds.iter().enumerate().position(|(i, b)| {
+                        matches!(self.tys.kind(b.receiver), Kind::Associated(..))
+                            && self.direct_evidence(&required[i..=i], 0).is_none()
+                    }) {
+                        self.missing_requirement(
+                            span,
+                            callee,
+                            arguments,
+                            &required,
+                            crate::queries::RequirementFailure::Bound(i),
+                        );
                     }
                 }
                 _ => {}
@@ -3869,10 +3909,33 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .zip(call_impls)
                 .zip(call_contracts)
                 .map(|(((node, function, arguments), impls), contract)| {
+                    let mut contract = contract;
+                    if let Some(evidence) = impls.as_deref() {
+                        for ty in &mut contract {
+                            if matches!(self.tys.kind(*ty), Kind::Associated(..)) {
+                                let output = crate::projection::call_output(
+                                    self.cx.sigs,
+                                    &mut self.tys,
+                                    *ty,
+                                    evidence,
+                                    true,
+                                );
+                                *ty = self.resolved_type(output);
+                            }
+                        }
+                    }
+                    let callback_input = self.callback_input(node, function, &arguments);
+                    let mut arguments = arguments;
+                    let callee = &self.cx.sigs.fns[function.0 as usize];
+                    let written = arguments.len();
+                    for projection in crate::items::projected(self.cx.sigs, callee) {
+                        let input = self.tys.subst(projection, &arguments[..written]);
+                        arguments.push(self.resolved_type(input));
+                    }
                     (
                         node,
                         BodyCall {
-                            callback_input: self.callback_input(node, function, &arguments),
+                            callback_input,
                             function,
                             arguments,
                             contract,
@@ -3895,6 +3958,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             &mut self.tys,
                             ty,
                             evidence,
+                            false,
                         );
                     }
                     (n, ty)
@@ -7886,6 +7950,26 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             if let Some((Mode::Mut, _)) = f.receiver {
                 self.require_mutable(rnode, "borrowed by `&mut`");
+            }
+        }
+        // A known receiver can determine method arguments before defaults
+        // and class checks, e.g. Self: Source<Value = (A, B)>. The final
+        // equality check still diagnoses a conflicting or unresolved input.
+        if receiver.is_some() && f.trait_owner.is_some() {
+            for e in &f.equalities {
+                if let Kind::Associated(_, _, parts) = self.tys.kind(e.projection)
+                    && self.tys.list(parts).first().copied() == f.self_ty
+                {
+                    let projection = self.tys.subst(e.projection, &targs);
+                    let actual = self.resolved_type(projection);
+                    if !matches!(
+                        self.kind(actual),
+                        Kind::Associated(..) | Kind::Unknown | Kind::Error
+                    ) {
+                        let expected = self.tys.subst(e.value, &targs);
+                        self.unify(expected, actual);
+                    }
+                }
             }
         }
         // `Type::method(x, ..)` passes the receiver as the first argument

@@ -381,6 +381,209 @@ pub trait Iterator {
         product_items<Self, S>(self)
     }
 
+    fn min(self) -> Option<Self::Item> where Self: Discard, Self::Item: Ord needs(&Self::Needs) {
+        let it: Iter<Self, Self::Item> = Iter { source: self };
+        it.min()
+    }
+
+    fn max(self) -> Option<Self::Item> where Self: Discard, Self::Item: Ord needs(&Self::Needs) {
+        let it: Iter<Self, Self::Item> = Iter { source: self };
+        it.max()
+    }
+
+    fn is_sorted(self) -> bool where Self: Discard, Self::Item: PartialOrd needs(&Self::Needs) {
+        let it: Iter<Self, Self::Item> = Iter { source: self };
+        it.is_sorted()
+    }
+
+    fn eq<J: Iterator<Item = Self::Item>>(self, other: J) -> bool
+    where Self: Discard, Self::Item: PartialEq
+        needs(&Self::Needs, &J::Needs)
+    {
+        let it: Iter<Self, Self::Item> = Iter { source: self };
+        it.eq(other)
+    }
+
+    fn cmp<J: Iterator<Item = Self::Item>>(self, other: J) -> Ordering
+    where Self: Discard, Self::Item: Ord
+        needs(&Self::Needs, &J::Needs)
+    {
+        let it: Iter<Self, Self::Item> = Iter { source: self };
+        it.cmp(other)
+    }
+
+    fn partial_cmp<J: Iterator<Item = Self::Item>>(self, other: J) -> Option<Ordering>
+    where Self: Discard, Self::Item: PartialOrd
+        needs(&Self::Needs, &J::Needs)
+    {
+        let it: Iter<Self, Self::Item> = Iter { source: self };
+        it.partial_cmp(other)
+    }
+
+    fn ne<J: Iterator<Item = Self::Item>>(self, other: J) -> bool
+    where Self: Discard, Self::Item: PartialEq
+        needs(&Self::Needs, &J::Needs)
+    {
+        let it: Iter<Self, Self::Item> = Iter { source: self };
+        it.ne(other)
+    }
+
+    fn lt<J: Iterator<Item = Self::Item>>(self, other: J) -> bool
+    where Self: Discard, Self::Item: PartialOrd
+        needs(&Self::Needs, &J::Needs)
+    {
+        let it: Iter<Self, Self::Item> = Iter { source: self };
+        it.lt(other)
+    }
+
+    fn gt<J: Iterator<Item = Self::Item>>(self, other: J) -> bool
+    where Self: Discard, Self::Item: PartialOrd
+        needs(&Self::Needs, &J::Needs)
+    {
+        let it: Iter<Self, Self::Item> = Iter { source: self };
+        it.gt(other)
+    }
+
+    fn le<J: Iterator<Item = Self::Item>>(self, other: J) -> bool
+    where Self: Discard, Self::Item: PartialOrd
+        needs(&Self::Needs, &J::Needs)
+    {
+        let it: Iter<Self, Self::Item> = Iter { source: self };
+        it.le(other)
+    }
+
+    fn ge<J: Iterator<Item = Self::Item>>(self, other: J) -> bool
+    where Self: Discard, Self::Item: PartialOrd
+        needs(&Self::Needs, &J::Needs)
+    {
+        let it: Iter<Self, Self::Item> = Iter { source: self };
+        it.ge(other)
+    }
+
+    fn peekable(self) -> Iter<Peekable<Self, Self::Item>, Self::Item>
+    where Self: Discard, Self::Item: Copy
+    {
+        let it: Iter<Self, Self::Item> = Iter { source: self };
+        it.peekable()
+    }
+
+    fn inspect<F: Visit<Self::Item>>(self, f: F) -> Iter<Inspect<Self, Self::Item, F>, Self::Item>
+    where Self: Discard, Self::Item: Copy
+    {
+        let it: Iter<Self, Self::Item> = Iter { source: self };
+        it.inspect(f)
+    }
+
+    fn min_by<F: Compare<Self::Item>>(self, f: F) -> Option<Self::Item>
+    where Self: Discard, Self::Item: Copy
+        needs(&Self::Needs)
+    {
+        let it: Iter<Self, Self::Item> = Iter { source: self };
+        it.min_by(f)
+    }
+
+    fn max_by<F: Compare<Self::Item>>(self, f: F) -> Option<Self::Item>
+    where Self: Discard, Self::Item: Copy
+        needs(&Self::Needs)
+    {
+        let it: Iter<Self, Self::Item> = Iter { source: self };
+        it.max_by(f)
+    }
+
+    fn is_sorted_by<F: Compare<Self::Item>>(self, f: F) -> bool
+    where Self: Discard, Self::Item: Copy
+        needs(&Self::Needs)
+    {
+        let it: Iter<Self, Self::Item> = Iter { source: self };
+        it.is_sorted_by(f)
+    }
+
+    fn min_by_key<F: Mapper<Self::Item, Output = Self::Item>>(self, f: F) -> Option<Self::Item>
+    where Self: Discard, Self::Item: Copy + PartialOrd
+        needs(&Self::Needs)
+    {
+        let it: Iter<Self, Self::Item> = Iter { source: self };
+        it.min_by_key(f)
+    }
+
+    fn max_by_key<F: Mapper<Self::Item, Output = Self::Item>>(self, f: F) -> Option<Self::Item>
+    where Self: Discard, Self::Item: Copy + PartialOrd
+        needs(&Self::Needs)
+    {
+        let it: Iter<Self, Self::Item> = Iter { source: self };
+        it.max_by_key(f)
+    }
+
+    fn is_sorted_by_key<F: Mapper<Self::Item, Output = Self::Item>>(self, f: F) -> bool
+    where Self: Discard, Self::Item: PartialOrd
+        needs(&Self::Needs)
+    {
+        let it: Iter<Self, Self::Item> = Iter { source: self };
+        it.is_sorted_by_key(f)
+    }
+
+    fn cycle(self) -> Iter<Cycle<Self, Self::Item>, Self::Item> where Self: Discard, Self: Restart {
+        let it: Iter<Self, Self::Item> = Iter { source: self };
+        it.cycle()
+    }
+
+    fn rev(self) -> Iter<Rev<Self, Self::Item>, Self::Item>
+    where Self: Discard, Self: Back<Self::Item>
+    {
+        let it: Iter<Self, Self::Item> = Iter { source: self };
+        it.rev()
+    }
+
+    fn flatten(self) -> Iter<
+        Flatten<Self, Self::Item, <Self::Item as Iterator>::Item>,
+        <Self::Item as Iterator>::Item,
+    >
+    where Self: Discard, Self::Item: Iterator<Needs = ()>
+    {
+        let it: Iter<Self, Self::Item> = Iter { source: self };
+        it.flatten()
+    }
+
+    fn rposition<F: Predicate<Self::Item>>(&mut self, mut f: F) -> Option<usize>
+    where Self: Back<Self::Item> + ExactSize
+        needs(&Self::Needs)
+    {
+        loop {
+            match self.next_back() {
+                None => return None,
+                Some(x) => {
+                    if f.test(&x) {
+                        return Some(self.len());
+                    }
+                },
+            }
+        }
+    }
+
+    fn unzip<A, B, C: Gather<A>, D: Gather<B>>(self) -> (C, D)
+    where Self: Discard + Iterator<Item = (A, B)>
+        needs(&Self::Needs)
+    {
+        let it: Iter<Self, (A, B)> = Iter { source: self };
+        it.unzip()
+    }
+
+    fn copied<k: Lifetime, T: Copy>(self) -> Iter<Copied<k, Self, T>, T>
+    where Self: Discard + Iterator<Item = Ref<k, T>, Needs = ()>
+    {
+        Iter { source: Copied { source: self } }
+    }
+
+    fn cloned<k: Lifetime, T: Clone>(self) -> Iter<Cloned<k, Self, T>, T>
+    where Self: Discard + Iterator<Item = Ref<k, T>, Needs = ()>
+    {
+        Iter { source: Cloned { source: self } }
+    }
+
+    fn by_ref(&mut self) -> &mut Self where Self: Iterator {
+        self
+    }
+
 }
 
 // Both policies stop on the first failed increment. Keep the helper

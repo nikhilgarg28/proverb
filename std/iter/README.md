@@ -48,10 +48,33 @@ If the type stays abstract, the caller must supply matching evidence.
 The adapter implementation keeps its separate A and B parameters so its
 implementation bounds still satisfy the structural termination rule.
 
+A method can require a capability of the item without imposing it on
+every iterator. For example, an iterator over unordered values can still
+use `next` and `map`.
+
+```proverb
+use std::cmp::Ord;
+
+fn greatest<I: Iterator>(it: I) -> Option<I::Item>
+where I::Item: Ord
+    needs(&I::Needs)
+{
+    it.max()
+}
+```
+
+The compiler gives the projected item a type parameter internally and
+binds it to the source's associated type. Core checks the same evidence
+as for `I: Iterator<Item = A>, A: Ord`. The same mechanism works for
+other traits and for multiple requirements on one associated type.
+The compiler calls constrained defaults statically. Implementations
+cannot currently override them. Required methods and unconstrained
+defaults retain their usual dispatch.
+
 ## Compatibility with Rust
 
 The method inventory in [stdgen](../../compiler/xtask/src/stdgen.rs)
-checks declarations and Proverb calls for all 61 stable methods on
+checks declarations directly on Iterator and Proverb calls for all 61 stable methods on
 [Rust 1.100.1 Iterator](https://doc.rust-lang.org/1.100.1/std/iter/trait.Iterator.html).
 This measures coverage of names. The [tests](../../examples/iterators/tests/)
 exercise particular results and state transitions. Run them from the root
@@ -60,7 +83,7 @@ with `proverb test --manifest-path examples/iterators/Proverb.toml`.
 | Area | Supported behavior and boundaries |
 |---|---|
 | Sources | Integer ranges have `iter()`. Use `empty`, `once`, `once_with`, `repeat`, `repeat_n`, `repeat_with`, `from_fn`, `successors` and `zip` from std::iter. Generators can use named implementations of Produce or Generate. Arrays, slices and Vec lack equivalent entry points. |
-| Method lookup | Iterator exposes 34 of those 61 names directly, including next, map, filter, fold and sum. The other 27 currently require an appropriate Iter wrapper. These include borrowed-item and reverse adapters, comparisons, extrema, sorting checks and operations that need an additional bound on the item type. Owning conversion is still Consume, also exported as std::IntoIterator, with explicit identity implementations. |
+| Method lookup | All 61 names are on Iterator. Existing Iter methods remain available. Reverse traversal requires Back and rposition also requires ExactSize. Cycle uses Restart. Owning conversion is still Consume, also exported as std::IntoIterator, with explicit identity implementations. |
 | Callbacks | Manifest builds convert direct final arguments with one applicable single-method trait bound. Only owned scalar captures lower today. Named implementations can carry richer state. Borrowed captures, escaping closures, and general output inference are pending. Generated signatures must meet visibility checks. |
 | Adapters | Map and flat_map can change item type. Filter predicates borrow items. Filter_map, find_map, map_while, scan and folds currently reuse the item type. Try operations short-circuit on Option. Comparators return a boolean and key selectors currently return the item type. Some operations require Copy. |
 | Permissions | Pulls carry the source's Needs. Chain and zip require an unrestricted right cursor. Flatten and flat_map require unrestricted inner cursors. Copied and cloned use a live shared loan. Automatic lending only covers shared place receivers whose call result can leave the scope. |

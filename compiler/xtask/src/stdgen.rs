@@ -478,9 +478,28 @@ fn stable_iterator_methods_have_declarations_and_proverb_calls() {
             .filter_map(|n| n.child(K::Ident).map(|t| t.text(source).to_owned()))
             .collect::<BTreeSet<_>>()
     };
-    let declarations = names(include_str!("../../../std/iter/api.prvb"), K::FnItem);
+    // A wrapper-only declaration must not satisfy this inventory.
+    let api = include_str!("../../../std/iter/api.prvb");
+    let tree = parse_direct_captures(api);
+    let members = tree
+        .tree
+        .all()
+        .find(|n| {
+            n.kind() == K::TraitItem
+                && n.child(K::Ident)
+                    .is_some_and(|id| id.text(api) == "Iterator")
+        })
+        .unwrap()
+        .child(K::ItemList)
+        .unwrap();
+    let declarations = members
+        .children()
+        .filter(|n| n.kind() == K::FnItem)
+        .filter_map(|n| n.child(K::Ident).map(|id| id.text(api)))
+        .collect::<BTreeSet<_>>();
     let mut calls = BTreeSet::new();
     for source in [
+        include_str!("../../../examples/iterators/tests/defaults.prvb"),
         include_str!("../../../examples/iterators/tests/std_chain.prvb"),
         include_str!("../../../examples/iterators/tests/combinators.prvb"),
         include_str!("../../../examples/iterators/tests/sources.prvb"),
