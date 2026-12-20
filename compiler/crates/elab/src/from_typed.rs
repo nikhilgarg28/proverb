@@ -1901,8 +1901,21 @@ fn elaborate_with_reads(
                 // calls the primitive, whose `gives` the search proves from
                 // what the operation computes (`core.check.prim`), so it
                 // is not taken on trust.
-                None if sig.intrinsic.is_some() && !sig.gives.is_empty() => {
-                    let (body, prims) = intrinsic_body(st, d.node, f, &mut sig)?;
+                // A load, take or store's contract is the machine's, as its
+                // declaration states it (`core.check.intrinsic`): no body.
+                None if sig.intrinsic.is_some()
+                    && !sig.gives.is_empty()
+                    && !matches!(
+                        sig.intrinsic,
+                        Some(c::Intrinsic::Mem {
+                            op: c::MemOp::Load | c::MemOp::Take | c::MemOp::Store
+                        })
+                    ) =>
+                {
+                    let scope = sig.type_params.clone();
+                    let classes = tys.env.classes(&scope);
+                    let copy = |t: &c::Ty| classes.copy(t);
+                    let (body, prims) = intrinsic_body(st, d.node, f, &mut sig, &copy)?;
                     (Some(body), Origins::default(), prims)
                 }
                 None => (None, Origins::default(), BTreeMap::new()),
@@ -5348,6 +5361,7 @@ fn intrinsic_body(
     node: t::NodeId,
     f: &t::FnDecl,
     sig: &mut c::FnSig,
+    copy: &dyn Fn(&c::Ty) -> bool,
 ) -> R<(c::Stmt, BTreeMap<String, c::FnSig>)> {
     let i = sig.intrinsic.take().expect("an intrinsic");
     // a memory operation (`size_of<T>()`, `mach.value`): the primitive is
@@ -5373,7 +5387,14 @@ fn intrinsic_body(
                 name: q.name.clone(),
             })
             .collect();
-        return Ok(prim_call_body(st, sig, g, types, prim));
+        // at the declaration's own logical parameters, moving each argument
+        // and the result that is not `Copy`
+        let indices = sig
+            .generic
+            .iter()
+            .map(|(x, _)| c::tree::id(st, &c::TmTree::Var { x: x.clone() }))
+            .collect();
+        return Ok(prim_call_body(st, sig, g, types, indices, copy, prim));
     }
     let Some(key) = f
         .attrs
@@ -5404,19 +5425,28 @@ fn intrinsic_body(
             "a primitive operation whose `needs` differ from its own",
         );
     }
-    Ok(prim_call_body(st, sig, g, vec![], prim))
+    Ok(prim_call_body(st, sig, g, vec![], vec![], &|_| true, prim))
 }
 
 /// `r := g(params; needs); return r`, each `gives` of `sig` a hole: the
-/// body of a function that is the primitive `g` at the types `types`, with
-/// what it gives proved from what the primitive computes.
+/// body of a function that is the primitive `g` at the types `types` and
+/// the logical indices `indices`, with what it gives proved from what the
+/// primitive computes. A parameter and the result are copied where `copy`
+/// says their type is `Copy`, and moved otherwise.
+#[allow(clippy::too_many_arguments)]
 fn prim_call_body(
     st: &mut Store,
     sig: &c::FnSig,
     g: String,
     types: Vec<c::Ty>,
+    indices: Vec<c::Tm>,
+    copy: &dyn Fn(&c::Ty) -> bool,
     prim: c::FnSig,
 ) -> (c::Stmt, BTreeMap<String, c::FnSig>) {
+    let take = |p: c::Place, t: &c::Ty| match copy(t) {
+        true => c::Operand::Copy { p },
+        false => c::Operand::Move { p },
+    };
     let c::FnResult::Owned { ty: ret } = &sig.ret else {
         unreachable!("a primitive operation returns a value")
     };
@@ -5426,13 +5456,13 @@ fn prim_call_body(
         f: c::Target {
             callee: c::Callee::Fn { g: g.clone() },
             types,
-            indices: vec![],
+            indices,
         },
         args: sig
             .params
             .iter()
             .map(|p| c::Arg::Val {
-                o: c::Operand::Copy { p: local(&p.0) },
+                o: take(local(&p.0), &p.1.1),
             })
             .collect(),
         largs: sig
@@ -5458,7 +5488,7 @@ fn prim_call_body(
             r: call,
             // Integers and their pairs with a `bool` are `Copy`.
             rest: Box::new(c::Stmt::Ret {
-                o: c::Operand::Copy { p: local(&r) },
+                o: take(local(&r), ret),
                 gives,
             }),
         }),
