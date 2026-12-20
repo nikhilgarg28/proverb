@@ -45,6 +45,16 @@ decline every candidate and still lower the original body.
    a shared stream or a single affine producer. It checks ordered decision
    arms, their exact exits and the reduction update. Concrete table size,
    mask width and CPU requirements belong to the backend.
+   [Window recognition](src/optimize/reduce/window.rs) requires a complete
+   producer of byte-valued samples, a private buffer, a reset index and
+   a reduction returning only the sum. The last possible read must end
+   exactly at the last produced sample. The recognizer tracks index
+   offsets separately from linear combinations of sample values. It
+   accepts proved constant offsets, wrapping adds and constant wrapping
+   multipliers, with one right shift per output. It declines coefficient
+   overflow and any unaccounted use or effect. A second shape checks the
+   exact branches of a strict rise followed by a non-rise. Both reuse
+   existing erasure facts without creating new proof obligations.
 4. [LLVM selection](../backend_llvm/src/tuning.rs) checks target features,
    profitable sizes and exact coverage for paths without a scalar remainder.
    [Emission](../backend_llvm/src/lower.rs) consumes the selected strategy.

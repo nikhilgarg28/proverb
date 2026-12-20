@@ -1,6 +1,7 @@
 # Runtime comparison
 
 Reproducible single-threaded integer benchmarks. See the
+[sliding windows, lane widths and assembly comparisons](WINDOWS.md),
 [threshold reductions and unrolling experiments](THRESHOLDS.md),
 [shared optimization stage, planning cost and next patterns](OPTIMIZATION.md),
 [external arrays, fused loops and narrowed reductions](external/README.md),

@@ -11,6 +11,12 @@ The [threshold study](../THRESHOLDS.md) adds two single-array kernels,
 original six described below. The runner checks both by default. Pass
 `--distributions` to time constant, alternating and skewed inputs as well.
 
+The [window study](../WINDOWS.md) adds [plateau peaks](crest.prvb)
+and an [asymmetric four-tap filter](taps.prvb). The runner now checks
+all ten kernels by default. Both new programs use one input buffer.
+The independent [byte-array checks](window_tests.py) cover ten more
+filter shapes without timing them.
+
 ## External inputs
 
 A C harness calls each implementation on the **same two pre-filled

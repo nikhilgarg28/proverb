@@ -10324,3 +10324,122 @@ fn llvm_threshold_fusion_preserves_edges_and_class_boundaries() {
         "--target-cpu=native",
     ]));
 }
+
+#[test]
+fn llvm_window_fusion_preserves_ties_wrapping_and_endpoints() {
+    let w = Workspace::new();
+    let emit = |src: &str, cpu: &str| {
+        w.write("stream.prvb", src);
+        success(w.run(&[
+            "build",
+            "stream.prvb",
+            "--profile=release",
+            "--backend=llvm",
+            "--target-cpu",
+            cpu,
+            "--emit=llvm-ir",
+            "-o",
+            "stream.ll",
+        ]));
+        fs::read_to_string(w.0.join("stream.ll")).unwrap()
+    };
+    let kernel = |name: &str, update: &str| {
+        format!(
+            r#"pub extern fn {name}(seed:u32) -> u32 {{
+    let mut data=[19u32; 1088];
+    let mut state=seed;
+    let mut i=0usize;
+    while i < 1088 {{
+        state=state.wrapping_mul(214013).wrapping_add(2531011);
+        data[i]=state >> 25;
+        i=i+1;
+    }}
+    let mut sum=0u32;
+    i=0;
+    while i < 1086 {{
+        {update}
+        i=i+1;
+    }}
+    sum
+}}"#
+        )
+    };
+    let peaks = kernel(
+        "crest",
+        r#"let x=data[i + 1];
+        if x > data[i] && x >= data[i + 2] {sum=sum.wrapping_add(1);}"#,
+    );
+    let filter = kernel(
+        "smooth",
+        r#"let ends=data[i].wrapping_add(data[i + 2]);
+        let y=ends.wrapping_add(data[i + 1].wrapping_mul(2));
+        sum=sum.wrapping_add(y >> 2);"#,
+    );
+    let wide = filter
+        .replace("smooth", "large")
+        .replace("wrapping_mul(2)", "wrapping_mul(4294967295)");
+    let narrow = "shufflevector <64 x i16>";
+    let count = "@llvm.ctpop.i64(i64 %";
+    for (src, marker) in [(&peaks, count), (&filter, narrow)] {
+        let ir = emit(src, "x86-64-v4");
+        assert!(ir.contains(marker) && !ir.contains("alloca ["), "{marker}");
+        assert!(!emit(src, "x86-64-v3").contains(marker));
+        for bad in [
+            src.replace("1088", "1089").replace("1086", "1087"),
+            src.replace("1086", "1085"),
+            src.replace("i=0;", "i=1;"),
+            src.replace("sum=0u32", "sum=1u32"),
+            src.replace("    sum\n", "    sum ^ data[0]\n"),
+            src.replace("    sum\n", "    sum ^ state\n"),
+            src.replace(">> 25", ">> 23"),
+            src.replacen("while i < 1088", "while i < 1024", 1),
+        ] {
+            assert_ne!(&bad, src);
+            assert!(!emit(&bad, "x86-64-v4").contains(marker), "{bad}");
+        }
+    }
+    for bad in [
+        peaks.replace(">=", ">"),
+        peaks.replace("x > ", "x >= "),
+        peaks.replace("wrapping_add(1)", "wrapping_add(2)"),
+    ] {
+        assert!(!emit(&bad, "x86-64-v4").contains(count));
+    }
+    for bad in [
+        filter.replace("wrapping_add(y", "wrapping_sub(y"),
+        filter.replace("data[i + 2]", "data[i + 1]"),
+    ] {
+        assert!(!emit(&bad, "x86-64-v4").contains(narrow));
+    }
+    let ir = emit(&wide, "x86-64-v4");
+    assert!(ir.contains("call i32 @llvm.vector.reduce.add.v64i32") && !ir.contains(narrow));
+    let mut program = format!("{peaks}\n{filter}\n{wide}\nfn main() -> u32 {{\n");
+    for seed in [0u32, 1, 0x12345678, 0x80000000, u32::MAX] {
+        let mut state = seed;
+        let data = (0..1088)
+            .map(|_| {
+                state = state.wrapping_mul(214013).wrapping_add(2531011);
+                state >> 25
+            })
+            .collect::<Vec<_>>();
+        let n = data
+            .windows(3)
+            .filter(|x| x[0] < x[1] && x[1] >= x[2])
+            .count();
+        let expected = |k: u32| {
+            data.windows(3).fold(0u32, |sum, x| {
+                sum.wrapping_add((x[0] + x[2]).wrapping_add(x[1].wrapping_mul(k)) >> 2)
+            })
+        };
+        program.push_str(&format!("if crest({seed}u32) != {n}u32 {{return 1;}}\nif smooth({seed}u32) != {}u32 {{return 2;}}\nif large({seed}u32) != {}u32 {{return 3;}}\n", expected(2),expected(u32::MAX)));
+    }
+    program.push_str("0 }");
+    w.write("stream.prvb", &program);
+    success(w.run(&[
+        "run",
+        "stream.prvb",
+        "--backend=llvm",
+        "--profile=release",
+        "--target-cpu=native",
+    ]));
+}

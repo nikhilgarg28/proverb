@@ -8,7 +8,10 @@ use crate::Prepared;
 pub use affine::{Fill, Step};
 pub use facts::{Projection, wrapping_constant};
 use proverb_erase::*;
-pub use reduce::{Dot, Input, Reduction, Sad, Sample, Stream, Threshold, ThresholdOp};
+pub use reduce::{
+    Dot, Input, Reduction, Sad, Sample, Stream, Threshold, ThresholdOp, Window, WindowInput,
+    WindowOp,
+};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
 

@@ -1,11 +1,13 @@
-//! Release cost heuristics. No decision licenses dropping operations or
+//! Release selection and legality checks. No cost heuristic licenses dropping operations or
 //! attaching semantic flags. LLVM still decides which calls it can reuse.
 use proverb_codegen::native_layout::Layout;
 use proverb_erase::*;
 use std::collections::BTreeMap;
 
 use super::lower::LoopPolicy;
-use proverb_codegen::optimize::{Fill, Plan, Reduction, Sad, Stream, ThresholdOp};
+use proverb_codegen::optimize::{
+    Fill, Plan, Reduction, Sad, Sample, Stream, ThresholdOp, WindowInput, WindowOp,
+};
 
 #[derive(Clone, Copy)]
 pub(super) enum Source<'a> {
@@ -42,7 +44,29 @@ fn mapping(op: &ThresholdOp) -> Option<Mapping> {
 
 pub(super) const WIDTH: usize = 64;
 #[derive(Clone, Copy)]
+pub(super) enum WindowSource<'a> {
+    Affine(&'a Fill, LocalId, u32),
+    Samples(Sample),
+}
+
+// Each lane sees at most count/WIDTH complete windows. Bound both the
+// pre-shift numerator and every partial sum before narrowing.
+fn fits_u16(weights: &[u32], shift: u32, count: u64) -> bool {
+    let max = weights.iter().map(|&w| u64::from(w)).sum::<u64>() * 255;
+    shift < 16
+        && max <= u16::MAX as u64
+        && (max >> shift)
+            .checked_mul(count / WIDTH as u64)
+            .is_some_and(|n| n <= u16::MAX as u64)
+}
+#[derive(Clone, Copy)]
 pub(super) enum Chosen<'a> {
+    Window {
+        source: WindowSource<'a>,
+        op: &'a WindowOp,
+        count: u64,
+        narrow: bool,
+    },
     Threshold {
         source: Source<'a>,
         op: Mapping,
@@ -80,6 +104,26 @@ impl<'a> Strategy<'a> {
             return None;
         };
         match self.plan?.reduction.as_ref()? {
+            Reduction::Window(w) if w.count >= 1024 && w.count.is_multiple_of(WIDTH as u64) => {
+                let source = match w.input {
+                    WindowInput::Affine {
+                        producer,
+                        seed,
+                        shift,
+                    } => WindowSource::Affine(self.prefix(producer)?, seed, shift),
+                    WindowInput::Samples(s) => WindowSource::Samples(s),
+                };
+                let narrow = bytes
+                    && matches!(
+                        &w.op, WindowOp::Filter { weights, shift } if fits_u16(weights, *shift, w.count)
+                    );
+                Some(Chosen::Window {
+                    source,
+                    op: &w.op,
+                    count: w.count,
+                    narrow,
+                })
+            }
             Reduction::Threshold(t) if t.count >= 256 && t.count.is_multiple_of(WIDTH as u64) => {
                 let source = match t.stream {
                     Stream::Words(id) => Source::Words(id),
@@ -453,6 +497,17 @@ pub(super) fn strided_fill(
 mod tests {
     use super::*;
     use proverb_codegen::native_layout::layouts;
+
+    #[test]
+    fn window_lane_bounds_cover_the_numerator_and_accumulator() {
+        assert!(fits_u16(&[1, 2, 1], 2, 64 * 257));
+        assert!(!fits_u16(&[1, 2, 1], 2, 64 * 258));
+        assert!(fits_u16(&[1, 256], 15, 1024));
+        assert!(!fits_u16(&[1, 257], 15, 1024));
+        assert!(!fits_u16(&[1, 1], 16, 1024));
+        assert!(!fits_u16(&[u32::MAX; 7], 3, 1024));
+        assert!(!fits_u16(&[1, 1], 1, u64::MAX - 63));
+    }
 
     #[test]
     fn register_tables_match_every_interval_including_unequal_bins() {

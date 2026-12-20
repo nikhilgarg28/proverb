@@ -1,6 +1,7 @@
 //! Closed reductions. Accept only a complete, side-effect-free function.
 //! Erased facts are inputs. This pass never constructs or searches for proofs.
 mod threshold;
+mod window;
 use super::{
     Plan,
     facts::{Facts, Projection, element, word, wrapping},
@@ -10,6 +11,7 @@ use Stmt::{Assign, Loop};
 use Value::{Prim, Use};
 use proverb_erase::*;
 pub use threshold::{Stream, Threshold, ThresholdOp};
+pub use window::{Window, WindowInput, WindowOp};
 
 #[derive(Clone, Copy)]
 pub enum Input {
@@ -73,6 +75,59 @@ impl<'a> Match<'a> {
             .iter()
             .any(|a| a.local == id && a.mode == mode)
             .then_some(())
+    }
+    // Erasure lowers a value-producing conditional to a one-shot loop.
+    // Each arm must leave that exact loop with no intervening effects.
+    fn arms(&self, flag: &Place, stmt: &Stmt) -> Option<(Vec<&'a Stmt>, Vec<&'a Stmt>)> {
+        let Loop(label, body) = stmt else { return None };
+        let branch = self.facts.flat(*body)?;
+        let [Stmt::If(Read(cond), yes, no)] = branch.as_slice() else {
+            return None;
+        };
+        if flag != cond {
+            return None;
+        }
+        let arm = |id| {
+            let mut ops = self.facts.flat(id)?;
+            matches!(ops.pop()?,Stmt::Break(l) if l==label).then_some(ops)
+        };
+        Some((arm(*yes)?, arm(*no)?))
+    }
+
+    fn affine_input(
+        &mut self,
+        init: &[&Stmt],
+        array: LocalId,
+        i: LocalId,
+        count: u64,
+    ) -> Option<(StmtId, LocalId, u32)> {
+        let [
+            Assign(a, Value::ArrayRepeat(U32(_))),
+            Assign(state, Use(Read(seed))),
+            Assign(start, Use(z)),
+            producer,
+        ] = init
+        else {
+            return None;
+        };
+        let seed = seed.as_local()?;
+        self.parameter(seed, Mode::Value)?;
+        let producer = self.facts.counted(producer)?.id;
+        let fill = self.plan.fill(producer)?;
+        let [(out, shift)] = fill.outputs.as_slice() else {
+            return None;
+        };
+        if self.fresh(a)? != array
+            || *out != array
+            || self.fresh(state)? != fill.state
+            || start.as_local() != Some(i)
+            || word(z)? != 0
+            || fill.index != i
+            || fill.limit != count
+        {
+            return None;
+        }
+        Some((producer, seed, *shift))
     }
     fn sample(&self, v: &Value, i: LocalId, n: u64) -> Option<Sample> {
         let (src, projection) = match v {
@@ -418,6 +473,7 @@ pub struct Dot {
 }
 
 pub enum Reduction {
+    Window(Window),
     Threshold(Threshold),
     Dot(Dot),
     Sad(Sad),
@@ -446,6 +502,7 @@ pub(super) fn recognize(p: &Program, facts: &Facts, plan: &Plan) -> Option<Reduc
         _ => matcher()
             .threshold(&top)
             .map(Reduction::Threshold)
-            .or_else(|| matcher().bytes(&top)),
+            .or_else(|| matcher().bytes(&top))
+            .or_else(|| matcher().window(&top).map(Reduction::Window)),
     }
 }
