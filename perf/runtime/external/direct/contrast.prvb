@@ -1,0 +1,10 @@
+fn project(v: u32) -> u32 { (v ^ (v >> 15)).wrapping_mul(71) >> 17 }
+fn distance(x: &[u32; 6011]) -> u32 {
+    let mut i = 0usize;
+    let mut sum = 0u32;
+    while i < 6006 {
+        sum = sum.wrapping_add((project(x[i]) ^ project(x[i + 2])) | project(x[i + 5]));
+        i = i + 1;
+    }
+    sum
+}

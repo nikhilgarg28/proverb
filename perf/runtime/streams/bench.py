@@ -88,6 +88,8 @@ def sources():
         for variant in (["", "scalar"] if helpers else [""]):
             parts = [HERE / f"{part}.prvb" for part in common]
             parts.extend(HERE / variant / f"{part}.prvb" for part in helpers)
+            if name == "json":
+                parts.append(HERE / "grammar.prvb")
             parts.append(HERE / f"{name}.prvb")
             src = "\n".join(part.read_text() for part in parts)
             yield name + ("_scalar" if variant else ""), src

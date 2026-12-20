@@ -109,6 +109,7 @@ def build(root, compiler, args, name):
     core.write_text(command(args.driver, "elab", HERE / f"{name}.prvb", "--core"))
     ir.write_text(json.dumps(json.loads(command(args.driver, "erase", core), object_hook=run.integers)))
     bins = {}
+    direct = HERE / "direct" / f"{name}.prvb"
     builds = ["before", "proverb", "hand"]
     if args.read_control and not holdout and len(CASES[name]) > 1:
         builds.append("omit-readable")
@@ -116,9 +117,24 @@ def build(root, compiler, args, name):
         builds.extend(["c", "rust"])
     if args.address_control and name in ("filled", "lookup", "table", "sparse"):
         builds.append("byte_offsets")
+    if args.single_pass and direct.exists():
+        builds.append("single-pass")
     for key in builds:
         obj = root / f"{key}.o"
-        if key == "c":
+        if key == "single-pass":
+            other = root / "direct.json"
+            core.write_text(command(args.driver, "elab", direct, "--core"))
+            other.write_text(json.dumps(json.loads(command(args.driver, "erase", core),
+                                                  object_hook=run.integers)))
+            for cpu in ["native", "x86-64", "x86-64-v3"]:
+                candidate = obj if cpu == "native" else root / f"direct-{cpu}.o"
+                staged = root / "proverb.o" if cpu == "native" else root / f"staged-{cpu}.o"
+                if cpu != "native":
+                    command(compiler, ir, staged, "32", "1", cpu, str(n), "proverb")
+                command(compiler, other, candidate, "32", "1", cpu, str(n), "proverb")
+                print(f"{name} {cpu} identical objects: {staged.read_bytes() == candidate.read_bytes()}",
+                      file=sys.stderr)
+        elif key == "c":
             command("cc", "-c", "-O3", "-fPIC", "-march=native", f"-D{name}", f"-DN={n}",
                     HERE / "pipeline.c", "-o", obj)
         elif key == "rust":
@@ -161,6 +177,8 @@ def main():
     parser.add_argument("--rounds", type=int, default=25)
     parser.add_argument("--assembly-dir", type=Path)
     parser.add_argument("--languages", action="store_true", help="also check and time direct C and Rust")
+    parser.add_argument("--single-pass", action="store_true",
+                        help="compare hand-fused Proverb for energy, correlation and contrast")
     parser.add_argument("--distributions", action="store_true", help="also time stress inputs for new workloads")
     parser.add_argument("--read-control", action="store_true",
                         help="also time selected pipeline bodies without the readable-prefix hint")

@@ -1,5 +1,8 @@
 # Fusing producers and narrowing reductions
 
+Pass `--only energy correlation contrast --single-pass` for the
+[direct comparison with hand-fused Proverb](../streams/JSON.md#would-iterators-make-fusion-redundant).
+
 The [pipeline benchmarks](pipeline.py) exercise eleven borrowed-array
 programs and six more workloads covering early exits, multiple results,
 state transitions, routing and histograms. Pass `--languages` for C and Rust
