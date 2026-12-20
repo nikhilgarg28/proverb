@@ -104,6 +104,13 @@ pub fn super_dicts_at(t: &super::TraitDecl, recv: &Ty, args: &[Ty]) -> Vec<Bound
 }
 
 pub fn lead(st: &mut Store, t: &super::TraitDecl) -> Vec<TyParam> {
+    let indices = t.indices.iter().map(|(x, _)| mk::var(st, x)).collect();
+    lead_at(t, indices)
+}
+
+/// [`lead`] with `Self`'s bound at the trait's indices `indices`: none
+/// where they do not matter, as in erasure, where indices are erased.
+pub fn lead_at(t: &super::TraitDecl, indices: Vec<Tm>) -> Vec<TyParam> {
     std::iter::once(TyParam {
         name: "Self".to_string(),
         bounds: vec![Bound {
@@ -113,7 +120,7 @@ pub fn lead(st: &mut Store, t: &super::TraitDecl) -> Vec<TyParam> {
                 .iter()
                 .map(|p| Ty::Param { name: p.clone() })
                 .collect(),
-            indices: t.indices.iter().map(|(x, _)| mk::var(st, x)).collect(),
+            indices,
             bindings: vec![],
         }],
         // Any type may implement a trait, linear ones included: a default
@@ -807,23 +814,23 @@ impl Ty {
         })
     }
 
-    /// The type with `f` applied to each piece of evidence it carries, the
-    /// `ev` of `CTy.subst`: a substitution that carries evidence maps the
+    /// The type with `f` applied to each piece of evidence it carries, `st`
+    /// whatever context `f` works in (the store, or nothing), the `ev` of
+    /// `CTy.subst`: a substitution that carries evidence maps the
     /// type's own evidence before its parameters are replaced, so the
     /// evidence of the types replacing them is left as it is
     /// (`core.check.evidence`).
-    pub fn map_ev(
+    pub fn map_ev<C: ?Sized>(
         &self,
-        st: &mut Store,
-        f: &mut dyn FnMut(&mut Store, &super::Ev) -> super::Ev,
+        st: &mut C,
+        f: &mut dyn FnMut(&mut C, &super::Ev) -> super::Ev,
     ) -> Ty {
-        let all =
-            |st: &mut Store, ts: &[Ty], f: &mut dyn FnMut(&mut Store, &super::Ev) -> super::Ev| {
-                ts.iter().map(|t| t.map_ev(st, f)).collect::<Vec<_>>()
-            };
-        let evs = |st: &mut Store,
+        let all = |st: &mut C, ts: &[Ty], f: &mut dyn FnMut(&mut C, &super::Ev) -> super::Ev| {
+            ts.iter().map(|t| t.map_ev(st, f)).collect::<Vec<_>>()
+        };
+        let evs = |st: &mut C,
                    es: &super::Evidence,
-                   f: &mut dyn FnMut(&mut Store, &super::Ev) -> super::Ev| {
+                   f: &mut dyn FnMut(&mut C, &super::Ev) -> super::Ev| {
             super::Evidence(es.0.iter().map(|e| f(st, e)).collect())
         };
         match self {

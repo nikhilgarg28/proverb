@@ -244,6 +244,10 @@ pub(crate) struct Instance {
     pub(crate) name: String,
     pub(crate) types: Vec<c::Ty>,
     pub(crate) key: InstanceKey,
+    /// The evidence for each bound of its type parameters at `types`
+    /// (`core.check.evidence`): by it a member call picks its function and
+    /// a projection its type. Not part of the key: evidence is canonical.
+    pub(crate) evidence: Vec<c::Ev>,
 }
 
 /// A runtime symbol, independent of display syntax, discovery order,

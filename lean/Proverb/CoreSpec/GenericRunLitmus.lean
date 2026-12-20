@@ -232,8 +232,9 @@ def holderDropSig : Sg :=
 
 /-- `struct VHold<T: Val> { v: T }` with `impl<T: Val> Drop for
 VHold<T>`, whose `drop` calls a member of the bound:
-`fn drop(&mut self) { let n = Val::val(&self.v); }`. -/
-def vhold (t : Ty) : Ty := .named "VHold" [t] [] []
+`fn drop(&mut self) { let n = Val::val(&self.v); }`. A `VHold<t>` carries
+the evidence for `t: Val` (`core.check.evidence`). -/
+def vhold (t : Ty) : Ty := .named "VHold" [t] [] [valEv t]
 def valT : TyParam := { name := "T", bounds := ["Val"] }
 def vholdDecl : StructDecl :=
   { name := "VHold", typeParams := [valT], fields := [("v", T)], drop := some "vhold_drop" }

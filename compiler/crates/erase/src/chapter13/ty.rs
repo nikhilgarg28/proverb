@@ -164,6 +164,10 @@ pub(crate) fn bind(params: &[TyParam], args: &[Ty]) -> Result<Subst> {
         .collect())
 }
 
+/// The evidence for the bounds of each type parameter of the item being
+/// lowered, at the type [`Subst`] gives it (`core.check.evidence`).
+pub(crate) type EvSubst = Vec<(String, Vec<c::Ev>)>;
+
 impl Cx<'_> {
     /// `t` with the type parameters of `s` replaced and every associated type
     /// of a concrete receiver normalized; still a core type.
@@ -175,6 +179,135 @@ impl Cx<'_> {
     /// fix their associated types.
     pub(crate) fn close_in(&self, t: &Ty, s: &Subst, scope: &[c::TyParam]) -> Ty {
         self.norm(&t.subst_types(s), scope, &[])
+    }
+
+    fn impls(&self) -> c::kernel::Impls<'_, '_> {
+        c::kernel::Impls {
+            program: self.p,
+            scope: &[],
+        }
+    }
+
+    /// `t` with the type parameters `params` replaced as `s` says, each
+    /// carrying the evidence `evs` gives its bounds, then normalized under
+    /// `scope` (`Kernel.Program.substTyEv`; Erase.lean `closeTy`). Only
+    /// types are replaced: erasure makes no term, and indices are erased.
+    pub(crate) fn close_ev(
+        &self,
+        t: &Ty,
+        s: &Subst,
+        evs: &EvSubst,
+        params: &[c::TyParam],
+        scope: &[c::TyParam],
+    ) -> Ty {
+        let u = self
+            .impls()
+            .annotate_ev(params, evs, t)
+            .map_ev(&mut (), &mut |_, e| {
+                self.subst_ev(s, evs, e).unwrap_or_else(|| e.clone())
+            });
+        self.norm(&u.subst_types(s), scope, &[])
+    }
+
+    /// Evidence with the type parameters of `s` replaced, a bound of one
+    /// becoming the evidence `evs` gives it, followed along the bound's
+    /// path (`Kernel.Program.substEv`, types only as in [`Cx::close_ev`]).
+    /// `None` where a replaced parameter has no evidence for the bound.
+    pub(crate) fn subst_ev(&self, s: &Subst, evs: &EvSubst, e: &c::Ev) -> Option<c::Ev> {
+        match e {
+            c::Ev::Impl {
+                name,
+                types,
+                indices,
+                reqs,
+            } => Some(c::Ev::Impl {
+                name: name.clone(),
+                types: types.iter().map(|t| t.subst_types(s)).collect(),
+                indices: indices.clone(),
+                reqs: reqs
+                    .iter()
+                    .map(|r| self.subst_ev(s, evs, r))
+                    .collect::<Option<Vec<_>>>()?,
+            }),
+            c::Ev::Bound {
+                recv: Ty::Param { name: a },
+                k,
+                via,
+            } => {
+                if c::kernel::lookup(s, a.as_str()).is_none() {
+                    return Some(e.clone());
+                }
+                let mut e = c::kernel::lookup(evs, a.as_str())?.get(*k)?.clone();
+                for &j in via {
+                    e = self.follow_ev(&e, j)?;
+                }
+                Some(e)
+            }
+            c::Ev::Bound { recv, k, via } => Some(c::Ev::Bound {
+                recv: recv.subst_types(s),
+                k: *k,
+                via: via.clone(),
+            }),
+        }
+    }
+
+    /// The implementation the evidence names, the types its parameters
+    /// take, and the evidence for their bounds.
+    fn named_impl(&self, e: &c::Ev) -> Option<(&c::Impl, Subst, EvSubst)> {
+        let c::Ev::Impl {
+            name, types, reqs, ..
+        } = e
+        else {
+            return None;
+        };
+        let m = self.impls().impl_named(name)?;
+        let s = m
+            .type_params
+            .iter()
+            .map(|q| q.name.clone())
+            .zip(types.iter().cloned())
+            .collect();
+        Some((m, s, c::kernel::evidence_for(&m.type_params, reqs)))
+    }
+
+    /// Evidence for the supertrait at position `j` of the trait `e` proves
+    /// (`Kernel.Program.followEv`, types only).
+    pub(crate) fn follow_ev(&self, e: &c::Ev, j: usize) -> Option<c::Ev> {
+        if let c::Ev::Bound { recv, k, via } = e {
+            return Some(c::Ev::Bound {
+                recv: recv.clone(),
+                k: *k,
+                via: via.iter().copied().chain([j]).collect(),
+            });
+        }
+        let (m, s, evs) = self.named_impl(e)?;
+        self.subst_ev(&s, &evs, m.supers.get(j)?)
+    }
+
+    /// The type the implementation evidence `e` names defines its
+    /// associated type `n` as, at the evidence's types
+    /// (`Kernel.Program.evAssoc`; the checker checked the evidence).
+    fn ev_assoc(&self, e: &c::Ev, n: &str) -> Option<Ty> {
+        let (m, s, evs) = self.named_impl(e)?;
+        let d = c::kernel::lookup(&m.assoc_tys, n)?;
+        Some(self.close_ev(d, &s, &evs, &m.type_params, &[]))
+    }
+
+    /// The evidence for the bound of trait `j` that the type parameter `p`
+    /// brings, from `es`, the evidence for its declared bounds: along the
+    /// first path of supertraits to `j` (Erase.lean `broughtEv`).
+    pub(crate) fn brought_ev(&self, p: &c::TyParam, es: &[c::Ev], j: &str) -> Option<c::Ev> {
+        let impls = self.impls();
+        let (k, via) = p
+            .bounds
+            .iter()
+            .enumerate()
+            .find_map(|(k, b)| impls.super_path(&b.r#trait, j).map(|via| (k, via)))?;
+        let mut e = es.get(k)?.clone();
+        for j in via {
+            e = self.follow_ev(&e, j)?;
+        }
+        Some(e)
     }
 
     /// The implementation-given type for each associated type of a concrete
@@ -273,6 +406,13 @@ impl Cx<'_> {
                             None => kept,
                         }
                     }
+                    // by the implementation its evidence names
+                    Some(_) if matches!(evidence.0.first(), Some(c::Ev::Impl { .. })) => {
+                        match self.ev_assoc(&evidence.0[0], name) {
+                            Some(u) => self.norm(&u, scope, seen),
+                            None => kept,
+                        }
+                    }
                     Some((recv, rest)) => {
                         let given = self.impl_at(recv, r#trait, rest).and_then(|(i, s)| {
                             c::kernel::lookup(&i.assoc_tys, name.as_str())
@@ -318,6 +458,11 @@ impl Cx<'_> {
 
     /// In the order of the shared ABI, including supertraits. Table
     /// names suffice only where the bounds have no type arguments.
+    /// The type parameters a trait value type's binders stand for.
+    pub(super) fn any_params(&self, binders: &[c::AnyBinder]) -> Vec<c::TyParam> {
+        c::any::in_any(&[], binders)
+    }
+
     pub(super) fn package_groups(&self, binders: &[c::AnyBinder]) -> Result<Vec<Vec<String>>> {
         c::any::in_any(&[], binders)
             .iter()
@@ -411,7 +556,13 @@ impl Cx<'_> {
 
     /// The fields of a struct type, as closed core types, in declaration order.
     pub(crate) fn struct_fields(&self, t: &Ty) -> Result<Vec<(String, Ty)>> {
-        let Ty::Named { name, args, .. } = t else {
+        let Ty::Named {
+            name,
+            args,
+            evidence,
+            ..
+        } = t
+        else {
             return Err(unsupported("a field of a value that is not a struct"));
         };
         let d = self
@@ -419,15 +570,22 @@ impl Cx<'_> {
             .get(name.as_str())
             .ok_or_else(|| unsupported("a field of a value that is not a struct"))?;
         let s = bind(&d.type_params, args)?;
+        let evs = c::kernel::evidence_for(&d.type_params, &evidence.0);
         Ok(d.fields
             .iter()
-            .map(|(f, ft)| (f.clone(), self.close(ft, &s)))
+            .map(|(f, ft)| (f.clone(), self.close_ev(ft, &s, &evs, &d.type_params, &[])))
             .collect())
     }
 
     /// The variants of an enum type, each with its payload as closed types.
     pub(crate) fn enum_variants(&self, t: &Ty) -> Result<Vec<(String, Vec<Ty>)>> {
-        let Ty::Named { name, args, .. } = t else {
+        let Ty::Named {
+            name,
+            args,
+            evidence,
+            ..
+        } = t
+        else {
             return Err(unsupported("a variant of a value that is not an enum"));
         };
         let d = self
@@ -435,9 +593,11 @@ impl Cx<'_> {
             .get(name.as_str())
             .ok_or_else(|| unsupported("a variant of a value that is not an enum"))?;
         let s = bind(&d.type_params, args)?;
+        let evs = c::kernel::evidence_for(&d.type_params, &evidence.0);
+        let close = |t: &Ty| self.close_ev(t, &s, &evs, &d.type_params, &[]);
         Ok(d.variants
             .iter()
-            .map(|(v, ts)| (v.clone(), ts.iter().map(|t| self.close(t, &s)).collect()))
+            .map(|(v, ts)| (v.clone(), ts.iter().map(close).collect()))
             .collect())
     }
 }

@@ -951,7 +951,9 @@ fn opened_witnesses_reuse_static_data_when_hidden_again() {
         for import in main.data() {
             match import {
                 DataRef::Record(c::Ty::Int { width, .. }) => records.push(*width),
-                DataRef::Members(bound, c::Ty::Int { width, .. }) if bound.r#trait == "Named" => {
+                DataRef::Members(bound, c::Ty::Int { width, .. }, _)
+                    if bound.r#trait == "Named" =>
+                {
                     tables.push(*width)
                 }
                 _ => panic!("unexpected witness"),
