@@ -294,6 +294,10 @@ pub fn std_library(
         .unwrap_or_else(|_| e.to_string());
         format!("the standard library does not check: {detail}")
     })?;
+    // the library's view, which a client extends with its own layer
+    // (`Env::freeze`), as the sysroot's is
+    let mut env = env;
+    env.freeze();
     Ok((program, env))
 }
 

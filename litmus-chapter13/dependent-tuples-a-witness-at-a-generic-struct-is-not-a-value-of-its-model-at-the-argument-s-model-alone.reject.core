@@ -1,0 +1,85 @@
+def wrap_model: @acec3975 := @b82ef6d8
+
+#[plain]
+struct Pair { a: bool, b: bool }
+
+#[plain]
+struct Tag<; a> { b: bool }
+
+struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
+
+#[plain]
+struct Abort { _seal: () }
+
+#[plain]
+struct Tok { _seal: () }
+
+#[linear]
+struct LinTok { _seal: () }
+
+#[plain]
+struct Wrap<T> { v: T }
+
+enum Opt { None, Some(bool) }
+
+trait Flag {
+    interface := fun _: Sort 1 => fun _: Sort 1 => Bool;
+    type Out;
+    fn get(x: &Self) -> (result: val bool);
+}
+
+trait Pick<R> {
+    interface := fun _: Sort 1 => fun _: Sort 1 => #0;
+    fn pick(x: &Self) -> (result: val bool);
+}
+
+impl Flag for Pair {
+    witness := Bool.true;
+    type Out = bool;
+    get = pair_get;
+}
+
+impl Pick<Wrap<u8>> for Pair {
+    witness := WrapM.mk Nat Nat 0;
+    pick = pair_get;
+}
+
+fn check(x: bool; h: Eq.{1} Bool x Bool.true) -> (result: val bool);
+
+fn order(t: &mut (bool, bool)) -> (result: val bool; pf: Eq.{1} Bool final t.0 t.1);
+
+fn first_of(t: &(bool, bool)) -> (result: val bool; pf: Eq.{1} Bool result t.0);
+
+fn takes_true<; p: True>() -> (result: val bool);
+
+fn fresh_tag() -> (result: val Tag<; k>; k: Nat);
+
+#[intrinsic(abort)]
+fn abort(_: &Abort) -> (result: val !);
+
+#[erased]
+fn pass(t: Tok) -> (result: val Tok);
+
+fn pair_get(x: &Pair) -> (result: val bool) {
+    return (copy x.a)
+}
+
+fn main(p: Pair) -> (result: val bool) {
+    var r: bool;
+    r := Pick<Pair, Wrap<u8>>::pick(&p);
+    return (copy r)
+}
+
+@aaee7dd1 := fun _: #2 => (_: Eq.{1} Nat 5762081136 5762081136) -> PUnit.{1}
+@6fdb3107 := PSigma.{1, 1} #2 @aaee7dd1
+@823b72d8 := (_: @6fdb3107) -> #2
+@dd5eb635 := (_: (_: #1) -> #1) -> @823b72d8
+@44969c5d := (_: Sort 1) -> @dd5eb635
+@acec3975 := (_: Sort 1) -> @44969c5d
+@e156dfb6 := fun _: #3 => (_: Eq.{1} Nat 5762081136 5762081136) -> PUnit.{1}
+@a8c32617 := PSigma.fst.{1, 1} #3 @e156dfb6 #0
+@8d21bbbe := #1 @a8c32617
+@c0e07f5b := fun _: @6fdb3107 => @8d21bbbe
+@5a002f7f := fun _: (_: #1) -> #1 => @c0e07f5b
+@7f513986 := fun _: Sort 1 => @5a002f7f
+@b82ef6d8 := fun _: Sort 1 => @7f513986

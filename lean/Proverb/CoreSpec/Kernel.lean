@@ -1172,8 +1172,9 @@ structure EnumDecl where
   /-- The `drop` method of its `Drop` implementation (`core.check.drop-def`). -/
   drop : Option String := none
   /-- The inductive type elaboration declares as its structural model
-  (`core.syntax.terms`), over the models of its type arguments: what its
-  values are in a trait's logical members (`core.check.trait`). -/
+  (`core.syntax.terms`), over each type argument's snapshot type and model
+  type: what its values are in a trait's logical members
+  (`core.check.trait`). -/
   model : Option String := none
   /-- A union (`types.union`): its tag is logical, so it has no `case`
   (`core.check.select`) and holds no tag at run time. -/
@@ -1216,8 +1217,9 @@ structure StructDecl where
   /-- The `drop` method of its `Drop` implementation (`core.check.drop-def`). -/
   drop : Option String := none
   /-- The inductive type elaboration declares as its structural model
-  (`core.syntax.terms`), over the models of its type arguments: what its
-  values are in a trait's logical members (`core.check.trait`). -/
+  (`core.syntax.terms`), over each type argument's snapshot type and model
+  type: what its values are in a trait's logical members
+  (`core.check.trait`). -/
   model : Option String := none
   /-- Its own model, from its `Model` implementation, which replaces the
   structural one wherever the struct is modeled. -/
@@ -1979,7 +1981,8 @@ def shapeOfTy (P : Program) : Nat → Ty → Option Shape
 /-- The model type of a runtime type (`types.logical.model.structural`),
 where it is represented: an integer's is `Nat` or `Int`, any other scalar
 and a logical type are their own, a permission's is `()`, a struct or enum's is the inductive type
-its declaration names as its model at its type arguments' models. A type
+its declaration names as its model at each type argument's snapshot type
+and model type. A type
 parameter's, and an associated type's of one, is its model variable. -/
 def modelOfTy (P : Program) : Nat → Ty → Option KTm
   | _, .char => some (c "Nat")
@@ -1997,9 +2000,13 @@ def modelOfTy (P : Program) : Nat → Ty → Option KTm
         let I := Shape.asType (shapeOfTy P fuel T)
         pure [(a.name, I), (modelName a.name, (modelOfTy P fuel T).getD I)]
       return o.ty.subst σ
+    -- a struct's or enum's model, at each type argument's snapshot type
+    -- and model type: a snapshot field names the one, any other field
+    -- the other (`types.logical.model.structural`)
     let m ← ((P.structs.find? (·.name == n)).bind (·.model)) <|>
       ((P.enums.find? (·.name == n)).bind (·.model))
-    let args ← ts.mapM (modelOfTy P fuel)
+    let args ← ts.flatMapM fun T => do
+      pure [Shape.asType (shapeOfTy P fuel T), ← modelOfTy P fuel T]
     some (apps (c m) args)
   | fuel + 1, .assoc I N ts is =>
     match normTy P (.assoc I N ts is) with

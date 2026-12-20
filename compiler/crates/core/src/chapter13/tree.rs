@@ -756,3 +756,14 @@ pub fn lower_under(names: &[String], t: &Tm) -> Result<Term, String> {
 pub fn lower_closed(t: &Tm) -> Result<Term, String> {
     lower_under(&[], t)
 }
+
+/// [`lower_closed`] with the model inductives `inds` known
+/// ([`super::kernel::lower_closed_at`]).
+pub fn lower_closed_at(
+    inds: &crate::layered::LayeredVec<crate::proof_kernel::Inductive>,
+    t: &Tm,
+) -> Result<Term, String> {
+    let mut st = super::new_store();
+    let t = intern(&mut st, t)?;
+    super::kernel::lower_closed_at(&st, inds, t)
+}

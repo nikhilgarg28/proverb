@@ -801,6 +801,36 @@ def pairedDecl : StructDecl :=
   { name := "Paired", fields := [("t", .tuple [u8, .bool])], plain := true }
 def pairedTupleM : KTm := .shapeTy (positional "()" [.scalar (c "Nat"), .scalar (c "Bool")])
 
+/-- `struct Wrap<T> { v: T }` with its structural model `WrapM`, which
+takes each type argument's snapshot type and model type
+(`Kernel.modelOfTy`): `WrapM S M` holds an `M`. -/
+def wrapModelDecl : StructDecl := { wrapDecl with model := some "WrapM" }
+def wrapModelInductive : ProofKernel.Inductive :=
+  { name := "WrapM", params := 2, type := .pi (.sort 1) (.pi (.sort 1) (.sort 1))
+    ctors := [{ name := "WrapM.mk"
+                type := .pi (.sort 1) (.pi (.sort 1)
+                  (.pi (.bound 0) (.app (.app (.constant "WrapM" []) (.bound 2)) (.bound 1)))) }] }
+
+/-- The model of `Wrap<u8>` is `WrapM` at `u8`'s snapshot type and its
+model `Nat`, not at two models: a model inductive of a generic runtime
+type keeps its argument's snapshot type. -/
+def genericModelCases : List TraitCase :=
+  let case (M : KTm) (expect name : String) : TraitCase :=
+    let m := KTm.model (v "x") M
+    { name, structs := [wrapModelDecl], inductives := [wrapModelInductive], expect
+      body := .ret (.const (.bool true)) [.term (refl M m)]
+      sig := { params := [("x", .val, wrapOf u8)], ret := .owned .bool
+               gives := [("pf", .ty (eq M m m))] } }
+  -- an implementation's witness at `Wrap<u8>` has that model type
+  let pick (w : KTm) (expect name : String) : TraitCase :=
+    { pickOwn w expect name (decl := wrapModelDecl) with inductives := [wrapModelInductive] }
+  [case (apps (c "WrapM") [intTy 8 false, c "Nat"]) "ok"
+     "a generic struct's model takes its argument's snapshot type and model",
+   pick (apps (c "WrapM.mk") [intTy 8 false, c "Nat", .nat 0]) "ok"
+     "a witness at a generic struct is a value of its model at the argument's snapshot type",
+   pick (apps (c "WrapM.mk") [c "Nat", c "Nat", .nat 0]) "core.check.trait"
+     "a witness at a generic struct is not a value of its model at the argument's model alone"]
+
 /-- The model of a struct (or an enum's payload) with a tuple field: the
 tuple's model is the product of its components' models
 (`Kernel.modelOfTy`). -/
@@ -2125,7 +2155,8 @@ def depFieldCases : List TraitCase :=
     -- the proof is about the first component, not any number
     read "its proof field, at another number" "h" (eq nat (.nat 0) (.nat 0)) "core.syntax.terms" ]
 
-def depTupleCases : List TraitCase := depTupleCasesAt [2] ++ depFieldCases ++ tupleFieldModelCases
+def depTupleCases : List TraitCase :=
+  depTupleCasesAt [2] ++ depFieldCases ++ tupleFieldModelCases ++ genericModelCases
 
 /-- A `Drop` implementation's `drop` (`core.check.drop-def`):
 `struct Hold<T: Flag> { v: T }` with `impl<T: Flag> Drop for Hold<T>`,

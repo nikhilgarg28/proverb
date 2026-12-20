@@ -4746,21 +4746,37 @@ impl<'a> Emit<'a> {
             // a type parameter in logic stands for its model, as in a
             // signature's `ModelOf<T>` (`types.logical.model`)
             t::Ty::Param(_) => return Ok(ty),
+            // a struct or enum with type arguments: its model, the
+            // projection `<S<A..> as Model>::M`, as the type checker keeps it
+            // (RFC 0044 T6): that model takes each argument's snapshot type
+            // as well as its model (`types.logical.model.structural`)
+            t::Ty::Adt {
+                ref args,
+                ref indices,
+                ..
+            } if indices.is_empty() && !args.is_empty() => {
+                let Some(model) = self.sigs.model_trait else {
+                    return Err(Unsupported::new(
+                        at.0,
+                        "a named branch on a value whose model the compiler does not compute",
+                    ));
+                };
+                t::Ty::Assoc {
+                    r#trait: self.path(item_path(self.resolved, self.sigs, model)),
+                    name: "M".into(),
+                    args: vec![ty],
+                    indices: Vec::new(),
+                }
+            }
             t::Ty::Adt {
                 path,
                 args,
                 indices,
-            } if indices.is_empty() => {
-                let args = args
-                    .into_iter()
-                    .map(|a| self.model_tid(at, a))
-                    .collect::<R<Vec<_>>>()?;
-                t::Ty::Adt {
-                    path,
-                    args,
-                    indices,
-                }
-            }
+            } if indices.is_empty() => t::Ty::Adt {
+                path,
+                args,
+                indices,
+            },
             _ => {
                 return Err(Unsupported::new(
                     at.0,

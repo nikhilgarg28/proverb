@@ -241,6 +241,10 @@ pub struct Env {
     /// Each implementation's witness and its associated types' snapshot
     /// types, by its path, where its trait has logical members.
     pub witnesses: LayeredMap<String, (c::TmTree, Vec<c::TmTree>)>,
+    /// Each implementation's associated types, by name: the snapshot type,
+    /// model type and model function a call passes where a run-time type
+    /// parameter's bound leaves one open (`generic_binders`).
+    pub assoc_terms: LayeredMap<String, Vec<(String, [c::TmTree; 3])>>,
     /// Run-time proof parameters by function path. A caller uses their
     /// propositions for generic argument inference and proof transport.
     pub fn_proofs: LayeredMap<String, (Vec<String>, Vec<c::TmTree>)>,
@@ -343,6 +347,7 @@ impl Env {
         self.dependent_results.freeze();
         self.result_tuples.freeze();
         self.witnesses.freeze();
+        self.assoc_terms.freeze();
         self.fn_proofs.freeze();
         self.logic_generics.freeze();
         self.trait_assocs.freeze();
@@ -684,11 +689,11 @@ pub(crate) fn unsnap(d: &t::TypedDecl, ty: t::TyId) -> t::TyId {
 /// Logic functions, permission steps and implementation witnesses all
 /// pass the same named bounds and fixed associated types.
 /// The type parameters a logic fn takes as a run-time function takes
-/// them (`Env::runtime_params`): those neither logical nor bounded.
+/// them (`Env::runtime_params`): those not logical, bounded or not.
 fn runtime_type_params(params: &[t::TyParam]) -> Vec<String> {
     params
         .iter()
-        .filter(|q| !q.logical && q.bounds.is_empty())
+        .filter(|q| !q.logical)
         .map(|q| q.name.clone())
         .collect()
 }
@@ -801,6 +806,7 @@ impl Env {
             law_calls: BTreeMap::new(),
             runtime_calls: BTreeMap::new(),
             witnesses: LayeredMap::new(),
+            assoc_terms: LayeredMap::new(),
             fn_proofs: LayeredMap::new(),
             logic_generics: LayeredMap::new(),
             trait_assocs: LayeredMap::new(),
@@ -995,7 +1001,7 @@ impl Env {
                         // values, takes none of them (`types.param.index`)
                         env.models.insert(
                             path.to_string(),
-                            LogicalAdt::of(&format!("{path}.model"), &s.type_params),
+                            LogicalAdt::model_of(&format!("{path}.model"), &s.type_params),
                         );
                     }
                 }
@@ -1009,7 +1015,7 @@ impl Env {
                     } else {
                         env.models.insert(
                             path.to_string(),
-                            LogicalAdt::of(&format!("{path}.model"), &e.type_params),
+                            LogicalAdt::model_of(&format!("{path}.model"), &e.type_params),
                         );
                     }
                 }
@@ -1189,13 +1195,23 @@ impl Env {
                     let Ok(w) = tys.witness(d.node, iface, i, tr) else {
                         return true;
                     };
-                    found.push((path.to_string(), w));
+                    let terms = i
+                        .assoc_tys
+                        .iter()
+                        .filter_map(|(n, u)| {
+                            Some((n.clone(), tys.type_arg_terms(d.node, *u).ok()?))
+                        })
+                        .collect();
+                    found.push((path.to_string(), w, terms));
                     false
                 });
                 if found.is_empty() {
                     break;
                 }
-                env.witnesses.extend(found);
+                for (path, w, terms) in found {
+                    env.assoc_terms.insert(path.clone(), terms);
+                    env.witnesses.insert(path, w);
+                }
             }
         };
         collect_witnesses(&mut env);
@@ -2049,7 +2065,7 @@ fn elaborate_with_reads(
                 ty, value, opaque, ..
             } = def;
             let lower = |t: &c::TmTree| {
-                c::tree::lower_closed(t).or_else(|_| {
+                c::tree::lower_closed_at(&env.model_inductives, t).or_else(|_| {
                     unsupported(d.node, "a logic fn the proof checker does not represent")
                 })
             };
@@ -2458,6 +2474,17 @@ fn argument_snapshot(n: &str) -> Option<usize> {
     n.strip_prefix(ARGUMENT_SNAPSHOT)?.parse().ok()
 }
 
+/// The interface's hidden associated type for the snapshot type of the
+/// trait's associated type `N`, where a member names it (a runtime model
+/// over `Self::N` takes it, `types.logical.model.structural`): fixed
+/// wherever the trait is applied, by the snapshot type of the type that
+/// meets `N`.
+const ASSOC_SNAPSHOT: &str = "$assoc_snapshot:";
+
+fn assoc_snapshot(n: &str) -> Option<&str> {
+    n.strip_prefix(ASSOC_SNAPSHOT)
+}
+
 /// A trait's interface (`core.check.trait`): a field per `where` bound
 /// whose trait has one (`gen.trait.where`), then one per logical member,
 /// over the models of `Self`, the trait's parameters, its associated types
@@ -2606,6 +2633,15 @@ fn build_interface(
             {
                 iface.assocs.push(RECEIVER_SNAPSHOT.into());
                 iface.params.push("Self".into());
+            }
+            // likewise an associated type's snapshot, which the trait
+            // names as `Self`'s associated type is in Core (`Kernel.shapeOfTy`)
+            for n in &tr.assocs {
+                let x = c::kernel::assoc_name("Self", &path, n);
+                if iface.members.iter().any(|(_, ty)| ty.any_var(&|v| v == x)) {
+                    iface.assocs.push(format!("{ASSOC_SNAPSHOT}{n}"));
+                    iface.params.push(x);
+                }
             }
             // likewise a type parameter's snapshot, `Snap<T>`
             for (i, q) in tr.type_params.iter().enumerate() {
@@ -3542,7 +3578,7 @@ fn fill_definitions(
             }
         }?;
         let lower = |t: &c::TmTree| {
-            c::tree::lower_closed(t)
+            c::tree::lower_closed_at(&env.model_inductives, t)
                 .or_else(|_| unsupported(node, "a logic fn the proof checker does not represent"))
         };
         if let Some(shape) = &def.fuel {
@@ -4455,9 +4491,6 @@ impl Element {
 
 #[derive(Clone, Copy)]
 struct Types<'a> {
-    // The inductive model binds each parameter's model directly.
-    // Runtime field declarations also bind a distinct snapshot type.
-    model_binders: bool,
     env: &'a Env,
     d: &'a t::TypedDecl,
     reads: Option<&'a live::Reads>,
@@ -4466,7 +4499,6 @@ struct Types<'a> {
 impl<'a> Types<'a> {
     fn new(env: &'a Env, d: &'a t::TypedDecl) -> Self {
         Self {
-            model_binders: false,
             env,
             d,
             reads: None,
@@ -4632,8 +4664,8 @@ impl Types<'_> {
                 }
                 f.type_params.iter().skip(own).any(|q| q.name == a)
             }
-            t::DeclKind::Struct(s) => s.logical || self.model_binders,
-            t::DeclKind::Enum(e) => e.logical || self.model_binders,
+            t::DeclKind::Struct(s) => s.logical,
+            t::DeclKind::Enum(e) => e.logical,
             // a permission step is a logic fn: its type parameters are
             // logical types (`logic.fn.kinds`)
             t::DeclKind::Fn(f) if f.attrs.erased => f

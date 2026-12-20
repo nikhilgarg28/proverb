@@ -3227,8 +3227,8 @@ impl<'p> Kernel<'p> {
     /// The model type of a runtime type (`types.logical.model.structural`),
     /// where it is represented: an integer's is `Nat` or `Int`, any other
     /// scalar and a logical type are their own, a permission's is `()`, a
-    /// struct or enum's is the inductive type its declaration names as its model at its type
-    /// arguments' models. A type parameter, and an associated type of one,
+    /// struct or enum's is the inductive type its declaration names as its model at each type
+    /// argument's snapshot type and model type. A type parameter, and an associated type of one,
     /// stands for itself: a run-time parameter's model is not yet a
     /// variable of its own.
     pub fn model_of_ty(&self, st: &mut Store, t: &Ty) -> Option<Tm> {
@@ -3277,12 +3277,17 @@ impl<'p> Kernel<'p> {
                             .find(|d| &d.name == name)
                             .and_then(|d| d.model.clone())
                     })?;
-                let args = args
-                    .iter()
-                    .map(|u| self.model_of_ty_fuel(st, fuel - 1, u))
-                    .collect::<Option<Vec<_>>>()?;
+                // at each type argument's snapshot type and model type: a
+                // snapshot field names the one, any other field the other
+                // (`types.logical.model.structural`)
+                let mut parts = vec![];
+                for u in args {
+                    let s = self.shape_of_ty_fuel(st, fuel - 1, u);
+                    parts.push(Shape::as_type(st, s));
+                    parts.push(self.model_of_ty_fuel(st, fuel - 1, u)?);
+                }
                 let f = c(st, &m, &[]);
-                Some(apps(st, f, args))
+                Some(apps(st, f, parts))
             }
             Ty::Assoc { .. } if fuel > 0 => match self.norm_ty(st, t) {
                 Ty::Assoc {
@@ -5012,6 +5017,13 @@ fn origin(name: &str) -> ModelOrigin {
 /// value of a definition.
 pub fn lower_closed(st: &Store, t: Tm) -> Result<Term, String> {
     lower(st, &LayeredVec::new(), &[], &[], &[], t)
+}
+
+/// [`lower_closed`] where a runtime model at a model inductive of `inds`
+/// lowers to that inductive's constructors (a model function passed for a
+/// run-time type parameter at a struct or enum).
+pub fn lower_closed_at(st: &Store, inds: &LayeredVec<Inductive>, t: Tm) -> Result<Term, String> {
+    lower(st, inds, &[], &[], &[], t)
 }
 
 /// A term under binders named `names`, outermost first: a variable named
