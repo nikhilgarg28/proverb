@@ -1,0 +1,11 @@
+//~ question: May a logical constant's initializer call a logic fn, and does a proof see the value the call gives?
+//~ spec: const.logical.expr, const.logical
+//~ rfc: 0094
+
+logic fn double(n: Nat) -> Nat { n + n }
+
+const SIX: Nat = double(3);
+
+fn main() {
+    let h = prove!(SIX === 6);
+}
