@@ -47,11 +47,13 @@ WAL rotation budget across their shards. A second process cannot open
 the same directory while the first owns it. Per-shard recovery is lazy.
 
 The compact client targets a local development cache with resident data.
-It uses Gravel's `Inline` backend for point and batch reads. The dedicated
-shard owner reads the run directly, avoiding another queue and wakeup for
-each dependent lookup. A cold page can stall other work on that owner.
+It uses Gravel's `Inline` backend for point and batch reads and for
+recovery reads on first access. The dedicated shard owner reads markers,
+manifest, indices and WAL data directly, saving a queue and wakeup on
+each dependent read. Cold files or long WALs can stall other work on
+that owner.
 The wide client keeps Gravel's automatic backend selection. This choice
-does not change record formats, verification, WAL handling or checkpoints.
+preserves record formats, verification, WAL repair and checkpoints.
 
 The compiler fills its new cache on first use. Existing `gravel-v1`
 directories remain available to earlier binaries. The two layouts share
