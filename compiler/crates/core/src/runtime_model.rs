@@ -342,6 +342,24 @@ pub fn telescope_project(
     value: Term,
     index: usize,
 ) -> Result<Term> {
+    // A later field's projection names the value at each step before it,
+    // and each step's types name the earlier steps' first projections: a
+    // value that is itself a projection would be copied into the term
+    // that many times over, so a large one is bound once by a `let`.
+    if index > 0 && !matches!(value, Term::Bound { .. } | Term::Constant { .. }) {
+        let fields_in = fields
+            .iter()
+            .enumerate()
+            .map(|(j, (t, u))| Ok((shift(t, 1, j as u32)?, *u)))
+            .collect::<Result<Vec<_>>>()?;
+        let tail_in = shift(tail, 1, fields.len() as u32)?;
+        let body = telescope_project(&fields_in, &tail_in, Term::Bound { index: 0 }, index)?;
+        return Ok(Term::LetE {
+            r#type: Box::new(telescope_type(fields, tail)?),
+            value: Box::new(value),
+            body: Box::new(body),
+        });
+    }
     let Some(((first, u), rest)) = fields.split_first() else {
         return Err("runtime model: unknown field".into());
     };
@@ -351,8 +369,15 @@ pub fn telescope_project(
     if index == 0 {
         return Ok(fst);
     }
+    // The first projection, which the later fields' types name, bound
+    // once: the later fields' types are under its binder already.
     let snd = apps(c("PSigma.snd", &[*u, 1]), args(value));
-    telescope_project(&telescope_rest(rest, &fst)?, tail, snd, index - 1)
+    let body = telescope_project(rest, &shift(tail, 1, 0)?, shift(&snd, 1, 0)?, index - 1)?;
+    Ok(Term::LetE {
+        r#type: Box::new(first.clone()),
+        value: Box::new(fst),
+        body: Box::new(body),
+    })
 }
 
 fn enum_family(first: &Term, rest: &Term) -> Result<Term> {

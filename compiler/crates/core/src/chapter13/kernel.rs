@@ -4534,6 +4534,10 @@ impl<'p> Kernel<'p> {
 
     /// A tuple value of the tuple type `t`, from its components.
     pub fn tuple(&self, st: &mut Store, t: &Ty, ts: Vec<Tm>) -> Tm {
+        // `()` is the unit value, as the constant `()` is (`Logic.tuple`)
+        if ts.is_empty() {
+            return c(st, "PUnit.unit", &[1]);
+        }
         match self.shape_of_ty(st, t).map(|s| (s, st.shape_view(s))) {
             Some((s, ShapeView::Record { fields, .. })) => {
                 if st.parts_items(fields).len() == ts.len() {

@@ -6803,7 +6803,7 @@ impl Types<'_> {
                 opened.push(std::mem::take(&mut s.openings));
                 result
             })?;
-            domains.push(d);
+            domains.push(self.bind_logical_generics(f, &locals, d, 0));
             locals.push(x);
         }
         // Each `needs` a proof binder after the parameters, its
@@ -6815,7 +6815,7 @@ impl Types<'_> {
                 opened.push(std::mem::take(&mut s.openings));
                 result
             })?;
-            domains.push(r#type);
+            domains.push(self.bind_logical_generics(f, &locals, r#type, 0));
             locals.push(n.local);
         }
         // The result's type, over the parameters and proofs: a proof's
@@ -7117,6 +7117,34 @@ impl Types<'_> {
                 }
             },
             _ => None,
+        }
+    }
+
+    /// `t`, a term under the binders of `locals` and `depth` more, with
+    /// each logical generic among `locals` that a term still names, as
+    /// the index terms of a snapshot's proof fields do
+    /// (`Self::snapshot_shape`), read as its binder.
+    fn bind_logical_generics(
+        &self,
+        f: &t::FnDecl,
+        locals: &[t::LocalId],
+        t: c::TmTree,
+        depth: u32,
+    ) -> c::TmTree {
+        let k = locals.len();
+        let names: Vec<(String, u32)> = locals
+            .iter()
+            .enumerate()
+            .filter(|(_, x)| f.generic.iter().any(|(g, _)| g == *x))
+            .filter_map(|(j, x)| {
+                let l = f.locals.get(x.0 as usize)?;
+                Some((l.name.clone(), (k - 1 - j) as u32))
+            })
+            .collect();
+        if names.is_empty() {
+            t
+        } else {
+            t.bind_names(&names, depth)
         }
     }
 

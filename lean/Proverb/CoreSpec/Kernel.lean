@@ -2784,6 +2784,8 @@ def logic (P : Program) : Logic KTm KTy where
     | _, some (.enum n vs) => .variant (.enum n vs) v (.ofList ys)
     | _, _ => .unrepresented "an enum value"
   tuple T ts :=
+    -- `()` is the unit value, as the constant `()` is
+    if ts.isEmpty then c "PUnit.unit" [1] else
     match shapeOfTy P fuel T with
     | some (.record n shape) =>
       if shape.toList.length == ts.length then
