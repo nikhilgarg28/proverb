@@ -49,7 +49,7 @@ body.
 | `assumed.c-headers` | An import block agrees with its header | A wrong prototype or layout is undefined behaviour | The generated assertions of `trust.import.check` |
 | `assumed.foreign-callers` (RFC 0003) | Whoever calls an exported function from outside checked code holds what its `needs` block lists | Foreign code is not checked | A designated foreign entry that is granted its roots |
 | `assumed.target` | The selected target's integer/pointer widths, byte order, C types, alignment and calling convention are as the compiler believes | Numeric bounds, proofs, concrete-width lowering, layout and ABI must agree; cached artifacts retain these assumptions | Target-specific checks and assertions compiled against the target's headers |
-| `assumed.logic` | Lean's type theory, with the axioms the logic uses, is consistent | Every proof rests on it | – |
+| `assumed.logic` | Lean's type theory, with the axioms the logic uses, is consistent. The kernels' prelude assumes function extensionality (`funext`), which Lean proves from quotients ([kernel-funext](decisions/kernel-funext.md)) | Every proof rests on it | – |
 
 ## Open questions about soundness
 
