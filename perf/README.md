@@ -1208,3 +1208,11 @@ fixture. After each runner's first result the harness inspects the living
 coordinator's mappings. Neither Cranelift AOT nor isolated Jitter needs
 LLVM in the coordinator. The separate ORC worker loads it at initialization.
 The check runs outside the timed request. Benchmarks omit this flag.
+
+On the first valid request of a Jitter session, `jitter.prestart` measures
+dispatch of the blank worker inside the request phase. Worker setup
+overlaps compilation. `request.jitter-image` includes the remaining wait
+for readiness plus image preparation. The incremental suite checks that
+the first acquisition consumed the early worker, subsequent revisions
+never launch speculatively again, and AOT never launches it. Compare
+process-tree CPU alongside elapsed time to account for overlap.

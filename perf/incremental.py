@@ -62,6 +62,7 @@ def check_timeline(row):
     phases = row["phases_ms"]
     required = {"request", "manifest", "production-load", "test-load",
                 "test-check", "children", "runner-finish", "report", "cleanup", "summary"}
+    records(row, "jitter-prestart", int(starts and row["mode"] == "jitter"))
     if row["mode"] == "jitter":
         lookup, = records(row, "runner-lookup", 1)
         if lookup["toolchain_probed"]:
@@ -70,6 +71,9 @@ def check_timeline(row):
         if template["reused"]:
             required.add("jitter-image-reuse")
         else:
+            worker, = records(row, "jitter-worker", 1)
+            if worker["prestarted"] != starts:
+                raise RuntimeError(f"unexpected blank worker startup {worker}")
             required.update(("jitter-service", "jitter-image", "jitter-catalog"))
     elif "aot-reuse" not in phases:
         required.update(("aot-objects", "aot-link"))

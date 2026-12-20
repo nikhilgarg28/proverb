@@ -8087,6 +8087,49 @@ fn chapter13_live_source_ranges_are_revision_bound_and_do_not_modify_disk() {
 }
 
 #[cfg(feature = "kv")]
+#[cfg(feature = "jitter")]
+#[test]
+fn chapter13_live_blank_worker_waits_for_acceptance_and_survives_rejection() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"blank\"\n");
+    let command = w.command(&["test", "--session", "--timings", "--jitter", "report"]);
+    let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+    w.write(
+        "src/lib.prvb",
+        "fn broken() -> u32 { false } #[test] fn report() {}",
+    );
+    let (events, done) = request();
+    assert!(!events.iter().any(|e| e["event"] == "finished"));
+    assert_eq!(done["success"], false);
+    let stages = done["stages"].as_array().unwrap();
+    assert!(stages.iter().any(|s| s["stage"] == "jitter-prestart"));
+    assert!(
+        !stages
+            .iter()
+            .any(|s| matches!(s["stage"].as_str(), Some("jitter-worker" | "jitter-unit")))
+    );
+    w.write(
+        "src/lib.prvb",
+        "#[test] fn report() -> Result<(),u32> { Err(17u32) }",
+    );
+    let (events, done) = request();
+    assert!(
+        events
+            .iter()
+            .any(|e| e["event"] == "finished" && e["code"] == 17)
+    );
+    let stages = done["stages"].as_array().unwrap();
+    assert!(!stages.iter().any(|s| s["stage"] == "jitter-prestart"));
+    assert!(
+        stages
+            .iter()
+            .any(|s| s["stage"] == "jitter-worker" && s["prestarted"] == true)
+    );
+    drop(request);
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+}
+
 #[test]
 fn chapter13_live_rejects_stale_and_invalid_source_ranges_before_execution() {
     use std::io::Write;

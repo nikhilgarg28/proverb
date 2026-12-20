@@ -18,6 +18,8 @@ def measurements(row):
     load = 0
     for stage in row["stages"]:
         name = stage["stage"]
+        if name == "jitter-prestart":
+            yield "jitter.prestart", stage["ms"]
         if name == "load-modules":
             load += 1
         if load and name in ("load-modules", "resolve", "typecheck", "snapshot-index",
@@ -48,7 +50,7 @@ def report_tails(rows):
                 "startup.launch_ms", "startup.dispatch_ms", "startup.first_input_ms",
                 "startup.completion_gap_ms", "request.production-load", "request.production-check",
                 "request.test-load", "request.test-check", "request.aot-objects",
-                "request.aot-link", "request.jitter-image", "request.children",
+                "request.aot-link", "jitter.prestart", "request.jitter-image", "request.children",
                 "cache.open", "cache.read", "cache.response", "cache.decode")
             if key in sample))
         for name, ms in sample.items():

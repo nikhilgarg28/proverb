@@ -352,6 +352,7 @@ impl Runner {
                     .prepare_revision(&pool, program, &limits, base)
                     .await
                     .map(|(image, reused, work)| {
+                        timings.stages.push(serde_json::json!({"stage":"jitter-worker","ms":0.0,"prestarted":work.prestarted}));
                         timings.reuse("jitter-base", work.inherited, work.checked - work.inherited);
                         (image, Some(reused))
                     }),
