@@ -3678,21 +3678,25 @@ fn bind_ty(st: &mut Store, ty: c::Ty, names: &[(proverb_store::terms::Sym, u32)]
             name,
             args,
             indices,
+            evidence,
         } => c::Ty::Named {
             name,
             args: args.into_iter().map(|a| bind_ty(st, a, names, d)).collect(),
             indices: indices.into_iter().map(|t| tm(st, t)).collect(),
+            evidence,
         },
         c::Ty::Assoc {
             r#trait,
             name,
             args,
             indices,
+            evidence,
         } => c::Ty::Assoc {
             r#trait,
             name,
             args: args.into_iter().map(|a| bind_ty(st, a, names, d)).collect(),
             indices: indices.into_iter().map(|t| tm(st, t)).collect(),
+            evidence,
         },
         c::Ty::Tuple { elems, proofs } => c::Ty::Tuple {
             proofs,
@@ -4277,6 +4281,7 @@ impl Types<'_> {
                     name: self.path(*path),
                     args: self.tys_in(st, node, args, s)?,
                     indices: self.index_ids(st, node, indices)?,
+                    evidence: Default::default(),
                 }
             }
             t::Ty::Param(x) => c::Ty::Param { name: x.clone() },
@@ -4308,6 +4313,7 @@ impl Types<'_> {
                 name: name.clone(),
                 args: self.tys(st, node, args)?,
                 indices: vec![],
+                evidence: Default::default(),
             },
             t::Ty::Assoc { .. } => {
                 return unsupported(node, "an associated type with index terms");
@@ -7273,6 +7279,7 @@ impl<'a> Body<'a> {
                 name,
                 args,
                 indices,
+                ..
             } => {
                 let Some(d) = self.tys.env.adts.0.iter().find(|d| d.name == *name) else {
                     return unsupported(self.at, "dropping a value of this type");

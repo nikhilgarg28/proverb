@@ -135,6 +135,7 @@ fn assoc_at(cx: &Cx<'_>, b: &c::Bound, t: &Ty, a: &str) -> Ty {
                 .collect(),
             name: a.to_string(),
             indices: vec![],
+            evidence: Default::default(),
         },
         &vec![],
     )

@@ -727,6 +727,7 @@ impl Ty {
                 name,
                 args,
                 indices,
+                evidence,
             } => Ty::Named {
                 name: name.clone(),
                 args: args.iter().map(|u| u.map_free(st, d, f)).collect(),
@@ -734,6 +735,7 @@ impl Ty {
                     .iter()
                     .map(|t| super::terms::map_free(st, *t, d, f))
                     .collect(),
+                evidence: evidence.clone(),
             },
             Ty::FnPtr { modes, params, ret } => Ty::FnPtr {
                 modes: modes.clone(),
@@ -749,6 +751,7 @@ impl Ty {
                 name,
                 args,
                 indices,
+                evidence,
             } => Ty::Assoc {
                 r#trait: r#trait.clone(),
                 name: name.clone(),
@@ -757,6 +760,7 @@ impl Ty {
                     .iter()
                     .map(|t| super::terms::map_free(st, *t, d, f))
                     .collect(),
+                evidence: evidence.clone(),
             },
             Ty::Logical { ty } => Ty::Logical {
                 ty: ty.map_free(st, d, f),
@@ -803,6 +807,95 @@ impl Ty {
         })
     }
 
+    /// The type with `f` applied to each piece of evidence it carries, the
+    /// `ev` of `CTy.subst`: a substitution that carries evidence maps the
+    /// type's own evidence before its parameters are replaced, so the
+    /// evidence of the types replacing them is left as it is
+    /// (`core.check.evidence`).
+    pub fn map_ev(
+        &self,
+        st: &mut Store,
+        f: &mut dyn FnMut(&mut Store, &super::Ev) -> super::Ev,
+    ) -> Ty {
+        let all =
+            |st: &mut Store, ts: &[Ty], f: &mut dyn FnMut(&mut Store, &super::Ev) -> super::Ev| {
+                ts.iter().map(|t| t.map_ev(st, f)).collect::<Vec<_>>()
+            };
+        let evs = |st: &mut Store,
+                   es: &super::Evidence,
+                   f: &mut dyn FnMut(&mut Store, &super::Ev) -> super::Ev| {
+            super::Evidence(es.0.iter().map(|e| f(st, e)).collect())
+        };
+        match self {
+            Ty::Ptr { target } => Ty::Ptr {
+                target: Box::new(target.map_ev(st, f)),
+            },
+            Ty::Array { elem, len } => Ty::Array {
+                elem: Box::new(elem.map_ev(st, f)),
+                len: len.clone(),
+            },
+            Ty::Slice { elem } => Ty::Slice {
+                elem: Box::new(elem.map_ev(st, f)),
+            },
+            Ty::Tuple { elems, proofs } => Ty::Tuple {
+                elems: all(st, elems, f),
+                proofs: proofs.clone(),
+            },
+            Ty::Named {
+                name,
+                args,
+                indices,
+                evidence,
+            } => Ty::Named {
+                name: name.clone(),
+                args: all(st, args, f),
+                indices: indices.clone(),
+                evidence: evs(st, evidence, f),
+            },
+            Ty::FnPtr { modes, params, ret } => Ty::FnPtr {
+                modes: modes.clone(),
+                params: all(st, params, f),
+                ret: Box::new(ret.map_ev(st, f)),
+            },
+            Ty::ExternFn { params, ret } => Ty::ExternFn {
+                params: all(st, params, f),
+                ret: Box::new(ret.map_ev(st, f)),
+            },
+            Ty::Assoc {
+                r#trait,
+                name,
+                args,
+                indices,
+                evidence,
+            } => Ty::Assoc {
+                r#trait: r#trait.clone(),
+                name: name.clone(),
+                args: all(st, args, f),
+                indices: indices.clone(),
+                evidence: evs(st, evidence, f),
+            },
+            Ty::Any {
+                binders,
+                logicals,
+                body,
+            } => Ty::Any {
+                binders: binders
+                    .iter()
+                    .map(|(bounds, d)| {
+                        let bounds = bounds
+                            .iter()
+                            .map(|(i, args)| (i.clone(), all(st, args, f)))
+                            .collect();
+                        (bounds, *d)
+                    })
+                    .collect(),
+                logicals: logicals.clone(),
+                body: Box::new(body.map_ev(st, f)),
+            },
+            _ => self.clone(),
+        }
+    }
+
     /// The type with type parameters replaced and the terms in it substituted.
     /// The type with type parameters replaced, its terms as they are.
     pub fn subst_types(&self, types: &[(String, Ty)]) -> Ty {
@@ -828,10 +921,12 @@ impl Ty {
                 name,
                 args,
                 indices,
+                evidence,
             } => Ty::Named {
                 name: name.clone(),
                 args: all(args),
                 indices: indices.clone(),
+                evidence: evidence.clone(),
             },
             Ty::FnPtr { modes, params, ret } => Ty::FnPtr {
                 modes: modes.clone(),
@@ -847,11 +942,13 @@ impl Ty {
                 name,
                 args,
                 indices,
+                evidence,
             } => Ty::Assoc {
                 r#trait: r#trait.clone(),
                 name: name.clone(),
                 args: all(args),
                 indices: indices.clone(),
+                evidence: evidence.clone(),
             },
             Ty::Param { name } => lookup(types, name.as_str())
                 .cloned()
@@ -904,10 +1001,12 @@ impl Ty {
                 name,
                 args,
                 indices,
+                evidence,
             } => Ty::Named {
                 name: name.clone(),
                 args: all(st, args),
                 indices: terms(st, indices),
+                evidence: evidence.clone(),
             },
             Ty::FnPtr { modes, params, ret } => Ty::FnPtr {
                 modes: modes.clone(),
@@ -923,11 +1022,13 @@ impl Ty {
                 name,
                 args,
                 indices,
+                evidence,
             } => Ty::Assoc {
                 r#trait: r#trait.clone(),
                 name: name.clone(),
                 args: all(st, args),
                 indices: terms(st, indices),
+                evidence: evidence.clone(),
             },
             Ty::Param { name } => lookup(types, name.as_str())
                 .cloned()
@@ -1858,6 +1959,7 @@ impl<'p> Impls<'p, '_> {
                     name,
                     args: ts,
                     indices,
+                    ..
                 } if indices.is_empty() && matches!(ts.first(), Some(Ty::Param { .. })) => {
                     let recv = &ts[0];
                     let js = &ts[1..];
@@ -1916,6 +2018,7 @@ impl<'p> Impls<'p, '_> {
                     .chain(b.args.iter().cloned())
                     .collect(),
                 indices: vec![],
+                evidence: Default::default(),
             };
             self.norm_ty(st, &at) == self.norm_ty(st, u)
         })
@@ -2186,6 +2289,7 @@ impl<'p> Impls<'p, '_> {
                 name,
                 args: ts,
                 indices,
+                ..
             } if indices.is_empty() && matches!(ts.first(), Some(Ty::Param { .. })) => {
                 let (a, js) = ts.split_first()?;
                 let tr = self.program.traits.iter().find(|tr| tr.name == *r#trait)?;
@@ -2332,6 +2436,179 @@ impl<'p> Impls<'p, '_> {
         None
     }
 
+    /// What `<recv as I<args..>>::N[e]` is by the implementation evidence
+    /// `e` names (`Kernel.Program.evAssoc`, `core.check.evidence`): its
+    /// definition of `N`, at the evidence's types, indices and
+    /// requirements, once `e` proves the receiver meets the trait there.
+    pub fn ev_assoc(
+        &self,
+        st: &mut Store,
+        e: &super::Ev,
+        recv: &Ty,
+        i: &str,
+        args: &[Ty],
+        n: &str,
+    ) -> Option<Ty> {
+        let super::Ev::Impl {
+            name,
+            types,
+            indices,
+            reqs,
+        } = e
+        else {
+            return None;
+        };
+        let m = self.impl_named(name)?;
+        let iota: Vec<(String, Tm)> = m
+            .indices
+            .iter()
+            .map(|(x, _)| x.clone())
+            .zip(indices.iter().copied())
+            .collect();
+        let b = Bound {
+            r#trait: i.to_string(),
+            args: args.to_vec(),
+            indices: m.trait_indices.iter().map(|x| x.subst(st, &iota)).collect(),
+            bindings: vec![],
+        };
+        if !self.check_evidence(st, e, recv, &b) {
+            return None;
+        }
+        let d = lookup(&m.assoc_tys, n)?;
+        let sigma: Vec<(String, Ty)> = m
+            .type_params
+            .iter()
+            .map(|q| q.name.clone())
+            .zip(types.iter().cloned())
+            .collect();
+        let evs = evidence_for(&m.type_params, reqs);
+        Some(self.subst_ty_ev(st, &sigma, &iota, &evs, &m.type_params, d))
+    }
+
+    /// A type with the type parameters of `sigma` replaced and the indices
+    /// of `iota`, substitution carrying evidence (`Kernel.Program.substTyEv`,
+    /// `core.check.evidence`): each projection of one of `params` first
+    /// takes the evidence of the bound it projects from, and that evidence
+    /// then becomes the replacing type's, from `evs`.
+    pub fn subst_ty_ev(
+        &self,
+        st: &mut Store,
+        sigma: &[(String, Ty)],
+        iota: &[(String, Tm)],
+        evs: &[(String, Vec<super::Ev>)],
+        params: &[TyParam],
+        t: &Ty,
+    ) -> Ty {
+        let u = self.annotate_ev(params, evs, t).map_ev(st, &mut |st, e| {
+            self.subst_ev(st, sigma, iota, evs, e)
+                .unwrap_or_else(|| e.clone())
+        });
+        u.subst(st, sigma, iota)
+    }
+
+    /// A type with each projection `a::N` of one of `params` that carries
+    /// no evidence given the evidence of the bound of `a` it projects from:
+    /// the first of `a`'s bounds whose trait is or has the projection's
+    /// trait, along the first path of supertraits, where `evs` gives `a`
+    /// evidence for that bound to carry (`Kernel.Program.annotateEv`).
+    pub fn annotate_ev(&self, params: &[TyParam], evs: &[(String, Vec<super::Ev>)], t: &Ty) -> Ty {
+        if params.is_empty() || evs.is_empty() {
+            return t.clone();
+        }
+        let all = |ts: &[Ty]| {
+            ts.iter()
+                .map(|t| self.annotate_ev(params, evs, t))
+                .collect::<Vec<_>>()
+        };
+        match t {
+            Ty::Ptr { target } => Ty::Ptr {
+                target: Box::new(self.annotate_ev(params, evs, target)),
+            },
+            Ty::Array { elem, len } => Ty::Array {
+                elem: Box::new(self.annotate_ev(params, evs, elem)),
+                len: len.clone(),
+            },
+            Ty::Slice { elem } => Ty::Slice {
+                elem: Box::new(self.annotate_ev(params, evs, elem)),
+            },
+            Ty::Tuple { elems, proofs } => Ty::Tuple {
+                elems: all(elems),
+                proofs: proofs.clone(),
+            },
+            Ty::Named {
+                name,
+                args,
+                indices,
+                evidence,
+            } => Ty::Named {
+                name: name.clone(),
+                args: all(args),
+                indices: indices.clone(),
+                evidence: evidence.clone(),
+            },
+            Ty::FnPtr {
+                modes,
+                params: ps,
+                ret,
+            } => Ty::FnPtr {
+                modes: modes.clone(),
+                params: all(ps),
+                ret: Box::new(self.annotate_ev(params, evs, ret)),
+            },
+            Ty::ExternFn { params: ps, ret } => Ty::ExternFn {
+                params: all(ps),
+                ret: Box::new(self.annotate_ev(params, evs, ret)),
+            },
+            Ty::Any {
+                binders,
+                logicals,
+                body,
+            } => Ty::Any {
+                binders: binders.clone(),
+                logicals: logicals.clone(),
+                body: Box::new(self.annotate_ev(params, evs, body)),
+            },
+            Ty::Assoc {
+                r#trait,
+                name,
+                args,
+                indices,
+                evidence,
+            } => {
+                let ts = all(args);
+                let found = match (ts.first(), evidence.is_empty()) {
+                    (Some(Ty::Param { name: a }), true) => params
+                        .iter()
+                        .find(|q| &q.name == a)
+                        .and_then(|q| {
+                            q.bounds.iter().enumerate().find_map(|(k, b)| {
+                                self.super_path(&b.r#trait, r#trait).map(|via| (k, via))
+                            })
+                        })
+                        .filter(|(k, _)| {
+                            lookup(evs, a.as_str()).is_some_and(|es| es.get(*k).is_some())
+                        })
+                        .map(|(k, via)| {
+                            super::Evidence(vec![super::Ev::Bound {
+                                recv: Ty::Param { name: a.clone() },
+                                k,
+                                via,
+                            }])
+                        }),
+                    _ => None,
+                };
+                Ty::Assoc {
+                    r#trait: r#trait.clone(),
+                    name: name.clone(),
+                    args: ts,
+                    indices: indices.clone(),
+                    evidence: found.unwrap_or_else(|| evidence.clone()),
+                }
+            }
+            _ => t.clone(),
+        }
+    }
+
     /// The evidence `e` proves that `t` meets the bound `b`
     /// (`Kernel.checkEvidence`, `core.check.evidence`): an implementation
     /// by name whose head, with its parameters at the evidence's types and
@@ -2459,6 +2736,7 @@ impl<'p> Impls<'p, '_> {
                             .chain(b.args.iter().cloned())
                             .collect(),
                         indices: vec![],
+                        evidence: Default::default(),
                     };
                     self.norm_ty(st, &at) == self.norm_ty(st, u)
                 })
@@ -2501,10 +2779,12 @@ impl<'p> Impls<'p, '_> {
                 name,
                 args,
                 indices,
+                evidence,
             } => Ty::Named {
                 name: name.clone(),
                 args: all(st, args),
                 indices: indices.clone(),
+                evidence: evidence.clone(),
             },
             Ty::FnPtr { modes, params, ret } => Ty::FnPtr {
                 modes: modes.clone(),
@@ -2529,6 +2809,7 @@ impl<'p> Impls<'p, '_> {
                 name,
                 args,
                 indices,
+                evidence,
             } => {
                 let ts = all(st, args);
                 let kept = || Ty::Assoc {
@@ -2536,6 +2817,7 @@ impl<'p> Impls<'p, '_> {
                     name: name.clone(),
                     args: ts.clone(),
                     indices: indices.clone(),
+                    evidence: evidence.clone(),
                 };
                 match ts.split_first() {
                     None => kept(),
@@ -2550,8 +2832,22 @@ impl<'p> Impls<'p, '_> {
                             None => me,
                         }
                     }
-                    Some((recv, rest)) => {
-                        match self
+                    Some((recv, rest)) => match evidence.0.as_slice() {
+                        // by its evidence (`core.check.evidence`): the
+                        // implementation's definition, once the evidence
+                        // proves the receiver meets the trait
+                        [e @ super::Ev::Impl { .. }] => {
+                            match self.ev_assoc(st, e, recv, r#trait, rest, name) {
+                                Some(u) => self.norm_in(st, &u, seen),
+                                None => kept(),
+                            }
+                        }
+                        // a bound's stays abstract
+                        [super::Ev::Bound { .. }] => kept(),
+                        // without evidence, by the implementation whose head
+                        // matches; the build removes this once every
+                        // projection carries its evidence (RFC 0089, stage 6)
+                        _ => match self
                             .impl_at_indices(st, recv, r#trait, rest, None)
                             .and_then(|(m, s, iota)| {
                                 lookup(&m.assoc_tys, name.as_str()).map(|u| (u, s, iota))
@@ -2560,8 +2856,8 @@ impl<'p> Impls<'p, '_> {
                         {
                             Some(u) => self.norm_in(st, &u, seen),
                             None => kept(),
-                        }
-                    }
+                        },
+                    },
                 }
             }
             _ => t.clone(),
@@ -2914,8 +3210,15 @@ impl<'p> Kernel<'p> {
     ) -> super::FnSig {
         let mut s = self.type_terms_ev(st, &|st, t| self.image(st, t), types, params, true, evs);
         s.extend(indices.iter().cloned());
+        let impls = self.impls();
+        // substitution carries evidence (`core.check.evidence`)
         let ty = |st: &mut Store, t: &Ty| {
-            let u = t.subst(st, types, &s);
+            let u = impls.annotate_ev(params, evs, t).map_ev(st, &mut |st, e| {
+                impls
+                    .subst_ev(st, types, indices, evs, e)
+                    .unwrap_or_else(|| e.clone())
+            });
+            let u = u.subst(st, types, &s);
             self.norm_ty(st, &u)
         };
         let mut out = sig.clone();
@@ -3240,6 +3543,7 @@ impl<'p> Kernel<'p> {
                             .chain(b.args.iter().cloned())
                             .collect(),
                         indices: vec![],
+                        evidence: Default::default(),
                     };
                     vars(st, &mut out, assoc_name(a, &tr.name, n), &assoc);
                 }
@@ -3382,6 +3686,7 @@ impl<'p> Kernel<'p> {
                 name,
                 args,
                 indices,
+                ..
             } if fuel > 0 => {
                 let image = |st: &mut Store, t: &Ty| {
                     let s = self.shape_of_ty_fuel(st, fuel - 1, t);
@@ -3749,6 +4054,7 @@ impl<'p> Kernel<'p> {
                 name,
                 args,
                 indices,
+                ..
             } => {
                 let d = self.program.structs.iter().find(|d| &d.name == name)?;
                 self.fields_at(
@@ -4269,9 +4575,21 @@ impl<'p> Kernel<'p> {
         }
     }
 
+    /// A type under an instantiation, substitution carrying evidence
+    /// (`Logic.substTy`, `core.check.evidence`): each projection of one of
+    /// its parameters first takes the evidence of the bound it projects
+    /// from, which then becomes the evidence the instantiation gives.
     pub fn subst_ty(&self, st: &mut Store, s: &Inst, t: &Ty) -> Ty {
         let terms = self.terms_of(st, s);
-        t.subst(st, &s.types, &terms)
+        let impls = self.impls();
+        let u = impls
+            .annotate_ev(&s.params, &s.evidence, t)
+            .map_ev(st, &mut |st, e| {
+                impls
+                    .subst_ev(st, &s.types, &s.terms, &s.evidence, e)
+                    .unwrap_or_else(|| e.clone())
+            });
+        u.subst(st, &s.types, &terms)
     }
 
     pub fn mentions_final(&self, st: &mut Store, a: &LogicalTy) -> bool {

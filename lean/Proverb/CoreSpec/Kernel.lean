@@ -1807,29 +1807,33 @@ one of `params` first takes the evidence of the bound it projects from, and
 that evidence then becomes the replacing type's, from `evs`. -/
 partial def Program.substTyEv (P : Program) (σ : List (String × Ty)) (ι : List (String × KTm))
     (evs : List (String × List Ev)) (params : List TyParam) (T : Ty) : Ty :=
-  (P.annotateEv params T).subst σ (KTm.subst ι) (KTy.subst ι) (fun e => (P.substEv σ ι evs e).getD e)
+  (P.annotateEv params evs T).subst σ (KTm.subst ι) (KTy.subst ι) (fun e => (P.substEv σ ι evs e).getD e)
 
 /-- A type with each projection `a::N` of one of `params` that carries no
 evidence given the evidence of the bound of `a` it projects from: the first
 of `a`'s bounds whose trait is or has the projection's trait, along the
-first path of supertraits (`Program.superPath`). -/
-partial def Program.annotateEv (P : Program) (params : List TyParam) : Ty → Ty
-  | .ptr T => .ptr (P.annotateEv params T)
-  | .array T n => .array (P.annotateEv params T) n
-  | .slice T => .slice (P.annotateEv params T)
-  | .tuple Ts ps => .tuple (Ts.map (P.annotateEv params)) ps
-  | .named n ts is es => .named n (ts.map (P.annotateEv params)) is es
-  | .fnPtr ms ps r => .fnPtr ms (ps.map (P.annotateEv params)) (P.annotateEv params r)
-  | .externFn ps r => .externFn (ps.map (P.annotateEv params)) (P.annotateEv params r)
-  | .any bs ls body => .any bs ls (P.annotateEv params body)
+first path of supertraits (`Program.superPath`), where `evs` gives `a`
+evidence for that bound to carry. -/
+partial def Program.annotateEv (P : Program) (params : List TyParam)
+    (evs : List (String × List Ev)) : Ty → Ty
+  | .ptr T => .ptr (P.annotateEv params evs T)
+  | .array T n => .array (P.annotateEv params evs T) n
+  | .slice T => .slice (P.annotateEv params evs T)
+  | .tuple Ts ps => .tuple (Ts.map (P.annotateEv params evs)) ps
+  | .named n ts is es => .named n (ts.map (P.annotateEv params evs)) is es
+  | .fnPtr ms ps r => .fnPtr ms (ps.map (P.annotateEv params evs)) (P.annotateEv params evs r)
+  | .externFn ps r => .externFn (ps.map (P.annotateEv params evs)) (P.annotateEv params evs r)
+  | .any bs ls body => .any bs ls (P.annotateEv params evs body)
   | .assoc I N ts is es =>
-    let ts := ts.map (P.annotateEv params)
+    let ts := ts.map (P.annotateEv params evs)
     match ts, es with
     | (.param a) :: _, [] =>
       let found := (params.find? (·.name == a)).bind fun q =>
         q.bounds.zipIdx.findSome? fun (b, k) => (P.superPath b.trait I).map (k, ·)
       match found with
-      | some (k, via) => .assoc I N ts is [.bound (.param a) k via]
+      | some (k, via) =>
+        if ((evs.lookup a).bind (·[k]?)).isSome then .assoc I N ts is [.bound (.param a) k via]
+        else .assoc I N ts is es
       | none => .assoc I N ts is es
     | _, _ => .assoc I N ts is es
   | T => T
@@ -2778,7 +2782,7 @@ def logic (P : Program) : Logic KTm KTy where
     | none => .none
   subst σ A := A.subst (typeModelTerms P (image P) σ.types σ.params σ.evidence ++ σ.terms)
   substTm σ t := t.subst (typeModelTerms P (image P) σ.types σ.params σ.evidence ++ σ.terms)
-  annotateEv ps T := P.annotateEv ps T
+  annotateEv σ T := P.annotateEv σ.params σ.evidence T
   substEv σ e := (P.substEv σ.types σ.terms σ.evidence e).getD e
   mentionsFinal A := A.anyVar isFinal
   occurs x A := A.anyVar (· == x)
@@ -3109,7 +3113,7 @@ def substSig (P : Program) (types : List (String × Ty)) (params : List TyParam)
     (sig : FnSig KTm KTy) (indices : List (String × KTm) := [])
     (evs : List (String × List Ev) := []) : FnSig KTm KTy :=
   let σ := typeModelTerms P (image P) types params evs ++ indices
-  let ty (T : Ty) : Ty := normTy P ((P.annotateEv params T).subst types (KTm.subst σ) (KTy.subst σ)
+  let ty (T : Ty) : Ty := normTy P ((P.annotateEv params evs T).subst types (KTm.subst σ) (KTy.subst σ)
     (fun e => (P.substEv types indices evs e).getD e))
   let lt (A : KTy) : KTy := A.subst σ
   { sig with

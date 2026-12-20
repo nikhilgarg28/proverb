@@ -109,6 +109,7 @@ pub fn foreign_declarations(
                         name: item_path(resolved, a),
                         args: vec![],
                         indices: vec![],
+                        evidence: Default::default(),
                     },
                     _ => {
                         return Err(Box::new((

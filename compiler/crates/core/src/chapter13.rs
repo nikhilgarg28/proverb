@@ -236,10 +236,14 @@ pub enum Ty {
         #[serde(default, skip_serializing_if = "terms::omit_empty")]
         proofs: Vec<usize>,
     },
+    /// A struct, enum or union at type arguments and indices, with the
+    /// evidence of the declaration's bounds there (`core.check.evidence`).
     Named {
         name: String,
         args: Vec<Ty>,
         indices: Vec<Tm>,
+        #[serde(default, skip_serializing_if = "Evidence::is_empty")]
+        evidence: Evidence,
     },
     FnPtr {
         modes: Vec<Mode>,
@@ -250,11 +254,16 @@ pub enum Ty {
         params: Vec<Ty>,
         ret: Box<Ty>,
     },
+    /// `I::N<T, U..; u..; t..>`, receiver first, with the receiver's
+    /// evidence for the trait, `<X as I>::N[e]`, by which it normalizes
+    /// (`core.ty.assoc`, `core.check.evidence`).
     Assoc {
         r#trait: String,
         name: String,
         args: Vec<Ty>,
         indices: Vec<Tm>,
+        #[serde(default, skip_serializing_if = "Evidence::is_empty")]
+        evidence: Evidence,
     },
     Never,
     Param {
@@ -282,6 +291,27 @@ pub enum Ty {
 /// A type binder of a trait value type: its bounds and whether it is
 /// `?Discard`.
 pub type AnyBinder = (Vec<(String, Vec<Ty>)>, bool);
+
+/// The evidence a type carries (`core.check.evidence`, RFC 0089). It takes
+/// no part in type equality: evidence is canonical, so equal types carry
+/// equal evidence, and two types that differ only in it are one type.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Evidence(pub Vec<Ev>);
+
+impl Evidence {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl PartialEq for Evidence {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Evidence {}
 
 /// The name by which a trait value type's body writes its type binder `i`,
 /// `d` trait value types out (`core.any.type`). No source name has this

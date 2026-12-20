@@ -3924,6 +3924,7 @@ impl Types<'_> {
                 name,
                 args,
                 indices,
+                ..
             } if indices.is_empty() => {
                 let args = args
                     .iter()

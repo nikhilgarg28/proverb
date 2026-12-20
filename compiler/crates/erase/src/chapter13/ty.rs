@@ -206,10 +206,12 @@ impl Cx<'_> {
                 name,
                 args,
                 indices,
+                evidence,
             } => Ty::Named {
                 name: name.clone(),
                 args: all(args),
                 indices: indices.clone(),
+                evidence: evidence.clone(),
             },
             Ty::FnPtr { modes, params, ret } => Ty::FnPtr {
                 modes: modes.clone(),
@@ -225,6 +227,7 @@ impl Cx<'_> {
                 name,
                 args,
                 indices,
+                evidence,
             } => {
                 let ts = all(args);
                 let kept = Ty::Assoc {
@@ -232,6 +235,7 @@ impl Cx<'_> {
                     name: name.clone(),
                     args: ts.clone(),
                     indices: indices.clone(),
+                    evidence: evidence.clone(),
                 };
                 match ts.split_first() {
                     None => kept,

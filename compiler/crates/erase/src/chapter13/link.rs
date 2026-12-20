@@ -259,6 +259,7 @@ fn to_ty(t: &RTy) -> Ty {
             name: name.clone(),
             args: all(args),
             indices: vec![],
+            evidence: Default::default(),
         },
         RTy::FnPtr(ps, r) => Ty::FnPtr {
             modes: ps

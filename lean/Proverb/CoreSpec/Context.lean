@@ -370,10 +370,11 @@ structure Logic (Tm LT : Type) where
   substTm : Inst Tm LT → Tm → Tm
   /-- Substitution carries evidence (`core.check.evidence`, RFC 0089): a
   type before an instantiation, each projection of one of its parameters
-  given the evidence of the bound it projects from; and evidence under the
+  given the evidence of the bound it projects from where the instantiation
+  gives evidence for that bound; and evidence under the
   instantiation, a parameter's bound becoming the evidence the
   instantiation gives for it. -/
-  annotateEv : List (TyParam Tm LT) → CTy Tm LT → CTy Tm LT := fun _ T => T
+  annotateEv : Inst Tm LT → CTy Tm LT → CTy Tm LT := fun _ T => T
   substEv : Inst Tm LT → Ev Tm LT → Ev Tm LT := fun _ e => e
   /-- The type mentions `final x` for some `x`. -/
   mentionsFinal : LT → Bool
@@ -478,7 +479,7 @@ namespace Logic
 variable (K : Logic Tm LT)
 
 def substTy (σ : Inst Tm LT) (T : CTy Tm LT) : CTy Tm LT :=
-  (K.annotateEv σ.params T).subst σ.types (K.substTm σ) (K.subst σ) (K.substEv σ)
+  (K.annotateEv σ T).subst σ.types (K.substTm σ) (K.subst σ) (K.substEv σ)
 
 /-- A bound under an instantiation: its arguments and its logical indices,
 which may name the callee's logical parameters. -/

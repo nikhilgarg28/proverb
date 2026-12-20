@@ -2490,6 +2490,7 @@ fn open_ctor(cx: &Cx<'_>, t: &Ty) -> Result<(String, Ty, InstanceKey)> {
                 name: name.clone(),
                 args: params.into_iter().map(|name| Ty::Param { name }).collect(),
                 indices: vec![],
+                evidence: Default::default(),
             };
             Ok((
                 format!("{}<{name}>", super::super::SHARED_GLUE),

@@ -300,6 +300,7 @@ pub fn ty(st: &Store, t: &Ty) -> String {
             name,
             args,
             indices,
+            ..
         } => {
             format!(
                 "{name}{}",
@@ -370,6 +371,7 @@ pub fn ty(st: &Store, t: &Ty) -> String {
             name,
             args,
             indices,
+            ..
         } => format!(
             "{}::{name}{}",
             r#trait,

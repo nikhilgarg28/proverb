@@ -1676,11 +1676,13 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 name: a,
                 args: xs,
                 indices: i,
+                ..
             },
             Ty::Named {
                 name: b,
                 args: ys,
                 indices: j,
+                ..
             },
         ) = (actual, expected)
             && a == b
@@ -2872,11 +2874,13 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                             name: a,
                             args: xs,
                             indices: i,
+                            ..
                         },
                         Ty::Named {
                             name: b,
                             args: ys,
                             indices: j,
+                            ..
                         },
                     ) = (t, &w)
                         && a == b
@@ -6764,6 +6768,7 @@ fn copy_decls_ok(p: &Program, functions: &Functions) -> Chk<()> {
                 })
                 .collect(),
             indices: vec![],
+            evidence: Default::default(),
         };
         let unit =
             matches!(&sig.ret, FnResult::Owned { ty: Ty::Tuple { elems, .. } } if elems.is_empty());
@@ -7247,6 +7252,7 @@ pub(super) fn foreign_value(
             name,
             args,
             indices,
+            ..
         } if args.is_empty() && indices.is_empty() => {
             if let Some(ok) = known.get(name) {
                 return *ok;
@@ -7376,6 +7382,7 @@ fn declaration_checks(k: &Kernel<'_>, st: &mut Store) -> Chk<()> {
                 })
                 .collect(),
             indices: d.indices.iter().map(|i| mk::var(st, i)).collect(),
+            evidence: Default::default(),
         };
         let Some(shape) = under.shape_of_ty(st, &me) else {
             return fail("the struct has no snapshot type");
@@ -7841,12 +7848,14 @@ fn put_indices(t: &Ty, vs: &mut dyn Iterator<Item = Tm>) -> Ty {
             name,
             args,
             indices,
+            ..
         } => {
             let args = each(args, vs);
             Ty::Named {
                 name: name.clone(),
                 args,
                 indices: indices.iter().map(|i| vs.next().unwrap_or(*i)).collect(),
+                evidence: Default::default(),
             }
         }
         Ty::Assoc {
@@ -7854,6 +7863,7 @@ fn put_indices(t: &Ty, vs: &mut dyn Iterator<Item = Tm>) -> Ty {
             name,
             args,
             indices,
+            ..
         } => {
             let args = each(args, vs);
             Ty::Assoc {
@@ -7861,6 +7871,7 @@ fn put_indices(t: &Ty, vs: &mut dyn Iterator<Item = Tm>) -> Ty {
                 name: name.clone(),
                 args,
                 indices: indices.iter().map(|i| vs.next().unwrap_or(*i)).collect(),
+                evidence: Default::default(),
             }
         }
         Ty::FnPtr { modes, params, ret } => {
