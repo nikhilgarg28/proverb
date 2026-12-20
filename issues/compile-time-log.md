@@ -2852,3 +2852,47 @@ No consistent latency win at 10,000. Candidate p95 reached 405 ms for
 AOT and 332 ms for Jitter. The reproducible improvement is the reduction
 in bytes and name probes. The regression suite now caps both for this
 larger workload and compares omitted erasures to the matching full run.
+
+### M23 · resolved edges, lazy module records and fixed startup work
+
+Compared 0d1241ab2 with the release build of 3e7e9c791 before a
+Clippy-only rewrite of an Option early return. Used the paired protocol
+above, two files, 10 alternating pairs per runner and size. Warm medians
+use 10 further edits in the candidate process without --fresh. All times
+are client milliseconds to results, excluding the initial full run.
+The first 10,000-function AOT run was inconclusive (paired median change
+−1.37 ms, p95 325 → 441 ms), so we repeated that size for both runners.
+
+| Functions | Runner | Fresh before | Fresh after | Warm after | Fresh wins |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 100 | AOT | 198.93 | 176.09 | 34.26 | 10/10 |
+| 100 | Jitter | 233.08 | 170.51 | 7.24 | 9/10 |
+| 10,000 | AOT | 231.18 | 240.70 | 54.52 | 5/10 |
+| 10,000 | Jitter | 216.14 | 182.47 | 20.31 | 9/10 |
+| 10,000 repeat | AOT | 207.16 | 195.09 | 45.35 | 7/10 |
+| 10,000 repeat | Jitter | 215.12 | 188.44 | 15.83 | 9/10 |
+
+Pooled 10,000-function medians were 216.49 → 205.90 ms AOT (12/20
+wins) and 215.12 → 185.23 ms Jitter (18/20). Warm medians were 51.93
+and 17.36 ms. Sharing immutable library definitions when admitting
+client inductives saved the most. Across both targets chapter13-check
+fell from 39.27 to 12.84 ms AOT and 38.15 to 11.68 ms Jitter. Parallel
+initialization alone showed no consistent win. Session startup still
+cost 71.18 and 69.43 ms, erasure 13.22 and 12.64 ms, and Jitter
+preparation 23.28 ms versus 0.48 warm. Stage medians do not add.
+
+With 128 unrelated sibling modules defining caller, a pinned edit
+loaded two of 130 modules and decoded three module records per target.
+Unchanged references use resolved edges when available. Required roots
+and indirect references remain conservative. Live edits now checked
+and erased one body per target in the two-file fixture. They still
+rediscover external files to detect unannounced disk edits. Warm module
+loading grew from under 0.2 ms to 7.3–7.4 ms. A single-file 10,000
+function control before the live change took 36.07 ms warm AOT and
+6.71 ms warm Jitter. Fresh pinned reads still depend on page locality.
+
+The small Core control (single thread / automatic in ms) gave 107.15 /
+77.15 before, 104.72 / 89.25 after and 101.15 / 85.54 on repeat. The
+automatic wall time increased on both runs. This fixture does not
+exercise live library rebinding. Check the independent CI instruction
+gate before drawing a conclusion about Core throughput.
