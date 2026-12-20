@@ -229,11 +229,11 @@ def u64 : Ty := .int 64 false false
 def isScalar (T : Ty) : Bool := isInt T || T == .bool
 
 def Ctx.fields (c : Ctx) : Ty → Option (List (String × Ty))
-  | .named n [] [] => (c.structs.find? (·.name == n)).map (·.fields)
+  | .named n [] [] _ => (c.structs.find? (·.name == n)).map (·.fields)
   | _ => none
 
 def Ctx.variants (c : Ctx) : Ty → Option (List (String × List Ty))
-  | .named n [] [] => (c.enums.find? (·.name == n)).map (·.variants)
+  | .named n [] [] _ => (c.enums.find? (·.name == n)).map (·.variants)
   | _ => none
 
 def Ctx.drop (c : Ctx) (x : String) : Ctx :=
@@ -270,8 +270,8 @@ def Gen.someInt (g : Gen) (env : List (String × Ty)) : Ty × Gen :=
 /-- A parameter or result type: a scalar, or one of the program's structs
 or enums now and then. -/
 def Gen.anyTy (g : Gen) (c : Ctx) : Ty × Gen :=
-  let named := c.structs.map (fun d => (.named d.name [] [] : Ty))
-    ++ c.enums.map (fun d => (.named d.name [] [] : Ty))
+  let named := c.structs.map (fun d => (.named d.name [] [] [] : Ty))
+    ++ c.enums.map (fun d => (.named d.name [] [] [] : Ty))
   let (k, g) := g.rand 4
   let (i, g) := g.rand 1000
   if k == 0 && !named.isEmpty then (pick named i, g) else g.someTy []
@@ -440,7 +440,7 @@ def Gen.planted (g : Gen) (m : Mistake) (c : Ctx) (rest : Gen → Ctx → S × G
     (.var t (.tuple [T, T]) (.assign (loc t) (.tuple [a, a])
       (.var z T (.assign (loc z) (.use (.copy (.field (loc t) "2"))) r))), g)
   | .useAfterMove | .moveInLoop =>
-    let M : Ty := .named "M0" [] []
+    let M : Ty := .named "M0" [] [] []
     let (s, g) := g.fresh "s"
     let (t, g) := g.fresh "t"
     let make := fun r => .var s M (.assign (loc s) (.struct M [("f0", .const (.int 1 8 false false))] []) r)
@@ -644,8 +644,8 @@ partial def Gen.body (g : Gen) (c : Ctx) (fuel : Nat) : S × Gen :=
   | 12 | 13 =>
     -- a struct or enum built
     if c.structs.isEmpty && c.enums.isEmpty then g.body c (fuel - 1) else
-    let named := c.structs.map (fun d => (.named d.name [] [] : Ty))
-      ++ c.enums.map (fun d => (.named d.name [] [] : Ty))
+    let named := c.structs.map (fun d => (.named d.name [] [] [] : Ty))
+      ++ c.enums.map (fun d => (.named d.name [] [] [] : Ty))
     let (i, g) := g.rand 1000
     let T := pick named i
     let (w, o, c, g) := g.value c T

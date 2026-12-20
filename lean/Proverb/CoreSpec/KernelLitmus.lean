@@ -22,7 +22,7 @@ open Proverb.CoreSpec Proverb.CoreSpec.Kernel
 abbrev S := Stmt KTm KTy
 abbrev Sig := FnSig KTm KTy
 
-def pair : Ty := .named "Pair" [] []
+def pair : Ty := .named "Pair" [] [] []
 def u8 : Ty := .int 8 false false
 def v (x : String) : KTm := .var x
 def loc (x : String) : Place KTm KTy := .loc x
@@ -103,7 +103,7 @@ same declared `!Discard` as `LinTok` (RFC 0080: a permission is an
 ordinary Phantom struct). -/
 def tokDecl (name : String) (linear : Bool) : StructDecl :=
   { name, fields := [("_seal", .tuple [])], plain := !linear, linear, phantom := true, sealed := some "std" }
-def tokTy : Ty := .named "Tok" [] []
+def tokTy : Ty := .named "Tok" [] [] []
 
 /-- The snapshot shape of `Tok`, and its one value: a record whose only
 field is `()`. Two snapshots `a`, `b` of it are not convertible as
@@ -118,7 +118,7 @@ def sameTokSig : Sig :=
     needs := [{ name := "a", ty := .ty (.shapeTy tokShape) }, { name := "b", ty := .ty (.shapeTy tokShape) }],
     gives := [("h", .ty (eq (.shapeTy tokShape) (.var "a") (.var "b")))] }
 def sameTok (w : KTm) : S := retUnit [.term (refl (.shapeTy tokShape) w)]
-def linTokTy : Ty := .named "LinTok" [] []
+def linTokTy : Ty := .named "LinTok" [] [] []
 
 /-- `std`'s trusted erased `pass(t: Tok) -> Tok`. -/
 def passSig : Sig :=
@@ -158,7 +158,7 @@ end Shares
 /-! ## Enums (`core.check.case`; payload names bound by an equation) -/
 
 /-- `enum Opt { None, Some(bool) }` -/
-def optTy : Ty := .named "Opt" [] []
+def optTy : Ty := .named "Opt" [] [] []
 def optShape : Shape :=
   .enum "Opt" (.ofList [("None", positional "Opt::None" []),
     ("Some", positional "Opt::Some" [.scalar boolTy])])
@@ -258,7 +258,7 @@ implementation at `U` with `U`'s evidence, and `Pair`'s implementation
 for any other type, which proves nothing there. -/
 def flagEv : Ty → Ev
   | .param a => .bound (.param a) 0 []
-  | .named "Wrap" [T] [] => .impl "flag_wrap" [T] [] [flagEv T]
+  | .named "Wrap" [T] [] _ => .impl "flag_wrap" [T] [] [flagEv T]
   | _ => .impl "flag_pair" [] [] []
 
 def getOf (T : Ty) (x : String) (ev : Ev := flagEv T) : S :=
@@ -272,10 +272,10 @@ def concreteSig : Sig := { params := [("p", .val, pair)], ret := .owned .bool }
 def boundSig (bounds : List Bound) : Sig :=
   { typeParams := [{ name := "T", bounds }], params := [("x", .shr, .param "T")], ret := .owned .bool }
 /-- `fn main() -> Flag::Out<Pair> { true }` -/
-def outSig : Sig := { params := [], ret := .owned (.assoc "Flag" "Out" [pair] []) }
+def outSig : Sig := { params := [], ret := .owned (.assoc "Flag" "Out" [pair] [] []) }
 
 /-- `T::Out` for the bound `T: Flag`. -/
-def outOf (T : Ty) : Ty := .assoc "Flag" "Out" [T] []
+def outOf (T : Ty) : Ty := .assoc "Flag" "Out" [T] [] []
 
 /-- `fn id_out<T: Flag>(x: T::Out) -> (T::Out; pf: @(result = x))`: a value
 of an associated type of a type parameter has an opaque snapshot type. -/
@@ -319,7 +319,7 @@ structure TraitCase where
 /-- `struct Wrap<T> { v: T }`. -/
 def wrapDecl : StructDecl :=
   { name := "Wrap", typeParams := [{ name := "T" }], fields := [("v", .param "T")], plain := true }
-def wrapOf (T : Ty) : Ty := .named "Wrap" [T] []
+def wrapOf (T : Ty) : Ty := .named "Wrap" [T] [] []
 
 /-- `impl<T: Flag> Flag for Wrap<T> { type Out = bool; get = wrap_get; }`. -/
 def wrapImpl (ps : List TyParam := [{ name := "T", bounds := ["Flag"] }]) (ty : Ty := wrapOf (.param "T")) : Impl :=
@@ -428,7 +428,7 @@ def shapeLiftCases : List TraitCase :=
 /-- `struct Owned<; a: Nat> { b: bool }`: an index outside type identity. -/
 def ownedDecl : StructDecl :=
   { name := "Owned", indices := ["a"], fields := [("b", .bool)], plain := true }
-def ownedOf (a : KTm) : Ty := .named "Owned" [] [a]
+def ownedOf (a : KTm) : Ty := .named "Owned" [] [a] []
 
 /-- `trait Tagged<; by: Nat> { fn tag(x: &Self) -> bool; }`. -/
 def taggedTrait : TraitDecl :=
@@ -459,7 +459,7 @@ def taggedAnySig : Sig :=
 /-- The evidence for `T: Tagged<; _>` here: the first bound at a type
 parameter, `Owned<; n>`'s implementation at `n` (`core.check.evidence`). -/
 def tagEv : Ty → Ev
-  | .named "Owned" [] [n] => .impl "tagged_owned" [] [n] []
+  | .named "Owned" [] [n] _ => .impl "tagged_owned" [] [n] []
   | T => .bound T 0 []
 
 /-- `Tagged<T; i>::tag(&x)`. -/
@@ -530,7 +530,7 @@ the evidence that its type meets `Flag`: `Wrap<T>`'s implementation at
 `T`, whose `Flag` is its `Strict` bound's supertrait. -/
 def strictImpl (ps : List TyParam := []) (ty : Ty := pair)
     (supers : List Ev := [match ty with
-      | .named "Wrap" [T] [] => .impl "flag_wrap" [T] [] [.bound T 0 [0]]
+      | .named "Wrap" [T] [] _ => .impl "flag_wrap" [T] [] [.bound T 0 [0]]
       | T => flagEv T]) : Impl :=
   { name := if ps.isEmpty then "strict_pair" else "strict_wrap", typeParams := ps, ty, trait := "Strict",
     witness := star, supers }
@@ -689,7 +689,7 @@ def pickTrait : TraitDecl :=
 def pickName : Ty → String
   | .int w signed size => s!"pick_{if signed then "i" else "u"}{if size then "size" else toString w}"
   | .tuple _ => "pick_tuple"
-  | .named n _ _ => s!"pick_{n}"
+  | .named n _ _ _ => s!"pick_{n}"
   | _ => "pick"
 
 def pickImpl (R : Ty) : Impl :=
@@ -783,7 +783,7 @@ not its snapshot type. -/
 def capCase (A : KTm) (expect : String) (name : String) : TraitCase :=
   let cap := KTm.field (v "c") "captured"
   { name, structs := [capDecl], expect, body := .ret (.const (.bool true)) [.term (refl A cap)],
-    sig := { params := [("c", .val, .named "Cap" [u8] [])], ret := .owned .bool
+    sig := { params := [("c", .val, .named "Cap" [u8] [] [])], ret := .owned .bool
              gives := [("pf", .ty (eq A cap cap))] } }
 
 /-- `fn main(p: (u8, bool)) -> (bool; pf: @((model p).0 === (model p).0 : A))`
@@ -938,7 +938,7 @@ def hello : StaticDecl := { name := "%str0", ty := .str, init := .str "hello" }
 
 /-! ## Joins (`core.check.join`, `values.open.join`) -/
 
-def opt : Ty := .named "Opt" [] []
+def opt : Ty := .named "Opt" [] [] []
 
 /-- `fn sink(o: T) -> bool`, which consumes its argument. -/
 def sinkSig (t : Ty := opt) : Sig := { params := [("o", .val, t)], ret := .owned .bool }
@@ -1750,14 +1750,14 @@ def dropCases : List TraitCase :=
   let family (linear : Bool) : TraitDecl :=
     { name := "Family", interface := .lam (.sort 1) (.lam (.sort 1) boolTy), assocs := ["Out"]
       maybeLinearAssocs := if linear then ["Out"] else [] }
-  let out : Ty := .assoc "Family" "Out" [.param "T"] []
+  let out : Ty := .assoc "Family" "Out" [.param "T"] [] []
   let projection (name : String) (linear : Bool) (expect : String) : TraitCase :=
     let sig := { ignoreSig false out with typeParams := [{ name := "T", bounds := ["Family"] }] }
     { drop name sig (ignoreBody out) expect with traits := [family linear] }
   let implementation (name : String) (linear : Bool) (expect : String) : TraitCase :=
     { name, traits := [family linear], sig := concreteSig, body := getOf pair "p", expect
       structs := [{ name := "Ticket", fields := [("id", u8)], linear := true }]
-      impls := [flagImpl, { ty := pair, trait := "Family", witness := star, assocTys := [("Out", .named "Ticket" [] [])] }] }
+      impls := [flagImpl, { ty := pair, trait := "Family", witness := star, assocTys := [("Out", .named "Ticket" [] [] [])] }] }
   let bounded := { family false with assocBounds := [("Out", "Flag")] }
   let supply (name : String) (value : Ty) (expect : String)
       (evs : List (String × List Ev) := [("Out", [flagEv value])]) : TraitCase :=
@@ -1789,7 +1789,7 @@ def dropCases : List TraitCase :=
   [ copyOut "a projected type declared Copy is copied" copying "ok",
     copyOut "a projected type not declared Copy is not copied" (family false) "core.check.copy",
     supplyCopy "an associated value declared Copy that is Copy" .bool "ok",
-    supplyCopy "an associated value declared Copy that is not" (.named "Ticket" [] []) "core.check.trait",
+    supplyCopy "an associated value declared Copy that is not" (.named "Ticket" [] [] []) "core.check.trait",
     callOut "a member called at a projected type carrying its bound" bounded "ok",
     callOut "a member called at a projected type with no declared bound" (family false) "core.check.evidence",
     supply "an associated value meeting its bound" pair "ok",
@@ -1828,10 +1828,10 @@ where
   implementation is `Discard` whatever its fields are
   (`values.drop.discharges`), so `drop<Auto>` exists. -/
   wrapper (name : String) (hasDrop : Bool) (expect : String) : TraitCase :=
-    let auto : Ty := .named "Auto" [] []
+    let auto : Ty := .named "Auto" [] [] []
     let ticket : StructDecl := { name := "Ticket", fields := [("id", u8)], linear := true }
     let autoDecl : StructDecl :=
-      { name := "Auto", fields := [("t", .named "Ticket" [] [])], drop := if hasDrop then some "auto_drop" else none }
+      { name := "Auto", fields := [("t", .named "Ticket" [] [] [])], drop := if hasDrop then some "auto_drop" else none }
     let autoDrop : Sig := { params := [("self", .mut, auto)], ret := .owned (.tuple []), dropDef := true }
     { name, structs := [ticket, autoDecl]
       fns := [("pair_get", pairGetSig), ("drop", dropPrimSig)] ++ (if hasDrop then [("auto_drop", autoDrop)] else [])
@@ -1842,11 +1842,11 @@ where
 Some(T) }` dropped by a `case` whose every arm has a binder list, and
 and the linear `enum Ticket { Seat(bool) }`. -/
 def consumeCases : List TraitCase :=
-  let gopt : Ty := .named "GOpt" [.param "T"] []
+  let gopt : Ty := .named "GOpt" [.param "T"] [] []
   let goptDecl : EnumDecl :=
     { name := "GOpt", typeParams := [{ name := "T" }], variants := [("None", []), ("Some", [.param "T"])] }
   let ticket : EnumDecl := { name := "Ticket", linear := true, variants := [("Seat", [.bool])] }
-  let ticketSig : Sig := { params := [("o", .val, .named "Ticket" [] [])], ret := .owned (.tuple []) }
+  let ticketSig : Sig := { params := [("o", .val, .named "Ticket" [] [] [])], ret := .owned (.tuple []) }
   let unit : S := .ret (.const .unit) []
   let dropX : S := .var "u" (.tuple []) (.assign (.loc "u")
     (.call { callee := .fn "drop", types := [.param "T"] } [.val (.move (loc "x"))] [] [] [])
@@ -1894,7 +1894,7 @@ def copyCases : List TraitCase :=
       TraitCase :=
     { name, sig := twice T ps, body := body T, expect, structs }
   let T : Ty := .param "T"
-  let twoOf (u : Ty) : Ty := .named "Two" [u] []
+  let twoOf (u : Ty) : Ty := .named "Two" [u] [] []
   [ case_ "a type parameter bounded Copy" T [{ name := "T", copy := true }] "ok",
     case_ "a type parameter not bounded Copy" T [{ name := "T" }] "core.check.copy",
     case_ "a tuple of Copy types" (.tuple [.bool, u8]) [] "ok",
@@ -1904,7 +1904,7 @@ def copyCases : List TraitCase :=
     case_ "a struct declared Copy at a type parameter not bounded Copy" (twoOf T) [{ name := "T" }]
       "core.check.copy" [two true],
     case_ "a struct not declared Copy" (twoOf u8) [] "core.check.copy" [two false],
-    case_ "a struct declared Copy with a logical field" (.named "Noted" [] []) [] "ok"
+    case_ "a struct declared Copy with a logical field" (.named "Noted" [] [] []) [] "ok"
       [{ name := "Noted", fields := [("a", u8), ("n", .logical (.ty (c "Nat")))], plain := true, copy := true }],
     case_ "a struct declared Copy and with cleanup" (twoOf u8) [] "core.check.copy" [two true (plain := false)],
     case_ "a struct declared Copy and !Discard" (twoOf u8) [] "core.check.copy" [two true (linear := true)],
@@ -1915,7 +1915,7 @@ def copyCases : List TraitCase :=
 `perm.struct`). `struct Tok { _seal: () }`, declared `Phantom` and
 sealed to the module `perm`. -/
 def permStructCases : List TraitCase :=
-  let tokTy : Ty := .named "Tok" [] []
+  let tokTy : Ty := .named "Tok" [] [] []
   let tok (phantom := true) (fields : List (String × Ty) := [("_seal", .tuple [])]) : StructDecl :=
     { name := "Tok", fields, plain := true, phantom, sealed := some "perm" }
   -- `fn main() -> Tok { Tok { _seal: () } }`
@@ -1998,7 +1998,7 @@ def transportCases : List TraitCase :=
   let dep : StructDecl :=
     { name := "Dep", indices := ["i"], plain := true,
       fields := [("b", .bool), ("f", .logical (.ty (.pi (eq nat (.var "i") (.var "i")) nat)))] }
-  let at_ (s x : String) : Ty := .named s [] [.var x]
+  let at_ (s x : String) : Ty := .named s [] [.var x] []
   let case_ (s : String) (fromTo hab : String × String) (proofs : List KTm) (expect : String) : TraitCase :=
     { name := s!"{s}: {fromTo.1} to {fromTo.2} with {hab.1} = {hab.2} and {proofs.length} proofs"
       structs := [tag, dep], expect
@@ -2021,7 +2021,7 @@ def transportCases : List TraitCase :=
 Phantom struct, a Phantom-bounded parameter, a struct with a runtime field
 and an unbounded parameter. -/
 def erasedPhantomCases : List TraitCase :=
-  let sTy : Ty := .named "S" [] []
+  let sTy : Ty := .named "S" [] [] []
   let s (phantom : Bool) (fields : List (String × Ty)) : StructDecl :=
     { name := "S", fields, plain := true, phantom }
   let case_ (name : String) (U : Ty) (ps : List TyParam) (decl : StructDecl) (expect : String) : TraitCase :=
@@ -2041,7 +2041,7 @@ def erasedPhantomCases : List TraitCase :=
 let e: m = m := Eq.refl m; return () }`. -/
 def bindCases : List TraitCase :=
   let nat := c "Nat"
-  let lTy : Ty := .named "L" [] []
+  let lTy : Ty := .named "L" [] [] []
   let decl : StructDecl :=
     { name := "L", plain := true, fields := [("n", .logical (.ty nat)), ("b", .bool)] }
   let after (f : String) : S :=
@@ -2060,7 +2060,7 @@ def bindCases : List TraitCase :=
 gives (k: Nat) { r := Tag<; a> { b: true }; return move r gives (given) }`. -/
 def returnedResultCases : List TraitCase :=
   let nat := c "Nat"
-  let tag (i : String) : Ty := .named "Tag" [] [.var i]
+  let tag (i : String) : Ty := .named "Tag" [] [.var i] []
   let decl : StructDecl := { name := "Tag", indices := ["i"], fields := [("b", .bool)], plain := true }
   let case_ (given : String) (expect : String) : TraitCase :=
     { name := s!"the result names the logical result, given {given}", structs := [decl], expect
@@ -2084,20 +2084,20 @@ def depTupleCases : List TraitCase :=
   let tag : StructDecl := { name := "Tag", indices := ["i"], fields := [("b", .bool)], plain := true }
   let other : StructDecl := { tag with name := "Other" }
   let tup (proof : Bool) : Ty :=
-    .tuple ([.logical (.ty nat), .named "Tag" [] [.bound 0]] ++
+    .tuple ([.logical (.ty nat), .named "Tag" [] [.bound 0] []] ++
       (if proof then [.logical (.ty (eq nat (.bound 1) (.bound 1)))] else []))
       (if proof then [2] else [])
   let refl (x : String) : KTm := apps (c "Eq.refl" [1]) [nat, .var x]
   let generic := [("a", KTy.ty nat), ("c", .ty nat)]
   let make (name : String) (proof : Bool) (given : String) (typed : Bool) (expect : String) : TraitCase :=
     { name, structs := [tag, other], expect
-      sig := { generic, params := [("x", .val, .named "Tag" [] [.var "a"])], ret := .owned (tup proof) }
+      sig := { generic, params := [("x", .val, .named "Tag" [] [.var "a"] [])], ret := .owned (tup proof) }
       body := .var "r" (tup proof) (.assign (loc "r")
         (.tuple [.move (loc "x")] (if typed then some (tup proof) else none)
           ([.var given] ++ (if proof then [refl given] else [])))
         (.ret (.move (loc "r")) [])) }
   let take (name : String) (proof : Bool) (moved : String) (expect : String) : TraitCase :=
-    let to : Ty := .named moved [] [.var "k"]
+    let to : Ty := .named moved [] [.var "k"] []
     { name, structs := [tag, other], expect
       sig := { generic := [("a", .ty nat)], params := [("p", .val, tup proof)] }
       body := .destruct (loc "p") (.bind "k" (.field (loc "p") "0") (.var "t" to
@@ -2123,7 +2123,7 @@ def dropDefCases : List TraitCase :=
   let hold (ps : List TyParam) (plain := false) : StructDecl :=
     { name := "Hold", typeParams := ps, fields := [("v", .param "T")], plain, drop := some "hold_drop" }
   let holdDrop (ps : List TyParam) (dropDef := true) : Sig :=
-    { typeParams := ps, params := [("self", .mut, .named "Hold" [.param "T"] [])], ret := .owned (.tuple [])
+    { typeParams := ps, params := [("self", .mut, .named "Hold" [.param "T"] [] [])], ret := .owned (.tuple [])
       dropDef }
   let case_ (name : String) (decl : List TyParam) (drop : List TyParam) (expect : String) (plain := false)
       (dropDef := true) : TraitCase :=
@@ -2141,7 +2141,7 @@ def dropDefCases : List TraitCase :=
 
 /-- A pure logical field is initialized only at its declared type. -/
 def logicalInit (name : String) (T : Ty) (t : KTm) (expect : String) : TraitCase :=
-  let holder : Ty := .named "Holder" [] []
+  let holder : Ty := .named "Holder" [] [] []
   let p := loc "h"
   let finish : S := .pack p [] (.ret (.const (.bool true)) [])
   { name, structs := [{name := "Holder", fields := [("x", T)], plain := true}],
@@ -2163,14 +2163,14 @@ def dependentInit (name : String) (first correct change : Bool) (expect : String
   { name, structs := [{name := "Holder", fields := [("x", .bool),
       ("check", .logical (.ty (eq boolTy (v "x") (v "x"))))], plain := true, proofs := ["check"]}],
     sig := { params := [("x", .val, .bool)], ret := .owned .bool },
-    body := .var "h" (.named "Holder" [] []) (.unpack p body), expect }
+    body := .var "h" (.named "Holder" [] [] []) (.unpack p body), expect }
 
 /-- `fn flip(r: &mut bool)` (trusted), called on a field of a whole
 `Holder { x: bool, y: bool, check: x === x }`. A call may write a field only
 when no sibling's type mentions it (`core.check.call.part`), else the proof
 would go stale without the struct being opened. -/
 def dependentWrite (name f : String) (expect : String) : TraitCase :=
-  let holder : Ty := .named "Holder" [] []
+  let holder : Ty := .named "Holder" [] [] []
   { name, structs := [{name := "Holder", fields := [("x", .bool), ("y", .bool),
       ("check", .logical (.ty (eq boolTy (v "x") (v "x"))))], plain := true, proofs := ["check"]}],
     fns := [("pair_get", pairGetSig), ("flip", { params := [("r", .mut, .bool)], ret := .owned (.tuple []) })],
@@ -2183,7 +2183,7 @@ def dependentWrite (name f : String) (expect : String) : TraitCase :=
 field, so its snapshot is a dependent product: `fn read(h: Holder) -> (bool;
 pf: <claim>) { return true [h.check] }` reads the proof through the snapshot. -/
 def proofFieldRead (name : String) (prop claim : KTm) (expect : String) : TraitCase :=
-  let holder : Ty := .named "Holder" [] []
+  let holder : Ty := .named "Holder" [] [] []
   { name, structs := [{name := "Holder", fields := [("x", .bool),
       ("check", .logical (.ty prop))], plain := true, proofs := ["check"]}],
     sig := { params := [("h", .val, holder)], ret := .owned .bool, gives := [("pf", .ty claim)] },
@@ -2192,13 +2192,13 @@ def proofFieldRead (name : String) (prop claim : KTm) (expect : String) : TraitC
 /-- `fn hold_pick(t: &Pair, i: bool) -> &bool`, trusted: an accessor that also
 takes a value. -/
 def pickSig : Sig :=
-  { params := [("t", .shr, .named "Pair" [] []), ("i", .val, .bool)], ret := .places [(false, .bool)] }
+  { params := [("t", .shr, .named "Pair" [] [] []), ("i", .val, .bool)], ret := .places [(false, .bool)] }
 
 /-- `fn main(p: Pair, y: bool) -> bool { var x = y; hold h = hold_pick(&p, copy x);
 <change>; r := copy h; release h; return copy r }`: the hold keeps `p`
 borrowed; `x` was copied at the call and is not held (`core.check.accessor`). -/
 def pickMainSig : Sig :=
-  { params := [("p", .val, .named "Pair" [] []), ("y", .val, .bool)], ret := .owned .bool }
+  { params := [("p", .val, .named "Pair" [] [] []), ("y", .val, .bool)], ret := .owned .bool }
 def pickMainBody (changed : Place KTm KTy) : S :=
   .var "x" .bool <| .assign (loc "x") (.use (.copy (loc "y"))) <|
   .holdCall "h" { callee := .fn "hold_pick" } [.shr (loc "p"), .val (.copy (loc "x"))] [] [] [] <|
@@ -2312,7 +2312,7 @@ def sameDecl : StructDecl :=
 
 /-- `fn part(t: &mut Same) -> &mut bool` (or `&bool`), yielding `t.<f>`. -/
 def fieldPartSig (ex : Bool) : Sig :=
-  { params := [("t", .mut, .named "Same" [] [])], ret := .places [(ex, .bool)] }
+  { params := [("t", .mut, .named "Same" [] [] [])], ret := .places [(ex, .bool)] }
 def fieldPartBody (f : String) : S := .retPlaces [.field (loc "t") f] []
 
 def tupleCases : List Case := [
@@ -2347,19 +2347,19 @@ def tagStruct : StructDecl :=
 /-- `fn fresh_tag() -> (k: Nat; Tag<; k>)`, trusted: its logical result `k`
 is bound before the result, whose type names it. -/
 def freshTagSig : Sig :=
-  { params := [], ret := .owned (.named "Tag" [] [v "k"]), gives := [("k", .ty (c "Nat"))],
+  { params := [], ret := .owned (.named "Tag" [] [v "k"] []), gives := [("k", .ty (c "Nat"))],
     results := 1 }
 
 /-- `var r: Tag<; <idx>>; r := fresh_tag() -> (k); return true` -/
 def freshTagBody (idx : KTm) : S :=
-  .var "r" (.named "Tag" [] [idx])
+  .var "r" (.named "Tag" [] [idx] [])
     (.assign (loc "r") (.call { callee := .fn "fresh_tag" } [] [] ["k"] [])
       (.ret (.const (.bool true)) []))
 
 def freshMainSig : Sig := { params := [], ret := .owned .bool }
 
 def openTag (indices : List KTm) : S :=
-  .var "tag" (.named "Tag" [] indices)
+  .var "tag" (.named "Tag" [] indices [])
     (.unpack (loc "tag") (.ret (.const (.bool true)) []))
 
 def logicalResultCases : List Case := [
@@ -2376,10 +2376,10 @@ the exit call moves it. Even a call to the right exit must satisfy its full
 signature. -/
 def scopeCases : List TraitCase :=
   let pinDecl : StructDecl := { name := "Pin", fields := [("_seal", .tuple [])], plain := true, phantom := true }
-  let pinTy : Ty := .named "Pin" [] []
+  let pinTy : Ty := .named "Pin" [] [] []
   let beginSig : Sig := { freshTagSig with
     params := [("x", .shr, .bool)],
-    ret := .owned (.tuple [.named "Tag" [] [v "k"], pinTy])
+    ret := .owned (.tuple [.named "Tag" [] [v "k"] [], pinTy])
     scopeEnter := some "begin_exit",
     gives := freshTagSig.gives ++ [("b", .ty boolTy)] }
   let exitSig : Sig := {
@@ -2424,7 +2424,7 @@ def foreignCases : List TraitCase :=
   let pair : StructDecl := {
     name := "Wire", cAbi := true, plain := true, copy := true,
     fields := [("left", .bool), ("right", .bool)] }
-  let wire : Ty := .named "Wire" [] []
+  let wire : Ty := .named "Wire" [] [] []
   let externalSig : Sig := { params := [("arg", .val, wire)], ret := .owned .bool, cAbi := true }
   let case_ (name : String) (sig : Sig) (record := pair) (expect := "core.check.foreign") : TraitCase :=
     { name, sig := freshMainSig, body := retBool true, structs := [record],
@@ -2487,7 +2487,7 @@ def cases : List Case := [
     Shares.abortCall "ab", "ok"⟩,
   ⟨"an abort with no Abort", callerSig, Shares.abortCall "ab", "core.ctx"⟩,
   ⟨"an abort that borrows another value",
-    { callerSig with params := [("ab", .shr, .named "Pair" [] [])] },
+    { callerSig with params := [("ab", .shr, .named "Pair" [] [] [])] },
     Shares.abortCall "ab", "core.check.call"⟩,
   ⟨"a path ended by a proof of False", { callerSig with generic := [("no", .ty (c "False"))] },
     .absurd (v "no"), "ok"⟩,
@@ -2939,7 +2939,7 @@ def replaceCases : List TraitCase :=
 def slotDecl (plain : Bool) : EnumDecl :=
   { name := "Slot", typeParams := [{ name := "T" }], variants := [("Empty", []), ("Full", [.param "T"])],
     plain, union := true }
-def slot (t : Ty) : Ty := .named "Slot" [t] []
+def slot (t : Ty) : Ty := .named "Slot" [t] [] []
 
 /-- `@(s === Full(..))` at a `Slot` of payload snapshot type `A`: its
 `cases` into `Bool` is `true` (`isVariant`). -/

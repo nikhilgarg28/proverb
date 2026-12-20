@@ -120,7 +120,7 @@ def close (P : Kernel.Program) (fr : Frame) (T : Kernel.Ty) : Kernel.Ty :=
 /-- The variants of an enum type with their payloads. -/
 def variantsOf (P : Kernel.Program) : Kernel.Ty → Option (List (String × List Kernel.Ty))
   | .never => some []
-  | .named n ts _ => do
+  | .named n ts _ _ => do
     let d ← P.enums.find? (·.name == n)
     d.variantsAt P (image P) ts
   | _ => none
@@ -137,7 +137,7 @@ partial def size (P : Kernel.Program) : Kernel.Ty → Except Stop Nat
   -- has no layout and is stuck.
   | .any _ _ (.logical _) => pure 0
   | .any _ _ body => return 1 + (← size P body)
-  | T@(.named n _ _) => do
+  | T@(.named n _ _ _) => do
     if let some vs := variantsOf P T then
       let sizes ← vs.mapM fun v => v.2.foldlM (fun n T => return n + (← size P T)) 0
       return 1 + sizes.foldl max 0
@@ -216,7 +216,7 @@ partial def bytesOf (P : Kernel.Program) : Kernel.Ty → Except Stop (Nat × Nat
     pure (n * s, if n * s == 0 then 1 else a)
   | .tuple Ts .. => bytesTuple P Ts
   | .never | .logical _ => pure (0, 1)
-  | T@(.named n _ _) => do
+  | T@(.named n _ _ _) => do
     if let some vs := variantsOf P T then
       let ls ← vs.mapM fun v => bytesTuple P v.2
       let size := ls.foldl (fun k l => max k l.1) 0
@@ -388,7 +388,7 @@ def ofPrim : Prim.Result → M (List Cell)
 /-- The function of the `Drop` implementation of a struct or enum type,
 with the type's arguments (`core.check.drop-def`). -/
 def dropFnOf (P : Kernel.Program) : Kernel.Ty → Option (String × List Kernel.Ty)
-  | .named n ts _ =>
+  | .named n ts _ _ =>
     match (P.structs.find? (·.name == n)).map (·.drop), (P.enums.find? (·.name == n)).map (·.drop) with
     | some (some f), _ | _, some (some f) => some (f, ts)
     | _, _ => none

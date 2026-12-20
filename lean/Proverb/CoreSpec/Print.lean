@@ -138,10 +138,10 @@ partial def ty : CTy KTm KTy → String
   | .str => "str"
   | .tuple [t] .. => "(" ++ ty t ++ ",)"
   | .tuple ts .. => "(" ++ commas (ts.map ty) ++ ")"
-  | .named n args is => n ++ generics (args.map ty) (is.map term)
+  | .named n args is _ => n ++ generics (args.map ty) (is.map term)
   | .fnPtr ms ps r => "fn(" ++ commas ((ms.zip ps).map fun (m, p) => mode m ++ ty p) ++ ") -> " ++ ty r
   | .externFn ps r => "extern fn(" ++ commas (ps.map ty) ++ ") -> " ++ ty r
-  | .assoc i n args is => i ++ "::" ++ n ++ generics (args.map ty) (is.map term)
+  | .assoc i n args is _ => i ++ "::" ++ n ++ generics (args.map ty) (is.map term)
   | .never => "!"
   | .param n => n
   | .logical A => kty A

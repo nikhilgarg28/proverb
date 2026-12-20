@@ -28,6 +28,24 @@ deriving instance BEq for CTy
 deriving instance BEq for Bound
 deriving instance BEq for TyParam
 deriving instance BEq for Ev
+
+/-- A type with its evidence left out, throughout: evidence takes no part in
+type equality, being canonical (`core.check.evidence`, RFC 0089). -/
+partial def CTy.stripEv : CTy Tm LT → CTy Tm LT
+  | .ptr t => .ptr t.stripEv
+  | .array t n => .array t.stripEv n
+  | .slice t => .slice t.stripEv
+  | .tuple ts ps => .tuple (ts.map CTy.stripEv) ps
+  | .named n ts is _ => .named n (ts.map CTy.stripEv) is []
+  | .fnPtr ms ps r => .fnPtr ms (ps.map CTy.stripEv) r.stripEv
+  | .externFn ps r => .externFn (ps.map CTy.stripEv) r.stripEv
+  | .assoc i n ts is _ => .assoc i n (ts.map CTy.stripEv) is []
+  | .any bs ls b =>
+    .any (bs.map fun (bnds, m) => (bnds.map fun (i, as) => (i, as.map CTy.stripEv), m)) ls b.stripEv
+  | t => t
+
+/-- Type equality: equality with evidence left out (`CTy.stripEv`). -/
+instance (priority := high) : BEq (CTy Tm LT) := ⟨fun a b => instBEqCTy.beq a.stripEv b.stripEv⟩
 deriving instance BEq for Callee
 deriving instance BEq for Target
 deriving instance BEq for Content

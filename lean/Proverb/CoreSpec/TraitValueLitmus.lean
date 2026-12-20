@@ -60,8 +60,8 @@ def tokenDecl : StructDecl :=
   { name := "Token", fields := [("_seal", .tuple [])], linear := true, phantom := true }
 def coinDecl : StructDecl :=
   { name := "Coin", fields := [("_seal", .tuple [])], plain := true, phantom := true }
-def token : Ty := .named "Token" [] []
-def coin : Ty := .named "Coin" [] []
+def token : Ty := .named "Token" [] [] []
+def coin : Ty := .named "Coin" [] [] []
 
 def withTraitValues (P : Program) : Program :=
   let P := withGenerics P

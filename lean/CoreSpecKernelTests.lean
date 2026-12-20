@@ -82,7 +82,7 @@ def main : IO UInt32 := do
   let mut bad := 0
   let locked : StructDecl := { name := "Locked", fields := [("x", .bool)], sealed := some "app::vault", linear := true }
   let access := oracle { P with structs := locked :: P.structs }
-  let canOpen := access.destructible (.named "Locked" [] [])
+  let canOpen := access.destructible (.named "Locked" [] [] [])
   unless canOpen (some "app::vault") && canOpen (some "app::vault::child") &&
       !canOpen (some "app::vault2") && !canOpen none &&
       !access.destructible .bool none && access.destructible (.tuple []) none do
@@ -113,7 +113,7 @@ def main : IO UInt32 := do
   -- struct not declared Phantom keeps its own, even with only unit fields.
   let tokP (phantom : Bool) : Kernel.Program :=
     { P with structs := P.structs ++ [{ name := "Tok0", fields := [("_seal", .tuple [])], plain := true, phantom }] }
-  let tok : Kernel.Ty := .named "Tok0" [] []
+  let tok : Kernel.Ty := .named "Tok0" [] [] []
   for (name, ok) in [
       ("a Phantom struct erases", match Erase.rty (tokP true) tok with
         | .ok .erased => true | _ => false),
@@ -165,17 +165,17 @@ def main : IO UInt32 := do
   -- termination by form (RFC 0044) and finite types (RFC 0045), each
   -- check on its own: not exported, since the compiler's chapter 13
   -- checker does not run them yet
-  let wrap (T : Ty) : Ty := .named "Wrap" [T] []
+  let wrap (T : Ty) : Ty := .named "Wrap" [T] [] []
   let tp : Ty := .param "T"
   let src : Bound := { trait := "Src" }
   let impl0 : Impl := { ty := wrap tp, trait := "Tr", witness := .var "w" }
   let formCases : List (String × Program × String) := [
     ("bound on a part", { P with impls := [{ impl0 with typeParams := [{ name := "T", bounds := [{ trait := "Tr" }] }] }] }, "ok"),
     ("bound on a fresh parameter", { P with impls := [{ impl0 with typeParams := [{ name := "T" }, { name := "U", bounds := [{ trait := "Tr" }] }] }] }, "core.check.impl.founded"),
-    ("head names an associated type", { P with impls := [{ impl0 with ty := .assoc "Src" "Item" [tp] [], typeParams := [{ name := "T" }] }] }, "core.check.impl.founded"),
-    ("associated type of a part", { P with impls := [{ impl0 with typeParams := [{ name := "T", bounds := [src] }], assocTys := [("N", .assoc "Src" "Item" [tp] [])] }] }, "ok"),
-    ("associated type of a larger type", { P with impls := [{ impl0 with typeParams := [{ name := "T" }], assocTys := [("N", .assoc "Tr" "N" [wrap (wrap tp)] [])] }] }, "core.check.impl.founded.assoc"),
-    ("nested associated type", { P with impls := [{ impl0 with typeParams := [{ name := "T" }], assocTys := [("N", .assoc "Tr" "N" [.assoc "Src" "Item" [tp] []] [])] }] }, "core.check.impl.founded.assoc")]
+    ("head names an associated type", { P with impls := [{ impl0 with ty := .assoc "Src" "Item" [tp] [] [], typeParams := [{ name := "T" }] }] }, "core.check.impl.founded"),
+    ("associated type of a part", { P with impls := [{ impl0 with typeParams := [{ name := "T", bounds := [src] }], assocTys := [("N", .assoc "Src" "Item" [tp] [] [])] }] }, "ok"),
+    ("associated type of a larger type", { P with impls := [{ impl0 with typeParams := [{ name := "T" }], assocTys := [("N", .assoc "Tr" "N" [wrap (wrap tp)] [] [])] }] }, "core.check.impl.founded.assoc"),
+    ("nested associated type", { P with impls := [{ impl0 with typeParams := [{ name := "T" }], assocTys := [("N", .assoc "Tr" "N" [.assoc "Src" "Item" [tp] [] []] [] [])] }] }, "core.check.impl.founded.assoc")]
   for (name, Q, want) in formCases do
     let rule := match Q.foundedOk with | .ok _ => "ok" | .error e => e.rule
     let ok := rule == want
@@ -184,13 +184,13 @@ def main : IO UInt32 := do
   let chain (held : Ty) : StructDecl := { name := "Chain", fields := [("next", held)] }
   let pairDecl : StructDecl := { name := "Pair", typeParams := [{ name := "A" }, { name := "B" }], fields := [("a", .param "A"), ("b", .param "B")] }
   let boxed : StructDecl := { name := "Boxed", typeParams := [{ name := "T" }], fields := [("at", .ptr (.param "T"))] }
-  let holder : StructDecl := { name := "Holder", typeParams := [{ name := "T" }], fields := [("out", .assoc "Shape" "Out" [.param "T"] [])] }
+  let holder : StructDecl := { name := "Holder", typeParams := [{ name := "T" }], fields := [("out", .assoc "Shape" "Out" [.param "T"] [] [])] }
   let finiteCases : List (String × Program × String) := [
-    ("holds itself", { P with structs := [chain (.named "Chain" [] [])] }, "types.decl.finite"),
-    ("behind a pointer", { P with structs := [chain (.ptr (.named "Chain" [] []))] }, "ok"),
-    ("through an argument", { P with structs := [pairDecl, chain (.named "Pair" [u8, .named "Chain" [] []] [])] }, "types.decl.finite"),
-    ("argument behind a pointer", { P with structs := [boxed, chain (.named "Boxed" [.named "Chain" [] []] [])] }, "ok"),
-    ("through an associated type", { P with structs := [holder], impls := [{ ty := u8, trait := "Shape", witness := .var "w", assocTys := [("Out", .named "Holder" [u8] [])] }] }, "types.decl.finite"),
+    ("holds itself", { P with structs := [chain (.named "Chain" [] [] [])] }, "types.decl.finite"),
+    ("behind a pointer", { P with structs := [chain (.ptr (.named "Chain" [] [] []))] }, "ok"),
+    ("through an argument", { P with structs := [pairDecl, chain (.named "Pair" [u8, .named "Chain" [] [] []] [] [])] }, "types.decl.finite"),
+    ("argument behind a pointer", { P with structs := [boxed, chain (.named "Boxed" [.named "Chain" [] [] []] [] [])] }, "ok"),
+    ("through an associated type", { P with structs := [holder], impls := [{ ty := u8, trait := "Shape", witness := .var "w", assocTys := [("Out", .named "Holder" [u8] [] [])] }] }, "types.decl.finite"),
     ("associated type elsewhere", { P with structs := [holder], impls := [{ ty := u8, trait := "Shape", witness := .var "w", assocTys := [("Out", u8)] }] }, "ok")]
   for (name, Q, want) in finiteCases do
     let rule := match Q.finiteOk with | .ok _ => "ok" | .error e => e.rule

@@ -91,35 +91,39 @@ def Inst.bind (σ : Inst Tm LT) (x : String) (t : Tm) : Inst Tm LT :=
 mutual
 /-- A runtime type with type parameters replaced, and with `tm` and `lt`
 applied to the terms and logical types in it. -/
-def CTy.subst (types : List (String × CTy Tm LT)) (tm : Tm → Tm) (lt : LT → LT) :
+def CTy.subst (types : List (String × CTy Tm LT)) (tm : Tm → Tm) (lt : LT → LT)
+    (ev : Ev Tm LT → Ev Tm LT := id) :
     CTy Tm LT → CTy Tm LT
-  | .ptr t => .ptr (subst types tm lt t)
-  | .array t n => .array (subst types tm lt t) n
-  | .slice t => .slice (subst types tm lt t)
-  | .tuple ts ps => .tuple (substAll types tm lt ts) ps
-  | .named n ts is => .named n (substAll types tm lt ts) (is.map tm)
-  | .fnPtr ms ps r => .fnPtr ms (substAll types tm lt ps) (subst types tm lt r)
-  | .externFn ps r => .externFn (substAll types tm lt ps) (subst types tm lt r)
-  | .assoc i n ts is => .assoc i n (substAll types tm lt ts) (is.map tm)
+  | .ptr t => .ptr (subst types tm lt ev t)
+  | .array t n => .array (subst types tm lt ev t) n
+  | .slice t => .slice (subst types tm lt ev t)
+  | .tuple ts ps => .tuple (substAll types tm lt ev ts) ps
+  | .named n ts is es => .named n (substAll types tm lt ev ts) (is.map tm) (es.map ev)
+  | .fnPtr ms ps r => .fnPtr ms (substAll types tm lt ev ps) (subst types tm lt ev r)
+  | .externFn ps r => .externFn (substAll types tm lt ev ps) (subst types tm lt ev r)
+  | .assoc i n ts is es => .assoc i n (substAll types tm lt ev ts) (is.map tm) (es.map ev)
   | .param a => (types.lookup a).getD (.param a)
   | .logical A => .logical (lt A)
-  | .any bs ls b => .any (substBinders types tm lt bs) (ls.map lt) (subst types tm lt b)
+  | .any bs ls b => .any (substBinders types tm lt ev bs) (ls.map lt) (subst types tm lt ev b)
   | t => t
 termination_by structural t => t
-def CTy.substBinders (types : List (String × CTy Tm LT)) (tm : Tm → Tm) (lt : LT → LT) :
+def CTy.substBinders (types : List (String × CTy Tm LT)) (tm : Tm → Tm) (lt : LT → LT)
+    (ev : Ev Tm LT → Ev Tm LT := id) :
     List (List (String × List (CTy Tm LT)) × Bool) → List (List (String × List (CTy Tm LT)) × Bool)
   | [] => []
-  | (bs, d) :: rest => (substBounds types tm lt bs, d) :: substBinders types tm lt rest
+  | (bs, d) :: rest => (substBounds types tm lt ev bs, d) :: substBinders types tm lt ev rest
 termination_by structural bs => bs
-def CTy.substBounds (types : List (String × CTy Tm LT)) (tm : Tm → Tm) (lt : LT → LT) :
+def CTy.substBounds (types : List (String × CTy Tm LT)) (tm : Tm → Tm) (lt : LT → LT)
+    (ev : Ev Tm LT → Ev Tm LT := id) :
     List (String × List (CTy Tm LT)) → List (String × List (CTy Tm LT))
   | [] => []
-  | (i, args) :: rest => (i, substAll types tm lt args) :: substBounds types tm lt rest
+  | (i, args) :: rest => (i, substAll types tm lt ev args) :: substBounds types tm lt ev rest
 termination_by structural bs => bs
-def CTy.substAll (types : List (String × CTy Tm LT)) (tm : Tm → Tm) (lt : LT → LT) :
+def CTy.substAll (types : List (String × CTy Tm LT)) (tm : Tm → Tm) (lt : LT → LT)
+    (ev : Ev Tm LT → Ev Tm LT := id) :
     List (CTy Tm LT) → List (CTy Tm LT)
   | [] => []
-  | t :: ts => CTy.subst types tm lt t :: substAll types tm lt ts
+  | t :: ts => CTy.subst types tm lt ev t :: substAll types tm lt ev ts
 termination_by structural ts => ts
 end
 
@@ -130,16 +134,17 @@ the logical binders by what `tm d` and `lt d` do to a term and a logical
 type there. Entering a nested trait value type adds one level. This both
 opens a trait value (`core.any.open`, with the opened names) and types a
 construction (`core.any.construct`, with the witnesses). -/
-def CTy.instAny (d : Nat) (tys : List (CTy Tm LT)) (tm : Nat → Tm → Tm) (lt : Nat → LT → LT) :
+def CTy.instAny (d : Nat) (tys : List (CTy Tm LT)) (tm : Nat → Tm → Tm) (lt : Nat → LT → LT)
+    (ev : Ev Tm LT → Ev Tm LT := id) :
     CTy Tm LT → CTy Tm LT
-  | .ptr t => .ptr (instAny d tys tm lt t)
-  | .array t n => .array (instAny d tys tm lt t) n
-  | .slice t => .slice (instAny d tys tm lt t)
-  | .tuple ts ps => .tuple (instAll d tys tm lt ts) ps
-  | .named n ts is => .named n (instAll d tys tm lt ts) (is.map (tm d))
-  | .fnPtr ms ps r => .fnPtr ms (instAll d tys tm lt ps) (instAny d tys tm lt r)
-  | .externFn ps r => .externFn (instAll d tys tm lt ps) (instAny d tys tm lt r)
-  | .assoc i n ts is => .assoc i n (instAll d tys tm lt ts) (is.map (tm d))
+  | .ptr t => .ptr (instAny d tys tm lt ev t)
+  | .array t n => .array (instAny d tys tm lt ev t) n
+  | .slice t => .slice (instAny d tys tm lt ev t)
+  | .tuple ts ps => .tuple (instAll d tys tm lt ev ts) ps
+  | .named n ts is es => .named n (instAll d tys tm lt ev ts) (is.map (tm d)) (es.map ev)
+  | .fnPtr ms ps r => .fnPtr ms (instAll d tys tm lt ev ps) (instAny d tys tm lt ev r)
+  | .externFn ps r => .externFn (instAll d tys tm lt ev ps) (instAny d tys tm lt ev r)
+  | .assoc i n ts is es => .assoc i n (instAll d tys tm lt ev ts) (is.map (tm d)) (es.map ev)
   | .param a =>
     match (List.range tys.length).find? (fun i => anyBinder d i == a) with
     | some i => tys.getD i (.param a)
@@ -147,24 +152,27 @@ def CTy.instAny (d : Nat) (tys : List (CTy Tm LT)) (tm : Nat → Tm → Tm) (lt 
   | .logical A => .logical (lt d A)
   -- a nested trait value type's bounds stand inside its own binders, as
   -- its logical binders' types and its body do
-  | .any bs ls b => .any (instBinders (d + 1) tys tm lt bs) (ls.map (lt (d + 1)))
-      (instAny (d + 1) tys tm lt b)
+  | .any bs ls b => .any (instBinders (d + 1) tys tm lt ev bs) (ls.map (lt (d + 1)))
+      (instAny (d + 1) tys tm lt ev b)
   | t => t
 termination_by structural t => t
-def CTy.instAll (d : Nat) (tys : List (CTy Tm LT)) (tm : Nat → Tm → Tm) (lt : Nat → LT → LT) :
+def CTy.instAll (d : Nat) (tys : List (CTy Tm LT)) (tm : Nat → Tm → Tm) (lt : Nat → LT → LT)
+    (ev : Ev Tm LT → Ev Tm LT := id) :
     List (CTy Tm LT) → List (CTy Tm LT)
   | [] => []
-  | t :: ts => instAny d tys tm lt t :: instAll d tys tm lt ts
+  | t :: ts => instAny d tys tm lt ev t :: instAll d tys tm lt ev ts
 termination_by structural ts => ts
-def CTy.instBinders (d : Nat) (tys : List (CTy Tm LT)) (tm : Nat → Tm → Tm) (lt : Nat → LT → LT) :
+def CTy.instBinders (d : Nat) (tys : List (CTy Tm LT)) (tm : Nat → Tm → Tm) (lt : Nat → LT → LT)
+    (ev : Ev Tm LT → Ev Tm LT := id) :
     List (List (String × List (CTy Tm LT)) × Bool) → List (List (String × List (CTy Tm LT)) × Bool)
   | [] => []
-  | (bs, m) :: rest => (instBounds d tys tm lt bs, m) :: instBinders d tys tm lt rest
+  | (bs, m) :: rest => (instBounds d tys tm lt ev bs, m) :: instBinders d tys tm lt ev rest
 termination_by structural bs => bs
-def CTy.instBounds (d : Nat) (tys : List (CTy Tm LT)) (tm : Nat → Tm → Tm) (lt : Nat → LT → LT) :
+def CTy.instBounds (d : Nat) (tys : List (CTy Tm LT)) (tm : Nat → Tm → Tm) (lt : Nat → LT → LT)
+    (ev : Ev Tm LT → Ev Tm LT := id) :
     List (String × List (CTy Tm LT)) → List (String × List (CTy Tm LT))
   | [] => []
-  | (i, args) :: rest => (i, instAll d tys tm lt args) :: instBounds d tys tm lt rest
+  | (i, args) :: rest => (i, instAll d tys tm lt ev args) :: instBounds d tys tm lt ev rest
 termination_by structural bs => bs
 end
 
@@ -173,38 +181,43 @@ mutual
 types in it, `d` the number of term binders they stand under: element `i`
 of a tuple is under the binders of the `i` elements before it
 (`types.tuple.dependent`). -/
-def CTy.mapAt (tm : Nat → Tm → Tm) (lt : Nat → LT → LT) (d : Nat) : CTy Tm LT → CTy Tm LT
-  | .ptr t => .ptr (mapAt tm lt d t)
-  | .array t n => .array (mapAt tm lt d t) n
-  | .slice t => .slice (mapAt tm lt d t)
-  | .tuple ts ps => .tuple (mapTuple tm lt d ts) ps
-  | .named n ts is => .named n (mapAll tm lt d ts) (is.map (tm d))
-  | .fnPtr ms ps r => .fnPtr ms (mapAll tm lt d ps) (mapAt tm lt d r)
-  | .externFn ps r => .externFn (mapAll tm lt d ps) (mapAt tm lt d r)
-  | .assoc i n ts is => .assoc i n (mapAll tm lt d ts) (is.map (tm d))
+def CTy.mapAt (tm : Nat → Tm → Tm) (lt : Nat → LT → LT) (d : Nat)
+    (ev : Nat → Ev Tm LT → Ev Tm LT := fun _ e => e) : CTy Tm LT → CTy Tm LT
+  | .ptr t => .ptr (mapAt tm lt d ev t)
+  | .array t n => .array (mapAt tm lt d ev t) n
+  | .slice t => .slice (mapAt tm lt d ev t)
+  | .tuple ts ps => .tuple (mapTuple tm lt d ev ts) ps
+  | .named n ts is es => .named n (mapAll tm lt d ev ts) (is.map (tm d)) (es.map (ev d))
+  | .fnPtr ms ps r => .fnPtr ms (mapAll tm lt d ev ps) (mapAt tm lt d ev r)
+  | .externFn ps r => .externFn (mapAll tm lt d ev ps) (mapAt tm lt d ev r)
+  | .assoc i n ts is es => .assoc i n (mapAll tm lt d ev ts) (is.map (tm d)) (es.map (ev d))
   | .logical A => .logical (lt d A)
-  | .any bs ls b => .any (mapBinders tm lt d bs) (ls.map (lt d)) (mapAt tm lt d b)
+  | .any bs ls b => .any (mapBinders tm lt d ev bs) (ls.map (lt d)) (mapAt tm lt d ev b)
   | t => t
 termination_by structural t => t
-def CTy.mapTuple (tm : Nat → Tm → Tm) (lt : Nat → LT → LT) (d : Nat) :
+def CTy.mapTuple (tm : Nat → Tm → Tm) (lt : Nat → LT → LT) (d : Nat)
+    (ev : Nat → Ev Tm LT → Ev Tm LT := fun _ e => e) :
     List (CTy Tm LT) → List (CTy Tm LT)
   | [] => []
-  | t :: ts => mapAt tm lt d t :: mapTuple tm lt (d + 1) ts
+  | t :: ts => mapAt tm lt d ev t :: mapTuple tm lt (d + 1) ev ts
 termination_by structural ts => ts
-def CTy.mapAll (tm : Nat → Tm → Tm) (lt : Nat → LT → LT) (d : Nat) :
+def CTy.mapAll (tm : Nat → Tm → Tm) (lt : Nat → LT → LT) (d : Nat)
+    (ev : Nat → Ev Tm LT → Ev Tm LT := fun _ e => e) :
     List (CTy Tm LT) → List (CTy Tm LT)
   | [] => []
-  | t :: ts => mapAt tm lt d t :: mapAll tm lt d ts
+  | t :: ts => mapAt tm lt d ev t :: mapAll tm lt d ev ts
 termination_by structural ts => ts
-def CTy.mapBinders (tm : Nat → Tm → Tm) (lt : Nat → LT → LT) (d : Nat) :
+def CTy.mapBinders (tm : Nat → Tm → Tm) (lt : Nat → LT → LT) (d : Nat)
+    (ev : Nat → Ev Tm LT → Ev Tm LT := fun _ e => e) :
     List (List (String × List (CTy Tm LT)) × Bool) → List (List (String × List (CTy Tm LT)) × Bool)
   | [] => []
-  | (bs, m) :: rest => (mapBounds tm lt d bs, m) :: mapBinders tm lt d rest
+  | (bs, m) :: rest => (mapBounds tm lt d ev bs, m) :: mapBinders tm lt d ev rest
 termination_by structural bs => bs
-def CTy.mapBounds (tm : Nat → Tm → Tm) (lt : Nat → LT → LT) (d : Nat) :
+def CTy.mapBounds (tm : Nat → Tm → Tm) (lt : Nat → LT → LT) (d : Nat)
+    (ev : Nat → Ev Tm LT → Ev Tm LT := fun _ e => e) :
     List (String × List (CTy Tm LT)) → List (String × List (CTy Tm LT))
   | [] => []
-  | (i, args) :: rest => (i, mapAll tm lt d args) :: mapBounds tm lt d rest
+  | (i, args) :: rest => (i, mapAll tm lt d ev args) :: mapBounds tm lt d ev rest
 termination_by structural bs => bs
 end
 
@@ -215,7 +228,7 @@ named and associated type, after those of its arguments
 def CTy.indicesOf : CTy Tm LT → List Tm
   | .ptr t | .array t _ | .slice t => indicesOf t
   | .tuple ts .. => indicesOfAll ts
-  | .named _ ts is | .assoc _ _ ts is => indicesOfAll ts ++ is
+  | .named _ ts is _ | .assoc _ _ ts is _ => indicesOfAll ts ++ is
   | .fnPtr _ ps r | .externFn ps r => indicesOfAll ps ++ indicesOf r
   | _ => []
 termination_by structural t => t
@@ -240,14 +253,14 @@ def CTy.putIndices : CTy Tm LT → List Tm → CTy Tm LT × List Tm
   | .array t n, vs => let (t, vs) := putIndices t vs; (.array t n, vs)
   | .slice t, vs => let (t, vs) := putIndices t vs; (.slice t, vs)
   | .tuple ts ps, vs => let (ts, vs) := putIndicesAll ts vs; (.tuple ts ps, vs)
-  | .named n ts is, vs =>
+  | .named n ts is _, vs =>
     let (ts, vs) := putIndicesAll ts vs
     let (is, vs) := replaceFront is vs
-    (.named n ts is, vs)
-  | .assoc i n ts is, vs =>
+    (.named n ts is [], vs)
+  | .assoc i n ts is _, vs =>
     let (ts, vs) := putIndicesAll ts vs
     let (is, vs) := replaceFront is vs
-    (.assoc i n ts is, vs)
+    (.assoc i n ts is [], vs)
   | .fnPtr ms ps r, vs =>
     let (ps, vs) := putIndicesAll ps vs
     let (r, vs) := putIndices r vs
@@ -290,7 +303,7 @@ logical variable `a` occurs in a term or logical type in it, as `tm` and
 def CTy.mentions (a : String) (tm : Tm → Bool) (lt : LT → Bool) : CTy Tm LT → Bool
   | .ptr t | .array t _ | .slice t => mentions a tm lt t
   | .tuple ts .. => mentionsAll a tm lt ts
-  | .named _ ts is | .assoc _ _ ts is => mentionsAll a tm lt ts || is.any tm
+  | .named _ ts is _ | .assoc _ _ ts is _ => mentionsAll a tm lt ts || is.any tm
   | .fnPtr _ ps r | .externFn ps r => mentionsAll a tm lt ps || mentions a tm lt r
   | .param b => a == b
   | .logical A => lt A

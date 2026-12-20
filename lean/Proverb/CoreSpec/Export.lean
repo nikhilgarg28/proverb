@@ -55,12 +55,17 @@ partial def tupleProofs (put : Bool) : Lean.Json → Lean.Json
   | .arr xs => .arr (xs.map (tupleProofs put))
   | .obj kvs =>
     let kvs : Std.TreeMap.Raw String Lean.Json compare := kvs.foldl (init := kvs) fun acc k v => acc.insert k (tupleProofs put v)
-    match kvs.get? "tuple" with
-    | some (.obj fs) =>
-      let fs := if put then (if fs.contains "proofs" then fs else fs.insert "proofs" (.arr #[]))
-        else (if fs.get? "proofs" == some (.arr #[]) then fs.erase "proofs" else fs)
-      .obj (kvs.insert "tuple" (.obj fs))
-    | _ => .obj kvs
+    -- a tuple's empty `proofs`, and a named or associated type's empty
+    -- `evidence` (RFC 0089)
+    let kvs := [("tuple", "proofs"), ("named", "evidence"), ("assoc", "evidence")].foldl (init := kvs)
+      fun kvs (ctor, field) =>
+        match kvs.get? ctor with
+        | some (.obj fs) =>
+          let fs := if put then (if fs.contains field then fs else fs.insert field (.arr #[]))
+            else (if fs.get? field == some (.arr #[]) then fs.erase field else fs)
+          kvs.insert ctor (.obj fs)
+        | _ => kvs
+    .obj kvs
   | j => j
 
 instance (priority := high) {Tm L : Type} [ToJson Tm] [ToJson L] : ToJson (CTy Tm L) where
@@ -68,6 +73,12 @@ instance (priority := high) {Tm L : Type} [ToJson Tm] [ToJson L] : ToJson (CTy T
 
 instance (priority := high) {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson (CTy Tm L) where
   fromJson? j := instFromJsonCTy.fromJson? (tupleProofs true j)
+
+instance (priority := high) {Tm L : Type} [ToJson Tm] [ToJson L] : ToJson (Ev Tm L) where
+  toJson e := tupleProofs false (instToJsonEv.toJson e)
+
+instance (priority := high) {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson (Ev Tm L) where
+  fromJson? j := instFromJsonEv.fromJson? (tupleProofs true j)
 
 /-- A bound with no arguments, indices or bindings is written as its trait's
 name; an empty list of any of them is left out. -/

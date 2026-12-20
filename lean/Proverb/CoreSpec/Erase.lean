@@ -134,7 +134,7 @@ partial def rty (P : Kernel.Program) : Kernel.Ty → Except String RTy
   | .str => pure .str
   | .tuple ts .. => return .tuple (← ts.mapM (rty P))
   -- a Phantom type has no runtime representation (`erase.phantom`)
-  | t@(.named n as _) =>
+  | t@(.named n as _ _) =>
     if isPhantom P t then pure .erased
     else if (P.structs.any (·.name == n)) || (P.enums.any (·.name == n)) then
       return .named n (← as.mapM (rty P))
@@ -160,7 +160,7 @@ partial def RTy.toTy : RTy → Kernel.Ty
   | .tuple ts .. => .tuple (ts.map RTy.toTy)
   | .package payload groups =>
     .any (groups.map fun g => (g.map (·, []), false)) [] payload.toTy
-  | .named n as => .named n (as.map RTy.toTy) []
+  | .named n as => .named n (as.map RTy.toTy) [] []
   | .fnPtr ps r => .fnPtr (ps.map fun p => match p.1 with
       | .value => .val | .shared => .shr | .mutable => .mut) (ps.map (·.2.toTy)) r.toTy
   | .never => .never
@@ -618,7 +618,7 @@ def callee (g : String) (types : List Kernel.Ty) : FxM String := do
 indices left as written, since they do not change a runtime type. -/
 def structFields (t : Kernel.Ty) : Except String (List (String × Kernel.Ty)) :=
   match t with
-  | .named n args _ => match P.structs.find? (·.name == n) with
+  | .named n args _ _ => match P.structs.find? (·.name == n) with
     | some d => do
       let s ← bindTypes' d.typeParams args
       pure (d.fields.map fun (f, ft) => (f, normTy P (ft.subst s id id)))
@@ -628,7 +628,7 @@ def structFields (t : Kernel.Ty) : Except String (List (String × Kernel.Ty)) :=
 /-- The variants of an enum type, each with its payload as closed types. -/
 def enumVariants (t : Kernel.Ty) : Except String (List (String × List Kernel.Ty)) :=
   match t with
-  | .named n args _ => match P.enums.find? (·.name == n) with
+  | .named n args _ _ => match P.enums.find? (·.name == n) with
     | some d => do
       let s ← bindTypes' d.typeParams args
       pure (d.variants.map fun (v, ts) => (v, ts.map fun t => normTy P (t.subst s id id)))
@@ -663,7 +663,7 @@ def glue (t : Kernel.Ty) : FxM String := do
 /-- The function of the `Drop` implementation of a struct or enum type,
 with the type's arguments (`core.check.drop-def`). -/
 def dropFn : Kernel.Ty → Option (String × List Kernel.Ty)
-  | .named n ts _ =>
+  | .named n ts _ _ =>
     match (P.structs.find? (·.name == n)).map (·.drop), (P.enums.find? (·.name == n)).map (·.drop) with
     | some (some f), _ | _, some (some f) => some (f, ts)
     | _, _ => none
@@ -712,7 +712,7 @@ def glueBody (p : IPlace) (t : Kernel.Ty) : FxM IStmt := do
   let calls ← match t with
     | .tuple ts .. => glueParts P p ts .field
     | .any _ _ body => glueParts P p [body] .field
-    | .named n _ _ =>
+    | .named n _ _ _ =>
       if P.structs.any (·.name == n) then
         glueParts P p ((← liftM (structFields P t)).map (·.2)) .field
       else
@@ -746,7 +746,7 @@ variable (P : Kernel.Program)
 partial def anyComponent (test : Kernel.Ty → Bool) (t : Kernel.Ty) : Bool :=
   test t || match t with
   | .ptr u | .array u _ | .slice u => anyComponent test u
-  | .tuple ts .. | .named _ ts _ | .assoc _ _ ts _ => ts.any (anyComponent test)
+  | .tuple ts .. | .named _ ts _ _ | .assoc _ _ ts _ _ => ts.any (anyComponent test)
   | .fnPtr _ ps r | .externFn ps r => ps.any (anyComponent test) || anyComponent test r
   | _ => false
 
@@ -777,10 +777,10 @@ partial def tyKey : Kernel.Ty → String
   | .slice t => s!"slice ({tyKey t})"
   | .str => "str"
   | .tuple ts .. => "tuple (" ++ ", ".intercalate (ts.map tyKey) ++ ")"
-  | .named n ts _ => s!"named {n} (" ++ ", ".intercalate (ts.map tyKey) ++ ")"
+  | .named n ts _ _ => s!"named {n} (" ++ ", ".intercalate (ts.map tyKey) ++ ")"
   | .fnPtr _ ps r => "fn (" ++ ", ".intercalate (ps.map tyKey) ++ s!") {tyKey r}"
   | .externFn ps r => "extern (" ++ ", ".intercalate (ps.map tyKey) ++ s!") {tyKey r}"
-  | .assoc I n ts _ => s!"assoc {I} {n} (" ++ ", ".intercalate (ts.map tyKey) ++ ")"
+  | .assoc I n ts _ _ => s!"assoc {I} {n} (" ++ ", ".intercalate (ts.map tyKey) ++ ")"
   | .never => "never"
   | .param n => s!"param {n}"
   | .logical _ => "logical"
@@ -1122,7 +1122,7 @@ partial def witness (t : Kernel.Ty) : FxM (IOperand × IOperand) := do
     match (← sh).params.lookup n with
     | some w => return w
     | none => throw (EraseError.of (unsupported "a type parameter of another function"))
-  if let .assoc I name (.param p :: _) _ := t then
+  if let .assoc I name (.param p :: _) _ _ := t then
     if let some l ← layoutOf t then return (l.size, l.align)
     -- From the member table of the bound, read once on entry.
     let (table, off) ← assocEntry P p I name
@@ -1161,7 +1161,7 @@ partial def layout (t : Kernel.Ty) : FxM DynLayout := do
   if let some l ← layoutOf t then return l
   let l ← match t with
     | .tuple elems .. => tupleLayout elems
-    | .named n _ _ =>
+    | .named n _ _ _ =>
       if P.structs.any (·.name == n) then do
         let fs ← liftM (structFields P t)
         tupleLayout (fs.map (·.2))
@@ -1254,13 +1254,13 @@ tuple type `t`, and the type with each argument a type parameter: the
 constructor's own for a struct or an enum, `T0`, `T1`, .. for a tuple. -/
 def openCtor (t : Kernel.Ty) : Except String (String × Kernel.Ty) :=
   match t with
-  | .named n _ _ =>
+  | .named n _ _ _ =>
     let ps := match P.structs.find? (·.name == n), P.enums.find? (·.name == n) with
       | some d, _ => some (d.typeParams.map TyParam.name)
       | none, some d => some (d.typeParams.map TyParam.name)
       | none, none => none
     match ps with
-    | some ps => pure (s!"{sharedGlueName}<{n}>", .named n (ps.map .param) [])
+    | some ps => pure (s!"{sharedGlueName}<{n}>", .named n (ps.map .param) [] [])
     | none => throw (unsupported "a named type that is not a struct or an enum")
   | .tuple es .. =>
     pure (s!"{sharedGlueName}<tuple {es.length}>", .tuple ((List.range es.length).map fun i => .param s!"T{i}"))
@@ -1270,7 +1270,7 @@ def openCtor (t : Kernel.Ty) : Except String (String × Kernel.Ty) :=
 bounds: a struct's or an enum's; none for a tuple. -/
 def declParams (t : Kernel.Ty) : List Kernel.TyParam :=
   match t with
-  | .named n _ _ =>
+  | .named n _ _ _ =>
     match P.structs.find? (·.name == n), P.enums.find? (·.name == n) with
     | some d, _ => d.typeParams
     | none, some d => d.typeParams
@@ -1306,7 +1306,7 @@ constructor, which reads its arguments' records from the record. -/
 def recordDropDyn (t : Kernel.Ty) : FxM IOperand := do
   if isPlain P t then return .function (← recordDropNoneCallee)
   match t with
-  | .assoc I name (.param p :: _) _ => do
+  | .assoc I name (.param p :: _) _ _ => do
     let (table, off) ← assocEntry P p I name
     entryRead ⟨table, [.deref, .field (off + 2)]⟩ recordDropAbi
   | .assoc .. => throw (EraseError.of (unsupported "an associated type of a generic type"))
@@ -1346,7 +1346,7 @@ partial def record (t : Kernel.Ty) : FxM IOperand := do
     else do
       let (size, align) ← witness P t
       let args := match t with
-        | .named _ as _ => as
+        | .named _ as _ _ => as
         | .tuple es .. => es
         | _ => []
       let mut recs := []
@@ -2142,7 +2142,7 @@ def glueDyn (x : Nat) (t : Kernel.Ty) : LM IStmt := do
   let ly ← liftM (layout P t)
   match t with
   | .tuple ts .. => return .block (← dropParts P x ts ly.fields)
-  | .named n _ _ =>
+  | .named n _ _ _ =>
     if P.structs.any (·.name == n) then
       let fs ← liftE (structFields P t)
       return .block (← dropParts P x (fs.map (·.2)) ly.fields)
@@ -2314,7 +2314,7 @@ def zero (t : Kernel.Ty) : LM (Option IValue) := do
   | .erased, _ => pure none
   | .tuple [] .., _ => pure (some (.use .unit))
   | .tuple _ .., _ => pure (some (.struct rt.show []))
-  | .named .., .named n _ _ =>
+  | .named .., .named n _ _ _ =>
     if P.structs.any (·.name == n) then
       let fs ← liftE (structFields P t)
       if fs.any (fun f => match rty P f.2 with | .ok r => r.isRuntime | _ => false) then
@@ -2463,7 +2463,7 @@ def assignDyn (l : Nat) (t : Kernel.Ty) : RVal KTm KTy → LM Unit
       | throwE (unsupported "a variant its enum does not declare")
     -- a union stores no tag (`types.union`)
     let union := match t with
-      | .named n _ _ => P.enums.any fun d => d.name == n && d.union
+      | .named n _ _ _ => P.enums.any fun d => d.name == n && d.union
       | _ => false
     unless union do
       let tag ← offsetL l (← liftM (wordC 0)) (.int 32 false)
@@ -3068,7 +3068,7 @@ are the record's arguments. -/
 def lowerSharedGlue (word : Nat) (inst : Instance) : Except EraseError Lowered := do
   let [t] := inst.types | throw (EraseError.of (unsupported "shared glue of other than one type"))
   let names ← match t with
-    | .named _ as _ | .tuple as .. => pure (as.filterMap fun | .param n => some n | _ => none)
+    | .named _ as _ _ | .tuple as .. => pure (as.filterMap fun | .param n => some n | _ => none)
     | _ => throw (EraseError.of (unsupported "shared glue of this type"))
   let go : FxM (List (Nat × IMode) × IStmt) := do
     let record ← newLocal "record" bytePtr
@@ -3387,7 +3387,7 @@ end
 /-- How deeply a type nests: 1 for a type with no type in it. -/
 partial def tyDepth : Kernel.Ty → Nat
   | .ptr t | .array t _ | .slice t | .any _ _ t => 1 + tyDepth t
-  | .tuple ts .. | .named _ ts _ | .assoc _ _ ts _ => 1 + (ts.map tyDepth).foldl max 0
+  | .tuple ts .. | .named _ ts _ _ | .assoc _ _ ts _ _ => 1 + (ts.map tyDepth).foldl max 0
   | .fnPtr _ ps r | .externFn ps r => 1 + ((r :: ps).map tyDepth).foldl max 0
   | _ => 1
 
@@ -3458,7 +3458,7 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize)
           entries := entries ++ [key]
         -- The drop entry of each associated type's record.
         for a in (← traitDecl P I).assocs do
-          let aty := normTy P (.assoc I a (t :: b.args) [])
+          let aty := normTy P (.assoc I a (t :: b.args) [] [])
           let inst := recordDropInst P aty (← rty P aty)
           if !(queue.any (·.key == inst.key)) then queue := queue.push inst
           entries := entries ++ [inst.key]
@@ -3503,7 +3503,7 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize)
       let members := entries.length - assocs.length
       let mut init := (entries.take members).map IOperand.function
       for (a, drop) in assocs.zip (entries.drop members) do
-        let aty := normTy P (.assoc I a (t :: b.args) [])
+        let aty := normTy P (.assoc I a (t :: b.args) [] [])
         match ← itype P (← liftM (rty P aty)) with
         | some it => init := init ++ [.sizeOf it, .alignOf it, .function drop]
         | none => init := init ++ [usizeC word 0, usizeC word 1, .function drop]

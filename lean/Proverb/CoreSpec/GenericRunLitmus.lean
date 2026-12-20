@@ -28,12 +28,12 @@ def int (value : Int) (width : Nat) (signed : Bool) : Operand KTm KTy :=
   .const (.int value width signed false)
 
 /-- `struct GPair<T> { a: T, b: T }` -/
-def gpair (t : Ty) : Ty := .named "GPair" [t] []
+def gpair (t : Ty) : Ty := .named "GPair" [t] [] []
 def gpairDecl : StructDecl :=
   { name := "GPair", typeParams := [{ name := "T" }], fields := [("a", T), ("b", T)], plain := true }
 
 /-- `enum GOpt<T> { None, Some(T) }` -/
-def gopt (t : Ty) : Ty := .named "GOpt" [t] []
+def gopt (t : Ty) : Ty := .named "GOpt" [t] [] []
 def goptDecl : EnumDecl :=
   { name := "GOpt", typeParams := [{ name := "T" }], variants := [("None", []), ("Some", [T])], plain := true }
 
@@ -54,7 +54,7 @@ def valImpl (t : Ty) (f : String) : Impl :=
 implementation for the type, `GPair<X>`'s with `X`'s evidence. -/
 def valEv : Ty → Ev
   | .param a => .bound (.param a) 0 []
-  | .named "GPair" [X] [] => .impl "val_pair" [X] [] [valEv X]
+  | .named "GPair" [X] [] _ => .impl "val_pair" [X] [] [valEv X]
   | .int 8 false false => .impl "val_u8_val" [] [] []
   | _ => .impl "val_u64_val" [] [] []
 
@@ -214,8 +214,8 @@ def bothBody : S :=
 /-- `struct Guard { n: u32 }` with a `Drop` implementation whose `drop`
 does nothing, and `struct Outer { g: Guard, x: u32 }`, which has none but
 holds a field that does: a value of either has cleanup (`core.ctx.drop`). -/
-def guard : Ty := .named "Guard" [] []
-def outer : Ty := .named "Outer" [] []
+def guard : Ty := .named "Guard" [] [] []
+def outer : Ty := .named "Outer" [] [] []
 def guardDecl : StructDecl := { name := "Guard", fields := [("n", u32)], drop := some "guard_drop" }
 def outerDecl : StructDecl := { name := "Outer", fields := [("g", guard), ("x", u32)], plain := true }
 def guardDropSig : Sg :=
@@ -223,7 +223,7 @@ def guardDropSig : Sg :=
 
 /-- `struct Holder<T> { v: T }` with `impl<T> Drop for Holder<T>`, whose
 `drop` does nothing. -/
-def holder (t : Ty) : Ty := .named "Holder" [t] []
+def holder (t : Ty) : Ty := .named "Holder" [t] [] []
 def holderDecl : StructDecl :=
   { name := "Holder", typeParams := [{ name := "T" }], fields := [("v", T)], drop := some "holder_drop" }
 def holderDropSig : Sg :=
@@ -233,7 +233,7 @@ def holderDropSig : Sg :=
 /-- `struct VHold<T: Val> { v: T }` with `impl<T: Val> Drop for
 VHold<T>`, whose `drop` calls a member of the bound:
 `fn drop(&mut self) { let n = Val::val(&self.v); }`. -/
-def vhold (t : Ty) : Ty := .named "VHold" [t] []
+def vhold (t : Ty) : Ty := .named "VHold" [t] [] []
 def valT : TyParam := { name := "T", bounds := ["Val"] }
 def vholdDecl : StructDecl :=
   { name := "VHold", typeParams := [valT], fields := [("v", T)], drop := some "vhold_drop" }

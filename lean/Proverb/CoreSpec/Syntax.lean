@@ -37,6 +37,7 @@ inductive Len where
   | param (name : String)
   deriving Repr, DecidableEq, Inhabited
 
+mutual
 /-- Runtime types (`core.syntax.types`). A struct, enum or union is applied
 to types and to logical indices, which are terms. `logical` is a logical
 type in a field or parameter position. -/
@@ -57,12 +58,18 @@ inductive CTy (Tm LT : Type) where
   types are propositions, ascending, as a struct's `proofs`
   (`types.tuple.dependent`). -/
   | tuple (elems : List (CTy Tm LT)) (proofs : List Nat := [])
-  | named (name : String) (args : List (CTy Tm LT)) (indices : List Tm)
+  /-- A struct, enum or union applied to types and indices, with the
+  evidence of the declaration's bounds at those types, bound by bound
+  (`core.check.evidence`, RFC 0089). -/
+  | named (name : String) (args : List (CTy Tm LT)) (indices : List Tm) (evidence : List (Ev Tm LT))
   /-- `fn(M T, ..) -> T`; the modes and the types are lists of one length. -/
   | fnPtr (modes : List Mode) (params : List (CTy Tm LT)) (ret : CTy Tm LT)
   | externFn (params : List (CTy Tm LT)) (ret : CTy Tm LT)
-  /-- `I::N<T, U..; u..; t..>`, with the receiver first (`core.ty.assoc`). -/
-  | assoc (trait name : String) (args : List (CTy Tm LT)) (indices : List Tm)
+  /-- `I::N<T, U..; u..; t..>`, with the receiver first (`core.ty.assoc`),
+  and at a receiver that is not a type parameter or an associated type of
+  one, the receiver's evidence for the trait, `<X as I>::N[e]`, by which
+  it normalizes (`core.check.evidence`, RFC 0089). -/
+  | assoc (trait name : String) (args : List (CTy Tm LT)) (indices : List Tm) (evidence : List (Ev Tm LT))
   | never
   | param (name : String)
   | logical (ty : LT)
@@ -75,7 +82,6 @@ inductive CTy (Tm LT : Type) where
   variable `anyLogical d j` (`d = 0` for the innermost). -/
   | any (binders : List (List (String × List (CTy Tm LT)) × Bool)) (logicals : List LT)
       (body : CTy Tm LT)
-  deriving Inhabited
 
 /-- Evidence that a requirement `X: I<B..; t..>` holds
 (`core.check.evidence`): an implementation by name, at its type parameters'
@@ -88,7 +94,10 @@ nothing. -/
 inductive Ev (Tm LT : Type) where
   | impl (name : String) (types : List (CTy Tm LT)) (indices : List Tm) (reqs : List (Ev Tm LT))
   | bound (recv : CTy Tm LT) (k : Nat) (via : List Nat)
-  deriving Inhabited
+end
+
+instance {Tm LT : Type} : Inhabited (CTy Tm LT) := ⟨.never⟩
+instance {Tm LT : Type} : Inhabited (Ev Tm LT) := ⟨.bound .never 0 []⟩
 
 
 /-- The name by which a trait value type's body writes its type binder `i`,

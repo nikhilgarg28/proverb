@@ -80,11 +80,11 @@ abbrev Ty := CTy String LTy
 
 /-- `struct Tok { .. }`: neither `Copy` nor plain, so it is moved and never
 dropped implicitly, as a `!Discard` permission is (RFC 0080). -/
-def tok : Ty := .named "Tok" [] []
+def tok : Ty := .named "Tok" [] [] []
 /-- `struct Cell { v: bool, own: Tok }`. -/
-def cell : Ty := .named "Cell" [] []
+def cell : Ty := .named "Cell" [] [] []
 /-- `struct Pair { a: Cell, c: Cell }`. -/
-def pair : Ty := .named "Pair" [] []
+def pair : Ty := .named "Pair" [] [] []
 def usize : Ty := .int 64 false false
 def flags : Ty := .array .bool (.lit 2)
 
@@ -119,8 +119,8 @@ def decls : Decls String LTy where
     | _ => False
   droppable _ := False
   fields
-    | .named "Cell" [] [] => some [("v", .bool), ("own", tok)]
-    | .named "Pair" [] [] => some [("a", cell), ("c", cell)]
+    | .named "Cell" [] [] _ => some [("v", .bool), ("own", tok)]
+    | .named "Pair" [] [] _ => some [("a", cell), ("c", cell)]
     | _ => none
   dependedOn _ _ := False
   destructible _ _ := True
