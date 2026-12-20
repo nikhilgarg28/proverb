@@ -304,3 +304,16 @@ error[P0225]: cannot iterate over `Values`
    |                                                ^^^^^^^^^^^ the loop head must implement `std::iter::Iterator`
 help: pass an iterator directly or call `.into_iter()` explicitly on a convertible value
 
+error[P0225]: a borrowed loop head must be a mutable iterator place
+  --> app/main.prvb:67:49
+   |
+67 | fn temporary() { let xs = 0u32..2u32; for _n in &mut xs.iter() {} }
+   |                                                 ^^^^^^^^^^^^^^ use an iterator value or `&mut` on an existing iterator
+help: to borrow a collection, open an explicit `using` block and iterate over the handle's iterator
+
+error[P0220]: `lend` and `lend_mut` require a place
+  --> app/main.prvb:68:35
+   |
+68 | fn temporary_loan(x: u32) { using x.wrapping_add(1u32).lend() as r { let _v = r.get(); } }
+   |                                   ^^^^^^^^^^^^^^^^^^^^ this expression does not name a place
+

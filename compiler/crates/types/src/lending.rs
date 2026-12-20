@@ -50,6 +50,17 @@ pub(crate) fn protocol(resolved: &Resolved, sigs: &Sigs, lang: &str) -> Option<P
         return None;
     }
     let key = imp.generics[0].opaque_index?;
+    // The scoped key and the lent type must come from the very binders
+    // used in the associated types, including in a specialized impl.
+    let Kind::Adt(id, args) = kind(imp.self_ty) else {
+        return None;
+    };
+    if id != scope
+        || !matches!(sigs.interner.global_list(args), [t] if matches!(kind(*t), Kind::Param(1)))
+        || !matches!(imp.interface_indices.as_slice(), [k] if matches!(kind(*k), Kind::Param(0)))
+    {
+        return None;
+    }
     let output = |name| {
         let Kind::Adt(id, list) = kind(imp.associated_value(name)?) else {
             return None;

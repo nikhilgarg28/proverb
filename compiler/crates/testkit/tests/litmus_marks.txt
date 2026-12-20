@@ -610,7 +610,7 @@ ops-union/union-unknown-variant.reject.prvb:7 P0318: stopped: P0100 on line 8
 ops-using/deed-hidden-in-struct.reject.prvb:10 P0316: stopped: P0201 on line 6
 ops-using/deed-to-helper.reject.prvb:10 P0316: stopped: P0201 on line 6
 ops-using/using-deed-ended.reject.prvb:8 P0316: wrong: reports P0100
-ops-using/using-enter-called.reject.prvb:7 P0229: wrong: reports P0203
+ops-using/using-enter-called.reject.prvb:7 P0229: reported
 ops-using/using-key-escapes.reject.prvb:8 P0234: not yet: this type
 ops-using/using-place-held.reject.prvb:6 P0307: not yet: this type
 ops-using/using-semicolon-discard.reject.prvb:5 P0311: reported

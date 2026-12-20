@@ -1,3 +1,5 @@
+use std::lifetime::Scope as S;
+
 fn escape(n: u32) {
     let outside;
     {
@@ -6,3 +8,12 @@ fn escape(n: u32) {
         }
     }
 }
+
+fn bad_enter(x: u32) { S::enter(x.lend()); }
+fn bad_exit() { S::exit(); }
+fn bad_qualified() { <u32 as S>::enter(); }
+
+trait Ordinary { fn enter(&self) -> u32; }
+struct Owner {}
+impl Ordinary for Owner { fn enter(&self) -> u32 { 42u32 } }
+fn ordinary(x: Owner) -> u32 { Ordinary::enter(&x) }

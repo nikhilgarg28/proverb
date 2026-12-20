@@ -1,4 +1,5 @@
 use std::iter::{once};
+use std::logical::{Model, Snap};
 
 fn bump(x: &mut u32) -> u32 {
     x = x.wrapping_add(1u32);
@@ -105,4 +106,92 @@ fn breaking_from_an_exclusive_scope_restores_the_owner() needs(Abort) {
         }
     }
     assert(x == 42u32);
+}
+
+#[test]
+fn explicit_into_iter_in_loop_head() needs(Abort) {
+    let numbers = 40u32..42u32;
+    let mut total = 0u32;
+    for n in numbers.iter().into_iter() {
+        total = total.wrapping_add(n);
+    }
+    assert(total == 81u32);
+}
+
+#[test]
+fn exclusive_write_through_a_view() needs(Abort) {
+    let mut x = 5u32;
+    using x.lend_mut() as mut r {
+        let view = &mut r.deref_mut();
+        view = view.wrapping_add(1u32);
+    }
+    assert(x == 6u32);
+}
+
+#[test]
+fn discarded_handles_still_leave_the_scope() needs(Abort) {
+    let mut x = 40u32;
+    using x.lend() {
+        assert(x == 40u32);
+    }
+    using x.lend_mut() as _ {}
+    assert(bump(&mut x) == 41u32);
+}
+
+#[test]
+fn loop_models_a_borrowed_item_and_its_adapter() needs(Abort) {
+    let mut x = 21u32;
+    let mut total = 0u32;
+    using x.lend() as r {
+        for n in once(r) {
+            total = total.wrapping_add(n.get());
+        }
+        for n in once(r).copied() {
+            total = total.wrapping_add(n);
+        }
+    }
+    assert(total == 42u32);
+    assert(bump(&mut x) == 22u32);
+}
+
+struct Flag { value: bool, ignored: bool }
+
+impl Model for Flag {
+    type M = bool;
+    logic fn model(s: Snap<Self>) -> bool { s.value }
+}
+
+#[test]
+fn loop_with_a_user_defined_item_model() needs(Abort) {
+    let mut visited = false;
+    for x in once(Flag { value: true, ignored: false }) {
+        visited = x.value && !x.ignored;
+    }
+    assert(visited);
+}
+
+fn replace_and_read<T: Copy>(x: &mut T, value: T) -> T {
+    using x.lend_mut() as mut r {
+        r.deref_mut() = value;
+        return r.freeze().get();
+    }
+}
+
+#[test]
+fn returning_a_copy_releases_the_exclusive_loan() needs(Abort) {
+    let mut x = 5u32;
+    let seen = replace_and_read(&mut x, 40u32);
+    assert(x == seen);
+    assert(x == 40u32);
+}
+
+#[test]
+fn projected_cursor_keeps_progress_and_leaves_sibling_free() needs(Abort) {
+    let mut pair = (40u32..43u32, 1u32);
+    for n in &mut pair.0 {
+        pair.1 = pair.1.wrapping_add(n);
+        break;
+    }
+    assert(pair.1 == 41u32);
+    assert(pair.0.next() == Some(41u32));
 }
