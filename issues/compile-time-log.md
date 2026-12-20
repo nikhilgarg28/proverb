@@ -4548,3 +4548,68 @@ for remeasurement. The recorded small xtask control, which does not
 start a session, went from 111.28 / 99.70 to 124.63 / 110.56 ms for
 serial / parallel checking and 5.52 / 2.30 to 4.09 / 2.73 ms for
 erasure. Storage limited this control to small.
+
+### M27 — retain organized library imports
+
+Compare 4d117dd3a with extending the resolved import index. The old
+manifest path appended library import uses to already resolved files.
+A clean resolution reported three uses in file 1, the prefix path six.
+The organized resolver test now compares clean and prefix names,
+diagnostics and trait imports for a successful use, a forward alias,
+a missing name and a clash. It requires exactly one or two new leaves
+and retention of every library leaf. The pass still clones the world.
+
+Use the [M25 command](#m25--share-the-startup-workers) with matching
+prepared sysroots, warm OS cache, CPUs 0–3 and two jobs. Alternate
+independent Gravel projects, 100 pairs at 10K and eight at each other
+fresh size. The repeat adds the CPU 4 host probe. Omit `--fresh` for
+30 warm pairs. Cells show median / p95 in ms. Exit is additional time
+after completion, once per warm process.
+
+| Functions | Runner | Run | Edits | Initialization | First result | Completion | Exit |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 100 | AOT | baseline | 8 | 12.63 / 14.47 | 68.77 / 181.71 | 70.32 / 194.83 | 6.15 / 75.44 |
+| 100 | AOT | candidate | 8 | 14.97 / 69.17 | 71.46 / 214.73 | 73.21 / 216.19 | 6.30 / 7.74 |
+| 100 | Jitter | baseline | 8 | 13.82 / 86.58 | 55.36 / 204.64 | 56.62 / 205.40 | 6.79 / 102.35 |
+| 100 | Jitter | candidate | 8 | 12.46 / 14.54 | 48.73 / 58.22 | 50.02 / 59.47 | 6.23 / 7.13 |
+| 10,000 | AOT | baseline | 100 | 13.88 / 19.23 | 73.83 / 111.91 | 75.21 / 120.19 | 6.31 / 12.47 |
+| 10,000 | AOT | candidate | 100 | 13.21 / 20.56 | 72.67 / 97.97 | 74.54 / 104.89 | 6.37 / 12.48 |
+| 10,000 | Jitter | baseline | 100 | 13.49 / 18.42 | 56.62 / 69.82 | 58.17 / 71.58 | 7.37 / 11.75 |
+| 10,000 | Jitter | candidate | 100 | 13.46 / 17.97 | 56.69 / 92.91 | 57.98 / 99.15 | 7.11 / 13.36 |
+| 10,000 | AOT | baseline repeat | 100 | 13.26 / 17.86 | 69.14 / 93.38 | 70.59 / 94.75 | 5.75 / 9.70 |
+| 10,000 | AOT | candidate repeat | 100 | 13.11 / 17.50 | 67.50 / 107.82 | 68.91 / 111.25 | 5.67 / 13.13 |
+| 10,000 | Jitter | baseline repeat | 100 | 12.86 / 17.58 | 53.45 / 70.72 | 55.00 / 73.56 | 6.51 / 9.77 |
+| 10,000 | Jitter | candidate repeat | 100 | 13.07 / 17.09 | 52.73 / 75.04 | 54.39 / 76.49 | 6.36 / 11.28 |
+| 100,000 | AOT | baseline | 8 | 11.81 / 15.04 | 71.49 / 84.55 | 73.02 / 85.81 | 6.09 / 17.00 |
+| 100,000 | AOT | candidate | 8 | 12.61 / 16.03 | 69.15 / 86.08 | 70.82 / 87.37 | 5.89 / 6.48 |
+| 100,000 | Jitter | baseline | 8 | 12.25 / 14.95 | 57.25 / 58.99 | 58.50 / 60.33 | 6.88 / 10.88 |
+| 100,000 | Jitter | candidate | 8 | 14.31 / 18.23 | 56.68 / 71.41 | 57.98 / 72.91 | 6.21 / 10.75 |
+| 100 | AOT | baseline warm | 30 | — | 35.84 / 48.63 | 37.06 / 49.85 | 9.99 |
+| 100 | AOT | candidate warm | 30 | — | 34.97 / 60.55 | 36.70 / 61.89 | 11.57 |
+| 100 | Jitter | baseline warm | 30 | — | 8.52 / 15.56 | 9.52 / 18.08 | 13.50 |
+| 100 | Jitter | candidate warm | 30 | — | 8.47 / 14.90 | 10.06 / 16.50 | 15.37 |
+| 10,000 | AOT | baseline warm | 30 | — | 45.60 / 114.44 | 47.09 / 116.22 | 185.75 |
+| 10,000 | AOT | candidate warm | 30 | — | 43.87 / 282.36 | 45.11 / 294.66 | 227.43 |
+| 10,000 | Jitter | baseline warm | 30 | — | 9.86 / 20.01 | 11.46 / 21.24 | 214.31 |
+| 10,000 | Jitter | candidate warm | 30 | — | 9.63 / 20.61 | 10.92 / 21.57 | 190.73 |
+
+At 10K the combined median resolution time for production and tests
+fell from 2.16 to 1.19 ms AOT and 2.28 to 1.19 Jitter. The repeat
+gave 2.02 to 1.07 and 2.17 to 1.16. Type checking rose from 5.32
+to 5.72 and 5.39 to 5.90 in the first run and 4.72 to 4.90 and
+5.07 to 5.42 in the repeat. The cause remains open. At 100K both
+candidate resolution medians were 1.19–1.20 ms.
+
+Across both series at 10K, median time through exit went from 79.11
+to 79.57 ms AOT and 63.93 to 62.77 Jitter. Process-tree CPU went
+from 99.53 to 99.16 and 99.26 to 99.14. Jitter first result p95
+rose from 70.72 to 83.27 ms and warm AOT also had a worse tail.
+All ten repeat samples over 175 ms coincided with at least 4.4 times
+median CPU time on the independent probe. Retain the full sample.
+Six extra cold pairs, with binary order reversed on alternate runs,
+gave median first results of 1692 to 1806 ms AOT and 1763 to 1753
+Jitter. Cold CPU went from 2621 to 2782 and 2773 to 2748 ms.
+
+Disk space limited the recorded xtask control to small. Serial /
+parallel checking went from 127.90 / 104.99 to 104.78 / 99.78 ms,
+erasure from 4.45 / 3.77 to 5.17 / 3.19 ms.

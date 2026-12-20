@@ -97,6 +97,17 @@ pub struct Resolved {
     pub trait_imports: Vec<TraitImport>,
 }
 
+impl Resolved {
+    /// Module import leaves retained and resolved in the last import pass.
+    pub fn import_work(&self) -> (usize, usize) {
+        let imports = &self.world.imports;
+        (
+            imports.leaf_files.len() - imports.resolved_leaves,
+            imports.resolved_leaves,
+        )
+    }
+}
+
 /// Run `work(i)` for each `i` below `n` on `threads` threads (0: as many
 /// as the machine has) and give the results in order. Later stages share
 /// it.
@@ -338,7 +349,8 @@ fn resolve_world(mut world: World, threads: usize, prefix: Option<&Resolved>) ->
     let import_files = if world.organized_modules.is_empty() {
         Vec::new()
     } else {
-        let (imports, files) = imports::ImportIndex::build(&world);
+        let previous = std::mem::take(&mut world.imports);
+        let (imports, files) = previous.extend(&world, done_files);
         world.imports = imports;
         files
     };
@@ -347,7 +359,7 @@ fn resolve_world(mut world: World, threads: usize, prefix: Option<&Resolved>) ->
         Some(p) if i < done_files => p.files[i].clone(),
         _ => resolve::file(&world, FileId(i as u32)),
     });
-    for (output, imports) in files.iter_mut().zip(import_files) {
+    for (output, imports) in files.iter_mut().skip(done_files).zip(import_files) {
         output.uses.extend(imports.uses);
         output.uses.sort_by_key(|use_| use_.at);
         output.diags.extend(imports.diags);
@@ -374,7 +386,7 @@ fn resolve_world(mut world: World, threads: usize, prefix: Option<&Resolved>) ->
     specs::report(&world, &mut files);
     // U1: each module-level entry that nothing used, read or named
     let mut used = std::mem::take(&mut world.imports.read);
-    for f in &files {
+    for f in &files[done_files..] {
         for &origin in &f.used_imports {
             used[origin] = true;
         }

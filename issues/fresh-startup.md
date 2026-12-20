@@ -266,3 +266,9 @@ regression. New language features are outside these gates.
   at 10K, median initialization reached 12.32 ms AOT and 12.12 Jitter.
   Keep M25 open. Reducing owned decoding and admission work should help
   more than further changes to worker assignment.
+- M27 extends the organized library import index instead of resolving
+  its leaves and appending their uses again. The clean comparison
+  catches duplicate uses and counts new leaves. Two fresh 10K runs
+  saved about 1 ms of resolution across both targets. Type checking
+  took longer in both. See the [results](compile-time-log.md#m27--retain-organized-library-imports).
+  The world and signature maps still get copied.

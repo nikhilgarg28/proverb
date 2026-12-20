@@ -325,6 +325,8 @@ pub(crate) struct Glob {
 
 #[derive(serde::Serialize, serde::Deserialize, Default, Clone)]
 pub(crate) struct ImportIndex {
+    #[serde(skip)]
+    pub(crate) resolved_leaves: usize,
     /// what each module's imports bind, by module
     scopes: Vec<Names>,
     /// the module-level globs, each an error once the names its module
@@ -584,6 +586,9 @@ enum State {
 /// leaf being resolved further up the chain is a cycle of named imports
 /// with nothing behind it, and binds nothing to the leaves in it.
 struct Demand<'s> {
+    // Waiting chains are local to the new declarations. Scope bindings
+    // and the leaf to skip use the complete world's numbering.
+    first: usize,
     /// the first leaf that binds each name, by the module that holds it
     /// (the last entry: a block's own scope)
     binders: Vec<FastMap<&'s str, usize>>,
@@ -597,7 +602,7 @@ struct Demand<'s> {
 }
 
 impl<'s> Demand<'s> {
-    fn new(leaves: &[Leaf<'s>], world: &'s World, block: bool) -> Self {
+    fn new(leaves: &[Leaf<'s>], world: &'s World, block: bool, first: usize) -> Self {
         let mut binders: Vec<FastMap<&'s str, usize>> = Vec::new();
         binders.resize_with(
             if block { 1 } else { world.modules.len() },
@@ -631,6 +636,7 @@ impl<'s> Demand<'s> {
             }
         }
         Self {
+            first,
             binders,
             next,
             block,
@@ -657,7 +663,7 @@ impl<'s> Demand<'s> {
         };
         let state = self.state.borrow();
         *blocked = std::iter::successors(Some(first), |&o| self.next[o])
-            .find(|&o| Some(o) != skip && state[o] == State::Waiting);
+            .find(|&o| Some(self.first + o) != skip && state[o] == State::Waiting);
     }
 
     /// Resolve every leaf once, each after the leaves its reads wait for:
@@ -1071,12 +1077,16 @@ fn retain_unique_names(world: &World, bindings: &[Binding], span: Span) -> Resul
 }
 
 impl ImportIndex {
-    pub(crate) fn build(world: &World) -> (Self, Vec<crate::FileNames>) {
+    pub(crate) fn extend(
+        mut self,
+        world: &World,
+        done_files: usize,
+    ) -> (Self, Vec<crate::FileNames>) {
         let mut declarations = Vec::new();
-        let mut files: Vec<_> = (0..world.files.len())
+        let mut files: Vec<_> = (done_files..world.files.len())
             .map(|_| crate::FileNames::default())
             .collect();
-        for (i, file) in world.files.iter().enumerate() {
+        for (i, file) in world.files.iter().enumerate().skip(done_files) {
             if !world.organized_modules.contains_key(&file.module) {
                 continue;
             }
@@ -1099,30 +1109,33 @@ impl ImportIndex {
 
         // Each named import is resolved once, by following its path, after
         // the imports that bind the names its path reads (no rounds).
-        let mut index = Self::default();
-        index
-            .scopes
-            .resize_with(world.modules.len(), Names::default);
-        index.notes = vec![None; declarations.len()];
-        index.leaf_files = declarations.iter().map(|leaf| leaf.file).collect();
-        index.read = vec![false; declarations.len()];
+        // The sealed library already owns its scopes, public exports and
+        // trait sets. Its warnings were consumed when the prefix was made.
+        self.resolved_leaves = declarations.len();
+        let first = self.leaf_files.len();
+        let done_modules = self.scopes.len();
+        self.scopes.resize_with(world.modules.len(), Names::default);
+        self.notes.resize(first + declarations.len(), None);
+        self.leaf_files
+            .extend(declarations.iter().map(|leaf| leaf.file));
+        self.read.resize(first + declarations.len(), false);
         // at most one name per leaf, so that binding never rehashes
         let mut counts = vec![0; world.modules.len()];
         for leaf in &declarations {
             counts[leaf.module(world).0 as usize] += 1;
         }
-        for (names, count) in index.scopes.iter_mut().zip(counts) {
+        for (names, count) in self.scopes.iter_mut().zip(counts).skip(done_modules) {
             names.reserve(count);
         }
-        let demand = Demand::new(&declarations, world, false);
+        let demand = Demand::new(&declarations, world, false, first);
         let mut scratch = Scratch::default();
         let results = demand.settle(
-            &mut index,
+            &mut self,
             |index, origin, demand| {
                 index.resolve_leaf(
                     world,
                     &declarations[origin],
-                    Some(origin),
+                    Some(first + origin),
                     None,
                     Some(demand),
                     &mut scratch,
@@ -1132,25 +1145,26 @@ impl ImportIndex {
                 let leaf = &declarations[origin];
                 bind(
                     &mut index.scopes[leaf.module(world).0 as usize],
-                    origin,
+                    first + origin,
                     imports,
                 );
             },
         );
 
         for ((origin, leaf), result) in declarations.iter().enumerate().zip(results) {
-            let output = &mut files[leaf.file.0 as usize];
+            let origin = first + origin;
+            let output = &mut files[leaf.file.0 as usize - done_files];
             match result.expect("every leaf is resolved") {
                 Ok(result) => {
                     output.uses.extend(result.uses);
                     for &read in result.reads.iter().flat_map(|r| &r.module) {
-                        index.read[read] = true;
+                        self.read[read] = true;
                     }
-                    index.notes[origin] = ImportNote::of(world, leaf, &result.imports);
+                    self.notes[origin] = ImportNote::of(world, leaf, &result.imports);
                     if leaf.glob {
-                        index.globs.push(glob(world, leaf, result.target));
+                        self.globs.push(glob(world, leaf, result.target));
                     } else {
-                        index.report_collisions(
+                        self.report_collisions(
                             world,
                             leaf,
                             origin,
@@ -1161,18 +1175,18 @@ impl ImportIndex {
                 }
                 Err(error) => {
                     if let Some(name) = error.leaf_name(world, leaf) {
-                        index.failed.push((leaf.file, name.to_owned()));
+                        self.failed.push((leaf.file, name.to_owned()));
                     }
                     output.diags.push(error.diagnostic(world, leaf));
                     if leaf.glob {
-                        index.globs.push(glob(world, leaf, None));
+                        self.globs.push(glob(world, leaf, None));
                     }
                 }
             }
         }
-        index.public_exports(world, &declarations, &mut files);
-        index.collect_method_traits(world);
-        (index, files)
+        self.public_exports(world, &declarations, &mut files);
+        self.collect_method_traits(world, done_modules);
+        (self, files)
     }
 
     fn report_collisions(
@@ -1209,8 +1223,8 @@ impl ImportIndex {
         }
     }
 
-    fn collect_method_traits(&mut self, world: &World) {
-        for (module, names) in self.scopes.iter().enumerate() {
+    fn collect_method_traits(&mut self, world: &World, done_modules: usize) {
+        for (module, names) in self.scopes.iter().enumerate().skip(done_modules) {
             if names.is_empty() {
                 continue;
             }
@@ -1265,6 +1279,8 @@ impl ImportIndex {
         declarations: &[Leaf<'_>],
         files: &mut [crate::FileNames],
     ) {
+        let first = self.leaf_files.len() - declarations.len();
+        let done_files = world.files.len() - files.len();
         let mut pending = Vec::new();
         for crate_ in &world.packages {
             if world.organized_modules.contains_key(&crate_.root) {
@@ -1318,8 +1334,8 @@ impl ImportIndex {
                             && !world.public_path(from, to)
                             && reported.insert((*origin, to))
                         {
-                            let leaf = &declarations[*origin];
-                            files[leaf.file.0 as usize].diags.push(
+                            let leaf = &declarations[*origin - first];
+                            files[leaf.file.0 as usize - done_files].diags.push(
                                 crate::exposure::exposure_error(
                                     world,
                                     from,
@@ -1475,7 +1491,7 @@ impl BlockImports {
         }
         scope.notes = vec![None; declarations.len()];
         scope.used = RefCell::new(vec![false; declarations.len()]);
-        let demand = Demand::new(&declarations, world, true);
+        let demand = Demand::new(&declarations, world, true, 0);
         let mut scratch = Scratch::default();
         let results = demand.settle(
             &mut scope.names,
