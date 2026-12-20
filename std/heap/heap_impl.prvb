@@ -1450,3 +1450,84 @@ impl Corp for Heap {
         hborn_live(v, x, i, n, al, h)
     }
 }
+
+// ---------------------------------------------------------------------
+// One cell's stake, and what a store or take does to the books
+// ---------------------------------------------------------------------
+
+// The stake of the one cell at `a`, with part `p`.
+logic fn one_cell(a: Loc, p: CellPart) -> HeapStake {
+    HeapStake { blk: |_i: Nat| BlkPart::Nothing, cell: |l: Loc| if same(a, l) { p } else { CellPart::Nothing } }
+}
+
+logic fn one_cell_blk(a: Loc, p: CellPart, i: Nat) -> @((one_cell(a, p).blk)(i) === BlkPart::Nothing) {
+    rewrite one_cell(a, p) => unfold!(one_cell(a, p)) by prove!(one_cell(a, p) === unfold!(one_cell(a, p)));
+    _
+}
+
+logic fn one_cell_cells(a: Loc, p: CellPart) -> @(one_cell(a, p).cell === |l: Loc| if same(a, l) { p } else { CellPart::Nothing }) {
+    rewrite one_cell(a, p) => unfold!(one_cell(a, p)) by prove!(one_cell(a, p) === unfold!(one_cell(a, p)));
+    _
+}
+
+logic fn one_cell_at(a: Loc, p: CellPart) -> @((one_cell(a, p).cell)(a) === p) {
+    rewrite one_cell(a, p).cell => |l: Loc| if same(a, l) { p } else { CellPart::Nothing } by one_cell_cells(a, p);
+    rewrite (|l: Loc| if same(a, l) { p } else { CellPart::Nothing })(a) => if same(a, a) { p } else { CellPart::Nothing }
+        by prove!((|l: Loc| if same(a, l) { p } else { CellPart::Nothing })(a) === if same(a, a) { p } else { CellPart::Nothing });
+    rewrite same(a, a) => true by same_refl(a);
+    _
+}
+
+logic fn one_cell_off(a: Loc, p: CellPart, l: Loc, d: @(same(a, l) === false)) -> @((one_cell(a, p).cell)(l) === CellPart::Nothing) {
+    rewrite one_cell(a, p).cell => |c: Loc| if same(a, c) { p } else { CellPart::Nothing } by one_cell_cells(a, p);
+    rewrite (|c: Loc| if same(a, c) { p } else { CellPart::Nothing })(l) => if same(a, l) { p } else { CellPart::Nothing }
+        by prove!((|c: Loc| if same(a, c) { p } else { CellPart::Nothing })(l) === if same(a, l) { p } else { CellPart::Nothing });
+    rewrite same(a, l) => false by d;
+    _
+}
+
+// At `a`, a cell's stake joined to `r` is the join of the parts there.
+logic fn oc_at(a: Loc, p: CellPart, r: HeapStake) -> @((hjoin(one_cell(a, p), r).cell)(a) === <CellPart as Charter>::join(p, (r.cell)(a))) {
+    rewrite (hjoin(one_cell(a, p), r).cell)(a) => <CellPart as Charter>::join((one_cell(a, p).cell)(a), (r.cell)(a)) by hcell(one_cell(a, p), r, a);
+    rewrite (one_cell(a, p).cell)(a) => p by one_cell_at(a, p);
+    _
+}
+
+impl BlkPart {
+    // The blocks of a cell's stake joined to `r` are `r`'s.
+    logic fn oc_blk(a: Loc, p: CellPart, r: HeapStake, i: Nat) -> @((hjoin(one_cell(a, p), r).blk)(i) === (r.blk)(i)) {
+        rewrite (hjoin(one_cell(a, p), r).blk)(i) => <BlkPart as Charter>::join((one_cell(a, p).blk)(i), (r.blk)(i)) by hblk(one_cell(a, p), r, i);
+        rewrite (one_cell(a, p).blk)(i) => BlkPart::Nothing by one_cell_blk(a, p, i);
+        prove!(<BlkPart as Charter>::join(BlkPart::Nothing, (r.blk)(i)) === unfold!(<BlkPart as Charter>::join(BlkPart::Nothing, (r.blk)(i))))
+    }
+}
+
+impl CellPart {
+    // Elsewhere the cells of a cell's stake joined to `r` are `r`'s.
+    logic fn oc_off(a: Loc, p: CellPart, r: HeapStake, l: Loc, d: @(same(a, l) === false)) -> @((hjoin(one_cell(a, p), r).cell)(l) === (r.cell)(l)) {
+        rewrite (hjoin(one_cell(a, p), r).cell)(l) => <CellPart as Charter>::join((one_cell(a, p).cell)(l), (r.cell)(l)) by hcell(one_cell(a, p), r, l);
+        rewrite (one_cell(a, p).cell)(l) => CellPart::Nothing by one_cell_off(a, p, l, d);
+        prove!(<CellPart as Charter>::join(CellPart::Nothing, (r.cell)(l)) === unfold!(<CellPart as Charter>::join(CellPart::Nothing, (r.cell)(l))))
+    }
+
+    // A whole cell joins validly only with nothing.
+    logic fn whole_alone(sz: Nat, al: Nat, r: Option<Rec>, b: CellPart)
+        -> @(<CellPart as Charter>::valid(<CellPart as Charter>::join(CellPart::Whole(sz, al, r), b)) ==> b === CellPart::Nothing)
+    {
+        match b {
+            CellPart::Nothing => |h: @(<CellPart as Charter>::valid(<CellPart as Charter>::join(CellPart::Whole(sz, al, r), CellPart::Nothing)))| _,
+            CellPart::Whole(sz2, al2, r2) => |h: @(<CellPart as Charter>::valid(<CellPart as Charter>::join(CellPart::Whole(sz, al, r), CellPart::Whole(sz2, al2, r2))))| {
+                let k: @(<CellPart as Charter>::valid(<CellPart as Charter>::join(CellPart::Whole(sz, al, r), CellPart::Whole(sz2, al2, r2)))) = h;
+                rewrite <CellPart as Charter>::join(CellPart::Whole(sz, al, r), CellPart::Whole(sz2, al2, r2)) => CellPart::Bad by prove!(<CellPart as Charter>::join(CellPart::Whole(sz, al, r), CellPart::Whole(sz2, al2, r2)) === unfold!(<CellPart as Charter>::join(CellPart::Whole(sz, al, r), CellPart::Whole(sz2, al2, r2))));
+                rewrite <CellPart as Charter>::valid(CellPart::Bad) => (CellPart::Bad !== CellPart::Bad) by prove!(<CellPart as Charter>::valid(CellPart::Bad) === unfold!(<CellPart as Charter>::valid(CellPart::Bad)));
+                unreachable(_)
+            },
+            CellPart::Bad => |h: @(<CellPart as Charter>::valid(<CellPart as Charter>::join(CellPart::Whole(sz, al, r), CellPart::Bad)))| {
+                let k: @(<CellPart as Charter>::valid(<CellPart as Charter>::join(CellPart::Whole(sz, al, r), CellPart::Bad))) = h;
+                rewrite <CellPart as Charter>::join(CellPart::Whole(sz, al, r), CellPart::Bad) => CellPart::Bad by prove!(<CellPart as Charter>::join(CellPart::Whole(sz, al, r), CellPart::Bad) === unfold!(<CellPart as Charter>::join(CellPart::Whole(sz, al, r), CellPart::Bad)));
+                rewrite <CellPart as Charter>::valid(CellPart::Bad) => (CellPart::Bad !== CellPart::Bad) by prove!(<CellPart as Charter>::valid(CellPart::Bad) === unfold!(<CellPart as Charter>::valid(CellPart::Bad)));
+                unreachable(_)
+            },
+        }
+    }
+}

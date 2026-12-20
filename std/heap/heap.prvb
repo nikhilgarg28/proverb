@@ -19,7 +19,7 @@ use foundation::corp;
 use foundation::corp::{Corp, View, nothing_blocks, nothing_recs, put_fresh, put_fresh_recs, put_fresh_same, put_fresh_other, drop_block, drop_block_same, drop_block_other, drop_block_in, drop_block_out};
 use foundation::logical::funext;
 use foundation::option::Option;
-use foundation::typed::{Rec, cell_at};
+use foundation::typed::{Rec, cell_at, same, same_refl, same_eq, same_other};
 
 // ---------------------------------------------------------------------
 // The Heap Corp (`heap.grant`)
