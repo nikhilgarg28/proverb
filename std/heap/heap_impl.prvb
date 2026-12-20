@@ -1531,3 +1531,190 @@ impl CellPart {
         }
     }
 }
+
+impl CellPart {
+    // A cell's stake joined to `r`, at a location the same as `a`: the
+    // cell's part, where `r` has nothing there.
+    logic fn oc_same(a: Loc, p: CellPart, r: HeapStake, l: Loc, t: @(same(a, l) === true), e: @((r.cell)(a) === CellPart::Nothing))
+        -> @((hjoin(one_cell(a, p), r).cell)(l) === p)
+    {
+        rewrite l => a by flip(a, l, same_eq(a, l, t));
+        rewrite (hjoin(one_cell(a, p), r).cell)(a) => <CellPart as Charter>::join(p, (r.cell)(a)) by oc_at(a, p, r);
+        rewrite (r.cell)(a) => CellPart::Nothing by e;
+        CellPart::join_nothing(p)
+    }
+
+    // A whole cell is a valid part.
+    logic fn whole_valid(sz: Nat, al: Nat, q: Option<Rec>) -> @(<CellPart as Charter>::valid(CellPart::Whole(sz, al, q))) {
+        rewrite <CellPart as Charter>::valid(CellPart::Whole(sz, al, q)) => (CellPart::Whole(sz, al, q) !== CellPart::Bad) by prove!(<CellPart as Charter>::valid(CellPart::Whole(sz, al, q)) === unfold!(<CellPart as Charter>::valid(CellPart::Whole(sz, al, q))));
+        |e: @(CellPart::Whole(sz, al, q) === CellPart::Bad)| unreachable(_)
+    }
+
+    // Validity of a cell's stake joined to `r` says `r` has nothing at `a`.
+    logic fn oc_alone(a: Loc, sz: Nat, al: Nat, s0: Option<Rec>, rest: HeapStake, v: @(hvalid(hjoin(one_cell(a, CellPart::Whole(sz, al, s0)), rest))))
+        -> @((rest.cell)(a) === CellPart::Nothing)
+    {
+        rewrite hvalid(hjoin(one_cell(a, CellPart::Whole(sz, al, s0)), rest)) => ((forall |i: Nat| <BlkPart as Charter>::valid((hjoin(one_cell(a, CellPart::Whole(sz, al, s0)), rest).blk)(i))) && (forall |l: Loc| <CellPart as Charter>::valid((hjoin(one_cell(a, CellPart::Whole(sz, al, s0)), rest).cell)(l)))) by prove!(hvalid(hjoin(one_cell(a, CellPart::Whole(sz, al, s0)), rest)) === unfold!(hvalid(hjoin(one_cell(a, CellPart::Whole(sz, al, s0)), rest))));
+        let vc: @(forall |l: Loc| <CellPart as Charter>::valid((hjoin(one_cell(a, CellPart::Whole(sz, al, s0)), rest).cell)(l))) = _;
+        let va: @(<CellPart as Charter>::valid((hjoin(one_cell(a, CellPart::Whole(sz, al, s0)), rest).cell)(a))) = vc(a);
+        rewrite (hjoin(one_cell(a, CellPart::Whole(sz, al, s0)), rest).cell)(a) => <CellPart as Charter>::join(CellPart::Whole(sz, al, s0), (rest.cell)(a)) by oc_at(a, CellPart::Whole(sz, al, s0), rest);
+        let w: @(<CellPart as Charter>::valid(<CellPart as Charter>::join(CellPart::Whole(sz, al, s0), (rest.cell)(a))) ==> (rest.cell)(a) === CellPart::Nothing) = CellPart::whole_alone(sz, al, s0, (rest.cell)(a));
+        w(va)
+    }
+}
+
+// A cell's two stakes joined to `rest` agree away from `a`.
+logic fn oc_agree_off(a: Loc, p: CellPart, q: CellPart, rest: HeapStake, l: Loc, d: @(same(a, l) === false))
+    -> @((hjoin(one_cell(a, q), rest).cell)(l) === (hjoin(one_cell(a, p), rest).cell)(l))
+{
+    rewrite (hjoin(one_cell(a, q), rest).cell)(l) => (rest.cell)(l) by CellPart::oc_off(a, q, rest, l, d);
+    rewrite (hjoin(one_cell(a, p), rest).cell)(l) => (rest.cell)(l) by CellPart::oc_off(a, p, rest, l, d);
+    _
+}
+
+// A cell's two stakes joined to `rest` have the same blocks.
+logic fn oc_agree_blk(a: Loc, p: CellPart, q: CellPart, rest: HeapStake, k: Nat)
+    -> @((hjoin(one_cell(a, q), rest).blk)(k) === (hjoin(one_cell(a, p), rest).blk)(k))
+{
+    rewrite (hjoin(one_cell(a, q), rest).blk)(k) => (rest.blk)(k) by BlkPart::oc_blk(a, q, rest, k);
+    rewrite (hjoin(one_cell(a, p), rest).blk)(k) => (rest.blk)(k) by BlkPart::oc_blk(a, p, rest, k);
+    _
+}
+
+// A function's value at a location the same as `a` is its value at `a`.
+logic fn at_same(f: Loc -> CellPart, a: Loc, l: Loc, t: @(same(a, l) === true), x: CellPart, h: @(f(a) === x)) -> @(f(l) === x) {
+    rewrite l => a by flip(a, l, same_eq(a, l, t));
+    h
+}
+
+// No live block holds `sz` bytes at `a` in blocks that have none there.
+logic fn fits_none_at(bl: Nat -> Option<Block>, a: Loc, l: Loc, sz: Nat, t: @(same(a, l) === true),
+    f: @(fits_at(bl, a, sz)), e: @(bl(l.addr().blk) === Option::None)) -> @(true === false)
+{
+    let e2: @(bl(l.addr().blk) === Option::None) = e;
+    rewrite l => a by flip(a, l, same_eq(a, l, t));
+    rewrite fits_at(bl, a, sz) => match bl(a.addr().blk) { Option::Some(b) => b.live === true && a.addr().off + sz <= b.size, Option::None => true === false } by prove!(fits_at(bl, a, sz) === unfold!(fits_at(bl, a, sz)));
+    rewrite bl(a.addr().blk) => Option::None by e2;
+    _
+}
+
+// A cell part says the same of two views with the same blocks and the
+// same record at its location.
+logic fn cell_swap(v: View, w: View, l: Loc, q: CellPart, eb: @(w.blocks === v.blocks), el: @((w.recs)(l) === (v.recs)(l)))
+    -> @(cell_ok(v, l, q) ==> cell_ok(w, l, q))
+{
+    match q {
+        CellPart::Nothing => |h: @(cell_ok(v, l, CellPart::Nothing))| {
+            rewrite cell_ok(w, l, CellPart::Nothing) => (true === true) by prove!(cell_ok(w, l, CellPart::Nothing) === unfold!(cell_ok(w, l, CellPart::Nothing)));
+            _
+        },
+        CellPart::Whole(z, al2, r2) => |h: @(cell_ok(v, l, CellPart::Whole(z, al2, r2)))| {
+            let k: @(cell_ok(v, l, CellPart::Whole(z, al2, r2))) = h;
+            rewrite cell_ok(v, l, CellPart::Whole(z, al2, r2)) => (fits_at(v.blocks, l, z) && (v.recs)(l) === r2) by prove!(cell_ok(v, l, CellPart::Whole(z, al2, r2)) === unfold!(cell_ok(v, l, CellPart::Whole(z, al2, r2))));
+            rewrite cell_ok(w, l, CellPart::Whole(z, al2, r2)) => (fits_at(w.blocks, l, z) && (w.recs)(l) === r2) by prove!(cell_ok(w, l, CellPart::Whole(z, al2, r2)) === unfold!(cell_ok(w, l, CellPart::Whole(z, al2, r2))));
+            rewrite w.blocks => v.blocks by eb;
+            rewrite (w.recs)(l) => (v.recs)(l) by el;
+            _
+        },
+        CellPart::Bad => |h: @(cell_ok(v, l, CellPart::Bad))| {
+            let k: @(cell_ok(v, l, CellPart::Bad)) = h;
+            rewrite cell_ok(v, l, CellPart::Bad) => (true === false) by prove!(cell_ok(v, l, CellPart::Bad) === unfold!(cell_ok(v, l, CellPart::Bad)));
+            unreachable(_)
+        },
+    }
+}
+
+// What a carving says of a view's records and a stake's cells, it says of
+// another view and stake that differ only at `a`, where the stake holds a
+// cell (so the carving leaves it out).
+logic fn carve_swap(v: View, w: View, c0: Loc -> CellPart, c1: Loc -> CellPart, a: Loc, x: CellPart, k: Nat, n: Nat, c: Carve,
+    hx: @(x !== CellPart::Nothing), ha: @(c0(a) === x),
+    er: @(forall |l: Loc| same(a, l) === false ==> (w.recs)(l) === (v.recs)(l)),
+    hl: @(forall |l: Loc| same(a, l) === false ==> c1(l) === c0(l)))
+    -> @(carve_ok(v.recs, c0, k, n, c) ==> carve_ok(w.recs, c1, k, n, c))
+{
+    match c {
+        Carve::Raw => |h: @(carve_ok(v.recs, c0, k, n, Carve::Raw))| {
+            let h2: @(carve_ok(v.recs, c0, k, n, Carve::Raw)) = h;
+            rewrite carve_ok(v.recs, c0, k, n, Carve::Raw) => (forall |l: Loc| l.addr().blk === k ==> no_rec(v.recs, l) && c0(l) === CellPart::Nothing) by prove!(carve_ok(v.recs, c0, k, n, Carve::Raw) === unfold!(carve_ok(v.recs, c0, k, n, Carve::Raw)));
+            rewrite carve_ok(w.recs, c1, k, n, Carve::Raw) => (forall |l: Loc| l.addr().blk === k ==> no_rec(w.recs, l) && c1(l) === CellPart::Nothing) by prove!(carve_ok(w.recs, c1, k, n, Carve::Raw) === unfold!(carve_ok(w.recs, c1, k, n, Carve::Raw)));
+            let all: @((forall |l: Loc| l.addr().blk === k ==> no_rec(v.recs, l) && c0(l) === CellPart::Nothing)) = _;
+            |l: Loc| |e: @(l.addr().blk === k)| {
+                let e2: @(l.addr().blk === k) = e;
+                let m: @(no_rec(v.recs, l) && c0(l) === CellPart::Nothing) = all(l)(e2);
+                if same(a, l) {
+                    let t: @(same(a, l) === true) = _;
+                    let y: @(c0(l) === x) = at_same(c0, a, l, t, x, ha);
+                    let q: @(c0(l) === CellPart::Nothing) = _;
+                    rewrite c0(l) => x by y;
+                    unreachable(_)
+                } else {
+                    let d: @(same(a, l) === false) = _;
+                    rewrite c1(l) => c0(l) by hl(l)(d);
+                    rewrite no_rec(w.recs, l) => ((w.recs)(l) === Option::None) by prove!(no_rec(w.recs, l) === unfold!(no_rec(w.recs, l)));
+                    rewrite no_rec(v.recs, l) => ((v.recs)(l) === Option::None) by prove!(no_rec(v.recs, l) === unfold!(no_rec(v.recs, l)));
+                    rewrite (w.recs)(l) => (v.recs)(l) by er(l)(d);
+                    _
+                }
+            }
+        },
+        Carve::Cells(z, count) => |h: @(carve_ok(v.recs, c0, k, n, Carve::Cells(z, count)))| {
+            let h2: @(carve_ok(v.recs, c0, k, n, Carve::Cells(z, count))) = h;
+            rewrite carve_ok(v.recs, c0, k, n, Carve::Cells(z, count)) => (z * count === n && (forall |l: Loc| l.addr().blk === k ==> !carved(l, k, z, count) ==> no_rec(v.recs, l) && c0(l) === CellPart::Nothing)) by prove!(carve_ok(v.recs, c0, k, n, Carve::Cells(z, count)) === unfold!(carve_ok(v.recs, c0, k, n, Carve::Cells(z, count))));
+            rewrite carve_ok(w.recs, c1, k, n, Carve::Cells(z, count)) => (z * count === n && (forall |l: Loc| l.addr().blk === k ==> !carved(l, k, z, count) ==> no_rec(w.recs, l) && c1(l) === CellPart::Nothing)) by prove!(carve_ok(w.recs, c1, k, n, Carve::Cells(z, count)) === unfold!(carve_ok(w.recs, c1, k, n, Carve::Cells(z, count))));
+            let sizes: @(z * count === n) = _;
+            let all: @(forall |l: Loc| l.addr().blk === k ==> !carved(l, k, z, count) ==> no_rec(v.recs, l) && c0(l) === CellPart::Nothing) = _;
+            let each: @(forall |l: Loc| l.addr().blk === k ==> !carved(l, k, z, count) ==> no_rec(w.recs, l) && c1(l) === CellPart::Nothing) =
+                |l: Loc| |e: @(l.addr().blk === k)| |nc: @(!carved(l, k, z, count))| {
+                    let e2: @(l.addr().blk === k) = e;
+                    let nc2: @(!carved(l, k, z, count)) = nc;
+                    let m: @(no_rec(v.recs, l) && c0(l) === CellPart::Nothing) = all(l)(e2)(nc2);
+                    if same(a, l) {
+                        let t: @(same(a, l) === true) = _;
+                        let y: @(c0(l) === x) = at_same(c0, a, l, t, x, ha);
+                        let q: @(c0(l) === CellPart::Nothing) = _;
+                        rewrite c0(l) => x by y;
+                        unreachable(_)
+                    } else {
+                        let d: @(same(a, l) === false) = _;
+                        rewrite c1(l) => c0(l) by hl(l)(d);
+                        rewrite no_rec(w.recs, l) => ((w.recs)(l) === Option::None) by prove!(no_rec(w.recs, l) === unfold!(no_rec(w.recs, l)));
+                        rewrite no_rec(v.recs, l) => ((v.recs)(l) === Option::None) by prove!(no_rec(v.recs, l) === unfold!(no_rec(v.recs, l)));
+                        rewrite (w.recs)(l) => (v.recs)(l) by er(l)(d);
+                        _
+                    }
+                };
+            _
+        },
+    }
+}
+
+// A block part says the same of two views and stakes that differ only at
+// `a`, where the stake holds a cell.
+logic fn blk_swap(v: View, w: View, c0: Loc -> CellPart, c1: Loc -> CellPart, a: Loc, x: CellPart, k: Nat, p: BlkPart,
+    hx: @(x !== CellPart::Nothing), ha: @(c0(a) === x), eb: @(w.blocks === v.blocks),
+    er: @(forall |l: Loc| same(a, l) === false ==> (w.recs)(l) === (v.recs)(l)),
+    hl: @(forall |l: Loc| same(a, l) === false ==> c1(l) === c0(l)))
+    -> @(blk_ok(v, c0, k, p) ==> blk_ok(w, c1, k, p))
+{
+    match p {
+        BlkPart::Nothing => |h: @(blk_ok(v, c0, k, BlkPart::Nothing))| {
+            rewrite blk_ok(w, c1, k, BlkPart::Nothing) => (true === true) by prove!(blk_ok(w, c1, k, BlkPart::Nothing) === unfold!(blk_ok(w, c1, k, BlkPart::Nothing)));
+            _
+        },
+        BlkPart::Tok(n, al2, c) => |h: @(blk_ok(v, c0, k, BlkPart::Tok(n, al2, c)))| {
+            let h2: @(blk_ok(v, c0, k, BlkPart::Tok(n, al2, c))) = h;
+            rewrite blk_ok(v, c0, k, BlkPart::Tok(n, al2, c)) => (live_as(v.blocks, k, n, al2) && carve_ok(v.recs, c0, k, n, c)) by prove!(blk_ok(v, c0, k, BlkPart::Tok(n, al2, c)) === unfold!(blk_ok(v, c0, k, BlkPart::Tok(n, al2, c))));
+            rewrite blk_ok(w, c1, k, BlkPart::Tok(n, al2, c)) => (live_as(w.blocks, k, n, al2) && carve_ok(w.recs, c1, k, n, c)) by prove!(blk_ok(w, c1, k, BlkPart::Tok(n, al2, c)) === unfold!(blk_ok(w, c1, k, BlkPart::Tok(n, al2, c))));
+            rewrite w.blocks => v.blocks by eb;
+            let cv: @(carve_ok(v.recs, c0, k, n, c)) = _;
+            let cw: @(carve_ok(w.recs, c1, k, n, c)) = carve_swap(v, w, c0, c1, a, x, k, n, c, hx, ha, er, hl)(cv);
+            _
+        },
+        BlkPart::Bad => |h: @(blk_ok(v, c0, k, BlkPart::Bad))| {
+            let h2: @(blk_ok(v, c0, k, BlkPart::Bad)) = h;
+            rewrite blk_ok(v, c0, k, BlkPart::Bad) => (true === false) by prove!(blk_ok(v, c0, k, BlkPart::Bad) === unfold!(blk_ok(v, c0, k, BlkPart::Bad)));
+            unreachable(_)
+        },
+    }
+}
