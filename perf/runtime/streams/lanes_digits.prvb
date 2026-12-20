@@ -1,0 +1,12 @@
+// Return the first invalid index, or n if every byte is an ASCII digit.
+fn process(x: &[u8; 2097152], _y: &mut [u8; 2097152], n: u32, _capacity: u32, _stride: u32) -> u32
+    needs(@(n <= 2097152))
+{
+    let mut i = 0u32;
+    while i < n {
+        let c = x[i as usize];
+        if c < 48 || c > 57 { return i; }
+        i = i + 1;
+    }
+    n
+}

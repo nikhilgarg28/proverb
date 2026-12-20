@@ -1,5 +1,7 @@
 # Runtime comparison
 
+[Shared byte scans and LLVM mask reductions](streams/SCANS.md)
+
 [Ten handwritten kernels and replay on real inputs](streams/LANES.md)
 
 [Planning before proof erasure, compile costs and runtime controls](PLANNING.md)
