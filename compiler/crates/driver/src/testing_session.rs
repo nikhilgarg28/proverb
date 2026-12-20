@@ -110,8 +110,11 @@ pub(super) fn serve(options: &Options, flags: &HarnessOptions, main_ns: Option<u
             // Only the blank process may start before acceptance. Failure
             // to speculate leaves the normal launch path available.
             timings.measure("jitter-prestart", || {
-                let _ =
-                    factory.prestart("/proc/self/exe", &jitter::isolate::Limits::default(), false);
+                let _ = factory.prestart(
+                    "/proc/self/exe",
+                    &jitter::isolate::Limits::default(),
+                    crate::jit::trace_objects(),
+                );
             });
         }
         #[cfg(feature = "kv")]

@@ -10,6 +10,12 @@ use std::{
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+/// Sent only by a successfully initialized blank factory.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(super) struct Ready {
+    pub orc: std::time::Duration,
+}
+
 #[derive(Serialize, Deserialize)]
 pub(super) struct Init {
     pub factory: bool,

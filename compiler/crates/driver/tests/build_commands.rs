@@ -8143,7 +8143,8 @@ fn chapter13_live_blank_worker_waits_for_acceptance_and_survives_rejection() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"blank\"\n");
-    let command = w.command(&["test", "--session", "--timings", "--jitter", "report"]);
+    let mut command = w.command(&["test", "--session", "--timings", "--jitter", "report"]);
+    command.env("PROVERB_JITTER_TIMINGS", "1");
     let (mut child, mut request) = live_session(command, w.0.join("stderr"));
     w.write(
         "src/lib.prvb",
@@ -8176,6 +8177,28 @@ fn chapter13_live_blank_worker_waits_for_acceptance_and_survives_rejection() {
             .iter()
             .any(|s| s["stage"] == "jitter-worker" && s["prestarted"] == true)
     );
+    let worker = stages
+        .iter()
+        .find(|s| s["stage"] == "jitter-worker")
+        .unwrap();
+    assert!(worker["orc_ns"].is_u64() && worker["acquire_ns"].is_u64());
+    let trace = stages
+        .iter()
+        .find(|s| s["stage"] == "jitter-materializations")
+        .unwrap();
+    let loads: Vec<_> = trace["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["origin"] == "lazy")
+        .collect();
+    assert!(!loads.is_empty());
+    for load in loads {
+        assert_eq!(
+            load["object_ns"].as_u64().unwrap() + load["orc_ns"].as_u64().unwrap(),
+            load["total_ns"].as_u64().unwrap()
+        );
+    }
     drop(request);
     assert_eq!(child.wait().unwrap().code(), Some(1));
 }

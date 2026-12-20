@@ -192,7 +192,11 @@ pub unsafe fn worker_main() -> Result<()> {
         log: init.timed.then(Timings::default),
         notify: AtomicBool::new(false),
     });
+    let start = std::time::Instant::now();
     let session = Session::with_runtime(remote.clone(), fatal, Some(abort_guest))?;
+    let ready = wire::Ready {
+        orc: start.elapsed(),
+    };
     // No zombies. The host monitors each child directly through its pidfd.
     if unsafe { libc::signal(libc::SIGCHLD, libc::SIG_IGN) } == libc::SIG_ERR {
         return Err(io::Error::last_os_error().into());
@@ -208,7 +212,7 @@ pub unsafe fn worker_main() -> Result<()> {
     // A blank factory never loads guest objects. Descendants mutate only
     // their own copy of ORC state. Exec, LLVM setup and limits are shared.
     ensure!(init.roots.is_empty(), "factory cannot prelink");
-    wire::send(&mut *remote.socket.lock().unwrap(), &true)?;
+    wire::send(&mut *remote.socket.lock().unwrap(), &ready)?;
     let parent = process::getpid();
     loop {
         let Some((tag, fd)) = receive(&remote)? else {

@@ -115,15 +115,15 @@ impl Starting {
     }
     pub(super) async fn finish(self, prestarted: bool) -> Result<Factory> {
         let mut control = UnixStream::from_std(self.socket)?;
-        ensure!(
-            wire::read::<bool>(&mut control).await?,
-            "worker initialization failed"
-        );
+        let ready: wire::Ready = wire::read(&mut control)
+            .await
+            .context("worker initialization failed")?;
         Ok(Factory {
             launch: self.launch,
             process: self.process,
             control,
             prestarted,
+            orc: ready.orc,
         })
     }
 }
@@ -131,6 +131,7 @@ impl Starting {
 pub(super) struct Factory {
     pub launch: Launch,
     pub prestarted: bool,
+    pub orc: std::time::Duration,
     process: Process,
     control: UnixStream,
 }

@@ -1356,6 +1356,29 @@ the first acquisition consumed the early worker, subsequent revisions
 never launch speculatively again, and AOT never launches it. Compare
 process-tree CPU alongside elapsed time to account for overlap.
 
+The initial factory handshake reports `jitter.worker_orc` measured
+inside the worker. It includes dynamic library loading and ORC session
+setup, and excludes process launch and the following fork. A reused
+factory has no new ORC startup. Split `request.jitter-image` into
+`jitter.acquire` (acquiring the factory, including residual wait for
+readiness) and `jitter.after_acquire` (everything else in that phase,
+including any inherited binding checks or new template setup). Neither
+part should be added to the worker's concurrent timer. Reusing an
+entire image bypasses acquisition and has no such breakdown.
+
+For a separate diagnostic run set `PROVERB_JITTER_TIMINGS=1` in the
+environment of `perf/session.py`. Use `perf/startup.py` on its JSONL
+output to see sums per revision for lazy loads, template promotion
+and prelinking. The `jitter-materializations` record contains individual
+events with function identities and timing fields in nanoseconds.
+On successful lazy calls, object delivery plus ORC linking equals total
+time. Queue, lookup, compiler, codegen and write times are components
+of delivery. The remainder includes request transport, scheduling,
+resolution and import validation. Promotion can overlap guest execution,
+and different tests can run concurrently. Never add event totals to
+the coordinator clock. Omit this variable from latency comparisons
+because tracing increases traffic on each materialization.
+
 ### Diagnosing periodic host slowdowns
 
 Use a separate Linux run when long requests recur at similar time

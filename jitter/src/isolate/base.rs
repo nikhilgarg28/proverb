@@ -62,6 +62,11 @@ pub struct Base {
 pub struct BaseWork {
     /// This acquisition consumed a matching speculative worker.
     pub prestarted: bool,
+    /// Coordinator time inside factory acquisition, including any remaining wait.
+    pub acquire: std::time::Duration,
+    /// Worker-local ORC initialization, possibly concurrent with compilation.
+    /// Only reported on the first acquisition of a new worker.
+    pub orc: Option<std::time::Duration>,
     pub checked: usize,
     pub inherited: usize,
 }
@@ -142,10 +147,14 @@ impl ImageFactory {
         limits: &Limits,
         previous: Option<Base>,
     ) -> Result<(Arc<Image>, bool, BaseWork)> {
+        let start = std::time::Instant::now();
         let (factory, hit) = self.acquire(pool, limits).await?;
+        let acquire = start.elapsed();
         let program = program.into();
         let mut work = BaseWork {
             prestarted: !hit && factory.prestarted,
+            acquire,
+            orc: (!hit).then_some(factory.orc),
             ..Default::default()
         };
         let mut policy = Policy::All;

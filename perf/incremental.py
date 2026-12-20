@@ -112,6 +112,10 @@ def check_timeline(row):
             worker, = records(row, "jitter-worker", 1)
             if worker["prestarted"] != starts:
                 raise RuntimeError(f"unexpected blank worker startup {worker}")
+            if ((worker["orc_ns"] is not None) != starts
+                    or (starts and worker["orc_ns"] < 0)
+                    or not 0 <= worker["acquire_ns"] <= round(phases["jitter-image"] * 1e6)):
+                raise RuntimeError(f"inconsistent worker attribution {worker}")
             required.update(("jitter-service", "jitter-image", "jitter-catalog"))
     elif "aot-reuse" not in phases:
         required.update(("aot-objects", "aot-link"))

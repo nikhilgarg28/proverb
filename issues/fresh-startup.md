@@ -317,3 +317,10 @@ regression. New language features are outside these gates.
   result was 47.55 ms. The wait for the execution image grew. Measure
   factory acquisition separately from template preparation before
   advancing more work into the startup interval.
+- M24 separates worker ORC setup from coordinator acquisition and
+  template preparation. The [measurements](compile-time-log.md#m24--separate-jitter-worker-and-object-timings)
+  show 18.79 ms of ORC setup beginning after 13.50 ms compiler
+  startup. Only 0.58 ms of acquisition remains exposed at the median.
+  Closing the gap needs a shorter combined launch path. An earlier
+  fork during admission and direct native probes did not justify
+  changing scheduling. Detailed materialization tracing is opt-in.

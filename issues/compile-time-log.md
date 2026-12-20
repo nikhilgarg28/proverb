@@ -5316,3 +5316,86 @@ to small. From the preceding control, checking went from 109.83 /
 
 The warm repeat reverses the binary order. The initial warm regression
 did not reproduce at the median. Warm AOT p95 rose in both runs.
+
+### M24 — Separate Jitter worker and object timings
+
+Time ORC initialization in the blank factory and report it once in
+the readiness handshake. Split the coordinator's image interval at
+factory acquisition. The worker clock can overlap compilation. The
+[measurement guide](../perf/README.md#startup-attribution) also describes
+the opt-in per-object trace. Tests check the interval partition and a
+traced rejection followed by successful worker acquisition.
+
+In a separate 40-edit Jitter trace at 10K, the median test loaded
+11 objects. Summed lazy materialization time was 6.54 ms median,
+object delivery 4.93 and linking 1.68. Delivery included 1.54 ms
+native cache lookups, 0.39 queueing, 0.45 codegen and 0.22 writes.
+Promotion took another 2.65 ms overlapping the test. Median total
+child time was 8.47 ms with tracing on. These medians are independent.
+
+Two discarded 80-pair Jitter probes at 10K used the instrumented
+baseline. Launching the factory when library admission finished cut
+median acquisition from 1.04 to 0.08 ms. Startup grew from 13.30 to
+16.43 ms and first result from 47.63 to 49.13 ms. Probing native
+objects directly before shard dispatch cut child time from 7.19 to
+6.78 ms. First result went from 46.92 / 71.39 to 46.34 / 75.62 ms
+median / p95, with an extra probe on misses. Keep the existing
+coalescing and job limits.
+
+Compare d5c34b511 with object tracing off. Release, two jobs on CPUs
+0–3, prepared sysroot, warm OS cache, Gravel, two modules, explicit
+method edits, alternating order within pairs. Repeat 10K with a probe
+on CPU 4. Times are median / p95 ms. Exit is additional time after
+completion, once per session on warm runs.
+
+| Functions | Runner | Run | Edits | Initialization | First result | Completion | Exit |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 100 | AOT | baseline | 8 | 15.32 / 31.27 | 64.20 / 102.34 | 65.69 / 103.95 | 6.43 / 9.63 |
+| 100 | AOT | candidate | 8 | 15.26 / 22.88 | 66.73 / 324.50 | 68.39 / 341.62 | 7.44 / 110.74 |
+| 100 | Jitter | baseline | 8 | 15.24 / 18.36 | 50.78 / 55.97 | 52.23 / 57.20 | 7.56 / 12.65 |
+| 100 | Jitter | candidate | 8 | 13.02 / 16.01 | 49.42 / 53.12 | 50.74 / 54.96 | 7.98 / 12.17 |
+| 10,000 | AOT | baseline | 100 | 13.69 / 18.67 | 67.76 / 101.48 | 69.23 / 130.31 | 7.05 / 11.31 |
+| 10,000 | AOT | candidate | 100 | 14.08 / 20.82 | 67.50 / 101.07 | 68.92 / 102.43 | 6.95 / 11.82 |
+| 10,000 | Jitter | baseline | 100 | 13.25 / 18.35 | 47.09 / 63.30 | 48.65 / 64.46 | 6.50 / 12.64 |
+| 10,000 | Jitter | candidate | 100 | 13.18 / 19.54 | 47.34 / 64.74 | 48.66 / 66.07 | 6.77 / 10.51 |
+| 10,000 | AOT | baseline repeat | 100 | 13.76 / 20.07 | 64.98 / 108.37 | 66.43 / 111.52 | 6.19 / 10.74 |
+| 10,000 | AOT | candidate repeat | 100 | 14.05 / 19.69 | 63.78 / 102.74 | 65.51 / 106.00 | 6.22 / 10.94 |
+| 10,000 | Jitter | baseline repeat | 100 | 13.52 / 23.77 | 46.91 / 95.18 | 48.33 / 99.27 | 6.70 / 37.61 |
+| 10,000 | Jitter | candidate repeat | 100 | 14.20 / 24.25 | 48.17 / 80.02 | 49.67 / 82.21 | 6.60 / 12.32 |
+| 100,000 | AOT | baseline | 8 | 15.05 / 19.35 | 71.49 / 85.15 | 73.08 / 86.59 | 6.16 / 9.31 |
+| 100,000 | AOT | candidate | 8 | 12.96 / 19.74 | 66.47 / 96.91 | 67.69 / 98.04 | 6.78 / 8.58 |
+| 100,000 | Jitter | baseline | 8 | 15.95 / 21.20 | 51.62 / 66.38 | 52.64 / 67.69 | 7.87 / 9.83 |
+| 100,000 | Jitter | candidate | 8 | 15.35 / 18.00 | 51.72 / 408.76 | 54.23 / 418.00 | 6.85 / 60.12 |
+| 100 | AOT | baseline warm | 30 | — | 34.21 / 335.93 | 35.41 / 343.04 | 12.12 |
+| 100 | AOT | candidate warm | 30 | — | 33.90 / 42.30 | 35.13 / 44.84 | 11.64 |
+| 100 | Jitter | baseline warm | 30 | — | 7.63 / 11.30 | 8.85 / 12.37 | 18.16 |
+| 100 | Jitter | candidate warm | 30 | — | 7.46 / 15.32 | 8.51 / 15.38 | 12.40 |
+| 10,000 | AOT | baseline warm | 30 | — | 40.15 / 51.79 | 41.45 / 53.58 | 227.68 |
+| 10,000 | AOT | candidate warm | 30 | — | 41.39 / 168.35 | 43.05 / 213.32 | 189.66 |
+| 10,000 | Jitter | baseline warm | 30 | — | 8.58 / 13.45 | 9.68 / 14.88 | 225.51 |
+| 10,000 | Jitter | candidate warm | 30 | — | 8.91 / 11.26 | 9.94 / 12.22 | 342.74 |
+
+Across 200 pairs at 10K Jitter worker ORC startup took 18.79 / 26.81
+ms concurrent with 18.17 / 32.21 ms of production and test loading
+and checking. The coordinator spent 0.58 / 6.20 ms acquiring the
+factory and 0.87 / 1.50 ms in the rest of image preparation. The
+entire image phase took 1.67 / 7.75 ms. Quantiles need not sum.
+Children took 7.32 / 11.31 ms. Initialization took 13.50 / 20.49 ms
+before the first worker launch. Starting LLVM after initialization
+leaves little scope for compiler-only changes to reach 30 ms.
+
+AOT first result went from 66.67 / 108.37 to 65.33 / 102.74 ms,
+Jitter from 46.91 / 90.97 to 47.78 / 71.80. Paired median differences
+were −1.06 and +0.60 ms respectively. Through exit was 74.59 / 136.11
+to 74.05 / 123.11 and 55.03 / 138.71 to 56.00 / 88.68 ms. Reported
+process-tree CPU went from 98.62 / 181.74 to 96.59 / 144.58 and
+96.13 / 159.93 to 95.97 / 136.27 ms. The 409 ms Jitter sample at
+100K included 165 ms in children and 99 ms in test checking. The
+worst warm AOT sample spent 117 ms loading production. Keep tails
+and the Jitter median increase open.
+
+Six alternating cold pairs gave 1829 to 1757 ms AOT and 1642 to
+1607 Jitter, CPU 2827 to 2696 and 2595 to 2590 ms respectively.
+Storage limited xtask to small. From the preceding control, checking
+went from 125.17 / 111.43 to 103.58 / 110.47 ms serial / parallel,
+erasure from 3.30 / 2.41 to 5.42 / 3.40 ms. No change to either pass.
