@@ -8617,7 +8617,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 head.span(),
                 "this loop needs an iterator or a value that converts into one",
             )
-            .help("implement `std::iter::Iterator` or `std::iter::Consume` for the loop head"),
+            .help("implement `std::iter::Iterator` or `std::iter::IntoIterator` for the loop head"),
         );
         Some(self.error_ty())
     }
