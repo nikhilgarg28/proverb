@@ -1185,6 +1185,15 @@ after startup, outside_ms is the residual. Cache runtime_ns and open_ns
 are one-time costs inside the request. A lazy database can open shards
 during later reads. Never add those timers to the coordinator phases.
 
+On a pinned first edit with at least two jobs, the test frontend can
+start after production loading. Its `sibling-load` record gives
+`start_ns` and `end_ns` on the request clock. `overlap_ns` counts
+the portion hidden by production checking. The coordinator charges
+that portion to `production-check` alone. `test-graph` and `test-load`
+show only the remaining tail, possibly zero. Individual frontend
+stage timers and cache requests still cover the full work. A single
+job or an ordinary disk request uses serial target ordering.
+
 For Gravel, response_ns includes queueing and any lazy shard work
 inside get_key or get_many. decode_ns covers envelope checks and
 conversion to owned bytes. Both are included in read_ns. payload_bytes

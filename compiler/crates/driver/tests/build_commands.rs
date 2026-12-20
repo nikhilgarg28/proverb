@@ -6791,6 +6791,30 @@ fn chapter13_kv_source_revision_pins_the_module_set_and_checks_new_edges() {
             serde_json::json!({"base":0,"snapshot":snapshot,"path":"src/math.prvb","start":start,"end":start+5,"text":value})
         )
     };
+    // The same proof fails in production and in tests. The speculative
+    // frontend must never report it twice or publish a runnable revision.
+    // Check recovery in the same process against the unedited disk source.
+    let rejected = |jobs: &str| {
+        let mut command = w.command(&["test", "--session", "--timings", "-j", jobs]);
+        command.env("PROVERB_KV_DIR", w.0.join("db"));
+        let (mut child, mut request) = live_requests(command, w.0.join("stderr"));
+        let (events, done) = request(&edit(id, "prove!(false) by compute; next()"));
+        assert_eq!(done["success"], false);
+        assert!(done.get("snapshot").is_none());
+        assert_eq!(events.len(), 1, "{events:?}");
+        assert_eq!(events[0]["code"], "P0312");
+        let (recovered, _) = request("run");
+        assert!(
+            recovered
+                .iter()
+                .any(|e| e["event"] == "finished" && e["code"] == 4),
+            "{recovered:?}"
+        );
+        drop(request);
+        child.wait().unwrap();
+        events
+    };
+    assert_eq!(rejected("1"), rejected("2"));
     // An unrelated disk write must never enter an explicitly pinned input.
     w.write(
         "src/lib.prvb",

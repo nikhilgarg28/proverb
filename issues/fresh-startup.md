@@ -301,3 +301,8 @@ regression. New language features are outside these gates.
   both targets by 0.69 ms AOT and 0.75 ms Jitter. The [results](compile-time-log.md#m28--measure-implementation-goals-without-cloning-their-types)
   include the higher AOT p95 and cold build costs. The remaining
   primitive obligations still require checking in both targets.
+- M28 overlaps production checking with the sibling test frontend on
+  a pinned revision. The [300 pairs](compile-time-log.md#m28--pipeline-the-test-frontend-behind-production-loading)
+  saved 3.15 ms AOT and 1.99 ms Jitter in median paired differences.
+  Jitter p95 rose. Keep the tail and the 100K read budget open.
+  Production and test still check and erase their own reduced programs.

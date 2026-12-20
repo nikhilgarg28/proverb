@@ -87,6 +87,13 @@ def check_timeline(row):
     for field in ("open_ns", "runtime_ns"):
         if (field in row["cache"]) != starts:
             raise RuntimeError(f"unexpected cache startup field {field}")
+    # Only the pinned first edit can pipeline the test frontend. Never
+    # require a particular scheduler interleaving or a minimum wall saving.
+    fork = row["fresh"] and row["sample"] and row.get("ranges") and row["jobs"] > 1
+    for lane in records(row, "sibling-load", int(bool(fork))):
+        span = lane["end_ns"] - lane["start_ns"]
+        if not 0 <= lane["overlap_ns"] <= span:
+            raise RuntimeError(f"invalid sibling frontend interval {lane}")
     phases = row["phases_ms"]
     required = {"request", "manifest", "production-load", "test-load",
                 "test-check", "children", "runner-finish", "report", "cleanup", "summary"}

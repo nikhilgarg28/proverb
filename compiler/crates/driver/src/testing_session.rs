@@ -217,6 +217,13 @@ impl<'lib> Session<'lib> {
         self.targets.retain(|key, _| active.contains(key));
     }
 
+    /// A pinned request is always the first request. Seed the sibling from
+    /// the completed production frontend, then give one worker sole ownership.
+    pub(super) fn take_frontend(&mut self, options: &Options) -> pipeline::FrontendSession {
+        debug_assert!(self.modules.pinned());
+        std::mem::take(&mut self.target(options).frontend)
+    }
+
     pub(super) fn target(&mut self, options: &Options) -> &mut Target<'lib> {
         let make = || Target {
             frontend: Default::default(),

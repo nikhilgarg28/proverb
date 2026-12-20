@@ -659,6 +659,44 @@ fn finish(options: &Options, timings: &Timings, result: Result<bool>) -> ExitCod
     }
 }
 
+/// The test frontend needs production's portable type candidates and
+/// archive pages, but no result from verification. Split the job budget
+/// until both lanes finish. Only production can publish during this window.
+fn overlap(
+    production: &Options,
+    target: &Options,
+    timings: &mut Timings,
+    verify: impl FnOnce(&Options, &mut Timings) -> Result<()>,
+    load: impl FnOnce(&Options, &mut Timings) -> Result<pipeline::Loaded> + Send,
+) -> Result<Option<pipeline::Loaded>> {
+    let workers = proverb_work::workers(production.threads);
+    let mut test = target.clone();
+    test.threads = workers / 2;
+    let mut prod = production.clone();
+    prod.threads = workers - test.threads;
+    let mut work = timings.sibling();
+    thread::scope(|scope| {
+        let worker = thread::Builder::new()
+            .stack_size(8 << 20)
+            .spawn_scoped(scope, move || {
+                work.mark("start");
+                let outcome = pipeline::Diagnostics::collect(|| load(&test, &mut work));
+                work.mark("test-load");
+                (outcome, work)
+            });
+        let Ok(worker) = worker else {
+            verify(production, timings)?;
+            return Ok(None);
+        };
+        let production = verify(&prod, timings);
+        let ((outcome, diagnostics), work) = worker.join().expect("test frontend panicked");
+        production?;
+        timings.join_sibling(work);
+        diagnostics.publish();
+        outcome.map(Some)
+    })
+}
+
 fn run(
     options: &Options,
     flags: &HarnessOptions,
@@ -708,6 +746,7 @@ fn run(
     let mut growth = multiple.then(proverb_core::generics::chapter13::GrowthSession::default);
     let library = (live.is_none() && multiple).then(std::cell::OnceCell::new);
     timings.mark("manifest");
+    let mut sibling = None;
     if !production.is_empty() {
         let graph = PackageGraph::load(&production, &resolution)?;
         timings.mark("production-graph");
@@ -726,20 +765,69 @@ fn run(
                 growth.as_mut(),
             )?;
             timings.mark("production-load");
-            check(
-                &mut loaded.core,
-                &loaded.metadata,
-                config,
-                timings,
-                live.as_deref_mut(),
-                library.as_ref(),
-                flags,
-            )?;
-            timings.mark("production-check");
+            // Only a first, pinned revision has one immutable source and
+            // exactly one sibling. Keep ordinary, serial and audit paths intact.
+            let fork = live
+                .as_deref_mut()
+                .filter(|s| {
+                    s.modules.pinned()
+                        && proverb_work::workers(config.threads) > 1
+                        && !config.verify_incremental
+                        && !config.types
+                        && !config.core
+                        && config.trust_report.is_none()
+                        && std::env::var_os("PROVERB_WIDE_READS").is_none()
+                })
+                .map(|s| s.take_frontend(&targets[0]));
+            let mut verify = |options: &Options, timings: &mut Timings| {
+                check(
+                    &mut loaded.core,
+                    &loaded.metadata,
+                    options,
+                    timings,
+                    live.as_deref_mut(),
+                    library.as_ref(),
+                    flags,
+                )?;
+                timings.mark("production-check");
+                Ok::<_, Failure>(())
+            };
+            if let Some(mut frontend) = fork {
+                let target = &targets[0];
+                let result = overlap(config, target, timings, verify, |test, work| {
+                    let graph = PackageGraph::load(std::slice::from_ref(test), &resolution)?;
+                    work.mark("test-graph");
+                    pipeline::load_in(
+                        test,
+                        work,
+                        &mut inputs,
+                        Some(PackageInput {
+                            resolution: &resolution,
+                            graph: &graph,
+                            root: 0,
+                        }),
+                        Some((flags, &mut frontend)),
+                        growth.as_mut(),
+                        pipeline::Consumer::TestRunner,
+                    )
+                });
+                let session = live.as_deref_mut().unwrap();
+                if result.is_err() {
+                    // A rejected speculative request cannot seed a later edit.
+                    session.modules.finish(true);
+                } else {
+                    session.target(target).frontend = frontend;
+                }
+                sibling = result?;
+            } else {
+                verify(config, timings)?;
+            }
         }
     }
     let mut pending = Vec::new();
-    if !targets.is_empty() {
+    if let Some(loaded) = sibling {
+        pending.push((loaded, targets.pop().unwrap(), directories.pop().unwrap()));
+    } else if !targets.is_empty() {
         let graph = PackageGraph::load(&targets, &resolution)?;
         timings.mark("test-graph");
         for (root, (config, directory)) in targets.into_iter().zip(directories).enumerate() {

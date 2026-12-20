@@ -180,14 +180,45 @@ impl Metadata {
     }
 }
 
+// The test frontend can finish before production verification. Only its
+// coordinator renders diagnostics. Keep them private until production accepts.
+#[derive(Default)]
+pub(super) struct Diagnostics(Vec<(bool, String)>);
+thread_local! {
+    static PENDING: std::cell::RefCell<Option<Diagnostics>> = const { std::cell::RefCell::new(None) };
+}
+impl Diagnostics {
+    pub(super) fn collect<T>(f: impl FnOnce() -> T) -> (T, Self) {
+        assert!(PENDING.replace(Some(Self::default())).is_none());
+        (f(), PENDING.take().unwrap())
+    }
+    pub(super) fn publish(self) {
+        for (json, message) in self.0 {
+            emit(json, message);
+        }
+    }
+}
+
+pub(super) fn emit(json: bool, message: String) {
+    PENDING.with_borrow_mut(|pending| {
+        if let Some(lines) = pending {
+            lines.0.push((json, message));
+        } else if json {
+            println!("{message}");
+        } else {
+            eprintln!("{message}");
+        }
+    });
+}
+
 pub fn diagnostic(file: &SourceFile, d: &Diagnostic, json: bool) {
     let source = file
         .text
         .diagnostic_source(&file.path, file.expansion.as_ref());
     if json {
-        println!("{}", proverb_syntax::render_json(&source, d));
+        emit(true, proverb_syntax::render_json(&source, d));
     } else {
-        eprintln!("{}", proverb_syntax::render_text(&source, d));
+        emit(false, proverb_syntax::render_text(&source, d));
     }
 }
 pub(crate) fn report_source(
@@ -199,9 +230,9 @@ pub(crate) fn report_source(
     let f = &resolved.world.files[file];
     let source = f.source();
     if json {
-        println!("{}", proverb_syntax::render_json(&source, d));
+        emit(true, proverb_syntax::render_json(&source, d));
     } else {
-        eprintln!("{}", proverb_syntax::render_text(&source, d));
+        emit(false, proverb_syntax::render_text(&source, d));
     }
 }
 /// Declaration-only products. Body checking and erasure still receive
@@ -437,16 +468,18 @@ struct ManifestSources {
 }
 
 /// Raw parses have no target configuration, ordinals or generated wrappers.
+/// During a pinned edit the test frontend consults the source archive while
+/// production publishes its base. Never hold this lock across a worker join.
 /// Keep only the most recent text per path visited in the current request.
 #[derive(Default, Clone)]
-pub(super) struct ModuleParses(std::rc::Rc<std::cell::RefCell<ModuleInputs>>);
+pub(super) struct ModuleParses(std::sync::Arc<std::sync::Mutex<ModuleInputs>>);
 #[derive(Default)]
 struct ModuleInputs {
     archives: Vec<(
         std::sync::Arc<crate::restart::archive::Archive>,
         Vec<proverb_syntax::SourceText>,
     )>,
-    pinned: Option<std::rc::Rc<SourceEdit>>,
+    pinned: Option<std::sync::Arc<SourceEdit>>,
     base: Option<String>,
     modules: std::collections::BTreeMap<PathBuf, RawModule>,
     // Set only for the current request. The next plain run reloads disk.
@@ -472,15 +505,15 @@ struct RawModule {
 }
 impl ModuleParses {
     pub(super) fn measure(&self, timings: &mut Timings) {
-        for (archive, sources) in self.0.borrow_mut().archives.drain(..) {
+        for (archive, sources) in self.0.lock().unwrap().archives.drain(..) {
             timings.stages.push(serde_json::json!({"stage":"snapshot-source","ms":0.0,"read_bytes":archive.bytes_read(),"total_bytes":archive.len,"flattened":sources.iter().filter(|s|s.physical_loaded()).count()}));
         }
     }
     pub(super) fn pinned(&self) -> bool {
-        self.0.borrow().pinned.is_some()
+        self.0.lock().unwrap().pinned.is_some()
     }
     pub(super) fn published(&self, id: Option<String>, test: bool) {
-        let mut state = self.0.borrow_mut();
+        let mut state = self.0.lock().unwrap();
         if !test || state.base == id {
             state.base = id;
         } else {
@@ -488,17 +521,17 @@ impl ModuleParses {
         }
     }
     pub(super) fn snapshot(&self) -> Option<String> {
-        self.0.borrow().base.clone()
+        self.0.lock().unwrap().base.clone()
     }
     pub(super) fn replace(&self, mut edit: SourceEdit) -> Option<()> {
         let path = edit.path.canonicalize().ok()?;
-        let mut state = self.0.borrow_mut();
+        let mut state = self.0.lock().unwrap();
         if let Some(id) = &edit.snapshot {
             if edit.base != 0 || blake3::Hash::from_hex(id).is_err() {
                 return None;
             }
             edit.path = path;
-            state.pinned = Some(std::rc::Rc::new(edit));
+            state.pinned = Some(std::sync::Arc::new(edit));
             return Some(());
         }
         let old = state.modules.get(&path)?;
@@ -519,7 +552,7 @@ impl ModuleParses {
     }
 
     fn source(&self, file: &Path) -> std::io::Result<proverb_syntax::SourceText> {
-        let state = self.0.borrow();
+        let state = self.0.lock().unwrap();
         if let Some((path, text)) = &state.edit
             && file == path
         {
@@ -534,7 +567,7 @@ impl ModuleParses {
     }
 
     pub(super) fn finish(&self, discard: bool) {
-        let mut state = self.0.borrow_mut();
+        let mut state = self.0.lock().unwrap();
         state.edit = None;
         state.base = None;
         state.pinned = None;
@@ -549,7 +582,7 @@ impl ModuleParses {
         text: &proverb_syntax::SourceText,
         splices: &mut usize,
     ) -> (proverb_syntax::Parsed, bool) {
-        let mut state = self.0.borrow_mut();
+        let mut state = self.0.lock().unwrap();
         let modules = &mut state.modules;
         let mut old = modules.get_mut(file).filter(|m| !m.partial);
         if let Some(previous) = &mut old
@@ -738,7 +771,7 @@ fn read_manifest_sources(
     protected.extend(inputs.iter().cloned());
     let pinned = live
         .as_ref()
-        .and_then(|s| s.modules.0.borrow().pinned.clone());
+        .and_then(|s| s.modules.0.lock().unwrap().pinned.clone());
     let mut projections = 0;
     let mut external = (0, 0);
     if let Some(state) = &mut live {
@@ -775,7 +808,8 @@ fn read_manifest_sources(
             })
             .and_then(|(c, consumer)| Some((c.component_key(options, consumer)?, c)));
         let sibling = raw.as_ref().and_then(|r| {
-            r.0.borrow()
+            r.0.lock()
+                .unwrap()
                 .archives
                 .first()
                 .map(|(archive, _)| archive.clone())
@@ -824,7 +858,7 @@ fn read_manifest_sources(
                     {
                         work = Some((slice.omitted, slice.restored, record.clone(), slice.lookups,slice.name_probes,slice.available,slice.decoded));
                         if let Some(raw) = &raw {
-                            let mut state = raw.0.borrow_mut();
+                            let mut state = raw.0.lock().unwrap();
                             if pinned.is_some() {
                                 state.archives.push((record,slice.files.values().map(|(t,_)|t.clone()).collect()));
                             }
@@ -1506,13 +1540,13 @@ pub fn load_in(
         c.pending_components = None;
     }
     if !warnings.is_empty() && !options.json {
-        eprintln!("{}", crate::warning_count(warnings.len()));
+        emit(false, crate::warning_count(warnings.len()));
     }
     if checked.errors() > 0 {
         return Err(Failure::reported());
     }
     if options.deny_warnings && !warnings.is_empty() {
-        eprintln!("{}", crate::denied_warnings(warnings.len()));
+        emit(false, crate::denied_warnings(warnings.len()));
         return Err(Failure::reported());
     }
     if let Some(c) = &mut cache
