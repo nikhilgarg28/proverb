@@ -2160,10 +2160,40 @@ pub(crate) fn lower_thunk(
         .into_iter()
         .find(|(name, _)| *name == member)
         .ok_or_else(|| unsupported("a member its trait does not declare"))?;
+    let s = trait_subst(cx, r#trait, &inst.types)?;
+    // Tables have a fixed shape even for receivers that cannot call a
+    // particular default. Do not instantiate its body (or its dictionaries)
+    // when a closed receiver requirement has no implementation.
+    let decl = trait_decl(cx, r#trait)?;
+    if let Some(g) = c::kernel::lookup(&decl.defaults, member)
+        && let Some(default) = cx.signature(g)
+        && let Some(receiver) = default.type_params.first()
+        && receiver.bounds.iter().skip(1).any(|b| {
+            let b = bound_at(cx, b, &s);
+            !b.args.iter().any(mentions_param)
+                && cx.impl_at(&inst.types[0], &b.r#trait, &b.args).is_none()
+        })
+    {
+        let RTy::FnPtr(inputs, output) = thunk_abi(cx, sig)? else {
+            unreachable!()
+        };
+        let mut fx = Fx::new(cx, s);
+        let params = inputs
+            .into_iter()
+            .enumerate()
+            .map(|(i, (mode, ty))| Param {
+                local: fx.new_local(&format!("arg{i}"), ty),
+                mode,
+            })
+            .collect();
+        let result = fx.type_id(*output);
+        let body = fx.emit(Stmt::Abort);
+        let name = format!("{}<thunk>", instance_name(inst));
+        return Ok(fx.finish(name, crate::Linkage::Internal, params, result, Some(body)));
+    }
     if !sig.type_params.is_empty() {
         return lower_generic_thunk(cx, inst, r#trait, m, sig);
     }
-    let s = trait_subst(cx, r#trait, &inst.types)?;
     let mut fx = Fx::new(cx, s.clone());
     let closed = close_sig(cx, sig, &s);
     let target = c::Target {
@@ -2279,7 +2309,35 @@ fn lower_generic_thunk(
 ) -> Result<Lowered> {
     let s = trait_subst(cx, r#trait, &inst.types)?;
     let mut fx = Fx::new(cx, s.clone());
-    let closed = close_sig(cx, sig, &s);
+    let own: Vec<Ty> = sig
+        .type_params
+        .iter()
+        .map(|p| Ty::Param {
+            name: p.name.clone(),
+        })
+        .collect();
+    // The table uses the member ABI. An override can spell a projected
+    // argument or result concretely, so adapt its actual representation.
+    let target = c::Target {
+        callee: Callee::Member {
+            r#trait: r#trait.to_string(),
+            args: inst.types.clone(),
+            m: m.to_string(),
+            indices: vec![],
+        },
+        types: own,
+        indices: vec![],
+    };
+    let Some((g, types, closed)) = fx.target(&target)? else {
+        return Err(unsupported(
+            "a runtime member implemented by a logical function",
+        ));
+    };
+    let call = c::Target {
+        callee: Callee::Fn { g },
+        types,
+        indices: vec![],
+    };
     let mut params = vec![];
     let mut records = FxMap::default();
     let mut tables = vec![];
@@ -2372,33 +2430,6 @@ fn lower_generic_thunk(
     for (x, b) in binds {
         fx.names.insert(x, b);
     }
-    let own: Vec<Ty> = sig
-        .type_params
-        .iter()
-        .map(|p| Ty::Param {
-            name: p.name.clone(),
-        })
-        .collect();
-    let target = c::Target {
-        callee: Callee::Member {
-            r#trait: r#trait.to_string(),
-            args: inst.types.clone(),
-            m: m.to_string(),
-            indices: vec![],
-        },
-        types: own,
-        indices: vec![],
-    };
-    let Some((g, types, _)) = fx.target(&target)? else {
-        return Err(unsupported(
-            "a runtime member implemented by a logical function",
-        ));
-    };
-    let call = c::Target {
-        callee: Callee::Fn { g },
-        types,
-        indices: vec![],
-    };
     let args: Vec<CArg> = sig
         .params
         .iter()

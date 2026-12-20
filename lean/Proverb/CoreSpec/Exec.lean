@@ -39,6 +39,7 @@ deriving instance BEq for Hold
 (`Logic.hasType`, `Logic.conv`, `Logic.convTy`, and the predicates of
 `Decls`). -/
 structure Oracle (Tm LT : Type) where
+  memberBounds : Target Tm LT → Bool := fun _ => true
   /-- Whether an instantiated logical component is a proof. -/
   proofType : List (String × LT) → LT → Bool
   hasType : List (String × LT) → Tm → LT → Bool
@@ -455,6 +456,7 @@ def closedGives (S : State Tm LT) (closed : List String) (args : List (LArg Tm L
 def instantiate (L : List (String × LT)) (typeParams : List (TyParam Tm LT))
     (generic : List (String × LT)) (f : Target Tm LT) : Chk (Inst Tm LT) := do
   need (f.types.length == typeParams.length) (err "core.check.call" "the number of type arguments differs")
+  need (O.memberBounds f) (err "core.check.trait" "the receiver does not meet the member bounds")
   let types := (typeParams.map TyParam.name).zip f.types
   let σ ← indices K O L { types, params := typeParams } f.indices generic
   need ((typeParams.zip f.types).all fun e => e.1.bounds.all fun b => O.implements e.2 (K.substBound σ b))
