@@ -111,10 +111,10 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
         needs(&Heap, alloc: &mut A)
         gives(
             @(
-                match r {
+                match snap!(r) {
                     Ok(_) => Self::elems(snap!(final!(self)))
                         === append(Self::elems(snap!(self)), List::Cons(snap!(x), List::Nil)),
-                    Err(y) => snap!(y) === snap!(x)
+                    Err(y) => y === snap!(x)
                         && Self::elems(snap!(final!(self))) === Self::elems(snap!(self)),
                 }
             ),
@@ -140,9 +140,9 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
     fn pop(&mut self) -> (r: Option<T>)
         gives(
             @(
-                match r {
+                match snap!(r) {
                     Some(x) => Self::elems(snap!(self))
-                        === append(Self::elems(snap!(final!(self))), List::Cons(snap!(x), List::Nil)),
+                        === append(Self::elems(snap!(final!(self))), List::Cons(x, List::Nil)),
                     None => Self::elems(snap!(self)) === List::Nil
                         && Self::elems(snap!(final!(self))) === List::Nil,
                 }
@@ -209,7 +209,7 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
             Some(s) => s,
             None => return false,
         };
-        let (a, n, block) = match alloc.alloc(size, align_of<T>()) {
+        let (a, n, block, h) = match alloc.alloc(size, align_of<T>()) {
             Some(got) => got,
             None => return false,
         };

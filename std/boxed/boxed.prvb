@@ -25,9 +25,9 @@ impl<T: ?Discard, A: Allocator> Box<T, A> {
         needs(&Heap, alloc: &mut A)
         gives(
             @(
-                match r {
-                    Ok(b) => Self::value(snap!(b)) === snap!(x),
-                    Err(y) => snap!(y) === snap!(x),
+                match snap!(r) {
+                    Ok(b) => Self::value(b) === snap!(x),
+                    Err(y) => y === snap!(x),
                 }
             ),
         );

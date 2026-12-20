@@ -3779,6 +3779,7 @@ impl Types<'_> {
             // a binder of the logic is solved with the binders around it
             // as locals (`elab.hole`).
             let Some(id) = s.next_id else {
+                eprintln!("PDBG bt {}", std::backtrace::Backtrace::force_capture());
                 return unsupported(node, "a proof left to find here");
             };
             if !callee.is_empty()
@@ -4230,12 +4231,13 @@ impl Types<'_> {
     }
 
     /// The place `e` is a field path from a binder of the logic, whose
-    /// value is a model already.
+    /// value is a model already; a tuple's component bound here is a
+    /// snapshot (`types.tuple.dependent`).
     fn rooted_in_binder(&self, e: &t::Expr, s: &Scope) -> bool {
         match &e.kind {
             t::ExprKind::Use { place, .. } => self.rooted_in_binder(place, s),
             t::ExprKind::Field { base, .. } => self.rooted_in_binder(base, s),
-            t::ExprKind::Local(x) => s.binders.contains(&Some(*x)),
+            t::ExprKind::Local(x) => s.binders.contains(&Some(*x)) && !s.is_component(*x),
             _ => false,
         }
     }

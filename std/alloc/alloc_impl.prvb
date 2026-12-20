@@ -18,16 +18,13 @@ impl Allocator for System {
     // PENDING (RFC 0090): `aligned_alloc` gives a `Fresh` block whose
     // origin is `System::id()` (a trusted C declaration, which needs RFC 0090
     // accepted), and `Heap::adopt` turns it into `Bytes`.
-    fn alloc(&mut self, size: usize, align: usize) -> (r: Option<(a: Loc, n: Nat, raw: Raw<a, n>)>)
+    fn alloc(&mut self, size: usize, align: usize) -> Option<(
+        a: Loc,
+        n: Nat,
+        raw: Raw<a, n>,
+        h: @(n === size && aligned(a, align) && raw.bytes.origin() === Self::id()),
+    )>
         needs(&Heap, @(size > 0 && is_pow2(align)))
-        gives(
-            @(
-                match r {
-                    Some((a, n, raw)) => n === size && aligned(a, align) && raw.bytes.origin() === Self::id(),
-                    None => true,
-                }
-            ),
-        )
     { .. }
 
     // PENDING (RFC 0090): `Heap::release` gives back the `Fresh`, and C's
@@ -48,19 +45,28 @@ impl Allocator for Global {
         System::id()
     }
 
-    fn alloc(&mut self, size: usize, align: usize) -> (r: Option<(a: Loc, n: Nat, raw: Raw<a, n>)>)
+    fn alloc(&mut self, size: usize, align: usize) -> Option<(
+        a: Loc,
+        n: Nat,
+        raw: Raw<a, n>,
+        h: @(n === size && aligned(a, align) && raw.bytes.origin() === Self::id()),
+    )>
         needs(&Heap, @(size > 0 && is_pow2(align)))
-        gives(
-            @(
-                match r {
-                    Some((a, n, raw)) => n === size && aligned(a, align) && raw.bytes.origin() === Self::id(),
-                    None => true,
-                }
-            ),
-        )
     {
         let mut sys = System {};
-        sys.alloc(size, align)
+        match sys.alloc(size, align) {
+            // `Global::id()` is `System::id()`
+            Some((a, n, raw, h)) => {
+                let got: (
+                    a: Loc,
+                    n: Nat,
+                    raw: Raw<a, n>,
+                    h: @(n === size && aligned(a, align) && raw.bytes.origin() === Self::id()),
+                ) = (a, n, raw, _);
+                Some(got)
+            }
+            None => None,
+        }
     }
 
     fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>) needs(@(raw.bytes.origin() === Self::id())) {
