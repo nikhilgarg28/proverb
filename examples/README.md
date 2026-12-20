@@ -1,5 +1,11 @@
 # Examples
 
+[iterators](iterators/src/lib.prvb) implements lazy `Take` and `Map` in Proverb.
+The example supplies its own `map` and `wrapping_sum` methods. It uses a named
+`Scale` mapper on `u32` and the standard iterator stepping and counting methods.
+Run `proverb test --manifest-path examples/iterators/Proverb.toml` from the
+repository root. Add `--release` for the optimized build.
+
 [code-organization](code-organization/) is a runnable manifest package. Its
 library re-exports a type from a private file module, groups unit tests under
 an inline `#[cfg(test)]` module and has a separate integration-test crate.
