@@ -123,6 +123,22 @@ pub struct Request {
 }
 
 type Result<T> = std::result::Result<T, String>;
+
+/// The inductive types admitted just before definition `k`, or after the
+/// last when `k` is the number of definitions (`core.syntax.decls`).
+pub fn inductives_at(inductives: &[Inductive], k: usize) -> impl Iterator<Item = &Inductive> {
+    inductives
+        .iter()
+        .filter(move |i| i.after.unwrap_or(0) as usize == k)
+}
+
+/// Each inductive type is admitted after no more than the `n` definitions
+/// there are; those admitted at the same point come in list order.
+pub fn in_admission_order(inductives: &[Inductive], n: usize) -> bool {
+    inductives
+        .iter()
+        .all(|i| i.after.unwrap_or(0) as usize <= n)
+}
 use proverb_store::terms::{Id, Layer, List, Store, Sym, View};
 
 /// A constant's name: its interned symbol, compared by number, and its
@@ -2729,10 +2745,29 @@ fn whnf_opaque_id(k: &mut Kernel, context: &mut Context, term: Id) -> Result<Id>
 /// Check the entire environment and final judgement. Used for comparison;
 /// compiler integration retains the environment and checked judgement instead.
 pub fn check(request: &Request) -> Result<()> {
-    let mut env = CheckedLogicEnv::with_inductives(&request.inductives, vec![])?;
+    let n = request.definitions.len();
+    if !in_admission_order(&request.inductives, n) {
+        return Err("an inductive is admitted after more definitions than there are".into());
+    }
+    let at = |k: usize| {
+        inductives_at(&request.inductives, k)
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let mut env = CheckedLogicEnv::with_inductives(&at(0), vec![])?;
     env.reserve(&request.reserved);
-    for d in &request.definitions {
+    for (k, d) in request.definitions.iter().enumerate() {
+        if k > 0 {
+            for i in at(k) {
+                env.admit_inductive(i)?;
+            }
+        }
         env.admit(d.clone())?;
+    }
+    if n > 0 {
+        for i in at(n) {
+            env.admit_inductive(i)?;
+        }
     }
     env.check(request.term.clone(), request.r#type.clone())
         .map(|_| ())
@@ -3228,6 +3263,7 @@ mod take_tests {
     fn a_previously_seen_constructor_can_become_reserved() {
         let name = "Marker".to_string();
         let marker = Inductive {
+            after: None,
             name: name.clone(),
             params: 0,
             r#type: Term::Sort { level: 1 },

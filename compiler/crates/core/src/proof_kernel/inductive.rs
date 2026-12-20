@@ -38,6 +38,12 @@ pub struct Inductive {
     pub params: u32,
     pub r#type: Term,
     pub ctors: Vec<Ctor>,
+    /// Admitted once the program's first `after` definitions are, so that
+    /// its constructors may name them; absent, before every definition
+    /// (`core.syntax.decls`). Those admitted at the same point are admitted
+    /// in list order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<u32>,
 }
 
 /// An admitted inductive type and the auxiliary types of its block.
@@ -827,6 +833,7 @@ mod tests {
     #[test]
     fn a_structure_is_admitted() {
         let pair = Inductive {
+            after: None,
             name: "Pair".into(),
             params: 0,
             r#type: Term::Sort { level: 1 },
@@ -847,6 +854,7 @@ mod tests {
     #[test]
     fn a_nested_occurrence_is_admitted_after_the_other_type() {
         let rose = Inductive {
+            after: None,
             name: "Rose".into(),
             params: 0,
             r#type: Term::Sort { level: 1 },

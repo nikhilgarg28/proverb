@@ -1,0 +1,94 @@
+// Corps (RFC 0082 `corp.trait`): a Corp owns the blocks born into it and
+// hands out the stakes in them as Shares at its own asset. Its books say
+// which states its blocks may be in, given the stakes it has handed out.
+// The global invariant, proved once in the Lean model
+// (`lean/Proverb/Machine/Corp.lean`), is that every Corp's books hold of
+// its blocks and of the join of the stakes of its live Shares.
+
+use foundation::bytes::{Addr, Block, fresh_bytes, upd};
+use foundation::logical::Nat;
+use foundation::marker::{Copy, Logical};
+use foundation::option::Option;
+use foundation::perm::Charter;
+use foundation::typed::{Loc, Mem, Rec};
+
+// A Corp's view of memory: its own blocks and their records, nothing of
+// any other Corp's, so its books cannot depend on another Corp's blocks.
+#[derive(Logical, Copy)]
+pub struct View { pub blocks: Nat -> Option<Block>, pub recs: Loc -> Option<Rec> }
+
+// The view the Corp with tag `t` has of `m`.
+pub logic fn view(m: Mem, t: Nat) -> View {
+    View {
+        blocks: |i: Nat| if decide!((m.tags)(i) === t) { (m.raw.blocks)(i) } else { Option::None },
+        recs: |a: Loc| if decide!((m.tags)(a.addr.blk) === t) { (m.recs)(a) } else { Option::None },
+    }
+}
+
+// The view of a Corp with no blocks.
+pub logic fn nothing() -> View {
+    View { blocks: |_i: Nat| Option::None, recs: |_a: Loc| Option::None }
+}
+
+// `v` with a fresh block of `n` bytes aligned to `al` at index `i`.
+pub logic fn put_fresh(v: View, i: Nat, n: Nat, al: Nat) -> View {
+    View {
+        blocks: upd(v.blocks, i, Option::Some(Block { size: n, align: al, live: true, bytes: fresh_bytes() })),
+        recs: v.recs,
+    }
+}
+
+// `v` without block `i` and its records.
+pub logic fn drop_block(v: View, i: Nat) -> View {
+    View {
+        blocks: upd(v.blocks, i, Option::None),
+        recs: |a: Loc| if decide!(a.addr.blk === i) { Option::None } else { (v.recs)(a) },
+    }
+}
+
+pub trait Corp where Self::Stake: Charter {
+    // What its Shares hold.
+    type Stake: Charter;
+
+    // This Corp's tag: the compiler gives each `impl Corp` a distinct one,
+    // and memory marks each block with the tag of the Corp it was born to.
+    #[attr(Lang { item: "corp.tag" })]
+    logic fn tag() -> Nat;
+
+    // `v` is a state its blocks may be in when the stakes it has handed out
+    // join to `x`.
+    logic fn books(v: View, x: Self::Stake) -> Prop;
+
+    // The stake a birth of `n` bytes aligned to `al` at `a` hands out.
+    logic fn born(a: Addr, n: Nat, al: Nat) -> Self::Stake;
+
+    // The laws (the Lean model's `Corp`; RFC 0082 `corp.trait`).
+
+    // A Corp with no blocks and no stakes out keeps its books.
+    logic fn books_empty() -> @(Self::books(nothing(), <Self::Stake as Charter>::empty()));
+
+    // Its books only ever count a valid join of stakes.
+    logic fn books_valid(v: View, x: Self::Stake, h: @(Self::books(v, x)))
+        -> @(<Self::Stake as Charter>::valid(x));
+
+    // A stake can be dropped (Shares are affine).
+    logic fn books_drop(v: View, x: Self::Stake, y: Self::Stake,
+        h: @(Self::books(v, <Self::Stake as Charter>::join(x, y))))
+        -> @(Self::books(v, x));
+
+    // A birth into an unused index keeps the books, with the born stake out.
+    logic fn born_ok(v: View, x: Self::Stake, i: Nat, n: Nat, al: Nat,
+        h: @(Self::books(v, x)), f: @((v.blocks)(i) === Option::None))
+        -> @(Self::books(put_fresh(v, i, n, al),
+            <Self::Stake as Charter>::join(x, Self::born(Addr { blk: i, off: 0 }, n, al))));
+
+    // Giving back the born stake lets the block retire.
+    logic fn retire_ok(v: View, x: Self::Stake, i: Nat, n: Nat, al: Nat,
+        h: @(Self::books(v, <Self::Stake as Charter>::join(x, Self::born(Addr { blk: i, off: 0 }, n, al)))))
+        -> @(Self::books(drop_block(v, i), x));
+
+    // The born stake is of a live block, so a retire cannot fault.
+    logic fn born_live(v: View, x: Self::Stake, i: Nat, n: Nat, al: Nat,
+        h: @(Self::books(v, <Self::Stake as Charter>::join(x, Self::born(Addr { blk: i, off: 0 }, n, al)))))
+        -> @(matches!((v.blocks)(i), Option::Some(_)));
+}

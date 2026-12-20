@@ -807,7 +807,10 @@ def traitProgram (P : Program) (t : TraitCase) : Program :=
     fns := P.fns ++ t.fns ++ [("main", t.sig)], bodies := t.bodies ++ [("main", t.body)]
     statics := P.statics ++ t.statics
     definitions := P.definitions ++ t.definitions
-    inductives := P.inductives ++ t.inductives, bound := t.bound
+    -- a case's inductive admitted after some of its definitions counts
+    -- them from the base program's
+    inductives := P.inductives ++ t.inductives.map (fun i =>
+      { i with after := i.after.map (· + P.definitions.length) }), bound := t.bound
     enums := P.enums.filter (fun e => !t.enums.any (·.name == e.name)) ++ t.enums
     structs := P.structs.filter (fun d => !t.structs.any (·.name == d.name)) ++ t.structs }
 
@@ -2658,6 +2661,27 @@ def layoutCases : List TraitCase :=
    case "the layout's body is not seen" (eqN size (.nat 0)) (refl (c "Nat") size) "core.check.join",
    case "the alignment's value is not seen" (eqN align (.nat 1)) (refl (c "Nat") align) "core.check.join"]
 
+/-- Admission order (`core.syntax.decls`): an inductive type whose
+constructor names a definition is admitted after it, and a definition
+names only what is admitted before it. -/
+def orderCases : List TraitCase :=
+  let alias : ProofKernel.Definition := { name := "Alias", type := .sort 1, value := .constant "Nat" [] }
+  let holder (after : Option Nat) : ProofKernel.Inductive :=
+    { name := "Holder", params := 0, type := .sort 1, after
+      ctors := [{ name := "Holder.mk", type := .pi (.constant "Alias" []) (.constant "Holder" []) }] }
+  let useHolder : ProofKernel.Definition := { name := "UseHolder", type := .sort 1, value := .constant "Holder" [] }
+  let case (name : String) (definitions : List ProofKernel.Definition)
+      (inductives : List ProofKernel.Inductive) (expect : String) : TraitCase :=
+    { name, sig := { params := [], ret := .owned .bool }, body := retBool true, expect
+      definitions, inductives }
+  [case "a type admitted after the definition its constructor names" [alias] [holder (some 1)] "ok",
+   case "a type admitted before the definition its constructor names" [alias] [holder none] "core.syntax.decls",
+   case "a definition after the type it names" [alias, useHolder] [holder (some 1)] "ok",
+   case "a definition before the type it names" [alias, useHolder] [holder (some 2)] "core.syntax.decls",
+   case "types listed in another order than they are admitted" [alias, useHolder]
+     [holder (some 1), { holder none with name := "Other", ctors := [] }] "ok",
+   case "a type after more definitions than there are" [alias] [holder (some 2)] "core.syntax.decls"]
+
 /-- The memory prelude (RFC 0085 `logic.val`, `logic.store`): storability
 is proved only from the closure facts, and the encoding's injectivity is
 the prelude's lemma. -/
@@ -2951,6 +2975,7 @@ def programs (base : Program) : List (String × Program) :=
   listCases.map (fun t => (s!"array contents, {t.name}", traitProgram P t)) ++
   layoutCases.map (fun t => (s!"layout, {t.name}", traitProgram P t)) ++
   valCases.map (fun t => (s!"memory prelude, {t.name}", traitProgram P t)) ++
+  orderCases.map (fun t => (s!"admission order, {t.name}", traitProgram P t)) ++
   boundCases.map (fun t => (s!"bound declarations, {t.name}", traitProgram P t)) ++
   seqCases.map (fun t => (s!"sequence contents, {t.name}", traitProgram P t)) ++
   replaceCases.map (fun t => (s!"replace, {t.name}", traitProgram P t)) ++

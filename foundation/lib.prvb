@@ -15,6 +15,10 @@ pub mod cmp;
 #[path = "cmp/int.prvb"]
 mod cmp_int;
 
+// Corps (RFC 0082 `corp.trait`).
+#[path = "corp/corp.prvb"]
+pub mod corp;
+
 pub mod logical;
 
 #[path = "marker/drop.prvb"]

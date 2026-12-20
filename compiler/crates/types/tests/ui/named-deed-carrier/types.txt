@@ -128,6 +128,20 @@ foundation/cmp/mod.prvb:
   34:12 self: char, held by `&`
   34:18 other: char, held by `&`
   34:36 r: bool
+foundation/corp/corp.prvb:
+  21:19 m: Mem
+  21:27 t: Nat
+  23:18 i: Nat
+  24:16 a: Loc
+  30:21 _i: Nat
+  30:51 _a: Loc
+  34:24 v: View
+  34:33 i: Nat
+  34:41 n: Nat
+  34:49 al: Nat
+  42:25 v: View
+  42:34 i: Nat
+  45:16 a: Loc
 foundation/logical/mod.prvb:
   23:20 a: Nat
   23:28 b: Nat

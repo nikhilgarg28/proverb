@@ -15,7 +15,7 @@ fn to_json<T: serde::Serialize>(st: &mut Store, t: &T) -> serde_json::Value {
 
 /// Independently pin the number of programs exported by the Lean model
 /// so that deleting a fixture cannot make the comparisons pass.
-const CORPUS_SIZE: usize = 798;
+const CORPUS_SIZE: usize = 804;
 
 fn corpus() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13")
@@ -549,6 +549,7 @@ fn models_of_struct_and_enum_values_reduce() {
     // `Opt.model T` with `None` and `Some(T)`; `Pair.model` with `mk(Nat, Opt.model Nat)`.
     let opt_t = |t: Term| kapp(kc("Opt.model"), t);
     p.inductives.push(Inductive {
+        after: None,
         name: "Opt.model".into(),
         params: 1,
         r#type: pi(s1(), s1()),
@@ -567,6 +568,7 @@ fn models_of_struct_and_enum_values_reduce() {
         ],
     });
     p.inductives.push(Inductive {
+        after: None,
         name: "Pair.model".into(),
         params: 0,
         r#type: s1(),
@@ -578,6 +580,7 @@ fn models_of_struct_and_enum_values_reduce() {
     // `Grid.model` with `mk(List Pair.model)`, the model of a struct with
     // an array field.
     p.inductives.push(Inductive {
+        after: None,
         name: "Grid.model".into(),
         params: 0,
         r#type: s1(),
