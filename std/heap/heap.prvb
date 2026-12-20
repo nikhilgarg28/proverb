@@ -187,10 +187,6 @@ impl<T: ?Discard, a: Loc, f: Frac> Grant<T, a, f> {
     // A ready cell holds a value.
     pub logic fn full_of(self: Snap<Self>, r: @(<Self as Place<T, a>>::ready(self)))
         -> @(matches!(self.slot, Slot::Init(_)));
-
-    // A ready cell's slot holds its value.
-    pub logic fn slot_of(self: Snap<Self>, r: @(<Self as Place<T, a>>::ready(self)))
-        -> @(self.slot === Slot::Init(<Self as Place<T, a>>::value(self, r)));
 }
 
 // The whole cell may be written.
