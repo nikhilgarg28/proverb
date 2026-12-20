@@ -2947,3 +2947,56 @@ time to result fell from 178.71 to 167.93 ms (18/25 wins, p95 240.14
 229.64 → 352.92 ms). The two slowest candidate AOT rows spent 127 and
 105 ms in aggregate database responses. The third spent 188 ms in
 initialization. Investigate these tails separately. No robust AOT win.
+
+### M24–M25 · restoring the shipped frontend and isolating AOT tails
+
+The checked target image now includes the selected syntax, resolved world
+and merged signature tables. On this host the 64-bit little-endian image
+grew from 2,827,856 to 7,078,176 bytes. Removing the redundant syntax
+archive shrank the release executable from 58,527,416 to 53,419,608 bytes.
+Each installed target needs its own image. The prepared path still decodes
+owned values, repopulates interner lookups and indexes implementations.
+
+Reanalyzed the original 25 pairs with `perf/startup.py --tails`. The 421 ms
+request spent 219 ms in production load and the 353 ms request spent
+146 ms in test load. Aggregate Gravel response times were 127 and 105 ms,
+respectively, nested in the request. Linking took 24.38 and 24.79 ms.
+
+Reran the historical binaries and then compared 670879287 against itself
+and against 52b85b88b. Linux release builds, CPUs 0–3, two jobs, prepared
+target images, no OS cache flush, independent project stores, alternating
+order. Use `perf/session.py` with `--edit-method --modules --ranges --fresh`,
+`--baseline`, separate sysroots and `--runner aot` for the isolated runs.
+Exclude sample zero. Times below are median / nearest-rank p95, in ms.
+
+| comparison | functions | pairs | initialization before | after | result before | after | wins |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Historical AOT bb71e4fab → 670879287 | 10,000 | 40 | 75.61 / 112.81 | 65.36 / 108.77 | 186.89 / 453.05 | 184.38 / 294.24 | 29 |
+| Same AOT binary | 10,000 | 40 | 64.68 / 102.46 | 64.02 / 111.70 | 176.95 / 299.37 | 175.55 / 323.28 | 20 |
+| Restored AOT | 10,000 | 40 | 65.63 / 108.75 | 46.11 / 58.33 | 183.66 / 475.62 | 160.93 / 192.71 | 34 |
+| Restored Jitter | 10,000 | 20 | 64.89 / 76.73 | 43.85 / 50.53 | 175.76 / 359.77 | 149.63 / 189.56 | 19 |
+| Restored AOT | 100 | 10 | 66.94 / 93.93 | 44.82 / 68.91 | 174.74 / 480.36 | 139.46 / 189.41 | 9 |
+| Restored Jitter | 100 | 10 | 71.11 / 81.53 | 49.52 / 121.11 | 188.60 / 372.70 | 159.02 / 357.49 | 7 |
+| Restored AOT repeat | 10,000 | 40 | 62.79 / 75.79 | 44.08 / 55.33 | 171.79 / 340.96 | 153.54 / 369.16 | 34 |
+| Both restored AOT runs pooled | 10,000 | 80 | 63.32 / 108.75 | 44.60 / 58.33 | 173.56 / 471.61 | 157.65 / 348.46 | 68 |
+
+Both AOT runs favor the new median. Tail direction varies even for the
+historical comparison. The first candidate run included a 537 ms edit
+with 269 ms in freezing and admission. The repeat's three slowest edits
+included 240 ms in production checking, 165 ms outside session and request
+timers, and 225 ms in production load with 170 ms aggregate database
+response. Pooled link p95 fell from 37.42 to 28.13 ms. There is no
+consistent linker regression. Keep the tail issue open. Separate thread
+CPU from wall time, trace first shard activation and queue waits, and
+break down admission before changing Gravel.
+
+At 10,000 functions the median frontend fell from 62.79 to 11.74 ms
+for pooled AOT and 63.40 to 9.78 ms for Jitter. AOT resolver and type
+decoding overlapped at 8.84 and 3.52 ms. Program and elaborator decoding
+took 26.86 and 22.63 ms, prelude and identity 20.80 and 21.07 ms, with
+14.70 ms for subsequent freezing and admission. These medians do not
+add. Full initialization remains above 10 ms. Warm medians at 100 and
+10,000 functions (five edits each) were 46.39 and 56.18 ms for AOT,
+10.90 and 20.33 ms for Jitter. The unchanged xtask small Core control
+gave 102.71 / 83.45 ms before and 91.94 / 82.59 ms after (single thread
+/ automatic). This control does not exercise compiler startup.
