@@ -14,10 +14,28 @@ impl<T: ?Discard, a: Loc, f: Frac> Place<T, a> for Grant<T, a, f> {
     }
 
     logic fn value(self: Snap<Self>, h: @(Self::ready(self))) -> Snap<T> {
+        let full: @(unfold!(Self::ready(self))) = h;
         match self.slot {
             Slot::Init(v) => v,
+            // a ready cell holds a value
             Slot::Uninit => unreachable(_),
         }
+    }
+}
+
+impl<T: ?Discard, a: Loc, f: Frac> Grant<T, a, f> {
+    logic fn ready_of(self: Snap<Self>, h: @(matches!(self.slot, Slot::Init(_))))
+        -> @(<Self as Place<T, a>>::ready(self))
+    {
+        rewrite <Self as Place<T, a>>::ready(self) => unfold!(<Self as Place<T, a>>::ready(self));
+        h
+    }
+
+    logic fn full_of(self: Snap<Self>, r: @(<Self as Place<T, a>>::ready(self)))
+        -> @(matches!(self.slot, Slot::Init(_)))
+    {
+        rewrite <Self as Place<T, a>>::ready(self) => unfold!(<Self as Place<T, a>>::ready(self));
+        r
     }
 }
 

@@ -1878,6 +1878,8 @@ impl Types<'_> {
             return unsupported(e.node, "a `match` in logic on the snapshot of a struct");
         };
         let result = self.logical_type(e.node, e.ty)?;
+        let whole = shape_type(shape.clone());
+        let scrut = self.term(scrutinee, s)?;
         let mut minors = Vec::with_capacity(variants.len());
         for (variant, payload) in variants {
             let c::ShapeTree::Record { fields, .. } = payload else {
@@ -1919,10 +1921,27 @@ impl Types<'_> {
             }
             let base = s.binders.len();
             s.binders.extend(binders.iter().copied());
+            // the arm's equation, `scrutinee === variant(payload)`, a fact
+            // its proofs may use (`logic.hole.fact`: the current arm of an
+            // explicit match)
+            s.binders.push(None);
             s.goal = None;
             let body = self.term(&arm.body, s);
             s.binders.truncate(base);
-            let mut minor = body?;
+            let nf = fields.len() as u32;
+            let at = c::TmTree::Variant {
+                s: shape.clone(),
+                v: variant.clone(),
+                values: (0..nf).rev().map(|i| c::TmTree::Bound { i }).collect(),
+            };
+            let mut minor = c::TmTree::Lam {
+                domain: Box::new(c::tree::eq(
+                    super::holes::shift(&whole, nf),
+                    super::holes::shift(&scrut, nf),
+                    at,
+                )),
+                body: Box::new(body?),
+            };
             for (_, field) in fields.iter().rev() {
                 minor = c::TmTree::Lam {
                     domain: Box::new(shape_type(field.clone())),
@@ -1931,13 +1950,27 @@ impl Types<'_> {
             }
             minors.push(minor);
         }
-        Ok(c::TmTree::Cases {
-            t: Box::new(self.term(scrutinee, s)?),
-            r: Box::new(c::tree::lam(shape_type(shape.clone()), result)),
-            u: 1,
-            s: shape,
-            arms: minors,
-        })
+        let motive = c::tree::lam(
+            whole.clone(),
+            c::TmTree::Pi {
+                domain: Box::new(c::tree::eq(
+                    super::holes::shift(&whole, 1),
+                    super::holes::shift(&scrut, 1),
+                    c::TmTree::Bound { i: 0 },
+                )),
+                body: Box::new(super::holes::shift(&result, 2)),
+            },
+        );
+        Ok(c::tree::app(
+            c::TmTree::Cases {
+                t: Box::new(scrut.clone()),
+                r: Box::new(motive),
+                u: 1,
+                s: shape,
+                arms: minors,
+            },
+            c::tree::apps(c::tree::c("Eq.refl", &[1]), [whole, scrut]),
+        ))
     }
 
     /// `matches!(x, P if g)` on a snapshot `x` of an enum or union
@@ -3293,6 +3326,24 @@ impl Types<'_> {
                 Ok(f)
             }
             K::Final(x) => self.final_value(e, *x, s),
+            // a struct at a snapshot type (`Grant { slot: .., _seal: .. }`
+            // where a `Snap<Grant<..>>` is due): the snapshot's record, its
+            // fields the logical values given, in declaration order
+            // (`types.logical.snapshot`)
+            K::Struct { fields, base: None } if let t::Ty::Snap(u) = self.d.ty(e.ty) => {
+                let shape = self.snapshot_shape(e.node, *u, &mut vec![])?;
+                let c::ShapeTree::Record { fields: decl, .. } = &shape else {
+                    return unsupported(e.node, "this logical form");
+                };
+                let mut values = vec![];
+                for (f, _) in decl {
+                    let Some((_, v)) = fields.iter().find(|(g, _)| g == f) else {
+                        return unsupported(e.node, "a logical struct missing a field");
+                    };
+                    values.push(self.term(v, s)?);
+                }
+                Ok(c::TmTree::Record { s: shape, values })
+            }
             K::Struct { fields, base: None } => {
                 let (_, adt, _) = self.adt_at(e.node, e.ty)?;
                 let [(ctor, decl)] = &adt.ctors[..] else {
@@ -3638,6 +3689,29 @@ impl Types<'_> {
         }
         if let Some((_, depth, ty)) = s.recursive_types.iter().rev().find(|(n, ..)| *n == e.node) {
             return Ok(super::holes::shift(ty, (s.binders.len() - depth) as u32));
+        }
+        // a proof field of a snapshot: the proposition its shape states,
+        // at the snapshot's fields before it (`types.logical.snapshot`)
+        if let t::ExprKind::Field { base, field } = &e.kind
+            && let t::Ty::Snap(u) = self.d.ty(base.ty)
+            && let c::TmTree::Field { t: at, .. } = value
+            && let c::ShapeTree::Record { fields, .. } =
+                self.snapshot_shape(e.node, *u, &mut vec![])?
+            && let Some(j) = fields.iter().position(|(f, _)| f == field)
+            && let c::ShapeTree::Proof { prop } = &fields[j].1
+        {
+            let j = j as u32;
+            let before: Vec<String> = fields[..j as usize].iter().map(|(f, _)| f.clone()).collect();
+            return Ok(super::holes::map_free(prop, 0, &|k, d| {
+                if k < j {
+                    c::TmTree::Field {
+                        t: Box::new(super::holes::shift(at, d)),
+                        f: before[(j - 1 - k) as usize].clone(),
+                    }
+                } else {
+                    c::TmTree::Bound { i: k - j + d }
+                }
+            }));
         }
         match &e.kind {
             t::ExprKind::Call { callee, .. } => self
@@ -4530,12 +4604,46 @@ impl Types<'_> {
         if !holes.is_empty() && matches!(self.d.ty(call.ty), t::Ty::Proof(_)) {
             return self.term(call, s);
         }
-        if !holes.is_empty() {
-            return unsupported(
-                call.node,
-                "`unfold!` of a logic fn whose body has proofs to find",
-            );
+        // The proofs the body leaves to find are left to find here, each
+        // at its own proposition, which the body states where it stands
+        // (`holes::written`): the search meets them under the same
+        // binders, and the kernel checks what it finds (`elab.hole`).
+        let mut renamed = vec![];
+        for h in holes {
+            let procedure = super::holes::procedure(h.id);
+            let id = match &mut s.holes {
+                Some(here) => {
+                    if here.len() >= super::holes::LIMIT as usize {
+                        return unsupported(call.node, "too many proof slots in one declaration");
+                    }
+                    let id = super::holes::request(here.len() as u32, procedure);
+                    here.push(super::holes::Hole {
+                        id,
+                        node: call.node,
+                        callee: h.callee.clone(),
+                    });
+                    id
+                }
+                None => {
+                    let Some(n) = s.next_id else {
+                        return unsupported(
+                            call.node,
+                            "`unfold!` of a logic fn whose body has proofs to find",
+                        );
+                    };
+                    s.next_id = Some(n + 1);
+                    super::holes::request(n, procedure)
+                }
+            };
+            renamed.push((h.id, c::TmTree::Hole { id }));
         }
+        let filled;
+        let value = if renamed.is_empty() {
+            value
+        } else {
+            filled = value.fill(&renamed);
+            &filled
+        };
         let lhs = self.term(call, s)?;
         // The call's own spine, its generic arguments included.
         let mut spine = vec![];
@@ -4836,15 +4944,17 @@ impl Types<'_> {
                 let Some(w) = w else { continue };
                 let h = self.d.term(h);
                 let same = match (&w.kind, &h.kind) {
-                    (t::ExprKind::Hole | t::ExprKind::Component { .. }, _) => continue,
-                    (t::ExprKind::Local(x), t::ExprKind::Local(y)) => x == y,
-                    (t::ExprKind::Lit(x), t::ExprKind::Lit(y)) => x == y,
-                    _ => {
-                        return unsupported(
-                            node,
-                            "a call whose argument's indices are not compared here",
-                        );
-                    }
+                    (t::ExprKind::Hole | t::ExprKind::Component { .. }, _)
+                    | (_, t::ExprKind::Hole) => continue,
+                    _ => match same_index(w, h) {
+                        Some(same) => same,
+                        None => {
+                            return unsupported(
+                                node,
+                                "a call whose argument's indices are not compared here",
+                            );
+                        }
+                    },
                 };
                 if !same {
                     return Err(self.mismatched_permission(a.node));
@@ -7460,4 +7570,25 @@ fn component_binders(shape: c::ShapeTree, k: usize) -> c::ShapeTree {
         })
         .collect();
     shape.subst(&outer)
+}
+
+/// Whether two index terms are the same written index: the same local or
+/// literal, or the same field of the same place (`self.a`); `None` where
+/// the form is one this comparison does not read.
+fn same_index(a: &t::Expr, b: &t::Expr) -> Option<bool> {
+    use t::ExprKind as K;
+    match (&a.kind, &b.kind) {
+        (K::Use { place, .. }, _) => same_index(place, b),
+        (_, K::Use { place, .. }) => same_index(a, place),
+        (K::Model(x), K::Model(y)) => same_index(x, y),
+        (K::Local(x), K::Local(y)) => Some(x == y),
+        (K::Lit(x), K::Lit(y)) => Some(x == y),
+        (K::Field { base: x, field: f }, K::Field { base: y, field: g }) => {
+            Some(f == g && same_index(x, y)?)
+        }
+        (K::Local(_) | K::Lit(_) | K::Field { .. }, K::Local(_) | K::Lit(_) | K::Field { .. }) => {
+            Some(false)
+        }
+        _ => None,
+    }
 }

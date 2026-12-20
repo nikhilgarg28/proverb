@@ -5617,9 +5617,14 @@ fn read_known_facts(
 ) -> Option<c::TmTree> {
     // a fact that opens with a definition (a match on a value it names)
     // is read with it
+    // a proof bound by a `let` (`let full = h;`) is a fact as well
     let props: Vec<(String, c::TmTree)> = l
         .iter()
-        .filter(|(_, b)| matches!(b, c::LogicalTy::Ty { .. }))
+        .filter(|(_, b)| match b {
+            c::LogicalTy::Ty { .. } => true,
+            c::LogicalTy::Defined { r#type, .. } => matches!(**r#type, c::LogicalTy::Ty { .. }),
+            _ => false,
+        })
         .filter_map(|(x, b)| Some((x.clone(), zeta_head(prop_of(st, b)?))))
         .collect();
     known_matches(k, st, l, goal, &props, plans)
@@ -5883,8 +5888,12 @@ fn known_snapshots(
         .filter(|(_, b)| {
             matches!(spine(b), Some(("Eq", [1], args)) if matches!(
                 args.as_slice(),
-                [_, c::TmTree::Var { x }, c::TmTree::Variant { .. } | c::TmTree::Record { .. }]
-                    if matches!(c::kernel::lookup(l, x.as_str()), Some(c::LogicalTy::Snap { .. }))
+                [_, at, c::TmTree::Variant { .. } | c::TmTree::Record { .. }]
+                    if matches!(at, c::TmTree::Field { .. }) && snapshot_place(at).is_some()
+                        || snapshot_place(at).is_some_and(|x| matches!(
+                            c::kernel::lookup(l, x),
+                            Some(c::LogicalTy::Snap { .. })
+                        ))
             ))
         })
         .collect();
@@ -5897,12 +5906,29 @@ fn known_snapshots(
             .iter()
             .any(|(p, _)| matches!(p, c::TmTree::Var { x } if x == h))
     };
+    // an equation on a field (`self.slot === Uninit`, an arm's) read
+    // through the others on that field (`self.slot === Init(v)`)
+    let on_field = |f: &c::TmTree| {
+        matches!(spine(f), Some(("Eq", [1], args))
+            if matches!(args.as_slice(), [_, c::TmTree::Field { .. }, _]))
+    };
     for (h, fact) in props.iter().rev() {
-        if is_known(h) {
-            continue;
-        }
+        let others: Vec<(c::TmTree, c::TmTree)>;
+        let reading = if is_known(h) {
+            if !on_field(fact) {
+                continue;
+            }
+            others = known
+                .iter()
+                .filter(|(p, _)| !matches!(p, c::TmTree::Var { x } if x == h))
+                .cloned()
+                .collect();
+            &others[..]
+        } else {
+            &known[..]
+        };
         let g = c::TmTree::Var { x: h.clone() };
-        let Some((g, f)) = known_values(&known, &g, fact) else {
+        let Some((g, f)) = known_values(reading, &g, fact) else {
             continue;
         };
         let f = computed_values(k, st, l, &f);
@@ -5937,18 +5963,22 @@ fn known_values(
         let Some(("Eq", [1], args)) = spine(b) else {
             continue;
         };
-        let [ty, c::TmTree::Var { x }, v] = args.as_slice() else {
+        let [ty, at, v] = args.as_slice() else {
             continue;
         };
-        if v.any_var(&|y| y == x) || !constructor_headed(v) || !f.any_var(&|y| y == x) {
+        // a variable, or a field of one (`self.slot`, a match's arm on a
+        // field of a snapshot)
+        if !snapshot_place(at).is_some() || !constructor_headed(v) {
             continue;
         }
-        let Some(body) = abstract_var(&f, x, 1) else {
+        let (Some(body), Some(here)) = (abstract_term(&f, at, 1), abstract_term(&f, at, 0)) else {
             continue;
         };
-        let var = c::TmTree::Var { x: x.clone() };
-        g = forward(ty, &var, v, h, body, g);
-        f = f.subst(&[(x.clone(), (*v).clone())]);
+        if here == f || abstract_term(v, at, 0).is_none_or(|w| w != **v) {
+            continue;
+        }
+        g = forward(ty, at, v, h, body, g);
+        f = super::holes::instantiate(&here, v);
         changed = true;
     }
     changed.then_some((g, f))
@@ -6261,5 +6291,15 @@ mod comparison_tests {
             assert_eq!(last, i + 1 == fields.len());
         }
         assert_eq!(comparison_field(&both, fields.len()), None);
+    }
+}
+
+/// The variable a place term reads: the variable itself, or the root of
+/// a chain of fields of it (`self.grant.slot`).
+fn snapshot_place(t: &c::TmTree) -> Option<&str> {
+    match t {
+        c::TmTree::Var { x } => Some(x),
+        c::TmTree::Field { t, .. } => snapshot_place(t),
+        _ => None,
     }
 }

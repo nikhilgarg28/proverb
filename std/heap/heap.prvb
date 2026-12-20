@@ -175,6 +175,18 @@ impl<T: ?Discard, a: Loc, f: Frac> Place<T, a> for Grant<T, a, f> {
     logic fn value(self: Snap<Self>, h: @(Self::ready(self))) -> Snap<T>;
 }
 
+// What `Place` says of a cell, in terms of its slot, for code outside this
+// module, which cannot open the Place members.
+impl<T: ?Discard, a: Loc, f: Frac> Grant<T, a, f> {
+    // A cell that holds a value is ready.
+    pub logic fn ready_of(self: Snap<Self>, h: @(matches!(self.slot, Slot::Init(_))))
+        -> @(<Self as Place<T, a>>::ready(self));
+
+    // A ready cell holds a value.
+    pub logic fn full_of(self: Snap<Self>, r: @(<Self as Place<T, a>>::ready(self)))
+        -> @(matches!(self.slot, Slot::Init(_)));
+}
+
 // The whole cell may be written.
 impl<T: ?Discard, a: Loc> PlaceMut<T, a> for Grant<T, a, {full()}> {
     logic fn set(self: Snap<Self>, v: Snap<T>) -> Snap<Self>;
