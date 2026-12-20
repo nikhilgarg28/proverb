@@ -1060,7 +1060,7 @@ fn host_test_entries(input: &mut Chapter13, tests: &[Test]) -> Result<()> {
     };
     let program = &mut input.program;
     for test in tests {
-        let Some(i) = program.fns.iter().position(|(n, _)| *n == test.path) else {
+        let Some(i) = program.fns.names().position(|n| *n == test.path) else {
             continue;
         };
         if program.fns[i].1.params.is_empty() {
@@ -1111,10 +1111,7 @@ fn check(
         state.bridge_slots(input, &loaded.tests, timings)?
     } else {
         host_test_entries(input, &loaded.tests)?;
-        bridge_indices(
-            &loaded.tests,
-            input.program.fns.iter().map(|(name, _)| name.as_str()),
-        )?
+        bridge_indices(&loaded.tests, input.program.fns.names().map(String::as_str))?
     };
     let fns = &input.program.fns;
     for (test, i) in loaded.tests.iter().zip(&indices) {

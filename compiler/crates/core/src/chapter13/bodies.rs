@@ -220,7 +220,7 @@ impl From<Vec<Named>> for Bodies {
 // The eager directory covers all store-relative references, including
 // those inside types. Readers also validate each id on materialization.
 #[derive(Default, Serialize, Deserialize)]
-struct References {
+pub(super) struct References {
     terms: Vec<Tm>,
     shapes: Vec<Shape>,
 }

@@ -150,6 +150,8 @@ pub(super) fn serve(options: &Options, flags: &HarnessOptions, main_ns: Option<u
             timings.stages.push(
                 serde_json::json!({"stage":"library-definitions","rows":rows,"decoded":decoded}),
             );
+            let (rows, eager, decoded) = library.program.fns.image_work();
+            timings.stages.push(serde_json::json!({"stage":"library-signatures","rows":rows,"decoded":decoded,"eager":eager}));
             let (rows, decoded) = library.program.bodies.image_work();
             timings
                 .stages
@@ -313,7 +315,7 @@ struct Reports {
 }
 
 struct BridgeIndex {
-    signatures: proverb_core::layered::LayeredVec<(String, proverb_core::chapter13::FnSig)>,
+    signatures: proverb_core::chapter13::Signatures,
     paths: Vec<String>,
     slots: Vec<usize>,
 }
@@ -339,7 +341,7 @@ impl Target<'_> {
         }
         super::host_test_entries(input, tests)?;
         let fns = &input.program.fns;
-        let slots = super::bridge_indices(tests, fns.iter().map(|(name, _)| name.as_str()))?;
+        let slots = super::bridge_indices(tests, fns.names().map(String::as_str))?;
         // Entries needing root grants must be transformed again on every
         // load. A caller may have changed the available start function.
         self.bridges = (fns.shared_clients() && slots.iter().all(|i| fns[*i].1.params.is_empty()))

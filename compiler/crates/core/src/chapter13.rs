@@ -24,7 +24,9 @@ pub(crate) mod bodies;
 use crate::layered::LayeredVec;
 use crate::proof_kernel::Definition;
 pub use bodies::Bodies;
+mod signatures;
 use serde::{Deserialize, Serialize};
+pub use signatures::Signatures;
 
 /// A term of the logic (`Kernel.KTm`): the id of its node in the store
 /// the program's terms are in ([`terms`]). It reads and writes as its tree
@@ -1480,7 +1482,7 @@ pub struct Program {
     pub enums: LayeredVec<EnumDecl>,
     pub traits: LayeredVec<TraitDecl>,
     pub impls: LayeredVec<Impl>,
-    pub fns: LayeredVec<(String, FnSig)>,
+    pub fns: Signatures,
     /// Erased functions that must have a body; they call each other with
     /// no cycle (`fn.erase.body`).
     pub erased_fns: LayeredVec<(String, (FnSig, Option<Stmt>))>,
@@ -1604,7 +1606,7 @@ impl Program {
             enums: self.enums.into_suffix(base.enums.len()).collect(),
             traits: self.traits.into_suffix(base.traits.len()).collect(),
             impls: self.impls.into_suffix(base.impls.len()).collect(),
-            fns: self.fns.into_suffix(base.fns.len()).collect(),
+            fns: self.fns.suffix(base.fns.len()),
             erased_fns: self.erased_fns.into_suffix(base.erased_fns.len()).collect(),
             bodies: self.bodies.suffix(base.bodies.len()),
             statics: self.statics.into_suffix(base.statics.len()).collect(),
@@ -1648,7 +1650,7 @@ impl Program {
 
     pub fn linked_after(mut self, library: &Program) -> Program {
         let fns: std::collections::HashSet<&str> =
-            library.fns.iter().map(|(n, _)| n.as_str()).collect();
+            library.fns.names().map(String::as_str).collect();
         let inductives: std::collections::HashSet<&str> =
             library.inductives.iter().map(|i| i.name.as_str()).collect();
         self.fns.retain(|(n, _)| !fns.contains(n.as_str()));

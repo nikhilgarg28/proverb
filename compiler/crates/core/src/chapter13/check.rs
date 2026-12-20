@@ -6715,7 +6715,11 @@ fn copy_decls_ok(p: &Program, functions: &Functions) -> Chk<()> {
         .iter()
         .map(|d| (d.name.as_str(), &d.type_params))
         .chain(p.enums.iter().map(|d| (d.name.as_str(), &d.type_params)))
-        .chain(functions.signatures().map(|(n, s)| (n, &s.type_params)));
+        .chain(
+            functions
+                .admission_signatures()
+                .map(|(n, s)| (n, &s.type_params)),
+        );
     for (name, ps) in params {
         if ps.iter().any(|q| q.copy && q.maybe_linear) {
             return Err(CoreError::new(
@@ -6849,7 +6853,7 @@ fn function_bodies<'a>(p: &'a Program, base: Option<&Program>) -> Chk<BodyIndex<
             CoreError::new(Rule::SyntaxFunctions, "duplicate function signature").in_decl(name),
         );
     }
-    let defined = functions.ordinary().map(|(_, _, b)| b).collect();
+    let defined = functions.defined();
     for (name, sig, body) in functions.erased() {
         if !sig.erased {
             return Err(CoreError::new(
@@ -7345,7 +7349,7 @@ fn declaration_checks(
     let reuse = checks
         .filter(|(checks, _)| checks.0.get() == Some(&p.inductives))
         .map_or(0, |(_, end)| end);
-    for (index, (name, sig, defined)) in k.functions().ordinary().enumerate() {
+    for (index, (name, sig, defined)) in k.functions().admission() {
         if let Some(i) = sig.intrinsic {
             if !intrinsic_ok(i, sig) {
                 return Err(CoreError::new(
@@ -7423,16 +7427,11 @@ fn declaration_checks(
             );
         }
     }
-    for (name, sig) in p
-        .fns
-        .iter()
-        .map(|(n, s)| (n, s))
-        .chain(p.erased_fns.iter().map(|(n, (s, _))| (n, s)))
-    {
+    for (name, sig) in k.functions().admission_signatures() {
         check_tuple_signature(k, st, sig).map_err(|e| e.in_decl(name))?;
     }
     // `core.check.logical-results`: the logical results are among the gives
-    for (name, sig, defined) in k.functions().ordinary() {
+    for (_, (name, sig, defined)) in k.functions().admission() {
         if sig.c_abi && defined {
             check_foreign(k, st, sig).map_err(|e| e.in_decl(name))?;
         }

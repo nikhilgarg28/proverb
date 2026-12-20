@@ -85,7 +85,7 @@ pub struct GrowthSession {
 
 #[derive(Clone)]
 struct Pages {
-    functions: LayeredVec<(String, FnSig)>,
+    functions: crate::chapter13::Signatures,
     bodies: crate::chapter13::Bodies,
 }
 impl Pages {
@@ -104,7 +104,7 @@ impl Pages {
 
 struct Finite {
     names: FxSet<String>,
-    functions: LayeredVec<(String, FnSig)>,
+    functions: crate::chapter13::Signatures,
     library: Arc<Vec<crate::chapter13::bodies::Row>>,
     bodies: Vec<(String, Vec<SavedUse>)>,
     traits: LayeredVec<TraitDecl>,
@@ -132,12 +132,7 @@ fn generic(row: &(String, FnSig)) -> bool {
 
 impl Finite {
     fn capture(p: &Program) -> Arc<Self> {
-        let names: FxSet<_> = p
-            .fns
-            .iter()
-            .filter(|row| generic(row))
-            .map(|(n, _)| n.clone())
-            .collect();
+        let names: FxSet<_> = p.fns.generic_names().cloned().collect();
         let (library, clients) = p.bodies.layers();
         let mut bodies = Vec::new();
         for (name, body) in clients {
@@ -198,7 +193,7 @@ impl GrowthSession {
     /// publishing. Never use for a project snapshot or a source override.
     /// Reconstruct the dependencies against the actual loaded tables.
     pub fn from_checked_library(p: &Program) -> Self {
-        assert!(p.fns.layers().1.next().is_none() && p.bodies.layers().1.next().is_none());
+        assert!(!p.fns.has_clients() && p.bodies.layers().1.next().is_none());
         Self {
             finite: Some(Finite::capture(p)),
             pages: None,

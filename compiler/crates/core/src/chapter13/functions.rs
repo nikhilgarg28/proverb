@@ -37,8 +37,7 @@ impl<'p> Functions<'p> {
         let mut duplicate = None;
         for (i, n) in p
             .fns
-            .iter()
-            .map(|r| &r.0)
+            .names()
             .chain(p.erased_fns.iter().map(|r| &r.0))
             .enumerate()
         {
@@ -134,9 +133,20 @@ impl<'p> Functions<'p> {
             .enumerate()
             .map(|(i, (name, sig))| (name.as_str(), sig, self.directory.slots[i].is_some()))
     }
-    pub(super) fn signatures(&self) -> impl Iterator<Item = (&str, &FnSig)> {
-        self.ordinary()
-            .map(|(n, s, _)| (n, s))
+    pub(super) fn defined(&self) -> Vec<bool> {
+        self.directory.slots.iter().map(Option::is_some).collect()
+    }
+    pub(super) fn admission(
+        &self,
+    ) -> impl Iterator<Item = (usize, (&'p str, &'p FnSig, bool))> + '_ {
+        self.p
+            .fns
+            .admission()
+            .map(|(i, (n, s))| (i, (n.as_str(), s, self.directory.slots[i].is_some())))
+    }
+    pub(super) fn admission_signatures(&self) -> impl Iterator<Item = (&str, &FnSig)> {
+        self.admission()
+            .map(|(_, (n, s, _))| (n, s))
             .chain(self.erased().map(|(n, s, _)| (n, s)))
     }
     pub(super) fn erased(
@@ -153,7 +163,7 @@ impl<'p> Functions<'p> {
             .order
             .iter()
             .enumerate()
-            .filter(move |&(i, &id)| i >= checked || self.p.fns[id].1.erased)
+            .filter(move |&(i, &id)| i >= checked || self.p.fns.erased(id))
             .map(|(_, &id)| self.row(id))
     }
     fn inline_bodies(&self) -> impl Iterator<Item = Function<'p>> + '_ {

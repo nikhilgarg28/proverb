@@ -175,7 +175,11 @@ impl Library {
         let definitions = std::mem::take(&mut header.definitions).write_image()?;
         let bodies = std::mem::take(&mut header.bodies);
         let (program, env) = c::terms::with_ids(&mut st, || {
-            let program = pair(&postcard::to_allocvec(&header)?, &bodies.write_image()?);
+            let signatures = std::mem::take(&mut header.fns).write_image()?;
+            let program = pair(
+                &postcard::to_allocvec(&(&header, signatures))?,
+                &bodies.write_image()?,
+            );
             Ok::<_, postcard::Error>((program, self.env.write_image()?))
         })?;
         Ok(container::write(
@@ -630,12 +634,20 @@ fn decode_observed(bytes: Bytes, target: Target, trace: &Startup<'_>) -> Option<
     // produced while reading one section can validate the other section.
     let (tables, runtime) = trace.join(
         || {
-            let mut header = trace.measure("decode-program", program.len(), || {
-                c::terms::with_ids(&mut st, || decode_table::<c::Program>(program))
-            })?;
-            if !header.definitions.is_empty() || !header.bodies.is_empty() {
+            let (mut header, signatures) =
+                trace.measure("decode-program", program.len(), || {
+                    c::terms::with_ids(&mut st, || decode_table::<(c::Program, &[u8])>(program))
+                })?;
+            if !header.definitions.is_empty() || !header.bodies.is_empty() || !header.fns.is_empty()
+            {
                 return None;
             }
+            // The signature directory ends immediately before the body
+            // records, under the same checked section digest.
+            let end = program_end - bodies.len();
+            header.fns = trace.measure("index-signatures", signatures.len(), || {
+                c::Signatures::read_image(&bytes, end - signatures.len()..end, &frozen)
+            })?;
             header.definitions = trace.measure("index-definitions", defs.len(), || {
                 proverb_core::proof_kernel::Definitions::read_image(&bytes, defs)
             })?;
@@ -747,6 +759,18 @@ mod tests {
         assert!(rows > 0);
         assert_eq!(decoded, 0);
         let clone = back.program.clone();
+        let (signatures, eager, decoded) = clone.fns.image_work();
+        assert_eq!(signatures, library.program.fns.len());
+        assert!(eager > 0 && eager < signatures);
+        assert_eq!(decoded, eager);
+        assert!(clone.fns.names().eq(library.program.fns.names()));
+        assert!(
+            clone
+                .fns
+                .generic_names()
+                .eq(library.program.fns.generic_names())
+        );
+        assert_eq!(clone.fns.image_work().2, eager);
         // Sharing decisions consult exact calls and address requests even
         // when the enclosing body has not been materialized.
         let calls = |bodies: &c::Bodies, i| {
@@ -771,6 +795,7 @@ mod tests {
         assert_eq!(back.program.definitions.image_work(), (defs, 1));
         assert_eq!(back.program, library.program);
         assert_eq!(back.program.bodies.image_work(), (rows, rows));
+        assert_eq!(back.program.fns.image_work().2, signatures);
         assert_eq!(back.env, library.env);
         // written again from what was read: the same bytes
         assert_eq!(back.write().unwrap(), bytes);

@@ -23,19 +23,19 @@ pub(super) struct Rows(HashTable<Row>);
 impl Rows {
     fn new(p: &c::Program) -> Self {
         let mut table = HashTable::with_capacity(p.fns.len());
-        for (signature, (name, _)) in p.fns.iter().enumerate() {
+        for (signature, name) in p.fns.names().enumerate() {
             table.insert_unique(
                 hash(name),
                 Row {
                     signature,
                     body: None,
                 },
-                |r| hash(&p.fns[r.signature].0),
+                |r| hash(p.fns.name(r.signature)),
             );
         }
         for (i, name) in p.bodies.names().enumerate() {
             let row = table
-                .find_mut(hash(name), |r| p.fns[r.signature].0 == *name)
+                .find_mut(hash(name), |r| p.fns.name(r.signature) == name)
                 .expect("checked body has a signature");
             row.body = Some(i);
         }
@@ -43,7 +43,7 @@ impl Rows {
     }
 
     fn get(&self, p: &c::Program, name: &str) -> Option<&Row> {
-        self.0.find(hash(name), |r| p.fns[r.signature].0 == name)
+        self.0.find(hash(name), |r| p.fns.name(r.signature) == name)
     }
 }
 

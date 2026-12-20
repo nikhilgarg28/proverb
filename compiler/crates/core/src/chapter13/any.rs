@@ -605,7 +605,7 @@ fn admission_nodes<'t>(t: &'t Ty, out: &mut Vec<&'t Ty>) {
 
 // Visit in model order and retain only types with work for admission.
 // In particular, a body with many ordinary locals needs no temporary list.
-fn collect<'t>(types: impl IntoIterator<Item = &'t Ty>, out: &mut Vec<&'t Ty>) {
+pub(super) fn collect<'t>(types: impl IntoIterator<Item = &'t Ty>, out: &mut Vec<&'t Ty>) {
     for ty in types {
         admission_nodes(ty, out);
     }
@@ -781,7 +781,7 @@ pub(super) fn prepare_types<'p>(
     library: Option<&BodyTypes>,
 ) -> super::check::Chk<Cow<'p, Program>> {
     let mut nodes = vec![];
-    for (_, sig) in functions.signatures() {
+    for (_, sig) in functions.admission_signatures() {
         collect(sig.signature_types(), &mut nodes);
     }
     for d in &p.structs {

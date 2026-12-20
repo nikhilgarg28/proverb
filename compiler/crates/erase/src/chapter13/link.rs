@@ -119,7 +119,9 @@ pub(super) fn link_with<'a, M: Send, F: Send + Into<Candidate<'a>>>(
             Roots::Client(n) => n,
             _ => 0,
         };
-        for (name, sig) in cx.p.fns.iter().skip(start) {
+        // Skip before indexing. Iterating through a mapped prefix decodes every signature.
+        for i in start..cx.p.fns.len() {
+            let (name, sig) = &cx.p.fns[i];
             let Some(instance) = Instance::root(name, sig) else {
                 continue;
             };
