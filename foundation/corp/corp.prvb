@@ -221,6 +221,25 @@ pub logic fn exchanges<K: Corp>(x: <K as Corp>::Stake, y: <K as Corp>::Stake) ->
             ==> K::books(v, <<K as Corp>::Stake as Charter>::join(y, rest))
 }
 
+// Showing the books carry over, for every memory and rest, is an exchange.
+pub logic fn exchanges_by<K: Corp>(x: <K as Corp>::Stake, y: <K as Corp>::Stake,
+    h: @(forall |v: View| forall |rest: <K as Corp>::Stake|
+        K::books(v, <<K as Corp>::Stake as Charter>::join(x, rest))
+            ==> K::books(v, <<K as Corp>::Stake as Charter>::join(y, rest))))
+    -> @(exchanges<K>(x, y))
+{
+    rewrite exchanges<K>(x, y) => unfold!(exchanges<K>(x, y)) by prove!(exchanges<K>(x, y) === unfold!(exchanges<K>(x, y)));
+    h
+}
+
+// An exchange from a stake equal to `x` is one from `x`.
+pub logic fn exchanges_from<K: Corp>(x: <K as Corp>::Stake, z: <K as Corp>::Stake, y: <K as Corp>::Stake,
+    e: @(x === z), h: @(exchanges<K>(z, y))) -> @(exchanges<K>(x, y))
+{
+    rewrite x => z by e;
+    h
+}
+
 // A Corp's permission: the exclusive claim to the stake `x` in `K`'s books,
 // `S` being `K`'s stake type, named so that stakes can be logical indices
 // (`corp.trait`). Its own sealed type, not a `Share`: only this module

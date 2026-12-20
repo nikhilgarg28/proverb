@@ -46,6 +46,31 @@ pub logic fn cell_at(blk: Nat, size: Nat, k: Nat) -> Loc {
     Loc { addr: Addr { blk: blk, off: k * size }, cell: k }
 }
 
+// The block, offset and cell of a carved cell.
+pub logic fn cell_at_blk(blk: Nat, size: Nat, k: Nat) -> @(cell_at(blk, size, k).addr().blk === blk) {
+    rewrite cell_at(blk, size, k) => unfold!(cell_at(blk, size, k)) by prove!(cell_at(blk, size, k) === unfold!(cell_at(blk, size, k)));
+    _
+}
+
+pub logic fn cell_at_off(blk: Nat, size: Nat, k: Nat) -> @(cell_at(blk, size, k).addr().off === k * size) {
+    rewrite cell_at(blk, size, k) => unfold!(cell_at(blk, size, k)) by prove!(cell_at(blk, size, k) === unfold!(cell_at(blk, size, k)));
+    _
+}
+
+pub logic fn cell_at_cell(blk: Nat, size: Nat, k: Nat) -> @(cell_at(blk, size, k).cell() === k) {
+    rewrite cell_at(blk, size, k) => unfold!(cell_at(blk, size, k)) by prove!(cell_at(blk, size, k) === unfold!(cell_at(blk, size, k)));
+    _
+}
+
+// Locations in different blocks are not the same.
+pub logic fn same_blocks(a: Loc, b: Loc, d: @(a.addr().blk !== b.addr().blk)) -> @(same(a, b) === false) {
+    same_other(a, b, |e: @(a === b)| {
+        let k: @(a.addr().blk !== b.addr().blk) = d;
+        rewrite a => b by e;
+        unreachable(_)
+    })
+}
+
 // Two locations are the same: same block, offset and cell.
 pub logic fn same(a: Loc, b: Loc) -> bool {
     if decide!(a.addr.blk === b.addr.blk) {
