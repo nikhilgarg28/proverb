@@ -1855,8 +1855,12 @@ def shapeOfTy (P : Program) : Nat → Ty → Option Shape
   | _, .int w s _ => some (.scalar (intTy w s))
   | _, .logical (.ty A) => some (.scalar A)
   | _, .param a => some (.scalar (.var a))
+  -- a pointer names its target's model type, its snapshot type where it
+  -- has no model: a logic fn's type parameter stands for the model, so
+  -- `Ptr<T>` is one type in logic and in a field
   | fuel + 1, .ptr T =>
-    some (.scalar (.app (.const "Ptr" []) (Shape.asType (shapeOfTy P fuel T))))
+    some (.scalar (.app (.const "Ptr" [])
+      ((modelOfTy P fuel T).getD (Shape.asType (shapeOfTy P fuel T)))))
   -- the telescope of its elements: element `i`, already under the binders
   -- of the elements before it, is not moved; a proof's snapshot is the
   -- proof (`types.tuple.dependent`)

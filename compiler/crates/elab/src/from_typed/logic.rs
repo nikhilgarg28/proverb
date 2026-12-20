@@ -4105,11 +4105,13 @@ impl Types<'_> {
             t::Ty::Char => Ok(t_::char_ty()),
             t::Ty::Tuple(ts) if ts.is_empty() => Ok(t_::unit_ty()),
             t::Ty::Param(a) => Ok(c::TmTree::Var { x: a.clone() }),
-            // a pointer's snapshot names its target's snapshot type, as a
-            // field's shape does (`Kernel.shapeOfTy`)
+            // a pointer's snapshot names its target's model type, its
+            // snapshot type where it has no model, as a field's shape does
+            // (`Kernel.shapeOfTy`): a logic fn's type parameter stands for
+            // the model, so `Ptr<T>` is one type in logic and in a field
             t::Ty::Ptr(target) => Ok(t_::app(
                 t_::c("Ptr", &[]),
-                self.snapshot_type(node, *target)?,
+                self.model_type(node, *target)?,
             )),
             // a snapshot is logical: its own snapshot (`types.logical.snapshot`)
             t::Ty::Snap(u) => self.snapshot_type(node, *u),
@@ -4240,7 +4242,7 @@ impl Types<'_> {
             for (v, us) in &d.variants {
                 let parts = us
                     .iter()
-                    .map(|u| self.core_shape(node, u, &sub, active))
+                    .map(|u| self.core_shape(node, u, &sub, &[], active))
                     .collect::<R<Vec<_>>>()?;
                 variants.push((v.clone(), t_::positional(&format!("{name}::{v}"), parts)));
             }
@@ -4316,7 +4318,7 @@ impl Types<'_> {
                             },
                         ));
                     }
-                    Ok((f.clone(), self.core_shape(node, u, &sub, active)?))
+                    Ok((f.clone(), self.core_shape(node, u, &sub, &terms, active)?))
                 })
                 .collect::<R<Vec<_>>>()?;
             Ok(c::ShapeTree::Record {
@@ -4337,6 +4339,7 @@ impl Types<'_> {
         node: t::NodeId,
         u: &c::Ty,
         sub: &[(&str, &c::ShapeTree)],
+        models: &[(String, c::TmTree)],
         active: &mut Vec<String>,
     ) -> R<c::ShapeTree> {
         let scalar = |t: c::TmTree| {
@@ -4352,14 +4355,16 @@ impl Types<'_> {
                 Some((_, s)) => Ok((*s).clone()),
                 None => scalar(c::TmTree::Var { x: name.clone() }),
             },
+            // its target's model type, its snapshot type where it has no
+            // model (`Kernel.shapeOfTy`)
             c::Ty::Ptr { target } => {
-                let inner = self.core_shape(node, target, sub, active)?;
-                scalar(t_::app(t_::c("Ptr", &[]), shape_type(inner)))
+                let inner = self.core_pointee(node, target, sub, models, active)?;
+                scalar(t_::app(t_::c("Ptr", &[]), inner))
             }
             c::Ty::Tuple { elems, .. } => {
                 let parts = elems
                     .iter()
-                    .map(|e| self.core_shape(node, e, sub, active))
+                    .map(|e| self.core_shape(node, e, sub, models, active))
                     .collect::<R<Vec<_>>>()?;
                 Ok(t_::positional("()", parts))
             }
@@ -4368,11 +4373,46 @@ impl Types<'_> {
             c::Ty::Named { name, args, .. } => {
                 let args = args
                     .iter()
-                    .map(|a| self.core_shape(node, a, sub, active))
+                    .map(|a| self.core_shape(node, a, sub, models, active))
                     .collect::<R<Vec<_>>>()?;
                 self.named_shape(node, name, &args, active)
             }
             _ => unsupported(node, "the snapshot type of this type"),
+        }
+    }
+
+    /// The type a pointer to a field's Core type `u` names: its model
+    /// type, its snapshot type where it has none (`Kernel.modelOfTy`). A
+    /// type parameter's model is its model variable's term in `models`.
+    fn core_pointee(
+        &self,
+        node: t::NodeId,
+        u: &c::Ty,
+        sub: &[(&str, &c::ShapeTree)],
+        models: &[(String, c::TmTree)],
+        active: &mut Vec<String>,
+    ) -> R<c::TmTree> {
+        match u {
+            c::Ty::Bool => Ok(t_::c("Bool", &[])),
+            c::Ty::Tuple { elems, .. } if elems.is_empty() => Ok(t_::unit_ty()),
+            c::Ty::Int { signed, .. } => Ok(t_::c(if *signed { "Int" } else { "Nat" }, &[])),
+            c::Ty::Param { name } => {
+                let m = k::model_name(name);
+                match models.iter().find(|(x, _)| *x == m) {
+                    Some((_, t)) => Ok(t.clone()),
+                    None => Ok(shape_type(self.core_shape(node, u, sub, models, active)?)),
+                }
+            }
+            c::Ty::Ptr { target } => Ok(t_::app(
+                t_::c("Ptr", &[]),
+                self.core_pointee(node, target, sub, models, active)?,
+            )),
+            c::Ty::Named { name, .. }
+                if self.env.models.contains_key(name) || self.env.own_models.contains_key(name) =>
+            {
+                unsupported(node, "a pointer in a field to a type with a model")
+            }
+            _ => Ok(shape_type(self.core_shape(node, u, sub, models, active)?)),
         }
     }
 
