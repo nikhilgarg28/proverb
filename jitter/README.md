@@ -94,6 +94,15 @@ worker survives between requests. Changing the executable path, timing
 mode or address-space limit starts a new worker. Keep the executable at
 that path and its environment fixed for the lifetime of the factory.
 
+To overlap ORC initialization with compilation, optionally call
+`ImageFactory::prestart(executable, &limits, timed)` before constructing
+a pool. It returns true when it launches a worker. The call sends only
+the memory limit, timing mode and an empty list of roots. The next
+acquisition waits for readiness under its usual timeout, discarding a
+dead or incompatible process. Until acquisition there is no revision
+and no guest code can run. Dropping the factory reaps an unused worker.
+An early launch costs memory and CPU even if compilation fails.
+
 For successive revisions use `ImageFactory::prepare_revision` with
 no initial roots. Call `Image::detach` on an exclusively owned image
 after the children have finished, before shutting down the old service.

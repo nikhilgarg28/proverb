@@ -2,7 +2,7 @@ use anyhow::{Result, ensure};
 use async_trait::async_trait;
 use jitter::{
     Config, Function, Key, Revision, Service, Snapshot, demo,
-    isolate::{ImageCache, Limits, Pool},
+    isolate::{ImageCache, ImageFactory, Limits, Pool},
     store::Memory,
 };
 use std::{
@@ -158,4 +158,37 @@ async fn bad_resolver_and_stalled_queries_are_contained() -> Result<()> {
     let good = cache.get(demo::program("main = mul 3")?).await?;
     assert_eq!(good.run("main", 4).await?.value, 12);
     s.shutdown().await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn speculative_factory_requires_the_same_settings_and_no_guest_requests() -> Result<()> {
+    let (service, _cache) = setup(vec![])?;
+    let executable = env!("CARGO_BIN_EXE_jitter");
+    let pool = Pool::new(service.client(), executable, 2)?;
+    let limits = Limits::default();
+    for (timed, bytes, expected) in [
+        (false, limits.memory_bytes, true),
+        (true, limits.memory_bytes, false),
+        (false, limits.memory_bytes * 2, false),
+    ] {
+        let factory = ImageFactory::default();
+        let settings = Limits {
+            memory_bytes: bytes,
+            ..Limits::default()
+        };
+        assert!(factory.prestart(executable, &settings, timed)?);
+        assert!(!factory.prestart(executable, &settings, timed)?);
+        let requests = Arc::new(AtomicUsize::default());
+        let view = View {
+            version: 1,
+            requests: requests.clone(),
+            batches: Arc::default(),
+        };
+        let (image, reused, work) = factory.prepare_revision(&pool, view, &limits, None).await?;
+        assert!(!reused);
+        assert_eq!(work.prestarted, expected);
+        assert_eq!(requests.load(Relaxed), 0);
+        assert_eq!(image.run("test_case", 7).await?.value, 8);
+    }
+    service.shutdown().await
 }

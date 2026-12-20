@@ -1,5 +1,5 @@
 //! One blank, single-threaded ORC process per resident cache.
-use super::{Init, Limits, Pool, Running, wire};
+use super::{Init, Pool, Running, wire};
 use anyhow::{Context, Result, ensure};
 use std::{
     os::{
@@ -16,17 +16,20 @@ use tokio::{
 
 pub(super) struct Process(Mutex<Child>);
 impl Process {
-    pub(super) async fn start(pool: &Pool, init: Init) -> Result<(Self, UnixStream)> {
+    fn spawn(executable: &std::path::Path) -> Result<(Self, Socket)> {
         let (socket, peer) = Socket::pair()?;
         socket.set_nonblocking(true)?;
-        let mut control = UnixStream::from_std(socket)?;
-        let child = Command::new(&pool.executable)
+        let child = Command::new(executable)
             .arg("--image-worker")
             .stdin(Stdio::from(OwnedFd::from(peer)))
             .stdout(Stdio::null())
             .spawn()
             .context("starting Jitter worker")?;
-        let process = Self(Mutex::new(child));
+        Ok((Self(Mutex::new(child)), socket))
+    }
+    pub(super) async fn start(pool: &Pool, init: Init) -> Result<(Self, UnixStream)> {
+        let (process, socket) = Self::spawn(&pool.executable)?;
+        let mut control = UnixStream::from_std(socket)?;
         wire::write(&mut control, &init).await?;
         Ok((process, control))
     }
@@ -73,42 +76,65 @@ impl Template {
     }
 }
 
-pub(super) struct Factory {
-    executable: std::path::PathBuf,
-    memory_bytes: u64,
-    timed: bool,
-    process: Process,
-    control: UnixStream,
+/// The complete set of inputs to a blank worker. No client, store, roots
+/// or revision are available until the caller forks an image.
+#[derive(PartialEq)]
+pub(super) struct Launch {
+    pub executable: std::path::PathBuf,
+    pub memory_bytes: u64,
+    pub timed: bool,
 }
-impl Factory {
-    pub(super) async fn start(pool: &Pool, limits: &Limits) -> Result<Self> {
-        let (process, mut control) = Process::start(
-            pool,
-            Init {
+
+pub(super) struct Starting {
+    launch: Launch,
+    process: Process,
+    socket: Socket,
+}
+impl Starting {
+    pub(super) fn spawn(launch: Launch) -> Result<Self> {
+        let (process, mut socket) = Process::spawn(&launch.executable)?;
+        // One fixed-size message on an empty nonblocking socket. On any
+        // partial write, drop and reap the worker instead of retrying it.
+        wire::send(
+            &mut socket,
+            &Init {
                 factory: true,
                 roots: vec![],
-                timed: pool.client.timings.is_some(),
-                memory_bytes: limits.memory_bytes,
+                timed: launch.timed,
+                memory_bytes: launch.memory_bytes,
             },
-        )
-        .await?;
+        )?;
+        Ok(Self {
+            launch,
+            process,
+            socket,
+        })
+    }
+    pub(super) fn matches(&self, launch: &Launch) -> bool {
+        &self.launch == launch && self.process.live()
+    }
+    pub(super) async fn finish(self, prestarted: bool) -> Result<Factory> {
+        let mut control = UnixStream::from_std(self.socket)?;
         ensure!(
             wire::read::<bool>(&mut control).await?,
             "worker initialization failed"
         );
-        Ok(Self {
-            executable: pool.executable.clone(),
-            memory_bytes: limits.memory_bytes,
-            timed: pool.client.timings.is_some(),
-            process,
+        Ok(Factory {
+            launch: self.launch,
+            process: self.process,
             control,
+            prestarted,
         })
     }
-    pub(super) fn matches(&self, pool: &Pool, limits: &Limits) -> bool {
-        self.executable == pool.executable
-            && self.memory_bytes == limits.memory_bytes
-            && self.timed == pool.client.timings.is_some()
-    }
+}
+
+pub(super) struct Factory {
+    pub launch: Launch,
+    pub prestarted: bool,
+    process: Process,
+    control: UnixStream,
+}
+impl Factory {
     pub(super) fn live(&self) -> bool {
         self.process.live()
     }

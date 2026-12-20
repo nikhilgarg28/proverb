@@ -60,6 +60,8 @@ pub struct Base {
 
 #[derive(Default)]
 pub struct BaseWork {
+    /// This acquisition consumed a matching speculative worker.
+    pub prestarted: bool,
     pub checked: usize,
     pub inherited: usize,
 }
@@ -142,7 +144,10 @@ impl ImageFactory {
     ) -> Result<(Arc<Image>, bool, BaseWork)> {
         let (factory, hit) = self.acquire(pool, limits).await?;
         let program = program.into();
-        let mut work = BaseWork::default();
+        let mut work = BaseWork {
+            prestarted: !hit && factory.prestarted,
+            ..Default::default()
+        };
         let mut policy = Policy::All;
         if let Some(base) = previous
             && base.build == pool.client.build
