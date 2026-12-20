@@ -9,6 +9,7 @@ fn portable(prepared: Prepared<'_>, id: usize, args: &[String]) {
         .expect("expected scalar fusion candidate");
     let selected = candidate.selected().is_some();
     std::fs::write(root.join("selected"), selected.to_string()).unwrap();
+    std::fs::write(root.join("distance"), candidate.distance.to_string()).unwrap();
     let mut check = p.clone();
     check.functions[id] = (*candidate.body).clone();
     proverb_codegen::verify(&check, 1).unwrap();

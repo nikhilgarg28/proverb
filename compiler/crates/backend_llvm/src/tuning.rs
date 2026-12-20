@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use super::lower::LoopPolicy;
 use proverb_codegen::optimize::{
-    Diffusion, Fill, Plan, Reduction, Sad, Sample, Stream, ThresholdOp, WindowInput, WindowOp,
+    Diffusion, Fill, Reduction, Rewrite, Sad, Sample, Stream, ThresholdOp, WindowInput, WindowOp,
 };
 
 #[derive(Clone, Copy)]
@@ -49,16 +49,6 @@ pub(super) enum WindowSource<'a> {
     Samples(Sample),
 }
 
-// Each lane sees at most ceil(count/WIDTH) windows. Bound both the
-// pre-shift numerator and every partial sum before narrowing.
-fn fits_u16(weights: &[u32], shift: u32, count: u64) -> bool {
-    let max = weights.iter().map(|&w| u64::from(w)).sum::<u64>() * 255;
-    shift < 16
-        && max <= u16::MAX as u64
-        && (max >> shift)
-            .checked_mul(count.div_ceil(WIDTH as u64))
-            .is_some_and(|n| n <= u16::MAX as u64)
-}
 #[derive(Clone, Copy)]
 pub(super) enum Chosen<'a> {
     Diffusion(&'a Diffusion),
@@ -87,19 +77,15 @@ pub(super) enum Chosen<'a> {
 }
 pub(super) struct Strategy<'a> {
     pub policy: LoopPolicy,
-    plan: Option<&'a Plan>,
+    rewrite: Option<Rewrite<'a>>,
     pub reduction: Option<Chosen<'a>>,
-    pub scalar: Option<&'a Function>,
 }
 impl<'a> Strategy<'a> {
-    pub fn use_scalar_fallback(&mut self) {
-        if self.reduction.is_none()
-            && let Some(body) = self.plan.and_then(|p| p.scalar.as_ref()?.selected())
-        {
-            self.scalar = Some(body);
-            // The replacement has its own statement IDs.
-            self.plan = None;
+    pub fn scalar(&self) -> Option<&'a Function> {
+        if self.reduction.is_some() {
+            return None;
         }
+        self.rewrite?.body()
     }
 
     // A prefix may fall through into the original scalar loop for its tail.
@@ -107,7 +93,7 @@ impl<'a> Strategy<'a> {
         let LoopPolicy::Avx512 { .. } = self.policy else {
             return None;
         };
-        self.plan?.fill(site).filter(|f| f.limit >= 1024)
+        self.rewrite?.fill(site).filter(|f| f.limit >= 1024)
     }
     // Closed replacements have no scalar remainder. Check exact coverage
     // independently of profitability, even for a previously cached plan.
@@ -117,13 +103,9 @@ impl<'a> Strategy<'a> {
             LoopPolicy::Avx2 => (true, false),
             _ => return None,
         };
-        match self.plan?.reduction.as_ref()? {
-            Reduction::Diffusion(d) if bytes && d.count >= 1024 && d.shift < 16 => {
-                // Both fixed endpoints are zero. If the filter cannot
-                // increase a byte maximum, this holds after every pass.
-                let mass: u64 = d.weights.iter().map(|&k| u64::from(k)).sum();
-                (mass != 0 && mass <= (1 << d.shift) && mass * 255 <= u16::MAX as u64)
-                    .then_some(Chosen::Diffusion(d))
+        match self.rewrite?.reduction()? {
+            Reduction::Diffusion(d) if bytes && d.count >= 1024 && d.fits_u16() => {
+                Some(Chosen::Diffusion(d))
             }
             Reduction::Window(w) if w.count >= 1024 => {
                 let source = match w.input {
@@ -131,13 +113,10 @@ impl<'a> Strategy<'a> {
                         producer,
                         seed,
                         shift,
-                    } => WindowSource::Affine(self.plan?.fill(producer)?, seed, shift),
+                    } => WindowSource::Affine(self.rewrite?.producer(producer)?, seed, shift),
                     WindowInput::Samples(s) => WindowSource::Samples(s),
                 };
-                let narrow = bytes
-                    && matches!(
-                        &w.op, WindowOp::Filter { weights, shift } if fits_u16(weights, *shift, w.count)
-                    );
+                let narrow = bytes && w.fits_u16(WIDTH as u64);
                 Some(Chosen::Window {
                     source,
                     op: &w.op,
@@ -180,12 +159,11 @@ impl<'a> Strategy<'a> {
         }
     }
 }
-pub(super) fn select(policy: LoopPolicy, plan: Option<&Plan>) -> Strategy<'_> {
+pub(super) fn select(policy: LoopPolicy, rewrite: Option<Rewrite<'_>>) -> Strategy<'_> {
     let mut s = Strategy {
         policy,
-        plan,
+        rewrite,
         reduction: None,
-        scalar: None,
     };
     s.reduction = s.choose();
     s
@@ -520,17 +498,7 @@ pub(super) fn strided_fill(
 mod tests {
     use super::*;
     use proverb_codegen::native_layout::layouts;
-
-    #[test]
-    fn window_lane_bounds_cover_the_numerator_and_accumulator() {
-        assert!(fits_u16(&[1, 2, 1], 2, 64 * 257));
-        assert!(!fits_u16(&[1, 2, 1], 2, 64 * 257 + 1));
-        assert!(fits_u16(&[1, 256], 15, 1024));
-        assert!(!fits_u16(&[1, 257], 15, 1024));
-        assert!(!fits_u16(&[1, 1], 16, 1024));
-        assert!(!fits_u16(&[u32::MAX; 7], 3, 1024));
-        assert!(!fits_u16(&[1, 1], 1, u64::MAX - 63));
-    }
+    use proverb_codegen::optimize::Plan;
 
     #[test]
     fn register_tables_match_every_interval_including_unequal_bins() {
@@ -567,12 +535,14 @@ mod tests {
                 y: LocalId(1),
                 count,
             });
-            select(policy, Some(&plan)).reduction.map(|chosen| {
-                let Chosen::ByteProduct { vnni, .. } = chosen else {
-                    panic!("unexpected reduction")
-                };
-                vnni
-            })
+            select(policy, Some(plan.rewrite(false)))
+                .reduction
+                .map(|chosen| {
+                    let Chosen::ByteProduct { vnni, .. } = chosen else {
+                        panic!("unexpected reduction")
+                    };
+                    vnni
+                })
         };
         let bw = LoopPolicy::Avx512 {
             bytes: true,

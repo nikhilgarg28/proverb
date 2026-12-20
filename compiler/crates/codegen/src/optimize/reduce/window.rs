@@ -23,6 +23,24 @@ pub struct Window {
     pub op: WindowOp,
 }
 
+impl Window {
+    /// For an interleaved reduction each lane sees at most ceil(count/lanes)
+    /// samples. Both the numerator and the partial sum must fit.
+    pub fn fits_u16(&self, lanes: u64) -> bool {
+        let WindowOp::Filter { weights, shift } = &self.op else {
+            return false;
+        };
+        if lanes == 0 || *shift >= 16 || weights.len() > TAPS {
+            return false;
+        }
+        let max = weights.iter().map(|&w| u64::from(w)).sum::<u64>() * 255;
+        max <= u16::MAX as u64
+            && (max >> shift)
+                .checked_mul(self.count.div_ceil(lanes))
+                .is_some_and(|n| n <= u16::MAX as u64)
+    }
+}
+
 const TAPS: usize = 7;
 type Coefficients = [u32; TAPS];
 
@@ -276,6 +294,15 @@ pub struct Diffusion {
     pub shift: u32,
 }
 
+impl Diffusion {
+    /// Endpoints are zero. A non-expanding filter preserves the byte
+    /// maximum by induction, including every intermediate pass.
+    pub fn fits_u16(&self) -> bool {
+        let mass: u64 = self.weights.iter().map(|&k| u64::from(k)).sum();
+        self.shift < 16 && mass != 0 && mass <= (1 << self.shift) && mass * 255 <= u16::MAX as u64
+    }
+}
+
 impl Match<'_> {
     // Each pair of steps reads one private row and writes the other.
     // The untouched endpoints of both rows must remain zero throughout.
@@ -421,5 +448,63 @@ impl Match<'_> {
             return None;
         }
         Some(([weights[0], weights[1], weights[2]], *shift))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> Sample {
+        Sample {
+            input: Input::Bytes(LocalId(0)),
+            projection: None,
+        }
+    }
+
+    fn filter(weights: &[u32], shift: u32, count: u64) -> Window {
+        Window {
+            input: WindowInput::Samples(sample()),
+            count,
+            op: WindowOp::Filter {
+                weights: weights.to_vec(),
+                shift,
+            },
+        }
+    }
+
+    #[test]
+    fn window_lane_bounds_cover_the_numerator_and_accumulator() {
+        let fits_u16 = |weights: &[u32], shift, count| filter(weights, shift, count).fits_u16(64);
+        let w = filter(&[1, 2, 1], 2, 257 * 4);
+        assert!(w.fits_u16(4));
+        assert!(!w.fits_u16(3));
+        assert!(!w.fits_u16(0));
+        assert!(fits_u16(&[1, 2, 1], 2, 64 * 257));
+        assert!(!fits_u16(&[1, 2, 1], 2, 64 * 257 + 1));
+        assert!(fits_u16(&[1, 256], 15, 1024));
+        assert!(!fits_u16(&[1, 257], 15, 1024));
+        assert!(!fits_u16(&[1, 1], 16, 1024));
+        assert!(!fits_u16(&[u32::MAX; 7], 3, 1024));
+        assert!(!fits_u16(&[1, 1], 1, u64::MAX - 63));
+    }
+
+    #[test]
+    fn repeated_filter_must_preserve_the_byte_bound() {
+        let fits = |weights, shift| {
+            Diffusion {
+                input: sample(),
+                count: 100,
+                passes: 10,
+                weights,
+                shift,
+            }
+            .fits_u16()
+        };
+        assert!(fits([1, 2, 1], 2));
+        assert!(!fits([1, 3, 1], 2));
+        assert!(fits([1, 255, 1], 9));
+        assert!(!fits([1, 256, 1], 9));
+        assert!(!fits([1, 1, 1], 16));
     }
 }

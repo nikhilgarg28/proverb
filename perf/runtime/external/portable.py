@@ -11,12 +11,33 @@ import tempfile
 import run
 from run import HERE, command
 
-HOLDOUTS = dict(energy=4051, lag=3067, feedback=2039, contrast=6011, correlation=5093, gate=1009)
+HOLDOUTS = dict(energy=4051, lag=3067, feedback=2039, contrast=6011, correlation=5093, gate=1009,
+                scale=4079, slope=2039, delta=4093, echo=1531, calibration=3001)
 CASES = ["ridge", "mix", "triad", "crest", "taps", "adjacent", *HOLDOUTS]
 MASK = (1 << 32) - 1
 
 
 def reference(name, x):
+    if name == "delta":
+        v = [(a >> 20) * 37 for a in x]
+        return (9 + sum(a ^ b for a, b in zip(v, v[1:]))) & MASK
+    if name == "echo":
+        v = [((a * 73) & MASK) >> 7 for a in x]
+        total = 17
+        for a, b in zip(v[:1500], v[2:]):
+            total = ((total * 31) ^ (a * b)) & MASK
+        return total
+    if name == "calibration":
+        v = [1000000 - (a >> 16) * 13 for a in x]
+        return sum(a for a in v if a < 550000) & MASK
+    if name == "scale":
+        v = [(a >> 8) * 17 + 29 for a in x]
+        return (7 + sum(a ^ b for a, b in zip(v, v[2:]))) & MASK
+    if name == "slope":
+        total = 1
+        for a, b in zip(x, x[1:]):
+            total = ((total * 33) ^ ((a >> 16) - (b >> 16))) & MASK
+        return total
     if name == "correlation":
         return (31 + sum((a & 4095) * (b & 4095) for a, b in zip(x, x[7:]))) & MASK
     if name == "gate":
@@ -51,7 +72,11 @@ def build(root, probe, args, name):
         bins = run.build(root, args.driver, {"proverb": probe}, name, args.assembly_dir, False, flags)
     command(probe, ir, root, str(bits), "1", "native", str(n), "portable")
     selected = (root / "selected").read_text() == "true"
-    if selected != (name in {"adjacent", "energy", "lag", "feedback", "correlation", "gate"}):
+    rolling = int((root / "distance").read_text())
+    distances = dict(scale=2, slope=1, echo=2, delta=1, mix=3, taps=3, triad=2, contrast=5)
+    if rolling != distances.get(name, 0):
+        raise ValueError(f"unexpected history length for {name}: {rolling}")
+    if selected != (name not in {"ridge", "crest", "triad", "taps", "mix", "contrast"}):
         raise ValueError(f"unexpected selection for {name}")
     symbol = (root / "symbol").read_text()
     for suffix in ["before", "after"]:

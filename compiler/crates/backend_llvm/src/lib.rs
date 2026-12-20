@@ -360,10 +360,8 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
         } else {
             None
         };
-        let mut strategy = tuning::select(loops, analysis.as_ref().map(|a| a.plan.as_ref()));
-        if scalar {
-            strategy.use_scalar_fallback();
-        }
+        let rewrite = analysis.as_ref().map(|a| a.plan.rewrite(scalar));
+        let strategy = tuning::select(loops, rewrite);
         let work = start.map_or(0.0, |t| t.elapsed().as_secs_f64() * 1000.0);
         (
             work,

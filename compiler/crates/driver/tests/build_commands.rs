@@ -10710,3 +10710,88 @@ fn scalar_fusion_preserves_the_consumer_across_backends() {
         assert!(c.contains("pv_i < UINT32_C(193)"), "{changed}");
     }
 }
+
+#[test]
+fn scalar_fusion_reuses_proved_map_results_on_the_backedge() {
+    let w = Workspace::new();
+    let source = r#"pub extern fn fold(scale: u32) -> u32 {
+        let mut data = [0u32; 193];
+        let mut i = 0usize;
+        while i < 193 {
+            data[i] = ((scale >> 16) + (i as u32)) * 37;
+            i = i + 1;
+        }
+        let mut sum = 11u32;
+        i = 0;
+        while i < 191 {
+            let v = data[i + 2] ^ data[i];
+            sum = sum.wrapping_mul(33) ^ v;
+            i = i + 1;
+        }
+        sum
+    }"#;
+    let emit = |src: &str, backend: &str, kind: &str| {
+        w.write("fold.prvb", src);
+        success(w.run(&[
+            "build",
+            "fold.prvb",
+            "--backend",
+            backend,
+            "--profile=release",
+            "--emit",
+            kind,
+            "-o",
+            "result",
+        ]));
+        fs::read_to_string(w.0.join("result")).unwrap()
+    };
+    let c = emit(source, "c", "c");
+    assert!(!c.contains("pv_i < UINT32_C(193)"));
+    let (prefix, body) = c.split_once(" < UINT64_C(191)").unwrap();
+    assert_eq!(prefix.matches(" = pv_mul_p_u32(pv_l").count(), 2);
+    assert_eq!(body.matches(" = pv_mul_p_u32(pv_l").count(), 1);
+    let cl = emit(source, "cranelift", "clif");
+    assert!(cl.contains("iconst.i64 191") && !cl.contains("iconst.i64 193"));
+    let ir = emit(source, "llvm", "llvm-ir");
+    assert!(!ir.contains("alloca [776 x i8]"));
+
+    let mut program = format!("{source}\nfn main() -> u32 {{\n");
+    for scale in [0, 65536, 0x83941527, u32::MAX] {
+        let at = |i: u32| ((scale >> 16) + i) * 37;
+        let answer = (0..191).fold(11u32, |s, i| s.wrapping_mul(33) ^ at(i + 2) ^ at(i));
+        program.push_str(&format!(
+            "if fold({scale}u32) != {answer}u32 {{return 1;}}\n"
+        ));
+    }
+    program.push_str("0 }");
+    w.write("fold.prvb", &program);
+    for backend in ["c", "cranelift", "llvm"] {
+        success(w.run(&[
+            "run",
+            "fold.prvb",
+            "--profile=release",
+            "--backend",
+            backend,
+        ]));
+    }
+    for changed in [
+        source.replace("data[i + 2] ^ data[i]", "data[i + 2] ^ data[i + 1]"),
+        source.replace(
+            "data[i + 2] ^ data[i]",
+            "data[i + 2] ^ data[i] ^ data[i + 1]",
+        ),
+        source
+            .replace("i < 191", "i < 190")
+            .replace("i + 2", "i + 3"),
+        source.replace(
+            "let v = data[i + 2] ^ data[i];",
+            "let v = if scale == 0 { data[i + 2] } else { data[i] };",
+        ),
+    ] {
+        assert_ne!(changed, source);
+        assert!(
+            emit(&changed, "c", "c").contains("pv_i < UINT32_C(193)"),
+            "{changed}"
+        );
+    }
+}

@@ -9,7 +9,7 @@ use proverb_erase::*;
 
 // This small grammar also serves as the exhaustive operand visitor. In
 // particular, no pointer, borrow, opaque call or address can slip through.
-fn scalar(
+pub(super) fn scalar(
     p: &Program,
     v: &Value,
     mut read: impl FnMut(&Operand) -> Option<Operand>,
@@ -36,13 +36,16 @@ pub struct Fusion {
     pub body: std::sync::Arc<Function>,
     pub reads: usize,
     pub steps: usize,
+    pub distance: usize,
 }
 
 impl Fusion {
     pub fn selected(&self) -> Option<&std::sync::Arc<Function>> {
-        // A second use may duplicate one cheap projection. Avoid turning
-        // one materialized map into many independent computations.
-        (self.reads == 1 || (self.steps == 1 && self.reads == 2)).then_some(&self.body)
+        // Longer carried dependencies and wider windows can prevent
+        // vectorization. Keep them measurable without selecting them.
+        (self.reads == 1
+            || (self.reads == 2 && (self.steps == 1 || (1..=2).contains(&self.distance))))
+        .then_some(&self.body)
     }
 }
 
@@ -172,6 +175,7 @@ pub(super) fn fuse(p: &Program, facts: &Facts<'_>) -> Option<Fusion> {
             Use(_)
             | Value::Count(..)
             | Value::Convert(Overflow::Wrapping | Overflow::Proved, ..)
+            | Prim(Op::Add | Op::Sub | Op::Mul, Overflow::Proved, ..)
             | Prim(Op::BitAnd | Op::BitOr | Op::BitXor, ..)
             | Prim(Op::Add | Op::Sub | Op::Mul | Op::Shr | Op::Shl, Overflow::Wrapping, ..) => (),
             _ => return None,
@@ -206,25 +210,43 @@ pub(super) fn fuse(p: &Program, facts: &Facts<'_>) -> Option<Fusion> {
     // Keep original parameter and consumer slots stable. No array storage
     // survives, even on a backend allocating a stack slot for every local.
     out.locals[array.0].ty = t;
+    let window = super::rolling::Window::recognize(p, consume, array, n)
+        .filter(|w| map.steps.len() > 1 || w.reads > 2);
+    let distance = window.as_ref().map_or(0, |w| w.distance);
     let mut b = Builder {
         p,
         f,
         map,
         out,
-        work: 0,
+        reads: 0,
+        window,
+        history: Vec::new(),
     };
-    let init = b.push((*init).clone());
-    let reset = b.push((*reset).clone());
-    let body = b.copy(consumer)?;
-    let ret = b.push((*ret).clone());
-    if b.work == 0 {
+    let mut top = vec![b.push((*init).clone())];
+    // Preload exactly the first d mapped elements. Reuse the dead producer
+    // counter for these literal indices, then restore the original reset.
+    for k in 0..distance {
+        let at = Operand::Integer {
+            bits: 64,
+            signed: false,
+            value: IntegerValue::Unsigned(k as u128),
+        };
+        top.push(b.push(Assign(Place::local(index), Use(at))));
+        let value = b.evaluate(index, &mut top)?;
+        b.history.push(value);
+    }
+    top.push(b.push((*reset).clone()));
+    top.push(b.copy(consumer)?);
+    top.push(b.push((*ret).clone()));
+    if b.reads == 0 || (distance != 0 && b.history.len() != distance + 1) {
         return None;
     }
-    b.out.body = Some(b.push(Stmt::Block(vec![init, reset, body, ret])));
+    b.out.body = Some(b.push(Stmt::Block(top)));
     let steps = b.map.steps.len();
     Some(Fusion {
         body: std::sync::Arc::new(b.out),
-        reads: b.work / steps,
+        reads: b.reads,
+        distance,
         steps,
     })
 }
@@ -234,7 +256,9 @@ struct Builder<'a> {
     f: &'a Function,
     map: Map,
     out: Function,
-    work: usize,
+    reads: usize,
+    window: Option<super::rolling::Window>,
+    history: Vec<LocalId>,
 }
 
 impl<'a> Builder<'a> {
@@ -260,12 +284,26 @@ impl<'a> Builder<'a> {
         {
             return None;
         }
-        self.work += self.map.steps.len();
-        if self.work > 16 {
+        self.reads += 1;
+        if let Some(w) = &self.window {
+            let k = w.offset(*at)?;
+            // Only the furthest value is missing, at its first use. All
+            // following uses, including repeated reads, see the same value.
+            if k == self.history.len() && k == w.distance {
+                let next = self.evaluate(*at, before)?;
+                self.history.push(next);
+            }
+            return Some(Read(Place::local(*self.history.get(k)?)));
+        }
+        if self.reads * self.map.steps.len() > 16 {
             return None;
         }
+        Some(Read(Place::local(self.evaluate(*at, before)?)))
+    }
+
+    fn evaluate(&mut self, at: LocalId, before: &mut Vec<StmtId>) -> Option<LocalId> {
         // Use distinct temps even for two reads within the same statement.
-        let mut slots = vec![(self.map.index, *at)];
+        let mut slots = vec![(self.map.index, at)];
         for i in 0..self.map.steps.len() {
             let (slot, v) = &self.map.steps[i];
             let step = scalar(self.p, v, |x| {
@@ -276,7 +314,7 @@ impl<'a> Builder<'a> {
                             *place = Place::local(*new);
                         }
                     } else {
-                        place.path[0] = Proj::Element(Index::Local(*at));
+                        place.path[0] = Proj::Element(Index::Local(at));
                     }
                 }
                 Some(x)
@@ -287,7 +325,7 @@ impl<'a> Builder<'a> {
             before.push(self.push(Assign(Place::local(new), step)));
         }
         let (_, value) = slots.iter().find(|(slot, _)| *slot == self.map.output)?;
-        Some(Read(Place::local(*value)))
+        Some(*value)
     }
 
     fn copy(&mut self, s: &'a Stmt) -> Option<StmtId> {
@@ -305,7 +343,16 @@ impl<'a> Builder<'a> {
                 self.copy(&self.f.statements[a.0])?,
                 self.copy(&self.f.statements[b.0])?,
             ),
-            Stmt::Break(_) | Stmt::Continue(_) | Stmt::End(_) => s.clone(),
+            Stmt::Continue(_) => {
+                // Low to high so every source is read before it is replaced.
+                for j in 1..self.history.len() {
+                    let dst = Place::local(self.history[j - 1]);
+                    let src = Place::local(self.history[j]);
+                    before.push(self.push(Assign(dst, Use(Read(src)))));
+                }
+                s.clone()
+            }
+            Stmt::Break(_) | Stmt::End(_) => s.clone(),
             Assign(dst, v) => {
                 let slot = dst.as_local()?;
                 if self.map.private.contains(&slot) || self.f.params.iter().any(|a| a.local == slot)
