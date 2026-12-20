@@ -296,3 +296,8 @@ regression. New language features are outside these gates.
   The [comparison](compile-time-log.md#m28--share-inductive-tables-across-proof-workers)
   includes a slower 100K Jitter result. Checking implementation
   termination and primitive obligations still traverses the library.
+- M28 measures implementation goals without copying type trees.
+  Across 300 pairs at 10K this reduced median Core checking across
+  both targets by 0.69 ms AOT and 0.75 ms Jitter. The [results](compile-time-log.md#m28--measure-implementation-goals-without-cloning-their-types)
+  include the higher AOT p95 and cold build costs. The remaining
+  primitive obligations still require checking in both targets.

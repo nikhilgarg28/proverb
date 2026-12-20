@@ -4977,3 +4977,99 @@ and erasure of 3.23 / 1.85 to 3.34 / 2.42. Lean was running during the
 after control. Repeating alone gave 124.93 / 102.91 and 4.15 / 2.07.
 Investigate this regression in the next check pass. Storage limited
 the control to small.
+
+### M28 — measure implementation goals without cloning their types
+
+Compare 9a9e2b848 with a borrowed measure of the receiver and full
+goal. Count type nodes, collect parameter occurrences by reference
+and detect associated types together. Compare receiver size and
+multiplicity first. If the receiver sizes tie, require the whole
+goal to be strictly smaller with no increase in any parameter count.
+The checker still visits every implementation. No new trust in a
+cached result or in a client-supplied prefix.
+
+An isolated release probe alternated the old and new checks on 462
+library implementations, 500 calls each. The original averaged 406
+and 515 µs and the candidate 115 and 87 µs. Merely special casing
+implementations without bounds or projections did not help. A separate
+differential probe compared the complete results on 108,000 combinations
+of receiver, head argument, and bound argument, binding or projection.
+Each input ranged over two parameters, Bool, two projections and five
+wrappers of each of those five types. All 5,323 successes and 102,677
+errors matched. These probes used local binaries outside the checkout.
+
+Run `cargo test --release --locked -p proverb-core --lib -- founded::tests`
+in compiler and `lake env lean --run CoreSpecKernelTests.lean` in lean.
+The four new cases cover both outcomes of a receiver tie, a smaller
+goal with an extra parameter occurrence, and a smaller receiver with
+a larger argument. Lean passed 575 verdicts and 553 JSON round trips.
+
+Use the [startup worker protocol](#m25--share-the-startup-workers).
+Alternating release pairs on CPUs 0–3, two jobs, separate prepared
+roots and populated Gravel stores, warm OS caches. The second and third fresh trials
+include the CPU 4 host probe. Median / p95 ms. Exit is additional
+time once per process. With eight pairs the maximum is p95.
+
+| Functions | Runner | Run | Edits | Initialization | First result | Completion | Exit |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 100 | AOT | baseline | 8 | 13.76 / 20.37 | 67.11 / 74.98 | 68.47 / 76.62 | 5.67 / 6.88 |
+| 100 | AOT | candidate | 8 | 13.84 / 65.77 | 67.53 / 266.18 | 68.94 / 268.73 | 9.74 / 78.29 |
+| 100 | Jitter | baseline | 8 | 14.25 / 40.58 | 54.67 / 669.03 | 55.92 / 669.98 | 6.84 / 13.95 |
+| 100 | Jitter | candidate | 8 | 13.55 / 23.38 | 53.28 / 76.00 | 54.69 / 77.43 | 7.01 / 11.72 |
+| 10,000 | AOT | baseline | 100 | 13.11 / 19.49 | 66.74 / 105.09 | 68.54 / 106.54 | 5.79 / 19.02 |
+| 10,000 | AOT | candidate | 100 | 13.19 / 20.68 | 66.57 / 170.52 | 68.16 / 249.30 | 6.15 / 37.53 |
+| 10,000 | Jitter | baseline | 100 | 12.94 / 23.21 | 48.51 / 81.40 | 50.09 / 82.88 | 6.05 / 11.94 |
+| 10,000 | Jitter | candidate | 100 | 12.37 / 16.36 | 48.07 / 70.74 | 49.34 / 71.98 | 6.28 / 12.54 |
+| 10,000 | AOT | baseline repeat | 100 | 13.47 / 18.67 | 70.12 / 84.73 | 71.60 / 86.10 | 6.13 / 8.54 |
+| 10,000 | AOT | candidate repeat | 100 | 13.60 / 17.62 | 68.94 / 85.12 | 70.89 / 86.91 | 6.10 / 9.43 |
+| 10,000 | Jitter | baseline repeat | 100 | 13.36 / 22.92 | 54.57 / 82.52 | 55.81 / 83.92 | 6.61 / 11.33 |
+| 10,000 | Jitter | candidate repeat | 100 | 13.74 / 18.74 | 55.10 / 83.83 | 56.40 / 85.01 | 7.10 / 16.62 |
+| 10,000 | AOT | baseline repeat reversed | 100 | 13.76 / 17.94 | 68.68 / 87.89 | 70.32 / 89.28 | 6.27 / 10.56 |
+| 10,000 | AOT | candidate repeat reversed | 100 | 14.01 / 19.42 | 68.07 / 115.85 | 69.92 / 117.30 | 6.37 / 11.17 |
+| 10,000 | Jitter | baseline repeat reversed | 100 | 13.81 / 21.40 | 53.97 / 106.43 | 55.38 / 108.48 | 7.08 / 17.01 |
+| 10,000 | Jitter | candidate repeat reversed | 100 | 13.92 / 22.67 | 54.05 / 97.27 | 55.40 / 98.89 | 7.26 / 16.49 |
+| 100,000 | AOT | baseline | 8 | 13.55 / 73.63 | 71.79 / 709.53 | 73.16 / 711.07 | 7.41 / 13.32 |
+| 100,000 | AOT | candidate | 8 | 14.22 / 26.00 | 70.45 / 97.38 | 72.19 / 98.93 | 6.02 / 7.47 |
+| 100,000 | Jitter | baseline | 8 | 14.60 / 86.72 | 65.70 / 1083.60 | 66.92 / 1084.53 | 7.84 / 11.65 |
+| 100,000 | Jitter | candidate | 8 | 14.15 / 15.32 | 57.47 / 85.02 | 58.93 / 88.95 | 7.28 / 28.44 |
+| 100 | AOT | baseline warm | 30 | — | 36.36 / 124.75 | 37.70 / 126.16 | 14.95 |
+| 100 | AOT | candidate warm | 30 | — | 34.25 / 54.89 | 35.45 / 56.03 | 12.67 |
+| 100 | Jitter | baseline warm | 30 | — | 8.66 / 46.80 | 10.13 / 48.01 | 14.22 |
+| 100 | Jitter | candidate warm | 30 | — | 10.27 / 64.69 | 11.92 / 66.54 | 25.61 |
+| 10,000 | AOT | baseline warm | 30 | — | 38.35 / 284.19 | 39.54 / 285.55 | 224.94 |
+| 10,000 | AOT | candidate warm | 30 | — | 38.53 / 105.72 | 39.93 / 108.12 | 210.54 |
+| 10,000 | Jitter | baseline warm | 30 | — | 8.29 / 33.45 | 9.26 / 34.77 | 170.92 |
+| 10,000 | Jitter | candidate warm | 30 | — | 8.93 / 66.37 | 10.03 / 67.54 | 210.47 |
+
+Across 300 fresh 10K pairs per runner including a repeat reversing
+both binary arguments and roots, median combined Core checking fell
+from 5.98 to 5.29 ms AOT and 6.32 to 5.57 Jitter. Median / p95 first
+result went from 68.44 / 96.21 to 67.87 / 110.00 ms AOT and 52.80 /
+98.74 to 52.66 / 88.48 Jitter. Time through exit went from 76.38 to
+76.07 and 60.70 to 61.08 ms respectively. Median process-tree CPU
+went from 96.54 to 96.53 and 96.69 to 96.42 ms. The reduction in
+checking work has little effect on overall Jitter time.
+
+Fresh AOT p95 rose in two of the three trials. On the reversed repeat
+the six slowest candidate samples overlapped CPU 4 probes taking 1.60
+to 19.83 times their median CPU time. Test checking, object handling,
+loading and linking each accounted for the largest delay on at least
+one sample. Keep the regression open. The 10K warm Jitter median
+remained below 10 ms with a worse p95.
+
+The first six cold pairs gave 1531 to 1827 ms AOT and 1710 to 1777
+Jitter. Extend to 18 pairs alternating argument order. First result
+went from 1633 to 1721 and 1663 to 1684 ms respectively. Median
+paired differences were +25 ms and −54 ms, with −96 and −69 ms
+in the extra twelve pairs. Median process-tree CPU rose from 2591 to
+2720 and 2533 to 2644 ms. Median combined cold Core checking rose by
+14 ms on each runner. The first six pairs' rise in production loading
+did not persist. Cold throughput remains open.
+
+Storage limited the control to `cargo xtask bench --record --only small`.
+From the preceding after control, serial / parallel checking went from
+119.53 / 101.57 to 109.44 / 95.77 ms and erasure from 3.34 / 2.42 to
+7.03 / 2.83 ms. The previous standalone run had 124.93 / 102.91 and
+4.15 / 2.07 ms. Medians of three new standalone repeats were 120.81 /
+100.36 and 4.53 / 3.01 ms. The request's median test erasure across
+300 pairs stayed near 2 ms. No change to erasure code.
