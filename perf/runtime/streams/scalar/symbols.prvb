@@ -2,7 +2,11 @@ fn window_bits(x: &[u8; 2097152], p: u32) -> u64 {
     peek(&x, p) as u64
 }
 
-fn remaining(x: &[u8; 2097152], _bits: u64, _start: u32, p: u32) -> u32 {
+fn distance_bits(x: &[u8; 2097152], _bits: u64, p: u32, _offset: u32) -> u32 {
+    peek(&x, p)
+}
+
+fn distance_extra(x: &[u8; 2097152], _rest: u32, p: u32, _used: u32) -> u32 {
     peek(&x, p)
 }
 

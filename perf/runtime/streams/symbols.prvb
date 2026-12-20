@@ -4,8 +4,12 @@ fn window_bits(x: &[u8; 2097152], p: u32) -> u64 {
     word(&x, (p >> 3) as usize) >> ((p & 7) as u64)
 }
 
-fn remaining(_x: &[u8; 2097152], bits: u64, start: u32, p: u32) -> u32 {
-    u32::truncate(bits >> ((p.wrapping_sub(start) & 63) as u64))
+fn distance_bits(_x: &[u8; 2097152], bits: u64, _p: u32, offset: u32) -> u32 {
+    u32::truncate(bits >> ((offset & 63) as u64))
+}
+
+fn distance_extra(_x: &[u8; 2097152], rest: u32, _p: u32, used: u32) -> u32 {
+    rest >> (used & 15)
 }
 
 fn predecode() -> bool {
