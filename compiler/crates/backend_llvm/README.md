@@ -8,12 +8,6 @@ bound across diffusion passes and the numerator and partial sums for
 a requested lane count. LLVM chooses the instruction set, lane count
 and size cutoffs. The shared scalar body also works on baseline x86-64.
 Its statement IDs cannot reuse fill sites from the original function.
-For a [small evaluated domain](../codegen/README.md#scalar-alternatives),
-release lowering appends the fallback to a private constant array and
-clamps the unsigned argument to that last slot before the load. The
-shared planner owns eligibility and evaluation. Search ranks arrive as
-ordinary scalar runtime IR and need no target strategy.
-
 See [portable array fusion](../codegen/README.md#portable-array-fusion).
 
 This backend lowers verified runtime IR directly to LLVM IR and emits PIC
@@ -388,21 +382,3 @@ tests, not a proof of backend equivalence.
 The same lowering handles 128-bit internal scalars using LLVM `i128`,
 including the signed and unsigned overflow intrinsics. Linking may need
 the system compiler runtime for wide division and remainder.
-
-### Mask reductions and first matches
-
-For checked release executables on x86-64-v4 or a native target with
-AVX-512F and BW, [scan lowering](src/lower/scan.rs) consumes a
-[closed scan](../codegen/README.md#checked-byte-prefix-scans). Only
-read-only iterations over live fixed byte arrays qualify. The checked
-borrow supplies the storage for looking ahead on a first match. No
-alignment stronger than one is used and overlapping reads are legal.
-
-The low bit of a comparison mask corresponds to the earliest byte on
-little-endian x86. Population count implements a count and trailing zero
-count finds the first match. A masked load covers the last 0 to 63 bytes.
-Mask the comparison again so zero-filled inactive lanes cannot match.
-For search the bit immediately after the active lanes serves as the
-end sentinel. Full blocks only use nonzero trailing zero count after a
-hit. Other targets and unsealed entries keep ordinary lowering. See
-[measurements](../../../perf/runtime/streams/SCANS.md).

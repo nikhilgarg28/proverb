@@ -1,10 +1,11 @@
 """Test-only switches around checked entry lowering, never installed in Proverb."""
 from pathlib import Path
 import sys
+import shutil
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from scan_study import prepare
-from run import compile_probe
+from bench import HERE
+from run import BACKEND, ROOT, compile_probe
 
 
 def edit(path, old, new):
@@ -14,11 +15,29 @@ def edit(path, old, new):
 
 
 def adapter(root):
-    src = prepare(root)
-    # The harness supplies initialized disjoint buffers and calls only process.
-    edit(src, "native.optimize && ids[i] == kernel(p).0,", "native.optimize,")
+    dest = root/"adapter"
+    shutil.copytree(ROOT/BACKEND, dest, dirs_exist_ok=True)
+    src = dest/"lib.rs"
+    s = src.read_text()
+    replacements = {
+        "native.optimize && entry.is_some(),": "native.optimize,",
+        ".chain(entry)": ".chain(entry).chain([kernel(p).0])",
+        "let out = llvm::compile(&ir,": "expose(&mut ir,p);let out = llvm::compile(&ir,",
+    }
+    for old, new in replacements.items():
+        assert s.count(old) == 1
+        s = s.replace(old, new)
+    harness = (HERE/"adapter.rs").read_text()
+    begin, end = harness.index("fn expose("), harness.index("fn main()")
+    src.write_text(s+"\n"+harness[:begin]+"""
+fn expose(ir: &mut String, p: &Program) {
+    let (id, _) = kernel(p);
+    let header = format!("define internal i32 @pv_f{id}(");
+    assert_eq!(ir.matches(&header).count(), 1);
+    *ir = ir.replace(&header, "define i32 @bench(");
+}
+""" + harness[end:])
     lower = src.parent / "lower.rs"
-    edit(lower, 'std::env::args().nth(5).as_deref() == Some("new") && ', '')
     abi = src.parent / "abi.rs"
     edit(abi, "if leaf\n                && a.mode", """if (leaf || std::env::var_os("EXTENTS").is_some())
                 && a.mode""")

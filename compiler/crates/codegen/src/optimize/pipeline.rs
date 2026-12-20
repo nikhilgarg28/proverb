@@ -271,8 +271,8 @@ pub(super) fn maps(
     })
 }
 
-// Avoid multiplying producer work in nested loops or preempting the
-// progression search plan. Branches also erase to single-entry loops,
+// Avoid multiplying producer work in nested loops.
+// Branches also erase to single-entry loops,
 // but only actual loops have a continue edge.
 pub(super) fn nested_loop(f: &Function, top: &[&Stmt]) -> bool {
     f.statements.iter().any(|s| {

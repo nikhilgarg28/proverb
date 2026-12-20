@@ -1,6 +1,8 @@
 # Runtime comparison
 
-[Shared byte scans and LLVM mask reductions](streams/SCANS.md)
+[Compiler cleanup and checker costs](streams/apps/COST.md)
+
+[Historical byte scans and LLVM mask reductions](streams/SCANS.md)
 
 [Ten handwritten kernels and replay on real inputs](streams/LANES.md)
 

@@ -47,14 +47,14 @@ a winner. No timing threshold is a correctness requirement.
   feedback test exercises the rejection. The sparse case skips indices
   3072 through 4095. Disassembly shows a masked gather and a final shift
   and subtract for multiplication by 127.
-* [Shared search](../../compiler/crates/codegen/src/optimize/progression.rs)
+* [Shared search](https://github.com/nikhilgarg28/proverb/blob/17965453e/compiler/crates/codegen/src/optimize/progression.rs)
   replaces an entire binary search over a private positive arithmetic
   progression with the clamped rank. Guard the full span and midpoint,
   avoid overflow before division and use a reciprocal only within its
   exact range. This works for lower and upper bounds and preserves the query
   stream. Zero stride, possible wrap, external mutation and unrecognized
   control flow disqualify it.
-* [Small scalar tables](../../compiler/crates/codegen/src/optimize/bounded.rs)
+* [Small scalar tables](https://github.com/nikhilgarg28/proverb/blob/17965453e/compiler/crates/codegen/src/optimize/bounded.rs)
   enumerate every legal argument under a small upper guard, including
   unmeasured ones. The planner interprets a restricted subset of the erased
   body with finite fuel, tracks transitive dependencies, and abandons the

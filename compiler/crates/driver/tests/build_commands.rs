@@ -10999,13 +10999,13 @@ fn scalar_fusion_guarded_sum_keeps_the_initial_value_and_observable_prefixes() {
 }
 
 #[test]
-fn scalar_fusion_search_rank_requires_a_positive_nonwrapping_stride() {
+fn release_preserves_binary_search_for_all_strides() {
     let w = Workspace::new();
     let src = include_str!("../../../../perf/runtime/binarysearch/idiomatic.prvb")
         .replace("1024", "137")
         .replace("512", "5")
         .replace("seed >> 20", "n");
-    for (step, replaced) in [(3, true), (0, false), (u32::MAX, false)] {
+    for step in [3, 0, u32::MAX] {
         let code = src.replace("wrapping_mul(3)", &format!("wrapping_mul({step})"));
         w.write("rank.prvb", &code);
         success(w.run(&[
@@ -11018,7 +11018,7 @@ fn scalar_fusion_search_rank_requires_a_positive_nonwrapping_stride() {
             "result",
         ]));
         let c = fs::read_to_string(w.0.join("result")).unwrap();
-        assert_eq!(c.contains("pv_continue2:"), !replaced, "{c}");
+        assert!(c.contains("pv_continue2:"), "{c}");
     }
     let mut program = format!("{src}\nfn main() -> u32 {{");
     for n in [0, 1, 2, 3, 4, 407, 408, 409, 410, 411, u32::MAX] {
@@ -11031,7 +11031,7 @@ fn scalar_fusion_search_rank_requires_a_positive_nonwrapping_stride() {
 }
 
 #[test]
-fn scalar_fusion_table_enumerates_only_a_small_pure_domain() {
+fn release_preserves_guarded_recursive_calls() {
     let w = Workspace::new();
     let src = r#"fn ways(n: u32) -> u32 {
     if n < 2 {
@@ -11046,10 +11046,10 @@ pub extern fn fold(n: u32) -> u32 {
     ways(n)
 }
 "#;
-    for (code, selected) in [
-        (src.to_owned(), true),
-        (src.replace("n > 18", "n > 256"), false),
-        (src.replace("return n;", "return n ^ 1;"), false),
+    for code in [
+        src.to_owned(),
+        src.replace("n > 18", "n > 256"),
+        src.replace("return n;", "return n ^ 1;"),
     ] {
         w.write("table.prvb", &code);
         success(w.run(&[
@@ -11062,7 +11062,7 @@ pub extern fn fold(n: u32) -> u32 {
             "result",
         ]));
         let ir = fs::read_to_string(w.0.join("result")).unwrap();
-        assert_eq!(ir.contains("@pv_table"), selected, "{ir}");
+        assert!(!ir.contains("@pv_table"), "{ir}");
     }
     let mut program = format!("{src}\nfn main() -> u32 {{");
     let (mut a, mut b) = (0, 1);

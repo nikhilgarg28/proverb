@@ -3,7 +3,6 @@
 //! promote eligible storage without weakening the checked runtime operations.
 mod byte_map;
 mod diffusion;
-mod scan;
 mod threshold;
 mod window;
 use super::tuning::{Rank, WIDTH};
@@ -1734,28 +1733,7 @@ define internal i32 @{name}(i8 %b) {{
 "
             ));
         }
-        if let Some(table) = strategy.table() {
-            // A final sentinel makes unsigned min a total, in-bounds index.
-            let last = table.values.len();
-            let ty = format!("[{} x i32]", last + 1);
-            let data = table
-                .values
-                .iter()
-                .chain([&table.fallback])
-                .map(|n| format!("i32 {n}"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            expansion.push_str(&format!(
-                "@pv_table{id} = private unnamed_addr constant {ty} [{data}], align 4\n"
-            ));
-            let inside = l.expr(format!("icmp ult i32 %a0, {last}"));
-            let slot = l.expr(format!("select i1 {inside}, i32 %a0, i32 {last}"));
-            let ptr = l.expr(format!(
-                "getelementptr {ty}, ptr @pv_table{id}, i32 0, i32 {slot}"
-            ));
-            let result = l.expr(format!("load i32, ptr {ptr}, align 4"));
-            l.ins(format!("ret i32 {result}"));
-        } else if let Some(chosen) = strategy.reduction {
+        if let Some(chosen) = strategy.reduction {
             use super::tuning::Chosen;
             match chosen {
                 Chosen::Diffusion(d) => l.diffusion(d),
@@ -1770,11 +1748,6 @@ define internal i32 @{name}(i8 %b) {{
                 Chosen::Sad(plan) => l.sad(plan),
                 Chosen::Dot { fill, seed } => l.affine(fill, Some(seed)),
             }
-        } else if checked_executable
-            && recursive.is_none()
-            && let Some(scan) = strategy.scan()
-        {
-            l.scan(scan);
         } else if l.stmt(body) {
             l.abort(7);
         }

@@ -1,5 +1,7 @@
 # Bounded ranges in applications
 
+See [compile cost breakdown and retired specializations](COST.md).
+
 The useful change was a reusable [delimiter search](find.prvb) and
 [range transfer](span.prvb) written in checked Proverb. These programs
 exercise the release compiler at 896fed455. They add no optimization-time

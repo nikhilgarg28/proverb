@@ -140,8 +140,6 @@ lock. A verified patch with stable types, imports and publication names
 can retain completed entries. Drop edits, in-flight entries and every
 direct caller of an edited function, even on a body-only change.
 An unchanged wrapper signature says nothing about its arithmetic.
-Bounded evaluation also records every transitive function it inspects,
-including on failed attempts. A change to any of them evicts the plan.
 Any new cross-function rule must extend dependency tracking. There is
 no persistent cache across CLI processes.
 
@@ -154,19 +152,7 @@ See the [measurements and next candidates](../../../perf/runtime/OPTIMIZATION.md
 
 ### Scalar alternatives
 
-[Bounded evaluation](src/optimize/bounded.rs) accepts a one-argument
-u32 wrapper with an unsigned upper guard, a literal fallback and a call
-to a directly recursive helper. Evaluate the erased low branch for **every**
-input through the limit (at most 256 entries). All calls must be internal
-and by value. The interpreter supports u32 arithmetic and comparisons,
-booleans, overflow pairs and local control flow. It distinguishes wrapping,
-overflow flags and operations that must fit. Any unsupported operation on
-an executed path, overflow on a checked or proved operation, or exhausted
-budget discards the entire table. Limits include 48,000 interpreter steps,
-64 calls deep, eight callees and 4,096 memo entries per plan. The shared
-summary includes the fallback. LLVM can emit it in release mode.
-
-[Byte classifiers](src/optimize/bounded.rs) use the same evaluator over
+[Byte classifiers](src/optimize/bounded.rs) use a call-free evaluator over
 all 256 values of a verified by-value u8. Keep bytes distinct from words
 until the actual widening operation. Require an internal, call-free helper
 returning u32. Every path taken must terminate in the budget and return a
@@ -194,19 +180,6 @@ disabled when a different scalar body is selected.
 Both forms depend only on the caller and its direct callees. The existing
 patch invalidation covers the narrowing wrapper and classifier, even on
 a failed match. See the [workloads](../../../perf/runtime/streams/CLASSIFY.md).
-
-[Progression search](src/optimize/progression.rs) requires a complete
-private fill with value `i * d`, a positive bounded stride, and a matched
-lower or upper bound search. Check that the length times the largest
-stride fits u32, that the midpoint cannot wrap and that the array and
-stride stay unchanged. Replace the search with the rank, leaving the
-query generation, both final bounds and the rest of the loop intact.
-For lower bound use `bias = d - 1`, for upper bound use `bias = d`.
-Compute `(min(key, length * d - bias) + bias) / d` so even the largest
-key cannot overflow. Use a fixed-point reciprocal only when multiplication
-fits and the worst rounding error is strictly less than one divisor unit
-(`1/d`). Otherwise keep checked division. Both alternatives consume
-existing verified runtime IR. Neither invokes Core or produces proofs.
 
 ### Portable array fusion
 
@@ -253,8 +226,7 @@ helper body. Development builds retain ordinary lowering.
   Moving a total map to a read site can skip unused work without losing
   effects. Permit up to eight stable initial values and sixteen trailing
   scalar assignments. Check their reads and destinations too. Reject
-  nested backedges so the cost estimate still counts all uses per iteration
-  and a binary search remains eligible for the rank rewrite. Rolling reuse
+  nested backedges so the cost estimate still counts all uses per iteration. Rolling reuse
   and factor extraction still need a counted loop.
 * The consumer can branch, compare, wrap, accumulate or perform checked
   scalar operations. It cannot change parameters, store through an address,
@@ -582,32 +554,3 @@ The runtime order pass remains a fallback for independently supplied IR,
 reference erasure and residual annotations. Both consume the same bounded
 order rules. Packing, shared fusion and target selection still operate
 on the resulting runtime body.
-
-### Checked byte-prefix scans
-
-The [shared scan analysis](src/optimize/scan.rs) summarizes one entire
-read-only loop over a fixed byte array. It requires a checked entry order
-bounding a u32 length by the storage extent, an index starting at zero,
-a strict test on the original length, a proved unit step and an exact
-return of the count, hit index or exhausted length. The optional counter
-starts at zero and adds at most one per iteration. Thus its value cannot
-exceed the prefix length. The summary only applies to the original body.
-
-For a byte comparison against k the answer stays constant up to the next
-boundary at k or k+1. Follow that interval through the actual short-circuit
-branches and one-shot joins. Start again at the first unclassified byte.
-Only index and count are carried into an iteration. Reads from unknown
-slots cannot decide branches. A two-array comparison checks both equality
-outcomes separately. Both inputs must have enough storage. A projected
-write, unsupported call, different return or exhausted analysis budget
-leaves the original body. Only a recognized wrapping addition helper is
-allowed. The plan cache already tracks direct callees.
-
-This analysis caps the body at 192 statements, the scratch space at 64
-locals and the traversal at 2048 statement visits across all intervals.
-It emits up to eight inclusive intervals, never a table per input length.
-Two intervals that map to the same interval by setting one differing bit
-can share a test. The summary describes which bytes match independently
-of vector width or machine operations. The consumer must also establish
-that reading ahead is legal. Serialized IR by itself supplies no such
-permission.

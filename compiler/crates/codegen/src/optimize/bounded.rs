@@ -1,94 +1,5 @@
-//! Tabulate a small, guarded scalar domain by evaluating the actual erased
-//! operations. No speculation about a recurrence outside the enumerated range.
-//! The entire candidate fails on unsupported effects, traps or budget exhaustion.
-use super::facts::Facts;
+//! Evaluate a call-free classifier over every possible input byte.
 use proverb_erase::*;
-use std::collections::HashMap;
-
-pub struct Table {
-    /// Entry i is the result for input i. All larger inputs return fallback.
-    pub values: Vec<u32>,
-    pub fallback: u32,
-}
-
-pub(super) fn candidate(f: &Function) -> bool {
-    f.params.len() == 1
-        && f.locals.len() <= 32
-        && f.statements.len() <= 24
-        && f.statements.iter().any(|s| {
-            matches!(
-                s,
-                Stmt::Assign(_, Value::Prim(Op::Gt, _, _, Operand::U32(1..=255)))
-            )
-        })
-}
-
-pub(super) fn table(
-    p: &Program,
-    facts: &Facts<'_>,
-    dependencies: &mut Vec<usize>,
-) -> Option<Table> {
-    let f = facts.f;
-    let [arg] = f.params.as_slice() else {
-        return None;
-    };
-    let top = facts.flat(f.body?)?;
-    let [
-        Stmt::Assign(flag, Value::Prim(Op::Gt, _, Operand::Read(input), Operand::U32(limit))),
-        Stmt::If(Operand::Read(condition), high, low),
-    ] = top.as_slice()
-    else {
-        return None;
-    };
-    if input.as_local()? != arg.local
-        || flag.as_local().is_none()
-        || flag != condition
-        || arg.mode != Mode::Value
-        || p.types[f.locals[arg.local.0].ty.0] != Type::U32
-        || p.types[f.result.0] != Type::U32
-        || *limit > 255
-    {
-        return None;
-    }
-    let default = facts.flat(*high)?;
-    let [Stmt::Return(Operand::U32(fallback))] = default.as_slice() else {
-        return None;
-    };
-    // Restrict the cost to wrappers of a directly recursive helper.
-    let calls = facts.flat(*low)?;
-    let callee = calls.iter().find_map(|s| match s {
-        Stmt::Assign(_, Value::Call(id, _)) => Some(*id),
-        _ => None,
-    })?;
-    dependencies.push(callee);
-    let helper = &p.functions[callee];
-    if helper.statements.len() > 96
-        || !helper
-            .statements
-            .iter()
-            .any(|s| matches!(s, Stmt::Assign(_,Value::Call(id,_)) if *id == callee))
-    {
-        return None;
-    }
-    let mut eval = Eval {
-        p,
-        dependencies,
-        fuel: 48_000,
-        memo: HashMap::new(),
-    };
-    let values = (0..=*limit)
-        .map(|n| {
-            let mut locals = vec![None; f.locals.len()];
-            locals[arg.local.0] = Some(Data::Word(n));
-            locals[flag.as_local()?.0] = Some(Data::Bool(false));
-            eval.run(f, *low, &mut locals, 0)?.word()
-        })
-        .collect::<Option<_>>()?;
-    Some(Table {
-        values,
-        fallback: *fallback,
-    })
-}
 
 /// A call-site alternative. The same helper can stay vectorizable in
 /// another loop or be called through its original function pointer.
@@ -160,13 +71,7 @@ pub(super) fn image(p: &Program, f: &Function) -> Option<Box<[u8; 256]>> {
     if !byte_signature(p, f) {
         return None;
     }
-    Eval {
-        p,
-        dependencies: &mut Vec::new(),
-        fuel: 48_000,
-        memo: HashMap::new(),
-    }
-    .tabulate(f)
+    Eval { p, fuel: 48_000 }.tabulate(f)
 }
 
 pub(super) fn byte_maps(p: &Program, f: &Function) -> Vec<ByteMap> {
@@ -175,12 +80,7 @@ pub(super) fn byte_maps(p: &Program, f: &Function) -> Vec<ByteMap> {
     };
     // A shared budget across all direct callees. No transitive reads:
     // tabulate rejects calls, and the plan cache tracks direct callees.
-    let mut eval = Eval {
-        p,
-        dependencies: &mut Vec::new(),
-        fuel: 48_000,
-        memo: HashMap::new(),
-    };
+    let mut eval = Eval { p, fuel: 48_000 };
     let mut result = Vec::new();
     for group in sites.chunk_by(|a, b| a.1 == b.1) {
         let callee = group[0].1;
@@ -260,9 +160,7 @@ fn primitive(op: Op, mode: Overflow, a: u32, b: u32) -> Slot {
 
 struct Eval<'a> {
     p: &'a Program,
-    dependencies: &'a mut Vec<usize>,
     fuel: usize,
-    memo: HashMap<(usize, [u32; 2]), Data>,
 }
 impl Eval<'_> {
     fn tabulate(&mut self, f: &Function) -> Option<Box<[u8; 256]>> {
@@ -295,53 +193,12 @@ impl Eval<'_> {
         for n in 0..=u8::MAX {
             locals.fill(None);
             locals[f.params[0].local.0] = Some(Data::Byte(n));
-            values[n as usize] = self
-                .run(f, f.body?, &mut locals, 0)?
-                .word()?
-                .try_into()
-                .ok()?;
+            values[n as usize] = self.run(f, f.body?, &mut locals)?.word()?.try_into().ok()?;
         }
         Some(values)
     }
 
-    fn call(&mut self, id: usize, args: &[Arg], caller: &[Slot], depth: usize) -> Slot {
-        if depth >= 64 || args.len() > 2 {
-            return None;
-        }
-        if !self.dependencies.contains(&id) {
-            if self.dependencies.len() >= 8 {
-                return None;
-            }
-            self.dependencies.push(id);
-        }
-        let f = &self.p.functions[id];
-        if !f.linkage.is_internal() || f.statements.len() > 96 || f.locals.len() > 32 {
-            return None;
-        }
-        let mut key = [0; 2];
-        for (i, arg) in args.iter().enumerate() {
-            let Arg::Value(x) = arg else { return None };
-            key[i] = read(caller, x)?.word()?;
-        }
-        if let Some(value) = self.memo.get(&(id, key)) {
-            return Some(*value);
-        }
-        let mut locals = vec![None; f.locals.len()];
-        for (i, param) in f.params.iter().enumerate() {
-            if param.mode != Mode::Value {
-                return None;
-            }
-            locals[param.local.0] = Some(Data::Word(key[i]));
-        }
-        let result = self.run(f, f.body?, &mut locals, depth + 1)?;
-        if self.memo.len() >= 4096 {
-            return None;
-        }
-        self.memo.insert((id, key), result);
-        Some(result)
-    }
-
-    fn run(&mut self, f: &Function, root: StmtId, locals: &mut [Slot], depth: usize) -> Slot {
+    fn run(&mut self, f: &Function, root: StmtId, locals: &mut [Slot]) -> Slot {
         // A loop marker is an exit target for an erased conditional.
         // Reaching it normally would repeat the body, so decline instead.
         let mut work = vec![Ok(root)];
@@ -382,7 +239,6 @@ impl Eval<'_> {
                             };
                             Data::Word(n.into())
                         }
-                        Value::Call(id, args) => self.call(*id, args, locals, depth)?,
                         Value::Prim(op, mode, x, y) => primitive(
                             *op,
                             *mode,
