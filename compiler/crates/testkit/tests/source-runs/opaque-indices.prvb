@@ -38,7 +38,7 @@ fn across<a: AllocId, b: AllocId, T: Tagged<a>>(t: &T, _x: &Owned<a>, y: &Owned<
 logic fn small(n: u32) -> Prop { n < 5 }
 
 fn checked(n: u32) -> (r: u32) needs(@(n < 3)) gives(@(small(r))) {
-    rewrite small(n) => (n < 5) using prove!(small(n) === unfold!(small(n)));
+    rewrite small(n) => (n < 5) by prove!(small(n) === unfold!(small(n)));
     n
 }
 

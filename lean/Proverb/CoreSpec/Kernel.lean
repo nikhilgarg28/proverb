@@ -1590,12 +1590,21 @@ end
 def implOf (P : Program) (recv : Ty) (I : String) (args : List Ty) : Option Impl :=
   (implAt P recv I args).map (·.1)
 
-/-- The bounds a type parameter brings at the type arguments `types`: its
-declared bounds and their supertraits, with the arguments instantiated,
-once per trait. -/
-def broughtAt (P : Program) (q : TyParam) (types : List (String × Ty)) (T : Ty) : List Bound :=
-  (q.bounds.flatMap fun b => P.closureAt T (b.subst types)).foldl
-    (fun acc b => if acc.any (·.trait == b.trait) then acc else acc ++ [b]) []
+/-- Number distinct bounds of a family before substituting actual types.
+Direct bounds come first so inherited bounds cannot shift their names. -/
+def slotTrait (I : String) (n : Nat) : String :=
+  if n == 0 then I else I ++ "$bound" ++ toString n
+
+def boundSlots (P : Program) (q : TyParam) : List (String × Bound) :=
+  let inherited := q.bounds.flatMap fun b => P.closureAt (.param q.name) b
+  (q.bounds ++ inherited).foldl (fun acc b =>
+    let family := acc.filter (fun x => x.2.trait == b.trait)
+    if family.any (fun x => x.2.args == b.args) then acc
+    else acc ++ [(slotTrait b.trait family.length, b)]) []
+
+def boundKey (P : Program) (a I : String) (args : List Ty) : String :=
+  let slots := (P.scope.find? (·.name == a)).toList.flatMap (boundSlots P)
+  ((slots.find? (fun x => x.2.trait == I && x.2.args == args)).map Prod.fst).getD I
 
 mutual
 /-- The dictionary of `T` for `I<args..>`: a bound's variable, or the
@@ -1605,7 +1614,7 @@ variables replaced as `vars` and the bounds give them
 partial def witnessOf (P : Program) (vars : String → Ty → List (String × KTm)) (T : Ty)
     (I : String) (args : List Ty) : Option KTm :=
   match T with
-  | .param a => if implementsTy P T I args then some (.var (dictName a I)) else none
+  | .param a => if implementsTy P T I args then some (.var (dictName a (boundKey P a I args))) else none
   | _ => (implAt P T I args).map fun (i, σ, _) =>
     if i.typeParams.isEmpty then i.witness
     else i.witness.subst (typeTermsWith P vars σ i.typeParams)
@@ -1617,12 +1626,13 @@ partial def typeTermsWith (P : Program) (vars : String → Ty → List (String �
     (types : List (String × Ty)) (params : List TyParam) : List (String × KTm) :=
   types.flatMap fun (a, T) =>
     let brought := match params.find? (·.name == a) with
-      | some q => broughtAt P q types T
+      | some q => boundSlots P q
       | none => []
-    vars a T ++ brought.flatMap fun b =>
+    vars a T ++ brought.flatMap fun (key, formal) =>
+      let b := formal.subst types
       match P.traits.find? (·.name == b.trait), witnessOf P vars T b.trait b.args with
-      | some t, some w => (dictName a b.trait, w) ::
-          t.assocs.flatMap fun N => vars (assocName a b.trait N) (.assoc b.trait N (T :: b.args) [])
+      | some t, some w => (dictName a key, w) ::
+          t.assocs.flatMap fun N => vars (assocName a key N) (.assoc b.trait N (T :: b.args) [])
       | _, _ => []
 end
 
@@ -1851,7 +1861,7 @@ def shapeOfTy (P : Program) : Nat → Ty → Option Shape
   | fuel + 1, .assoc I N ts is =>
     match normTy P (.assoc I N ts is) with
     | .assoc I N (.param a :: args) _ =>
-      if implementsTy P (.param a) I args then some (.scalar (.var (assocName a I N))) else none
+      if implementsTy P (.param a) I args then some (.scalar (.var (assocName a (boundKey P a I args) N))) else none
     | .assoc .. => none
     | T => shapeOfTy P fuel T
   -- RFC 0031: a slice's contents are a list of its elements' snapshots with
@@ -1903,7 +1913,7 @@ def modelOfTy (P : Program) : Nat → Ty → Option KTm
   | fuel + 1, .assoc I N ts is =>
     match normTy P (.assoc I N ts is) with
     | .assoc I N (.param a :: args) _ =>
-      if implementsTy P (.param a) I args then some (.var (modelName (assocName a I N))) else none
+      if implementsTy P (.param a) I args then some (.var (modelName (assocName a (boundKey P a I args) N))) else none
     | .assoc .. => none
     | T => modelOfTy P fuel T
   -- a tuple's is the tuple of its components' models, each a component's
@@ -1956,7 +1966,7 @@ def modelFnF (P : Program) : Nat → Ty → KTm
   match normTy P T with
   | .char => .lam charTy (charModel (.bound 0))
   | .param a => .var (modelFnName a)
-  | .assoc I N (.param a :: _) _ => .var (modelFnName (assocName a I N))
+  | .assoc I N (.param a :: args) _ => .var (modelFnName (assocName a (boundKey P a I args) N))
   | .array U n => seq U (arrayList (image P U) (lenTm n) (.bound 0))
   | .str =>
     let E := intTy 8 false
@@ -2025,21 +2035,23 @@ def dependedOnTy (P : Program) (T : Ty) (f : String) : Bool :=
 /-- `bs` with each bound after the bounds its trait's interface takes the
 dictionaries of (`TraitDecl.superDicts`), otherwise in order, so that each
 dictionary's type names only dictionaries before it. -/
-partial def dictOrder (P : Program) (bs : List Bound) : List Bound :=
+partial def dictOrder (P : Program) (bs : List (String × Bound)) : List (String × Bound) :=
   let needs (b : Bound) : List String :=
     match P.traits.find? (·.name == b.trait) with
     | some t => t.superDicts.map (·.trait)
     | none => []
-  let rec visit (fuel : Nat) (b : Bound) (out : List Bound) : List Bound :=
-    if out.any (·.trait == b.trait) then out
+  -- a super-dictionary is its trait's first slot
+  let rec visit (fuel : Nat) (b : String × Bound) (out : List (String × Bound)) :
+      List (String × Bound) :=
+    if out.any (·.1 == b.1) then out
     else match fuel with
       | 0 => out ++ [b]
       | fuel + 1 =>
-        let out := (needs b).foldl (fun out n =>
-          match bs.find? (·.trait == n) with
+        let out := (needs b.2).foldl (fun out n =>
+          match bs.find? (·.1 == n) with
           | some c => visit fuel c out
           | none => out) out
-        if out.any (·.trait == b.trait) then out else out ++ [b]
+        if out.any (·.1 == b.1) then out else out ++ [b]
   bs.foldl (fun out b => visit bs.length b out) []
 
 /-- The logical variables of the type parameters in scope. A bound's
@@ -2047,18 +2059,21 @@ interface is at its associated types: the variables of each, or, where the
 bound binds it (`N = U`), `U`'s model type. -/
 def scopeContext (P : Program) : List (String × KTy) :=
   P.scope.flatMap fun a =>
-    typeVarContext a.name ++ (dictOrder P (broughtAt P a [] (.param a.name))).flatMap fun b =>
+    typeVarContext a.name ++ (dictOrder P (boundSlots P a)).flatMap fun (key, b) =>
       match P.traits.find? (·.name == b.trait) with
       | some t =>
-        let assocs := t.assocs.map (assocName a.name b.trait)
+        let assocs := t.assocs.map (assocName a.name key)
         let models := t.assocs.map fun n =>
           match b.bindings.lookup n with
           | some u => modelImage P u
-          | none => .var (modelName (assocName a.name b.trait n))
+          | none => .var (modelName (assocName a.name key n))
+        -- each super-dictionary is the slot of its application
         let dicts := (t.superDictsAt (.param a.name) b.args).map fun S =>
-          KTm.var (dictName a.name S.trait)
+          let key := (((boundSlots P a).find? fun x => x.2.trait == S.trait && x.2.args == S.args).map
+            Prod.fst).getD S.trait
+          KTm.var (dictName a.name key)
         assocs.flatMap typeVarContext ++
-          [(dictName a.name b.trait,
+          [(dictName a.name key,
             .ty (t.dictTy (.var (modelName a.name)) (b.args.map (modelImage P)) models dicts))]
       | none => []
 

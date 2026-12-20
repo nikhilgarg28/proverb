@@ -3,4 +3,4 @@
 
 logic fn first(n: Nat) -> Nat { n }
 logic fn second(n: Nat) -> Nat { first(n) }
-logic fn law(n: Nat) -> @(second(n) === n) { rewrite second(n) => (first(n)) using prove!(second(n) === unfold!(second(n)));  _ } //~ error[P0312]: no fact in scope proves what this needs
+logic fn law(n: Nat) -> @(second(n) === n) { rewrite second(n) => (first(n)) by prove!(second(n) === unfold!(second(n)));  _ } //~ error[P0312]: no fact in scope proves what this needs

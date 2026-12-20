@@ -200,11 +200,11 @@ fn an_opening_does_not_install_a_rewrite() {
             ],
             "e0536199c2539709439d" => [
                 (
-                    "rewrite first(n) => (n) using prove!(first(n) === unfold!(first(n))); ",
+                    "rewrite first(n) => (n) by prove!(first(n) === unfold!(first(n))); ",
                     "",
                 ),
                 (
-                    "rewrite second(n) => (first(n)) using prove!(second(n) === unfold!(second(n))); ",
+                    "rewrite second(n) => (first(n)) by prove!(second(n) === unfold!(second(n))); ",
                     "",
                 ),
                 ("@(second(n) === n)", "@(second(n) === 0)"),
@@ -212,7 +212,7 @@ fn an_opening_does_not_install_a_rewrite() {
             _ => unreachable!(),
         };
         let explicit = if id.starts_with("7f242") {
-            source.replace("; _", "; rewrite relation(n) => (n === n) using h; _")
+            source.replace("; _", "; rewrite relation(n) => (n === n) by h; _")
         } else {
             let first = changes[0].0;
             let second = changes[1].0;
@@ -479,11 +479,11 @@ fn a_decidable_natural_equality_selects_only_its_own_branch() {
     let source = r#"
 logic fn choose(n: Nat) -> Nat { if decide!(n === 0) { 42 } else { n } }
 logic fn zero() -> @(choose(0) === 42) {
-    rewrite choose(0) => (if decide!(0 === 0) { 42 } else { 0 }) using prove!(choose(0) === unfold!(choose(0)));
+    rewrite choose(0) => (if decide!(0 === 0) { 42 } else { 0 }) by prove!(choose(0) === unfold!(choose(0)));
     _
 }
 logic fn nonzero() -> @(choose(3) === 3) {
-    rewrite choose(3) => (if decide!(3 === 0) { 42 } else { 3 }) using prove!(choose(3) === unfold!(choose(3)));
+    rewrite choose(3) => (if decide!(3 === 0) { 42 } else { 3 }) by prove!(choose(3) === unfold!(choose(3)));
     _
 }
 "#;
@@ -552,7 +552,7 @@ fn a_runtime_type_parameter_enters_a_logical_signature_through_its_model() {
 use std::logical::ModelOf;
 logic fn f<T>(x: ModelOf<T>) -> ModelOf<T> { x }
 logic fn g(x: u32) -> @(f<u32>(x) === x) {
-    rewrite f<u32>(x) => x using prove!(f<u32>(x) === unfold!(f<u32>(x)));
+    rewrite f<u32>(x) => x by prove!(f<u32>(x) === unfold!(f<u32>(x)));
     _
 }
 struct R { x: u32 }
@@ -1137,7 +1137,8 @@ fn an_owned_permission_result_moves_the_named_token() {
 
 fn frozen_source(id: &str) -> String {
     let path = format!("{}/tests/frozen/{id}.prvb", env!("CARGO_MANIFEST_DIR"));
-    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
+    let source = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    proverb_testkit::archived::rewrite_proofs_after_by(&source)
 }
 
 fn expect_source_error(source: &str, code: &str) {
@@ -1407,11 +1408,11 @@ fn shared_deed_validity_uses_explicit_record_equality() {
         }
         #[attr(Erase)] fn certify<R: ?Discard + Charter>(right: &Right<R>) -> @(R::valid(R::empty())) {
             let eq = right.et;
-            rewrite right.e => R::empty() using eq;
+            rewrite right.e => R::empty() by eq;
             let valid = Share::validate(&right.owned);
             _
         }";
-    let implicit = source.replace("rewrite right.e => R::empty() using eq;", "");
+    let implicit = source.replace("rewrite right.e => R::empty() by eq;", "");
     expect_source_error(&implicit, "P0312");
     let missing = source.replace("let valid = Share::validate(&right.owned);", "");
     expect_source_error(&missing, "P0312");
@@ -2163,7 +2164,7 @@ fn a_proof_block_after_by_proves_the_stated_proposition() {
     let decl = "logic fn same(a: Nat, b: Nat) -> Prop { a === b }\n";
     let accepted = [
         "fn f(x: u32) -> u32 { prove(x === x) by { _ }; x }",
-        "fn f(x: u32) -> u32 { prove(same(x, x)) by { rewrite same(x, x) => (x === x) using prove!(same(x, x) === unfold!(same(x, x))); _ }; x }",
+        "fn f(x: u32) -> u32 { prove(same(x, x)) by { rewrite same(x, x) => (x === x) by prove!(same(x, x) === unfold!(same(x, x))); _ }; x }",
     ];
     for body in accepted {
         let source = format!("{decl}{body}");
@@ -2263,7 +2264,7 @@ fn a_named_arm_keeps_the_value_it_was_written_about() {
 fn a_proof_closure_parameter_takes_the_binder_type() {
     for source in [
         "logic fn self_eq<A: Logical + Copy>() -> @(forall |x: A| x === x) { |x| _ }",
-        "logic fn flip() -> @(forall |x: Nat, y: Nat| x === y ==> y === x) { |x, y, h| { rewrite x => y using h; _ } }",
+        "logic fn flip() -> @(forall |x: Nat, y: Nat| x === y ==> y === x) { |x, y, h| { rewrite x => y by h; _ } }",
         "logic fn models<T: ?Discard>() -> @(forall |x: ModelOf<T>| x === x) { |x| _ }\n\
          fn same<T: Copy>(x: T) -> (r: T) gives(@(x === r)) { let all = models<T>(); prove(x === x) by all(x); x }",
     ] {
@@ -2376,8 +2377,8 @@ fn a_guarded_arm_name_proves_the_pattern_and_the_guard() {
 /// (M1-141). The frozen originals keep their legacy-only difference.
 #[test]
 fn a_rewrite_reads_a_named_weakening_not_a_derived_one() {
-    let old = "{ rewrite (a<=b) => p using e; _ }";
-    let new = "{ let w: @(a <= b) = _; rewrite (a<=b) => p using e; _ }";
+    let old = "{ rewrite (a<=b) => p by e; _ }";
+    let new = "{ let w: @(a <= b) = _; rewrite (a<=b) => p by e; _ }";
     for id in ["ce64f6a70eca30da3a09", "ce98e70683b09eb6ae63"] {
         let original = frozen_source(id);
         expect_source_error(&original, "P0312");
@@ -2390,7 +2391,7 @@ fn a_rewrite_reads_a_named_weakening_not_a_derived_one() {
         let unnamed = migrated.replace("let w: @(a <= b) = _; ", "");
         expect_source_error(&unnamed, "P0312");
         // and the rewrite is what turns it into `p`
-        let unrewritten = migrated.replace("rewrite (a<=b) => p using e; ", "");
+        let unrewritten = migrated.replace("rewrite (a<=b) => p by e; ", "");
         expect_source_error(&unrewritten, "P0312");
     }
 }
@@ -2453,7 +2454,7 @@ fn a_match_on_a_parameter_unfolds_as_written() {
         #[derive(Copy)] enum Maybe { Nothing, Value(u32) }\n\
         logic fn get(x: ModelOf<Maybe>, o: Nat) -> Nat { match x { Maybe::Nothing => o, Maybe::Value(n) => n } }\n";
     let accepted = format!(
-        "{decl}fn f(x: Maybe, o: u32) -> u32 {{ rewrite get(x, o) => (match x {{ Maybe::Nothing => o, Maybe::Value(n) => n }}) using prove!(get(x, o) === unfold!(get(x, o))); o }}"
+        "{decl}fn f(x: Maybe, o: u32) -> u32 {{ rewrite get(x, o) => (match x {{ Maybe::Nothing => o, Maybe::Value(n) => n }}) by prove!(get(x, o) === unfold!(get(x, o))); o }}"
     );
     if let Some(error) = litmus::report(&accepted).all().next() {
         panic!("{accepted}\n{}", error.rendered);
@@ -2461,7 +2462,7 @@ fn a_match_on_a_parameter_unfolds_as_written() {
     // another match than the body
     expect_source_error(
         &format!(
-            "{decl}fn f(x: Maybe, o: u32) -> u32 {{ rewrite get(x, o) => (match x {{ Maybe::Nothing => o, Maybe::Value(n) => o }}) using prove!(get(x, o) === unfold!(get(x, o))); o }}"
+            "{decl}fn f(x: Maybe, o: u32) -> u32 {{ rewrite get(x, o) => (match x {{ Maybe::Nothing => o, Maybe::Value(n) => o }}) by prove!(get(x, o) === unfold!(get(x, o))); o }}"
         ),
         "P0200",
     );
@@ -2472,7 +2473,7 @@ fn a_match_on_a_parameter_unfolds_as_written() {
 #[test]
 fn a_proof_block_ending_in_an_if_takes_each_branch() {
     let decl = "logic fn model(n: Nat) -> Nat { n }\n\
-        fn learn(n: u32) -> u32 gives(@(model(n) === n)) { rewrite model(n) => n using prove!(model(n) === unfold!(model(n))); n }\n";
+        fn learn(n: u32) -> u32 gives(@(model(n) === n)) { rewrite model(n) => n by prove!(model(n) === unfold!(model(n))); n }\n";
     let accepted = format!(
         "{decl}fn f(n: u32, b: bool) -> u32 {{ let h = {{ let a = learn(n); if b {{ let y = learn(n); prove(model(n) === n) }} else {{ prove(model(n) === n) }} }}; prove(model(n) === n) by h; n }}"
     );
@@ -2603,7 +2604,7 @@ fn logical_values_and_proof_blocks_in_bodies() {
         ),
         "P0312",
     );
-    let learn = "logic fn model(n: Nat) -> Nat { n } fn learn(n: u32) -> u32 gives(@(model(n) === n)) { rewrite model(n) => n using prove!(model(n) === unfold!(model(n))); n }";
+    let learn = "logic fn model(n: Nat) -> Nat { n } fn learn(n: u32) -> u32 gives(@(model(n) === n)) { rewrite model(n) => n by prove!(model(n) === unfold!(model(n))); n }";
     expect_accepted(&format!(
         "{learn} fn f(n: u32) -> u32 {{ {{ let y = learn(n); prove(model(n) === n) }}; n }}"
     ));
@@ -2669,14 +2670,14 @@ fn written_proofs_are_compared_along_rewrites() {
             "logic fn same(a: Nat, b: Nat) -> Prop {{ a === b }} \
              logic fn take(n: Nat, h: @(same(n, n))) -> @(same(n, n)) {{ h }} \
              logic fn law(n: Nat, h: @(n === n)) -> @(same(n, n)) {{ \
-             rewrite same(n, n) => (n === n) using prove!(same(n, n) === unfold!(same(n, n))); take({arg}, h) }}"
+             rewrite same(n, n) => (n === n) by prove!(same(n, n) === unfold!(same(n, n))); take({arg}, h) }}"
         )
     };
     expect_accepted(&law("n"));
     expect_source_error(&law("n + 1"), "P0312");
     expect_accepted(
         "logic fn id(n: Nat) -> Nat { n } logic fn refl(n: Nat) -> @(n === n) { _ } \
-         logic fn law(n: Nat) -> @(n === n) { rewrite id(n) => (n) using prove!(id(n) === unfold!(id(n))); refl(id(n)) }",
+         logic fn law(n: Nat) -> @(n === n) { rewrite id(n) => (n) by prove!(id(n) === unfold!(id(n))); refl(id(n)) }",
     );
 }
 
@@ -2693,11 +2694,11 @@ fn conjunctions_are_compared_along_rewrites_part_by_part() {
              logic fn same(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop; \
              fn identity(x: Self) -> (r: Self) gives(@(Self::same(x, r) && {second})); }} \
              impl Identity for u32 {{ \
-             logic fn refl(a: ModelOf<Self>) -> @(Self::same(a, a)) {{ rewrite Self::same(a, a) => (a === a) using prove!(Self::same(a, a) === unfold!(Self::same(a, a))); _ }} \
+             logic fn refl(a: ModelOf<Self>) -> @(Self::same(a, a)) {{ rewrite Self::same(a, a) => (a === a) by prove!(Self::same(a, a) === unfold!(Self::same(a, a))); _ }} \
              logic fn keep(a: ModelOf<Self>, h: @(Self::same(a, a))) -> @(Self::same(a, a)) {{ h }} \
              logic fn same(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop {{ a === b }} \
              fn identity(x: u32) -> (r: u32) gives(@(Self::same(x, r) && {second})) {{ \
-             rewrite Self::same(x, x) => (x === x) using prove!(Self::same(x, x) === unfold!(Self::same(x, x))); x }} }}"
+             rewrite Self::same(x, x) => (x === x) by prove!(Self::same(x, x) === unfold!(Self::same(x, x))); x }} }}"
         )
     };
     expect_accepted(&identity(
@@ -2733,14 +2734,14 @@ fn rewrite_sides_are_evaluated_before_matching() {
     let alias = |value: &str| {
         format!(
             "logic fn identity(n: Nat) -> Nat {{ n }} logic fn law(n: Nat) -> @(identity(n) === n) {{ \
-             let alias = {value}; rewrite identity(alias) => (alias) using prove!(identity(alias) === unfold!(identity(alias))); _ }}"
+             let alias = {value}; rewrite identity(alias) => (alias) by prove!(identity(alias) === unfold!(identity(alias))); _ }}"
         )
     };
     expect_accepted(&alias("n"));
     expect_source_error(&alias("n + 1"), "P0312");
     expect_accepted(
         "logic fn identity(n: Nat) -> Nat { n } logic fn law() -> @(identity(1) === 1) { \
-         rewrite identity(0 + 1) => 1 using prove!(identity(0 + 1) === unfold!(identity(0 + 1))); _ }",
+         rewrite identity(0 + 1) => 1 by prove!(identity(0 + 1) === unfold!(identity(0 + 1))); _ }",
     );
 }
 
@@ -2751,7 +2752,7 @@ fn an_unnamed_proved_fact_is_moved_along_a_rewrite() {
     let law = |fact: &str| {
         format!(
             "logic fn t(a: Nat, b: Nat, p: Prop, h: @(a < b), e: @((a <= b) === p)) -> @p {{ \
-             prove({fact}); rewrite (a <= b) => p using e; _ }}"
+             prove({fact}); rewrite (a <= b) => p by e; _ }}"
         )
     };
     expect_accepted(&law("a <= b"));

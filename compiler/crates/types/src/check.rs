@@ -4617,7 +4617,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    /// `rewrite t => u using p;` (`logic.rewrite`): `t` and `u` are terms
+    /// `rewrite t => u by p;` (`logic.rewrite`): `t` and `u` are terms
     /// of one type, or two propositions, and `p` is a proof.
     fn rewrite_stmt(&mut self, s: Node<'r>) -> Ty {
         let parts = exprs(s);
@@ -4639,7 +4639,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let ty = s.mk(Kind::Proof);
                 let exp = Exp {
                     ty,
-                    why: s.why(proof.span(), Reason::Said("`using` gives a proof")),
+                    why: s.why(proof.span(), Reason::Said("`by` gives a proof")),
                 };
                 s.check(proof, Some(&exp));
             }

@@ -14,10 +14,10 @@ logic fn absurd(x: ModelOf<Void>) -> @(0 === 1) { match x {} }
 
 fn choose<T: Copy>(x: Maybe<T>, otherwise: T) -> (r: T) gives(@(fallback<T>(x, otherwise) === r)) {
     rewrite fallback<T>(x, otherwise) => (match x { Maybe::Nothing => otherwise, Maybe::Value(n) => n })
-        using prove!(fallback<T>(x, otherwise) === unfold!(fallback<T>(x, otherwise)));
+        by prove!(fallback<T>(x, otherwise) === unfold!(fallback<T>(x, otherwise)));
     match x {
-        Maybe::Nothing => { rewrite x => Maybe<T>::Nothing using prove(x === Maybe<T>::Nothing); otherwise },
-        Maybe::Value(n) => { rewrite x => Maybe<T>::Value(n) using prove(x === Maybe<T>::Value(n)); n }
+        Maybe::Nothing => { rewrite x => Maybe<T>::Nothing by prove(x === Maybe<T>::Nothing); otherwise },
+        Maybe::Value(n) => { rewrite x => Maybe<T>::Value(n) by prove(x === Maybe<T>::Value(n)); n }
     }
 }
 

@@ -8652,7 +8652,7 @@ impl<'a> Body<'a> {
         t
     }
 
-    /// `rewrite t => u using h;` in a run-time body (`logic.rewrite`):
+    /// `rewrite t => u by h;` in a run-time body (`logic.rewrite`):
     /// the fact `$rewrite{n} : t = u`, by `h` or a hole for it, in force
     /// to the end of the enclosing block. The search proves each goal
     /// after it with the goal and the facts read along the rewrites in

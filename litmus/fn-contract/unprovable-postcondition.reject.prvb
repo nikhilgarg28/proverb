@@ -2,4 +2,4 @@
 //~ spec: fn.contract.return, logic.hole
 
 logic fn model(n: Nat) -> Nat { n }
-fn keep(n: u32) -> (r: u32) gives(@(r === model(n))) { rewrite model(n) => (n) using prove!(model(n) === unfold!(model(n))); 7 } //~ error[P0312]: no fact in scope proves what this needs
+fn keep(n: u32) -> (r: u32) gives(@(r === model(n))) { rewrite model(n) => (n) by prove!(model(n) === unfold!(model(n))); 7 } //~ error[P0312]: no fact in scope proves what this needs

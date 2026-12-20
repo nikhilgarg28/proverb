@@ -57,6 +57,10 @@ structure PS where
   /-- in the head of a `using` block, an `as` ends the expression and begins
   the pattern (`ops.using.as`) -/
   noCast : Bool := false
+  /-- a `by` at this depth belongs to the construct around the expression
+  being read: after a rewrite's right side (`logic.rewrite.by`), and after a
+  proof that `by` gave (`ops.by.where`) -/
+  outerBy : Bool := false
   /-- elements read in the innermost list that counts them -/
   count : Nat := 0
   /-- whether the innermost list of positional patterns has had its `..` -/
@@ -136,15 +140,25 @@ def prevEnd : P Nat := do
 def setNoStruct (b : Bool) : P Unit := modify fun s => { s with noStruct := b }
 def noStruct : P Bool := return (← get).noStruct
 
-/-- Inside brackets of their own, `{` after a path is a struct literal and
-`as` a cast again. What was in force before. -/
-def enterBrackets : P (Bool × Bool) := do
+/-- Inside brackets of their own, `{` after a path is a struct literal, `as`
+a cast and `by` a proof slot again. What was in force before. -/
+def enterBrackets : P (Bool × Bool × Bool) := do
   let s ← get
-  set { s with noStruct := false, noCast := false }
-  return (s.noStruct, s.noCast)
+  set { s with noStruct := false, noCast := false, outerBy := false }
+  return (s.noStruct, s.noCast, s.outerBy)
 
-def leaveBrackets (b : Bool × Bool) : P Unit :=
-  modify fun s => { s with noStruct := b.1, noCast := b.2 }
+def leaveBrackets (b : Bool × Bool × Bool) : P Unit :=
+  modify fun s => { s with noStruct := b.1, noCast := b.2.1, outerBy := b.2.2 }
+
+def outerBy : P Bool := return (← get).outerBy
+
+/-- Reads with `by` belonging to the construct around what `read` reads. -/
+def withOuterBy (read : P α) : P α := do
+  let before ← outerBy
+  modify fun s => { s with outerBy := true }
+  let out ← read
+  modify fun s => { s with outerBy := before }
+  return out
 
 -- Building.
 
@@ -1443,13 +1457,14 @@ partial def exprBp (min : Nat) : P Nat := do
     hasLet := hasLet || (and_ && (← get).hadLet)
     if op.cls == "Assign" then
       -- `x = e by p` proves `e`; `x += e by p` proves the `+=` (`ops.by.target`)
-      if plainAssign && (← atWord 0 "by") then discard <| bySuffix rhs true
+      if plainAssign && !(← outerBy) && (← atWord 0 "by") then discard <| bySuffix rhs true
       lhs ← close m "AssignExpr"
-      if ← atWord 0 "by" then lhs ← bySuffix lhs true
+      if !(← outerBy) && (← atWord 0 "by") then lhs ← bySuffix lhs true
       continue
     lhs ← close m "BinExpr"
-  -- `e by p` where an expression ends (`ops.by.where`)
-  if min == 0 && (← atWord 0 "by") then
+  -- `e by p` where an expression ends (`ops.by.where`), unless the `by` is
+  -- the construct's around this expression (`outerBy`)
+  if min == 0 && !(← outerBy) && (← atWord 0 "by") then
     let head ← noStruct
     if head then fail PROOF_ENDS (← tok 0).start
     lhs ← bySuffix lhs true
@@ -1461,16 +1476,30 @@ closing bracket, where `ends` (`ops.by`). -/
 partial def bySuffix (target : Nat) (ends : Bool) : P Nat := do
   let m ← openBefore target
   bump
-  if ← atAny ["Minus", "Bang", "Star", "Amp", "DotDot", "DotDotEq", "Move", "Pipe"] then expected
-  else
-    let start := (← get).pos
-    let named ← atProcedure
-    let proof ← postfixExpr
-    procedure named start proof
+  proofAfterBy
   let done ← close m "ByExpr"
   if ends && !(← atAny ["Semi", "Comma", "RParen", "RBracket", "RBrace", "Eof"]) then
     fail PROOF_ENDS (← tok 0).start
   return done
+
+/-- The proof after a `by` (`ops.by`): a postfix expression, `_`, `compute`
+or `linear`. A `prove!` that is the proof takes no `by` (`ops.by.where`). -/
+partial def proofAfterBy : P Unit := do
+  if ← atAny ["Minus", "Bang", "Star", "Amp", "DotDot", "DotDotEq", "Move", "Pipe"] then expected
+  else
+    let start := (← get).pos
+    let named ← atProcedure
+    let proof ← withOuterBy postfixExpr
+    procedure named start proof
+
+/-- A rewrite's proof after its right side (`logic.rewrite.by`): `by p`, or
+nothing for a hole. `using` there is a spelling Proverb no longer has. -/
+partial def rewriteProof : P Unit := do
+  if ← atWord 0 "by" then
+    bump
+    proofAfterBy
+    if ← atWord 0 "by" then fail PROOF_ENDS (← tok 0).start
+  else if ← at_ "Using" then fail OLD_SPELLING (← tok 0).start
 
 /-- The direction of the comparison at the current token: 0 up, 1 down,
 2 equal, 3 unequal (`ops.compare.chain`). -/
@@ -1743,7 +1772,9 @@ partial def atom : P Nat := do
     bump
     discard <| eat "Bang"
     if ← at_ "LParen" then parenExpr else expected
-    if ← atWord 0 "by" then
+    -- a `prove!` at the end of a rewrite's side, or that is a proof after
+    -- `by`, leaves the `by` after it to that construct
+    if !(← outerBy) && (← atWord 0 "by") then
       bump
       let start := (← get).pos
       let named ← atProcedure
@@ -2036,8 +2067,9 @@ partial def stmt : P Unit := do
     bump
     expr
     expect "FatArrow"
-    expr
-    if ← eat "Using" then expr
+    -- a `by` after the right side is the rewrite's
+    withOuterBy expr
+    rewriteProof
     endOfStmt
     discard <| close m "RewriteStmt"
   | _ =>
