@@ -378,6 +378,7 @@ fn build(
             options.json,
         )
     };
+    let planning = proverb_erase::chapter13::Planning::for_release(options.release);
     let executable;
     let ordinary;
     let (ir, entry) = if options.needs_entry() {
@@ -398,7 +399,13 @@ fn build(
             })?;
         executable = timings
             .measure("erase", || {
-                entry.erase_foreign(options.target, policy, options.threads, &source.foreign)
+                entry.erase_planned(
+                    options.target,
+                    policy,
+                    options.threads,
+                    &source.foreign,
+                    planning,
+                )
             })
             .map_err(unsupported)?;
         (executable.program(), Some(executable.entry()))
@@ -406,6 +413,7 @@ fn build(
         ordinary = timings
             .measure("erase", || {
                 Erasure::new(&checked, options.target, policy)?
+                    .with_planning(planning)
                     .collect_foreign(options.threads, &source.foreign)
             })
             .map_err(unsupported)?;

@@ -1,0 +1,9 @@
+fn process(_x: &[u8; 2097152], _y: &mut [u8; 2097152], index: u32, value: u32, _stride: u32) -> u32
+    needs(@(index < 128))
+{
+    let mut ring = [0u32;128];
+    let i = index as usize;
+    ring[i] = value;
+    let out = ring[i];
+    out
+}

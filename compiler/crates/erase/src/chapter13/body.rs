@@ -11,6 +11,7 @@ use proverb_core::chapter13::{self as c, Arg as CArg, Callee, Const, FnResult, M
 use proverb_core::intern::FxMap;
 
 mod orders;
+mod plan;
 mod postcondition;
 mod shared;
 
@@ -113,6 +114,8 @@ struct Fx<'a, 'p> {
     next_label: usize,
     result_limit: Option<std::num::NonZeroU32>,
     orders: orders::Projection<'p>,
+    path: plan::Path,
+    stable: Vec<crate::relations::Order>,
     /// Set when lowering a shared body.
     shared: Option<shared::Shared>,
     /// Witnesses are local to an open, never hoisted to the prologue.
@@ -1270,14 +1273,7 @@ impl Fx<'_, '_> {
                     Value::Prim(op, m, a.clone(), b.clone())
                 }
                 (c::Intrinsic::Cmp { op }, [a, b]) => {
-                    let op = match op {
-                        c::CmpOp::Eq => Op::Eq,
-                        c::CmpOp::Ne => Op::Ne,
-                        c::CmpOp::Lt => Op::Lt,
-                        c::CmpOp::Le => Op::Le,
-                        c::CmpOp::Gt => Op::Gt,
-                        c::CmpOp::Ge => Op::Ge,
-                    };
+                    let op = plan::comparison(op);
                     Value::Prim(op, Overflow::Checked, a.clone(), b.clone())
                 }
                 (c::Intrinsic::CharFrom | c::Intrinsic::CharCode, [a]) => {
@@ -1604,7 +1600,10 @@ impl Fx<'_, '_> {
 
     /// The `i`th nested chain of a statement.
     fn nested(&mut self, i: usize, s: &c::Stmt) -> Result<StmtId> {
-        self.block(s).map_err(|e| e.child(i as u32))
+        let child = self.block(s).map_err(|e| e.child(i as u32));
+        // A sibling arm never inherits the state left by its predecessor.
+        self.path = plan::Path::default();
+        child
     }
 
     /// One statement of a chain, its IR appended to `out`: the rest of the
@@ -1612,6 +1611,19 @@ impl Fx<'_, '_> {
     fn step<'s>(&mut self, s: &'s c::Stmt, out: &mut Vec<StmtId>) -> Result<Option<&'s c::Stmt>> {
         {
             let start = self.stmts.len();
+            // Unknown storage effects and alternate entry points are barriers.
+            if !matches!(
+                s,
+                c::Stmt::Var { .. }
+                    | c::Stmt::Assign { .. }
+                    | c::Stmt::LetE { .. }
+                    | c::Stmt::Bind { .. }
+                    | c::Stmt::Case { .. }
+                    | c::Stmt::Join { .. }
+                    | c::Stmt::EndE { .. }
+            ) {
+                self.path = plan::Path::default();
+            }
             let rest: &c::Stmt = match s {
                 c::Stmt::Var { x, ty, rest } => {
                     let t = self.close(ty);
@@ -1628,7 +1640,11 @@ impl Fx<'_, '_> {
                     return Ok(None);
                 }
                 c::Stmt::Assign { p, r, rest } => {
-                    self.assign(p, r, out)?;
+                    if let Some(replacement) = self.plan_assign(p, r) {
+                        out.push(self.emit(replacement));
+                    } else {
+                        self.assign(p, r, out)?;
+                    }
                     rest
                 }
                 // Opening a logical value introduces no runtime tables.
@@ -1659,6 +1675,7 @@ impl Fx<'_, '_> {
                     if let Some(Bind::Place(path, _)) = self.names.get(x)
                         && let Some(l) = path.as_local()
                     {
+                        self.path.kill(l);
                         let id = self.emit(Stmt::End(l));
                         out.push(id);
                     }
@@ -1706,6 +1723,9 @@ impl Fx<'_, '_> {
                     return Ok(None);
                 }
                 c::Stmt::Case { o, arms, .. } => {
+                    if self.plan_case(o, arms, out)? {
+                        return Ok(None);
+                    }
                     let id = self.case(o, arms, start, out)?;
                     out.push(id);
                     return Ok(None);
@@ -1715,6 +1735,10 @@ impl Fx<'_, '_> {
                     rest
                 }
                 c::Stmt::CasePlace { p, arms, .. } => {
+                    if let Some(i) = self.sole_arm(p, arms) {
+                        out.push(self.nested(i, &arms[i].1)?);
+                        return Ok(None);
+                    }
                     let id = self.case_place(p, arms, start, out)?;
                     out.push(id);
                     return Ok(None);
@@ -1722,7 +1746,9 @@ impl Fx<'_, '_> {
                 c::Stmt::Join { j, body, rest, listed, params } => {
                     let label = self.label(j);
                     let saved = self.names.clone();
+                    let incoming = std::mem::take(&mut self.path);
                     let after = self.arrival(0,body,listed,params)?;
+                    self.path = incoming;
                     self.names = saved;
                     let first = self.nested(1, rest)?;
                     let looped = self.emit(Stmt::Loop(label, first));
@@ -2033,7 +2059,11 @@ impl Fx<'_, '_> {
             };
             let saved = self.names.clone();
             let (i, yes) = arm("true")?;
+            let incoming = self.path.clone();
+            self.branch_path(true);
             let yes = self.nested(i, yes)?;
+            self.path = incoming;
+            self.branch_path(false);
             self.names = saved.clone();
             let (i, no) = arm("false")?;
             let no = self.nested(i, no)?;
@@ -2237,6 +2267,8 @@ impl<'a, 'p> Fx<'a, 'p> {
             next_label: 0,
             result_limit: None,
             orders: Default::default(),
+            path: Default::default(),
+            stable: vec![],
             shared: None,
             opened: vec![],
             scope: vec![],
@@ -2395,10 +2427,12 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowere
             let mut prefix = vec![];
             if !sig.c_abi && sig.type_params.is_empty() && sig.generic.is_empty() {
                 fx.orders.sig = Some(sig);
+                fx.path.entry_snapshot = true;
                 for need in &sig.needs {
                     fx.order(&need.ty, &[], true, &mut prefix);
                 }
             }
+            fx.stable_inputs(b);
             let body = fx.prefixed(b, prefix)?;
             fx.orders.finish(&mut fx.stmts, &params);
             Some(body)

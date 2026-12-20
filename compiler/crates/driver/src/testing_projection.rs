@@ -79,7 +79,12 @@ pub(super) fn verify_projection(
     let roots = selected.iter().map(|t| t.path.as_str()).collect::<Vec<_>>();
     let (instances, native) = timings.measure("verify-projection", || {
         let mut projected = Erasure::new(checked, options.target, options.specialization())
-            .and_then(|plan| plan.collect_roots(&roots, 1))
+            .and_then(|plan| {
+                plan.with_planning(proverb_erase::chapter13::Planning::for_release(
+                    options.release,
+                ))
+                .collect_roots(&roots, 1)
+            })
             .map_err(|_| Failure::mismatch("projected erasure"))?;
         let instances = projected.functions.len();
         publish_reports(&mut projected, &selected)?;
