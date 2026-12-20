@@ -1108,7 +1108,31 @@ impl Fx<'_, '_> {
             })
             .collect::<Result<Vec<_>>>()?;
         if let c::Intrinsic::Mem { op } = i {
-            return self.mem_op(op, ins, operands);
+            let value = self.mem_op(op, ins, operands)?;
+            // A load or take through a Corp's Share gives the Share back
+            // beside the value (`corp.trait`): a tuple whose other parts
+            // erase.
+            if let (c::MemOp::Load | c::MemOp::Take, FnResult::Owned { ty: Ty::Tuple { elems, .. } }) =
+                (op, ret)
+            {
+                let rt = result_rty(self.cx, ret)?;
+                let Some(first) = elems.first() else {
+                    return Err(unsupported("a load without its value"));
+                };
+                let mut ops = vec![];
+                if self.rty(first)?.is_runtime() {
+                    let x = self.temp(self.rty(first)?);
+                    self.emit(Stmt::Assign(Place::local(x), value));
+                    ops.push(Operand::Read(Place::local(x)));
+                }
+                for e in &elems[1..] {
+                    if self.rty(e)?.is_runtime() {
+                        return Err(unsupported("a load that gives back a run-time value"));
+                    }
+                }
+                return Ok(Value::Struct(self.type_id(rt).0, ops));
+            }
+            return Ok(value);
         }
         if matches!(i, c::Intrinsic::Bits { .. } | c::Intrinsic::Bytes { .. }) {
             let FnResult::Owned { ty: r } = ret else {

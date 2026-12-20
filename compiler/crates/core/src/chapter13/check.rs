@@ -1601,12 +1601,13 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     /// The conversion judgement and portable error text are unchanged.
     fn require_type(
         &mut self,
+        l: &[(String, LogicalTy)],
         actual: &Ty,
         expected: &Ty,
         rule: Rule,
         detail: impl FnOnce() -> String,
     ) -> Chk<()> {
-        if self.k.conv_ty(self.st, actual, expected) {
+        if self.k.conv_ty(self.st, l, actual, expected) {
             return Ok(());
         }
         let mut error = CoreError::new(rule, detail());
@@ -1654,7 +1655,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     let u = self.operand_uses(&s, o)?;
                     let (t, v, s1) = self.operand(&s, o)?;
                     let w = k.subst_ty(self.st, &inst, p);
-                    self.require_type(&t, &w, Rule::CheckCall, || {
+                    self.require_type(&s.logic, &t, &w, Rule::CheckCall, || {
                         format!("the argument for {x} has another type")
                     })?;
                     s = s1;
@@ -1681,7 +1682,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         "the place passed for {x} is held by &mut"
                     );
                     let w = k.subst_ty(self.st, &inst, p);
-                    self.require_type(&t, &w, Rule::CheckCall, || {
+                    self.require_type(&s.logic, &t, &w, Rule::CheckCall, || {
                         format!("the argument for {x} has another type")
                     })?;
                     inst = inst.bind(x, v);
@@ -1708,7 +1709,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         "the place passed for {x} is held, or is not exclusive"
                     );
                     let w = k.subst_ty(self.st, &inst, p);
-                    self.require_type(&t, &w, Rule::CheckCall, || {
+                    self.require_type(&s.logic, &t, &w, Rule::CheckCall, || {
                         format!("the argument for {x} has another type")
                     })?;
                     let fv = self.fresh(&s)?;
@@ -1722,7 +1723,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     let parts = self.parts(&s, x, places, false)?;
                     let t = Ty::tuple(parts.iter().map(|e| e.1.clone()).collect());
                     let w = k.subst_ty(self.st, &inst, p);
-                    self.require_type(&t, &w, Rule::CheckCall, || {
+                    self.require_type(&s.logic, &t, &w, Rule::CheckCall, || {
                         format!("the argument for {x} has another type")
                     })?;
                     let v = k.tuple(self.st, &t, parts.iter().map(|e| e.2).collect());
@@ -1734,7 +1735,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     let parts = self.parts(&s, x, places, true)?;
                     let t = Ty::tuple(parts.iter().map(|e| e.1.clone()).collect());
                     let w = k.subst_ty(self.st, &inst, p);
-                    self.require_type(&t, &w, Rule::CheckCall, || {
+                    self.require_type(&s.logic, &t, &w, Rule::CheckCall, || {
                         format!("the argument for {x} has another type")
                     })?;
                     let v = k.tuple(self.st, &t, parts.iter().map(|e| e.2).collect());
@@ -2779,7 +2780,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         continue;
                     };
                     let w = k.subst_ty(self.st, &inst, u);
-                    if k.conv_ty(self.st, t, &w) {
+                    if k.conv_ty(self.st, &s.logic, t, &w) {
                         continue;
                     }
                     let mut error = CoreError::new(
@@ -2848,7 +2849,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         && types
                             .iter()
                             .zip(&runtime)
-                            .all(|(t, u)| k.conv_ty(self.st, t, u)),
+                            .all(|(t, u)| k.conv_ty(self.st, &s.logic, t, u)),
                     Rule::SyntaxStatements,
                     "the payload's operands do not match the variant"
                 );
@@ -2929,7 +2930,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                                 fail!(Rule::TypesTupleDependent, "the component {f} is missing")
                             };
                             need!(
-                                k.conv_ty(self.st, v, &w),
+                                k.conv_ty(self.st, &s.logic, v, &w),
                                 Rule::TypesTupleDependent,
                                 "the component {f}'s operand has another type"
                             );
@@ -2950,7 +2951,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             RVal::Array { elem, elems } => {
                 let (types, ts, s1) = self.operands(s, elems)?;
                 need!(
-                    types.iter().all(|t| k.conv_ty(self.st, t, elem)),
+                    types.iter().all(|t| k.conv_ty(self.st, &s.logic, t, elem)),
                     Rule::SyntaxStatements,
                     "an element has another type"
                 );
@@ -3021,7 +3022,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     "the place replaced is held, or is not exclusive"
                 );
                 need!(
-                    k.conv_ty(self.st, &u, &t),
+                    k.conv_ty(self.st, &s.logic, &u, &t),
                     Rule::CheckReplace,
                     "the value has another type"
                 );
@@ -3055,7 +3056,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 need!(
                     {
                         let w = super::any::any_at(self.st, cs, ts, body);
-                        k.conv_ty(self.st, &u, &w)
+                        k.conv_ty(self.st, &s.logic, &u, &w)
                     },
                     Rule::AnyConstruct,
                     "the value is not of the body's type at the witnesses"
@@ -3337,7 +3338,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         fail!(Rule::CheckAccessorPass, "a yielded place is not whole")
                     };
                     need!(
-                        self.k.conv_ty(self.st, &t, u),
+                        self.k.conv_ty(self.st, &s.logic, &t, u),
                         Rule::CheckAccessorPass,
                         "a yielded place has another type"
                     );
@@ -3619,7 +3620,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     return Ok(Some((self.init_term(s, q, f, r)?, rest)));
                 }
                 let (t2, v, s1) = self.rval(&s, &t, r)?;
-                self.require_type(&t2, &t, Rule::CheckAssign, || {
+                self.require_type(&s.logic, &t2, &t, Rule::CheckAssign, || {
                     "the value has another type".into()
                 })?;
                 let s2 = self.writes(s1, &rp, Content::Whole(v))?;
@@ -3803,7 +3804,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     fail!(Rule::AnyOpen, "the place is not whole")
                 };
                 need!(
-                    k.conv_ty(self.st, &at, t),
+                    k.conv_ty(self.st, &s.logic, &at, t),
                     Rule::AnyOpen,
                     "the place is not of the type the open writes"
                 );
@@ -4184,7 +4185,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 // the logical results come first, and the result's type
                 // names them (`core.check.logical-results`)
                 let (r, gives) = self.logical_results(sig, &s1, r, gives)?;
-                self.require_type(&t, &r, Rule::CheckReturn, || {
+                self.require_type(&s.logic, &t, &r, Rule::CheckReturn, || {
                     "the result has another type".into()
                 })?;
                 let gives = &gives[..];
@@ -4521,7 +4522,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 need!(
                     {
                         let w = k.subst_ty(self.st, &inst0, p);
-                        k.conv_ty(self.st, &l.ty, &w)
+                        k.conv_ty(self.st, &s.logic, &l.ty, &w)
                     },
                     Rule::CheckEnter,
                     "the held place has another type"
@@ -5088,22 +5089,9 @@ fn impls_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> {
                 msig,
                 &super::kernel::index_names(&t.indices, &i.trait_indices),
             );
-            let tys = |st: &mut Store, s: &FnSig| -> Vec<(Mode, Ty)> {
-                s.params
-                    .iter()
-                    .map(|(_, (m, t))| (*m, under.norm_ty(st, t)))
-                    .collect()
-            };
-            let ret = |st: &mut Store, s: &FnSig| -> Vec<(bool, Ty)> {
-                match &s.ret {
-                    FnResult::Owned { ty } => vec![(false, under.norm_ty(st, ty))],
-                    FnResult::Places { components } => std::iter::once((true, Ty::Never))
-                        .chain(components.iter().map(|(b, t)| (*b, under.norm_ty(st, t))))
-                        .collect(),
-                }
-            };
-            let signature = if tys(st, &fs) == tys(st, &exp)
-                && ret(st, &fs) == ret(st, &exp)
+            // parameter and result types are compared, up to conversion, by
+            // `entries_convert`
+            let signature = if fs.params.len() == exp.params.len()
                 && fs.type_params.len() == exp.type_params.len()
             {
                 entries_convert(&under, st, &i.indices, &fs, &exp)
@@ -5172,7 +5160,13 @@ fn entries_convert(
         l.push(g.clone());
         bind(st, &mut rename, &h.0, &g.0);
     }
-    for ((x, (_, t)), (y, _)) in sig.params.iter().zip(&other.params) {
+    // a parameter's type and the result's are compared up to conversion of
+    // their logical parts, under the entries before them (`Logic.convTy`)
+    for ((x, (m, t)), (y, (n, u))) in sig.params.iter().zip(&other.params) {
+        let u = u.subst(st, &[], &rename);
+        if m != n || !k.conv_ty(st, &l, t, &u) {
+            return Err(Cause::TraitSignature);
+        }
         bind(st, &mut rename, y, x);
         l.push((x.clone(), k.snap(st, t)));
     }
@@ -5184,9 +5178,27 @@ fn entries_convert(
         l.push((n.name.clone(), n.ty.clone()));
         bind(st, &mut rename, &m.name, &n.name);
     }
-    if let FnResult::Owned { ty } = &sig.ret {
-        bind(st, &mut rename, &other.result, &sig.result);
-        l.push((sig.result.clone(), k.snap(st, ty)));
+    match (&sig.ret, &other.ret) {
+        (FnResult::Owned { ty }, FnResult::Owned { ty: u }) => {
+            let u = u.subst(st, &[], &rename);
+            if !k.conv_ty(st, &l, ty, &u) {
+                return Err(Cause::TraitSignature);
+            }
+            bind(st, &mut rename, &other.result, &sig.result);
+            l.push((sig.result.clone(), k.snap(st, ty)));
+        }
+        (FnResult::Places { components: cs }, FnResult::Places { components: ds }) => {
+            if cs.len() != ds.len() {
+                return Err(Cause::TraitSignature);
+            }
+            for ((b, t), (c, u)) in cs.iter().zip(ds) {
+                let u = u.subst(st, &[], &rename);
+                if b != c || !k.conv_ty(st, &l, t, &u) {
+                    return Err(Cause::TraitSignature);
+                }
+            }
+        }
+        _ => return Err(Cause::TraitSignature),
     }
     for ((x, (m, t)), (y, _)) in sig.params.iter().zip(&other.params) {
         if *m == Mode::Mut {
@@ -5251,7 +5263,7 @@ fn same_scalar(a: &Ty, b: &Ty) -> bool {
 /// (`Exec.intrinsicOk`, `core.check.prim`).
 /// The signature has the runtime shape of the memory operation
 /// (`Exec.memOpOk`, `mach.model`); its contract is its declaration's.
-fn mem_op_ok(op: super::MemOp, sig: &FnSig) -> bool {
+fn mem_op_ok(op: super::MemOp, sig: &FnSig, phantom: &mut dyn FnMut(&Ty) -> bool) -> bool {
     use super::MemOp as M;
     let is_param = |t: &Ty, n: &str| matches!(t, Ty::Param { name } if name == n);
     let ptr = |t: &Ty, n: &str| matches!(t, Ty::Ptr { target } if is_param(target, n));
@@ -5276,11 +5288,49 @@ fn mem_op_ok(op: super::MemOp, sig: &FnSig) -> bool {
     if sig.erased || sig.c_abi {
         return false;
     }
-    match (op, tps.as_slice(), ps.as_slice()) {
-        (M::Load | M::Take, [t], [(Mode::Val, p)]) => {
-            ptr(p, t) && matches!(&sig.ret, FnResult::Owned { ty } if is_param(ty, t))
+    // A load, take or store through a Corp's Share (`corp.trait`) takes the
+    // Share by value after its run-time parameters and gives it back with
+    // its result: Phantom parameters and results, which erase, beside the
+    // operation's own. Its other type parameters (the Corp and its stake
+    // type) have no run-time part.
+    let target = match ps.first() {
+        Some((Mode::Val, Ty::Ptr { target })) => match &**target {
+            Ty::Param { name } if tps.contains(&name.as_str()) => Some(name.as_str()),
+            _ => None,
+        },
+        _ => None,
+    };
+    let runtime = match op {
+        M::Store => 2,
+        _ => 1,
+    };
+    let shares_ok = |phantom: &mut dyn FnMut(&Ty) -> bool| {
+        ps.len() >= runtime && ps[runtime..].iter().all(|(m, t)| *m == Mode::Val && phantom(t))
+    };
+    if let (M::Load | M::Take | M::Store, Some(t)) = (op, target) {
+        if sig.erased || sig.c_abi || !shares_ok(phantom) {
+            return false;
         }
-        (M::Store, [t], [(Mode::Val, p), (Mode::Val, v)]) => ptr(p, t) && is_param(v, t) && unit,
+        let FnResult::Owned { ty } = &sig.ret else {
+            return false;
+        };
+        return match op {
+            M::Store => {
+                is_param(ps[1].1, t)
+                    && ps[1].0 == Mode::Val
+                    && (unit || phantom(ty))
+            }
+            _ => {
+                is_param(ty, t)
+                    || matches!(ty, Ty::Tuple { elems, proofs }
+                        if proofs.is_empty()
+                            && elems.len() >= 2
+                            && is_param(&elems[0], t)
+                            && elems[1..].iter().all(|e| phantom(e)))
+            }
+        };
+    }
+    match (op, tps.as_slice(), ps.as_slice()) {
         (M::Copy | M::Move, [t], [(_, s), (_, d), (_, n)]) => {
             by_val && ptr(s, t) && ptr(d, t) && usize(n) && unit
         }
@@ -5309,11 +5359,16 @@ fn mem_op_ok(op: super::MemOp, sig: &FnSig) -> bool {
     }
 }
 
-pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
+/// `phantom` says whether a type has no run-time part (`types.class.phantom`).
+pub fn intrinsic_ok(
+    i: super::Intrinsic,
+    sig: &FnSig,
+    phantom: &mut dyn FnMut(&Ty) -> bool,
+) -> bool {
     use super::{ArithOp as A, BitsOp as B, BytesOp, Intrinsic as I, Len, OpMode};
     // A memory operation (`mach.model`) is checked for its runtime shape.
     if let I::Mem { op } = i {
-        return mem_op_ok(op, sig);
+        return mem_op_ok(op, sig, phantom);
     }
     let proofs = |m: OpMode| usize::from(m == OpMode::Proved);
     if i == I::Abort {
@@ -7377,7 +7432,8 @@ fn declaration_checks(k: &Kernel<'_>, st: &mut Store) -> Chk<()> {
     phantom_decls_ok(k, st)?;
     for (name, sig, defined) in k.functions().ordinary() {
         if let Some(i) = sig.intrinsic {
-            if !intrinsic_ok(i, sig) {
+            let under = k.scoped(sig.type_params.clone());
+            if !intrinsic_ok(i, sig, &mut |t| under.phantom(st, t)) {
                 return Err(CoreError::new(
                     Rule::CheckPrim,
                     "the signature is not the primitive operation's",

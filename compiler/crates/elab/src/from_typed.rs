@@ -599,7 +599,9 @@ pub enum ParamIndices {
 fn param_indices(d: &t::TypedDecl, f: &t::FnDecl) -> Vec<Option<ParamIndices>> {
     f.params
         .iter()
-        .map(|q| match d.ty(q.ty) {
+        // a receiver taken as its snapshot (`self: Snap<Self>`) has the
+        // indices of its type
+        .map(|q| match d.ty(unsnap(d, q.ty)) {
             t::Ty::Param(a) if a == "Self" => Some(ParamIndices::SelfType),
             t::Ty::Adt { indices, .. } if !indices.is_empty() => Some(ParamIndices::Logical(
                 indices
@@ -613,6 +615,14 @@ fn param_indices(d: &t::TypedDecl, f: &t::FnDecl) -> Vec<Option<ParamIndices>> {
             _ => None,
         })
         .collect()
+}
+
+/// `T` for `Snap<T>`, else the type itself.
+pub(crate) fn unsnap(d: &t::TypedDecl, ty: t::TyId) -> t::TyId {
+    match d.ty(ty) {
+        t::Ty::Snap(u) => *u,
+        _ => ty,
+    }
 }
 
 /// Logic functions, permission steps and implementation witnesses all
@@ -4077,7 +4087,7 @@ fn intrinsic_sig(
         closed: vec![],
         module: None,
     };
-    c::check::intrinsic_ok(i, &sig).then_some((name, sig))
+    c::check::intrinsic_ok(i, &sig, &mut |_| false).then_some((name, sig))
 }
 
 /// The Core name of a function's `i`th local, as [`local_names`] names it,
@@ -5442,6 +5452,9 @@ fn prim_call_body(
 /// its language item.
 fn mem_intrinsic(item: &str) -> Option<c::MemOp> {
     Some(match item {
+        "mem.load" => c::MemOp::Load,
+        "mem.take" => c::MemOp::Take,
+        "mem.store" => c::MemOp::Store,
         "mem.size_of" => c::MemOp::SizeOf,
         "mem.align_of" => c::MemOp::AlignOf,
         _ => return None,

@@ -954,8 +954,11 @@ impl Types<'_> {
         if !adt.ctors.iter().any(|(c, _)| c == ctor) {
             return unsupported(e.node, "this constructor in logic");
         }
+        // a std type bound to Core's own by language item (`Asset C`) is
+        // built with Core's constructor
+        let head = self.env.bound.get(path).map_or(path, |n| n.as_str());
         Ok(t_::apps(
-            t_::c(&format!("{path}.{ctor}"), &[]),
+            t_::c(&format!("{head}.{ctor}"), &[]),
             args.into_iter().chain(fields),
         ))
     }
@@ -2424,6 +2427,13 @@ impl Types<'_> {
         let class = &self.env.opaque[tr];
         match r {
             t::ImplRef::Bound(by, ty) if self.d.path_of(by.r#trait) == tr => {
+                // a run-time parameter's snapshot type is the parameter
+                // itself (`types.logical.snapshot`), so the class of
+                // `Snap<T>` is the class of `T`
+                let ty = match self.d.ty(*ty) {
+                    t::Ty::Snap(u) if matches!(self.d.ty(*u), t::Ty::Param(_)) => u,
+                    _ => ty,
+                };
                 let Some(a) = self.bound_param(*ty) else {
                     return unsupported(
                         node,
@@ -3319,6 +3329,24 @@ impl Types<'_> {
                     })
                     .collect::<R<Vec<_>>>()?;
                 Ok(c::TmTree::Record { s: shape, values })
+            }
+            // a variant whose type is a snapshot (`g.slot === Slot::Uninit`):
+            // that variant of the shape, its payload's terms, which are
+            // snapshots (`types.logical.snapshot`)
+            K::Variant { variant, fields } if matches!(self.d.ty(e.ty), t::Ty::Snap(_)) => {
+                let t::Ty::Snap(of) = self.d.ty(e.ty) else {
+                    unreachable!()
+                };
+                let shape = self.snapshot_shape(e.node, *of, &mut vec![])?;
+                let values = fields
+                    .iter()
+                    .map(|v| self.term(v, s))
+                    .collect::<R<Vec<_>>>()?;
+                Ok(c::TmTree::Variant {
+                    s: shape,
+                    v: variant.clone(),
+                    values,
+                })
             }
             K::Variant { variant, fields } => {
                 let values = fields
@@ -4630,7 +4658,7 @@ impl Types<'_> {
                         x: s.names[x.0 as usize].clone(),
                     })
                 }
-                None => unsupported(e.node, "a run-time value in this position"),
+                None => { unsupported(e.node, "a run-time value in this position") }
             },
             K::Field { base, field } => Ok(c::TmTree::Field {
                 t: Box::new(self.snapshot(base, s)?),
@@ -4783,7 +4811,7 @@ impl Types<'_> {
             return Ok(());
         };
         for (fixed, a) in params.iter().zip(args) {
-            let t::Ty::Adt { indices: have, .. } = self.d.ty(a.ty) else {
+            let t::Ty::Adt { indices: have, .. } = self.d.ty(super::unsnap(self.d, a.ty)) else {
                 continue;
             };
             let want: Vec<Option<&t::Expr>> = match fixed {
@@ -4855,8 +4883,36 @@ impl Types<'_> {
                 _ => None,
             })
             .collect();
+        // A logical argument left out that an argument's type gives as an
+        // index of its parameter's type (`b.origin()` of `b: Bytes<a, 0>`
+        // at `impl<a: Loc, n: Nat> Bytes<a, n>`) is that index.
+        let mut given: Vec<Option<&t::Expr>> = vec![None; callee.logical.len()];
+        if let Some(params) = self.env.param_indices.get(self.d.path_of(callee.item)) {
+            for (fixed, a) in params.iter().zip(args) {
+                let Some(super::ParamIndices::Logical(at)) = fixed else {
+                    continue;
+                };
+                let t::Ty::Adt { indices: have, .. } = self.d.ty(super::unsnap(self.d, a.ty)) else {
+                    continue;
+                };
+                if at.len() != have.len() {
+                    continue;
+                }
+                for (g, &h) in at.iter().zip(have) {
+                    let h = self.d.term(h);
+                    if let Some(g) = g
+                        && let Some(slot) = given.get_mut(*g)
+                        && slot.is_none()
+                        && !matches!(h.kind, t::ExprKind::Hole)
+                    {
+                        *slot = Some(h);
+                    }
+                }
+            }
+        }
         for (i, l) in callee.logical.iter().enumerate() {
             let v = match &l.kind {
+                t::ExprKind::Hole if given[i].is_some() => self.term(given[i].unwrap(), s)?,
                 t::ExprKind::Hole => {
                     let x = format!("?logical{i}");
                     solved.push((x.clone(), None));
@@ -6454,8 +6510,12 @@ impl Types<'_> {
             // of the type, which no proof can observe.
             (None, None) if !self.env.source_logic.contains_key(path) => {
                 pending = true;
+                // over the parameters, as a body is: the value is closed
                 match self.inhabitant(&ret, 8) {
-                    Some(v) => v,
+                    Some(v) => domains.iter().rev().fold(v, |b, d| c::TmTree::Lam {
+                        domain: Box::new(d.clone()),
+                        body: Box::new(b),
+                    }),
                     None => {
                         return unsupported(
                             node,

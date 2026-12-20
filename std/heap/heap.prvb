@@ -328,11 +328,11 @@ pub fn move_cells<T: ?Discard, a: Loc, b: Loc, n: Nat>(
 // (RFC 0090 `heap.grants`).
 impl<T: ?Discard> Ptr<T> {
     pub fn via_at<a: Loc, n: Nat, f: Frac>(self, g: &Grants<T, a, n, f>, i: usize) -> (e: &T)
-        needs(@(self.loc() === a && i < n), @(matches!(get(g.slots, i), Slot::Init(_))))
+        needs(@(self.loc() === a && i < len(g.slots)), @(matches!(get(g.slots, i), Slot::Init(_))))
         gives(@(get(g.slots, i) === Slot::Init(snap!(e))));
 
     pub fn via_at_mut<a: Loc, n: Nat>(self, g: &mut Grants<T, a, n, {full()}>, i: usize) -> (e: &mut T)
-        needs(@(self.loc() === a && i < n), @(matches!(get(g.slots, i), Slot::Init(_))))
+        needs(@(self.loc() === a && i < len(g.slots)), @(matches!(get(g.slots, i), Slot::Init(_))))
         gives(
             @(get(g.slots, i) === Slot::Init(snap!(e))),
             @(final!(g).slots === set(g.slots, i, Slot::Init(snap!(final!(e))))),
