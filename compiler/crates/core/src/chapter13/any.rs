@@ -713,6 +713,69 @@ impl FnSig {
     }
 }
 
+/// Positions in an exact library prefix, never normalized types or
+/// judgments. Keep statements with any work for admission, including
+/// malformed tuples. Their interpretation can depend on the client.
+#[derive(Default)]
+pub(super) struct BodyTypes {
+    ordinary: Vec<usize>,
+    ordinary_len: usize,
+    inline: Vec<usize>,
+    inline_len: usize,
+}
+
+impl BodyTypes {
+    pub(super) fn index(p: &Program) -> Self {
+        let mut nodes = Vec::new();
+        let mut contributes = |body| {
+            nodes.clear();
+            stmt_tys(body, &mut nodes);
+            !nodes.is_empty()
+        };
+        Self {
+            ordinary: p
+                .bodies
+                .iter()
+                .enumerate()
+                .filter_map(|(i, (_, body))| contributes(body).then_some(i))
+                .collect(),
+            ordinary_len: p.bodies.len(),
+            inline: p
+                .erased_fns
+                .iter()
+                .enumerate()
+                .filter_map(|(i, (_, (_, body)))| contributes(body.as_ref()?).then_some(i))
+                .collect(),
+            inline_len: p.erased_fns.len(),
+        }
+    }
+
+    // Body order is significant for generated constants. All ordinary
+    // bodies, including the client's, precede the first inline body.
+    fn bodies<'a>(&'a self, p: &'a Program) -> impl Iterator<Item = &'a Stmt> {
+        self.ordinary
+            .iter()
+            .map(|&i| &p.bodies[i].1)
+            .chain(
+                p.bodies
+                    .iter()
+                    .skip(self.ordinary_len)
+                    .map(|(_, body)| body),
+            )
+            .chain(
+                self.inline
+                    .iter()
+                    .filter_map(|&i| p.erased_fns[i].1.1.as_ref()),
+            )
+            .chain(
+                p.erased_fns
+                    .iter()
+                    .skip(self.inline_len)
+                    .filter_map(|(_, (_, body))| body.as_ref()),
+            )
+    }
+}
+
 /// The program with the kernel's constant for each trait value type it
 /// writes (`core.any.kernel`), one per skeleton (`Program.withAnyTypes`). A skeleton does not change under
 /// substitution, so the types a program writes give every constant its
@@ -721,6 +784,7 @@ pub(super) fn prepare_types<'p>(
     functions: &super::functions::Functions,
     st: &mut Store,
     p: &'p Program,
+    library: Option<&BodyTypes>,
 ) -> super::check::Chk<Cow<'p, Program>> {
     let mut nodes = vec![];
     for (_, sig) in functions.signatures() {
@@ -739,7 +803,8 @@ pub(super) fn prepare_types<'p>(
     }
     collect(p.impls.iter().map(|i| &i.ty), &mut nodes);
     collect(p.statics.iter().map(|d| &d.ty), &mut nodes);
-    for body in functions.bodies() {
+    let empty = BodyTypes::default();
+    for body in library.unwrap_or(&empty).bodies(p) {
         stmt_tys(body, &mut nodes);
     }
     // Check the structural part even when there is no constructor. The
@@ -860,4 +925,70 @@ pub fn fn_scope(st: &mut Store, sig: &FnSig, body: &Stmt) -> Vec<TyParam> {
     let mut scope = sig.type_params.clone();
     opened_scope(st, body, &mut scope);
     scope
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sparse_library_nodes_preserve_client_order_and_tuple_errors() {
+        let mut st = crate::chapter13::new_store();
+        let fixture: crate::chapter13::Fixture = super::super::terms::with_store(&mut st, || {
+            serde_json::from_str(include_str!(
+                "../../../../../litmus-chapter13/erased-calls-cycle.reject.json"
+            ))
+            .unwrap()
+        });
+        let sig = fixture.program.erased_fns[0].1.0.clone();
+        let body = |ty| Stmt::Var {
+            x: "x".into(),
+            ty,
+            rest: Box::new(Stmt::RetPlaces {
+                ps: vec![],
+                gives: vec![],
+            }),
+        };
+        let any = |name: &str| {
+            body(Ty::Any {
+                binders: vec![],
+                logicals: vec![],
+                body: Box::new(Ty::Param { name: name.into() }),
+            })
+        };
+        let mut base = Program::default();
+        for i in 0..128 {
+            base.bodies.push((format!("skip{i}"), body(Ty::Bool)));
+        }
+        base.bodies.push(("ordinary".into(), any("first")));
+        base.erased_fns
+            .push(("inline".into(), (sig.clone(), Some(any("third")))));
+        base.freeze();
+        let index = BodyTypes::index(&base);
+        let mut client = Program::default();
+        client.bodies.push(("client".into(), any("second")));
+        let invalid = body(Ty::Tuple {
+            elems: vec![],
+            proofs: vec![1],
+        });
+        client
+            .erased_fns
+            .push(("inline_client".into(), (sig, Some(invalid))));
+        let p = client.after(&base);
+        let full = BodyTypes::default();
+        assert_eq!(index.bodies(&p).count(), 4);
+        let project = |index: &BodyTypes| {
+            let mut nodes = vec![];
+            for body in index.bodies(&p) {
+                stmt_tys(body, &mut nodes);
+            }
+            nodes.into_iter().cloned().collect::<Vec<_>>()
+        };
+        assert_eq!(project(&index), project(&full));
+        let functions = super::super::functions::Functions::new(&p);
+        for input in [None, Some(&index)] {
+            let err = prepare_types(&functions, &mut st, &p, input).unwrap_err();
+            assert!(err.to_string().contains("proof positions"));
+        }
+    }
 }

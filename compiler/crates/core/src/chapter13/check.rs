@@ -7536,7 +7536,7 @@ fn check_program_bodies(
         jobs: mut bodies,
         defined,
     } = function_bodies(p, base)?;
-    let p = &*super::any::prepare_types(&functions, st, p)?;
+    let p = &*super::any::prepare_types(&functions, st, p, library.map(|lib| lib.body_types()))?;
     let runtime = (session.is_some()
         && base.is_some_and(|lib| lib.definitions.len() == p.definitions.len())
         && p.fns.shared_clients()

@@ -4233,3 +4233,68 @@ on the candidate included 133 ms launch and 212 ms initialization AOT,
 150 and 136 ms Jitter, before opening either archive. Both 10K warm
 Jitter medians exceeded the 10 ms target in this run. Warm AOT p95
 also regressed. Neither case uses sibling page sharing.
+
+### M28 — index library bodies with type admission work
+
+On the first check against an exact library prefix, use the ordinary
+admission visitor to record which ordinary and inline bodies write
+trait values or tuples with proof fields. Later targets examine just
+those library bodies plus every client body. Keep the original order
+of ordinary library, ordinary client, inline library, inline client.
+Both targets still normalize types in their own context, check tuple
+structure and generate the declarations. The index belongs to the
+admitted kernel and contains only positions. There is no persisted
+judgment and no added work at image load. The new test compares sparse
+and complete traversal including the malformed tuple case, with a
+budget of four visited bodies for a 132-body example.
+
+Compare eff31bae1 with the new driver. Use separate prepared sysroots
+and stores, warm OS caches, release builds on CPUs 0–3 and two jobs.
+`taskset -c 0-3 python3 perf/session.py CANDIDATE --baseline BASELINE --baseline-sysroot BASE_ROOT --jobs 2 --edit-method --modules --ranges --fresh --functions N --samples COUNT`.
+Omit `--fresh` for warm runs. Cells are median / p95 ms. Exit is the
+additional time after completion.
+
+| Functions | Runner | Run | Edits | Initialization | First result | Completion | Exit |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 100 | AOT | baseline | 8 | 18.46 / 22.89 | 93.34 / 102.45 | 95.23 / 104.21 | 9.33 / 10.91 |
+| 100 | AOT | candidate | 8 | 17.77 / 20.72 | 91.10 / 560.17 | 92.58 / 562.83 | 10.11 / 22.30 |
+| 100 | Jitter | baseline | 8 | 17.73 / 19.93 | 73.62 / 505.02 | 75.08 / 507.08 | 10.09 / 14.04 |
+| 100 | Jitter | candidate | 8 | 17.52 / 19.21 | 71.90 / 80.47 | 73.50 / 82.07 | 10.12 / 12.17 |
+| 10,000 | AOT | baseline | 100 | 16.39 / 22.89 | 88.11 / 109.31 | 89.57 / 115.14 | 9.08 / 17.45 |
+| 10,000 | AOT | candidate | 100 | 16.07 / 24.00 | 86.86 / 174.76 | 88.40 / 183.44 | 8.73 / 13.54 |
+| 10,000 | Jitter | baseline | 100 | 15.58 / 25.08 | 69.34 / 119.14 | 70.68 / 120.99 | 9.39 / 15.58 |
+| 10,000 | Jitter | candidate | 100 | 16.00 / 24.81 | 69.70 / 119.44 | 71.28 / 126.17 | 9.31 / 16.09 |
+| 100,000 | AOT | baseline | 8 | 14.41 / 15.19 | 81.37 / 85.34 | 82.75 / 86.68 | 7.37 / 9.91 |
+| 100,000 | AOT | candidate | 8 | 17.72 / 36.19 | 87.38 / 1012.18 | 88.63 / 1013.06 | 9.91 / 14.46 |
+| 100,000 | Jitter | baseline | 8 | 16.50 / 31.59 | 69.65 / 88.96 | 70.90 / 90.22 | 9.10 / 15.56 |
+| 100,000 | Jitter | candidate | 8 | 15.24 / 22.61 | 78.45 / 864.78 | 79.84 / 873.07 | 9.50 / 21.92 |
+| 100 | AOT | baseline warm | 30 | — | 34.80 / 160.06 | 36.24 / 173.58 | 10.66 |
+| 100 | AOT | candidate warm | 30 | — | 34.67 / 59.97 | 35.97 / 62.04 | 15.12 |
+| 100 | Jitter | baseline warm | 30 | — | 8.38 / 26.73 | 9.60 / 27.88 | 13.95 |
+| 100 | Jitter | candidate warm | 30 | — | 9.00 / 45.02 | 10.14 / 46.32 | 17.15 |
+| 10,000 | AOT | baseline warm | 30 | — | 40.80 / 370.87 | 42.14 / 371.42 | 150.89 |
+| 10,000 | AOT | candidate warm | 30 | — | 40.11 / 66.48 | 41.34 / 78.04 | 154.95 |
+| 10,000 | Jitter | baseline warm | 30 | — | 9.81 / 17.80 | 11.41 / 19.10 | 191.63 |
+| 10,000 | Jitter | candidate warm | 30 | — | 12.11 / 18.88 | 13.58 / 19.35 | 225.23 |
+
+At 10K median production / test Core check went from 4.12 / 4.19
+to 4.14 / 3.52 ms AOT and 4.41 / 4.01 to 4.54 / 3.35 Jitter.
+Combined Core check medians fell from 8.42 to 7.72 ms AOT (79 of 100
+wins) and 8.71 to 8.15 Jitter (68 wins). Combined check p95 went
+from 11.89 to 11.30 AOT and 11.47 to 12.45 Jitter. First result
+gains were mixed. Through exit medians went from 99.59 to 97.83 ms
+AOT and 80.48 to 81.81 Jitter. Median process tree CPU went from 123.75
+to 121.75 ms AOT and 122.38 to 122.59 Jitter. Keep the AOT tail, warm
+Jitter and 100K regressions open. The sparse warm body path normally
+bypasses this index. Cold 10K first result plus exit went from 1,769
++ 199 to 2,011 + 193 ms AOT and 1,965 + 206 to 1,962 + 204 Jitter.
+One pair per runner cannot establish cold throughput.
+
+Local disk space limited the recorded xtask control to small.
+Serial / parallel Core check went from 116.09 / 116.85 to
+128.45 / 86.45 ms, erase from 3.23 / 3.12 to 3.94 / 1.70 ms.
+
+A 50-pair warm Jitter repeat at 10K with the executables and sysroots
+reversed went from 9.29 / 13.79 to 8.13 / 12.40 ms median / p95.
+The new build won 32 pairs. The first 30 pairs and this repeat disagree
+on both direction and whether the new build meets the warm target.

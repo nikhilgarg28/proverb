@@ -165,13 +165,6 @@ impl<'p> Functions<'p> {
             checked: false,
         }
     }
-    /// Preserve the model's order of trait value constants.
-    pub(super) fn bodies(&self) -> impl Iterator<Item = &'p Stmt> + '_ {
-        self.ordinary_bodies()
-            .chain(self.inline_bodies())
-            .filter_map(|r| Some(r.body?.1))
-    }
-
     /// The diagnostic order starts with inline bodies.
     pub(super) fn jobs<'a>(
         &'a self,

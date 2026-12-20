@@ -233,3 +233,9 @@ regression. New language features are outside these gates.
   every pair saved nine reads. Aggregate reads are still above target
   at 3.78 ms AOT and 4.88 Jitter. The [log](compile-time-log.md)
   records the cold Jitter and warm AOT regressions.
+- M28 indexes the library bodies relevant to trait-value and dependent
+  tuple admission once per library kernel. The first check still walks
+  the library. Later checks only revisit the contributing library bodies
+  and the client. Combined Core check at 10K fell by 0.70 ms AOT and
+  0.56 ms Jitter. The [log](compile-time-log.md) records the end-to-end
+  results and regressions.

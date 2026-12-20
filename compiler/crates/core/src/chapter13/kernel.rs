@@ -1056,6 +1056,7 @@ fn admit_after(
 /// trusted by the toolchain. Reuse requires the same declarations and
 /// the same term ids, including in bodies and implementation witnesses.
 pub struct LibraryKernel {
+    body_types: std::sync::OnceLock<super::any::BodyTypes>,
     env: CheckedLogicEnv,
     prefix: Program,
     lineage: Vec<proverb_store::terms::Layer>,
@@ -1066,6 +1067,7 @@ impl LibraryKernel {
     /// This is the trust boundary for library images, not a program check.
     pub fn admit(st: &mut Store, library: &Program) -> Result<LibraryKernel, Unadmitted> {
         Ok(LibraryKernel {
+            body_types: Default::default(),
             env: admit_after(st, library, library.definitions.len())?,
             prefix: library.clone(),
             lineage: st.lineage(),
@@ -1082,6 +1084,13 @@ impl LibraryKernel {
             .take(self.lineage.len())
             .eq(self.lineage.iter().map(|l| l.serial));
         (same_store && program.extends_library(&self.prefix)).then_some(&self.prefix)
+    }
+
+    /// Only for an extension accepted by `prefix`. The index is derived
+    /// from the immutable library in memory, never from a client verdict.
+    pub(super) fn body_types(&self) -> &super::any::BodyTypes {
+        self.body_types
+            .get_or_init(|| super::any::BodyTypes::index(&self.prefix))
     }
 
     /// Called only after validating the prefix. Fresh admission puts all
