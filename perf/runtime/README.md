@@ -1,6 +1,7 @@
 # Runtime comparison
 
 Reproducible single-threaded integer benchmarks. See the
+[DEFLATE algorithms and matched Rust controls](streams/CODECS.md),
 [whole-buffer DEFLATE, zlib, JSON and resizing map study](streams/README.md),
 [77-program comparison against Rust and GCC](LANGUAGES.md),
 [full handwritten comparison and remaining gaps](COVERAGE.md),

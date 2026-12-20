@@ -29,7 +29,8 @@ def summarize(stream, out):
         if task in ("inflate", "deflate", "zlib_read", "zlib_write"):
             groups.append(("Canterbury", None))
         for name, item in groups:
-            selected = list(files.values()) if item is None else [item]
+            selected = ([v for k, v in files.items() if not k.startswith("extra/")]
+                        if item is None else [item])
             if any(first.keys() != group.keys() or any(sorted(t) != rounds for t in group.values())
                    for _, group in selected):
                 raise ValueError("missing peer or round")

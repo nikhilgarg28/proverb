@@ -246,6 +246,32 @@ fn dynamic(
     p
 }
 
+// A stored block is at most 65535 bytes. Establish both array
+// bounds before entering the common copy loop.
+fn stored_copy(
+    x: &[u8; 2097152],
+    y: &mut [u8; 2097152],
+    src: usize,
+    dst: usize,
+    len: usize,
+) -> bool {
+    if src > 2031617 {
+        return false;
+    }
+    if dst > 2031617 {
+        return false;
+    }
+    if len > 65535 {
+        return false;
+    }
+    let mut j = 0usize;
+    while j < len {
+        y[dst + j] = x[src + j];
+        j = j + 1;
+    }
+    true
+}
+
 fn process(x: &[u8; 2097152], y: &mut [u8; 2097152], n: u32, limit: u32, mode: u32) -> u32 {
     if n > 2097145 || limit > 2097152 || mode > 1 {
         return 4294967295;
@@ -297,13 +323,17 @@ fn process(x: &[u8; 2097152], y: &mut [u8; 2097152], n: u32, limit: u32, mode: u
             if p > end || stop > limit {
                 return 4294967295;
             }
-            while out < stop {
-                let j = out as usize;
-                if j < 2097152 && src < 2097152 {
-                    y[j] = x[src];
+            if stored_copy(&x, &mut y, src, out as usize, size as usize) {
+                out = stop;
+            } else {
+                while out < stop {
+                    let j = out as usize;
+                    if j < 2097152 && src < 2097152 {
+                        y[j] = x[src];
+                    }
+                    src = src.wrapping_add(1);
+                    out = out.wrapping_add(1);
                 }
-                src = src.wrapping_add(1);
-                out = out.wrapping_add(1);
             }
         } else {
             let mut split = 288usize;
@@ -332,7 +362,6 @@ fn process(x: &[u8; 2097152], y: &mut [u8; 2097152], n: u32, limit: u32, mode: u
                 if p >= end {
                     return 4294967295;
                 }
-                let start = p;
                 let reservoir = window_bits(&x, p);
                 let bits = u32::truncate(reservoir);
                 let entry = decoded(1, lookup(&literals, bits, lm));
@@ -358,22 +387,34 @@ fn process(x: &[u8; 2097152], y: &mut [u8; 2097152], n: u32, limit: u32, mode: u
                     if sym > 256 {
                         let extra = (entry >> 4) & 15;
                         let len = sym.wrapping_sub(256).wrapping_add((bits >> used) & mask(extra));
-                        p = p.wrapping_add(extra);
-                        let dist =
-                            decoded(2, lookup(&distances, remaining(&x, reservoir, start, p), dm));
+                        // The distance immediately follows this length. Shift the
+                        // existing word directly, without recomputing its bit offset.
+                        let rest =
+                            distance_bits(
+                                &x,
+                                reservoir,
+                                p.wrapping_add(extra),
+                                used.wrapping_add(extra),
+                            );
+                        let dist = decoded(2, lookup(&distances, rest, dm));
                         if dist == 0 {
                             return 4294967295;
                         }
-                        p = p.wrapping_add(dist & 15);
+                        let dbits = dist & 15;
                         let width = (dist >> 4) & 15;
-                        let d =
-                            (dist >> 8)
-                                .wrapping_add(remaining(&x, reservoir, start, p) & mask(width));
-                        p = p.wrapping_add(width);
+                        let value =
+                            distance_extra(
+                                &x,
+                                rest,
+                                p.wrapping_add(extra).wrapping_add(dbits),
+                                dbits,
+                            );
+                        let d = (dist >> 8).wrapping_add(value & mask(width));
+                        p = p.wrapping_add(extra).wrapping_add(dbits).wrapping_add(width);
                         if d > window || d > out || out.wrapping_add(len) > limit {
                             return 4294967295;
                         }
-                        copy_run(&mut y, out, len, d);
+                        copy_run(&mut y, out, len, d, limit);
                         out = out.wrapping_add(len);
                     }
                 }

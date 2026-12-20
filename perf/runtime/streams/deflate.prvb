@@ -8,63 +8,89 @@ fn reverse(code: u32, len: u32) -> u32 {
     d >> (16u32.wrapping_sub(len) & 15)
 }
 
-// Append at most 15 bits. Callers reserve worst-case space and two
-// bytes of scratch past the last byte, within the output capacity.
+// Start with a zero byte. Both writers overwrite every following byte
+// through the next insertion point, with zeros above the new bits.
+// Even at a byte boundary the next write can OR into that zero suffix.
 fn put(y: &mut [u8; 2097152], p: u32, value: u32, len: u32) -> u32 {
     let i = (p >> 3) as usize;
     if i < 2097150 {
         let bits = value.wrapping_shl(p & 7);
-        let mut prior = 0u8;
-        if (p & 7) != 0 {
-            prior = y[i];
-        }
-        y[i] = prior | u8::truncate(bits);
+        y[i] = y[i] | u8::truncate(bits);
         y[i + 1] = u8::truncate(bits >> 8);
         y[i + 2] = u8::truncate(bits >> 16);
     }
     p.wrapping_add(len)
 }
 
-fn emit(y: &mut [u8; 2097152], p: u32, sym: u32) -> u32 {
+// Low five bits hold a bit count. For distances this count excludes
+// the fixed five-bit Huffman code. The remaining bits hold the code.
+fn pack(bits: u32, width: u32) -> u32 {
+    bits.wrapping_shl(5) | width
+}
+
+fn fixed_code(sym: u32) -> u32 {
     if sym < 144 {
-        return put(&mut y, p, reverse(sym.wrapping_add(48), 8), 8);
+        return pack(reverse(sym.wrapping_add(48), 8), 8);
     }
     if sym < 256 {
-        return put(&mut y, p, reverse(sym.wrapping_add(256), 9), 9);
+        return pack(reverse(sym.wrapping_add(256), 9), 9);
     }
     if sym < 280 {
-        return put(&mut y, p, reverse(sym.wrapping_sub(256), 7), 7);
+        return pack(reverse(sym.wrapping_sub(256), 7), 7);
     }
-    put(&mut y, p, reverse(sym.wrapping_sub(88), 8), 8)
+    pack(reverse(sym.wrapping_sub(88), 8), 8)
 }
 
-fn extra_bits(y: &mut [u8; 2097152], p: u32, value: u32, width: u32) -> u32 {
-    put(&mut y, p, value & 1u32.wrapping_shl(width).wrapping_sub(1), width)
+fn length_code(len: u32) -> u32 {
+    if len == 258 {
+        return fixed_code(285);
+    }
+    if len <= 10 {
+        return fixed_code(len.wrapping_add(254));
+    }
+    let v = len.wrapping_sub(3);
+    let extra = log2(v).wrapping_sub(2);
+    let sym = 261u32.wrapping_add(extra.wrapping_mul(4)).wrapping_add((v >> (extra & 31)) & 3);
+    let code = fixed_code(sym);
+    let width = code & 31;
+    let tail = v & 1u32.wrapping_shl(extra).wrapping_sub(1);
+    pack((code >> 5) | tail.wrapping_shl(width), width.wrapping_add(extra))
 }
 
-fn pair(y: &mut [u8; 2097152], pos: u32, length: u32, distance: u32) -> u32 {
-    let mut p = pos;
-    if length == 258 {
-        p = emit(&mut y, p, 285);
-    }
-    if length < 11 {
-        p = emit(&mut y, p, length.wrapping_add(254));
-    }
-    if length >= 11 && length < 258 {
-        let v = length.wrapping_sub(3);
-        let width = log2(v).wrapping_sub(2);
-        let sym = 261u32.wrapping_add(width.wrapping_mul(4)).wrapping_add((v >> (width & 31)) & 3);
-        p = emit(&mut y, p, sym);
-        p = extra_bits(&mut y, p, v, width);
-    }
-    let d = distance.wrapping_sub(1);
+// For d = distance - 1 >= 256 the code depends only on the top
+// two significant bits (the leading one and the bit below it). Both
+// survive dropping seven low bits. The writer keeps d for the extra bits.
+fn distance_code(d: u32) -> u32 {
     if d < 4 {
-        return put(&mut y, p, reverse(d, 5), 5);
+        return pack(reverse(d, 5), 0);
     }
-    let width = log2(d).wrapping_sub(1);
-    let code = width.wrapping_mul(2).wrapping_add(2).wrapping_add((d >> (width & 31)) & 1);
-    p = put(&mut y, p, reverse(code, 5), 5);
-    extra_bits(&mut y, p, d, width)
+    let extra = log2(d).wrapping_sub(1);
+    let code = extra.wrapping_mul(2).wrapping_add(2).wrapping_add((d >> (extra & 31)) & 1);
+    pack(reverse(code, 5), extra)
+}
+
+fn low_mask(w: u32) -> u32 {
+    1u32.wrapping_shl(w).wrapping_sub(1)
+}
+
+// One match needs at most 13 length bits and 18 distance bits.
+// With a starting bit offset of up to seven, five bytes suffice.
+fn pair(y: &mut [u8; 2097152], p: u32, length: u32, distance: u32, d: u32) -> u32 {
+    let width = length & 31;
+    let extra = distance & 31;
+    let tail = d & low_mask(extra);
+    let dist = (distance >> 5) | tail.wrapping_shl(5);
+    let bits = (length >> 5) | dist.wrapping_shl(width);
+    let value = (bits as u64).wrapping_shl(p & 7);
+    let i = (p >> 3) as usize;
+    if i < 2097148 {
+        y[i] = y[i] | u8::truncate(value);
+        y[i + 1] = u8::truncate(value >> 8);
+        y[i + 2] = u8::truncate(value >> 16);
+        y[i + 3] = u8::truncate(value >> 24);
+        y[i + 4] = u8::truncate(value >> 32);
+    }
+    p.wrapping_add(width).wrapping_add(extra).wrapping_add(5)
 }
 
 fn stored(x: &[u8; 2097152], y: &mut [u8; 2097152], n: u32, start: u32) -> u32 {
@@ -109,7 +135,27 @@ fn process(x: &[u8; 2097152], y: &mut [u8; 2097152], n: u32, limit: u32, mode: u
         y[0] = 120;
         y[1] = 1;
     }
+    let mut codes = [0u32; 256];
+    let mut lengths = [0u32; 259];
+    let mut distances = [0u32; 512];
+    let mut k = 0usize;
+    while k < 256 {
+        codes[k] = fixed_code(u32::truncate(k));
+        distances[k] = distance_code(u32::truncate(k));
+        distances[k + 256] = distance_code(u32::truncate(k).wrapping_shl(7));
+        k = k + 1;
+    }
+    k = 3;
+    while k < 259 {
+        lengths[k] = length_code(u32::truncate(k));
+        k = k + 1;
+    }
     let mut recent = [0u32; 32768];
+    if mode == 0 {
+        y[0] = 0;
+    } else {
+        y[2] = 0;
+    }
     let mut p = put(&mut y, mode.wrapping_mul(16), 3, 3);
     let mut i = 0usize;
     let end = n as usize;
@@ -147,15 +193,30 @@ fn process(x: &[u8; 2097152], y: &mut [u8; 2097152], n: u32, limit: u32, mode: u
                 }
             }
             if len >= 3 {
-                p = pair(&mut y, p, u32::truncate(len), u32::truncate(d));
+                if d == 0 {
+                    return 4294967295;
+                }
+                let dm = d - 1;
+                let mut index = dm;
+                if dm >= 256 {
+                    index = 256usize.wrapping_add(dm >> 7);
+                }
+                if len >= 259 || index >= 512 {
+                    return 4294967295;
+                }
+                p = pair(&mut y, p, lengths[len], distances[index], u32::truncate(dm));
                 i = i.wrapping_add(len);
             } else {
-                p = emit(&mut y, p, x[i] as u32);
+                let j = x[i] as usize;
+                if j < 256 {
+                    let code = codes[j];
+                    p = put(&mut y, p, code >> 5, code & 31);
+                }
                 i = i + 1;
             }
         }
     }
-    p = emit(&mut y, p, 256);
+    p = put(&mut y, p, 0, 7);
     let mut size = p.wrapping_add(7) >> 3;
     let start = mode.wrapping_mul(2);
     if n > 0

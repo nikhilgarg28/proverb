@@ -1,5 +1,8 @@
 # Whole-buffer codecs, JSON and a resizing map
 
+See the [follow-up codec study](CODECS.md) for the current DEFLATE and zlib results.
+The measurements below describe [the original version](https://github.com/nikhilgarg28/proverb/tree/f85c9a3ce3ef3a934b21f678949850eb45fac6fc/perf/runtime/streams).
+
 [Raw trials](../records/streams.csv) · [Per-file results](../records/streams-summary.csv) · [Reproduction](#reproduce)
 
 The [Rattle example](https://github.com/anthropics/rattle/tree/main/rattle/examples/zlib)
@@ -169,7 +172,7 @@ instead. These compiler problems remain open.
 
 ## Reproduce
 
-Use the repository's LLVM 23 setup, x86-64 Linux, Python 3.11+, Rust,
+For the original timings use commit f85c9a3ce. Use the repository’s LLVM 23 setup, x86-64 Linux, Python 3.11+, Rust,
 GCC, libdeflate.so.0, a normal 8 MiB or larger stack and a free CPU.
 Run from the repository root, with the release driver on the path shown
 or adjust it for CARGO_TARGET_DIR. The first run downloads the three
