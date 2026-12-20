@@ -11,7 +11,7 @@ use Stmt::{Assign, Loop};
 use Value::{Prim, Use};
 use proverb_erase::*;
 pub use threshold::{Stream, Threshold, ThresholdOp};
-pub use window::{Window, WindowInput, WindowOp};
+pub use window::{Diffusion, Window, WindowInput, WindowOp};
 
 #[derive(Clone, Copy)]
 pub enum Input {
@@ -473,6 +473,7 @@ pub struct Dot {
 }
 
 pub enum Reduction {
+    Diffusion(Diffusion),
     Window(Window),
     Threshold(Threshold),
     Dot(Dot),
@@ -482,7 +483,7 @@ pub enum Reduction {
 
 pub(super) fn recognize(p: &Program, facts: &Facts, plan: &Plan) -> Option<Reduction> {
     let f = facts.f;
-    if f.statements.len() > 128 || f.params.len() > 3 || p.types[f.result.0] != Type::U32 {
+    if f.statements.len() > 192 || f.params.len() > 3 || p.types[f.result.0] != Type::U32 {
         return None;
     }
     let matcher = || Match {
@@ -493,6 +494,25 @@ pub(super) fn recognize(p: &Program, facts: &Facts, plan: &Plan) -> Option<Reduc
         used: f.params.iter().map(|a| a.local).collect(),
     };
     let top = facts.flat(f.body?)?;
+    // A two-buffer stencil contains five counted loops. Keep the
+    // existing cost cap for all other reductions.
+    if matches!(
+        top.as_slice(),
+        [
+            Assign(_, Value::ArrayRepeat(_)),
+            _,
+            _,
+            _,
+            _,
+            Assign(_, Value::ArrayRepeat(_)),
+            ..
+        ]
+    ) {
+        return matcher().diffusion(&top).map(Reduction::Diffusion);
+    }
+    if f.statements.len() > 128 {
+        return None;
+    }
     match top.as_slice() {
         [
             Assign(_, Value::ArrayRepeat(_)),

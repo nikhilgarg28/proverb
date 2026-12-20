@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use super::lower::LoopPolicy;
 use proverb_codegen::optimize::{
-    Fill, Plan, Reduction, Sad, Sample, Stream, ThresholdOp, WindowInput, WindowOp,
+    Diffusion, Fill, Plan, Reduction, Sad, Sample, Stream, ThresholdOp, WindowInput, WindowOp,
 };
 
 #[derive(Clone, Copy)]
@@ -49,18 +49,19 @@ pub(super) enum WindowSource<'a> {
     Samples(Sample),
 }
 
-// Each lane sees at most count/WIDTH complete windows. Bound both the
+// Each lane sees at most ceil(count/WIDTH) windows. Bound both the
 // pre-shift numerator and every partial sum before narrowing.
 fn fits_u16(weights: &[u32], shift: u32, count: u64) -> bool {
     let max = weights.iter().map(|&w| u64::from(w)).sum::<u64>() * 255;
     shift < 16
         && max <= u16::MAX as u64
         && (max >> shift)
-            .checked_mul(count / WIDTH as u64)
+            .checked_mul(count.div_ceil(WIDTH as u64))
             .is_some_and(|n| n <= u16::MAX as u64)
 }
 #[derive(Clone, Copy)]
 pub(super) enum Chosen<'a> {
+    Diffusion(&'a Diffusion),
     Window {
         source: WindowSource<'a>,
         op: &'a WindowOp,
@@ -100,17 +101,26 @@ impl<'a> Strategy<'a> {
     // Closed replacements have no scalar remainder. Check exact coverage
     // independently of profitability, even for a previously cached plan.
     fn choose(&self) -> Option<Chosen<'a>> {
-        let LoopPolicy::Avx512 { bytes, vnni } = self.policy else {
-            return None;
+        let (bytes, vnni) = match self.policy {
+            LoopPolicy::Avx512 { bytes, vnni } => (bytes, vnni),
+            LoopPolicy::Avx2 => (true, false),
+            _ => return None,
         };
         match self.plan?.reduction.as_ref()? {
-            Reduction::Window(w) if w.count >= 1024 && w.count.is_multiple_of(WIDTH as u64) => {
+            Reduction::Diffusion(d) if bytes && d.count >= 1024 && d.shift < 16 => {
+                // Both fixed endpoints are zero. If the filter cannot
+                // increase a byte maximum, this holds after every pass.
+                let mass: u64 = d.weights.iter().map(|&k| u64::from(k)).sum();
+                (mass != 0 && mass <= (1 << d.shift) && mass * 255 <= u16::MAX as u64)
+                    .then_some(Chosen::Diffusion(d))
+            }
+            Reduction::Window(w) if w.count >= 1024 => {
                 let source = match w.input {
                     WindowInput::Affine {
                         producer,
                         seed,
                         shift,
-                    } => WindowSource::Affine(self.prefix(producer)?, seed, shift),
+                    } => WindowSource::Affine(self.plan?.fill(producer)?, seed, shift),
                     WindowInput::Samples(s) => WindowSource::Samples(s),
                 };
                 let narrow = bytes
@@ -124,6 +134,7 @@ impl<'a> Strategy<'a> {
                     narrow,
                 })
             }
+            _ if matches!(self.policy, LoopPolicy::Avx2) => None,
             Reduction::Threshold(t) if t.count >= 256 && t.count.is_multiple_of(WIDTH as u64) => {
                 let source = match t.stream {
                     Stream::Words(id) => Source::Words(id),
@@ -501,7 +512,7 @@ mod tests {
     #[test]
     fn window_lane_bounds_cover_the_numerator_and_accumulator() {
         assert!(fits_u16(&[1, 2, 1], 2, 64 * 257));
-        assert!(!fits_u16(&[1, 2, 1], 2, 64 * 258));
+        assert!(!fits_u16(&[1, 2, 1], 2, 64 * 257 + 1));
         assert!(fits_u16(&[1, 256], 15, 1024));
         assert!(!fits_u16(&[1, 257], 15, 1024));
         assert!(!fits_u16(&[1, 1], 16, 1024));

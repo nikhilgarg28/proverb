@@ -1,0 +1,36 @@
+// Two rounded steps per iteration. Both endpoints stay zero.
+fn distance(x: &[u8; 3077]) -> u32 {
+    let mut data = [0u32; 3077];
+    let mut i = 0usize;
+    while i < 3077 {
+        data[i] = x[i] as u32;
+        i = i + 1;
+    }
+    let mut sum = 0u32;
+    i = 0;
+    let mut scratch = [0u32; 3077];
+    data[0] = 0;
+    data[3076] = 0;
+    let mut pass = 0usize;
+    while pass < 2 {
+        i = 0;
+        while i < 3075 {
+            let pair = data[i].wrapping_add(data[i + 1]);
+            scratch[i + 1] = pair.wrapping_add(data[i + 2].wrapping_mul(2)) >> 2;
+            i = i + 1;
+        }
+        i = 0;
+        while i < 3075 {
+            let pair = scratch[i].wrapping_add(scratch[i + 1]);
+            data[i + 1] = pair.wrapping_add(scratch[i + 2].wrapping_mul(2)) >> 2;
+            i = i + 1;
+        }
+        pass = pass + 1;
+    }
+    i = 0;
+    while i < 3077 {
+        sum = sum.wrapping_add(data[i]);
+        i = i + 1;
+    }
+    sum
+}

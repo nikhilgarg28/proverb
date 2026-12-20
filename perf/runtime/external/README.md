@@ -12,10 +12,11 @@ original six described below. The runner checks both by default. Pass
 `--distributions` to time constant, alternating and skewed inputs as well.
 
 The [window study](../WINDOWS.md) adds [plateau peaks](crest.prvb)
-and an [asymmetric four-tap filter](taps.prvb). The runner now checks
-all ten kernels by default. Both new programs use one input buffer.
-The independent [byte-array checks](window_tests.py) cover ten more
-filter shapes without timing them.
+and an [asymmetric four-tap filter](taps.prvb).
+The [follow-up study](../STENCILS.md) adds five byte-array programs
+with uneven lengths. The runner now checks all fifteen kernels by default.
+The independent [byte-array checks](window_tests.py) exercise additional
+filter shapes. Pass `--all-tails` to cover all 64 output remainders.
 
 ## External inputs
 
@@ -87,8 +88,10 @@ The public C ABI rejects borrowed arrays. [run.py](run.py) calls the
 driver's ordinary `elab --core` and `erase` commands and restores the
 enum tags required by the binary-style integer deserializer. It compiles
 a temporary copy of each revision's LLVM backend with the current locked
-dependencies. The only changes are to select the private kernel as a
+dependencies. The default adapters select the private kernel as a
 root and expose its lowered symbol before LLVM optimization.
+With `--window-controls`, a separate [temporary build](stencil_trials.py)
+can also disable an individual optimization.
 [adapter.rs](adapter.rs) checks the shared array type, length, arity,
 result and exact pointer signature. Both backends receive the same
 erased program and run the normal preparation and optimization pipeline.

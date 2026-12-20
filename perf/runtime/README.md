@@ -1,6 +1,7 @@
 # Runtime comparison
 
 Reproducible single-threaded integer benchmarks. See the
+[uneven lengths, multipass diffusion and AVX2](STENCILS.md),
 [sliding windows, lane widths and assembly comparisons](WINDOWS.md),
 [threshold reductions and unrolling experiments](THRESHOLDS.md),
 [shared optimization stage, planning cost and next patterns](OPTIMIZATION.md),

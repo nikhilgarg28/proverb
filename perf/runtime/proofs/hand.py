@@ -18,7 +18,7 @@ from streaming import MASK, words
 
 FILTERS = {"blur", "smooth", "wide"}
 HAND = SUITE / "hand"
-CASES = dict(peaks=87654321, smooth=87654321, blur=87654321, wide=734561,
+CASES = dict(diffusion=734561, peaks=87654321, smooth=87654321, blur=87654321, wide=734561,
              edges=87654321, buckets=87654321, crossings=734561, dot=123456789)
 
 
@@ -124,7 +124,7 @@ def run(args, writer, compile_ir, probe):
                     subprocess.run([compile_ir, ll, "native", obj], check=True)
                     bins[trial] = root / trial
                     subprocess.run(["cc", "-O3", SUITE / "harness.c", obj, "-o", bins[trial]], check=True)
-            elif compile_ir and name not in FILTERS and name != "peaks":
+            elif compile_ir and name not in FILTERS and name not in {"peaks", "diffusion"}:
                 if name == "edges":
                     for trial in ("adjacent", "fused", "bytes"):
                         bins[trial] = root / trial

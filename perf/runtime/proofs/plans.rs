@@ -42,6 +42,7 @@ fn main() {
     let mut fills = 0;
     let mut threshold = 0;
     let mut window = 0;
+    let mut diffusion = 0;
     let (mut dot, mut sad, mut product) = (0, 0, 0);
     for &id in &ids {
         if let Some(a) = cached.optimization(id) {
@@ -50,6 +51,7 @@ fn main() {
             planned += 1;
             fills += a.plan.fills().count();
             match &a.plan.reduction {
+                Some(Reduction::Diffusion(_)) => diffusion += 1,
                 Some(Reduction::Window(_)) => window += 1,
                 Some(Reduction::Threshold(_)) => threshold += 1,
                 Some(Reduction::Dot(_)) => dot += 1,
@@ -60,7 +62,7 @@ fn main() {
         }
     }
     println!(
-        "{},{planned},{fills},{dot},{sad},{product},{threshold},{window},{},{}",
+        "{},{planned},{fills},{dot},{sad},{product},{threshold},{window},{diffusion},{},{}",
         ids.len(),
         sample(&fresh, &ids),
         sample(&cached, &ids)

@@ -36,6 +36,32 @@ struct Terms {
 }
 
 impl Terms {
+    fn new(array: LocalId, i: LocalId) -> Self {
+        Self {
+            array,
+            offsets: vec![(i, 0)],
+            values: Vec::new(),
+            furthest: 0,
+        }
+    }
+
+    fn bind(&mut self, p: &Program, i: LocalId, id: LocalId, expr: &Value) -> Option<()> {
+        match expr {
+            Prim(Op::Add, Overflow::Proved, Read(x), k) if x.as_local() == Some(i) => {
+                let k = word(k)?;
+                if k >= TAPS as u64 {
+                    return None;
+                }
+                self.offsets.push((id, k as usize));
+            }
+            _ => {
+                let v = self.value(p, expr)?;
+                self.values.push((id, v));
+            }
+        }
+        Some(())
+    }
+
     fn read(&mut self, p: &Place) -> Option<Coefficients> {
         if let Some(id) = p.as_local() {
             return self
@@ -163,31 +189,17 @@ impl Match<'_> {
         }
         self.fresh(tmp)?;
         self.fresh(pixel)?;
-        let mut terms = Terms {
-            array,
-            offsets: vec![(i, 0)],
-            values: Vec::new(),
-            furthest: 0,
-        };
+        let mut terms = Terms::new(array, i);
         let mut saved = false;
         for stmt in prefix {
             let Assign(place, expr) = stmt else {
                 return None;
             };
             let id = self.fresh(place)?;
-            match expr {
-                Use(Read(x)) if x == sum && place == acc => saved = true,
-                Prim(Op::Add, Overflow::Proved, Read(x), k) if x.as_local() == Some(i) => {
-                    let k = word(k)?;
-                    if k >= TAPS as u64 {
-                        return None;
-                    }
-                    terms.offsets.push((id, k as usize));
-                }
-                _ => {
-                    let v = terms.value(self.p, expr)?;
-                    terms.values.push((id, v));
-                }
+            if matches!(expr,Use(Read(x)) if x == sum && place == acc) {
+                saved = true;
+            } else {
+                terms.bind(self.p, i, id, expr)?;
             }
         }
         let weights = terms.read(value)?;
@@ -253,5 +265,161 @@ impl Match<'_> {
         }
         self.fresh(tmp)?;
         Some(())
+    }
+}
+
+pub struct Diffusion {
+    pub input: Sample,
+    pub count: u64,
+    pub passes: u64,
+    pub weights: [u32; 3],
+    pub shift: u32,
+}
+
+impl Match<'_> {
+    // Each pair of steps reads one private row and writes the other.
+    // The untouched endpoints of both rows must remain zero throughout.
+    pub(super) fn diffusion(mut self, top: &[&Stmt]) -> Option<Diffusion> {
+        let [
+            Assign(data, Value::ArrayRepeat(U32(0))),
+            Assign(index, Use(start)),
+            producer,
+            Assign(sum, Use(U32(0))),
+            Assign(reset, Use(z)),
+            Assign(scratch, Value::ArrayRepeat(U32(0))),
+            boundaries @ ..,
+            Assign(pass, Use(initial)),
+            rounds,
+            Assign(final_index, Use(zero)),
+            consumer,
+            Stmt::Return(Read(ret)),
+        ] = top
+        else {
+            return None;
+        };
+        if reset != index
+            || final_index != index
+            || ret != sum
+            || [start, z, initial, zero].iter().any(|x| word(x) != Some(0))
+        {
+            return None;
+        }
+        let i = self.fresh(index)?;
+        let a = self.fresh(data)?;
+        let b = self.fresh(scratch)?;
+        let p = self.fresh(pass)?;
+        self.fresh(sum)?;
+        let (count, ops) = self.counted(producer, i)?;
+        if !(3..=u32::MAX as u64).contains(&count) || self.array(b, count)? != &Type::U32 {
+            return None;
+        }
+        let input = self.producer(ops, a, i, count)?;
+        if boundaries.len() != 6 {
+            return None;
+        }
+        for (store, idx) in boundaries.as_chunks::<3>().0.iter().zip([0, count - 1]) {
+            let [
+                Assign(old, Use(Read(read))),
+                Assign(dst, Use(U32(0))),
+                Assign(discard, Use(Read(prev))),
+            ] = store
+            else {
+                return None;
+            };
+            if old != prev
+                || read != dst
+                || dst.root != Root::Local(a)
+                || dst.path.as_slice() != [Proj::Element(Index::Literal(idx))]
+            {
+                return None;
+            }
+            self.fresh(old)?;
+            self.fresh(discard)?;
+        }
+        let (pairs, body) = self.counted(rounds, p)?;
+        let [Assign(x, Use(z1)), first, Assign(y, Use(z2)), second] = body else {
+            return None;
+        };
+        if pairs == 0 || x != index || y != index || word(z1)? != 0 || word(z2)? != 0 {
+            return None;
+        }
+        let (weights, shift) = self.stencil(first, i, a, b, count)?;
+        if self.stencil(second, i, b, a, count)? != (weights, shift) {
+            return None;
+        }
+        let (n, ops) = self.counted(consumer, i)?;
+        let [
+            Assign(save, Use(Read(acc))),
+            Assign(tmp, add),
+            Assign(out, Use(Read(v))),
+        ] = ops
+        else {
+            return None;
+        };
+        let (Read(lhs), Read(rhs)) = wrapping(self.p, add, Op::Add)? else {
+            return None;
+        };
+        if n != count
+            || acc != sum
+            || out != sum
+            || save != lhs
+            || v != tmp
+            || element(rhs, i)? != a
+        {
+            return None;
+        }
+        self.fresh(save)?;
+        self.fresh(tmp)?;
+        Some(Diffusion {
+            input,
+            count,
+            passes: pairs.checked_mul(2)?,
+            weights,
+            shift,
+        })
+    }
+
+    fn stencil(
+        &mut self,
+        stmt: &Stmt,
+        i: LocalId,
+        from: LocalId,
+        to: LocalId,
+        count: u64,
+    ) -> Option<([u32; 3], u32)> {
+        let (n, ops) = self.counted(stmt, i)?;
+        let [
+            prefix @ ..,
+            Assign(pixel, Prim(Op::Shr, Overflow::Wrapping, Read(value), U32(shift))),
+            Assign(old, Use(Read(read))),
+            Assign(dst, Use(Read(v))),
+            Assign(discard, Use(Read(prev))),
+        ] = ops
+        else {
+            return None;
+        };
+        if n != count - 2 || old != prev || dst != read || pixel != v || *shift >= 32 {
+            return None;
+        }
+        for slot in [old, discard, pixel] {
+            self.fresh(slot)?;
+        }
+        let mut terms = Terms::new(from, i);
+        for op in prefix {
+            let Assign(place, expr) = op else {
+                return None;
+            };
+            terms.bind(self.p, i, self.fresh(place)?, expr)?;
+        }
+        let weights = terms.read(value)?;
+        if terms.furthest != 2
+            || !terms
+                .offsets
+                .iter()
+                .any(|&(slot, k)| k == 1 && element(dst, slot) == Some(to))
+        {
+            return None;
+        }
+        Some(([weights[0], weights[1], weights[2]], *shift))
     }
 }

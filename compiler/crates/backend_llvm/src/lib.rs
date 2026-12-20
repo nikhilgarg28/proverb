@@ -298,17 +298,25 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
             || (cpu == TargetCpu::Native && std::is_x86_feature_detected!("avx512f")));
     #[cfg(not(target_arch = "x86_64"))]
     let avx512 = false;
+    #[cfg(target_arch = "x86_64")]
+    let avx2 = native.optimize
+        && (cpu == TargetCpu::V3
+            || (cpu == TargetCpu::Native && std::is_x86_feature_detected!("avx2")));
+    #[cfg(not(target_arch = "x86_64"))]
+    let avx2 = false;
+    let windows = avx512 || avx2;
+    if windows {
+        ir.push_str("declare i32 @llvm.vector.reduce.add.v64i32(<64 x i32>)\n");
+        ir.push_str("declare i64 @llvm.fshl.i64(i64, i64, i64)\n");
+        ir.push_str("!4 = distinct !{!4, !5}\n!5 = !{!\"llvm.loop.unroll.disable\"}\n");
+    }
     let loops = if avx512 {
         ir.push_str("!0 = distinct !{!0, !1}\n!1 = !{!\"llvm.loop.vectorize.enable\", i1 false}\n");
-        ir.push_str("declare i32 @llvm.vector.reduce.add.v64i32(<64 x i32>)\n");
         ir.push_str("declare <16 x i32> @llvm.x86.avx512.permvar.si.512(<16 x i32>, <16 x i32>)\n");
         ir.push_str(
             "declare <16 x i32> @llvm.vector.extract.v16i32.v64i32(<64 x i32>, i64 immarg)\n",
         );
         ir.push_str("declare i32 @llvm.vector.reduce.add.v16i32(<16 x i32>)\n");
-        ir.push_str("declare i64 @llvm.fshl.i64(i64, i64, i64)\n");
-        // Each affine prefix iteration already carries 64 independent words.
-        ir.push_str("!4 = distinct !{!4, !5}\n!5 = !{!\"llvm.loop.unroll.disable\"}\n");
         #[cfg(target_arch = "x86_64")]
         let bytes = cpu == TargetCpu::V4 || std::is_x86_feature_detected!("avx512bw");
         #[cfg(not(target_arch = "x86_64"))]
@@ -329,6 +337,8 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
             ir.push_str("!6 = distinct !{!6, !7}\n!7 = !{!\"llvm.loop.unroll.count\", i32 4}\n");
         }
         lower::LoopPolicy::Avx512 { bytes, vnni }
+    } else if avx2 {
+        lower::LoopPolicy::Avx2
     } else if native.optimize && cpu == TargetCpu::X86_64 {
         ir.push_str("!2 = distinct !{!2, !3}\n!3 = !{!\"llvm.loop.unroll.count\", i32 16}\n");
         lower::LoopPolicy::UnrollFills
@@ -343,8 +353,8 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
     };
     let results = map_items(ids.len(), prepared.options().threads, |i| {
         // Plan and emit on the same worker. No extra pool or module barrier.
-        let start = avx512.then(Instant::now);
-        let analysis = if avx512 {
+        let start = windows.then(Instant::now);
+        let analysis = if windows {
             prepared.optimization(ids[i])
         } else {
             None

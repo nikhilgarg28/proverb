@@ -147,23 +147,34 @@ keeps ordinary lowering. No source names or benchmark constants select a rule.
     Unsupported shapes retain the original consumer and may still use
     an independent affine prefix.
 
-* [Sliding windows](src/lower/window.rs) require AVX-512F, at least
-  1,024 byte-valued samples and complete 64-sample blocks. The consumer
-  can use earlier lanes of the current block and the final lanes of the
-  previous block. A shuffle supplies each lag without a memory read
-  before the first sample or beyond the last one.
+* [Sliding windows](src/lower/window.rs) require AVX2 or AVX-512F
+  and at least 1,024 byte-valued samples. The vector body consumes
+  64 samples. A final partial block carries the previous samples and
+  rise bit. Generated streams may advance extra lanes with wrapping
+  arithmetic. Shared inputs load exactly the remaining elements, then
+  pad the register and suppress any output past the end.
+  * For shared bytes, form one load per nonzero tap at its own offset.
+    The trip count is the number of complete windows, or the number of
+    real edges for peak counting. The latest load therefore ends at the
+    last sample. For generated or projected words, use the current and
+    preceding blocks to form the overlapping windows.
   * A peak ends a run of strict rises. Mark lane `j` when sample `j`
-    exceeds its predecessor. Use an initial unsigned maximum to suppress
+    exceeds its predecessor. Generated and projected inputs use an initial
+    unsigned maximum to suppress
     a fictitious rise. Shift that bit mask left with the previous block's
     high bit as carry and count bits set in the shifted mask and clear in
     the original. This counts the first point of a flat top exactly once.
     No successor is appended to the last sample.
   * For a filter of length `k` (2–7), lane `j` ends a window. Mask the
-    first `k-1` lanes of block zero. Group equal weights, compute each
-    numerator modulo 2³² and shift each result before accumulation.
-    With AVX-512BW the selector may use 16-bit lanes. Given maximum
+    first `k-1` lanes of block zero for generated or projected streams.
+    Mask only the lower half as all the upper lanes are valid. Group equal
+    weights. If weights `x`, `y` and `x+y` are present, distribute the
+    last group's samples into both smaller groups in descending order.
+    This preserves each numerator modulo 2³². Shift each result before
+    accumulation. With AVX2 or AVX-512BW the selector may use 16-bit
+    lanes. Given maximum
     numerator `M = 255 * sum(weights)`, this needs `M <= 65535`,
-    `shift < 16` and `(M >> shift) * (count / 64) <= 65535`. The
+    `shift < 16` and `(M >> shift) * ceil(count / 64) <= 65535`. The
     nonnegative coefficients bound all partial sums. Widen the lanes
     before horizontal reduction. If a bound fails, keep 32-bit arithmetic.
     For a high-byte projection with shift `s` in 24–31, little-endian
@@ -171,7 +182,19 @@ keeps ordinary lowering. No source names or benchmark constants select a rule.
     halfword by `s-16` gives exactly the original unsigned result.
     LLVM can then use a two-source word permutation to pack the samples.
 
-See [window measurements](../../../perf/runtime/WINDOWS.md),
+* [Multipass diffusion](src/lower/diffusion.rs) uses the same size
+  threshold and requires AVX2 or AVX-512BW. The selector checks the
+  sum of weights `S` is positive, `255*S <= 65535`, `shift < 16` and
+  `S <= 2^shift`. These bounds preserve the byte maximum inductively
+  through every rounded update. Two private 16-bit rows alternate roles.
+  The endpoints stay zero and the final pass feeds a 32-bit wrapping
+  reduction directly. For a short last block, repeat a complete in-bounds
+  block ending at the last interior element. Repeated stores agree since
+  the source is immutable throughout the pass. Mask repeated contributions
+  in the final sum.
+
+See [arbitrary lengths, diffusion and AVX2](../../../perf/runtime/STENCILS.md),
+[window measurements](../../../perf/runtime/WINDOWS.md),
 [threshold measurements](../../../perf/runtime/THRESHOLDS.md) and
 [external input tests and assembly](../../../perf/runtime/external/README.md).
 

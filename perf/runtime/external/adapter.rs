@@ -24,9 +24,11 @@ fn kernel(p: &Program) -> (usize, &Function) {
     let bits = std::env::args().nth(3).unwrap();
     for param in &f.params {
         assert_eq!(param.mode, Mode::Shared);
-        let Type::Array(item, 8192) = p.types[f.locals[param.local.0].ty.0] else {
+        let Type::Array(item, len) = p.types[f.locals[param.local.0].ty.0] else {
             panic!()
         };
+        let expected = std::env::args().nth(6).map_or(8192, |s| s.parse().unwrap());
+        assert_eq!(len, expected);
         assert_eq!(
             p.types[item.0],
             match bits.as_str() {
