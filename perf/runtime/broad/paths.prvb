@@ -1,10 +1,14 @@
 // Count monotone routes in a narrow rectangle.
 fn paths(rows: u32, columns: u32) -> u32 {
-    if rows == 0 || columns == 0 { return 1; }
+    if rows == 0 || columns == 0 {
+        return 1;
+    }
     paths(rows - 1, columns).wrapping_add(paths(rows, columns - 1))
 }
 
 pub extern fn bench(n: u32) -> u32 {
-    if n > 200 { return 4294967295; }
+    if n > 200 {
+        return 4294967295;
+    }
     paths(3, n)
 }

@@ -12,9 +12,17 @@ pub extern fn bench(n: u32) -> u32 {
     i = 0;
     while i < 12288 {
         let v = data[i];
-        let weight = if v < 64 { 1u32 } else {
-            if v < 128 { 3u32 } else {
-                if v < 192 { 9u32 } else { 27u32 }
+        let weight = if v < 64 {
+            1u32
+        } else {
+            if v < 128 {
+                3u32
+            } else {
+                if v < 192 {
+                    9u32
+                } else {
+                    27u32
+                }
             }
         };
         sum = sum.wrapping_add(weight);

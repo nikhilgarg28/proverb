@@ -1,6 +1,8 @@
 // Mark bytes due for refresh at any of 64 successive periods.
 pub extern fn bench(n: u32) -> u32 {
-    if n > 16384 { return 4294967295; }
+    if n > 16384 {
+        return 4294967295;
+    }
     let mut due = [0u32; 16384];
     let mut i = 1u32;
     while i <= 64 {

@@ -1,10 +1,14 @@
 // Total per-order charge across all decompositions into singles and triples.
 fn charges(n: u32, fee: u32) -> u32 {
-    if n < 3 { return fee; }
+    if n < 3 {
+        return fee;
+    }
     charges(n - 1, fee).wrapping_add(charges(n - 3, fee))
 }
 
 pub extern fn bench(n: u32) -> u32 {
-    if n > 40 { return 4294967295; }
+    if n > 40 {
+        return 4294967295;
+    }
     charges(n, n + 7)
 }

@@ -3,6 +3,7 @@ fn pack(x: u32) -> u32 needs(@(x < 2147483648)) {
     let div = signed / 3;
     u32::truncate(div)
 }
+
 pub extern fn bench(n: u32) -> u32 {
     let mut seed = n;
     let mut i = 0u32;

@@ -7,9 +7,13 @@ pub extern fn bench(n: u32) -> u32 {
     while i < 8192 {
         seed = seed.wrapping_mul(22695477).wrapping_add(1);
         let mut x = seed >> 19;
-        if mode == 1 { x = i as u32; }
+        if mode == 1 {
+            x = i as u32;
+        }
         if mode == 2 {
-            if (seed & 3) != 0 { x = 4096; }
+            if (seed & 3) != 0 {
+                x = 4096;
+            }
         }
         data[i] = x;
         i = i + 1;

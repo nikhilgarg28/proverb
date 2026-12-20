@@ -11,7 +11,11 @@ pub extern fn bench(n: u32) -> u32 {
             tokens = tokens - size;
             sent = sent.wrapping_add(size);
         }
-        if tokens > 415 { tokens = 512; } else { tokens = tokens + 97; }
+        if tokens > 415 {
+            tokens = 512;
+        } else {
+            tokens = tokens + 97;
+        }
         i = i + 1;
     }
     sent

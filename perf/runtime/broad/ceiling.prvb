@@ -14,8 +14,12 @@ pub extern fn bench(n: u32) -> u32 {
     while i < 4096 {
         seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
         let mut key = seed >> 19;
-        if mode == 1 { key = (i as u32).wrapping_mul(2); }
-        if mode == 2 { key = n % 4096; }
+        if mode == 1 {
+            key = (i as u32).wrapping_mul(2);
+        }
+        if mode == 2 {
+            key = n % 4096;
+        }
         let mut left = 0usize;
         let mut right = 2048usize;
         while left < right {

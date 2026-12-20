@@ -1,6 +1,9 @@
-fn encode(slot: usize) -> (r: Option<u32>)
-    gives(@(slot < 256 ==> matches!(r, Some(_)))) {
-    if slot < 256 { Some(slot as u32) } else { None }
+fn encode(slot: usize) -> (r: Option<u32>) gives(@(slot < 256 ==> matches!(r, Some(_)))) {
+    if slot < 256 {
+        Some(slot as u32)
+    } else {
+        None
+    }
 }
 
 pub extern fn bench(n: u32) -> u32 {

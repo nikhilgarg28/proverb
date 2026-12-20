@@ -7,7 +7,11 @@ pub extern fn bench(n: u32) -> u32 {
         let y = x.wrapping_add(n);
         let a = (x ^ (x >> 13)) >> 24;
         let b = (y ^ (y >> 13)) >> 24;
-        let d = if a >= b { a.wrapping_sub(b) } else { b.wrapping_sub(a) };
+        let d = if a >= b {
+            a.wrapping_sub(b)
+        } else {
+            b.wrapping_sub(a)
+        };
         sum = sum.wrapping_add(d);
         i = i + 1;
     }
