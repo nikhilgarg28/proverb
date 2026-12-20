@@ -29,7 +29,53 @@ pub struct LibraryInstances {
     library: Arc<c::kernel::LibraryKernel>,
     target: Target,
     policy: Specialization,
-    instances: std::sync::OnceLock<FxMap<InstanceKey, Arc<Entry>>>,
+    instances: std::sync::OnceLock<Published>,
+}
+
+// Compare the complete extension, including declaration order. A shared
+// store prefix does not give sibling terms after the prefix a common ID.
+struct Published {
+    structs: Vec<c::StructDecl>,
+    enums: Vec<c::EnumDecl>,
+    entries: FxMap<InstanceKey, Arc<Entry>>,
+}
+
+#[derive(Clone, Copy)]
+struct Extension<'a> {
+    base: &'a c::Program,
+    program: &'a c::Program,
+    cache: &'a LibraryInstances,
+    prior: Option<&'a Published>,
+}
+
+impl Extension<'_> {
+    fn structs(&self) -> impl Iterator<Item = &c::StructDecl> {
+        self.program.structs.iter().skip(self.base.structs.len())
+    }
+    fn enums(&self) -> impl Iterator<Item = &c::EnumDecl> {
+        self.program.enums.iter().skip(self.base.enums.len())
+    }
+    fn independent(&self) -> bool {
+        self.structs().all(|d| {
+            d.type_params.is_empty()
+                && d.own.is_none()
+                && d.drop.is_none()
+                && d.fields.iter().all(|(_, t)| store_independent(t))
+        }) && self.enums().all(|d| {
+            d.type_params.is_empty()
+                && d.drop.is_none()
+                && d.variants
+                    .iter()
+                    .all(|(_, ts)| ts.iter().all(store_independent))
+        })
+    }
+    fn publish(&self, entries: impl FnOnce() -> FxMap<InstanceKey, Arc<Entry>>) {
+        self.cache.instances.get_or_init(|| Published {
+            structs: self.structs().cloned().collect(),
+            enums: self.enums().cloned().collect(),
+            entries: entries(),
+        });
+    }
 }
 
 // A sibling can assign the same term ID to a different logical index.
@@ -69,24 +115,38 @@ impl LibraryInstances {
         }
     }
 
-    /// Lookup, normalization, classes and dispatch may depend on the
-    /// complete set of runtime types and implementations. For now allow
-    /// only extensions that preserve these tables. Static names are local
-    /// imports and can be checked individually at publication.
-    fn prefix(&self, cx: &Cx<'_>, policy: Specialization) -> Option<&c::Program> {
+    /// Validate exactly the publication we read. A concurrent first
+    /// publisher may win the race while we are lowering our own entries.
+    fn lookup<'a>(&'a self, cx: &Cx<'a>, policy: Specialization) -> Option<Extension<'a>> {
         if cx.target != self.target || policy != self.policy {
             return None;
         }
         let p = cx.p;
         let base = self.library.prefix(cx.st, p)?;
-        let count = base.fns.len();
-        (p.structs.len() == base.structs.len()
-            && p.enums.len() == base.enums.len()
-            && p.traits.len() == base.traits.len()
-            && p.impls.len() == base.impls.len()
-            // No new definition of a previously bodyless library function.
-            && p.bodies.iter().skip(base.bodies.len()).all(|(n,_)| cx.fn_id(n).is_some_and(|id| id >= count)))
-        .then_some(base)
+        let extension = Extension {
+            base,
+            program: p,
+            cache: self,
+            prior: self.instances.get(),
+        };
+        if p.traits.len() != base.traits.len()
+            || p.impls.len() != base.impls.len()
+            || !extension.independent()
+        {
+            return None;
+        }
+        // No new definition of a previously bodyless library function.
+        for (name, _) in p.bodies.iter().skip(base.bodies.len()) {
+            if cx.fn_id(name)? < base.fns.len() {
+                return None;
+            }
+        }
+        if let Some(old) = extension.prior
+            && (!extension.structs().eq(&old.structs) || !extension.enums().eq(&old.enums))
+        {
+            return None;
+        }
+        Some(extension)
     }
 
     // The same eligibility test guards both batch and live publication.
@@ -128,10 +188,11 @@ impl LibraryInstances {
             Hit(&'a LocalSlots),
         }
         let mut plan = Erasure::new(checked, target, policy)?;
-        let Some(base) = self.prefix(&plan.cx, policy) else {
+        let Some(extension) = self.lookup(&plan.cx, policy) else {
             return Ok((plan.collect(threads)?, 0));
         };
-        let instances = self.instances.get();
+        let base = extension.base;
+        let instances = extension.prior.map(|old| &old.entries);
         plan.cx.track_reads = instances.is_none();
         let cx = &plan.cx;
         let mut pending = FxMap::default();
@@ -169,7 +230,7 @@ impl LibraryInstances {
                 Source::Local(_) => {}
             },
         )?;
-        self.instances.get_or_init(|| pending);
+        extension.publish(|| pending);
         Ok((ir, hits))
     }
 }
@@ -677,8 +738,8 @@ impl<'p> PendingRevision<'_, 'p> {
         // Only a completed patch refreshed the edited entries. In every
         // case check the full input too: the same runtime key may now
         // carry different logical arguments.
-        let shared = library.and_then(|cache| Some((cache, cache.prefix(cx, policy)?)));
-        let instances = shared.and_then(|(cache, _)| cache.instances.get());
+        let shared = library.and_then(|cache| cache.lookup(cx, policy));
+        let instances = shared.and_then(|ext| ext.prior).map(|old| &old.entries);
         let prior = |input: &Instance| {
             let snapshot = last.as_ref()?;
             let slot = *snapshot.index.functions.get(&input.key)?;
@@ -743,12 +804,12 @@ impl<'p> PendingRevision<'_, 'p> {
                 slots.push(Slot { entry, relocations });
             },
         )?;
-        if let Some((cache, base)) = shared {
-            cache.instances.get_or_init(|| {
+        if let Some(extension) = shared {
+            extension.publish(|| {
                 slots
                     .iter()
                     .map(|s| &s.entry)
-                    .filter(|e| LibraryInstances::exportable(cx, base, &e.input, &e.body))
+                    .filter(|e| LibraryInstances::exportable(cx, extension.base, &e.input, &e.body))
                     .map(|e| (e.input.key.clone(), e.clone()))
                     .collect()
             });

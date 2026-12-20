@@ -155,7 +155,13 @@ indexed types, open parameters and existential packages local. Their
 term IDs or binders can depend on the client. A sibling
 can reuse a body only in the same store lineage, with an unchanged library
 prefix, target, specialization policy, runtime type and implementation
-tables and library static storage. A target may append its own statics.
+tables and library static storage. Siblings may append identical ordered
+structs and enums with concrete fields and payloads. Compare their full
+declarations, excluding type parameters, store-dependent types, custom
+models and drop methods from this reuse path. New traits or implementations
+still prevent sharing. Compare against the same publication used for
+lookup even if another target finishes linking concurrently.
+A target may append its own statics.
 Every named data import of a shared root must resolve within the frozen
 prefix, including strings whose lengths are embedded in the local IR.
 Extending the library with function declarations

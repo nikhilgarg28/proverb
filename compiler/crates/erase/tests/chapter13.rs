@@ -1679,7 +1679,7 @@ fn share_only_frozen_roots_between_sibling_targets() {
     let sealed = Arc::new(st);
     let target = Target::LITTLE_64;
     let batch = LibraryInstances::new(kernel.clone(), target, AlwaysSpecialize);
-    let cache = LibraryInstances::new(kernel, target, AlwaysSpecialize);
+    let cache = LibraryInstances::new(kernel.clone(), target, AlwaysSpecialize);
     let run = |store: &Arc<Store>, mut p: Program, target, policy| {
         let mut st = Store::over_sealed(store.clone());
         let mut session = LiveSession::with_search(NoFacts, None);
@@ -1734,6 +1734,34 @@ fn share_only_frozen_roots_between_sibling_targets() {
         assert_eq!(ir, erase_with(&checked, target, policy, 1).unwrap());
         hits
     };
+    // The two siblings extend the same prefix with a concrete layout.
+    // Keep the count fixed while changing just one field or payload.
+    let layouts = LibraryInstances::new(kernel, target, AlwaysSpecialize);
+    let mut extended = base.clone();
+    extended.structs.push(
+        serde_json::from_value(serde_json::json!({
+            "name":"Client", "typeParams":[], "indices":[], "fields":[["field","bool"]],
+            "plain":true, "copy":true
+        }))
+        .unwrap(),
+    );
+    extended.enums.push(
+        serde_json::from_value(serde_json::json!({
+            "name":"Choice", "typeParams":[], "variants":[["Yes",["bool"]]],
+            "plain":true, "copy":true
+        }))
+        .unwrap(),
+    );
+    assert_eq!(collect(&layouts, &extended, AlwaysSpecialize), 0);
+    assert_eq!(collect(&layouts, &extended, AlwaysSpecialize), roots);
+    let mut changed = extended.clone();
+    changed.structs[base.structs.len()].fields[0].1 = c::Ty::Char;
+    assert_eq!(collect(&layouts, &changed, AlwaysSpecialize), 0);
+    changed = extended.clone();
+    changed.enums[base.enums.len()].variants[0].1[0] = c::Ty::Char;
+    assert_eq!(collect(&layouts, &changed, AlwaysSpecialize), 0);
+    assert_eq!(collect(&layouts, &base, AlwaysSpecialize), 0);
+    assert_eq!(collect(&layouts, &extended, AlwaysSpecialize), roots);
     reject();
     assert_eq!(collect(&batch, &base, AlwaysSpecialize), 0);
     reject();

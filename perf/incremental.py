@@ -121,6 +121,11 @@ def check(row, workload, full):
             budget(row, "typed-body", (1, 2))
             budget(row, "elaboration-ready", (8, 10), "materialized")
             budget(row, "admission-work", (5, 7), "body_jobs")
+            # The projected test target includes the same concrete type
+            # declarations. Only test roots and their imports need lowering.
+            _, test = records(row, "erased-instance")
+            if test["recomputed"] > 16:
+                raise RuntimeError(f"repeated library lowering {test}")
             # Every omitted declaration here is a monomorphic free
             # function. Compare against this build's complete revision,
             # including library instances shared between the two targets.

@@ -3770,3 +3770,78 @@ check times were 107.43 / 89.05 and 93.73 / 84.88 ms. This control
 does not exercise package discovery. All 69 syntax and resolver tests
 and 35 incremental workloads for both runners passed. Both old traces
 failed the new external projection work check as expected.
+
+### M28 — sibling erasure over identical concrete layouts
+
+The method fixture adds a struct and an enum. Previously either one
+disabled all sharing between the production and test links. Validate
+the ordered extension of each table against the exact publication
+being consumed. Reject store-relative types, type parameters, own models,
+custom drop methods, new traits and new implementations. Keep the
+existing frozen prefix, target, specialization, argument and import
+checks. Copy only the two client declaration suffixes at publication.
+A failed link cannot publish. Each target still checks Core and relocates
+every reachable import independently.
+
+Compare b29521db7 with this change on CPUs 0–3, two jobs, same prepared
+sysroot, independent populated Gravel stores, warm OS caches. Run
+`taskset -c 0-3 python3 perf/session.py CANDIDATE --baseline BASELINE --jobs 2 --edit-method --modules --ranges --fresh --functions N --samples COUNT`.
+Omit `--fresh` for live controls. Times in ms, median / nearest-rank
+p95. Exit is separate from completion and occurs once per live series.
+
+| Functions | Runner | Run | Edits | Initialization | First result | Completion | Exit |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 100 | AOT | baseline | 8 | 17.16 / 28.43 | 91.00 / 101.32 | 92.31 / 102.80 | 8.71 / 21.13 |
+| 100 | AOT | candidate | 8 | 16.15 / 39.64 | 90.93 / 540.55 | 92.44 / 542.23 | 9.15 / 16.72 |
+| 100 | Jitter | baseline | 8 | 17.71 / 19.25 | 76.72 / 92.74 | 78.08 / 93.91 | 10.95 / 15.72 |
+| 100 | Jitter | candidate | 8 | 18.40 / 21.91 | 76.16 / 103.56 | 77.68 / 105.02 | 9.64 / 13.18 |
+| 10,000 | AOT | baseline | 40 | 16.63 / 20.84 | 90.50 / 126.14 | 91.81 / 136.13 | 9.00 / 36.64 |
+| 10,000 | AOT | candidate | 40 | 16.32 / 22.84 | 89.43 / 112.38 | 90.96 / 117.78 | 8.55 / 11.69 |
+| 10,000 | Jitter | baseline | 40 | 17.89 / 32.19 | 79.99 / 102.55 | 81.27 / 105.91 | 9.78 / 20.14 |
+| 10,000 | Jitter | candidate | 40 | 17.52 / 24.34 | 78.01 / 104.11 | 79.18 / 105.50 | 9.47 / 16.97 |
+| 100,000 | AOT | baseline | 8 | 16.54 / 21.68 | 88.05 / 103.58 | 89.38 / 104.90 | 8.30 / 9.43 |
+| 100,000 | AOT | candidate | 8 | 16.70 / 233.19 | 94.77 / 515.06 | 96.24 / 516.06 | 8.71 / 43.72 |
+| 100,000 | Jitter | baseline | 8 | 14.79 / 16.23 | 70.39 / 74.90 | 71.67 / 76.15 | 8.54 / 10.39 |
+| 100,000 | Jitter | candidate | 8 | 15.18 / 17.76 | 65.66 / 68.84 | 67.30 / 70.34 | 7.91 / 8.63 |
+| 100 | AOT | baseline warm | 30 | — | 30.63 / 42.23 | 31.79 / 43.53 | 9.82 |
+| 100 | AOT | candidate warm | 30 | — | 30.09 / 48.66 | 31.21 / 50.58 | 10.94 |
+| 100 | Jitter | baseline warm | 30 | — | 6.80 / 12.97 | 7.73 / 14.19 | 9.06 |
+| 100 | Jitter | candidate warm | 30 | — | 6.84 / 14.22 | 7.90 / 14.52 | 9.29 |
+| 10,000 | AOT | baseline warm | 30 | — | 37.10 / 49.40 | 38.45 / 50.76 | 216.34 |
+| 10,000 | AOT | candidate warm | 30 | — | 37.66 / 484.37 | 39.32 / 489.71 | 151.81 |
+| 10,000 | Jitter | baseline warm | 30 | — | 8.62 / 20.83 | 9.70 / 22.01 | 139.48 |
+| 10,000 | Jitter | candidate warm | 30 | — | 8.82 / 44.12 | 10.07 / 45.28 | 184.88 |
+
+At 10K the projected test target lowered 11 instead of 569 instances.
+The 558 hits left production at 561 lowerings. Both baseline traces
+failed the new budget of 16, and all 40 candidate revisions per runner
+passed. Across both targets, median erasure fell from 12.83 to 11.51 ms
+for Jitter and 12.66 to 11.33 ms for AOT. Process tree CPU went from
+132.64 to 127.00 and 125.83 to 120.88 ms respectively. Peak driver
+RSS rose by about 0.8 MiB in both cases. Jitter checking alone still
+cost 12.25 ms. The median paired change in first result was −3.42 ms
+for Jitter (28/40 faster) and −0.88 ms for AOT (24/40 faster).
+
+The 8-pair p95 is the maximum. Several fresh outliers exceeded 350 ms
+on both binaries at 10K across different phases, including production
+load, object generation and linking. Two warm candidate AOT requests
+spent over 410 ms in object generation. Retain these observations and
+repeat the warm control for 100 pairs.
+
+| Functions | Runner | Run | Edits | Initialization | First result | Completion | Exit |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 10,000 | AOT | baseline warm | 100 | — | 35.77 / 46.71 | 37.00 / 47.86 | 135.75 |
+| 10,000 | AOT | candidate warm | 100 | — | 35.50 / 44.87 | 36.84 / 46.11 | 159.93 |
+| 10,000 | Jitter | baseline warm | 100 | — | 7.45 / 11.26 | 8.49 / 12.56 | 167.67 |
+| 10,000 | Jitter | candidate warm | 100 | — | 7.77 / 11.67 | 8.86 / 13.20 | 171.00 |
+
+The large AOT p95 difference did not recur. Paired median changes
+were +0.28 ms AOT and +0.02 ms Jitter. No warm speedup established.
+Cold 10K controls were single observations per binary and runner.
+First result plus exit was 1,937 + 182 to 1,860 + 186 ms for AOT and
+1,573 + 205 to 1,633 + 175 ms for Jitter. Cold throughput remains open.
+
+The before and after small benchmark controls used
+`xtask bench --record --only small` given limited disk space.
+Serial and parallel erasure took 4.09 / 2.88 and 3.68 / 2.14 ms.
+This fixture does not exercise sibling reuse.

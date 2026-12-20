@@ -1042,6 +1042,11 @@ corresponds to one erased instance. The count of reused plus recomputed
 instances must decrease by at least the omitted count relative to sample
 zero for the same mode and target. This keeps changes in the shipped
 library from masking a regression or breaking the budget.
+The projected test target may lower at most 16 instances, including test
+roots and their imports. Production and tests have identical runtime type
+tables even in the method case. The erasure suite changes a field or
+variant payload at fixed declaration counts and checks that sibling reuse
+stops and the linked program matches independent erasure.
 Changing the call in the edited body must reach the newly selected helper.
 
 The fresh range cases move public helpers and unrelated functions to a

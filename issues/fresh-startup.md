@@ -192,3 +192,11 @@ regression. New language features are outside these gates.
   [log](compile-time-log.md) for the remaining scaling and fresh
   controls. Explicit revisions still need independent checks for
   unrelated module traversal before closing M30.
+- M28 now shares 558 lowered library instances across production and
+  tests for the two-module method edit. Exact extension checks include
+  field and variant payloads. The incremental gate limits repeated
+  lowering in the test target to 16 instances (11 observed). The first
+  link still lowers 561 instances. Both targets still pay for library
+  relocation and declaration checking. The [paired runs](compile-time-log.md)
+  show about 1.3 ms saved in combined erasure at 10K. The one-body and
+  combined premium gates are open.
