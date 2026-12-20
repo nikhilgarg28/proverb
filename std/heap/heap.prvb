@@ -20,7 +20,7 @@ use foundation::corp::{Corp, View, nothing_blocks, nothing_recs, put_fresh, put_
 use foundation::logical::funext;
 use foundation::option::Option;
 use foundation::typed::{Mem, Rec, cell_at, same, same_refl, same_eq, same_other, alive, alive_of, store, store_fresh, take_stored, rec_of, with_rec};
-use foundation::corp::{view, view_blocks_own, view_blocks_other, view_recs_own, view_rec_blocks, view_rec_other, view_rec_same, stores, stores_of};
+use foundation::corp::{view, view_blocks_own, view_blocks_other, view_recs_own, view_rec_blocks, view_rec_other, view_rec_same, stores, stores_of, takes, takes_of};
 use foundation::marker::Store;
 
 // ---------------------------------------------------------------------

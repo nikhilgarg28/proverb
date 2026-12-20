@@ -291,6 +291,15 @@ pub logic fn stores_of<K: Corp, T: Logical + Copy + Store>(x: <K as Corp>::Stake
     h
 }
 
+// `takes` from its statement, for Corps outside this module.
+pub logic fn takes_of<K: Corp, T: Logical + Copy + Store>(x: <K as Corp>::Stake, a: Loc, v: T, y: <K as Corp>::Stake,
+    h: @(forall |m: Mem| forall |rest: <K as Corp>::Stake| K::books(view(m, K::tag()), <<K as Corp>::Stake as Charter>::join(x, rest)) ==> ((m.tags)(a.addr().blk) === K::tag() && matches!(take(m, a, v), Option::Some(_)) && forall |w: T| forall |m2: Mem| take(m, a, v) === Option::Some((w, m2)) ==> (w === v && K::books(view(m2, K::tag()), <<K as Corp>::Stake as Charter>::join(y, rest))))))
+    -> @(takes<K, T>(x, a, v, y))
+{
+    rewrite takes<K, T>(x, a, v, y) => unfold!(takes<K, T>(x, a, v, y)) by prove!(takes<K, T>(x, a, v, y) === unfold!(takes<K, T>(x, a, v, y)));
+    h
+}
+
 // The machine's `store` through a Share at a Corp's asset: `v` moves into
 // the cell `p` points to, and the Share's stake becomes `y`, as the Corp's
 // access rule allows. Its contract is the machine's (`core.check.intrinsic`).
