@@ -5,7 +5,5 @@
 - **Rules or area:** `corp.trait`
 - **Source:** project thread "Build the sequential machine model up to Heap" (Nikhil, approving the proposal)
 - **Serves:** `corp.trait`, `heap.grant`
-- **Recorded in:** foundation/corp/corp.prvb; RFC text pending
+- **Recorded in:** foundation/corp/corp.prvb (D164's exchange and affinity, `books_drop`, stay); RFC text pending
 - **Audit:** —
-
-D164 (2026-12-18, corp-shares-at-reserved-asset.md) kept RFC 0080's `Share` at a reserved asset per Corp. Its exchange and affinity (`books_drop`) stay.
