@@ -23,3 +23,9 @@ debug = "line-tables-only"
 inherits = "dev"
 opt-level = 0
 debug = true
+
+# Cache identity hashes the complete running executable. Keep the release
+# driver small without changing dev builds or the generated guest program.
+# For symbolic release backtraces, override this setting with "none".
+[profile.release.package.proverb-driver]
+strip = "symbols"

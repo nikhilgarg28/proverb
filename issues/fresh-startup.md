@@ -171,3 +171,8 @@ regression. New language features are outside these gates.
   and context switches on Unix fresh runs. Use these alongside phase
   timings in `perf/startup.py --tails`. The longer controls in the
   [log](compile-time-log.md) include both slow and fast samples.
+- M25 reduces the size of the release driver by stripping static symbols.
+  Every executable byte still contributes to identity. See the [profile
+  override](../perf/README.md#release-executable-identity) for release
+  debugging and the [log](compile-time-log.md) for isolated controls.
+  The frontend prefix and program decoders remain on the critical path.

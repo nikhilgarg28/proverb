@@ -3464,3 +3464,84 @@ faults. Their 16,053–16,190 minor faults were close to the overall
 median of 16,120. Involuntary switches were higher at 485–675 versus
 296. This does not establish a root cause. All times include waited
 children and shutdown for CPU, and stop at first result for latency.
+
+### M25 — reduce the bytes in exact executable identity
+
+Keep the exact digest of the running file. Remove the static symbols
+when linking the release driver. The dynamic symbol table remains.
+Expect less useful panic backtraces in release. See the [profile
+override](../perf/README.md#release-executable-identity) for investigations.
+
+First isolate the effect using `strip --strip-all -o candidate baseline`
+on the 885a71c4c release driver. The executable shrank from 51,686,128
+to 39,961,672 bytes. Same method workload, CPU set, two jobs, sysroot,
+alternating pairs, warm OS cache and independent project stores as above.
+
+| Functions | Runner | Run | Edits | Initialization | First result | Completion | Exit |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 10,000 | AOT | baseline | 40 | 19.23 / 41.98 | 106.74 / 218.09 | 108.22 / 219.63 | 13.33 / 25.30 |
+| 10,000 | AOT | candidate | 40 | 15.27 / 21.95 | 98.67 / 157.50 | 100.20 / 168.66 | 12.31 / 29.58 |
+| 10,000 | Jitter | baseline | 40 | 18.48 / 28.68 | 85.42 / 256.73 | 86.73 / 257.79 | 14.17 / 20.68 |
+| 10,000 | Jitter | candidate | 40 | 14.38 / 20.31 | 81.76 / 114.25 | 82.96 / 115.60 | 12.52 / 19.30 |
+
+The smaller binary won 32/40 AOT and 29/40 Jitter pairs. Median
+identity time fell from 16.16 to 9.74 ms and 14.88 to 9.42 ms.
+Median process-tree CPU fell from 159.8 to 146.9 ms and 152.0 to
+143.4 ms respectively. Full startup still exceeded the target.
+These timers overlap other work. Jitter's median frontend restoration
+was 10.35 ms and program decode 9.01 ms in this experiment.
+
+Then build through Cargo with `cargo build --locked --release -p proverb-driver --features jitter`.
+Changing the workspace manifest changes the sysroot stamp. Prepare a
+separate sysroot with each build before measurement. Compare the
+39,961,864-byte Cargo build against the original unstripped driver.
+
+| Functions | Runner | Run | Edits | Initialization | First result | Completion | Exit |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 100 | AOT | baseline | 5 | 15.64 / 17.85 | 88.79 / 398.79 | 90.53 / 416.85 | 11.11 / 104.04 |
+| 100 | AOT | candidate | 5 | 17.07 / 22.41 | 96.37 / 120.45 | 97.99 / 122.01 | 10.32 / 12.99 |
+| 100 | Jitter | baseline | 5 | 16.48 / 23.99 | 88.05 / 389.22 | 89.23 / 390.83 | 15.47 / 21.74 |
+| 100 | Jitter | candidate | 5 | 19.67 / 20.49 | 80.53 / 94.67 | 82.03 / 97.81 | 12.57 / 18.78 |
+| 10,000 | AOT | baseline | 40 | 18.91 / 26.48 | 101.94 / 132.30 | 103.75 / 133.48 | 13.71 / 62.30 |
+| 10,000 | AOT | candidate | 40 | 17.07 / 26.86 | 102.35 / 266.27 | 103.79 / 271.01 | 13.75 / 38.13 |
+| 10,000 | Jitter | baseline | 40 | 17.70 / 29.34 | 89.46 / 133.84 | 91.36 / 135.15 | 14.05 / 23.55 |
+| 10,000 | Jitter | candidate | 40 | 17.69 / 24.78 | 85.92 / 117.77 | 87.57 / 119.00 | 14.48 / 21.13 |
+| 100,000 | AOT | baseline | 5 | 16.96 / 21.87 | 106.96 / 768.00 | 108.29 / 770.47 | 9.99 / 18.44 |
+| 100,000 | AOT | candidate | 5 | 16.35 / 18.57 | 106.34 / 120.55 | 107.69 / 123.00 | 11.04 / 15.64 |
+| 100,000 | Jitter | baseline | 5 | 15.78 / 16.96 | 85.01 / 88.28 | 86.13 / 89.40 | 8.75 / 9.34 |
+| 100,000 | Jitter | candidate | 5 | 15.03 / 17.33 | 84.47 / 92.84 | 85.61 / 94.03 | 9.43 / 9.65 |
+| 10,000 | AOT | baseline warm | 20 | — | 42.21 / 70.97 | 43.55 / 72.26 | 142.10 |
+| 10,000 | AOT | candidate warm | 20 | — | 41.81 / 50.05 | 43.04 / 51.25 | 799.04 |
+| 10,000 | Jitter | baseline warm | 20 | — | 15.07 / 19.35 | 16.08 / 20.40 | 232.51 |
+| 10,000 | Jitter | candidate warm | 20 | — | 15.83 / 24.30 | 17.08 / 26.11 | 149.08 |
+
+At 10K the Cargo build won 22/40 AOT and 25/40 Jitter pairs.
+Median identity fell from 15.24 to 13.27 ms and 15.53 to 12.61 ms,
+a smaller improvement than the isolated strip experiment. Median CPU
+was 154.31 versus 152.25 ms for AOT and 155.89 versus 154.33 ms for
+Jitter. Startup still needs work. The 100 and 100K series have just
+five pairs each. Warm AOT took 799 ms to exit once, versus 142 ms
+for the baseline. Both published 20,331 rows, below the bulk threshold.
+A live series yields only one exit per version.
+
+In the AOT tail at 10K the 266 ms edit used 159 ms linking, the
+298 ms edit spent 112 ms loading production and 76 ms checking it,
+and the 332 ms edit spent 206 ms loading production including
+151 ms in cache reads. Repeat this arm with `--runner aot --samples 80`.
+
+| Functions | Runner | Run | Edits | Initialization | First result | Completion | Exit |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 10,000 | AOT | baseline repeat | 80 | 18.11 / 26.07 | 102.23 / 138.08 | 103.61 / 139.47 | 12.72 / 20.78 |
+| 10,000 | AOT | candidate repeat | 80 | 16.34 / 24.81 | 101.04 / 148.97 | 102.56 / 176.59 | 13.00 / 52.26 |
+
+Median identity improved from 15.02 to 13.05 ms and median CPU from
+155.93 to 152.56 ms. The repeat won 37/80 pairs with a +1.46 ms median
+paired change. AOT p95 was still higher, though by a smaller margin.
+Keep the smaller release image for the consistent identity savings.
+These results establish no reliable AOT end-to-end gain.
+
+The incremental suite initially reported a rebuilt library while an
+older xtask used the same sysroot. The two stamps replaced each other.
+The isolated run passed all 35 workloads on both runners. Use distinct
+roots for every stamp, including concurrent repository checks. The
+Linux static symbol check rejected the previous binary as expected.

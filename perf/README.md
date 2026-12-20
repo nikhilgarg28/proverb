@@ -1090,6 +1090,23 @@ promotion and store lifetimes with the same LLVM library path as above.
 ```
 
 
+### Release executable identity
+
+The driver hashes the complete executable, including non-loadable sections.
+Cargo strips the release driver to reduce those bytes. The Linux incremental
+job checks for an ELF static symbol table. Dynamic symbols needed by the
+loader stay in the binary. This setting also applies to the driver's release
+tests. It can make release panic backtraces harder to read. Dev and debugging
+profiles keep their existing symbols. To keep symbols for a release investigation
+from `compiler/`, run
+
+```sh
+cargo --config 'profile.release.package.proverb-driver.strip="none"' build --release --locked -p proverb-driver --features jitter
+```
+
+That produces a different cache identity. Use separate populated caches
+when comparing these executables.
+
 ### Fresh process CPU control
 
 On Unix, `session.py --fresh` records `process_cpu_ms` using the change in
