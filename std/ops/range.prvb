@@ -6,7 +6,8 @@
 // placeholders of `prim/int.template`.
 
 use std::option::Option;
-use std::iter::{Consume as IntoIterator, Iter, Iterator, Back, Restart, ExactSize};
+use std::ops::Truncate as DistanceCast;
+use std::iter::{Consume as IntoIterator, Iter, Iterator, Back, Restart, ExactSize, FusedIterator};
 use std::logical::ModelOf;
 
 // The integers from `start` up to, not including, `end`: what `a..b`
@@ -26,6 +27,8 @@ impl<T: Copy> Range<T> {
         Iter { source: Range { start: self.start, end: self.end } }
     }
 }
+
+impl<T> FusedIterator for Range<T> {}
 
 impl<T: Copy> Restart for Range<T> {
     fn restart(&self) -> Self {
@@ -61,6 +64,21 @@ impl Iterator for Range<u8> {
     type Item = u8;
 
     type Needs = ();
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        if self.start >= self.end {
+            return (0usize, Some(0usize));
+        }
+        // The positive distance fits the unsigned type of the same width,
+        // even across zero. Report a saturated lower bound on narrow hosts.
+        let distance = <u8 as DistanceCast<u8>>::truncate(self.end.wrapping_sub(self.start));
+        let n = <usize as DistanceCast<u8>>::truncate(distance);
+        if <u8 as DistanceCast<usize>>::truncate(n) == distance {
+            (n, Some(n))
+        } else {
+            (0usize.wrapping_sub(1usize), None)
+        }
+    }
 
     logic fn step(b: ModelOf<Self>, item: ModelOf<Option<u8>>, a: ModelOf<Self>) -> Prop {
         if decide!(b.start < b.end) {
@@ -135,6 +153,21 @@ impl Iterator for Range<u16> {
 
     type Needs = ();
 
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        if self.start >= self.end {
+            return (0usize, Some(0usize));
+        }
+        // The positive distance fits the unsigned type of the same width,
+        // even across zero. Report a saturated lower bound on narrow hosts.
+        let distance = <u16 as DistanceCast<u16>>::truncate(self.end.wrapping_sub(self.start));
+        let n = <usize as DistanceCast<u16>>::truncate(distance);
+        if <u16 as DistanceCast<usize>>::truncate(n) == distance {
+            (n, Some(n))
+        } else {
+            (0usize.wrapping_sub(1usize), None)
+        }
+    }
+
     logic fn step(b: ModelOf<Self>, item: ModelOf<Option<u16>>, a: ModelOf<Self>) -> Prop {
         if decide!(b.start < b.end) {
             item === Some(b.start) && a.start === b.start + 1 && a.end === b.end
@@ -207,6 +240,21 @@ impl Iterator for Range<u32> {
     type Item = u32;
 
     type Needs = ();
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        if self.start >= self.end {
+            return (0usize, Some(0usize));
+        }
+        // The positive distance fits the unsigned type of the same width,
+        // even across zero. Report a saturated lower bound on narrow hosts.
+        let distance = <u32 as DistanceCast<u32>>::truncate(self.end.wrapping_sub(self.start));
+        let n = <usize as DistanceCast<u32>>::truncate(distance);
+        if <u32 as DistanceCast<usize>>::truncate(n) == distance {
+            (n, Some(n))
+        } else {
+            (0usize.wrapping_sub(1usize), None)
+        }
+    }
 
     logic fn step(b: ModelOf<Self>, item: ModelOf<Option<u32>>, a: ModelOf<Self>) -> Prop {
         if decide!(b.start < b.end) {
@@ -281,6 +329,21 @@ impl Iterator for Range<u64> {
 
     type Needs = ();
 
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        if self.start >= self.end {
+            return (0usize, Some(0usize));
+        }
+        // The positive distance fits the unsigned type of the same width,
+        // even across zero. Report a saturated lower bound on narrow hosts.
+        let distance = <u64 as DistanceCast<u64>>::truncate(self.end.wrapping_sub(self.start));
+        let n = <usize as DistanceCast<u64>>::truncate(distance);
+        if <u64 as DistanceCast<usize>>::truncate(n) == distance {
+            (n, Some(n))
+        } else {
+            (0usize.wrapping_sub(1usize), None)
+        }
+    }
+
     logic fn step(b: ModelOf<Self>, item: ModelOf<Option<u64>>, a: ModelOf<Self>) -> Prop {
         if decide!(b.start < b.end) {
             item === Some(b.start) && a.start === b.start + 1 && a.end === b.end
@@ -353,6 +416,21 @@ impl Iterator for Range<u128> {
     type Item = u128;
 
     type Needs = ();
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        if self.start >= self.end {
+            return (0usize, Some(0usize));
+        }
+        // The positive distance fits the unsigned type of the same width,
+        // even across zero. Report a saturated lower bound on narrow hosts.
+        let distance = <u128 as DistanceCast<u128>>::truncate(self.end.wrapping_sub(self.start));
+        let n = <usize as DistanceCast<u128>>::truncate(distance);
+        if <u128 as DistanceCast<usize>>::truncate(n) == distance {
+            (n, Some(n))
+        } else {
+            (0usize.wrapping_sub(1usize), None)
+        }
+    }
 
     logic fn step(b: ModelOf<Self>, item: ModelOf<Option<u128>>, a: ModelOf<Self>) -> Prop {
         if decide!(b.start < b.end) {
@@ -427,6 +505,21 @@ impl Iterator for Range<usize> {
 
     type Needs = ();
 
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        if self.start >= self.end {
+            return (0usize, Some(0usize));
+        }
+        // The positive distance fits the unsigned type of the same width,
+        // even across zero. Report a saturated lower bound on narrow hosts.
+        let distance = <usize as DistanceCast<usize>>::truncate(self.end.wrapping_sub(self.start));
+        let n = <usize as DistanceCast<usize>>::truncate(distance);
+        if <usize as DistanceCast<usize>>::truncate(n) == distance {
+            (n, Some(n))
+        } else {
+            (0usize.wrapping_sub(1usize), None)
+        }
+    }
+
     logic fn step(b: ModelOf<Self>, item: ModelOf<Option<usize>>, a: ModelOf<Self>) -> Prop {
         if decide!(b.start < b.end) {
             item === Some(b.start) && a.start === b.start + 1 && a.end === b.end
@@ -499,6 +592,21 @@ impl Iterator for Range<i8> {
     type Item = i8;
 
     type Needs = ();
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        if self.start >= self.end {
+            return (0usize, Some(0usize));
+        }
+        // The positive distance fits the unsigned type of the same width,
+        // even across zero. Report a saturated lower bound on narrow hosts.
+        let distance = <u8 as DistanceCast<i8>>::truncate(self.end.wrapping_sub(self.start));
+        let n = <usize as DistanceCast<u8>>::truncate(distance);
+        if <u8 as DistanceCast<usize>>::truncate(n) == distance {
+            (n, Some(n))
+        } else {
+            (0usize.wrapping_sub(1usize), None)
+        }
+    }
 
     logic fn step(b: ModelOf<Self>, item: ModelOf<Option<i8>>, a: ModelOf<Self>) -> Prop {
         if decide!(b.start < b.end) {
@@ -573,6 +681,21 @@ impl Iterator for Range<i16> {
 
     type Needs = ();
 
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        if self.start >= self.end {
+            return (0usize, Some(0usize));
+        }
+        // The positive distance fits the unsigned type of the same width,
+        // even across zero. Report a saturated lower bound on narrow hosts.
+        let distance = <u16 as DistanceCast<i16>>::truncate(self.end.wrapping_sub(self.start));
+        let n = <usize as DistanceCast<u16>>::truncate(distance);
+        if <u16 as DistanceCast<usize>>::truncate(n) == distance {
+            (n, Some(n))
+        } else {
+            (0usize.wrapping_sub(1usize), None)
+        }
+    }
+
     logic fn step(b: ModelOf<Self>, item: ModelOf<Option<i16>>, a: ModelOf<Self>) -> Prop {
         if decide!(b.start < b.end) {
             item === Some(b.start) && a.start === b.start + 1 && a.end === b.end
@@ -645,6 +768,21 @@ impl Iterator for Range<i32> {
     type Item = i32;
 
     type Needs = ();
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        if self.start >= self.end {
+            return (0usize, Some(0usize));
+        }
+        // The positive distance fits the unsigned type of the same width,
+        // even across zero. Report a saturated lower bound on narrow hosts.
+        let distance = <u32 as DistanceCast<i32>>::truncate(self.end.wrapping_sub(self.start));
+        let n = <usize as DistanceCast<u32>>::truncate(distance);
+        if <u32 as DistanceCast<usize>>::truncate(n) == distance {
+            (n, Some(n))
+        } else {
+            (0usize.wrapping_sub(1usize), None)
+        }
+    }
 
     logic fn step(b: ModelOf<Self>, item: ModelOf<Option<i32>>, a: ModelOf<Self>) -> Prop {
         if decide!(b.start < b.end) {
@@ -719,6 +857,21 @@ impl Iterator for Range<i64> {
 
     type Needs = ();
 
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        if self.start >= self.end {
+            return (0usize, Some(0usize));
+        }
+        // The positive distance fits the unsigned type of the same width,
+        // even across zero. Report a saturated lower bound on narrow hosts.
+        let distance = <u64 as DistanceCast<i64>>::truncate(self.end.wrapping_sub(self.start));
+        let n = <usize as DistanceCast<u64>>::truncate(distance);
+        if <u64 as DistanceCast<usize>>::truncate(n) == distance {
+            (n, Some(n))
+        } else {
+            (0usize.wrapping_sub(1usize), None)
+        }
+    }
+
     logic fn step(b: ModelOf<Self>, item: ModelOf<Option<i64>>, a: ModelOf<Self>) -> Prop {
         if decide!(b.start < b.end) {
             item === Some(b.start) && a.start === b.start + 1 && a.end === b.end
@@ -792,6 +945,21 @@ impl Iterator for Range<i128> {
 
     type Needs = ();
 
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        if self.start >= self.end {
+            return (0usize, Some(0usize));
+        }
+        // The positive distance fits the unsigned type of the same width,
+        // even across zero. Report a saturated lower bound on narrow hosts.
+        let distance = <u128 as DistanceCast<i128>>::truncate(self.end.wrapping_sub(self.start));
+        let n = <usize as DistanceCast<u128>>::truncate(distance);
+        if <u128 as DistanceCast<usize>>::truncate(n) == distance {
+            (n, Some(n))
+        } else {
+            (0usize.wrapping_sub(1usize), None)
+        }
+    }
+
     logic fn step(b: ModelOf<Self>, item: ModelOf<Option<i128>>, a: ModelOf<Self>) -> Prop {
         if decide!(b.start < b.end) {
             item === Some(b.start) && a.start === b.start + 1 && a.end === b.end
@@ -864,6 +1032,21 @@ impl Iterator for Range<isize> {
     type Item = isize;
 
     type Needs = ();
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        if self.start >= self.end {
+            return (0usize, Some(0usize));
+        }
+        // The positive distance fits the unsigned type of the same width,
+        // even across zero. Report a saturated lower bound on narrow hosts.
+        let distance = <usize as DistanceCast<isize>>::truncate(self.end.wrapping_sub(self.start));
+        let n = <usize as DistanceCast<usize>>::truncate(distance);
+        if <usize as DistanceCast<usize>>::truncate(n) == distance {
+            (n, Some(n))
+        } else {
+            (0usize.wrapping_sub(1usize), None)
+        }
+    }
 
     logic fn step(b: ModelOf<Self>, item: ModelOf<Option<isize>>, a: ModelOf<Self>) -> Prop {
         if decide!(b.start < b.end) {

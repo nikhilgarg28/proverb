@@ -1,0 +1,211 @@
+use std::iter::{Back, ExactSize, Restart, FusedIterator, chain};
+use std::logical::ModelOf;
+
+pub struct Cursor {
+    lo: usize,
+    hi: usize,
+}
+
+impl Iterator for Cursor {
+    type Item = usize;
+
+    type Needs = ();
+
+    logic fn step(b: ModelOf<Self>, item: ModelOf<Option<usize>>, a: ModelOf<Self>) -> Prop {
+        true
+    }
+
+    logic fn within(o: ModelOf<Self>, n: ModelOf<Self>) -> Prop {
+        true
+    }
+
+    logic fn within_start(o: ModelOf<Self>) -> @(unfold!(Self::within(o, o))) {
+        _
+    }
+
+    logic fn within_step(
+        o: ModelOf<Self>,
+        b: ModelOf<Self>,
+        item: ModelOf<Option<usize>>,
+        a: ModelOf<Self>,
+        w: @(unfold!(Self::within(o, b))),
+        s: @(unfold!(Self::step(b, item, a))),
+    ) -> @(unfold!(Self::within(o, a))) {
+        _
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        (self.len(), Some(self.len()))
+    }
+
+    fn next(&mut self) -> (item: Option<usize>)
+        needs(&())
+        gives(@(unfold!(Self::step(self, item, final!(self)))))
+    {
+        if self.lo >= self.hi {
+            return None;
+        }
+        let n = self.lo;
+        self.lo = n.wrapping_add(1usize);
+        Some(n)
+    }
+}
+
+impl Back<usize> for Cursor {
+    fn next_back(&mut self) -> Option<usize> {
+        if self.lo >= self.hi {
+            return None;
+        }
+        self.hi = self.hi.wrapping_sub(1usize);
+        Some(self.hi)
+    }
+}
+
+impl ExactSize for Cursor {
+    fn len(&self) -> usize {
+        if self.hi > self.lo {
+            self.hi.wrapping_sub(self.lo)
+        } else {
+            0usize
+        }
+    }
+}
+
+impl Restart for Cursor {
+    fn restart(&self) -> Self {
+        Cursor { lo: self.lo, hi: self.hi }
+    }
+}
+
+impl FusedIterator for Cursor {}
+
+fn cursor() -> Cursor {
+    Cursor { lo: 0, hi: 8 }
+}
+
+fn fused<I: FusedIterator>(_it: &I) {}
+
+#[test]
+fn alternating_pulls_preserve_length() needs(Abort) {
+    let mut it = cursor().skip(1).take(4).map(|x| x.wrapping_add(10usize));
+    fused(&it);
+    assert(it.len() == 4usize);
+    assert(it.next_back() == Some(14usize));
+    assert(it.next() == Some(11usize));
+    let (lo, hi) = it.size_hint();
+    assert(lo == 2usize);
+    assert(hi == Some(2usize));
+    let mut reversed = it.rev();
+    assert(reversed.next() == Some(13usize));
+}
+
+#[test]
+fn reverse_filtered_and_restarted() needs(Abort) {
+    let mut it = cursor().filter(|x| x < 5).rev();
+    let (lo, hi) = it.size_hint();
+    assert(lo == 0usize);
+    assert(hi == Some(8usize));
+    assert(it.next() == Some(4usize));
+    let total = cursor().skip(2).take(2).cycle().take(5).sum();
+    assert(total == 12usize);
+    let offset = 1usize;
+    let mapped = cursor().take(2).map([offset] |x| x.wrapping_add(offset));
+    assert(mapped.cycle().take(5).sum() == 7usize);
+    let mut joined = chain(cursor().take(2), cursor().skip(6));
+    assert(joined.next_back() == Some(7usize));
+    assert(joined.next() == Some(0usize));
+}
+
+#[test]
+fn reverse_zip_aligns_unequal_tails() needs(Abort) {
+    let mut it = cursor().zip(cursor().take(3));
+    assert(it.len() == 3usize);
+    match it.next_back() {
+        Some((a, b)) => assert(a == 2usize && b == 2usize),
+        None => assert(false),
+    }
+    assert(it.len() == 2usize);
+}
+
+#[test]
+fn strided_front_and_back() needs(Abort) {
+    let mut it = cursor().step_by(3);
+    assert(it.len() == 3usize);
+    assert(it.next_back() == Some(6usize));
+    assert(it.next() == Some(0usize));
+    assert(it.len() == 1usize);
+    assert(it.next_back() == Some(3usize));
+    assert(it.next().is_none());
+    let mut shifted = cursor().step_by(3);
+    assert(shifted.next() == Some(0usize));
+    assert(shifted.next_back() == Some(6usize));
+    assert(shifted.next() == Some(3usize));
+    assert(shifted.next_back().is_none());
+}
+
+#[test]
+fn cached_front_survives_back_pulls() needs(Abort) {
+    let mut it = cursor().take(2).peekable();
+    assert(it.peek() == Some(0usize));
+    assert(it.len() == 2usize);
+    assert(it.next_back() == Some(1usize));
+    assert(it.next_back() == Some(0usize));
+    assert(it.next().is_none());
+    assert(it.len() == 0usize);
+}
+
+#[test]
+fn finite_repeats_and_overflowing_bounds() needs(Abort) {
+    let mut it = std::iter::repeat_n(3u32, 2);
+    assert(it.len() == 2usize);
+    assert(it.next_back() == Some(3u32));
+    assert(it.next() == Some(3u32));
+    assert(it.is_empty());
+    let max = 0usize.wrapping_sub(1usize);
+    let (lo, hi) = chain(0usize..max, 0usize..1usize).size_hint();
+    assert(lo == max);
+    assert(hi.is_none());
+    let mut one = std::iter::once_with(|| 9u32);
+    assert(one.next_back() == Some(9u32));
+    assert(one.len() == 0usize);
+}
+
+#[test]
+fn distinct_reverse_fold_and_resume() needs(Abort) {
+    let found = cursor().take(3).rfold(false, |yes, x| yes || x == 2usize);
+    assert(found);
+    let mut it = cursor().take(4);
+    let r =
+        it
+            .try_rfold(
+                0u32,
+                |n, x| if x == 2usize {
+                    Err(x)
+                } else {
+                    Ok(n.wrapping_add(1u32))
+                },
+            );
+    match r {
+        Err(v) => assert(v == 2usize),
+        Ok(_) => assert(false),
+    }
+    assert(it.next_back() == Some(1usize));
+}
+
+#[test]
+fn reverse_defaults_on_raw_cursor() needs(Abort) {
+    let mut it = cursor();
+    assert(it.nth_back(2) == Some(5usize));
+    assert(it.rfind(|n| n == 3usize) == Some(3usize));
+    assert(it.rfold(0u32, |n, _| n.wrapping_add(1u32)) == 3u32);
+}
+
+#[test]
+fn signed_and_oversized_range_hints() needs(Abort) {
+    let (lo, hi) = (-120i8..120i8).size_hint();
+    assert(lo == 240usize);
+    assert(hi == Some(240usize));
+    let (low, high) = (0u128..0u128.wrapping_sub(1u128)).size_hint();
+    assert(low == 0usize.wrapping_sub(1usize));
+    assert(high.is_none());
+}

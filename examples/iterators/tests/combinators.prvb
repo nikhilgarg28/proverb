@@ -165,8 +165,8 @@ fn comparisons() needs(Abort) {
 fn visit_and_hint() needs(Abort) {
     let r = 0u32..4u32;
     let (low, high) = r.iter().size_hint();
-    assert(low == 0usize);
-    assert(high.is_none());
+    assert(low == 4usize);
+    assert(high == Some(4usize));
     assert(r.iter().inspect(|_| {}).count() == 4usize);
     r.iter().for_each(|_| {});
 }

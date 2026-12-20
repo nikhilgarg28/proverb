@@ -3,21 +3,21 @@ error[P0225]: this implementation of `Iterator` is missing `step`, `within`, `wi
    |
  6 | impl Step for Numbers {
    | ^^^^^^^^^^^^^^^^^^^^^^ define the missing members here
-  ::: std/iter/iter.prvb:21:14
+  ::: std/iter/iter.prvb:22:14
    |
-21 |     logic fn step(
+22 |     logic fn step(
    |              ---- `Iterator` requires the function `step`
-  ::: std/iter/iter.prvb:27:14
+  ::: std/iter/iter.prvb:28:14
    |
-27 |     logic fn within(origin: ModelOf<Self>, now: ModelOf<Self>) -> Prop;
+28 |     logic fn within(origin: ModelOf<Self>, now: ModelOf<Self>) -> Prop;
    |              ------ `Iterator` requires the function `within`
-  ::: std/iter/iter.prvb:29:14
+  ::: std/iter/iter.prvb:30:14
    |
-29 |     logic fn within_start(o: ModelOf<Self>) -> @(Self::within(o, o));
+30 |     logic fn within_start(o: ModelOf<Self>) -> @(Self::within(o, o));
    |              ------------ `Iterator` requires the function `within_start`
-  ::: std/iter/iter.prvb:31:14
+  ::: std/iter/iter.prvb:32:14
    |
-31 |     logic fn within_step(
+32 |     logic fn within_step(
    |              ----------- `Iterator` requires the function `within_step`
 help: provide a definition for `step`, `within`, `within_start`, `within_step` in this implementation
 
@@ -101,21 +101,21 @@ error[P0225]: this implementation of `Iterator` is missing `step`, `within`, `wi
    |
 28 | impl Step for Both {
    | ^^^^^^^^^^^^^^^^^^^ define the missing members here
-  ::: std/iter/iter.prvb:21:14
+  ::: std/iter/iter.prvb:22:14
    |
-21 |     logic fn step(
+22 |     logic fn step(
    |              ---- `Iterator` requires the function `step`
-  ::: std/iter/iter.prvb:27:14
+  ::: std/iter/iter.prvb:28:14
    |
-27 |     logic fn within(origin: ModelOf<Self>, now: ModelOf<Self>) -> Prop;
+28 |     logic fn within(origin: ModelOf<Self>, now: ModelOf<Self>) -> Prop;
    |              ------ `Iterator` requires the function `within`
-  ::: std/iter/iter.prvb:29:14
+  ::: std/iter/iter.prvb:30:14
    |
-29 |     logic fn within_start(o: ModelOf<Self>) -> @(Self::within(o, o));
+30 |     logic fn within_start(o: ModelOf<Self>) -> @(Self::within(o, o));
    |              ------------ `Iterator` requires the function `within_start`
-  ::: std/iter/iter.prvb:31:14
+  ::: std/iter/iter.prvb:32:14
    |
-31 |     logic fn within_step(
+32 |     logic fn within_step(
    |              ----------- `Iterator` requires the function `within_step`
 help: provide a definition for `step`, `within`, `within_start`, `within_step` in this implementation
 
@@ -197,21 +197,21 @@ error[P0225]: this implementation of `Iterator` is missing `step`, `within`, `wi
    |
 50 | impl<T: Enabled> Step for Conditional<T> {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ define the missing members here
-  ::: std/iter/iter.prvb:21:14
+  ::: std/iter/iter.prvb:22:14
    |
-21 |     logic fn step(
+22 |     logic fn step(
    |              ---- `Iterator` requires the function `step`
-  ::: std/iter/iter.prvb:27:14
+  ::: std/iter/iter.prvb:28:14
    |
-27 |     logic fn within(origin: ModelOf<Self>, now: ModelOf<Self>) -> Prop;
+28 |     logic fn within(origin: ModelOf<Self>, now: ModelOf<Self>) -> Prop;
    |              ------ `Iterator` requires the function `within`
-  ::: std/iter/iter.prvb:29:14
+  ::: std/iter/iter.prvb:30:14
    |
-29 |     logic fn within_start(o: ModelOf<Self>) -> @(Self::within(o, o));
+30 |     logic fn within_start(o: ModelOf<Self>) -> @(Self::within(o, o));
    |              ------------ `Iterator` requires the function `within_start`
-  ::: std/iter/iter.prvb:31:14
+  ::: std/iter/iter.prvb:32:14
    |
-31 |     logic fn within_step(
+32 |     logic fn within_step(
    |              ----------- `Iterator` requires the function `within_step`
 help: provide a definition for `step`, `within`, `within_start`, `within_step` in this implementation
 

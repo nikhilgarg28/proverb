@@ -27,855 +27,1049 @@ std/cmp/cmp.prvb:
   145:19 other: char, held by `&`
   145:37 r: Ordering
 std/iter/iter.prvb:
-  44:22 self: Self
-  48:14 self: Self
-  50:18 n: usize
-  55:35 self: Self
-  55:41 mapper: F
-  61:13 it: Iter<Self, <Self as Iterator>::Item>
-  65:13 self: Self
-  65:19 n: usize
-  66:13 it: Iter<Self, <Self as Iterator>::Item>
-  70:13 self: Self
-  70:19 n: usize
-  71:13 it: Iter<Self, <Self as Iterator>::Item>
-  75:13 self: Self
-  76:13 it: Iter<Self, <Self as Iterator>::Item>
-  80:41 self: Self
-  80:47 predicate: F
-  86:13 it: Iter<Self, <Self as Iterator>::Item>
-  90:37 self: Self
-  90:43 initial: <Self as Iterator>::Item
-  90:64 f: F
-  94:13 it: Iter<Self, <Self as Iterator>::Item>
-  98:42 self: Self
-  98:48 f: F
-  104:13 it: Iter<Self, <Self as Iterator>::Item>
-  108:41 self: Self
-  108:47 f: F
-  114:13 it: Iter<Self, <Self as Iterator>::Item>
-  118:45 self: Self
-  118:51 f: F
-  124:13 it: Iter<Self, <Self as Iterator>::Item>
-  128:45 self: Self
-  128:51 f: F
-  134:13 it: Iter<Self, <Self as Iterator>::Item>
-  138:16 self: Self
-  138:22 step: usize
-  142:13 it: Iter<Self, <Self as Iterator>::Item>
-  146:13 self: Self
-  147:13 it: Iter<Self, <Self as Iterator>::Item>
-  151:39 self: Self
-  151:45 f: F
-  155:13 it: Iter<Self, <Self as Iterator>::Item>
-  159:39 self: Self
-  159:45 f: F
-  160:13 it: Iter<Self, <Self as Iterator>::Item>
-  164:58 self: Self
-  164:64 second: J
-  170:13 it: Iter<Self, <Self as Iterator>::Item>
-  174:37 self: Self
-  174:43 second: J
-  180:13 it: Iter<Self, <Self as Iterator>::Item>
-  184:18 self: Self
-  190:13 it: Iter<Self, <Self as Iterator>::Item>
-  194:39 self: Self
-  195:13 it: Iter<Self, <Self as Iterator>::Item>
-  199:67 self: Self
-  199:73 f: F
-  203:13 it: Iter<Self, <Self as Iterator>::Item>
-  207:37 self: Self
-  207:43 initial: <Self as Iterator>::Item
-  207:64 f: F
-  213:13 it: Iter<Self, <Self as Iterator>::Item>
-  217:40 self: Self
-  217:46 f: F
-  223:13 it: Iter<Self, <Self as Iterator>::Item>
-  227:19 self: Self, held by `&`
-  231:17 self: Self, held by `&mut`
-  231:23 index: usize
-  232:17 n: usize
-  245:49 self: Self, held by `&mut`
-  245:55 initial: <Self as Iterator>::Item
-  245:76 f: F
-  250:17 acc: <Self as Iterator>::Item
-  254:22 x: <Self as Iterator>::Item
-  257:30 y: <Self as Iterator>::Item
-  266:43 self: Self, held by `&mut`
-  266:53 f: F
-  270:22 x: <Self as Iterator>::Item
-  279:43 self: Self, held by `&mut`
-  279:53 f: F
-  283:22 x: <Self as Iterator>::Item
-  292:44 self: Self, held by `&mut`
-  292:54 f: F
-  298:22 x: <Self as Iterator>::Item
-  307:45 self: Self, held by `&mut`
-  307:51 f: F
-  311:22 x: <Self as Iterator>::Item
-  314:30 y: <Self as Iterator>::Item
-  321:48 self: Self, held by `&mut`
-  321:58 f: F
-  324:17 n: usize
-  328:22 x: <Self as Iterator>::Item
-  341:51 self: Self, held by `&mut`
-  341:57 f: F
-  345:22 x: <Self as Iterator>::Item
-  353:36 self: Self
-  355:18 x: S
-  360:44 self: Self
-  367:44 self: Self
-  372:18 x: S
-  377:52 self: Self
-  384:12 self: Self
-  385:13 it: Iter<Self, <Self as Iterator>::Item>
-  389:12 self: Self
-  390:13 it: Iter<Self, <Self as Iterator>::Item>
-  394:18 self: Self
-  395:13 it: Iter<Self, <Self as Iterator>::Item>
-  399:43 self: Self
-  399:49 other: J
-  403:13 it: Iter<Self, <Self as Iterator>::Item>
-  407:44 self: Self
-  407:50 other: J
-  411:13 it: Iter<Self, <Self as Iterator>::Item>
-  415:52 self: Self
-  415:58 other: J
-  419:13 it: Iter<Self, <Self as Iterator>::Item>
-  423:43 self: Self
-  423:49 other: J
-  427:13 it: Iter<Self, <Self as Iterator>::Item>
-  431:43 self: Self
-  431:49 other: J
-  435:13 it: Iter<Self, <Self as Iterator>::Item>
-  439:43 self: Self
-  439:49 other: J
-  443:13 it: Iter<Self, <Self as Iterator>::Item>
-  447:43 self: Self
-  447:49 other: J
-  451:13 it: Iter<Self, <Self as Iterator>::Item>
-  455:43 self: Self
-  455:49 other: J
-  459:13 it: Iter<Self, <Self as Iterator>::Item>
-  463:17 self: Self
-  466:13 it: Iter<Self, <Self as Iterator>::Item>
-  470:38 self: Self
-  470:44 f: F
-  473:13 it: Iter<Self, <Self as Iterator>::Item>
-  477:39 self: Self
-  477:45 f: F
-  481:13 it: Iter<Self, <Self as Iterator>::Item>
-  485:39 self: Self
-  485:45 f: F
-  489:13 it: Iter<Self, <Self as Iterator>::Item>
-  493:45 self: Self
-  493:51 f: F
-  497:13 it: Iter<Self, <Self as Iterator>::Item>
-  501:63 self: Self
-  501:69 f: F
-  505:13 it: Iter<Self, <Self as Iterator>::Item>
-  509:63 self: Self
-  509:69 f: F
-  513:13 it: Iter<Self, <Self as Iterator>::Item>
-  517:69 self: Self
-  517:75 f: F
-  521:13 it: Iter<Self, <Self as Iterator>::Item>
-  525:14 self: Self
-  526:13 it: Iter<Self, <Self as Iterator>::Item>
-  530:12 self: Self
-  533:13 it: Iter<Self, <Self as Iterator>::Item>
-  537:16 self: Self
-  543:13 it: Iter<Self, <Self as Iterator>::Item>
-  547:49 self: Self, held by `&mut`
-  547:59 f: F
-  554:22 x: <Self as Iterator>::Item
-  563:48 self: Self
-  567:13 it: Iter<Self, (A, B)>
-  571:37 self: Self
-  577:38 self: Self
-  583:20 self: Self, held by `&mut`
-  591:29 input: I
-  592:13 it: I
-  593:13 n: usize
-  608:56 input: I
-  609:13 n: S
-  610:13 it: I
-  614:18 x: <I as Iterator>::Item
-  616:22 next: S
-  624:48 input: I
-  625:13 n: S
-  626:13 it: I
-  630:18 x: <I as Iterator>::Item
-  632:22 next: S
-  659:16 x: A
-  663:24 x: A
-  667:26 x: A
-  667:32 n: usize
-  671:42 first: Option<A>
-  671:60 f: F
-  675:35 f: F
-  679:36 f: F
-  683:38 f: F
-  687:63 first: Iter<I, A>
-  687:82 second: J
-  704:30 self: Iter<I, A>
-  704:36 mapper: F
-  708:17 self: Iter<I, A>
-  708:23 n: usize
-  712:17 self: Iter<I, A>
-  712:23 n: usize
-  716:17 self: Iter<I, A>
-  720:36 self: Iter<I, A>
-  720:42 predicate: F
-  724:32 self: Iter<I, A>
-  724:38 initial: A
-  724:50 f: F
-  725:17 it: I
-  726:17 acc: A
-  730:22 x: A
-  737:16 self: Iter<I, A>
-  739:18 x: A
-  744:24 self: Iter<I, A>
-  748:37 self: Iter<I, A>
-  748:43 f: F
-  752:36 self: Iter<I, A>
-  752:42 f: F
-  756:40 self: Iter<I, A>
-  756:46 f: F
-  760:40 self: Iter<I, A>
-  760:46 f: F
-  764:33 self: Iter<I, A>
-  764:39 f: F
-  768:20 self: Iter<I, A>
-  768:26 step: usize
-  775:23 self: Iter<I, A>, held by `&`
-  779:21 self: Iter<I, A>, held by `&mut`
-  779:27 index: usize
-  780:17 n: usize
-  793:17 self: Iter<I, A>
-  794:17 it: I
-  795:17 last: Option<A>
-  799:22 x: A
-  806:34 self: Iter<I, A>
-  806:40 f: F
-  807:17 it: I
-  808:17 acc: A
-  810:18 first: A
-  815:22 x: A
-  822:44 self: Iter<I, A>, held by `&mut`
-  822:50 initial: A
-  822:62 f: F
-  823:17 acc: A
-  827:22 x: A
-  830:30 y: A
-  839:34 self: Iter<I, A>
-  839:44 f: F
-  840:17 it: I
-  844:22 x: A
-  851:38 self: Iter<I, A>, held by `&mut`
-  851:48 f: F
-  855:22 x: A
-  864:38 self: Iter<I, A>, held by `&mut`
-  864:48 f: F
-  868:22 x: A
-  877:39 self: Iter<I, A>, held by `&mut`
-  877:49 f: F
-  881:22 x: A
-  890:40 self: Iter<I, A>, held by `&mut`
-  890:46 f: F
-  894:22 x: A
-  897:30 y: A
-  904:43 self: Iter<I, A>, held by `&mut`
-  904:53 f: F
-  907:17 n: usize
-  911:22 x: A
-  924:34 self: Iter<I, A>
-  924:40 f: F
-  925:17 it: I
-  926:17 best: A
-  928:18 x: A
-  933:22 x: A
-  942:34 self: Iter<I, A>
-  942:40 f: F
-  943:17 it: I
-  944:17 best: A
-  946:18 x: A
-  951:22 x: A
-  960:40 self: Iter<I, A>
-  960:46 f: F
+  45:22 self: Self
+  49:14 self: Self
+  51:18 n: usize
+  56:35 self: Self
+  56:41 mapper: F
+  62:13 it: Iter<Self, <Self as Iterator>::Item>
+  66:13 self: Self
+  66:19 n: usize
+  67:13 it: Iter<Self, <Self as Iterator>::Item>
+  71:13 self: Self
+  71:19 n: usize
+  72:13 it: Iter<Self, <Self as Iterator>::Item>
+  76:13 self: Self
+  77:13 it: Iter<Self, <Self as Iterator>::Item>
+  81:41 self: Self
+  81:47 predicate: F
+  87:13 it: Iter<Self, <Self as Iterator>::Item>
+  91:56 self: Self
+  91:62 initial: B
+  91:74 f: F
+  95:13 it: Iter<Self, <Self as Iterator>::Item>
+  99:42 self: Self
+  99:48 f: F
+  105:13 it: Iter<Self, <Self as Iterator>::Item>
+  109:41 self: Self
+  109:47 f: F
+  115:13 it: Iter<Self, <Self as Iterator>::Item>
+  119:45 self: Self
+  119:51 f: F
+  125:13 it: Iter<Self, <Self as Iterator>::Item>
+  129:45 self: Self
+  129:51 f: F
+  135:13 it: Iter<Self, <Self as Iterator>::Item>
+  139:16 self: Self
+  139:22 step: usize
+  143:13 it: Iter<Self, <Self as Iterator>::Item>
+  147:13 self: Self
+  148:13 it: Iter<Self, <Self as Iterator>::Item>
+  152:39 self: Self
+  152:49 f: F
+  156:13 it: Iter<Self, <Self as Iterator>::Item>
+  160:39 self: Self
+  160:45 f: F
+  161:13 it: Iter<Self, <Self as Iterator>::Item>
+  165:58 self: Self
+  165:64 second: J
+  171:13 it: Iter<Self, <Self as Iterator>::Item>
+  175:37 self: Self
+  175:43 second: J
+  181:13 it: Iter<Self, <Self as Iterator>::Item>
+  185:18 self: Self
+  191:13 it: Iter<Self, <Self as Iterator>::Item>
+  195:39 self: Self
+  196:13 it: Iter<Self, <Self as Iterator>::Item>
+  200:67 self: Self
+  200:73 f: F
+  204:13 it: Iter<Self, <Self as Iterator>::Item>
+  208:43 self: Self
+  208:49 initial: S
+  208:61 f: F
+  214:13 it: Iter<Self, <Self as Iterator>::Item>
+  218:40 self: Self
+  218:46 f: F
+  224:13 it: Iter<Self, <Self as Iterator>::Item>
+  228:19 self: Self, held by `&`
+  232:17 self: Self, held by `&mut`
+  232:23 index: usize
+  233:17 n: usize
+  247:14 self: Self, held by `&mut`
+  248:9 initial: B
+  249:13 f: F
+  254:17 acc: B
+  258:22 x: <Self as Iterator>::Item
+  260:29 stop: <F as TryCombine<<Self as Iterator>::Item, B>>::Output
+  261:28 y: B
+  270:43 self: Self, held by `&mut`
+  270:53 f: F
+  274:22 x: <Self as Iterator>::Item
+  283:43 self: Self, held by `&mut`
+  283:53 f: F
+  287:22 x: <Self as Iterator>::Item
+  296:44 self: Self, held by `&mut`
+  296:54 f: F
+  302:22 x: <Self as Iterator>::Item
+  311:45 self: Self, held by `&mut`
+  311:55 f: F
+  317:22 x: <Self as Iterator>::Item
+  320:30 y: <F as Choose<<Self as Iterator>::Item>>::Output
+  327:48 self: Self, held by `&mut`
+  327:58 f: F
+  330:17 n: usize
+  334:22 x: <Self as Iterator>::Item
+  347:51 self: Self, held by `&mut`
+  347:61 f: F
+  354:22 x: <Self as Iterator>::Item
+  355:25 stop: <F as TryVisit<<Self as Iterator>::Item>>::Output
+  362:36 self: Self
+  364:18 x: S
+  369:44 self: Self
+  376:44 self: Self
+  381:18 x: S
+  386:52 self: Self
+  393:12 self: Self
+  394:13 it: Iter<Self, <Self as Iterator>::Item>
+  398:12 self: Self
+  399:13 it: Iter<Self, <Self as Iterator>::Item>
+  403:18 self: Self
+  404:13 it: Iter<Self, <Self as Iterator>::Item>
+  408:43 self: Self
+  408:49 other: J
+  412:13 it: Iter<Self, <Self as Iterator>::Item>
+  416:44 self: Self
+  416:50 other: J
+  420:13 it: Iter<Self, <Self as Iterator>::Item>
+  424:52 self: Self
+  424:58 other: J
+  428:13 it: Iter<Self, <Self as Iterator>::Item>
+  432:43 self: Self
+  432:49 other: J
+  436:13 it: Iter<Self, <Self as Iterator>::Item>
+  440:43 self: Self
+  440:49 other: J
+  444:13 it: Iter<Self, <Self as Iterator>::Item>
+  448:43 self: Self
+  448:49 other: J
+  452:13 it: Iter<Self, <Self as Iterator>::Item>
+  456:43 self: Self
+  456:49 other: J
+  460:13 it: Iter<Self, <Self as Iterator>::Item>
+  464:43 self: Self
+  464:49 other: J
+  468:13 it: Iter<Self, <Self as Iterator>::Item>
+  472:17 self: Self
+  475:13 it: Iter<Self, <Self as Iterator>::Item>
+  479:38 self: Self
+  479:44 f: F
+  482:13 it: Iter<Self, <Self as Iterator>::Item>
+  486:39 self: Self
+  486:49 f: F
+  490:13 it: Iter<Self, <Self as Iterator>::Item>
+  494:39 self: Self
+  494:49 f: F
+  498:13 it: Iter<Self, <Self as Iterator>::Item>
+  502:45 self: Self
+  502:55 f: F
+  506:13 it: Iter<Self, <Self as Iterator>::Item>
+  510:42 self: Self
+  510:48 f: F
+  514:13 it: Iter<Self, <Self as Iterator>::Item>
+  518:42 self: Self
+  518:48 f: F
+  522:13 it: Iter<Self, <Self as Iterator>::Item>
+  526:48 self: Self
+  526:54 f: F
+  530:13 it: Iter<Self, <Self as Iterator>::Item>
+  534:14 self: Self
+  535:13 it: Iter<Self, <Self as Iterator>::Item>
+  539:12 self: Self
+  542:13 it: Iter<Self, <Self as Iterator>::Item>
+  546:16 self: Self
+  552:13 it: Iter<Self, <Self as Iterator>::Item>
+  556:49 self: Self, held by `&mut`
+  556:59 f: F
+  563:22 x: <Self as Iterator>::Item
+  572:48 self: Self
+  576:13 it: Iter<Self, (A, B)>
+  580:37 self: Self
+  586:38 self: Self
+  592:20 self: Self, held by `&mut`
+  600:29 input: I
+  601:13 it: I
+  602:13 n: usize
+  617:56 input: I
+  618:13 n: S
+  619:13 it: I
+  623:18 x: <I as Iterator>::Item
+  625:22 next: S
+  633:48 input: I
+  634:13 n: S
+  635:13 it: I
+  639:18 x: <I as Iterator>::Item
+  641:22 next: S
+  668:16 x: A
+  672:24 x: A
+  676:26 x: A
+  676:32 n: usize
+  680:42 first: Option<A>
+  680:60 f: F
+  684:35 f: F
+  688:36 f: F
+  692:38 f: F
+  696:63 first: Iter<I, A>
+  696:82 second: J
+  713:30 self: Iter<I, A>
+  713:36 mapper: F
+  717:17 self: Iter<I, A>
+  717:23 n: usize
+  721:17 self: Iter<I, A>
+  721:23 n: usize
+  725:17 self: Iter<I, A>
+  729:36 self: Iter<I, A>
+  729:42 predicate: F
+  733:42 self: Iter<I, A>
+  733:48 initial: B
+  733:64 f: F
+  734:17 it: I
+  735:17 acc: B
+  739:22 x: A
+  746:31 self: Iter<I, A>
+  748:18 x: S
+  753:24 self: Iter<I, A>
+  757:37 self: Iter<I, A>
+  757:43 f: F
+  761:36 self: Iter<I, A>
+  761:42 f: F
+  765:40 self: Iter<I, A>
+  765:46 f: F
+  769:40 self: Iter<I, A>
+  769:46 f: F
+  773:33 self: Iter<I, A>
+  773:39 f: F
+  777:20 self: Iter<I, A>
+  777:26 step: usize
+  784:23 self: Iter<I, A>, held by `&`
+  788:21 self: Iter<I, A>, held by `&mut`
+  788:27 index: usize
+  789:17 n: usize
+  802:17 self: Iter<I, A>
+  803:17 it: I
+  804:17 last: Option<A>
+  808:22 x: A
+  815:34 self: Iter<I, A>
+  815:44 f: F
+  816:17 it: I
+  817:17 acc: A
+  819:18 first: A
+  824:22 x: A
+  831:54 self: Iter<I, A>, held by `&mut`
+  831:60 initial: B
+  831:76 f: F
+  835:17 acc: B
+  839:22 x: A
+  841:29 stop: <F as TryCombine<A, B>>::Output
+  842:28 y: B
+  851:34 self: Iter<I, A>
+  851:44 f: F
+  852:17 it: I
+  856:22 x: A
+  863:38 self: Iter<I, A>, held by `&mut`
+  863:48 f: F
+  867:22 x: A
+  876:38 self: Iter<I, A>, held by `&mut`
+  876:48 f: F
+  880:22 x: A
+  889:39 self: Iter<I, A>, held by `&mut`
+  889:49 f: F
+  893:22 x: A
+  902:40 self: Iter<I, A>, held by `&mut`
+  902:50 f: F
+  906:22 x: A
+  909:30 y: <F as Choose<A>>::Output
+  916:43 self: Iter<I, A>, held by `&mut`
+  916:53 f: F
+  919:17 n: usize
+  923:22 x: A
+  936:34 self: Iter<I, A>
+  936:44 f: F
+  940:17 it: I
+  941:17 best: A
+  943:18 x: A
+  948:22 x: A
+  957:34 self: Iter<I, A>
+  957:44 f: F
   961:17 it: I
-  962:17 prev: A
+  962:17 best: A
   964:18 x: A
   969:22 x: A
-  979:20 self: Iter<I, A>
-  981:18 x: A
-  986:28 self: Iter<I, A>
-  990:53 self: Iter<I, A>
-  990:59 second: J
-  994:41 self: Iter<I, A>
-  994:47 second: J
-  1001:16 self: Iter<I, A>
-  1005:27 self: Iter<I, A>, held by `&mut`
-  1009:26 self: Iter<I, A>, held by `&mut`
-  1009:32 index: usize
-  1010:17 n: usize
-  1023:45 self: Iter<I, A>, held by `&mut`
-  1023:51 initial: A
-  1023:63 f: F
-  1027:17 acc: A
-  1031:22 x: A
-  1034:30 y: A
-  1043:17 self: Iter<I, A>, held by `&`
-  1047:22 self: Iter<I, A>, held by `&`
-  1051:33 self: Iter<I, A>
-  1051:39 initial: A
-  1051:51 f: F
-  1052:17 it: I
-  1053:17 n: A
-  1057:22 x: A
-  1064:40 self: Iter<I, A>, held by `&mut`
-  1064:50 f: F
-  1071:22 x: A
-  1080:16 self: Iter<I, A>
-  1081:17 it: I
-  1082:17 best: A
-  1084:18 x: A
-  1089:22 x: A
-  1101:16 self: Iter<I, A>
-  1102:17 it: I
-  1103:17 best: A
-  1105:18 x: A
-  1110:22 x: A
-  1122:22 self: Iter<I, A>
-  1123:17 it: I
-  1124:17 prev: A
-  1126:18 x: A
-  1131:22 x: A
-  1141:22 self: Iter<I, A>
-  1145:21 self: Iter<I, A>
-  1149:38 self: Iter<I, A>
-  1149:44 other: J
-  1153:17 a: I
-  1154:17 b: J
-  1161:22 x: A
-  1163:26 y: A
-  1173:39 self: Iter<I, A>
-  1173:45 other: J
+  978:40 self: Iter<I, A>
+  978:50 f: F
+  982:17 it: I
+  983:17 prev: A
+  985:18 x: A
+  990:22 x: A
+  1000:39 self: Iter<I, A>
+  1002:18 x: S
+  1007:28 self: Iter<I, A>
+  1011:53 self: Iter<I, A>
+  1011:59 second: J
+  1015:41 self: Iter<I, A>
+  1015:47 second: J
+  1022:16 self: Iter<I, A>
+  1026:27 self: Iter<I, A>, held by `&mut`
+  1030:26 self: Iter<I, A>, held by `&mut`
+  1030:32 index: usize
+  1031:17 n: usize
+  1044:55 self: Iter<I, A>, held by `&mut`
+  1044:61 initial: B
+  1044:77 f: F
+  1048:17 acc: B
+  1052:22 x: A
+  1054:29 stop: <F as TryCombine<A, B>>::Output
+  1055:28 y: B
+  1064:17 self: Iter<I, A>, held by `&`
+  1068:22 self: Iter<I, A>, held by `&`
+  1072:43 self: Iter<I, A>
+  1072:49 initial: B
+  1072:65 f: F
+  1076:17 it: I
+  1077:17 n: B
+  1081:22 x: A
+  1088:40 self: Iter<I, A>, held by `&mut`
+  1088:50 f: F
+  1095:22 x: A
+  1104:16 self: Iter<I, A>
+  1105:17 it: I
+  1106:17 best: A
+  1108:18 x: A
+  1113:22 x: A
+  1125:16 self: Iter<I, A>
+  1126:17 it: I
+  1127:17 best: A
+  1129:18 x: A
+  1134:22 x: A
+  1146:22 self: Iter<I, A>
+  1147:17 it: I
+  1148:17 prev: A
+  1150:18 x: A
+  1155:22 x: A
+  1165:22 self: Iter<I, A>
+  1169:21 self: Iter<I, A>
+  1173:38 self: Iter<I, A>
+  1173:44 other: J
   1177:17 a: I
   1178:17 b: J
   1185:22 x: A
   1187:26 y: A
-  1190:29 other: Ordering
-  1198:47 self: Iter<I, A>
-  1198:53 other: J
-  1202:17 a: I
-  1203:17 b: J
-  1210:22 x: A
-  1212:26 y: A
-  1215:29 other: Option<Ordering>
-  1223:38 self: Iter<I, A>
-  1223:44 other: J
-  1230:38 self: Iter<I, A>
-  1230:44 other: J
-  1240:38 self: Iter<I, A>
-  1240:44 other: J
-  1250:38 self: Iter<I, A>
-  1250:44 other: J
-  1261:38 self: Iter<I, A>
-  1261:44 other: J
-  1272:49 self: Iter<I, A>
-  1272:59 f: F
-  1276:17 it: I
-  1277:17 best: A
-  1279:18 x: A
-  1281:17 best_key: A
-  1285:22 x: A
-  1286:25 key: A
-  1296:49 self: Iter<I, A>
-  1296:59 f: F
+  1197:39 self: Iter<I, A>
+  1197:45 other: J
+  1201:17 a: I
+  1202:17 b: J
+  1209:22 x: A
+  1211:26 y: A
+  1214:29 other: Ordering
+  1222:47 self: Iter<I, A>
+  1222:53 other: J
+  1226:17 a: I
+  1227:17 b: J
+  1234:22 x: A
+  1236:26 y: A
+  1239:29 other: Option<Ordering>
+  1247:38 self: Iter<I, A>
+  1247:44 other: J
+  1254:38 self: Iter<I, A>
+  1254:44 other: J
+  1264:38 self: Iter<I, A>
+  1264:44 other: J
+  1274:38 self: Iter<I, A>
+  1274:44 other: J
+  1285:38 self: Iter<I, A>
+  1285:44 other: J
+  1296:37 self: Iter<I, A>
+  1296:47 f: F
   1300:17 it: I
   1301:17 best: A
   1303:18 x: A
-  1305:17 best_key: A
+  1305:17 best_key: <F as Mapper<A>>::Output
   1309:22 x: A
-  1310:25 key: A
-  1320:55 self: Iter<I, A>
-  1320:65 f: F
+  1310:25 key: <F as Mapper<A>>::Output
+  1320:37 self: Iter<I, A>
+  1320:47 f: F
   1324:17 it: I
-  1325:17 prev: A
+  1325:17 best: A
   1327:18 x: A
-  1332:22 x: A
-  1333:25 key: A
-  1343:34 self: Iter<I, A>
-  1344:17 out: C
-  1345:17 it: I
-  1349:22 x: A
-  1356:53 self: Iter<I, A>
-  1356:63 f: F
-  1357:17 yes: C
-  1358:17 no: C
-  1359:17 it: I
-  1363:22 x: A
-  1374:46 self: Iter<I, A>, held by `&mut`
-  1374:52 f: F
-  1378:22 x: A
-  1386:32 self: Iter<I, A>
-  1386:38 initial: A
-  1386:50 f: F
-  1390:18 self: Iter<I, A>
-  1391:13 original: I
-  1395:20 self: Iter<I, A>
-  1401:24 self: Iter<I, A>, held by `&mut`
-  1405:44 self: Iter<I, A>, held by `&mut`
-  1405:54 f: F
-  1412:22 x: A
-  1421:35 self: Iter<I, A>
-  1421:41 f: F
-  1441:19 b: <Map<I, F, A, B> as Model>::M
-  1441:37 item: <Option<B> as Model>::M
-  1441:63 a: <Map<I, F, A, B> as Model>::M
-  1445:21 o: <Map<I, F, A, B> as Model>::M
-  1445:39 n: <Map<I, F, A, B> as Model>::M
-  1449:27 o: <Map<I, F, A, B> as Model>::M
-  1454:9 o: <Map<I, F, A, B> as Model>::M
-  1455:9 b: <Map<I, F, A, B> as Model>::M
-  1456:9 item: <Option<B> as Model>::M
-  1457:9 a: <Map<I, F, A, B> as Model>::M
-  1458:9 w: @(..)
-  1459:9 s: @(..)
-  1464:18 self: Map<I, F, A, B>, held by `&mut`
-  1464:28 item: Option<B>
-  1470:18 x: A
-  1484:19 b: <Iter<I, A> as Model>::M
-  1484:37 item: <Option<A> as Model>::M
-  1484:63 a: <Iter<I, A> as Model>::M
-  1488:21 o: <Iter<I, A> as Model>::M
-  1488:39 n: <Iter<I, A> as Model>::M
-  1492:27 o: <Iter<I, A> as Model>::M
-  1497:9 o: <Iter<I, A> as Model>::M
-  1498:9 b: <Iter<I, A> as Model>::M
-  1499:9 item: <Option<A> as Model>::M
-  1500:9 a: <Iter<I, A> as Model>::M
-  1501:9 w: @(..)
-  1502:9 s: @(..)
-  1507:18 self: Iter<I, A>, held by `&mut`
-  1507:28 item: Option<A>
-  1540:18 self: Iter<I, A>
-  1555:19 b: <Take<I, A> as Model>::M
-  1555:37 item: <Option<A> as Model>::M
-  1555:63 a: <Take<I, A> as Model>::M
-  1559:21 o: <Take<I, A> as Model>::M
-  1559:39 n: <Take<I, A> as Model>::M
-  1563:27 o: <Take<I, A> as Model>::M
-  1568:9 o: <Take<I, A> as Model>::M
-  1569:9 b: <Take<I, A> as Model>::M
-  1570:9 item: <Option<A> as Model>::M
-  1571:9 a: <Take<I, A> as Model>::M
-  1572:9 w: @(..)
-  1573:9 s: @(..)
-  1578:18 self: Take<I, A>, held by `&mut`
-  1578:28 item: Option<A>
-  1600:19 b: <Skip<I, A> as Model>::M
-  1600:37 item: <Option<A> as Model>::M
-  1600:63 a: <Skip<I, A> as Model>::M
-  1604:21 o: <Skip<I, A> as Model>::M
-  1604:39 n: <Skip<I, A> as Model>::M
-  1608:27 o: <Skip<I, A> as Model>::M
-  1613:9 o: <Skip<I, A> as Model>::M
-  1614:9 b: <Skip<I, A> as Model>::M
-  1615:9 item: <Option<A> as Model>::M
-  1616:9 a: <Skip<I, A> as Model>::M
-  1617:9 w: @(..)
-  1618:9 s: @(..)
-  1623:18 self: Skip<I, A>, held by `&mut`
-  1623:28 item: Option<A>
-  1653:19 b: <Fuse<I, A> as Model>::M
-  1653:37 item: <Option<A> as Model>::M
-  1653:63 a: <Fuse<I, A> as Model>::M
-  1657:21 o: <Fuse<I, A> as Model>::M
-  1657:39 n: <Fuse<I, A> as Model>::M
-  1661:27 o: <Fuse<I, A> as Model>::M
-  1666:9 o: <Fuse<I, A> as Model>::M
-  1667:9 b: <Fuse<I, A> as Model>::M
-  1668:9 item: <Option<A> as Model>::M
-  1669:9 a: <Fuse<I, A> as Model>::M
-  1670:9 w: @(..)
-  1671:9 s: @(..)
-  1676:18 self: Fuse<I, A>, held by `&mut`
-  1676:28 item: Option<A>
-  1688:18 x: A
-  1703:19 b: <Filter<I, A, F> as Model>::M
-  1703:37 item: <Option<A> as Model>::M
-  1703:63 a: <Filter<I, A, F> as Model>::M
-  1707:21 o: <Filter<I, A, F> as Model>::M
-  1707:39 n: <Filter<I, A, F> as Model>::M
-  1711:27 o: <Filter<I, A, F> as Model>::M
-  1716:9 o: <Filter<I, A, F> as Model>::M
-  1717:9 b: <Filter<I, A, F> as Model>::M
-  1718:9 item: <Option<A> as Model>::M
-  1719:9 a: <Filter<I, A, F> as Model>::M
-  1720:9 w: @(..)
-  1721:9 s: @(..)
-  1726:18 self: Filter<I, A, F>, held by `&mut`
-  1726:28 item: Option<A>
-  1733:22 x: A
-  1761:19 b: <FilterMap<I, A, F> as Model>::M
-  1761:37 item: <Option<A> as Model>::M
-  1761:63 a: <FilterMap<I, A, F> as Model>::M
-  1765:21 o: <FilterMap<I, A, F> as Model>::M
-  1765:39 n: <FilterMap<I, A, F> as Model>::M
-  1769:27 o: <FilterMap<I, A, F> as Model>::M
-  1774:9 o: <FilterMap<I, A, F> as Model>::M
-  1775:9 b: <FilterMap<I, A, F> as Model>::M
-  1776:9 item: <Option<A> as Model>::M
-  1777:9 a: <FilterMap<I, A, F> as Model>::M
-  1778:9 w: @(..)
-  1779:9 s: @(..)
-  1784:18 self: FilterMap<I, A, F>, held by `&mut`
-  1784:28 item: Option<A>
-  1791:22 x: A
-  1793:30 y: A
-  1812:19 b: <MapWhile<I, A, F> as Model>::M
-  1812:37 item: <Option<A> as Model>::M
-  1812:63 a: <MapWhile<I, A, F> as Model>::M
-  1816:21 o: <MapWhile<I, A, F> as Model>::M
-  1816:39 n: <MapWhile<I, A, F> as Model>::M
-  1820:27 o: <MapWhile<I, A, F> as Model>::M
-  1825:9 o: <MapWhile<I, A, F> as Model>::M
-  1826:9 b: <MapWhile<I, A, F> as Model>::M
-  1827:9 item: <Option<A> as Model>::M
-  1828:9 a: <MapWhile<I, A, F> as Model>::M
-  1829:9 w: @(..)
-  1830:9 s: @(..)
-  1835:18 self: MapWhile<I, A, F>, held by `&mut`
-  1835:28 item: Option<A>
-  1841:18 x: A
-  1857:19 b: <TakeWhile<I, A, F> as Model>::M
-  1857:37 item: <Option<A> as Model>::M
-  1857:63 a: <TakeWhile<I, A, F> as Model>::M
-  1861:21 o: <TakeWhile<I, A, F> as Model>::M
-  1861:39 n: <TakeWhile<I, A, F> as Model>::M
-  1865:27 o: <TakeWhile<I, A, F> as Model>::M
-  1870:9 o: <TakeWhile<I, A, F> as Model>::M
-  1871:9 b: <TakeWhile<I, A, F> as Model>::M
-  1872:9 item: <Option<A> as Model>::M
-  1873:9 a: <TakeWhile<I, A, F> as Model>::M
-  1874:9 w: @(..)
-  1875:9 s: @(..)
-  1880:18 self: TakeWhile<I, A, F>, held by `&mut`
-  1880:28 item: Option<A>
-  1889:18 x: A
-  1912:19 b: <SkipWhile<I, A, F> as Model>::M
-  1912:37 item: <Option<A> as Model>::M
-  1912:63 a: <SkipWhile<I, A, F> as Model>::M
-  1916:21 o: <SkipWhile<I, A, F> as Model>::M
-  1916:39 n: <SkipWhile<I, A, F> as Model>::M
-  1920:27 o: <SkipWhile<I, A, F> as Model>::M
-  1925:9 o: <SkipWhile<I, A, F> as Model>::M
-  1926:9 b: <SkipWhile<I, A, F> as Model>::M
-  1927:9 item: <Option<A> as Model>::M
-  1928:9 a: <SkipWhile<I, A, F> as Model>::M
-  1929:9 w: @(..)
-  1930:9 s: @(..)
-  1935:18 self: SkipWhile<I, A, F>, held by `&mut`
-  1935:28 item: Option<A>
-  1945:22 x: A
-  1966:19 b: <Inspect<I, A, F> as Model>::M
-  1966:37 item: <Option<A> as Model>::M
-  1966:63 a: <Inspect<I, A, F> as Model>::M
-  1970:21 o: <Inspect<I, A, F> as Model>::M
-  1970:39 n: <Inspect<I, A, F> as Model>::M
-  1974:27 o: <Inspect<I, A, F> as Model>::M
-  1979:9 o: <Inspect<I, A, F> as Model>::M
-  1980:9 b: <Inspect<I, A, F> as Model>::M
-  1981:9 item: <Option<A> as Model>::M
-  1982:9 a: <Inspect<I, A, F> as Model>::M
-  1983:9 w: @(..)
-  1984:9 s: @(..)
-  1989:18 self: Inspect<I, A, F>, held by `&mut`
-  1989:28 item: Option<A>
-  1995:18 x: A
-  2014:19 b: <StepBy<I, A> as Model>::M
-  2014:37 item: <Option<A> as Model>::M
-  2014:63 a: <StepBy<I, A> as Model>::M
-  2018:21 o: <StepBy<I, A> as Model>::M
-  2018:39 n: <StepBy<I, A> as Model>::M
-  2022:27 o: <StepBy<I, A> as Model>::M
-  2027:9 o: <StepBy<I, A> as Model>::M
-  2028:9 b: <StepBy<I, A> as Model>::M
-  2029:9 item: <Option<A> as Model>::M
-  2030:9 a: <StepBy<I, A> as Model>::M
-  2031:9 w: @(..)
-  2032:9 s: @(..)
-  2037:18 self: StepBy<I, A>, held by `&mut`
-  2037:28 item: Option<A>
-  2045:17 n: usize
-  2059:26 x: A, held by `&`
-  2084:19 b: <Chain<I, A, J> as Model>::M
-  2084:37 item: <Option<A> as Model>::M
-  2084:63 a: <Chain<I, A, J> as Model>::M
-  2088:21 o: <Chain<I, A, J> as Model>::M
-  2088:39 n: <Chain<I, A, J> as Model>::M
-  2092:27 o: <Chain<I, A, J> as Model>::M
-  2097:9 o: <Chain<I, A, J> as Model>::M
-  2098:9 b: <Chain<I, A, J> as Model>::M
-  2099:9 item: <Option<A> as Model>::M
-  2100:9 a: <Chain<I, A, J> as Model>::M
-  2101:9 w: @(..)
-  2102:9 s: @(..)
-  2107:18 self: Chain<I, A, J>, held by `&mut`
-  2107:28 item: Option<A>
-  2113:22 x: A
-  2130:14 self: TuplePair, held by `&`
-  2130:20 x: A
-  2130:26 y: B
-  2153:19 b: <Zip<I, A, J, B, C, F> as Model>::M
-  2153:37 item: <Option<C> as Model>::M
-  2153:63 a: <Zip<I, A, J, B, C, F> as Model>::M
-  2157:21 o: <Zip<I, A, J, B, C, F> as Model>::M
-  2157:39 n: <Zip<I, A, J, B, C, F> as Model>::M
-  2161:27 o: <Zip<I, A, J, B, C, F> as Model>::M
-  2166:9 o: <Zip<I, A, J, B, C, F> as Model>::M
-  2167:9 b: <Zip<I, A, J, B, C, F> as Model>::M
-  2168:9 item: <Option<C> as Model>::M
-  2169:9 a: <Zip<I, A, J, B, C, F> as Model>::M
-  2170:9 w: @(..)
-  2171:9 s: @(..)
-  2176:18 self: Zip<I, A, J, B, C, F>, held by `&mut`
-  2176:28 item: Option<C>
-  2182:18 x: A
-  2183:22 y: B
-  2199:19 b: <Rev<I, A> as Model>::M
-  2199:37 item: <Option<A> as Model>::M
-  2199:63 a: <Rev<I, A> as Model>::M
-  2203:21 o: <Rev<I, A> as Model>::M
-  2203:39 n: <Rev<I, A> as Model>::M
-  2207:27 o: <Rev<I, A> as Model>::M
-  2212:9 o: <Rev<I, A> as Model>::M
-  2213:9 b: <Rev<I, A> as Model>::M
-  2214:9 item: <Option<A> as Model>::M
-  2215:9 a: <Rev<I, A> as Model>::M
-  2216:9 w: @(..)
-  2217:9 s: @(..)
-  2222:18 self: Rev<I, A>, held by `&mut`
-  2222:28 item: Option<A>
-  2230:14 index: usize
-  2245:19 b: <Enumerate<I, A, C, F> as Model>::M
-  2245:37 item: <Option<C> as Model>::M
-  2245:63 a: <Enumerate<I, A, C, F> as Model>::M
-  2249:21 o: <Enumerate<I, A, C, F> as Model>::M
-  2249:39 n: <Enumerate<I, A, C, F> as Model>::M
-  2253:27 o: <Enumerate<I, A, C, F> as Model>::M
-  2258:9 o: <Enumerate<I, A, C, F> as Model>::M
-  2259:9 b: <Enumerate<I, A, C, F> as Model>::M
-  2260:9 item: <Option<C> as Model>::M
-  2261:9 a: <Enumerate<I, A, C, F> as Model>::M
-  2262:9 w: @(..)
-  2263:9 s: @(..)
-  2268:18 self: Enumerate<I, A, C, F>, held by `&mut`
-  2268:28 item: Option<C>
-  2274:18 x: A
-  2275:21 i: usize
-  2294:19 b: <Peekable<I, A> as Model>::M
-  2294:37 item: <Option<A> as Model>::M
-  2294:63 a: <Peekable<I, A> as Model>::M
-  2298:21 o: <Peekable<I, A> as Model>::M
-  2298:39 n: <Peekable<I, A> as Model>::M
-  2302:27 o: <Peekable<I, A> as Model>::M
-  2307:9 o: <Peekable<I, A> as Model>::M
-  2308:9 b: <Peekable<I, A> as Model>::M
-  2309:9 item: <Option<A> as Model>::M
-  2310:9 a: <Peekable<I, A> as Model>::M
-  2311:9 w: @(..)
-  2312:9 s: @(..)
-  2317:18 self: Peekable<I, A>, held by `&mut`
-  2317:28 item: Option<A>
-  2330:42 self: Iter<Peekable<I, A>, A>, held by `&mut`
-  2330:52 f: F
-  2333:18 x: A
-  2345:28 self: Iter<Peekable<I, A>, A>, held by `&mut`
-  2345:34 expected: A, held by `&`
-  2348:18 x: A
-  2360:22 self: Iter<Peekable<I, A>, A>, held by `&mut`
-  2363:22 x: A, held by `&`
-  2367:13 item: Option<A>
-  2371:18 x: A, held by `&`
-  2378:46 self: Iter<I, (A, B)>
-  2379:17 l: C
-  2380:17 r: D
-  2381:17 it: I
-  2385:23 x: A
-  2385:26 y: B
-  2405:19 b: <Scan<I, A, F> as Model>::M
-  2405:37 item: <Option<A> as Model>::M
-  2405:63 a: <Scan<I, A, F> as Model>::M
-  2409:21 o: <Scan<I, A, F> as Model>::M
-  2409:39 n: <Scan<I, A, F> as Model>::M
-  2413:27 o: <Scan<I, A, F> as Model>::M
-  2418:9 o: <Scan<I, A, F> as Model>::M
-  2419:9 b: <Scan<I, A, F> as Model>::M
-  2420:9 item: <Option<A> as Model>::M
-  2421:9 a: <Scan<I, A, F> as Model>::M
-  2422:9 w: @(..)
-  2423:9 s: @(..)
-  2428:18 self: Scan<I, A, F>, held by `&mut`
-  2428:28 item: Option<A>
-  2434:18 x: A
-  2449:19 b: <Cycle<I, A> as Model>::M
-  2449:37 item: <Option<A> as Model>::M
-  2449:63 a: <Cycle<I, A> as Model>::M
-  2453:21 o: <Cycle<I, A> as Model>::M
-  2453:39 n: <Cycle<I, A> as Model>::M
-  2457:27 o: <Cycle<I, A> as Model>::M
-  2462:9 o: <Cycle<I, A> as Model>::M
-  2463:9 b: <Cycle<I, A> as Model>::M
-  2464:9 item: <Option<A> as Model>::M
-  2465:9 a: <Cycle<I, A> as Model>::M
-  2466:9 w: @(..)
-  2467:9 s: @(..)
-  2472:18 self: Cycle<I, A>, held by `&mut`
-  2472:28 item: Option<A>
-  2477:18 x: A
-  2496:19 b: <Flatten<I, A, B> as Model>::M
-  2496:37 item: <Option<B> as Model>::M
-  2496:63 a: <Flatten<I, A, B> as Model>::M
-  2500:21 o: <Flatten<I, A, B> as Model>::M
-  2500:39 n: <Flatten<I, A, B> as Model>::M
-  2504:27 o: <Flatten<I, A, B> as Model>::M
-  2509:9 o: <Flatten<I, A, B> as Model>::M
-  2510:9 b: <Flatten<I, A, B> as Model>::M
-  2511:9 item: <Option<B> as Model>::M
-  2512:9 a: <Flatten<I, A, B> as Model>::M
-  2513:9 w: @(..)
-  2514:9 s: @(..)
-  2519:18 self: Flatten<I, A, B>, held by `&mut`
-  2519:28 item: Option<B>
-  2525:22 mut_it: A
-  2526:29 it: A
-  2528:30 x: B
-  2537:26 it: A
-  2563:19 b: <FlatMap<I, A, F, J, B> as Model>::M
-  2563:37 item: <Option<B> as Model>::M
-  2563:63 a: <FlatMap<I, A, F, J, B> as Model>::M
-  2567:21 o: <FlatMap<I, A, F, J, B> as Model>::M
-  2567:39 n: <FlatMap<I, A, F, J, B> as Model>::M
-  2571:27 o: <FlatMap<I, A, F, J, B> as Model>::M
-  2576:9 o: <FlatMap<I, A, F, J, B> as Model>::M
-  2577:9 b: <FlatMap<I, A, F, J, B> as Model>::M
-  2578:9 item: <Option<B> as Model>::M
-  2579:9 a: <FlatMap<I, A, F, J, B> as Model>::M
-  2580:9 w: @(..)
-  2581:9 s: @(..)
-  2586:18 self: FlatMap<I, A, F, J, B>, held by `&mut`
-  2586:28 item: Option<B>
-  2592:22 value: J
-  2593:29 it: J
-  2595:30 x: B
-  2604:26 x: A
-  2622:19 b: <Copied<k, I, T> as Model>::M
-  2622:37 item: <Option<T> as Model>::M
-  2622:63 a: <Copied<k, I, T> as Model>::M
-  2626:21 o: <Copied<k, I, T> as Model>::M
-  2626:39 n: <Copied<k, I, T> as Model>::M
-  2630:27 o: <Copied<k, I, T> as Model>::M
-  2635:9 o: <Copied<k, I, T> as Model>::M
-  2636:9 b: <Copied<k, I, T> as Model>::M
-  2637:9 item: <Option<T> as Model>::M
-  2638:9 a: <Copied<k, I, T> as Model>::M
-  2639:9 w: @(..)
-  2640:9 s: @(..)
-  2645:18 self: Copied<k, I, T>, held by `&mut`
-  2645:28 item: Option<T>
-  2651:18 x: Ref<k, T>
-  2669:19 b: <Cloned<k, I, T> as Model>::M
-  2669:37 item: <Option<T> as Model>::M
-  2669:63 a: <Cloned<k, I, T> as Model>::M
-  2673:21 o: <Cloned<k, I, T> as Model>::M
-  2673:39 n: <Cloned<k, I, T> as Model>::M
-  2677:27 o: <Cloned<k, I, T> as Model>::M
-  2682:9 o: <Cloned<k, I, T> as Model>::M
-  2683:9 b: <Cloned<k, I, T> as Model>::M
-  2684:9 item: <Option<T> as Model>::M
-  2685:9 a: <Cloned<k, I, T> as Model>::M
-  2686:9 w: @(..)
-  2687:9 s: @(..)
-  2692:18 self: Cloned<k, I, T>, held by `&mut`
-  2692:28 item: Option<T>
-  2698:18 x: Ref<k, T>
-  2699:21 v: T, held by `&`
-  2707:19 self: Iter<I, Ref<k, T>>
-  2711:19 self: Iter<I, Ref<k, T>>
-  2753:19 b: <Once<A> as Model>::M
-  2753:37 item: <Option<A> as Model>::M
-  2753:63 a: <Once<A> as Model>::M
-  2757:21 o: <Once<A> as Model>::M
-  2757:39 n: <Once<A> as Model>::M
-  2761:27 o: <Once<A> as Model>::M
-  2766:9 o: <Once<A> as Model>::M
-  2767:9 b: <Once<A> as Model>::M
-  2768:9 item: <Option<A> as Model>::M
-  2769:9 a: <Once<A> as Model>::M
-  2770:9 w: @(..)
-  2771:9 s: @(..)
-  2776:18 self: Once<A>, held by `&mut`
-  2776:28 item: Option<A>
-  2793:19 b: <Repeat<A> as Model>::M
-  2793:37 item: <Option<A> as Model>::M
-  2793:63 a: <Repeat<A> as Model>::M
-  2797:21 o: <Repeat<A> as Model>::M
-  2797:39 n: <Repeat<A> as Model>::M
-  2801:27 o: <Repeat<A> as Model>::M
-  2806:9 o: <Repeat<A> as Model>::M
-  2807:9 b: <Repeat<A> as Model>::M
-  2808:9 item: <Option<A> as Model>::M
-  2809:9 a: <Repeat<A> as Model>::M
-  2810:9 w: @(..)
-  2811:9 s: @(..)
-  2816:18 self: Repeat<A>, held by `&mut`
-  2816:28 item: Option<A>
-  2834:19 b: <Successors<A, F> as Model>::M
-  2834:37 item: <Option<A> as Model>::M
-  2834:63 a: <Successors<A, F> as Model>::M
-  2838:21 o: <Successors<A, F> as Model>::M
-  2838:39 n: <Successors<A, F> as Model>::M
-  2842:27 o: <Successors<A, F> as Model>::M
-  2847:9 o: <Successors<A, F> as Model>::M
-  2848:9 b: <Successors<A, F> as Model>::M
-  2849:9 item: <Option<A> as Model>::M
-  2850:9 a: <Successors<A, F> as Model>::M
-  2851:9 w: @(..)
-  2852:9 s: @(..)
-  2857:18 self: Successors<A, F>, held by `&mut`
-  2857:28 item: Option<A>
-  2863:18 x: A
-  2880:19 b: <FromFn<A, F> as Model>::M
-  2880:37 item: <Option<A> as Model>::M
-  2880:63 a: <FromFn<A, F> as Model>::M
-  2884:21 o: <FromFn<A, F> as Model>::M
-  2884:39 n: <FromFn<A, F> as Model>::M
-  2888:27 o: <FromFn<A, F> as Model>::M
-  2893:9 o: <FromFn<A, F> as Model>::M
-  2894:9 b: <FromFn<A, F> as Model>::M
-  2895:9 item: <Option<A> as Model>::M
-  2896:9 a: <FromFn<A, F> as Model>::M
-  2897:9 w: @(..)
-  2898:9 s: @(..)
-  2903:18 self: FromFn<A, F>, held by `&mut`
-  2903:28 item: Option<A>
-  2920:19 b: <RepeatWith<A, F> as Model>::M
-  2920:37 item: <Option<A> as Model>::M
-  2920:63 a: <RepeatWith<A, F> as Model>::M
-  2924:21 o: <RepeatWith<A, F> as Model>::M
-  2924:39 n: <RepeatWith<A, F> as Model>::M
-  2928:27 o: <RepeatWith<A, F> as Model>::M
-  2933:9 o: <RepeatWith<A, F> as Model>::M
-  2934:9 b: <RepeatWith<A, F> as Model>::M
-  2935:9 item: <Option<A> as Model>::M
-  2936:9 a: <RepeatWith<A, F> as Model>::M
-  2937:9 w: @(..)
-  2938:9 s: @(..)
-  2943:18 self: RepeatWith<A, F>, held by `&mut`
-  2943:28 item: Option<A>
+  1329:17 best_key: <F as Mapper<A>>::Output
+  1333:22 x: A
+  1334:25 key: <F as Mapper<A>>::Output
+  1344:43 self: Iter<I, A>
+  1344:53 f: F
+  1348:17 it: I
+  1349:17 prev: <F as Mapper<A>>::Output
+  1351:18 x: A
+  1356:22 x: A
+  1357:25 key: <F as Mapper<A>>::Output
+  1367:34 self: Iter<I, A>
+  1368:17 out: C
+  1369:17 it: I
+  1373:22 x: A
+  1380:53 self: Iter<I, A>
+  1380:63 f: F
+  1381:17 yes: C
+  1382:17 no: C
+  1383:17 it: I
+  1387:22 x: A
+  1398:46 self: Iter<I, A>, held by `&mut`
+  1398:56 f: F
+  1405:22 x: A
+  1406:25 stop: <F as TryVisit<A>>::Output
+  1413:38 self: Iter<I, A>
+  1413:44 initial: S
+  1413:56 f: F
+  1420:18 self: Iter<I, A>
+  1421:13 original: I
+  1425:20 self: Iter<I, A>
+  1431:24 self: Iter<I, A>, held by `&mut`
+  1435:44 self: Iter<I, A>, held by `&mut`
+  1435:54 f: F
+  1442:22 x: A
+  1451:35 self: Iter<I, A>
+  1451:41 f: F
+  1467:19 self: Map<I, F, A, B>, held by `&`
+  1475:19 b: <Map<I, F, A, B> as Model>::M
+  1475:37 item: <Option<B> as Model>::M
+  1475:63 a: <Map<I, F, A, B> as Model>::M
+  1479:21 o: <Map<I, F, A, B> as Model>::M
+  1479:39 n: <Map<I, F, A, B> as Model>::M
+  1483:27 o: <Map<I, F, A, B> as Model>::M
+  1488:9 o: <Map<I, F, A, B> as Model>::M
+  1489:9 b: <Map<I, F, A, B> as Model>::M
+  1490:9 item: <Option<B> as Model>::M
+  1491:9 a: <Map<I, F, A, B> as Model>::M
+  1492:9 w: @(..)
+  1493:9 s: @(..)
+  1498:18 self: Map<I, F, A, B>, held by `&mut`
+  1498:28 item: Option<B>
+  1504:18 x: A
+  1514:19 self: Iter<I, A>, held by `&`
+  1522:19 b: <Iter<I, A> as Model>::M
+  1522:37 item: <Option<A> as Model>::M
+  1522:63 a: <Iter<I, A> as Model>::M
+  1526:21 o: <Iter<I, A> as Model>::M
+  1526:39 n: <Iter<I, A> as Model>::M
+  1530:27 o: <Iter<I, A> as Model>::M
+  1535:9 o: <Iter<I, A> as Model>::M
+  1536:9 b: <Iter<I, A> as Model>::M
+  1537:9 item: <Option<A> as Model>::M
+  1538:9 a: <Iter<I, A> as Model>::M
+  1539:9 w: @(..)
+  1540:9 s: @(..)
+  1545:18 self: Iter<I, A>, held by `&mut`
+  1545:28 item: Option<A>
+  1584:18 self: Iter<I, A>
+  1595:19 self: Take<I, A>, held by `&`
+  1603:19 b: <Take<I, A> as Model>::M
+  1603:37 item: <Option<A> as Model>::M
+  1603:63 a: <Take<I, A> as Model>::M
+  1607:21 o: <Take<I, A> as Model>::M
+  1607:39 n: <Take<I, A> as Model>::M
+  1611:27 o: <Take<I, A> as Model>::M
+  1616:9 o: <Take<I, A> as Model>::M
+  1617:9 b: <Take<I, A> as Model>::M
+  1618:9 item: <Option<A> as Model>::M
+  1619:9 a: <Take<I, A> as Model>::M
+  1620:9 w: @(..)
+  1621:9 s: @(..)
+  1626:18 self: Take<I, A>, held by `&mut`
+  1626:28 item: Option<A>
+  1644:19 self: Skip<I, A>, held by `&`
+  1645:14 low: usize
+  1645:19 high: Option<usize>
+  1646:13 upper: Option<usize>
+  1648:18 n: usize
+  1657:19 b: <Skip<I, A> as Model>::M
+  1657:37 item: <Option<A> as Model>::M
+  1657:63 a: <Skip<I, A> as Model>::M
+  1661:21 o: <Skip<I, A> as Model>::M
+  1661:39 n: <Skip<I, A> as Model>::M
+  1665:27 o: <Skip<I, A> as Model>::M
+  1670:9 o: <Skip<I, A> as Model>::M
+  1671:9 b: <Skip<I, A> as Model>::M
+  1672:9 item: <Option<A> as Model>::M
+  1673:9 a: <Skip<I, A> as Model>::M
+  1674:9 w: @(..)
+  1675:9 s: @(..)
+  1680:18 self: Skip<I, A>, held by `&mut`
+  1680:28 item: Option<A>
+  1706:19 self: Fuse<I, A>, held by `&`
+  1718:19 b: <Fuse<I, A> as Model>::M
+  1718:37 item: <Option<A> as Model>::M
+  1718:63 a: <Fuse<I, A> as Model>::M
+  1722:21 o: <Fuse<I, A> as Model>::M
+  1722:39 n: <Fuse<I, A> as Model>::M
+  1726:27 o: <Fuse<I, A> as Model>::M
+  1731:9 o: <Fuse<I, A> as Model>::M
+  1732:9 b: <Fuse<I, A> as Model>::M
+  1733:9 item: <Option<A> as Model>::M
+  1734:9 a: <Fuse<I, A> as Model>::M
+  1735:9 w: @(..)
+  1736:9 s: @(..)
+  1741:18 self: Fuse<I, A>, held by `&mut`
+  1741:28 item: Option<A>
+  1753:18 x: A
+  1764:19 self: Filter<I, A, F>, held by `&`
+  1765:17 high: Option<usize>
+  1773:19 b: <Filter<I, A, F> as Model>::M
+  1773:37 item: <Option<A> as Model>::M
+  1773:63 a: <Filter<I, A, F> as Model>::M
+  1777:21 o: <Filter<I, A, F> as Model>::M
+  1777:39 n: <Filter<I, A, F> as Model>::M
+  1781:27 o: <Filter<I, A, F> as Model>::M
+  1786:9 o: <Filter<I, A, F> as Model>::M
+  1787:9 b: <Filter<I, A, F> as Model>::M
+  1788:9 item: <Option<A> as Model>::M
+  1789:9 a: <Filter<I, A, F> as Model>::M
+  1790:9 w: @(..)
+  1791:9 s: @(..)
+  1796:18 self: Filter<I, A, F>, held by `&mut`
+  1796:28 item: Option<A>
+  1803:22 x: A
+  1831:19 self: FilterMap<I, A, F, B>, held by `&`
+  1832:17 high: Option<usize>
+  1840:19 b: <FilterMap<I, A, F, B> as Model>::M
+  1840:37 item: <Option<B> as Model>::M
+  1840:63 a: <FilterMap<I, A, F, B> as Model>::M
+  1844:21 o: <FilterMap<I, A, F, B> as Model>::M
+  1844:39 n: <FilterMap<I, A, F, B> as Model>::M
+  1848:27 o: <FilterMap<I, A, F, B> as Model>::M
+  1853:9 o: <FilterMap<I, A, F, B> as Model>::M
+  1854:9 b: <FilterMap<I, A, F, B> as Model>::M
+  1855:9 item: <Option<B> as Model>::M
+  1856:9 a: <FilterMap<I, A, F, B> as Model>::M
+  1857:9 w: @(..)
+  1858:9 s: @(..)
+  1863:18 self: FilterMap<I, A, F, B>, held by `&mut`
+  1863:28 item: Option<B>
+  1870:22 x: A
+  1872:30 y: B
+  1887:19 self: MapWhile<I, A, F, B>, held by `&`
+  1888:17 high: Option<usize>
+  1896:19 b: <MapWhile<I, A, F, B> as Model>::M
+  1896:37 item: <Option<B> as Model>::M
+  1896:63 a: <MapWhile<I, A, F, B> as Model>::M
+  1900:21 o: <MapWhile<I, A, F, B> as Model>::M
+  1900:39 n: <MapWhile<I, A, F, B> as Model>::M
+  1904:27 o: <MapWhile<I, A, F, B> as Model>::M
+  1909:9 o: <MapWhile<I, A, F, B> as Model>::M
+  1910:9 b: <MapWhile<I, A, F, B> as Model>::M
+  1911:9 item: <Option<B> as Model>::M
+  1912:9 a: <MapWhile<I, A, F, B> as Model>::M
+  1913:9 w: @(..)
+  1914:9 s: @(..)
+  1919:18 self: MapWhile<I, A, F, B>, held by `&mut`
+  1919:28 item: Option<B>
+  1925:18 x: A
+  1937:19 self: TakeWhile<I, A, F>, held by `&`
+  1941:17 high: Option<usize>
+  1949:19 b: <TakeWhile<I, A, F> as Model>::M
+  1949:37 item: <Option<A> as Model>::M
+  1949:63 a: <TakeWhile<I, A, F> as Model>::M
+  1953:21 o: <TakeWhile<I, A, F> as Model>::M
+  1953:39 n: <TakeWhile<I, A, F> as Model>::M
+  1957:27 o: <TakeWhile<I, A, F> as Model>::M
+  1962:9 o: <TakeWhile<I, A, F> as Model>::M
+  1963:9 b: <TakeWhile<I, A, F> as Model>::M
+  1964:9 item: <Option<A> as Model>::M
+  1965:9 a: <TakeWhile<I, A, F> as Model>::M
+  1966:9 w: @(..)
+  1967:9 s: @(..)
+  1972:18 self: TakeWhile<I, A, F>, held by `&mut`
+  1972:28 item: Option<A>
+  1981:18 x: A
+  2000:19 self: SkipWhile<I, A, F>, held by `&`
+  2001:17 high: Option<usize>
+  2009:19 b: <SkipWhile<I, A, F> as Model>::M
+  2009:37 item: <Option<A> as Model>::M
+  2009:63 a: <SkipWhile<I, A, F> as Model>::M
+  2013:21 o: <SkipWhile<I, A, F> as Model>::M
+  2013:39 n: <SkipWhile<I, A, F> as Model>::M
+  2017:27 o: <SkipWhile<I, A, F> as Model>::M
+  2022:9 o: <SkipWhile<I, A, F> as Model>::M
+  2023:9 b: <SkipWhile<I, A, F> as Model>::M
+  2024:9 item: <Option<A> as Model>::M
+  2025:9 a: <SkipWhile<I, A, F> as Model>::M
+  2026:9 w: @(..)
+  2027:9 s: @(..)
+  2032:18 self: SkipWhile<I, A, F>, held by `&mut`
+  2032:28 item: Option<A>
+  2042:22 x: A
+  2059:19 self: Inspect<I, A, F>, held by `&`
+  2067:19 b: <Inspect<I, A, F> as Model>::M
+  2067:37 item: <Option<A> as Model>::M
+  2067:63 a: <Inspect<I, A, F> as Model>::M
+  2071:21 o: <Inspect<I, A, F> as Model>::M
+  2071:39 n: <Inspect<I, A, F> as Model>::M
+  2075:27 o: <Inspect<I, A, F> as Model>::M
+  2080:9 o: <Inspect<I, A, F> as Model>::M
+  2081:9 b: <Inspect<I, A, F> as Model>::M
+  2082:9 item: <Option<A> as Model>::M
+  2083:9 a: <Inspect<I, A, F> as Model>::M
+  2084:9 w: @(..)
+  2085:9 s: @(..)
+  2090:18 self: Inspect<I, A, F>, held by `&mut`
+  2090:28 item: Option<A>
+  2096:18 x: A
+  2111:19 self: StepBy<I, A>, held by `&`
+  2112:14 low: usize
+  2112:19 high: Option<usize>
+  2113:13 upper: Option<usize>
+  2115:18 n: usize
+  2124:19 b: <StepBy<I, A> as Model>::M
+  2124:37 item: <Option<A> as Model>::M
+  2124:63 a: <StepBy<I, A> as Model>::M
+  2128:21 o: <StepBy<I, A> as Model>::M
+  2128:39 n: <StepBy<I, A> as Model>::M
+  2132:27 o: <StepBy<I, A> as Model>::M
+  2137:9 o: <StepBy<I, A> as Model>::M
+  2138:9 b: <StepBy<I, A> as Model>::M
+  2139:9 item: <Option<A> as Model>::M
+  2140:9 a: <StepBy<I, A> as Model>::M
+  2141:9 w: @(..)
+  2142:9 s: @(..)
+  2147:18 self: StepBy<I, A>, held by `&mut`
+  2147:28 item: Option<A>
+  2155:17 n: usize
+  2169:26 x: A, held by `&`
+  2182:22 self: Self, held by `&mut`
+  2182:28 index: usize
+  2183:17 n: usize
+  2196:51 self: Self, held by `&mut`
+  2196:57 initial: B
+  2196:73 f: F
+  2199:17 acc: B
+  2203:22 x: A
+  2205:29 stop: <F as TryCombine<A, B>>::Output
+  2206:28 y: B
+  2215:39 self: Self
+  2215:45 initial: B
+  2215:57 f: F
+  2219:36 self: Self, held by `&mut`
+  2219:46 f: F
+  2223:22 x: A
+  2240:19 self: Chain<I, A, J>, held by `&`
+  2251:19 b: <Chain<I, A, J> as Model>::M
+  2251:37 item: <Option<A> as Model>::M
+  2251:63 a: <Chain<I, A, J> as Model>::M
+  2255:21 o: <Chain<I, A, J> as Model>::M
+  2255:39 n: <Chain<I, A, J> as Model>::M
+  2259:27 o: <Chain<I, A, J> as Model>::M
+  2264:9 o: <Chain<I, A, J> as Model>::M
+  2265:9 b: <Chain<I, A, J> as Model>::M
+  2266:9 item: <Option<A> as Model>::M
+  2267:9 a: <Chain<I, A, J> as Model>::M
+  2268:9 w: @(..)
+  2269:9 s: @(..)
+  2274:18 self: Chain<I, A, J>, held by `&mut`
+  2274:28 item: Option<A>
+  2280:22 x: A
+  2297:14 self: TuplePair, held by `&`
+  2297:20 x: A
+  2297:26 y: B
+  2316:19 self: Zip<I, A, J, B, C, F>, held by `&`
+  2324:19 b: <Zip<I, A, J, B, C, F> as Model>::M
+  2324:37 item: <Option<C> as Model>::M
+  2324:63 a: <Zip<I, A, J, B, C, F> as Model>::M
+  2328:21 o: <Zip<I, A, J, B, C, F> as Model>::M
+  2328:39 n: <Zip<I, A, J, B, C, F> as Model>::M
+  2332:27 o: <Zip<I, A, J, B, C, F> as Model>::M
+  2337:9 o: <Zip<I, A, J, B, C, F> as Model>::M
+  2338:9 b: <Zip<I, A, J, B, C, F> as Model>::M
+  2339:9 item: <Option<C> as Model>::M
+  2340:9 a: <Zip<I, A, J, B, C, F> as Model>::M
+  2341:9 w: @(..)
+  2342:9 s: @(..)
+  2347:18 self: Zip<I, A, J, B, C, F>, held by `&mut`
+  2347:28 item: Option<C>
+  2353:18 x: A
+  2354:22 y: B
+  2366:19 self: Rev<I, A>, held by `&`
+  2374:19 b: <Rev<I, A> as Model>::M
+  2374:37 item: <Option<A> as Model>::M
+  2374:63 a: <Rev<I, A> as Model>::M
+  2378:21 o: <Rev<I, A> as Model>::M
+  2378:39 n: <Rev<I, A> as Model>::M
+  2382:27 o: <Rev<I, A> as Model>::M
+  2387:9 o: <Rev<I, A> as Model>::M
+  2388:9 b: <Rev<I, A> as Model>::M
+  2389:9 item: <Option<A> as Model>::M
+  2390:9 a: <Rev<I, A> as Model>::M
+  2391:9 w: @(..)
+  2392:9 s: @(..)
+  2397:18 self: Rev<I, A>, held by `&mut`
+  2397:28 item: Option<A>
+  2405:14 index: usize
+  2416:19 self: Enumerate<I, A, C, F>, held by `&`
+  2424:19 b: <Enumerate<I, A, C, F> as Model>::M
+  2424:37 item: <Option<C> as Model>::M
+  2424:63 a: <Enumerate<I, A, C, F> as Model>::M
+  2428:21 o: <Enumerate<I, A, C, F> as Model>::M
+  2428:39 n: <Enumerate<I, A, C, F> as Model>::M
+  2432:27 o: <Enumerate<I, A, C, F> as Model>::M
+  2437:9 o: <Enumerate<I, A, C, F> as Model>::M
+  2438:9 b: <Enumerate<I, A, C, F> as Model>::M
+  2439:9 item: <Option<C> as Model>::M
+  2440:9 a: <Enumerate<I, A, C, F> as Model>::M
+  2441:9 w: @(..)
+  2442:9 s: @(..)
+  2447:18 self: Enumerate<I, A, C, F>, held by `&mut`
+  2447:28 item: Option<C>
+  2453:18 x: A
+  2454:21 i: usize
+  2469:19 self: Peekable<I, A>, held by `&`
+  2483:19 b: <Peekable<I, A> as Model>::M
+  2483:37 item: <Option<A> as Model>::M
+  2483:63 a: <Peekable<I, A> as Model>::M
+  2487:21 o: <Peekable<I, A> as Model>::M
+  2487:39 n: <Peekable<I, A> as Model>::M
+  2491:27 o: <Peekable<I, A> as Model>::M
+  2496:9 o: <Peekable<I, A> as Model>::M
+  2497:9 b: <Peekable<I, A> as Model>::M
+  2498:9 item: <Option<A> as Model>::M
+  2499:9 a: <Peekable<I, A> as Model>::M
+  2500:9 w: @(..)
+  2501:9 s: @(..)
+  2506:18 self: Peekable<I, A>, held by `&mut`
+  2506:28 item: Option<A>
+  2519:42 self: Iter<Peekable<I, A>, A>, held by `&mut`
+  2519:52 f: F
+  2522:18 x: A
+  2534:28 self: Iter<Peekable<I, A>, A>, held by `&mut`
+  2534:34 expected: A, held by `&`
+  2537:18 x: A
+  2549:22 self: Iter<Peekable<I, A>, A>, held by `&mut`
+  2552:22 x: A, held by `&`
+  2556:13 item: Option<A>
+  2560:18 x: A, held by `&`
+  2567:46 self: Iter<I, (A, B)>
+  2568:17 l: C
+  2569:17 r: D
+  2570:17 it: I
+  2574:23 x: A
+  2574:26 y: B
+  2596:19 self: Scan<I, A, F, S, B>, held by `&`
+  2597:17 high: Option<usize>
+  2605:19 b: <Scan<I, A, F, S, B> as Model>::M
+  2605:37 item: <Option<B> as Model>::M
+  2605:63 a: <Scan<I, A, F, S, B> as Model>::M
+  2609:21 o: <Scan<I, A, F, S, B> as Model>::M
+  2609:39 n: <Scan<I, A, F, S, B> as Model>::M
+  2613:27 o: <Scan<I, A, F, S, B> as Model>::M
+  2618:9 o: <Scan<I, A, F, S, B> as Model>::M
+  2619:9 b: <Scan<I, A, F, S, B> as Model>::M
+  2620:9 item: <Option<B> as Model>::M
+  2621:9 a: <Scan<I, A, F, S, B> as Model>::M
+  2622:9 w: @(..)
+  2623:9 s: @(..)
+  2628:18 self: Scan<I, A, F, S, B>, held by `&mut`
+  2628:28 item: Option<B>
+  2634:18 x: A
+  2649:19 b: <Cycle<I, A> as Model>::M
+  2649:37 item: <Option<A> as Model>::M
+  2649:63 a: <Cycle<I, A> as Model>::M
+  2653:21 o: <Cycle<I, A> as Model>::M
+  2653:39 n: <Cycle<I, A> as Model>::M
+  2657:27 o: <Cycle<I, A> as Model>::M
+  2662:9 o: <Cycle<I, A> as Model>::M
+  2663:9 b: <Cycle<I, A> as Model>::M
+  2664:9 item: <Option<A> as Model>::M
+  2665:9 a: <Cycle<I, A> as Model>::M
+  2666:9 w: @(..)
+  2667:9 s: @(..)
+  2672:18 self: Cycle<I, A>, held by `&mut`
+  2672:28 item: Option<A>
+  2677:18 x: A
+  2696:19 b: <Flatten<I, A, B> as Model>::M
+  2696:37 item: <Option<B> as Model>::M
+  2696:63 a: <Flatten<I, A, B> as Model>::M
+  2700:21 o: <Flatten<I, A, B> as Model>::M
+  2700:39 n: <Flatten<I, A, B> as Model>::M
+  2704:27 o: <Flatten<I, A, B> as Model>::M
+  2709:9 o: <Flatten<I, A, B> as Model>::M
+  2710:9 b: <Flatten<I, A, B> as Model>::M
+  2711:9 item: <Option<B> as Model>::M
+  2712:9 a: <Flatten<I, A, B> as Model>::M
+  2713:9 w: @(..)
+  2714:9 s: @(..)
+  2719:18 self: Flatten<I, A, B>, held by `&mut`
+  2719:28 item: Option<B>
+  2725:22 mut_it: A
+  2726:29 it: A
+  2728:30 x: B
+  2737:26 it: A
+  2763:19 b: <FlatMap<I, A, F, J, B> as Model>::M
+  2763:37 item: <Option<B> as Model>::M
+  2763:63 a: <FlatMap<I, A, F, J, B> as Model>::M
+  2767:21 o: <FlatMap<I, A, F, J, B> as Model>::M
+  2767:39 n: <FlatMap<I, A, F, J, B> as Model>::M
+  2771:27 o: <FlatMap<I, A, F, J, B> as Model>::M
+  2776:9 o: <FlatMap<I, A, F, J, B> as Model>::M
+  2777:9 b: <FlatMap<I, A, F, J, B> as Model>::M
+  2778:9 item: <Option<B> as Model>::M
+  2779:9 a: <FlatMap<I, A, F, J, B> as Model>::M
+  2780:9 w: @(..)
+  2781:9 s: @(..)
+  2786:18 self: FlatMap<I, A, F, J, B>, held by `&mut`
+  2786:28 item: Option<B>
+  2792:22 value: J
+  2793:29 it: J
+  2795:30 x: B
+  2804:26 x: A
+  2818:19 self: Copied<k, I, T>, held by `&`
+  2826:19 b: <Copied<k, I, T> as Model>::M
+  2826:37 item: <Option<T> as Model>::M
+  2826:63 a: <Copied<k, I, T> as Model>::M
+  2830:21 o: <Copied<k, I, T> as Model>::M
+  2830:39 n: <Copied<k, I, T> as Model>::M
+  2834:27 o: <Copied<k, I, T> as Model>::M
+  2839:9 o: <Copied<k, I, T> as Model>::M
+  2840:9 b: <Copied<k, I, T> as Model>::M
+  2841:9 item: <Option<T> as Model>::M
+  2842:9 a: <Copied<k, I, T> as Model>::M
+  2843:9 w: @(..)
+  2844:9 s: @(..)
+  2849:18 self: Copied<k, I, T>, held by `&mut`
+  2849:28 item: Option<T>
+  2855:18 x: Ref<k, T>
+  2869:19 self: Cloned<k, I, T>, held by `&`
+  2877:19 b: <Cloned<k, I, T> as Model>::M
+  2877:37 item: <Option<T> as Model>::M
+  2877:63 a: <Cloned<k, I, T> as Model>::M
+  2881:21 o: <Cloned<k, I, T> as Model>::M
+  2881:39 n: <Cloned<k, I, T> as Model>::M
+  2885:27 o: <Cloned<k, I, T> as Model>::M
+  2890:9 o: <Cloned<k, I, T> as Model>::M
+  2891:9 b: <Cloned<k, I, T> as Model>::M
+  2892:9 item: <Option<T> as Model>::M
+  2893:9 a: <Cloned<k, I, T> as Model>::M
+  2894:9 w: @(..)
+  2895:9 s: @(..)
+  2900:18 self: Cloned<k, I, T>, held by `&mut`
+  2900:28 item: Option<T>
+  2906:18 x: Ref<k, T>
+  2907:21 v: T, held by `&`
+  2915:19 self: Iter<I, Ref<k, T>>
+  2919:19 self: Iter<I, Ref<k, T>>
+  2955:18 self: Self, held by `&`
+  2965:19 self: Once<A>, held by `&`
+  2973:19 b: <Once<A> as Model>::M
+  2973:37 item: <Option<A> as Model>::M
+  2973:63 a: <Once<A> as Model>::M
+  2977:21 o: <Once<A> as Model>::M
+  2977:39 n: <Once<A> as Model>::M
+  2981:27 o: <Once<A> as Model>::M
+  2986:9 o: <Once<A> as Model>::M
+  2987:9 b: <Once<A> as Model>::M
+  2988:9 item: <Option<A> as Model>::M
+  2989:9 a: <Once<A> as Model>::M
+  2990:9 w: @(..)
+  2991:9 s: @(..)
+  2996:18 self: Once<A>, held by `&mut`
+  2996:28 item: Option<A>
+  3009:19 self: Repeat<A>, held by `&`
+  3017:19 b: <Repeat<A> as Model>::M
+  3017:37 item: <Option<A> as Model>::M
+  3017:63 a: <Repeat<A> as Model>::M
+  3021:21 o: <Repeat<A> as Model>::M
+  3021:39 n: <Repeat<A> as Model>::M
+  3025:27 o: <Repeat<A> as Model>::M
+  3030:9 o: <Repeat<A> as Model>::M
+  3031:9 b: <Repeat<A> as Model>::M
+  3032:9 item: <Option<A> as Model>::M
+  3033:9 a: <Repeat<A> as Model>::M
+  3034:9 w: @(..)
+  3035:9 s: @(..)
+  3040:18 self: Repeat<A>, held by `&mut`
+  3040:28 item: Option<A>
+  3058:19 b: <Successors<A, F> as Model>::M
+  3058:37 item: <Option<A> as Model>::M
+  3058:63 a: <Successors<A, F> as Model>::M
+  3062:21 o: <Successors<A, F> as Model>::M
+  3062:39 n: <Successors<A, F> as Model>::M
+  3066:27 o: <Successors<A, F> as Model>::M
+  3071:9 o: <Successors<A, F> as Model>::M
+  3072:9 b: <Successors<A, F> as Model>::M
+  3073:9 item: <Option<A> as Model>::M
+  3074:9 a: <Successors<A, F> as Model>::M
+  3075:9 w: @(..)
+  3076:9 s: @(..)
+  3081:18 self: Successors<A, F>, held by `&mut`
+  3081:28 item: Option<A>
+  3087:18 x: A
+  3104:19 b: <FromFn<A, F> as Model>::M
+  3104:37 item: <Option<A> as Model>::M
+  3104:63 a: <FromFn<A, F> as Model>::M
+  3108:21 o: <FromFn<A, F> as Model>::M
+  3108:39 n: <FromFn<A, F> as Model>::M
+  3112:27 o: <FromFn<A, F> as Model>::M
+  3117:9 o: <FromFn<A, F> as Model>::M
+  3118:9 b: <FromFn<A, F> as Model>::M
+  3119:9 item: <Option<A> as Model>::M
+  3120:9 a: <FromFn<A, F> as Model>::M
+  3121:9 w: @(..)
+  3122:9 s: @(..)
+  3127:18 self: FromFn<A, F>, held by `&mut`
+  3127:28 item: Option<A>
+  3140:19 self: RepeatWith<A, F>, held by `&`
+  3148:19 b: <RepeatWith<A, F> as Model>::M
+  3148:37 item: <Option<A> as Model>::M
+  3148:63 a: <RepeatWith<A, F> as Model>::M
+  3152:21 o: <RepeatWith<A, F> as Model>::M
+  3152:39 n: <RepeatWith<A, F> as Model>::M
+  3156:27 o: <RepeatWith<A, F> as Model>::M
+  3161:9 o: <RepeatWith<A, F> as Model>::M
+  3162:9 b: <RepeatWith<A, F> as Model>::M
+  3163:9 item: <Option<A> as Model>::M
+  3164:9 a: <RepeatWith<A, F> as Model>::M
+  3165:9 w: @(..)
+  3166:9 s: @(..)
+  3171:18 self: RepeatWith<A, F>, held by `&mut`
+  3171:28 item: Option<A>
+  3180:5 first: I
+  3181:5 second: J
+  3186:15 n: usize
+  3190:12 a: usize
+  3190:22 b: usize
+  3198:14 a: (usize, Option<usize>)
+  3198:41 b: (usize, Option<usize>)
+  3199:9 lower: usize
+  3200:9 upper: Option<usize>
+  3202:14 x: usize
+  3204:18 y: usize
+  3210:14 a: (usize, Option<usize>)
+  3210:41 b: (usize, Option<usize>)
+  3211:9 lower: usize
+  3212:9 upper: Option<usize>
+  3214:14 x: usize
+  3216:18 y: usize
+  3217:22 sum: usize
+  3217:27 overflow: bool
+  3249:13 self: Iter<I, A>, held by `&`
+  3257:13 self: Take<I, A>, held by `&`
+  3265:13 self: Skip<I, A>, held by `&`
+  3271:13 self: Fuse<I, A>, held by `&`
+  3283:13 self: Map<I, F, A, B>, held by `&`
+  3291:13 self: Inspect<I, A, F>, held by `&`
+  3299:13 self: Enumerate<I, A, C, F>, held by `&`
+  3307:13 self: Peekable<I, A>, held by `&`
+  3321:13 self: Rev<I, A>, held by `&`
+  3337:13 self: Zip<I, A, J, B, C, F>, held by `&`
+  3343:13 self: Once<A>, held by `&`
+  3353:17 self: Iter<I, A>, held by `&`
+  3359:17 self: Rev<I, A>, held by `&`
+  3365:17 self: Take<I, A>, held by `&`
+  3371:17 self: Skip<I, A>, held by `&`
+  3377:17 self: Fuse<I, A>, held by `&`
+  3383:17 self: StepBy<I, A>, held by `&`
+  3389:17 self: Repeat<A>, held by `&`
+  3395:23 self: Iter<I, A>, held by `&mut`
+  3401:23 self: Once<A>, held by `&mut`
+  3407:23 self: Repeat<A>, held by `&mut`
+  3413:23 self: Rev<I, A>, held by `&mut`
+  3419:23 self: Take<I, A>, held by `&mut`
+  3423:17 n: usize
+  3437:23 self: Skip<I, A>, held by `&mut`
+  3447:23 self: Fuse<I, A>, held by `&mut`
+  3451:13 x: Option<A>
+  3458:23 self: Chain<I, A, J>, held by `&mut`
+  3460:18 x: A
+  3471:23 self: Enumerate<I, A, C, F>, held by `&mut`
+  3473:18 x: A
+  3480:23 self: Map<I, F, A, B>, held by `&mut`
+  3483:18 x: A
+  3489:23 self: Filter<I, A, F>, held by `&mut`
+  3493:22 x: A
+  3504:23 self: FilterMap<I, A, F, B>, held by `&mut`
+  3508:22 x: A
+  3510:30 y: B
+  3520:23 self: Inspect<I, A, F>, held by `&mut`
+  3523:18 x: A
+  3539:23 self: Zip<I, A, J, B, C, F>, held by `&mut`
+  3540:17 a: usize
+  3541:17 b: usize
+  3552:18 x: A
+  3553:22 y: B
+  3568:15 value: B
+  3572:15 self: Option<B>
+  3574:18 x: B
+  3581:15 value: B
+  3585:15 self: Result<B, E>
+  3587:16 x: B
+  3588:17 e: E
+  3600:13 self: bool
+  3604:17 self: bool
+  3610:13 self: Ordering
+  3617:17 self: Ordering
+  3625:32 value: B
+  3629:14 x: usize
+  3629:24 y: usize
+  3630:10 sum: usize
+  3630:15 overflow: bool
+  3638:14 x: usize
+  3638:24 y: usize
+  3646:15 n: usize
+  3646:25 skip: usize
+  3646:38 first: bool
+  3647:9 step: usize
+  3659:13 self: StepBy<I, A>, held by `&`
+  3665:23 self: StepBy<I, A>, held by `&mut`
+  3666:13 n: usize
+  3667:13 step: usize
+  3671:13 end: usize
+  3676:17 tail: usize
+  3686:23 self: Peekable<I, A>, held by `&mut`
+  3694:18 x: A
+  3704:23 self: RepeatWith<A, F>, held by `&mut`
+  3712:13 self: Copied<k, I, T>, held by `&`
+  3718:17 self: Copied<k, I, T>, held by `&`
+  3726:13 self: Cloned<k, I, T>, held by `&`
+  3732:17 self: Cloned<k, I, T>, held by `&`
+  3744:17 self: Map<I, F, A, B>, held by `&`
+  3750:17 self: Filter<I, A, F>, held by `&`
+  3756:17 self: FilterMap<I, A, F, B>, held by `&`
+  3762:17 self: MapWhile<I, A, F, B>, held by `&`
+  3768:17 self: TakeWhile<I, A, F>, held by `&`
+  3774:17 self: SkipWhile<I, A, F>, held by `&`
+  3784:17 self: Inspect<I, A, F>, held by `&`
+  3790:17 self: Enumerate<I, A, C, F>, held by `&`
+  3796:17 self: Chain<I, A, J>, held by `&`
+  3806:17 self: Zip<I, A, J, B, C, F>, held by `&`
+  3820:19 self: FiniteRepeat<I, A>, held by `&`
+  3828:19 b: <FiniteRepeat<I, A> as Model>::M
+  3828:37 item: <Option<A> as Model>::M
+  3828:63 a: <FiniteRepeat<I, A> as Model>::M
+  3832:21 o: <FiniteRepeat<I, A> as Model>::M
+  3832:39 n: <FiniteRepeat<I, A> as Model>::M
+  3836:27 o: <FiniteRepeat<I, A> as Model>::M
+  3841:9 o: <FiniteRepeat<I, A> as Model>::M
+  3842:9 b: <FiniteRepeat<I, A> as Model>::M
+  3843:9 item: <Option<A> as Model>::M
+  3844:9 a: <FiniteRepeat<I, A> as Model>::M
+  3845:9 w: @(..)
+  3846:9 s: @(..)
+  3851:18 self: FiniteRepeat<I, A>, held by `&mut`
+  3851:28 item: Option<A>
+  3864:13 self: FiniteRepeat<I, A>, held by `&`
+  3870:17 self: FiniteRepeat<I, A>, held by `&`
+  3876:23 self: FiniteRepeat<I, A>, held by `&mut`
+  3885:50 input: I
+  3885:60 initial: B
+  3885:76 f: F
+  3886:13 it: I
+  3887:13 n: B
+  3891:18 x: A
+  3898:16 n: usize
+  3898:26 step: usize
 std/lifetime/lifetime.prvb:
   28:20 s: Snap<Ref<k, T>>
   48:19 a: Snap<Alive<k>>
@@ -1087,237 +1281,273 @@ std/ops/ops.prvb:
   104:22 b: @(..)
   104:44 h: @(..)
 std/ops/range.prvb:
-  25:18 self: Range<T>, held by `&`
-  31:17 self: Range<T>, held by `&`
-  37:13 self: Range<usize>, held by `&`
-  49:18 self: Range<u8>
-  65:19 b: <Range<u8> as Model>::M
-  65:37 item: <Option<u8> as Model>::M
-  65:64 a: <Range<u8> as Model>::M
-  73:21 o: <Range<u8> as Model>::M
-  73:39 n: <Range<u8> as Model>::M
-  77:27 o: <Range<u8> as Model>::M
-  82:9 o: <Range<u8> as Model>::M
-  83:9 b: <Range<u8> as Model>::M
-  84:9 item: <Option<u8> as Model>::M
-  85:9 a: <Range<u8> as Model>::M
-  86:9 w: @(..)
-  87:9 s: @(..)
-  92:18 self: Range<u8>, held by `&mut`
-  92:28 item: Option<u8>
-  96:12 h: @(..)
-  97:17 i: u8
-  109:23 self: Range<u8>, held by `&mut`
-  110:12 h: @(..)
-  122:18 self: Range<u16>
-  138:19 b: <Range<u16> as Model>::M
-  138:37 item: <Option<u16> as Model>::M
-  138:65 a: <Range<u16> as Model>::M
-  146:21 o: <Range<u16> as Model>::M
-  146:39 n: <Range<u16> as Model>::M
-  150:27 o: <Range<u16> as Model>::M
-  155:9 o: <Range<u16> as Model>::M
-  156:9 b: <Range<u16> as Model>::M
-  157:9 item: <Option<u16> as Model>::M
-  158:9 a: <Range<u16> as Model>::M
-  159:9 w: @(..)
-  160:9 s: @(..)
-  165:18 self: Range<u16>, held by `&mut`
-  165:28 item: Option<u16>
-  169:12 h: @(..)
-  170:17 i: u16
-  182:23 self: Range<u16>, held by `&mut`
-  183:12 h: @(..)
-  195:18 self: Range<u32>
-  211:19 b: <Range<u32> as Model>::M
-  211:37 item: <Option<u32> as Model>::M
-  211:65 a: <Range<u32> as Model>::M
-  219:21 o: <Range<u32> as Model>::M
-  219:39 n: <Range<u32> as Model>::M
-  223:27 o: <Range<u32> as Model>::M
-  228:9 o: <Range<u32> as Model>::M
-  229:9 b: <Range<u32> as Model>::M
-  230:9 item: <Option<u32> as Model>::M
-  231:9 a: <Range<u32> as Model>::M
-  232:9 w: @(..)
-  233:9 s: @(..)
-  238:18 self: Range<u32>, held by `&mut`
-  238:28 item: Option<u32>
-  242:12 h: @(..)
-  243:17 i: u32
-  255:23 self: Range<u32>, held by `&mut`
-  256:12 h: @(..)
-  268:18 self: Range<u64>
-  284:19 b: <Range<u64> as Model>::M
-  284:37 item: <Option<u64> as Model>::M
-  284:65 a: <Range<u64> as Model>::M
-  292:21 o: <Range<u64> as Model>::M
-  292:39 n: <Range<u64> as Model>::M
-  296:27 o: <Range<u64> as Model>::M
-  301:9 o: <Range<u64> as Model>::M
-  302:9 b: <Range<u64> as Model>::M
-  303:9 item: <Option<u64> as Model>::M
-  304:9 a: <Range<u64> as Model>::M
-  305:9 w: @(..)
-  306:9 s: @(..)
-  311:18 self: Range<u64>, held by `&mut`
-  311:28 item: Option<u64>
-  315:12 h: @(..)
-  316:17 i: u64
-  328:23 self: Range<u64>, held by `&mut`
-  329:12 h: @(..)
-  341:18 self: Range<u128>
-  357:19 b: <Range<u128> as Model>::M
-  357:37 item: <Option<u128> as Model>::M
-  357:66 a: <Range<u128> as Model>::M
-  365:21 o: <Range<u128> as Model>::M
-  365:39 n: <Range<u128> as Model>::M
-  369:27 o: <Range<u128> as Model>::M
-  374:9 o: <Range<u128> as Model>::M
-  375:9 b: <Range<u128> as Model>::M
-  376:9 item: <Option<u128> as Model>::M
-  377:9 a: <Range<u128> as Model>::M
-  378:9 w: @(..)
-  379:9 s: @(..)
-  384:18 self: Range<u128>, held by `&mut`
-  384:28 item: Option<u128>
-  388:12 h: @(..)
-  389:17 i: u128
-  401:23 self: Range<u128>, held by `&mut`
-  402:12 h: @(..)
-  414:18 self: Range<usize>
-  430:19 b: <Range<usize> as Model>::M
-  430:37 item: <Option<usize> as Model>::M
-  430:67 a: <Range<usize> as Model>::M
-  438:21 o: <Range<usize> as Model>::M
-  438:39 n: <Range<usize> as Model>::M
-  442:27 o: <Range<usize> as Model>::M
-  447:9 o: <Range<usize> as Model>::M
-  448:9 b: <Range<usize> as Model>::M
-  449:9 item: <Option<usize> as Model>::M
-  450:9 a: <Range<usize> as Model>::M
-  451:9 w: @(..)
-  452:9 s: @(..)
-  457:18 self: Range<usize>, held by `&mut`
-  457:28 item: Option<usize>
-  461:12 h: @(..)
-  462:17 i: usize
-  474:23 self: Range<usize>, held by `&mut`
-  475:12 h: @(..)
-  487:18 self: Range<i8>
-  503:19 b: <Range<i8> as Model>::M
-  503:37 item: <Option<i8> as Model>::M
-  503:64 a: <Range<i8> as Model>::M
-  511:21 o: <Range<i8> as Model>::M
-  511:39 n: <Range<i8> as Model>::M
-  515:27 o: <Range<i8> as Model>::M
-  520:9 o: <Range<i8> as Model>::M
-  521:9 b: <Range<i8> as Model>::M
-  522:9 item: <Option<i8> as Model>::M
-  523:9 a: <Range<i8> as Model>::M
-  524:9 w: @(..)
-  525:9 s: @(..)
-  530:18 self: Range<i8>, held by `&mut`
-  530:28 item: Option<i8>
-  534:12 h: @(..)
-  535:17 i: i8
-  547:23 self: Range<i8>, held by `&mut`
-  548:12 h: @(..)
-  560:18 self: Range<i16>
-  576:19 b: <Range<i16> as Model>::M
-  576:37 item: <Option<i16> as Model>::M
-  576:65 a: <Range<i16> as Model>::M
-  584:21 o: <Range<i16> as Model>::M
-  584:39 n: <Range<i16> as Model>::M
-  588:27 o: <Range<i16> as Model>::M
-  593:9 o: <Range<i16> as Model>::M
-  594:9 b: <Range<i16> as Model>::M
-  595:9 item: <Option<i16> as Model>::M
-  596:9 a: <Range<i16> as Model>::M
-  597:9 w: @(..)
-  598:9 s: @(..)
-  603:18 self: Range<i16>, held by `&mut`
-  603:28 item: Option<i16>
-  607:12 h: @(..)
-  608:17 i: i16
-  620:23 self: Range<i16>, held by `&mut`
-  621:12 h: @(..)
-  633:18 self: Range<i32>
-  649:19 b: <Range<i32> as Model>::M
-  649:37 item: <Option<i32> as Model>::M
-  649:65 a: <Range<i32> as Model>::M
-  657:21 o: <Range<i32> as Model>::M
-  657:39 n: <Range<i32> as Model>::M
-  661:27 o: <Range<i32> as Model>::M
-  666:9 o: <Range<i32> as Model>::M
-  667:9 b: <Range<i32> as Model>::M
-  668:9 item: <Option<i32> as Model>::M
-  669:9 a: <Range<i32> as Model>::M
-  670:9 w: @(..)
-  671:9 s: @(..)
-  676:18 self: Range<i32>, held by `&mut`
-  676:28 item: Option<i32>
-  680:12 h: @(..)
-  681:17 i: i32
-  693:23 self: Range<i32>, held by `&mut`
-  694:12 h: @(..)
-  706:18 self: Range<i64>
-  722:19 b: <Range<i64> as Model>::M
-  722:37 item: <Option<i64> as Model>::M
-  722:65 a: <Range<i64> as Model>::M
-  730:21 o: <Range<i64> as Model>::M
-  730:39 n: <Range<i64> as Model>::M
-  734:27 o: <Range<i64> as Model>::M
-  739:9 o: <Range<i64> as Model>::M
-  740:9 b: <Range<i64> as Model>::M
-  741:9 item: <Option<i64> as Model>::M
-  742:9 a: <Range<i64> as Model>::M
-  743:9 w: @(..)
-  744:9 s: @(..)
-  749:18 self: Range<i64>, held by `&mut`
-  749:28 item: Option<i64>
-  753:12 h: @(..)
-  754:17 i: i64
-  766:23 self: Range<i64>, held by `&mut`
-  767:12 h: @(..)
-  779:18 self: Range<i128>
-  795:19 b: <Range<i128> as Model>::M
-  795:37 item: <Option<i128> as Model>::M
-  795:66 a: <Range<i128> as Model>::M
-  803:21 o: <Range<i128> as Model>::M
-  803:39 n: <Range<i128> as Model>::M
-  807:27 o: <Range<i128> as Model>::M
-  812:9 o: <Range<i128> as Model>::M
-  813:9 b: <Range<i128> as Model>::M
-  814:9 item: <Option<i128> as Model>::M
-  815:9 a: <Range<i128> as Model>::M
-  816:9 w: @(..)
-  817:9 s: @(..)
-  822:18 self: Range<i128>, held by `&mut`
-  822:28 item: Option<i128>
-  826:12 h: @(..)
-  827:17 i: i128
-  839:23 self: Range<i128>, held by `&mut`
-  840:12 h: @(..)
-  852:18 self: Range<isize>
-  868:19 b: <Range<isize> as Model>::M
-  868:37 item: <Option<isize> as Model>::M
-  868:67 a: <Range<isize> as Model>::M
-  876:21 o: <Range<isize> as Model>::M
-  876:39 n: <Range<isize> as Model>::M
-  880:27 o: <Range<isize> as Model>::M
-  885:9 o: <Range<isize> as Model>::M
-  886:9 b: <Range<isize> as Model>::M
-  887:9 item: <Option<isize> as Model>::M
-  888:9 a: <Range<isize> as Model>::M
-  889:9 w: @(..)
-  890:9 s: @(..)
-  895:18 self: Range<isize>, held by `&mut`
-  895:28 item: Option<isize>
-  899:12 h: @(..)
-  900:17 i: isize
-  912:23 self: Range<isize>, held by `&mut`
-  913:12 h: @(..)
+  26:18 self: Range<T>, held by `&`
+  34:17 self: Range<T>, held by `&`
+  40:13 self: Range<usize>, held by `&`
+  52:18 self: Range<u8>
+  68:19 self: Range<u8>, held by `&`
+  74:13 distance: u8
+  75:13 n: usize
+  83:19 b: <Range<u8> as Model>::M
+  83:37 item: <Option<u8> as Model>::M
+  83:64 a: <Range<u8> as Model>::M
+  91:21 o: <Range<u8> as Model>::M
+  91:39 n: <Range<u8> as Model>::M
+  95:27 o: <Range<u8> as Model>::M
+  100:9 o: <Range<u8> as Model>::M
+  101:9 b: <Range<u8> as Model>::M
+  102:9 item: <Option<u8> as Model>::M
+  103:9 a: <Range<u8> as Model>::M
+  104:9 w: @(..)
+  105:9 s: @(..)
+  110:18 self: Range<u8>, held by `&mut`
+  110:28 item: Option<u8>
+  114:12 h: @(..)
+  115:17 i: u8
+  127:23 self: Range<u8>, held by `&mut`
+  128:12 h: @(..)
+  140:18 self: Range<u16>
+  156:19 self: Range<u16>, held by `&`
+  162:13 distance: u16
+  163:13 n: usize
+  171:19 b: <Range<u16> as Model>::M
+  171:37 item: <Option<u16> as Model>::M
+  171:65 a: <Range<u16> as Model>::M
+  179:21 o: <Range<u16> as Model>::M
+  179:39 n: <Range<u16> as Model>::M
+  183:27 o: <Range<u16> as Model>::M
+  188:9 o: <Range<u16> as Model>::M
+  189:9 b: <Range<u16> as Model>::M
+  190:9 item: <Option<u16> as Model>::M
+  191:9 a: <Range<u16> as Model>::M
+  192:9 w: @(..)
+  193:9 s: @(..)
+  198:18 self: Range<u16>, held by `&mut`
+  198:28 item: Option<u16>
+  202:12 h: @(..)
+  203:17 i: u16
+  215:23 self: Range<u16>, held by `&mut`
+  216:12 h: @(..)
+  228:18 self: Range<u32>
+  244:19 self: Range<u32>, held by `&`
+  250:13 distance: u32
+  251:13 n: usize
+  259:19 b: <Range<u32> as Model>::M
+  259:37 item: <Option<u32> as Model>::M
+  259:65 a: <Range<u32> as Model>::M
+  267:21 o: <Range<u32> as Model>::M
+  267:39 n: <Range<u32> as Model>::M
+  271:27 o: <Range<u32> as Model>::M
+  276:9 o: <Range<u32> as Model>::M
+  277:9 b: <Range<u32> as Model>::M
+  278:9 item: <Option<u32> as Model>::M
+  279:9 a: <Range<u32> as Model>::M
+  280:9 w: @(..)
+  281:9 s: @(..)
+  286:18 self: Range<u32>, held by `&mut`
+  286:28 item: Option<u32>
+  290:12 h: @(..)
+  291:17 i: u32
+  303:23 self: Range<u32>, held by `&mut`
+  304:12 h: @(..)
+  316:18 self: Range<u64>
+  332:19 self: Range<u64>, held by `&`
+  338:13 distance: u64
+  339:13 n: usize
+  347:19 b: <Range<u64> as Model>::M
+  347:37 item: <Option<u64> as Model>::M
+  347:65 a: <Range<u64> as Model>::M
+  355:21 o: <Range<u64> as Model>::M
+  355:39 n: <Range<u64> as Model>::M
+  359:27 o: <Range<u64> as Model>::M
+  364:9 o: <Range<u64> as Model>::M
+  365:9 b: <Range<u64> as Model>::M
+  366:9 item: <Option<u64> as Model>::M
+  367:9 a: <Range<u64> as Model>::M
+  368:9 w: @(..)
+  369:9 s: @(..)
+  374:18 self: Range<u64>, held by `&mut`
+  374:28 item: Option<u64>
+  378:12 h: @(..)
+  379:17 i: u64
+  391:23 self: Range<u64>, held by `&mut`
+  392:12 h: @(..)
+  404:18 self: Range<u128>
+  420:19 self: Range<u128>, held by `&`
+  426:13 distance: u128
+  427:13 n: usize
+  435:19 b: <Range<u128> as Model>::M
+  435:37 item: <Option<u128> as Model>::M
+  435:66 a: <Range<u128> as Model>::M
+  443:21 o: <Range<u128> as Model>::M
+  443:39 n: <Range<u128> as Model>::M
+  447:27 o: <Range<u128> as Model>::M
+  452:9 o: <Range<u128> as Model>::M
+  453:9 b: <Range<u128> as Model>::M
+  454:9 item: <Option<u128> as Model>::M
+  455:9 a: <Range<u128> as Model>::M
+  456:9 w: @(..)
+  457:9 s: @(..)
+  462:18 self: Range<u128>, held by `&mut`
+  462:28 item: Option<u128>
+  466:12 h: @(..)
+  467:17 i: u128
+  479:23 self: Range<u128>, held by `&mut`
+  480:12 h: @(..)
+  492:18 self: Range<usize>
+  508:19 self: Range<usize>, held by `&`
+  514:13 distance: usize
+  515:13 n: usize
+  523:19 b: <Range<usize> as Model>::M
+  523:37 item: <Option<usize> as Model>::M
+  523:67 a: <Range<usize> as Model>::M
+  531:21 o: <Range<usize> as Model>::M
+  531:39 n: <Range<usize> as Model>::M
+  535:27 o: <Range<usize> as Model>::M
+  540:9 o: <Range<usize> as Model>::M
+  541:9 b: <Range<usize> as Model>::M
+  542:9 item: <Option<usize> as Model>::M
+  543:9 a: <Range<usize> as Model>::M
+  544:9 w: @(..)
+  545:9 s: @(..)
+  550:18 self: Range<usize>, held by `&mut`
+  550:28 item: Option<usize>
+  554:12 h: @(..)
+  555:17 i: usize
+  567:23 self: Range<usize>, held by `&mut`
+  568:12 h: @(..)
+  580:18 self: Range<i8>
+  596:19 self: Range<i8>, held by `&`
+  602:13 distance: u8
+  603:13 n: usize
+  611:19 b: <Range<i8> as Model>::M
+  611:37 item: <Option<i8> as Model>::M
+  611:64 a: <Range<i8> as Model>::M
+  619:21 o: <Range<i8> as Model>::M
+  619:39 n: <Range<i8> as Model>::M
+  623:27 o: <Range<i8> as Model>::M
+  628:9 o: <Range<i8> as Model>::M
+  629:9 b: <Range<i8> as Model>::M
+  630:9 item: <Option<i8> as Model>::M
+  631:9 a: <Range<i8> as Model>::M
+  632:9 w: @(..)
+  633:9 s: @(..)
+  638:18 self: Range<i8>, held by `&mut`
+  638:28 item: Option<i8>
+  642:12 h: @(..)
+  643:17 i: i8
+  655:23 self: Range<i8>, held by `&mut`
+  656:12 h: @(..)
+  668:18 self: Range<i16>
+  684:19 self: Range<i16>, held by `&`
+  690:13 distance: u16
+  691:13 n: usize
+  699:19 b: <Range<i16> as Model>::M
+  699:37 item: <Option<i16> as Model>::M
+  699:65 a: <Range<i16> as Model>::M
+  707:21 o: <Range<i16> as Model>::M
+  707:39 n: <Range<i16> as Model>::M
+  711:27 o: <Range<i16> as Model>::M
+  716:9 o: <Range<i16> as Model>::M
+  717:9 b: <Range<i16> as Model>::M
+  718:9 item: <Option<i16> as Model>::M
+  719:9 a: <Range<i16> as Model>::M
+  720:9 w: @(..)
+  721:9 s: @(..)
+  726:18 self: Range<i16>, held by `&mut`
+  726:28 item: Option<i16>
+  730:12 h: @(..)
+  731:17 i: i16
+  743:23 self: Range<i16>, held by `&mut`
+  744:12 h: @(..)
+  756:18 self: Range<i32>
+  772:19 self: Range<i32>, held by `&`
+  778:13 distance: u32
+  779:13 n: usize
+  787:19 b: <Range<i32> as Model>::M
+  787:37 item: <Option<i32> as Model>::M
+  787:65 a: <Range<i32> as Model>::M
+  795:21 o: <Range<i32> as Model>::M
+  795:39 n: <Range<i32> as Model>::M
+  799:27 o: <Range<i32> as Model>::M
+  804:9 o: <Range<i32> as Model>::M
+  805:9 b: <Range<i32> as Model>::M
+  806:9 item: <Option<i32> as Model>::M
+  807:9 a: <Range<i32> as Model>::M
+  808:9 w: @(..)
+  809:9 s: @(..)
+  814:18 self: Range<i32>, held by `&mut`
+  814:28 item: Option<i32>
+  818:12 h: @(..)
+  819:17 i: i32
+  831:23 self: Range<i32>, held by `&mut`
+  832:12 h: @(..)
+  844:18 self: Range<i64>
+  860:19 self: Range<i64>, held by `&`
+  866:13 distance: u64
+  867:13 n: usize
+  875:19 b: <Range<i64> as Model>::M
+  875:37 item: <Option<i64> as Model>::M
+  875:65 a: <Range<i64> as Model>::M
+  883:21 o: <Range<i64> as Model>::M
+  883:39 n: <Range<i64> as Model>::M
+  887:27 o: <Range<i64> as Model>::M
+  892:9 o: <Range<i64> as Model>::M
+  893:9 b: <Range<i64> as Model>::M
+  894:9 item: <Option<i64> as Model>::M
+  895:9 a: <Range<i64> as Model>::M
+  896:9 w: @(..)
+  897:9 s: @(..)
+  902:18 self: Range<i64>, held by `&mut`
+  902:28 item: Option<i64>
+  906:12 h: @(..)
+  907:17 i: i64
+  919:23 self: Range<i64>, held by `&mut`
+  920:12 h: @(..)
+  932:18 self: Range<i128>
+  948:19 self: Range<i128>, held by `&`
+  954:13 distance: u128
+  955:13 n: usize
+  963:19 b: <Range<i128> as Model>::M
+  963:37 item: <Option<i128> as Model>::M
+  963:66 a: <Range<i128> as Model>::M
+  971:21 o: <Range<i128> as Model>::M
+  971:39 n: <Range<i128> as Model>::M
+  975:27 o: <Range<i128> as Model>::M
+  980:9 o: <Range<i128> as Model>::M
+  981:9 b: <Range<i128> as Model>::M
+  982:9 item: <Option<i128> as Model>::M
+  983:9 a: <Range<i128> as Model>::M
+  984:9 w: @(..)
+  985:9 s: @(..)
+  990:18 self: Range<i128>, held by `&mut`
+  990:28 item: Option<i128>
+  994:12 h: @(..)
+  995:17 i: i128
+  1007:23 self: Range<i128>, held by `&mut`
+  1008:12 h: @(..)
+  1020:18 self: Range<isize>
+  1036:19 self: Range<isize>, held by `&`
+  1042:13 distance: usize
+  1043:13 n: usize
+  1051:19 b: <Range<isize> as Model>::M
+  1051:37 item: <Option<isize> as Model>::M
+  1051:67 a: <Range<isize> as Model>::M
+  1059:21 o: <Range<isize> as Model>::M
+  1059:39 n: <Range<isize> as Model>::M
+  1063:27 o: <Range<isize> as Model>::M
+  1068:9 o: <Range<isize> as Model>::M
+  1069:9 b: <Range<isize> as Model>::M
+  1070:9 item: <Option<isize> as Model>::M
+  1071:9 a: <Range<isize> as Model>::M
+  1072:9 w: @(..)
+  1073:9 s: @(..)
+  1078:18 self: Range<isize>, held by `&mut`
+  1078:28 item: Option<isize>
+  1082:12 h: @(..)
+  1083:17 i: isize
+  1095:23 self: Range<isize>, held by `&mut`
+  1096:12 h: @(..)
 std/option/option.prvb:
   13:21 self: Option<T>, held by `&`
   13:31 r: bool

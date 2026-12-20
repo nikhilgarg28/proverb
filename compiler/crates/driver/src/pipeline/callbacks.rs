@@ -8,6 +8,8 @@ use proverb_syntax::{
 };
 use proverb_types::{Body, BodyCall, Checked, Kind, Mode, View};
 
+mod scoped;
+
 type Edit = (u32, Tokens, Tokens);
 
 fn scalar(kind: Kind) -> Option<Tokens> {
@@ -15,6 +17,8 @@ fn scalar(kind: Kind) -> Option<Tokens> {
         Kind::Int(i) => Tokens::ident(i.name()),
         Kind::Bool => Tokens::literal("bool"),
         Kind::Char => Tokens::literal("char"),
+        Kind::Float(32) => Tokens::literal("f32"),
+        Kind::Float(64) => Tokens::literal("f64"),
         _ => return None,
     })
 }
@@ -25,6 +29,7 @@ fn callback(
     file_id: proverb_resolve::FileId,
     enclosing: &Body,
     call: &BodyCall,
+    position: usize,
     closure: Node<'_>,
 ) -> Option<Edit> {
     let sigs = &checked.sigs;
@@ -33,8 +38,7 @@ fn callback(
         local: &enclosing.local,
     };
     let callee = &sigs.fns[call.function.0 as usize];
-    // A seed or budget can precede the callback.
-    let param = callee.params.last()?;
+    let param = callee.params.get(position)?;
     if callee.logic
         || callee.erase
         || param.mode != Mode::Val
@@ -47,7 +51,10 @@ fn callback(
     if bounds.next().is_some() {
         return None;
     }
-    let concrete = call.callback_input?;
+    let (_, inputs) = call
+        .callback_inputs
+        .iter()
+        .find(|(i, _)| *i == closure.index())?;
     let mut methods = sigs
         .fns
         .iter()
@@ -57,7 +64,7 @@ fn callback(
         || method.logic
         || method.erase
         || method.written_receiver.is_some()
-        || !method.needs.is_empty()
+        || method.needs.iter().any(|n| !n.proof || n.conditional)
         || method.ret_mode != Mode::Val
     {
         return None;
@@ -65,7 +72,7 @@ fn callback(
     let receiver = match method.receiver?.0 {
         Mode::Shr => Tokens::literal("&self"),
         Mode::Mut => Tokens::literal("&mut self"),
-        _ => return None,
+        Mode::Val => Tokens::literal("self"),
     };
     let world = &resolved.world;
     let file = world.file(file_id);
@@ -100,6 +107,11 @@ fn callback(
                 out.splice(&Tokens::literal("<"));
                 (out, l, ">")
             }
+            Kind::Array(elem, Some(len)) => {
+                let elem = input_type(view, elem, path)?;
+                let len = Tokens::index(len.try_into().ok()?);
+                return Some(quote!("[" [elem] ";" [len] "]"));
+            }
             Kind::Tuple(l) => (Tokens::literal("("), l, ")"),
             _ => return scalar(kind),
         };
@@ -110,7 +122,18 @@ fn callback(
         out.splice(&Tokens::literal(end));
         Some(out)
     }
-    let ty = input_type(&view, concrete, &path)?;
+    let types = inputs
+        .iter()
+        .map(|&t| input_type(&view, t, &path))
+        .collect::<Option<Vec<_>>>()?;
+    let mut generics = Tokens::default();
+    if !types.is_empty() {
+        generics.splice(&Tokens::literal("<"));
+        for t in &types {
+            generics.splice(&quote!([t] ","));
+        }
+        generics.splice(&Tokens::literal(">"));
+    }
     let interface = path(bound.interface)?;
     let mut children = closure.children().peekable();
     children.next_if(|n| n.kind() == K::CaptureList);
@@ -120,54 +143,72 @@ fn callback(
     } else {
         None
     };
+    let expr = children.next()?;
     let mut associated = Tokens::default();
-    let result = match view.kind(method.ret) {
-        Kind::Param(1) => quote!([ty]),
-        Kind::Tuple(l) if view.list(l).is_empty() => Tokens::literal("()"),
-        Kind::Adt(id, l) if matches!(view.list(l), [arg] if matches!(view.kind(*arg),Kind::Param(1))) =>
+    // Substitute every trait parameter, including independent state and
+    // input types. The associated output can occur inside a return type.
+    let signature_type = |t| match view.kind(t) {
+        Kind::Param(i) if i > 0 => types.get(i as usize - 1).map(|t| quote!([t])),
+        _ => input_type(&view, t, &path),
+    };
+    let inferred = enclosing.exprs.get(&expr.index()).copied();
+    let mut result_type = |t, actual: Option<proverb_types::Ty>| {
+        if let Kind::Associated(owner, member, _) = view.kind(t)
+            && owner == bound.interface
         {
-            let name = path(id)?;
-            quote!([name] "<" [ty] ">")
-        }
-        Kind::Adt(id, l) if matches!(view.list(l),[arg] if matches!(view.kind(*arg), Kind::Tuple(t) if view.list(t).is_empty())) =>
-        {
-            let name = path(id)?;
-            quote!([name] "<()>")
-        }
-        Kind::Associated(owner, member, _) if owner == bound.interface => {
             let f = world.file(world.item(owner).file);
             let name = Tokens::capture(f.parsed.tree.node(member), &f.text);
             let output = match annotation {
-                Some(t) => Tokens::capture(t, &file.text),
-                None => quote!([ty]),
+                Some(a) if t == method.ret => Tokens::capture(a, &file.text),
+                _ => actual
+                    .and_then(|u| input_type(&view, u, &path))
+                    .or_else(|| types.first().map(|t| quote!([t])))?,
             };
             associated = quote!("type" [name] "=" [output] ";");
-            output
+            Some(output)
+        } else {
+            signature_type(t)
         }
-        kind => scalar(kind)?,
     };
-    if annotation.is_some() && associated.is_empty() {
-        return None;
-    }
-    let expr = children.next()?;
+    let result = match view.kind(method.ret) {
+        Kind::Adt(id, l) if !view.list(l).is_empty() => {
+            let mut result = path(id)?;
+            result.splice(&Tokens::literal("<"));
+            let actual = inferred.and_then(|t| match view.kind(t) {
+                Kind::Adt(i, a) if i == id => Some(view.list(a)),
+                _ => None,
+            });
+            for (i, &t) in view.list(l).iter().enumerate() {
+                let a = result_type(t, actual.and_then(|ts| ts.get(i).copied()))?;
+                result.splice(&quote!([a] ","));
+            }
+            result.splice(&Tokens::literal(">"));
+            result
+        }
+        _ => result_type(method.ret, inferred)?,
+    };
+    let result = annotation.map_or(result, |a| Tokens::capture(a, &file.text));
     if children.next().is_some() || params.kind() != K::Params || expr.is_token() {
         return None;
     }
     let mut parameters = params.children().filter(|n| n.kind() == K::ClosureParam);
     let mut arguments = Tokens::default();
     let mut names = Vec::new();
+    let mut params_by_decl = Vec::new();
     for input in &method.params {
-        if !matches!(view.kind(input.ty), Kind::Param(1)) {
-            return None;
-        }
+        let ty = signature_type(input.ty)?;
         let p = parameters.next()?;
         let name = p
             .child(K::IdentPat)
             .and_then(|n| n.child(K::Ident))
             .or_else(|| p.child(K::WildPat)?.child(K::Underscore))?;
-        if p.span() != name.span() {
+        let ty = if p.child(K::Colon).is_some() {
+            Tokens::capture(p.children().last()?, &file.text)
+        } else if p.span() == name.span() {
+            ty
+        } else {
             return None;
-        }
+        };
         names.push(name.text(&file.text));
         let arg = if name.kind() == K::Underscore {
             let mut unused = format!("_ignored{}", name.index());
@@ -184,6 +225,7 @@ fn callback(
             Mode::Shr => Tokens::literal("&"),
         };
         arguments.splice(&quote!("," [arg] ":" [mode] [ty]));
+        params_by_decl.push((input.decl, arg));
     }
     if parameters.next().is_some() {
         return None;
@@ -223,10 +265,10 @@ fn callback(
     let mut init = Tokens::default();
     let mut bindings = Tokens::default();
     let mut state = std::collections::HashSet::new();
+    let mut copy = true;
     for entry in entries {
-        // Stored environments currently carry owned scalar values only.
         if entry.mode != captures::Mode::Owned
-            && !(entry.mode == captures::Mode::MutableOwned && method.receiver?.0 == Mode::Mut)
+            && !(entry.mode == captures::Mode::MutableOwned && method.receiver?.0 != Mode::Shr)
         {
             return None;
         }
@@ -235,7 +277,11 @@ fn callback(
             return None;
         }
         let field = Tokens::capture(tree.node(entry.token), &file.text);
-        let t = scalar(view.kind(local.ty))?;
+        let t = input_type(&view, local.ty, &path)?;
+        // Generic parameters are not representable in this module-level
+        // record. Only derive Copy for concrete, known Copy environments.
+        let field_copy = proverb_types::is_copy(view, sigs, &[], local.ty) == Some(true);
+        copy &= field_copy;
         fields.splice(&quote!([field] ":" [t] ","));
         init.splice(&quote!([field] ":" [field] ","));
         if entry.mode == captures::Mode::MutableOwned {
@@ -245,8 +291,10 @@ fn callback(
                     .filter(|(_, decl)| *decl == entry.declaration)
                     .map(|(at, _)| *at),
             );
-        } else {
+        } else if method.receiver?.0 == Mode::Val || field_copy {
             bindings.splice(&quote!("let" [field] "= self." [field] ";"));
+        } else {
+            bindings.splice(&quote!("let" [field] "= &self." [field] ";"));
         }
     }
     let mut fresh = format!("ProverbCallback{}", closure.span().start);
@@ -262,8 +310,27 @@ fn callback(
         let field = Tokens::capture(tree.node(at), &file.text);
         Some(quote!("self."[field]))
     });
-    let decl = quote!("struct" [record] "{" [fields] "} impl" [interface] "<" [ty] "> for" [record]
-        "{" [associated] "fn" [apply] "(" [receiver] [arguments] ") ->" [result] "{" [bindings] [body] "} }");
+    let contract = if method.needs.is_empty() {
+        Tokens::default()
+    } else {
+        let def = world.file(method.file);
+        let clause = def.parsed.tree.node(method.node).child(K::Needs)?;
+        let refs = &resolved.files[method.file.0 as usize].uses;
+        Tokens::capture_with(clause, &def.text, |at| {
+            let Def::Local(l) = refs.iter().find(|r| r.at == at)?.def else {
+                return None;
+            };
+            let (_, arg) = params_by_decl.iter().find(|(d, _)| *d == l.decl)?;
+            Some(quote!([arg]))
+        })
+    };
+    let derive = if copy {
+        quote!("#[derive(Copy)]")
+    } else {
+        Tokens::default()
+    };
+    let decl = quote!([derive] "struct" [record] "{" [fields] "} impl" [interface] [generics] "for" [record]
+        "{" [associated] "fn" [apply] "(" [receiver] [arguments] ") ->" [result] [contract] "{" [bindings] [body] "} }");
     Some((closure.index(), quote!([record] "{" [init] "}"), decl))
 }
 
@@ -277,28 +344,39 @@ pub(super) fn lower(
     let mut changed = false;
     let start = resolved.world.files.len() - parsed.len();
     let mut edits: Vec<Vec<Edit>> = (0..parsed.len()).map(|_| Vec::new()).collect();
+    for (slot, p) in parsed.iter().enumerate() {
+        if p.tree.all().any(|n| n.kind() == K::ClosureType) {
+            edits[slot] = scoped::lower(
+                resolved,
+                checked,
+                proverb_resolve::FileId((start + slot) as u32),
+            );
+        }
+    }
+    // A changed signature needs a fresh check before its arguments
+    // have contextual types, including calls from other source files.
+    let signatures_changed = edits.iter().any(|e| !e.is_empty());
     for (i, body) in checked.bodies.iter().enumerate() {
         let Some(body) = body else { continue };
         let f = &checked.sigs.fns[i];
         let Some(slot) = (f.file.0 as usize).checked_sub(start) else {
             continue;
         };
-        if f.logic || f.erase {
+        if signatures_changed || f.logic || f.erase {
             continue;
         }
         let file = resolved.world.file(f.file);
         for (&at, call) in &body.calls {
             let node = file.parsed.tree.node(at);
-            let Some(c) = node.child(K::Args).and_then(|a| {
-                a.children()
-                    .filter(|n| !n.is_token())
-                    .last()
-                    .filter(|n| n.kind() == K::ClosureExpr)
-            }) else {
+            let Some(args) = node.child(K::Args) else {
                 continue;
             };
-            if let Some(edit) = callback(resolved, checked, f.file, body, call, c) {
-                edits[slot].push(edit);
+            for (pos, c) in args.children().filter(|n| !n.is_token()).enumerate() {
+                if c.kind() == K::ClosureExpr
+                    && let Some(edit) = callback(resolved, checked, f.file, body, call, pos, c)
+                {
+                    edits[slot].push(edit);
+                }
             }
         }
     }
