@@ -8398,3 +8398,31 @@ fn core_rechecks_the_dictionary_used_by_a_generic_guarantee() {
         text(&rejected)
     );
 }
+
+#[test]
+fn std_callback_chains_recheck_types_permissions_and_free_variables() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"callback_test\"\n");
+    w.write(
+        "src/main.prvb",
+        "fn main() -> u32 needs(Abort) { let r = 1u32..7u32; r.iter().map(|x| x.wrapping_add(x)).sum() }",
+    );
+    let result = w.run(&["run", "--backend", "c"]);
+    assert_eq!(result.status.code(), Some(42), "{}", text(&result));
+    for (permission, body, diagnostic) in [
+        ("needs(Abort)", "x.wrapping_add(offset)", "error[P0300]"),
+        ("needs(Abort)", "true", "error[P0200]"),
+        ("", "x", "error[P0224]"),
+    ] {
+        w.write("src/main.prvb", format!(
+            "fn main() -> u32 {permission} {{ let offset = 1u32; let r = 1u32..7u32; r.iter().map(|x| {body}).sum() }}"
+        ));
+        let out = w.run(&["check"]);
+        assert!(
+            !out.status.success() && text(&out).contains(diagnostic),
+            "{}",
+            text(&out)
+        );
+    }
+}
