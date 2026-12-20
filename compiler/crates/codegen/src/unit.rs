@@ -938,14 +938,9 @@ impl UnitPlan {
     /// counted stream of instructions. Neither global IDs nor another
     /// function's body occur in the record.
     pub fn pack(&self) -> Result<Vec<u8>, String> {
-        let mut bytes =
+        let bytes =
             postcard::to_extend(&self.recipe.header, MAGIC.to_vec()).map_err(|e| e.to_string())?;
-        let statements = self.statements();
-        bytes = postcard::to_extend(&statements.len(), bytes).map_err(|e| e.to_string())?;
-        for s in statements {
-            bytes = postcard::to_extend(s.as_ref(), bytes).map_err(|e| e.to_string())?;
-        }
-        Ok(bytes)
+        crate::packed::write_code(bytes, self.statements(), |_, _| {})
     }
 
     /// The native backend needs owned arenas. Decode just the requested

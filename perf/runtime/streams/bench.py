@@ -78,8 +78,7 @@ def frequencies(data):
     return bytes(result)
 
 
-def build(root, driver):
-    probe = adapter(root / "probe", harness=HERE / "adapter.rs")
+def sources():
     for name, common, helpers in [
         ("inflate", ["word"], ["adler", "copy", "symbols"]),
         ("deflate", ["word"], ["adler", "prefix"]),
@@ -91,7 +90,13 @@ def build(root, driver):
             parts.extend(HERE / variant / f"{part}.prvb" for part in helpers)
             parts.append(HERE / f"{name}.prvb")
             src = "\n".join(part.read_text() for part in parts)
-            compile_one(root, driver, probe, name + ("_scalar" if variant else ""), src)
+            yield name + ("_scalar" if variant else ""), src
+
+
+def build(root, driver):
+    probe = adapter(root / "probe", harness=HERE / "adapter.rs")
+    for name, src in sources():
+        compile_one(root, driver, probe, name, src)
     command("cc", "-O3", "-march=native", "-fPIC", "-shared", HERE / "peer.c",
             "-l:libdeflate.so.0", "-o", root / "c.so")
     command("cargo", "build", "--locked", "--release", "--target-dir", root / "rust",

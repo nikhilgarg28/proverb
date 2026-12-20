@@ -1,7 +1,9 @@
 # LLVM backend
 
-Release builds start with a shared rewrite and can specialize its
-whole-function reduction for the target. Shared code checks the byte
+The backend receives [packed bodies](../codegen/README.md#packed-bodies-for-ahead-of-time-compilation)
+after shared planning. Release builds can specialize a whole-function
+reduction for the target. Recursive cost analysis decodes tiny self-callers
+for repeated inspection. Ordinary lowering reads indexed instructions. Shared code checks the byte
 bound across diffusion passes and the numerator and partial sums for
 a requested lane count. LLVM chooses the instruction set, lane count
 and size cutoffs. The shared scalar body also works on baseline x86-64.

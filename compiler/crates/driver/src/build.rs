@@ -654,6 +654,7 @@ fn emit(
                         backend_error(error)
                     })?;
                     timings.add("codegen-llvm", result.lower_ms);
+                    timings.work("runtime-ir-pack", result.packing_ms);
                     if result.analysis_ms > 0.0 {
                         timings.work("runtime-ir-optimize", result.analysis_ms);
                     }

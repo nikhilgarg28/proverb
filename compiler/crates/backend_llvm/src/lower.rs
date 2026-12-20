@@ -36,6 +36,7 @@ struct Lower<'a> {
     type_ids: &'a HashMap<&'a Type, TypeId>,
     layouts: &'a [Layout],
     f: &'a Function,
+    code: &'a proverb_codegen::packed::Bytecode,
     abi: Abi,
     allocas: String,
     body: String,
@@ -1286,7 +1287,8 @@ impl Lower<'_> {
     }
     /// Whether control can reach the statement after this subtree.
     fn stmt(&mut self, site: StmtId) -> bool {
-        match self.f.statements[site.0].clone() {
+        let stmt = self.code.read(site);
+        match stmt {
             Stmt::SlotRelease(mark) => {
                 let mark = self.operand(&mark).v;
                 self.ins(format!("store i64 {mark}, ptr @pv_slot_top, align 8"));
@@ -1320,20 +1322,22 @@ impl Lower<'_> {
             Stmt::Block(ss) => {
                 let hint = match self.strategy.policy {
                     LoopPolicy::Avx512 { .. }
-                        if super::tuning::strided_fill(self.p, self.f, &ss, |id| {
+                        if super::tuning::strided_fill(self.p, self.code, &ss, |id| {
                             self.loops.contains_key(&id)
                         }) =>
                     {
                         Some(0)
                     }
-                    LoopPolicy::UnrollFills if super::tuning::affine_fill(self.p, self.f, &ss) => {
+                    LoopPolicy::UnrollFills
+                        if super::tuning::affine_fill(self.p, self.f, self.code, &ss) =>
+                    {
                         Some(2)
                     }
                     _ => None,
                 };
                 for s in ss {
                     if let Some(hint) = hint
-                        && let Stmt::Continue(l) = self.f.statements[s.0]
+                        && let Stmt::Continue(l) = self.code.read(s)
                     {
                         self.ins(format!(
                             "br label %{}, !llvm.loop !{hint}",
@@ -1376,11 +1380,11 @@ impl Lower<'_> {
                 }
                 self.label(&join);
             }
-            Stmt::Case(_, arms)
-            | Stmt::CasePlace(_, arms)
-            | Stmt::CaseMove(_, arms)
-            | Stmt::CaseShared(_, arms) => {
-                let (saved, ty) = match &self.f.statements[site.0] {
+            Stmt::Case(_, ref arms)
+            | Stmt::CasePlace(_, ref arms)
+            | Stmt::CaseMove(_, ref arms)
+            | Stmt::CaseShared(_, ref arms) => {
+                let (saved, ty) = match &stmt {
                     Stmt::Case(o, _) => {
                         let value = self.operand(o);
                         let slot = self.stack(value.ty);
@@ -1428,7 +1432,7 @@ impl Lower<'_> {
                     for (i, l) in a.binds.iter().enumerate() {
                         let p = self.offset(&saved, self.layouts[ty.0].variants[a.variant][i]);
                         let field = self.f.locals[l.0].ty;
-                        let v = if matches!(self.f.statements[site.0], Stmt::CaseShared(..)) {
+                        let v = if matches!(stmt, Stmt::CaseShared(..)) {
                             let Type::Pointer(t) = self.p.types[field.0] else {
                                 unreachable!()
                             };
@@ -1472,12 +1476,7 @@ impl Lower<'_> {
                     self.jump(&head);
                 }
                 self.loops.remove(&id);
-                if !self
-                    .f
-                    .statements
-                    .iter()
-                    .any(|s| matches!(s,Stmt::Break(l) if *l==id))
-                {
+                if !self.code.breaks().contains(&id) {
                     return false;
                 }
                 self.label(&exit);
@@ -1584,7 +1583,7 @@ impl Lower<'_> {
     }
     fn finish(self, name: &str, linkage: &str) -> String {
         let range = self
-            .f
+            .code
             .result_limit()
             .map(|limit| format!("range(i32 0, {limit}) "))
             .unwrap_or_default();
@@ -1609,12 +1608,18 @@ pub(crate) fn function(
     layouts: &[Layout],
     type_ids: &HashMap<&Type, TypeId>,
     id: usize,
-    ranks: &BTreeMap<usize, Rank>,
-    optimize: bool,
+    recursion: &super::tuning::Recursion,
+    packed: &proverb_codegen::packed::Packed<'_>,
     strategy: super::tuning::Strategy<'_>,
 ) -> Result<String> {
     let p = prepared.program();
-    let f = strategy.scalar().unwrap_or(&p.functions[id]);
+    let ranks = &recursion.ranks;
+    let recursive = recursion.bodies.get(&id);
+    let f = if strategy.reduction.is_some() {
+        &p.functions[id]
+    } else {
+        recursive.unwrap_or_else(|| packed.header())
+    };
     if f.body.is_none() && !prepared.called().contains(&id) {
         return Ok(String::new());
     }
@@ -1623,6 +1628,7 @@ pub(crate) fn function(
         type_ids,
         layouts,
         f,
+        code: packed.code(),
         abi: Abi::function(p, layouts, id, foreign),
         allocas: String::new(),
         body: String::new(),
@@ -1657,7 +1663,9 @@ pub(crate) fn function(
                     copy(&format!(".rank{n}.step"), Some(n), false);
                 }
             }
-        } else if optimize && super::tuning::expand_siblings(p, layouts, id) {
+        } else if let Some(rec) = recursive
+            && super::tuning::expand_siblings(p, layouts, id, rec)
+        {
             copy(".step", None, false);
             l.expand = true;
         }

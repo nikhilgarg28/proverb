@@ -2,8 +2,10 @@
 mod abi;
 mod facts;
 mod llvm;
+pub use llvm::llvm_major_version;
 mod lower;
 mod tuning;
+use proverb_codegen::packed::Policy;
 use proverb_codegen::{Options, Prepared, Result, native_layout::layouts};
 use proverb_erase::*;
 use std::fmt::Write as _;
@@ -54,6 +56,8 @@ pub struct Output {
     pub lower_ms: f64,
     /// Summed worker time inside lowering, including lookups and selection.
     pub analysis_ms: f64,
+    /// Worker time for packing or a hit in the verified image.
+    pub packing_ms: f64,
     pub verify_ms: f64,
     pub optimize_ms: f64,
     pub object_ms: f64,
@@ -362,35 +366,50 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
         lower::LoopPolicy::Default
     };
     let ids = prepared.emitted_functions().collect::<Vec<_>>();
-    let ranks = if native.optimize {
-        tuning::ranks(p, &layouts, &ids)
-    } else {
-        BTreeMap::new()
-    };
-    let results = map_items(ids.len(), prepared.options().threads, |i| {
-        // Plan and emit on the same worker. No extra pool or module barrier.
-        let scalar = native.optimize
-            && (prepared.scalar_candidate(ids[i]) || prepared.table_candidate(ids[i]));
-        let plan = windows || scalar;
-        let start = plan.then(Instant::now);
-        let analysis = if plan {
-            prepared.optimization(ids[i])
+    let threads = prepared.options().threads;
+    let packed = map_items(ids.len(), threads, |i| {
+        let start = Instant::now();
+        let id = ids[i];
+        let policy = if windows || (native.optimize && prepared.table_candidate(id)) {
+            Policy::Optimized
+        } else if native.optimize {
+            Policy::Scalar
         } else {
-            None
+            Policy::Original
         };
-        let rewrite = analysis.as_ref().map(|a| a.plan.rewrite(scalar));
-        let strategy = tuning::select(loops, rewrite);
-        let work = start.map_or(0.0, |t| t.elapsed().as_secs_f64() * 1000.0);
+        let planned = prepared.plan_body(id, policy);
+        let analyzed = start.elapsed().as_secs_f64() * 1000.0;
+        let start = Instant::now();
+        let body = planned.pack()?;
+        let packing = start.elapsed().as_secs_f64() * 1000.0;
+        Ok((body, analyzed, packing))
+    })
+    .into_iter()
+    .collect::<Result<Vec<_>>>()?;
+    let recursion = if native.optimize {
+        tuning::recursion(
+            p,
+            &layouts,
+            ids.iter()
+                .copied()
+                .zip(packed.iter().map(|(body, ..)| (body.header(), body.code()))),
+        )
+    } else {
+        tuning::Recursion::default()
+    };
+    let results = map_items(ids.len(), threads, |i| {
+        let (body, analyzed, _) = &packed[i];
+        let start = Instant::now();
+        let strategy = tuning::select(loops, body.rewrite());
+        let work = if windows || body.rewrite().is_some() {
+            analyzed + start.elapsed().as_secs_f64() * 1000.0
+        } else {
+            0.0
+        };
         (
             work,
             lower::function(
-                prepared,
-                &layouts,
-                &type_ids,
-                ids[i],
-                &ranks,
-                native.optimize,
-                strategy,
+                prepared, &layouts, &type_ids, ids[i], &recursion, body, strategy,
             ),
         )
     });
@@ -417,6 +436,7 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
         target: "x86_64-unknown-linux-gnu".into(),
         lower_ms,
         analysis_ms,
+        packing_ms: packed.iter().map(|(_, _, ms)| ms).sum(),
         verify_ms: out.verify_ms,
         optimize_ms: out.optimize_ms,
         object_ms: out.object_ms,

@@ -1,5 +1,7 @@
 # Runtime comparison
 
+[Packed codegen costs and rewrite coverage in larger programs](PACKED.md)
+
 [Proof transfer, map compile time and paired runtime measurements](TRANSFER.md)
 
 Reproducible single-threaded integer benchmarks. See the

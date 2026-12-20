@@ -133,3 +133,40 @@ pub fn main() -> u32 {
     let c = c + &proverb_backend_c::namespace_types(&ir, &checks);
     assert_eq!(run_c(&c, false, true).unwrap(), "");
 }
+
+#[test]
+fn packed_release_body_and_original_have_independent_cached_streams() {
+    use proverb_codegen::{Prepared, VerifiedProgram, packed::Policy};
+    let ir = erase(include_str!(
+        "../../../../perf/runtime/external/energy.prvb"
+    ));
+    let id = ir
+        .functions
+        .iter()
+        .position(|f| f.name.ends_with("::distance"))
+        .unwrap();
+    let image = VerifiedProgram::new(ir, 1).unwrap();
+    let opts = test_options();
+    let prepared = Prepared::for_roots(image.interface(), &opts, &[id])
+        .unwrap()
+        .with_scalar_fusion(true);
+    let load = |policy| prepared.plan_body(id, policy).pack().unwrap();
+    let original = load(Policy::Original);
+    let fused = load(Policy::Scalar);
+    let replacement = fused.rewrite().unwrap().body().unwrap();
+    assert_ne!(replacement.statements, original.header().statements);
+    assert!(
+        original
+            .code()
+            .instructions()
+            .eq(original.header().statements.iter().cloned())
+    );
+    assert!(
+        fused
+            .code()
+            .instructions()
+            .eq(replacement.statements.iter().cloned())
+    );
+    assert!(std::ptr::eq(original.code(), load(Policy::Original).code()));
+    assert!(std::ptr::eq(fused.code(), load(Policy::Optimized).code()));
+}

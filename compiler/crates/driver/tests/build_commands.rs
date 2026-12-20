@@ -9865,15 +9865,21 @@ fn llvm_array_facts_distinguish_endpoints_and_actual_elements() {
     assert!(check.contains("trunc nuw nsw i64"));
     assert!(check.contains("mul nuw nsw i64"));
     let lines: Vec<_> = check.lines().collect();
-    let mut limits = Vec::new();
+    let mut bounds = Vec::new();
     for pair in lines.windows(2) {
         if pair[1].contains("call void @llvm.assume(") {
-            assert!(pair[0].contains("icmp ult i64"));
-            limits.push(pair[0].rsplit_once(", ").unwrap().1);
+            let (predicate, comparison) = pair[0].trim().split_once(" = icmp ult i64 ").unwrap();
+            assert!(pair[1].ends_with(&format!("@llvm.assume(i1 {predicate})")));
+            bounds.push(comparison.split_once(", ").unwrap());
         }
     }
-    assert_eq!(limits.first(), Some(&"5"));
-    assert!(limits.len() > 1 && limits[1..].iter().all(|n| *n == "4"));
+    // The same endpoint satisfies i <= array length and i <= hi.
+    // Here both are 4. The latter is emitted as i < (hi + 1).
+    assert_eq!(bounds.len(), 5);
+    assert_eq!(bounds[0].1, "5");
+    assert_eq!(bounds[0].0, bounds[1].0);
+    assert!(check.contains(&format!("{} = add nuw nsw i64 4, 1", bounds[1].1)));
+    assert!(bounds[2..].iter().all(|(_, limit)| *limit == "4"));
     let shifts = ir
         .split("define ")
         .find(|f| {
@@ -10147,6 +10153,14 @@ fn llvm_closed_reductions_require_the_full_data_flow() {
         ]));
         let report: serde_json::Value =
             serde_json::from_slice(&fs::read(w.0.join("cost.json")).unwrap()).unwrap();
+        let packing = report["stages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["stage"] == "runtime-ir-pack")
+            .unwrap();
+        assert_eq!(packing["ms"], 0.0);
+        assert!(packing["work_ms"].as_f64().unwrap() > 0.0);
         let analysis = report["stages"]
             .as_array()
             .unwrap()

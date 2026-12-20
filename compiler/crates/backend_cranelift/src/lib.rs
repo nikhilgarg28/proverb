@@ -801,17 +801,30 @@ fn emit_input(
         );
         // Imports can change without invalidating this object's key.
         // Only inspect helper bodies that belong to the same object.
-        let scalar = if let (Some(a), Kind::Core(id)) = (prepared, job.kind)
-            && a.scalar_candidate(id)
-            && p.functions[id].statements.iter().all(|s| match s {
-                proverb_erase::Stmt::Assign(_, proverb_erase::Value::Call(k, _)) => defines(*k),
-                _ => true,
-            }) {
-            a.scalar_body(id)
+        let packed = if let (Some(a), Kind::Core(id)) = (prepared, job.kind) {
+            use proverb_codegen::packed::Policy;
+            let local = a.scalar_candidate(id)
+                && p.functions[id].statements.iter().all(|s| match s {
+                    proverb_erase::Stmt::Assign(_, proverb_erase::Value::Call(k, _)) => defines(*k),
+                    _ => true,
+                });
+            Some(
+                a.plan_body(
+                    id,
+                    if local {
+                        Policy::Scalar
+                    } else {
+                        Policy::Original
+                    },
+                )
+                .pack()?,
+            )
         } else {
+            // Unit bodies have already been decoded and bound to the checked
+            // Jitter revision. ABI shims have no instruction stream.
             None
         };
-        lower::function(&mut context.func, &shared, job, scalar.as_deref())?;
+        lower::function(&mut context.func, &shared, job, packed.as_ref())?;
         let text = retain_ir.then(|| context.func.display().to_string());
         let lower_work_ms = started.elapsed().as_secs_f64() * 1000.0;
         let started = Instant::now();

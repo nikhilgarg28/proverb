@@ -1,6 +1,6 @@
 //! Release selection and legality checks. No cost heuristic licenses dropping operations or
 //! attaching semantic flags. LLVM still decides which calls it can reuse.
-use proverb_codegen::native_layout::Layout;
+use proverb_codegen::{native_layout::Layout, packed::Bytecode};
 use proverb_erase::*;
 use std::collections::BTreeMap;
 
@@ -94,16 +94,11 @@ impl<'a> Strategy<'a> {
         self.rewrite?.table
     }
     pub fn readable_bytes(&self, input: LocalId) -> Option<u64> {
-        self.scalar()?;
-        self.rewrite?.readable_words(input)?.checked_mul(4)
-    }
-    pub fn scalar(&self) -> Option<&'a Function> {
         if self.reduction.is_some() {
             return None;
         }
-        self.rewrite?.body()
+        self.rewrite?.readable_words(input)?.checked_mul(4)
     }
-
     // A prefix may fall through into the original scalar loop for its tail.
     pub fn prefix(&self, site: StmtId) -> Option<&'a Fill> {
         let LoopPolicy::Avx512 { .. } = self.policy else {
@@ -250,8 +245,7 @@ fn recursive(s: &Stmt, id: usize) -> Option<&[Arg]> {
 
 /// For f(x-a, y) and f(x-b, y), expanding both one level may expose
 /// two evaluations of f(x-a-b, y). The changing argument can be in any slot.
-pub(super) fn expand_siblings(p: &Program, layouts: &[Layout], id: usize) -> bool {
-    let f = &p.functions[id];
+pub(super) fn expand_siblings(p: &Program, layouts: &[Layout], id: usize, f: &Function) -> bool {
     if !small(p, layouts, f) || f.statements.iter().filter_map(|s| recursive(s, id)).count() != 2 {
         return false;
     }
@@ -298,35 +292,81 @@ impl Rank {
     }
 }
 
-pub(super) fn ranks(p: &Program, layouts: &[Layout], ids: &[usize]) -> BTreeMap<usize, Rank> {
-    let mut ranks = BTreeMap::new();
+// The recursive cost model needs several passes over the same tiny body.
+// Decode only small self-callers. The ordinary path reads indexed PVIR.
+#[derive(Default)]
+pub(super) struct Recursion {
+    pub bodies: BTreeMap<usize, Function>,
+    pub ranks: BTreeMap<usize, Rank>,
+}
+pub(super) fn recursion<'a>(
+    p: &Program,
+    layouts: &[Layout],
+    units: impl Iterator<Item = (usize, (&'a Function, &'a Bytecode))> + Clone,
+) -> Recursion {
+    let mut out = Recursion::default();
+    for (id, (f, code)) in units.clone() {
+        if !code.calls().iter().any(|(_, callee)| *callee == id)
+            || !code.continues().is_empty()
+            || code.instructions().len() > 64
+        {
+            continue;
+        }
+        let body = Function {
+            name: f.name.clone(),
+            linkage: f.linkage.clone(),
+            params: f.params.clone(),
+            locals: f.locals.clone(),
+            result: f.result,
+            body: f.body,
+            statements: code.instructions().collect(),
+        };
+        if small(p, layouts, &body) {
+            out.bodies.insert(id, body);
+        }
+    }
+    if out.bodies.is_empty() {
+        return out;
+    }
     // At most four families per module, at most seven copies per family.
-    for &caller in ids {
-        for stmt in &p.functions[caller].statements {
-            let Stmt::Assign(_, Value::Call(id, args)) = stmt else {
+    for (caller, (_, code)) in units {
+        for &(site, id) in code.calls() {
+            if id == caller || out.ranks.contains_key(&id) {
+                continue;
+            }
+            let Some(f) = out.bodies.get(&id) else {
                 continue;
             };
-            if *id == caller || args.len() != 2 || ranks.contains_key(id) {
+            let Stmt::Assign(_, Value::Call(_, args)) = code.read(site) else {
+                unreachable!()
+            };
+            if args.len() != 2 {
                 continue;
             }
             for (slot, arg) in args.iter().enumerate() {
                 if let Arg::Value(Operand::U32(top @ 1..=3)) = arg
-                    && let Some(rank) = candidate(p, layouts, *id, slot, *top)
+                    && let Some(rank) = candidate(p, layouts, id, f, slot, *top)
                 {
-                    ranks.insert(*id, rank);
-                    if ranks.len() == 4 {
-                        return ranks;
+                    out.ranks.insert(id, rank);
+                    if out.ranks.len() == 4 {
+                        return out;
                     }
                     break;
                 }
             }
         }
     }
-    ranks
+    out
 }
 
-fn candidate(p: &Program, layouts: &[Layout], id: usize, slot: usize, top: u32) -> Option<Rank> {
-    let f = &p.functions[id];
+fn candidate(
+    p: &Program,
+    layouts: &[Layout],
+    id: usize,
+    f: &Function,
+    slot: usize,
+    top: u32,
+) -> Option<Rank> {
     if !small(p, layouts, f) {
         return None;
     }
@@ -350,17 +390,15 @@ fn candidate(p: &Program, layouts: &[Layout], id: usize, slot: usize, top: u32) 
 /// Baseline x86-64 often unrolls these loops only twice. More iterations
 /// expose independent products of the same input after reassociation.
 /// This only requests unrolling. LLVM must establish any simplifications.
-pub(super) fn affine_fill(p: &Program, f: &Function, block: &[StmtId]) -> bool {
+pub(super) fn affine_fill(p: &Program, f: &Function, code: &Bytecode, block: &[StmtId]) -> bool {
     let Some((last, body)) = block.split_last() else {
         return false;
     };
-    if body.len() > 20 || !matches!(f.statements[last.0], Stmt::Continue(_)) {
+    if body.len() > 20 || !matches!(code.read(*last), Stmt::Continue(_)) {
         return false;
     }
-    let mut body = body
-        .iter()
-        .map(|i| &f.statements[i.0])
-        .filter(|s| !matches!(s, Stmt::End(_)));
+    let statements = body.iter().map(|i| code.read(*i)).collect::<Vec<_>>();
+    let mut body = statements.iter().filter(|s| !matches!(s, Stmt::End(_)));
     let (
         Some(Stmt::Assign(product, mul)),
         Some(Stmt::Assign(sum, add)),
@@ -435,14 +473,14 @@ pub(super) fn affine_fill(p: &Program, f: &Function, block: &[StmtId]) -> bool {
 /// contiguous fills available to the vectorizer.
 pub(super) fn strided_fill(
     p: &Program,
-    f: &Function,
+    code: &Bytecode,
     block: &[StmtId],
     active: impl Fn(usize) -> bool,
 ) -> bool {
     let Some((last, block)) = block.split_last() else {
         return false;
     };
-    let Stmt::Continue(inner) = f.statements[last.0] else {
+    let Stmt::Continue(inner) = code.read(*last) else {
         return false;
     };
     let mut index = None;
@@ -450,8 +488,9 @@ pub(super) fn strided_fill(
     let mut next = None;
     let mut advanced = false;
     for s in block {
-        let Stmt::Assign(dst, value) = &f.statements[s.0] else {
-            if matches!(f.statements[s.0], Stmt::End(_)) {
+        let stmt = code.read(*s);
+        let Stmt::Assign(dst, value) = &stmt else {
+            if matches!(stmt, Stmt::End(_)) {
                 continue;
             }
             return false;
@@ -505,9 +544,10 @@ pub(super) fn strided_fill(
     // Only repeated setup costs warrant this tradeoff. A structured
     // conditional also uses Loop/Break, so require a real outer backedge.
     advanced
-        && f.statements
+        && code
+            .continues()
             .iter()
-            .any(|s| matches!(s, Stmt::Continue(outer) if *outer != inner && active(*outer)))
+            .any(|outer| *outer != inner && active(*outer))
 }
 
 #[cfg(test)]
@@ -636,21 +676,21 @@ mod tests {
             ..Program::default()
         };
         let layout = layouts(&p).unwrap();
-        assert!(expand_siblings(&p, &layout, 0));
+        assert!(expand_siblings(&p, &layout, 0, &p.functions[0]));
         for (mode, n) in [
             (Overflow::Proved, 1),
             (Overflow::Wrapping, 3),
             (Overflow::Checked, 3),
         ] {
             p.functions[0].statements[2] = sub(3, mode, n);
-            assert!(!expand_siblings(&p, &layout, 0));
+            assert!(!expand_siblings(&p, &layout, 0, &p.functions[0]));
         }
         p.functions[0].statements[2] = sub(3, Overflow::Proved, 3);
         p.functions[0].statements[5] = Stmt::Block(vec![StmtId(0), StmtId(1), StmtId(6)]);
         p.functions[0]
             .statements
             .push(Stmt::Block(vec![StmtId(2), StmtId(3), StmtId(4)]));
-        assert!(!expand_siblings(&p, &layout, 0));
+        assert!(!expand_siblings(&p, &layout, 0, &p.functions[0]));
     }
 
     #[test]
@@ -703,15 +743,23 @@ mod tests {
             ..Program::default()
         };
         let layout = layouts(&p).unwrap();
-        assert!(expand_siblings(&p, &layout, 0));
+        assert!(expand_siblings(&p, &layout, 0, &p.functions[0]));
         p.functions[0].statements[4] = call(6, read(4), read(5));
-        assert!(!expand_siblings(&p, &layout, 0));
+        assert!(!expand_siblings(&p, &layout, 0, &p.functions[0]));
 
         // Same parameter carried into one self-call, reduced in the other.
         p.functions[0].statements[4] = call(6, read(4), read(1));
         f.statements = vec![call(4, read(0), Operand::U32(3))];
         p.functions.push(f);
-        let rank = ranks(&p, &layout, &[0, 1])[&0];
+        let ranks = |p: &Program| {
+            let code = p
+                .functions
+                .iter()
+                .map(|f| Bytecode::encode(f).unwrap())
+                .collect::<Vec<_>>();
+            recursion(p, &layout, p.functions.iter().zip(&code).enumerate()).ranks
+        };
+        let rank = ranks(&p)[&0];
         assert_eq!(
             rank,
             Rank {
@@ -725,14 +773,14 @@ mod tests {
         assert_eq!(rank.next(&p.functions[0], down, 0), None);
         assert_eq!(rank.literal(down), None);
         p.functions[0].statements[2] = call(4, Operand::U32(1), read(3));
-        assert!(ranks(&p, &layout, &[0, 1])[&0].expand);
+        assert!(ranks(&p)[&0].expand);
         for other in [read(1), Operand::U32(0), Operand::U32(4)] {
             p.functions[1].statements[0] = call(4, read(0), other);
-            assert!(ranks(&p, &layout, &[0, 1]).is_empty());
+            assert!(ranks(&p).is_empty());
         }
         p.functions[1].statements[0] = call(4, read(0), Operand::U32(2));
         p.functions[0].statements[1] = sub(3, 2);
-        assert!(ranks(&p, &layout, &[0, 1]).is_empty());
+        assert!(ranks(&p).is_empty());
     }
 
     #[test]
@@ -789,20 +837,25 @@ mod tests {
         };
         f.locals[3].ty = TypeId(1);
         let block = (0..7).map(StmtId).collect::<Vec<_>>();
-        assert!(affine_fill(&p, &f, &block));
+        assert!(affine_fill(&p, &f, &Bytecode::encode(&f).unwrap(), &block));
         for omitted in [3, 4, 5, 6] {
             let mut shortened = block.clone();
             shortened.remove(omitted);
-            assert!(!affine_fill(&p, &f, &shortened));
+            assert!(!affine_fill(
+                &p,
+                &f,
+                &Bytecode::encode(&f).unwrap(),
+                &shortened
+            ));
         }
         p.types[1] = Type::Array(TypeId(0), 16);
-        assert!(!affine_fill(&p, &f, &block));
+        assert!(!affine_fill(&p, &f, &Bytecode::encode(&f).unwrap(), &block));
         p.types[1] = Type::Array(TypeId(0), 512);
         f.statements[0] = Stmt::Assign(
             local(1),
             Value::Prim(Op::Mul, Overflow::Checked, read(0), Operand::U32(53)),
         );
-        assert!(!affine_fill(&p, &f, &block));
+        assert!(!affine_fill(&p, &f, &Bytecode::encode(&f).unwrap(), &block));
     }
 
     #[test]
@@ -839,15 +892,35 @@ mod tests {
         };
         let p = Program::default();
         let block = (0..5).map(StmtId).collect::<Vec<_>>();
-        assert!(strided_fill(&p, &f, &block, |_| true));
-        assert!(!strided_fill(&p, &f, &block, |l| l == 2));
+        assert!(strided_fill(
+            &p,
+            &Bytecode::encode(&f).unwrap(),
+            &block,
+            |_| true
+        ));
+        assert!(!strided_fill(
+            &p,
+            &Bytecode::encode(&f).unwrap(),
+            &block,
+            |l| l == 2
+        ));
         f.statements[2] = add(Operand::U32(1));
-        assert!(!strided_fill(&p, &f, &block, |_| true));
+        assert!(!strided_fill(
+            &p,
+            &Bytecode::encode(&f).unwrap(),
+            &block,
+            |_| true
+        ));
         f.statements[2] = add(read(3));
         f.statements[1] = Stmt::Assign(
             local(2).element(Index::Local(LocalId(1))),
             Value::Use(read(4)),
         );
-        assert!(!strided_fill(&p, &f, &block, |_| true));
+        assert!(!strided_fill(
+            &p,
+            &Bytecode::encode(&f).unwrap(),
+            &block,
+            |_| true
+        ));
     }
 }

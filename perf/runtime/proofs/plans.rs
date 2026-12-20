@@ -27,7 +27,9 @@ fn main() {
         ir.functions
             .iter()
             .enumerate()
-            .filter_map(|(i, f)| f.name.ends_with("::distance").then_some(i))
+            .filter_map(|(i, f)| {
+                (f.name.ends_with("::distance") || f.name.ends_with("::process")).then_some(i)
+            })
             .collect()
     } else {
         image.exported_functions().map(|(i, _)| i).collect()
@@ -45,6 +47,7 @@ fn main() {
     let mut diffusion = 0;
     let mut candidates = 0;
     let mut selected = 0;
+    let (mut copies, mut maps, mut dense) = (0, 0, 0);
     let mut tables = 0;
     let mut ranks = 0;
     let mut rewritten = ir.clone();
@@ -54,6 +57,15 @@ fn main() {
             assert!(!a.reused && cached.optimization(id).unwrap().reused);
             assert!(!fresh.optimization(id).unwrap().reused);
             planned += 1;
+            copies += usize::from(a.plan.without_repeat.is_some());
+            maps += a.plan.rewrite(true).byte_maps().len();
+            dense += usize::from((0..ir.functions[id].statements.len()).any(|k| {
+                a.plan
+                    .rewrite(true)
+                    .dense(proverb_erase::StmtId(k))
+                    .is_some()
+            }));
+
             tables += usize::from(a.plan.table.is_some());
             ranks += usize::from(a.plan.rank.is_some());
             if let Some(body) = a.plan.rewrite(true).body() {
@@ -77,7 +89,7 @@ fn main() {
     }
     proverb_codegen::verify(&rewritten, 1).unwrap();
     println!(
-        "{},{planned},{fills},{dot},{sad},{product},{threshold},{window},{diffusion},{candidates},{selected},{tables},{ranks},{},{}",
+        "{},{planned},{fills},{dot},{sad},{product},{threshold},{window},{diffusion},{candidates},{selected},{tables},{ranks},{copies},{maps},{dense},{},{}",
         ids.len(),
         sample(&fresh, &ids),
         sample(&cached, &ids)
