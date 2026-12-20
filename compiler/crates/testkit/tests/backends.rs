@@ -587,3 +587,56 @@ fn main()->u32 { extract(Some(42)) }
     };
     checked::with_program(source, target, inspect).unwrap();
 }
+
+#[test]
+fn checked_byte_scans_require_a_bounded_read_only_iteration() {
+    use proverb_codegen::{Prepared, optimize::Predicate, packed::Policy};
+    use proverb_erase::{Bound, Stmt};
+    let source = include_str!("../../../../perf/runtime/streams/lanes_digits.prvb");
+    let inspect = |ir: &Program, expected: bool| {
+        let id = ir
+            .functions
+            .iter()
+            .position(|f| f.name.ends_with("::process"))
+            .unwrap();
+        let opts = test_options();
+        let prepared = Prepared::new(ir, &opts).unwrap().with_scalar_fusion(true);
+        let packed = prepared.plan_body(id, Policy::Optimized).pack().unwrap();
+        let scan = packed.rewrite().and_then(|p| p.scan());
+        assert_eq!(scan.is_some(), expected);
+        if let Some(scan) = scan {
+            assert!(!scan.count);
+            let Predicate::Ranges(ranges) = &scan.predicate else {
+                panic!()
+            };
+            for b in 0u8..=255 {
+                assert_eq!(
+                    ranges.iter().any(|r| (r.lo..=r.hi).contains(&(b | r.set))),
+                    !b.is_ascii_digit()
+                );
+            }
+        }
+    };
+    let mut ir = erase(source);
+    inspect(&ir, true);
+    let f = ir
+        .functions
+        .iter_mut()
+        .find(|f| f.name.ends_with("::process"))
+        .unwrap();
+    let order = f
+        .statements
+        .iter_mut()
+        .find(|s| matches!(s, Stmt::Order { .. }))
+        .unwrap();
+    let Stmt::Order { right, .. } = order else {
+        unreachable!()
+    };
+    *right = Bound::Literal(2097153);
+    inspect(&ir, false);
+    let modified = source
+        .replace("_y:", "y:")
+        .replace("let c =", "y[i as usize] = 7; let c =");
+    inspect(&erase(&modified), false);
+    inspect(&erase(&source.replace("return i;", "return 42;")), false);
+}

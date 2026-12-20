@@ -582,3 +582,32 @@ The runtime order pass remains a fallback for independently supplied IR,
 reference erasure and residual annotations. Both consume the same bounded
 order rules. Packing, shared fusion and target selection still operate
 on the resulting runtime body.
+
+### Checked byte-prefix scans
+
+The [shared scan analysis](src/optimize/scan.rs) summarizes one entire
+read-only loop over a fixed byte array. It requires a checked entry order
+bounding a u32 length by the storage extent, an index starting at zero,
+a strict test on the original length, a proved unit step and an exact
+return of the count, hit index or exhausted length. The optional counter
+starts at zero and adds at most one per iteration. Thus its value cannot
+exceed the prefix length. The summary only applies to the original body.
+
+For a byte comparison against k the answer stays constant up to the next
+boundary at k or k+1. Follow that interval through the actual short-circuit
+branches and one-shot joins. Start again at the first unclassified byte.
+Only index and count are carried into an iteration. Reads from unknown
+slots cannot decide branches. A two-array comparison checks both equality
+outcomes separately. Both inputs must have enough storage. A projected
+write, unsupported call, different return or exhausted analysis budget
+leaves the original body. Only a recognized wrapping addition helper is
+allowed. The plan cache already tracks direct callees.
+
+This analysis caps the body at 192 statements, the scratch space at 64
+locals and the traversal at 2048 statement visits across all intervals.
+It emits up to eight inclusive intervals, never a table per input length.
+Two intervals that map to the same interval by setting one differing bit
+can share a test. The summary describes which bytes match independently
+of vector width or machine operations. The consumer must also establish
+that reading ahead is legal. Serialized IR by itself supplies no such
+permission.

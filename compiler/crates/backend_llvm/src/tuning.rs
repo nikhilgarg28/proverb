@@ -81,6 +81,12 @@ pub(super) struct Strategy<'a> {
     pub reduction: Option<Chosen<'a>>,
 }
 impl<'a> Strategy<'a> {
+    pub fn scan(&self) -> Option<&'a proverb_codegen::optimize::Scan> {
+        if !matches!(self.policy, LoopPolicy::Avx512 { bytes: true, .. }) {
+            return None;
+        }
+        self.rewrite?.scan()
+    }
     pub fn dense(&self, site: StmtId) -> Option<&'a proverb_codegen::optimize::DenseMap> {
         if !matches!(self.policy, LoopPolicy::Avx512 { vbmi: true, .. }) {
             return None;

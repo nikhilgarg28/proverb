@@ -388,3 +388,21 @@ tests, not a proof of backend equivalence.
 The same lowering handles 128-bit internal scalars using LLVM `i128`,
 including the signed and unsigned overflow intrinsics. Linking may need
 the system compiler runtime for wide division and remainder.
+
+### Mask reductions and first matches
+
+For checked release executables on x86-64-v4 or a native target with
+AVX-512F and BW, [scan lowering](src/lower/scan.rs) consumes a
+[closed scan](../codegen/README.md#checked-byte-prefix-scans). Only
+read-only iterations over live fixed byte arrays qualify. The checked
+borrow supplies the storage for looking ahead on a first match. No
+alignment stronger than one is used and overlapping reads are legal.
+
+The low bit of a comparison mask corresponds to the earliest byte on
+little-endian x86. Population count implements a count and trailing zero
+count finds the first match. A masked load covers the last 0 to 63 bytes.
+Mask the comparison again so zero-filled inactive lanes cannot match.
+For search the bit immediately after the active lanes serves as the
+end sentinel. Full blocks only use nonzero trailing zero count after a
+hit. Other targets and unsealed entries keep ordinary lowering. See
+[measurements](../../../perf/runtime/streams/SCANS.md).

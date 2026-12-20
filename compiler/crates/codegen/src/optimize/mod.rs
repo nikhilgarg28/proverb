@@ -11,6 +11,8 @@ mod pipeline;
 mod progression;
 mod reduce;
 mod rolling;
+mod scan;
+pub use scan::{ByteRange, Predicate, Scan};
 
 use crate::Prepared;
 pub use affine::{Fill, Step};
@@ -34,6 +36,7 @@ pub struct Plan {
     pub table: Option<Table>,
     byte_maps: Vec<ByteMap>,
     dense: Option<DenseMap>,
+    scan: Option<Box<Scan>>,
     dependencies: Vec<usize>,
     pub reduction: Option<Reduction>,
     pub scalar: Option<Fusion>,
@@ -76,6 +79,7 @@ impl Plan {
         let Some(facts) = facts::Facts::new(f) else {
             return plan;
         };
+        plan.scan = scan::recognize(p, &facts).map(Box::new);
         if bounded::candidate(f) {
             plan.table = bounded::table(p, &facts, &mut plan.dependencies);
         }
@@ -132,6 +136,12 @@ pub struct Rewrite<'a> {
     body: Option<&'a Arc<Function>>,
 }
 impl<'a> Rewrite<'a> {
+    pub fn scan(self) -> Option<&'a Scan> {
+        self.original
+            .scan
+            .as_deref()
+            .filter(|_| self.enabled && self.body.is_none())
+    }
     pub fn dense(self, site: StmtId) -> Option<&'a DenseMap> {
         self.original
             .dense
@@ -342,6 +352,7 @@ mod tests {
             table: None,
             byte_maps: vec![],
             dense: None,
+            scan: None,
             dependencies: vec![],
             scalar: Some(Fusion {
                 body: Arc::new(body),
