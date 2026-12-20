@@ -91,13 +91,19 @@ impl Library {
         st: Store,
         mut program: c::Program,
         mut env: proverb_elab::from_typed::Env,
+        trace: &Startup<'_>,
     ) -> Library {
         // shared by each build's view, not copied into it
-        env.freeze();
-        program.freeze();
+        trace.measure("freeze", 0, || {
+            env.freeze();
+            program.freeze();
+        });
         let terms = Arc::new(st);
         let mut top = Store::over_sealed(terms.clone());
-        let kernel = c::kernel::LibraryKernel::admit(&mut top, &program)
+        let kernel = trace
+            .measure("admit", 0, || {
+                c::kernel::LibraryKernel::admit(&mut top, &program)
+            })
             .ok()
             .map(Arc::new);
         Library {
@@ -127,7 +133,7 @@ impl Library {
         let (program, env) = c::terms::with_ids(&mut st, || {
             Ok::<_, postcard::Error>((
                 postcard::to_allocvec(&self.program)?,
-                postcard::to_allocvec(&self.env)?,
+                self.env.write_image()?,
             ))
         })?;
         Ok(container::write(
@@ -407,7 +413,7 @@ impl Library {
         let mut m = c::ids::Moved::new(st, &mut kept);
         program.ids(&mut m);
         env.ids(&mut m);
-        Library::new(target, kept, program, env)
+        Library::new(target, kept, program, env, &Startup::default())
     }
 }
 
@@ -499,7 +505,7 @@ fn decode_observed(bytes: Bytes, target: Target, trace: &Startup<'_>) -> Option<
                 let mut ids = Store::over(frozen);
                 trace.measure("decode-env", env.len(), || {
                     c::terms::with_ids(&mut ids, || {
-                        postcard::from_bytes::<proverb_elab::from_typed::Env>(&bytes[env]).ok()
+                        proverb_elab::from_typed::Env::read_image(&bytes, env)
                     })
                 })
             })
@@ -510,7 +516,9 @@ fn decode_observed(bytes: Bytes, target: Target, trace: &Startup<'_>) -> Option<
         matches.then_some(())?;
         Some((program.ok()??, env.ok()??))
     })?;
-    Some(trace.measure("freeze-admit", 0, || Library::new(target, st, program, env)))
+    Some(trace.measure("freeze-admit", 0, || {
+        Library::new(target, st, program, env, trace)
+    }))
 }
 
 #[cfg(test)]

@@ -89,6 +89,8 @@ pub struct StructFields {
     pub fields: Vec<(String, bool)>,
 }
 
+mod image;
+use image::Table;
 const PRED: &str = "$pointerWidthPred";
 
 /// The concrete signature is used by Core. A width-dependent lemma
@@ -150,9 +152,9 @@ pub struct Env {
     /// Each logic fn's type and value as Core terms, by path, lowered once:
     /// its definition, and what `unfold!` of a call of it unfolds to
     /// (`logic.unfold`).
-    pub logic_fns: LayeredMap<String, LogicDef>,
+    pub logic_fns: Table<LogicDef>,
     /// Each logic fn's type, lowered before any body.
-    logic_types: LayeredMap<String, LogicSignature>,
+    logic_types: Table<LogicSignature>,
     /// How many entries each function's `gives` has, by path: a call binds
     /// a name for each (`core.check.call`).
     pub gives: LayeredMap<String, GiveCounts>,
@@ -187,7 +189,7 @@ pub struct Env {
     pub logic_decls: LayeredSet<String>,
     /// Each implementation's members, by its path: member name to the
     /// path of the item that implements it.
-    pub impl_members: LayeredMap<String, BTreeMap<String, String>>,
+    pub impl_members: Table<BTreeMap<String, String>>,
     /// The index parameters of an implementation that its self type fixes
     /// (`impl<key: Asset<R>> Tr for Right<R>(key)`), by the path of each
     /// logic fn the implementation names. Its witness is over the model
@@ -223,14 +225,14 @@ pub struct Env {
     runtime_calls: BTreeMap<String, restate::Calls<restate::Input>>,
     /// Each implementation's witness and its associated types' snapshot
     /// types, by its path, where its trait has logical members.
-    pub witnesses: LayeredMap<String, (c::TmTree, Vec<c::TmTree>)>,
+    pub witnesses: Table<(c::TmTree, Vec<c::TmTree>)>,
     /// Run-time proof parameters by function path. A caller uses their
     /// propositions for generic argument inference and proof transport.
     pub fn_proofs: LayeredMap<String, (Vec<String>, Vec<c::TmTree>)>,
     /// Each logic fn's type parameters with their bounds' traits and the
     /// associated types each bound fixes (`T: Tr<N = U>`), in order, by its
     /// path: what a call passes before its arguments.
-    pub logic_generics: LayeredMap<String, Vec<LogicGeneric>>,
+    pub logic_generics: Table<Vec<LogicGeneric>>,
     /// Each trait's associated types, by its path: what a `where` bound
     /// naming it hides (`gen.trait.where`).
     pub trait_assocs: LayeredMap<String, Vec<String>>,
@@ -618,8 +620,8 @@ impl Env {
             logical_adts: LayeredMap::new(),
             models: LayeredMap::new(),
             model_inductives: LayeredVec::new(),
-            logic_fns: LayeredMap::new(),
-            logic_types: LayeredMap::new(),
+            logic_fns: Table::default(),
+            logic_types: Table::default(),
             gives: LayeredMap::new(),
             accessors: LayeredSet::new(),
             tuple_accessors: LayeredSet::new(),
@@ -631,7 +633,7 @@ impl Env {
             simple_supers: LayeredMap::new(),
             bound: LayeredMap::new(),
             logic_decls: LayeredSet::new(),
-            impl_members: LayeredMap::new(),
+            impl_members: Table::default(),
             member_indices: LayeredMap::new(),
             param_indices: LayeredMap::new(),
             dependent_results: LayeredMap::new(),
@@ -640,9 +642,9 @@ impl Env {
             restated: BTreeSet::new(),
             law_calls: BTreeMap::new(),
             runtime_calls: BTreeMap::new(),
-            witnesses: LayeredMap::new(),
+            witnesses: Table::default(),
             fn_proofs: LayeredMap::new(),
-            logic_generics: LayeredMap::new(),
+            logic_generics: Table::default(),
             trait_assocs: LayeredMap::new(),
             copy_assocs: LayeredMap::new(),
             logical_fields: LayeredMap::new(),

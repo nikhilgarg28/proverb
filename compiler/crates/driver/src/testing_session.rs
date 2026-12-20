@@ -113,6 +113,12 @@ pub(super) fn serve(options: &Options, flags: &HarnessOptions) -> ExitCode {
         }
         timings.mark("request");
         let result = super::run(options, flags, &mut timings, Some(&mut live));
+        if options.timings {
+            let (rows, decoded) = library.env.image_work();
+            timings.stages.push(
+                serde_json::json!({"stage":"library-elaboration","rows":rows,"decoded":decoded}),
+            );
+        }
         timings.mark("cleanup");
         // Never carry a suspect session forward after a failed comparison.
         let discard = result.as_ref().is_err_and(|failure| failure.code == 906);

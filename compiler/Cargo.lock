@@ -1258,6 +1258,7 @@ dependencies = [
  "blake3",
  "num-bigint",
  "num-traits",
+ "postcard",
  "proverb-core",
  "proverb-resolve",
  "proverb-store",

@@ -577,11 +577,7 @@ impl Snapshot {
         }
         // Ordinary calls to built-in logical items can inline an elided
         // prelude constant. Keep that projection in the global guard.
-        if !defs
-            .iter()
-            .filter(|(_, d)| d.elided)
-            .eq(env.logic_fns.iter().filter(|(_, d)| d.elided))
-        {
+        if !defs.same_where(&env.logic_fns, |d| d.elided) {
             return None;
         }
         self.items.retain(|_, entry| {
