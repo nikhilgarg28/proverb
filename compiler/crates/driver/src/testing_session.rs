@@ -15,27 +15,44 @@ use std::sync::{Arc, OnceLock, Weak};
 
 pub(super) fn serve(options: &Options, flags: &HarnessOptions) -> ExitCode {
     let startup = std::time::Instant::now();
+    let intervals = std::sync::Mutex::new(Vec::new());
+    let record =
+        |name: &'static str, start: std::time::Instant, end: std::time::Instant, bytes: usize| {
+            intervals.lock().unwrap().push((
+                name,
+                start.duration_since(startup).as_nanos() as u64,
+                end.duration_since(startup).as_nanos() as u64,
+                bytes,
+            ));
+        };
+    let trace = &proverb_sysroot::Startup(options.timings.then_some(&record));
     // Read and hash the running executable once, in parallel with loading
     // the standard library. Never trust path, size or timestamp as identity.
     let library = match std::thread::scope(|scope| {
         if options.standard.is_none() {
             let _ = std::thread::Builder::new()
                 .name("compiler-identity".into())
-                .spawn_scoped(scope, crate::cache::compiler);
+                .spawn_scoped(scope, || {
+                    trace.measure("identity", 0, crate::cache::compiler)
+                });
             // Frozen::open validates the stored terms independently. Decode
             // the exported prelude while that runs, before the exact prefix
             // check in sysroot. OnceLock also covers serial fallback.
             let _ = std::thread::Builder::new()
                 .name("core-prelude".into())
-                .spawn_scoped(scope, proverb_core::chapter13::prelude_store);
+                .spawn_scoped(scope, || {
+                    trace.measure("prelude", 0, proverb_core::chapter13::prelude_store)
+                });
             // The embedded frontend prefix and the checked library have
             // independent caches. A session will need both on first use.
             let target = options.target;
             let _ = std::thread::Builder::new()
                 .name("std-prefix".into())
-                .spawn_scoped(scope, move || proverb_sysroot::prefix(target));
+                .spawn_scoped(scope, move || {
+                    trace.measure("frontend-prefix", 0, || proverb_sysroot::prefix(target))
+                });
         }
-        crate::sysroot::load(options.target)
+        crate::sysroot::load_observed(options.target, trace)
     }) {
         Ok(lib) => lib,
         Err(err) => {
@@ -43,7 +60,7 @@ pub(super) fn serve(options: &Options, flags: &HarnessOptions) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let mut live = Session {
+    let mut live = trace.measure("instances", 0, || Session {
         flags,
         library: &library,
         instances: library.kernel.as_ref().map(|k| {
@@ -55,8 +72,9 @@ pub(super) fn serve(options: &Options, flags: &HarnessOptions) -> ExitCode {
         }),
         targets: BTreeMap::new(),
         modules: Default::default(),
-    };
+    });
     let startup = startup.elapsed();
+    let mut intervals = intervals.into_inner().unwrap();
     let mut last = ExitCode::SUCCESS;
     for (i, line) in io::stdin().lines().enumerate() {
         let mut timings = Timings::new();
@@ -64,7 +82,9 @@ pub(super) fn serve(options: &Options, flags: &HarnessOptions) -> ExitCode {
             timings.wall = Some(Vec::new());
             if i == 0 {
                 // Before the first request, outside the coordinator clock.
-                timings.add("session-startup", startup.as_secs_f64() * 1000.);
+                intervals.sort_unstable_by_key(|v| v.1);
+                timings.stages.push(serde_json::json!({"stage":"session-startup","ms":startup.as_secs_f64()*1000.,
+                   "intervals": intervals.iter().map(|&(name,start,end,bytes)|serde_json::json!({"name":name,"start_ns":start,"end_ns":end,"input_bytes":bytes})).collect::<Vec<_>>() }));
             }
         }
         match line.as_deref() {

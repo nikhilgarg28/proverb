@@ -1097,3 +1097,29 @@ child CPU time from process launch through exit. It includes waited
 descendants and shutdown. Clock ticks limit its precision. Use paired
 samples to distinguish CPU work from scheduling noise. Client latency
 still measures wall time through the first result.
+
+### Startup attribution
+
+See [M24–M31](../issues/fresh-startup.md) for budgets. With a prepared
+sysroot, compare sample zero (empty project store) with subsequent rows
+in each of these runs. Use separate project directories as session.py
+does automatically. Repeat at 100 functions.
+
+```sh
+python3 perf/session.py "$compiler" --jobs 2 --edit-method --modules --ranges --fresh --functions 10000 --samples 10 >fresh.jsonl
+python3 perf/session.py "$compiler" --jobs 2 --edit-method --modules --ranges --functions 10000 --samples 10 >live.jsonl
+```
+
+Only a process's first row has a session-startup stage. Its intervals
+use nanoseconds since the start of session initialization. Input sizes
+are section lengths, zero where unspecified. Container and section
+lengths overlap. A build-library interval indicates sysroot regeneration.
+The startup summary merges the intervals before counting covered time.
+A blocked worker may overlap useful work. Coverage does not establish
+CPU usage or identify the critical path on its own.
+
+The client completion time consists of startup, coordinator phases and
+outside_session_ms (including launch and transport). In live requests
+after startup, outside_ms is the residual. Cache runtime_ns and open_ns
+are one-time costs inside the request. A lazy database can open shards
+during later reads. Never add those timers to the coordinator phases.

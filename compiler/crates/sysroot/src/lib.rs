@@ -33,6 +33,23 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
+/// A per-load observer. Worker intervals may overlap on the same clock.
+/// The byte count describes the input section, independent of page faults.
+pub type Observer<'a> =
+    dyn Fn(&'static str, std::time::Instant, std::time::Instant, usize) + Sync + 'a;
+#[derive(Default)]
+pub struct Startup<'a>(pub Option<&'a Observer<'a>>);
+
+impl Startup<'_> {
+    pub fn measure<T>(&self, name: &'static str, bytes: usize, f: impl FnOnce() -> T) -> T {
+        let Some(record) = self.0 else { return f() };
+        let start = std::time::Instant::now();
+        let value = f();
+        record(name, start, std::time::Instant::now(), bytes);
+        value
+    }
+}
+
 /// The digest of the library's source and of the compiler crates that make
 /// it, computed when this crate is built.
 pub const STAMP: [u8; 32] = include!(concat!(env!("OUT_DIR"), "/stamp.rs"));
@@ -197,6 +214,15 @@ fn file(dir: &Path, target: Target) -> PathBuf {
 /// process. If it cannot be stored (a read-only toolchain directory), it
 /// is made and used anyway, and `warn` is told why.
 pub fn ensure(target: Target, warn: &mut dyn FnMut(String)) -> Result<Arc<Library>, String> {
+    ensure_observed(target, warn, &Startup::default())
+}
+
+/// As in ensure, reporting only work actually performed.
+pub fn ensure_observed(
+    target: Target,
+    warn: &mut dyn FnMut(String),
+    trace: &Startup<'_>,
+) -> Result<Arc<Library>, String> {
     static LOADED: OnceLock<Mutex<HashMap<Target, Arc<Library>>>> = OnceLock::new();
     let loaded = LOADED.get_or_init(Default::default);
     // one target at a time: two threads never make the same library
@@ -205,7 +231,7 @@ pub fn ensure(target: Target, warn: &mut dyn FnMut(String)) -> Result<Arc<Librar
         return Ok(library.clone());
     }
     let dir = dir().ok_or("the toolchain directory cannot be found")?;
-    let library = Arc::new(load_or_make(&dir, target, warn)?);
+    let library = Arc::new(load_or_make(&dir, target, warn, trace)?);
     loaded.insert(target, library.clone());
     Ok(library)
 }
@@ -214,9 +240,10 @@ fn load_or_make(
     dir: &Path,
     target: Target,
     warn: &mut dyn FnMut(String),
+    trace: &Startup<'_>,
 ) -> Result<Library, String> {
     let path = file(dir, target);
-    if let Some(library) = load(&path, target) {
+    if let Some(library) = load(&path, target, trace) {
         return Ok(library);
     }
     // Another process may be making it: wait for it rather than make it
@@ -225,11 +252,11 @@ fn load_or_make(
         .and_then(|()| File::create(path.with_extension("lock")))
         .and_then(|f| f.lock().map(|()| f));
     if lock.is_ok()
-        && let Some(library) = load(&path, target)
+        && let Some(library) = load(&path, target, trace)
     {
         return Ok(library);
     }
-    let library = make(target)?;
+    let library = trace.measure("build-library", 0, || make(target))?;
     if let Err(e) = store(&path, &library) {
         warn(format!(
             "the standard library is checked but cannot be stored at {}: {e}",
@@ -329,8 +356,9 @@ fn store(path: &Path, library: &Library) -> std::io::Result<u64> {
 
 /// The library at `path` if it is stored under this compiler's stamp,
 /// mapped: its terms are read in place.
-fn load(path: &Path, target: Target) -> Option<Library> {
-    decode(Bytes::map(path)?, target)
+fn load(path: &Path, target: Target, trace: &Startup<'_>) -> Option<Library> {
+    let bytes = trace.measure("map", 0, || Bytes::map(path))?;
+    decode_observed(bytes, target, trace)
 }
 
 /// The library stored in `bytes`, or `None` when it is of another
@@ -338,8 +366,13 @@ fn load(path: &Path, target: Target) -> Option<Library> {
 /// hold the prelude's terms at their ids; each term of the program and of
 /// the view is a checked id in it. Core bodies nest deeply: the decoding
 /// thread gets the stack that nesting needs.
+#[cfg(test)]
 fn decode(bytes: Bytes, target: Target) -> Option<Library> {
-    let file = container::open(&bytes)?;
+    decode_observed(bytes, target, &Startup::default())
+}
+
+fn decode_observed(bytes: Bytes, target: Target, trace: &Startup<'_>) -> Option<Library> {
+    let file = trace.measure("container", bytes.len(), || container::open(&bytes))?;
     let width = target.pointer_width.bits();
     if file.header != (Header { key: STAMP, width })
         || postcard::from_bytes::<Target>(file.section(kind::FLAGS)?).ok()? != target
@@ -355,9 +388,15 @@ fn decode(bytes: Bytes, target: Target) -> Option<Library> {
         at(kind::CORE_PROGRAM)?,
         at(kind::ELAB_ENV)?,
     );
-    let frozen = Arc::new(Frozen::open(bytes.clone(), terms).ok()?);
+    let frozen = Arc::new(
+        trace
+            .measure("frozen-terms", terms.len(), || {
+                Frozen::open(bytes.clone(), terms)
+            })
+            .ok()?,
+    );
     let mut st = Store::over(frozen.clone());
-    if !st.extends(c::prelude_store()) {
+    if !trace.measure("prefix-check", 0, || st.extends(c::prelude_store())) {
         return None;
     }
     // Both decoders only accept ids in the same validated frozen layer.
@@ -367,16 +406,20 @@ fn decode(bytes: Bytes, target: Target) -> Option<Library> {
         let worker = || std::thread::Builder::new().stack_size(1 << 30);
         let core = worker()
             .spawn_scoped(s, || {
-                c::terms::with_ids(&mut st, || {
-                    postcard::from_bytes::<c::Program>(&bytes[program]).ok()
+                trace.measure("decode-program", program.len(), || {
+                    c::terms::with_ids(&mut st, || {
+                        postcard::from_bytes::<c::Program>(&bytes[program]).ok()
+                    })
                 })
             })
             .ok()?;
         let view = worker()
             .spawn_scoped(s, || {
                 let mut ids = Store::over(frozen);
-                c::terms::with_ids(&mut ids, || {
-                    postcard::from_bytes::<proverb_elab::from_typed::Env>(&bytes[env]).ok()
+                trace.measure("decode-env", env.len(), || {
+                    c::terms::with_ids(&mut ids, || {
+                        postcard::from_bytes::<proverb_elab::from_typed::Env>(&bytes[env]).ok()
+                    })
                 })
             })
             .ok()?;
@@ -384,7 +427,7 @@ fn decode(bytes: Bytes, target: Target) -> Option<Library> {
         let env = view.join();
         Some((program.ok()??, env.ok()??))
     })?;
-    Some(Library::new(target, st, program, env))
+    Some(trace.measure("freeze-admit", 0, || Library::new(target, st, program, env)))
 }
 
 #[cfg(test)]

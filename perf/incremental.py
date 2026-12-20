@@ -22,6 +22,19 @@ def budget(row, name, limits, field="recomputed"):
 
 
 def check_timeline(row):
+    starts = row["fresh"] or not row["sample"]
+    startup = records(row, "session-startup", int(starts))
+    if starts:
+        names = {span["name"] for span in startup[0]["intervals"]}
+        required = {"identity", "prelude", "frontend-prefix", "instances"}
+        if "build-library" not in names:
+            required.update(("map", "container", "frozen-terms", "prefix-check",
+                             "decode-program", "decode-env", "freeze-admit"))
+        if required - names or row["startup"]["covered_ms"] <= 0:
+            raise RuntimeError(f"incomplete startup trace {required - names}")
+    for field in ("open_ns", "runtime_ns"):
+        if (field in row["cache"]) != starts:
+            raise RuntimeError(f"unexpected cache startup field {field}")
     phases = row["phases_ms"]
     required = {"request", "manifest", "production-load", "test-load",
                 "test-check", "children", "runner-finish", "report", "cleanup", "summary"}

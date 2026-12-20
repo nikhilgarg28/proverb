@@ -13,6 +13,8 @@ enum Backend {
     Gravel(Arc<Gravel>),
     Lmdb(Arc<Lmdb>),
 }
+// The runtime and database open only once, inside the first request.
+static OPEN: std::sync::Mutex<Option<(u64, u64)>> = std::sync::Mutex::new(None);
 static DB: OnceLock<Option<Database>> = OnceLock::new();
 
 pub(crate) fn shutdown() {
@@ -27,7 +29,7 @@ pub(crate) fn shutdown() {
 }
 
 pub(crate) fn stats() -> serde_json::Value {
-    match DB.get().and_then(Option::as_ref).map(|db| &db.backend) {
+    let mut stats = match DB.get().and_then(Option::as_ref).map(|db| &db.backend) {
         Some(Backend::Gravel(store)) => {
             let s = store.take_stats();
             serde_json::json!({
@@ -38,18 +40,25 @@ pub(crate) fn stats() -> serde_json::Value {
         }
         Some(Backend::Lmdb(_)) => serde_json::json!({"backend":"lmdb"}),
         None => serde_json::json!({"backend":"none"}),
+    };
+    if let Some((runtime, open)) = OPEN.lock().unwrap().take() {
+        stats["runtime_ns"] = runtime.into();
+        stats["open_ns"] = open.into();
     }
+    stats
 }
 
 pub(crate) fn database() -> Option<&'static Database> {
     DB.get_or_init(|| {
         let root = std::env::var_os("PROVERB_KV_DIR").filter(|s| !s.is_empty())?;
+        let started=std::time::Instant::now();
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
             .build()
             .ok()?;
         let choice = std::env::var_os("PROVERB_KV_BACKEND").unwrap_or_else(|| "gravel".into());
+        let start_open=std::time::Instant::now();
         let opened = match choice.to_str() {
             Some("gravel") => runtime.block_on(Gravel::open(root, 2))
                 .map(|store| Backend::Gravel(Arc::new(store))),
@@ -65,6 +74,7 @@ pub(crate) fn database() -> Option<&'static Database> {
         let backend = opened
             .map_err(|e| eprintln!("warning: ignoring unavailable compiler cache ({e:#})"))
             .ok()?;
+        *OPEN.lock().unwrap()=Some((start_open.duration_since(started).as_nanos() as u64,start_open.elapsed().as_nanos() as u64));
         Some(Database {
             runtime: Arc::new(runtime),
             backend,

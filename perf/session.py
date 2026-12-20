@@ -31,6 +31,19 @@ def launch(stack, compiler, root, jobs, jitter, sysroot, verify, backend):
     return process
 
 
+def startup_breakdown(stage):
+    """Partition elapsed startup by the union of the worker intervals."""
+    limit = round(stage["ms"] * 1e6)
+    previous = covered = 0
+    for span in sorted(stage["intervals"], key=lambda entry: entry["start_ns"]):
+        start, end = span["start_ns"], span["end_ns"]
+        if not 0 <= start <= end <= limit or span["input_bytes"] < 0:
+            raise RuntimeError(f"invalid startup interval {span}")
+        covered += max(0, end - max(previous, start))
+        previous = max(previous, end)
+    return {"covered_ms": covered / 1e6, "uncovered_ms": (limit - covered) / 1e6}
+
+
 def request(process, revision, start, expected, jitter, command="run"):
     print(command, file=process.stdin, flush=True)
     report = None
@@ -64,6 +77,11 @@ def request(process, revision, start, expected, jitter, command="run"):
                 row["phases_ms"] = phases
                 row["outside_ms"] = row["complete_ms"] - previous/1e6
                 row["cache"] = event.get("cache")
+                for stage in stages:
+                    if stage["stage"] == "session-startup" and "intervals" in stage:
+                        row["startup"] = startup_breakdown(stage)
+                        # Includes process launch, transport and coordinator gaps.
+                        row["startup"]["outside_session_ms"] = row["outside_ms"] - stage["ms"]
             return row
     raise RuntimeError(f"driver stopped with status {process.wait()}")
 
