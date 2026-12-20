@@ -1188,6 +1188,13 @@ logical bytes visited in that target's archive. On projected fresh edits,
 pages already resident in production and used again by the test target.
 Only explicit revisions can share leaves. The two-module range suites
 require reuse of at least two pages at 4K and four pages at 10K.
+The offset index stores one start per 256 slots across the archive.
+A lookup searches samples inside the edited module and then at most
+4 KiB of item rows. The driver test `offset_search_reads_only_the_selected_block`
+allows at most three additional pages (including the samples) on its 8,193-declaration fixture.
+The two-module boundary test compares each start and preceding byte
+with the expected slot. A layout change invalidates the component key.
+
 The archive borrows ranges within one page. It still copies ranges
 spanning pages and text that needs an owned string. These counters
 exclude copies inside the storage engine and compiler deserialization

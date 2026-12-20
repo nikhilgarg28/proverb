@@ -4613,3 +4613,96 @@ Jitter. Cold CPU went from 2621 to 2782 and 2773 to 2748 ms.
 Disk space limited the recorded xtask control to small. Serial /
 parallel checking went from 127.90 / 104.99 to 104.78 / 99.78 ms,
 erasure from 4.45 / 3.77 to 5.17 / 3.19 ms.
+
+### M26 — bound the item search for edits in large files
+
+Compare e591805eb with version 9 of the checked component archive.
+Use the [M25 command](#m25--share-the-startup-workers) with release
+drivers, the same prepared sysroot, warm OS caches and independent
+Gravel projects, on CPUs 0–3 with two jobs. Alternate order, using
+100 pairs at 10K and eight at 100 and 100K. Repeat at 10K with the
+CPU 4 host probe. Drop `--fresh` for 30 warm pairs. Drop `--modules`
+from the fresh command for 60 pairs with the helpers in the edited
+file. Cells are median / p95 ms. Exit is the additional wait after
+completion, once per warm process.
+
+The two-module fixture edits a short root file. The helper module is
+large but its offsets do not participate in locating that edit. A
+trial with samples before the item table shifted the page boundaries.
+It added one physical read at 10K and 100K for both runners. At 10K
+median / p95 went from 62.48 / 74.63 to 63.25 / 135.70 ms AOT and
+52.65 / 95.93 to 52.96 / 92.47 Jitter. Discard that layout. Append
+samples after the variable-length edges and bound edge reads at the
+start of the samples. A short root that fits within a single block
+needs no sample probe.
+
+| Functions | Runner | Run | Edits | Initialization | First result | Completion | Exit |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 100 | AOT | baseline | 8 | 11.20 / 18.63 | 65.31 / 70.01 | 66.86 / 71.35 | 5.51 / 8.35 |
+| 100 | AOT | candidate | 8 | 12.30 / 47.82 | 67.06 / 643.55 | 68.55 / 649.09 | 5.76 / 22.15 |
+| 100 | Jitter | baseline | 8 | 11.39 / 14.50 | 46.19 / 48.82 | 47.34 / 49.98 | 5.68 / 6.46 |
+| 100 | Jitter | candidate | 8 | 13.71 / 23.82 | 48.51 / 62.74 | 49.88 / 64.52 | 6.42 / 10.67 |
+| 10,000 | AOT | baseline | 100 | 11.79 / 17.08 | 63.77 / 82.25 | 65.16 / 83.56 | 5.52 / 9.02 |
+| 10,000 | AOT | candidate | 100 | 12.28 / 16.74 | 65.71 / 373.95 | 67.11 / 379.54 | 5.65 / 10.64 |
+| 10,000 | Jitter | baseline | 100 | 12.38 / 16.99 | 52.43 / 65.53 | 53.92 / 66.69 | 6.69 / 10.25 |
+| 10,000 | Jitter | candidate | 100 | 13.04 / 17.14 | 52.48 / 77.44 | 53.95 / 79.15 | 6.67 / 9.29 |
+| 10,000 | AOT | baseline repeat | 100 | 12.18 / 17.67 | 64.27 / 84.03 | 65.96 / 85.31 | 5.34 / 7.83 |
+| 10,000 | AOT | candidate repeat | 100 | 12.25 / 15.87 | 63.90 / 135.54 | 65.35 / 136.86 | 5.64 / 10.58 |
+| 10,000 | Jitter | baseline repeat | 100 | 12.31 / 17.38 | 49.44 / 71.50 | 50.80 / 72.70 | 6.08 / 8.71 |
+| 10,000 | Jitter | candidate repeat | 100 | 11.86 / 16.75 | 48.72 / 78.85 | 49.91 / 78.91 | 6.05 / 11.76 |
+| 10,000 | AOT | baseline one file | 60 | 13.89 / 34.96 | 72.45 / 366.19 | 75.02 / 367.43 | 6.49 / 18.75 |
+| 10,000 | AOT | candidate one file | 60 | 13.46 / 17.57 | 73.23 / 97.32 | 74.80 / 98.83 | 6.81 / 15.16 |
+| 10,000 | Jitter | baseline one file | 60 | 12.10 / 17.45 | 49.18 / 59.33 | 50.38 / 61.33 | 6.00 / 8.36 |
+| 10,000 | Jitter | candidate one file | 60 | 11.99 / 16.00 | 48.68 / 68.27 | 49.93 / 69.65 | 6.12 / 9.49 |
+| 100,000 | AOT | baseline | 8 | 14.40 / 20.72 | 70.84 / 122.93 | 72.18 / 122.99 | 5.52 / 7.51 |
+| 100,000 | AOT | candidate | 8 | 11.79 / 22.11 | 67.78 / 104.67 | 69.10 / 106.43 | 5.67 / 8.39 |
+| 100,000 | Jitter | baseline | 8 | 12.09 / 14.48 | 51.35 / 54.36 | 52.73 / 55.55 | 6.22 / 11.55 |
+| 100,000 | Jitter | candidate | 8 | 11.38 / 13.06 | 47.79 / 54.93 | 49.10 / 56.26 | 5.82 / 7.03 |
+| 100 | AOT | baseline warm | 30 | — | 32.91 / 123.62 | 34.42 / 133.46 | 59.44 |
+| 100 | AOT | candidate warm | 30 | — | 36.80 / 114.30 | 38.18 / 120.56 | 10.04 |
+| 100 | Jitter | baseline warm | 30 | — | 6.17 / 12.17 | 7.21 / 13.25 | 10.39 |
+| 100 | Jitter | candidate warm | 30 | — | 6.67 / 12.63 | 7.81 / 14.28 | 10.94 |
+| 10,000 | AOT | baseline warm | 30 | — | 39.65 / 381.58 | 40.89 / 383.23 | 192.37 |
+| 10,000 | AOT | candidate warm | 30 | — | 37.03 / 51.33 | 38.86 / 52.90 | 209.46 |
+| 10,000 | Jitter | baseline warm | 30 | — | 8.84 / 18.50 | 9.92 / 19.98 | 194.64 |
+| 10,000 | Jitter | candidate warm | 30 | — | 9.13 / 12.89 | 10.16 / 14.01 | 213.01 |
+
+In the one-file run the edit read four fewer keys (median 36 to 32
+AOT, 41 to 37 Jitter). Pinned bytes fell from 127,022 to 94,566 in
+every sample. Median aggregate reads went from 3.37 to 3.39 ms AOT
+and 4.04 to 3.94 Jitter. First-result times were mixed. The benefit
+here is a deterministic reduction in work. The 8,193-row test limits
+the additional reads to three pages, including the offset samples.
+The second module in the homonym test starts partway through a block.
+Check the lookup at every declaration and one byte before it.
+
+In the two-module fixture, median reads stayed at 35 AOT and 41 Jitter
+at 10K and 45 and 51 at 100K. The final pages include 312 additional
+bytes across both archives at 10K and 3,120 at 100K. The first 10K
+series saw aggregate reads of 2.85 to 2.98 ms AOT and 4.32 to 4.58
+Jitter. At 100K these went from 4.11 to 3.80 and 4.59 to 4.24 ms.
+Six additional cold 10K pairs (binary order reversed on alternate
+invocations) went from 1554 to 1617 ms AOT and 1735 to 1432 Jitter.
+CPU went from 2453 to 2560 and 2772 to 2311 ms respectively.
+
+Across both 100-pair series at 10K, AOT median / p95 went from
+63.93 / 84.03 to 65.06 / 197.28 ms and Jitter from 50.75 / 67.02
+to 50.92 / 78.68. Median time through exit went from 71.38 to 72.57
+and 58.42 to 58.60 respectively. CPU went from 88.89 to 89.79 and
+93.71 to 93.72. The first series had six candidate AOT edits over
+370 ms across loading, checking and linking. In the repeat all six
+AOT edits over 175 ms (five candidate and one baseline) coincided
+with independent probe CPU times at least 2.22 times the median.
+
+A separate 150-pair run with the binary arguments reversed and
+`--runner aot` showed the opposite direction. Initialization median /
+p95 went from 12.75 / 18.47 to 12.13 / 17.10 ms. First result went
+from 67.48 / 102.08 to 65.74 / 92.86 ms, completion from 68.91 /
+103.87 to 67.33 / 94.92 and exit from 5.72 / 16.87 to 5.82 / 11.76.
+Five baseline and two candidate samples exceeded 175 ms. Across all
+350 AOT pairs, first result went from 65.47 / 96.41 to 65.35 / 117.96.
+Keep the tail regression open. No end-to-end speedup established.
+Using the preceding commit's after line as the before control,
+small xtask checking went from 104.78 / 99.78 to 103.61 / 115.18 ms
+serial / parallel and erasure from 5.17 / 3.19 to 4.39 / 1.84 ms.
+Available storage limited the control to small.

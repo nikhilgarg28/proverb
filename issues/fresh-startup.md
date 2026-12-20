@@ -272,3 +272,9 @@ regression. New language features are outside these gates.
   saved about 1 ms of resolution across both targets. Type checking
   took longer in both. See the [results](compile-time-log.md#m27--retain-organized-library-imports).
   The world and signature maps still get copied.
+- M26 now samples item starts in the checked component archive.
+  On a 10K single-file method edit this saved four reads and 32,456
+  pinned bytes. The two-module case edits a small root. Its read
+  count stayed unchanged. The [measurements](compile-time-log.md#m26--bound-the-item-search-for-edits-in-large-files)
+  include both layouts and the AOT tail regression. Next trace the
+  independent name lookups and branch reads in the two-module case.

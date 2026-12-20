@@ -63,6 +63,9 @@ struct Directory {
 // intervals refer to the same immutable source revision. A declaration
 // slot is private to that revision and never becomes a compiler identity.
 const ITEM: usize = 16;
+// Sample one start per 4 KiB of item rows. The samples cover 524,288
+// slots per 8 KiB page. Offsets restart at each module's first slot.
+const STRIDE: usize = 256;
 // Parallel fixed-width tables in loader, path-hash and parent-slot order.
 // Large packages read the keys they search plus the selected path records.
 const MODULE: usize = 32;
@@ -343,7 +346,7 @@ impl Builder {
                 slot += 1;
             }
         }
-        // Configuration can change edge counts. Put edges last so this
+        // Configuration can change edge counts. Put edges after sources so this
         // cannot shift the shared name index or source pages.
         dir.source_bytes = sources.len();
         let mut cursor = 0;
@@ -362,9 +365,16 @@ impl Builder {
         out.extend(u32::try_from(meta.len()).ok()?.to_le_bytes());
         out.extend(meta);
         out.extend(table);
+        let items = out.len();
         out.extend(data);
         out.extend(sources);
         out.extend(edges);
+        // Keep the original page boundaries for all other lookups.
+        // Slot zero never splits a module's search interval.
+        for slot in (STRIDE..dir.count).step_by(STRIDE) {
+            let at = items + slot * ITEM;
+            out.extend_from_within(at..at + 4);
+        }
         Some(out)
     }
 }
@@ -388,6 +398,7 @@ struct Index {
     archive: Arc<Archive>,
     decoded: std::cell::Cell<usize>,
     table: usize,
+    samples: usize,
     items: usize,
     edges: usize,
     bins: usize,
@@ -403,11 +414,13 @@ impl Index {
         let dir: Directory = serde_json::from_slice(&archive.read(4, len)?).ok()?;
         let table = 4 + len;
         let items = table.checked_add(dir.directory)?;
+        let blocks = dir.count.saturating_sub(1) / STRIDE;
+        let samples = archive.len.checked_sub(blocks.checked_mul(4)?)?;
         let bins = items.checked_add(dir.count.checked_mul(ITEM)?)?;
         let names = bins.checked_add((buckets(dir.names) + 1) * 4)?;
         let sources = names.checked_add(dir.names.checked_mul(NAME)?)?;
         let edges = sources.checked_add(dir.source_bytes)?;
-        if edges > archive.len || dir.modules.checked_mul(MODULE)? > dir.directory {
+        if edges > samples || dir.modules.checked_mul(MODULE)? > dir.directory {
             return None;
         }
         Some(Self {
@@ -415,6 +428,7 @@ impl Index {
             archive,
             decoded: std::cell::Cell::new(0),
             table,
+            samples,
             items,
             edges,
             bins,
@@ -465,6 +479,26 @@ impl Index {
         (self.cell(i, 24)? == slot).then_some(())?;
         self.cell(i, 28)
     }
+    // Only compare samples strictly inside this module. The first
+    // partial block may start in a different file. A probe into it must
+    // still stay within the module, including on a miss before item zero.
+    fn preceding_start(&self, module: &Module, offset: usize) -> Option<usize> {
+        if module.first >= module.end || module.end > self.dir.count {
+            return None;
+        }
+        let after = lower_bound(
+            module.first / STRIDE + 1,
+            module.end.div_ceil(STRIDE),
+            |block| {
+                let at = self.samples + (block - 1) * 4;
+                Some(word(&self.archive.array::<4>(at)?) <= offset)
+            },
+        )?;
+        let start = module.first.max((after - 1) * STRIDE);
+        let end = module.end.min(after * STRIDE);
+        let next = lower_bound(start, end, |i| Some(self.row(i)?[0] <= offset))?;
+        (next > start).then(|| next - 1)
+    }
     fn row(&self, i: usize) -> Option<[usize; 4]> {
         if i >= self.dir.count {
             return None;
@@ -484,7 +518,7 @@ impl Index {
         let at = self.edges.checked_add(offset - 1)?;
         let len = word(&self.archive.array::<4>(at)?).checked_mul(4)?;
         let start = at.checked_add(4)?;
-        if start.checked_add(len)? > self.archive.len {
+        if start.checked_add(len)? > self.samples {
             return None;
         }
         pending.extend(
@@ -581,13 +615,7 @@ pub(crate) fn restore(
             if edit.is_some() {
                 return None;
             }
-            let changed = lower_bound(module.first, module.end, |i| {
-                Some(index.row(i)?[0] <= first)
-            })?
-            .checked_sub(1)?;
-            if changed < module.first {
-                return None;
-            }
+            let changed = index.preceding_start(&module, first)?;
             let [start, header, stop, _] = index.row(changed)?;
             if first >= stop || (header < stop && first <= header) {
                 return None;
@@ -808,6 +836,29 @@ mod tests {
     }
 
     #[test]
+    fn offset_search_reads_only_the_selected_block() {
+        let text: String = (0..8193).map(|i| format!("fn f{i}() {{}}\n")).collect();
+        let data = index(&parse_module(&text), &text).unwrap();
+        let key = [7; 32];
+        let mut parts = archive::pack(key, &data, [0; 32], false);
+        let head = parts.pop().unwrap().1;
+        let archive = Archive::open(key, &head, None, None, move |id| {
+            parts
+                .iter()
+                .find(|(k, _)| *k == id)
+                .map(|(_, v)| v.clone().into())
+        })
+        .unwrap();
+        let index = Index::decode(archive).unwrap();
+        let module = index.module(0).unwrap();
+        let before = index.archive.bytes_read();
+        let offset = text.find("fn f7300(").unwrap();
+        assert_eq!(index.preceding_start(&module, offset), Some(7300));
+        // One page for samples and at most two for the selected block.
+        assert!(index.archive.bytes_read() - before <= 3 * 8192);
+    }
+
+    #[test]
     fn bucket_boundaries_preserve_all_homonyms() {
         let text: String = (0..521).map(|i| format!("fn f{i}() {{}}\n")).collect();
         let mut builder = Builder::default();
@@ -832,6 +883,16 @@ mod tests {
         })
         .unwrap();
         let index = Index::decode(archive).unwrap();
+        for id in 0..2 {
+            let module = index.module(id).unwrap();
+            for i in module.first..module.end {
+                let start = index.row(i).unwrap()[0];
+                assert_eq!(index.preceding_start(&module, start), Some(i));
+                if start > 0 {
+                    assert_eq!(index.preceding_start(&module, start - 1), Some(i - 1));
+                }
+            }
+        }
         for i in 0..521 {
             let mut pending = BTreeSet::new();
             index
