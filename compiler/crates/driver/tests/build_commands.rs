@@ -8632,6 +8632,11 @@ fn std_callback_chains_recheck_types_permissions_and_free_variables() {
         (
             "needs(Abort)",
             "r.iter().map(|x| true).sum()",
+            "error[P0225]",
+        ),
+        (
+            "needs(Abort)",
+            "r.iter().map(|x| -> u32 true).sum()",
             "error[P0200]",
         ),
         ("", "r.iter().map(|x| x).sum()", "error[P0224]"),
@@ -8967,5 +8972,48 @@ fn main() -> u32 {
         !output.status.success() && text(&output).contains("Extra"),
         "{}",
         text(&output)
+    );
+}
+
+#[test]
+fn direct_capture_call_and_storage() {
+    for case in [
+        "caller", "direct", "empty", "mixed", "private", "stable", "stored",
+    ] {
+        check_package_case(&format!("direct-captures/{case}.accept"), false, None);
+    }
+    check_package_case("direct-captures/stale.reject", false, Some("P0312"));
+    check_package_case("direct-captures/move-prefix.reject", false, Some("P0010"));
+}
+
+#[test]
+fn callback_loans_follow_argument_order() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"callback_order\"\n");
+    let functions = r#"
+fn update(x: &mut u32) -> u32 { x = 21u32; x }
+fn earlier(x: u32, f: || -> u32) -> u32 { x.wrapping_add(f()) }
+fn later(f: || -> u32, x: u32) -> u32 { x.wrapping_add(f()) }
+"#;
+    w.write(
+        "src/main.prvb",
+        format!(
+            "{functions}fn main() -> u32 {{ let mut x = 0u32; earlier(update(&mut x), [&x] || x) }}"
+        ),
+    );
+    let run = w.run(&["run"]);
+    assert_eq!(run.status.code(), Some(42), "{}", text(&run));
+    w.write(
+        "src/main.prvb",
+        format!(
+            "{functions}fn main() -> u32 {{ let mut x = 0u32; later([&x] || x, update(&mut x)) }}"
+        ),
+    );
+    let bad = w.run(&["check"]);
+    assert!(
+        !bad.status.success() && text(&bad).contains("P0307"),
+        "{}",
+        text(&bad)
     );
 }
