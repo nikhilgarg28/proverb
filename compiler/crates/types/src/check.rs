@@ -4813,12 +4813,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return None;
         }
         // `using<k> p.lend() as r`: the key's name, if written, and the value's
-        let value_pattern = statement.children().find(|c| is_pattern(c.kind()))?;
+        let value_pattern = statement.children().find(|c| is_pattern(c.kind()));
         let key_pattern = match statement.child(K::UsingKey) {
             Some(key) => Some(key.children().find(|c| c.kind() == K::IdentPat)?),
             None => None,
         };
-        if value_pattern.kind() != K::IdentPat {
+        if value_pattern.is_some_and(|p| !matches!(p.kind(), K::IdentPat | K::WildPat)) {
             return None;
         }
         let lifetime = protocol.key;
@@ -4839,7 +4839,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if has_lend {
             return None;
         }
-        if !self.is_place(place) {
+        if !self.checked_place(place) {
             self.report(Diagnostic::new(
                 codes::NOT_A_PLACE,
                 "`lend` and `lend_mut` require a place",
@@ -4872,7 +4872,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .insert(token.index(), (statement.index(), lifetime));
             self.pattern(key_pattern, key, Mode::Val);
         }
-        self.pattern(value_pattern, reference, Mode::Val);
+        if let Some(p) = value_pattern {
+            self.pattern(p, reference, Mode::Val);
+        } else if self.cx.locals {
+            // The omitted pattern is a wildcard. Keep its type for cleanup.
+            self.pats.push((statement.index(), reference));
+        }
         Some(())
     }
 
@@ -5262,6 +5267,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .rev()
             .find(|(node, _, _)| *node == base.index())?;
         Some(self.cx.sigs.fns[selected.0 as usize].ret_mode)
+    }
+
+    /// After checking the expression, a selected by-value method rules
+    /// out a place even underneath a projection.
+    fn checked_place(&self, e: Node<'r>) -> bool {
+        self.is_place(e) && self.selected_mode(Self::place_base(e)) != Some(Mode::Val)
     }
 
     /// Whether an expression is a place (`values.place`). A call is one if
@@ -7328,6 +7339,27 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
+    // Check the resolved trait, including aliases, before looking up the
+    // member. The lifetime protocol has compiler-provided entry and exit.
+    fn direct_scope_call(&mut self, interface: ItemId, name: Node<'r>) -> bool {
+        let member = name.text(self.text);
+        if !matches!(member, "enter" | "exit") || !self.cx.reader.is_lang(interface, "scope") {
+            return false;
+        }
+        self.report(
+            Diagnostic::new(
+                codes::DIRECT_SCOPE_CALL,
+                format!("{member} is called only by using"),
+                name.span(),
+                "a scope cannot be entered or exited directly",
+            )
+            .help(
+                "write `using place.lend() as r { ... }` to pair entry with cleanup on every exit",
+            ),
+        );
+        true
+    }
+
     fn short_trait_call(
         &mut self,
         n: Node<'r>,
@@ -7336,6 +7368,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         interface: ItemId,
         args: &[Node<'r>],
     ) -> Ty {
+        if self.direct_scope_call(interface, name) {
+            return self.error_ty();
+        }
         let tr = &self.cx.sigs.traits[&interface];
         let Some(fid) = tr
             .methods
@@ -7405,6 +7440,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             ));
             return self.error_ty();
         };
+        if self.direct_scope_call(interface, name) {
+            return self.error_ty();
+        }
         let Some(tr) = self.cx.sigs.traits.get(&interface) else {
             self.unchecked_args(args);
             self.report(Diagnostic::new(
@@ -8713,7 +8751,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let receiver = if head.kind() == K::RefExpr {
             let inner = first_expr(head)?;
             let value = self.check(inner, None);
-            if head.child(K::Mut).is_none() || !self.is_place(inner) {
+            if head.child(K::Mut).is_none() || !self.checked_place(inner) {
                 self.report(Diagnostic::new(codes::GENERIC_REQUIREMENT,
                     "a borrowed loop head must be a mutable iterator place",head.span(),
                     "use an iterator value or `&mut` on an existing iterator")

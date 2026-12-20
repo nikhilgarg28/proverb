@@ -9490,7 +9490,7 @@ impl<'a> Body<'a> {
             // every pass's `within` speaks of the same origin and proofs
             // in the body see what it was
             let now = self.now(it);
-            let entry = self.tys.model_at(node, ty, now)?;
+            let entry = self.tys.model_of(node, ty, now)?;
             let origin = self.fresh("origin");
             self.let_fact(origin.clone(), &model_ty, &entry);
             let at_origin = || c::TmTree::Var { x: origin.clone() };
@@ -9567,7 +9567,7 @@ impl<'a> Body<'a> {
         let before = match facts {
             Some(p) => {
                 let at = c::TmTree::Var { x: p.head.clone() };
-                Some(self.tys.model_at(node, ty, at)?)
+                Some(self.tys.model_of(node, ty, at)?)
             }
             None => None,
         };
@@ -9591,11 +9591,11 @@ impl<'a> Body<'a> {
                 return unsupported(f.next.node, "an iterator whose `next` gives no step");
             };
             let now = self.now(&p.it);
-            let after = self.tys.model_at(node, ty, now)?;
+            let after = self.tys.model_of(node, ty, now)?;
             let now = self.now(&p.it);
-            let after_again = self.tys.model_at(node, ty, now)?;
+            let after_again = self.tys.model_of(node, ty, now)?;
             let now = self.now(&x);
-            let item = self.tys.model_at(f.next.node, f.next.ty, now)?;
+            let item = self.tys.model_of(f.next.node, f.next.ty, now)?;
             let w = self.fresh("within");
             let origin = c::TmTree::Var {
                 x: p.origin.clone(),
@@ -9792,10 +9792,23 @@ impl<'a> Body<'a> {
         self.seg.written.extend(written.iter().cloned());
         // the carried iterator's value at the head has the name its
         // passes already use
-        let listed: Vec<(String, String)> = base
+        // As at a join, a named hold carries its updated snapshot into
+        // the next pass. The hold is released by its enclosing block.
+        let holds = self
+            .alias_holds
+            .iter()
+            .map(|(_, h)| h)
+            .chain(&self.holds)
+            .filter(|h| !base.scope.contains(h));
+        let changed: Vec<_> = base
             .scope
             .iter()
+            .chain(holds)
             .filter(|x| head.whole.contains(*x) && written.contains(*x))
+            .cloned()
+            .collect();
+        let listed: Vec<(String, String)> = changed
+            .iter()
             .map(|x| match &carried {
                 Some(cr) if *x == cr.local => (x.clone(), cr.head.clone()),
                 _ => (x.clone(), self.fresh("v")),
@@ -9831,7 +9844,7 @@ impl<'a> Body<'a> {
                 }
                 let m = self
                     .tys
-                    .model_at(cr.node, cr.ty, c::TmTree::Var { x: cr.head })?;
+                    .model_of(cr.node, cr.ty, c::TmTree::Var { x: cr.head })?;
                 let origin = c::TmTree::Var {
                     x: cr.origin.clone(),
                 };

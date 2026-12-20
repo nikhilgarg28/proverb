@@ -3594,9 +3594,7 @@ impl<'a> Emit<'a> {
             return unsupported(n, "a user-defined scope");
         };
         let place = Box::new(self.expr(self.node(lending.place))?);
-        let Some(pattern) = n.children().find(|p| is_pattern(p.kind())) else {
-            return unsupported(n, "a lending scope without a binding");
-        };
+        let pattern = n.children().find(|p| is_pattern(p.kind())).unwrap_or(n);
         let Some(&ty) = self.body.pats.get(&pattern.index()) else {
             return unsupported(pattern, "an untyped lending pattern");
         };
@@ -3630,12 +3628,18 @@ impl<'a> Emit<'a> {
             indices: vec![idx],
         });
         let pin = self.declare(pattern, "$alive", pin_ty, false);
-        let t::PatKind::Bind {
-            local: reference, ..
-        } = self.pattern(pattern)?.kind
-        else {
-            return unsupported(pattern, "a non-binding lending pattern");
+        self.local_index.insert(scope, key);
+        let reference = if pattern.kind() == K::IdentPat {
+            let t::PatKind::Bind { local, .. } = self.pattern(pattern)?.kind else {
+                return unsupported(pattern, "a non-binding lending pattern");
+            };
+            local
+        } else {
+            let ty = self.ty(pattern, ty)?;
+            self.declare(pattern, "$inside", ty, false)
         };
+        // Synthetic locals may share the using node with an unnamed key.
+        self.local_index.insert(scope, key);
         let Some(block) = n.child(K::Block) else {
             return unsupported(n, "a lending scope without a body");
         };
@@ -4230,11 +4234,35 @@ impl<'a> Emit<'a> {
             return unsupported(n, "a `for` loop with no `for` or `in`");
         };
         let in_place = head_node.kind() == K::RefExpr && head_node.child(K::Mut).is_some();
+        let mut binding = None;
         let (head, iter) = if in_place {
             let Some(inner) = head_node.children().find(|c| !c.is_token()) else {
                 return unsupported(head_node, "a borrow of nothing");
             };
-            (self.expr(inner)?, None)
+            let place = self.expr(inner)?;
+            if matches!(place.kind, t::ExprKind::Local(_)) {
+                (place, None)
+            } else {
+                // Name a projected cursor once, just as in
+                // { let it = &mut place; for x in &mut it { .. } }.
+                let ty = place.ty;
+                let local = self.declare(for_tok, "it", ty, true);
+                binding = Some(t::Stmt::Let {
+                    pat: t::Pat {
+                        node: place.node,
+                        ty,
+                        kind: t::PatKind::Bind {
+                            local,
+                            mode: t::BindMode::ByRefMut,
+                            sub: None,
+                        },
+                    },
+                    init: Some(place),
+                    els: None,
+                    name: None,
+                });
+                (self.node_expr(inner, ty, t::ExprKind::Local(local)), None)
+            }
         } else if head_node.kind() == K::RefExpr {
             return unsupported(head_node, "a `for` loop over a lent collection");
         } else {
@@ -4314,7 +4342,7 @@ impl<'a> Emit<'a> {
             }
             ForBody::Built(body) => (body, None, vec![]),
         };
-        Ok(t::ExprKind::For {
+        let kind = t::ExprKind::For {
             label: None,
             head: Box::new(head),
             iter,
@@ -4326,7 +4354,17 @@ impl<'a> Emit<'a> {
             els,
             else_entries,
             within,
-        })
+        };
+        let Some(binding) = binding else {
+            return Ok(kind);
+        };
+        let ty = self.expr_ty(n)?;
+        Ok(t::ExprKind::Block(t::Block {
+            node: t::NodeId(n.index()),
+            ty,
+            stmts: vec![binding],
+            tail: Some(Box::new(self.node_expr(n, ty, kind))),
+        }))
     }
 
     /// The `Iterator` members by which a `for` loop knows where its

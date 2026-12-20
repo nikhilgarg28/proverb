@@ -3079,6 +3079,81 @@ impl<'p> Kernel<'p> {
         self.model_fn_fuel(st, FUEL, t)
     }
 
+    // Mirrors composedModel in CoreSpec.Kernel. Shape-only conversion
+    // cannot recover the model function of a nested type argument.
+    fn has_own_arg(&self, fuel: u32, ty: &Ty) -> bool {
+        let Ty::Named { name, args, .. } = ty else {
+            return false;
+        };
+        fuel != 0
+            && (self
+                .program
+                .structs
+                .iter()
+                .any(|d| d.name == *name && d.own.is_some())
+                || args.iter().any(|u| self.has_own_arg(fuel - 1, u)))
+    }
+
+    fn composed_model(&self, st: &mut Store, fuel: u32, ty: &Ty) -> Option<Tm> {
+        let Ty::Named {
+            name,
+            args,
+            indices,
+        } = ty
+        else {
+            return None;
+        };
+        if !args.iter().any(|u| self.has_own_arg(FUEL, u)) {
+            return None;
+        }
+        let s = self.shape_of_ty(st, ty)?;
+        let domain = mk::shape_ty(st, s);
+        let args_m = args
+            .iter()
+            .map(|u| self.model_of_ty(st, u))
+            .collect::<Option<Vec<_>>>()?;
+        let value = mk::bound(st, 0);
+        let image = |st: &mut Store, u: &Ty| self.image(st, u);
+        let body = if let Some(e) = self.program.enums.iter().find(|d| d.name == *name) {
+            let m = e.model.as_ref()?;
+            let mut arms = vec![];
+            for (v, us) in self.variants_at(st, &image, e, args)? {
+                let mut parts = args_m.clone();
+                for (i, u) in us.iter().rev().enumerate().rev() {
+                    let f = self.model_fn_fuel(st, fuel, u);
+                    let x = mk::bound(st, i as u32);
+                    parts.push(app(st, f, x));
+                }
+                let ctor = c(st, &format!("{m}.{v}"), &[]);
+                let mut arm = apps(st, ctor, parts);
+                for u in us.iter().rev() {
+                    let dom = self.image(st, u);
+                    arm = mk::lam(st, dom, arm);
+                }
+                arms.push(arm);
+            }
+            let head = c(st, m, &[]);
+            let result = apps(st, head, args_m);
+            let motive = mk::lam(st, domain, result);
+            mk::cases(st, s, value, motive, 1, &arms)
+        } else {
+            let d = self.program.structs.iter().find(|d| d.name == *name)?;
+            let m = d.model.as_ref()?;
+            let model = |st: &mut Store, u: &Ty| self.model_image(st, u);
+            let bound = fields_bound(st, d);
+            let fields = self.fields_at(st, &image, &model, &bound, args, indices)?;
+            let mut parts = args_m;
+            for (name, u) in fields {
+                let f = self.model_fn_fuel(st, fuel, &u);
+                let x = mk::field(st, value, &name);
+                parts.push(app(st, f, x));
+            }
+            let ctor = c(st, &format!("{m}.mk"), &[]);
+            apps(st, ctor, parts)
+        };
+        Some(mk::lam(st, domain, body))
+    }
+
     fn model_fn_fuel(&self, st: &mut Store, fuel: u32, t: &Ty) -> Tm {
         // an array's or a slice's: its list, each element mapped to its
         // model, or the list itself where an element is its own model
@@ -3168,6 +3243,10 @@ impl<'p> Kernel<'p> {
                         None => self.image(st, t),
                     };
                     return mk::lam(st, domain, body);
+                }
+                let normalized = self.norm_ty(st, t);
+                if let Some(f) = self.composed_model(st, fuel - 1, &normalized) {
+                    return f;
                 }
             }
             _ => {}

@@ -37,6 +37,8 @@ pub const GENERIC_REQUIREMENT: Code = Code(225);
 /// a function whose name cannot give a function pointer (`fn.pointer.from`)
 pub const FN_POINTER: Code = Code(226);
 pub const STATIC_LINEAR: Code = Code(227);
+/// Scope entry and exit must be paired by using (ops.using.only).
+pub const DIRECT_SCOPE_CALL: Code = Code(229);
 /// Logical code cannot call runtime functions, including erased ones (`logic.fn`).
 pub const RUNTIME_CALL_IN_LOGIC: Code = Code(230);
 /// a C function called with nothing `trusted` to vouch for it
@@ -136,6 +138,7 @@ pub const ALL: &[Code] = &[
     BLANKET_IMPL,
     GENERIC_REQUIREMENT,
     FN_POINTER,
+    DIRECT_SCOPE_CALL,
     RUNTIME_CALL_IN_LOGIC,
     UNTRUSTED_FOREIGN,
     NO_PROOF_SLOT,
