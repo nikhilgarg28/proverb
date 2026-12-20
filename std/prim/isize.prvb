@@ -2,7 +2,7 @@
 
 // Methods of `isize` (64 bits, `types.primitive`, declared by `mod.std.builtin`).
 
-use std::iter::SumItem;
+use std::iter::{SumItem, ProductItem};
 use std::logical::{pow, pow_int, pow2, shl, shr, count_finite, widen, integer_bits, ModelOf};
 use std::ops::{
     Assurance,
@@ -1199,6 +1199,21 @@ impl SumItem for isize {
             None
         } else {
             Some(sum)
+        }
+    }
+}
+
+impl ProductItem for isize {
+    fn one() -> Self {
+        1isize
+    }
+
+    fn mul_checked(self, x: Self) -> Option<Self> {
+        let (product, overflow) = self.overflowing_mul(x);
+        if overflow {
+            None
+        } else {
+            Some(product)
         }
     }
 }

@@ -2,7 +2,7 @@
 
 // Methods of `i128` (128 bits, `types.primitive`, declared by `mod.std.builtin`).
 
-use std::iter::SumItem;
+use std::iter::{SumItem, ProductItem};
 use std::logical::{pow, pow_int, pow2, shl, shr, count_finite, widen, integer_bits, ModelOf};
 use std::ops::{
     Assurance,
@@ -1205,6 +1205,21 @@ impl SumItem for i128 {
             None
         } else {
             Some(sum)
+        }
+    }
+}
+
+impl ProductItem for i128 {
+    fn one() -> Self {
+        1i128
+    }
+
+    fn mul_checked(self, x: Self) -> Option<Self> {
+        let (product, overflow) = self.overflowing_mul(x);
+        if overflow {
+            None
+        } else {
+            Some(product)
         }
     }
 }

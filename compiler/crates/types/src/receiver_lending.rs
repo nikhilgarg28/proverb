@@ -60,6 +60,24 @@ pub fn extent(path: impl IntoIterator<Item = Consumer>) -> Option<usize> {
     None
 }
 
+/// Reuse the inside type already selected for explicit shared scopes.
+/// A by-place result needs a longer consumer extent, so it is excluded
+/// until place and cleanup dependencies can be tracked together.
+pub(crate) fn shared_methods(
+    sigs: &crate::Sigs,
+    inside: Option<proverb_resolve::ItemId>,
+) -> impl Iterator<Item = &crate::FnSig> {
+    inside
+        .into_iter()
+        .flat_map(|id| sigs.impls_of.get(&id))
+        .flatten()
+        .map(|i| &sigs.impls[i.0 as usize])
+        .filter(|imp| imp.interface.is_none())
+        .flat_map(|imp| &imp.methods)
+        .map(|id| &sigs.fns[id.0 as usize])
+        .filter(|f| !f.logic && !f.erase && f.receiver.is_some() && f.ret_mode == crate::Mode::Val)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Consumer, Tier::*, extent, select};

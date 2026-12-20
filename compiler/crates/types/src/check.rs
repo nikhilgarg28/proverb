@@ -8764,6 +8764,40 @@ impl<'c, 'r> Fcx<'c, 'r> {
         candidates
     }
 
+    // Record a candidate only on an ordinary lookup miss. Ambiguity,
+    // privacy errors, invalid arguments and missing evidence are terminal.
+    // The initial diagnostic stands until the driver expands the scope and
+    // checks it as an ordinary explicit using block.
+    fn shared_receiver(&mut self, call: Node<'r>, place: Node<'r>, name: Node<'r>, rty: Ty) {
+        if self.logic
+            || !self.is_place(place)
+            || !self
+                .diags
+                .last()
+                .is_some_and(|(_, d)| d.code == codes::NO_MEMBER && d.primary.span == name.span())
+        {
+            return;
+        }
+        let Some((inside, _)) = self.cx.shared_reference else {
+            return;
+        };
+        if matches!(self.kind(rty),Kind::Adt(id,_) if id==inside || self.find_method_quiet(id,"lend"))
+        {
+            return;
+        }
+        if crate::receiver_lending::shared_methods(self.cx.sigs, Some(inside))
+            .any(|m| m.name == name.text(self.text))
+        {
+            self.lends.insert(
+                call.index(),
+                Lending {
+                    place: place.index(),
+                    mode: Mode::Shr,
+                },
+            );
+        }
+    }
+
     fn method_call(&mut self, n: Node<'r>) -> Ty {
         let parts: Vec<Node<'r>> = n.children().collect();
         let Some(recv) = parts.iter().copied().find(|c| is_expr(c.kind())) else {
@@ -8801,6 +8835,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     Method::Member(fid) => (fid, None),
                     Method::Unknown => return self.unchecked_args(&args),
                     Method::Missing => {
+                        self.shared_receiver(n, recv, name_tok, rty);
                         self.unchecked_args(&args);
                         return self.error_ty();
                     }
@@ -8860,6 +8895,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
                 Method::Unknown => self.unchecked_args(&args),
                 Method::Missing => {
+                    self.shared_receiver(n, recv, name_tok, rty);
                     self.unchecked_args(&args);
                     self.error_ty()
                 }

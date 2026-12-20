@@ -211,6 +211,8 @@ pub fn check_beside_checked_std(
 /// program from: its declarations' identities and merged signatures. The
 /// library is loaded first, so they are a prefix of every program's.
 pub struct TypesPrefix {
+    /// Names that can require the shared receiver expansion pass.
+    pub shared_receivers: std::collections::HashSet<String>,
     end: DeclStart,
     identities: std::sync::Arc<identity::Identities>,
     merged: items::Merged,
@@ -239,7 +241,12 @@ impl TypesPrefix {
         derive(&reader, &mut sigs);
         let foreign = foreign::Values::new(&sigs);
         let reports = reports(&reader, &sigs, &foreign);
+        let inside = body_context(Reader::new(resolved), &sigs, &foreign, false).shared_reference;
+        let shared_receivers = receiver_lending::shared_methods(&sigs, inside.map(|p| p.0))
+            .map(|f| f.name.clone())
+            .collect();
         TypesPrefix {
+            shared_receivers,
             end: DeclStart {
                 items: resolved.world.items.len(),
                 impls: sigs.impls.len(),

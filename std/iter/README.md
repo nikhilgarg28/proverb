@@ -1,0 +1,47 @@
+# Iterator combinators
+
+Read [the specification](api.prvb) for signatures, permissions and iterator
+contracts, and [the implementation](body.prvb) for pull order and state
+updates. The manifest pairs them in [std](../lib.prvb). Trait defaults and
+logic definitions live with their declarations. Run `cargo xtask std` from
+`compiler/` to regenerate [the loose package version](iter.prvb). The
+older loader needs a single file.
+
+```proverb
+fn main() -> u32 needs(Abort) {
+    let lower = 3u32;
+    let x = 1u32..10u32;
+    x.iter().filter([lower] |x| x > lower).map(|x| x.wrapping_add(x)).take(3usize).sum()
+}
+```
+
+The result is 30. The range retains its original bounds. The filter borrows
+each item, the mapper doubles 4, 5 and 6, and the take budget stops further
+pulls. `[lower]` copies the outer scalar into the predicate. A callback
+with a mutable receiver can keep private state using `[mut n]`. Omitting
+the list means an empty environment. For a different output type, write
+the result explicitly, as in `map(|n| -> bool n == 1u32)`.
+
+## Compatibility with Rust
+
+The method inventory in [stdgen](../../compiler/xtask/src/stdgen.rs)
+checks declarations and Proverb calls for all 61 stable methods on
+[Rust 1.100.1 Iterator](https://doc.rust-lang.org/1.100.1/std/iter/trait.Iterator.html).
+This measures coverage of names. The [tests](../../examples/iterators/tests/)
+exercise particular results and state transitions. Run them from the root
+with `proverb test --manifest-path examples/iterators/Proverb.toml`.
+
+| Area | Supported behavior and boundaries |
+|---|---|
+| Sources | Integer ranges have `iter()`. Use `empty`, `once`, `once_with`, `repeat`, `repeat_n`, `repeat_with`, `from_fn`, `successors` and `zip` from std::iter. Generators can use named implementations of Produce or Generate. Arrays, slices and Vec lack equivalent entry points. |
+| Method lookup | Most operations live on `Iter<I, A>`, where `I: Iterator<Item = A>`. Other iterators can be wrapped with `Iter { source }` and an explicit type. Generic Iterator bounds alone do not expose the fluent API. Owning conversion is still Consume, also exported as std::IntoIterator, with explicit identity implementations. |
+| Callbacks | Manifest builds convert direct final arguments with one applicable single-method trait bound. Only owned scalar captures lower today. Named implementations can carry richer state. Borrowed captures, escaping closures, and general output inference are pending. Generated signatures must meet visibility checks. |
+| Adapters | Map and flat_map can change item type. Filter predicates borrow items. Filter_map, find_map, map_while, scan and folds currently reuse the item type. Try operations short-circuit on Option. Comparators return a boolean and key selectors currently return the item type. Some operations require Copy. |
+| Permissions | Pulls carry the source's Needs. Chain and zip require an unrestricted right cursor. Flatten and flat_map require unrestricted inner cursors. Copied and cloned use a live shared loan. Automatic lending only covers shared place receivers whose call result can leave the scope. |
+| Reductions | Sum and product accumulate in the item type. These and count need Abort for overflow. The checked variants return None at the first overflowing prefix. Position checks index overflow. Enumerate wraps its usize index. |
+| Cursor behavior | Size hints conservatively return (0, None). Back supports reverse range pulls. ExactSize and rposition apply to usize ranges. Capabilities do not propagate through every adapter. Peekable caches a copy. By_ref permits advancing the original cursor through a mutable alias, with restrictions on consuming the alias. |
+| Collection | Collect, partition and unzip build user-defined Gather targets. The tests use a total accumulator. A general collection library and FromIterator conversions remain open. |
+
+Most adapter contracts currently assert only the basic iterator laws.
+Tests cover concrete sequences. They do not establish general sequence
+equivalence or Rust's specialization and performance guarantees.
