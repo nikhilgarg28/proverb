@@ -227,3 +227,9 @@ regression. New language features are outside these gates.
   conversion cost fell by about 0.05 ms, but both median first results
   regressed. Aggregate reads remain over 5 ms. See the
   [log](compile-time-log.md) for the fixture bias and corrected results.
+- M26 now reuses already verified leaves across independently validated
+  production and test archives. Keep variable-length dependency edges
+  last to preserve page boundaries. In 100 pairs per runner at 10K,
+  every pair saved nine reads. Aggregate reads are still above target
+  at 3.78 ms AOT and 4.88 Jitter. The [log](compile-time-log.md)
+  records the cold Jitter and warm AOT regressions.

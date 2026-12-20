@@ -159,7 +159,18 @@ def check(row, workload, full):
                             or source["read_bytes"] > 96 * 1024):
                         raise RuntimeError(f"read unrelated source pages {source}")
                     extra_reads += 12
-            observed = sum(part["record_bytes"] for part in records(row, "checked-components"))
+            production, tests = records(row, "checked-components")
+            shared = tests["shared_bytes"]
+            # Only a pinned sibling can reuse an already validated leaf.
+            # The physical read count must still cover all other bytes.
+            if production["shared_bytes"] or not 0 <= shared <= tests["record_bytes"]:
+                raise RuntimeError(f"invalid shared archive work {production} {tests}")
+            if row.get("ranges"):
+                if shared < (4 if n >= 10000 else 2) * 8192:
+                    raise RuntimeError(f"lost sibling page reuse {tests}")
+            elif shared:
+                raise RuntimeError(f"unexpected unpinned page reuse {tests}")
+            observed = production["record_bytes"] + tests["record_bytes"] - shared
             if not observed <= cache["pinned_bytes"] <= cache["payload_bytes"]:
                 raise RuntimeError(f"lost pinned archive views {observed} {cache}")
             if cache["reads"] > 48 + extra_reads or cache["read_batches"] > 2:

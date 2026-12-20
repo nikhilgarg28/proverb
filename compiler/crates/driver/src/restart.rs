@@ -55,7 +55,7 @@ struct Directory {
     directory: usize,
     roots: Vec<usize>,
     names: usize,
-    edges: usize,
+    source_bytes: usize,
     count: usize,
 }
 
@@ -227,7 +227,7 @@ impl Builder {
             directory: 0,
             roots: vec![],
             names: 0,
-            edges: 0,
+            source_bytes: 0,
             count: 0,
         };
         let mut names = Vec::new();
@@ -343,8 +343,9 @@ impl Builder {
                 slot += 1;
             }
         }
-        dir.edges = edges.len();
-        data.extend(edges);
+        // Configuration can change edge counts. Put edges last so this
+        // cannot shift the shared name index or source pages.
+        dir.source_bytes = sources.len();
         let mut cursor = 0;
         for bin in 0..=buckets(dir.names) {
             while cursor < dir.names && bucket(names[cursor].0, dir.names) < bin {
@@ -363,6 +364,7 @@ impl Builder {
         out.extend(table);
         out.extend(data);
         out.extend(sources);
+        out.extend(edges);
         Some(out)
     }
 }
@@ -401,11 +403,11 @@ impl Index {
         let dir: Directory = serde_json::from_slice(&archive.read(4, len)?).ok()?;
         let table = 4 + len;
         let items = table.checked_add(dir.directory)?;
-        let edges = items.checked_add(dir.count.checked_mul(ITEM)?)?;
-        let bins = edges.checked_add(dir.edges)?;
+        let bins = items.checked_add(dir.count.checked_mul(ITEM)?)?;
         let names = bins.checked_add((buckets(dir.names) + 1) * 4)?;
         let sources = names.checked_add(dir.names.checked_mul(NAME)?)?;
-        if sources > archive.len || dir.modules.checked_mul(MODULE)? > dir.directory {
+        let edges = sources.checked_add(dir.source_bytes)?;
+        if edges > archive.len || dir.modules.checked_mul(MODULE)? > dir.directory {
             return None;
         }
         Some(Self {
@@ -436,7 +438,10 @@ impl Index {
         if at.checked_add(end)? > self.items {
             return None;
         }
-        serde_json::from_slice(&self.archive.read(at + start, end.checked_sub(start)?)?).ok()
+        let module: Module =
+            serde_json::from_slice(&self.archive.read(at + start, end.checked_sub(start)?)?)
+                .ok()?;
+        (module.source.checked_add(module.len)? <= self.dir.source_bytes).then_some(module)
     }
     fn by_path(&self, path: &Path) -> Option<usize> {
         let hash = path_key(path);
@@ -479,7 +484,7 @@ impl Index {
         let at = self.edges.checked_add(offset - 1)?;
         let len = word(&self.archive.array::<4>(at)?).checked_mul(4)?;
         let start = at.checked_add(4)?;
-        if start.checked_add(len)? > self.bins {
+        if start.checked_add(len)? > self.archive.len {
             return None;
         }
         pending.extend(
@@ -760,7 +765,7 @@ mod tests {
         let key = [1; 32];
         let mut parts = archive::pack(key, record, [0; 32]);
         let head = parts.pop()?.1;
-        let input = Archive::open(key, &head, None, move |id| {
+        let input = Archive::open(key, &head, None, None, move |id| {
             parts
                 .iter()
                 .find(|(k, _)| *k == id)
@@ -814,7 +819,7 @@ mod tests {
         let key = [3; 32];
         let mut parts = archive::pack(key, &builder.record(&[], None, true).unwrap(), [0; 32]);
         let head = parts.pop().unwrap().1;
-        let archive = Archive::open(key, &head, None, move |id| {
+        let archive = Archive::open(key, &head, None, None, move |id| {
             parts
                 .iter()
                 .find(|(k, _)| *k == id)

@@ -774,12 +774,18 @@ fn read_manifest_sources(
                     && root.as_ref().is_none_or(|r| r.metadata.is_none())
             })
             .and_then(|(c, consumer)| Some((c.component_key(options, consumer)?, c)));
+        let sibling = raw.as_ref().and_then(|r| {
+            r.0.borrow()
+                .archives
+                .first()
+                .map(|(archive, _)| archive.clone())
+        });
         let mut work = None;
         let mut builder = crate::restart::Builder::default();
         let mut crate_input = timings
             .measure("load-modules", || {
                 if let Some((key, cache)) = &restart
-                    && let Some(record) = cache.components(*key,pinned.as_ref().and_then(|e|e.snapshot.as_deref()))
+                    && let Some(record) = cache.components(*key,pinned.as_ref().and_then(|e|e.snapshot.as_deref()),sibling.as_ref())
                     && let Some(slice) = crate::restart::restore(record.clone(),pinned.as_deref(), |path| {
                         if !path.starts_with(dir) {
                             return None;
@@ -902,7 +908,7 @@ fn read_manifest_sources(
             timings
                 .stages
                 .push(serde_json::json!({"stage":"checked-components","ms":0.0,
-                "omitted":omitted,"restored":restored,"record_bytes":record.bytes_read(),"paged":pinned.is_some(),"interface_lookups":lookups,"modules":crate_input.modules.len(),"available_modules":available,"module_records":decoded}));
+                "omitted":omitted,"restored":restored,"record_bytes":record.bytes_read(),"shared_bytes":record.shared_bytes(),"paged":pinned.is_some(),"interface_lookups":lookups,"modules":crate_input.modules.len(),"available_modules":available,"module_records":decoded}));
         } else if let Some((key, cache)) = restart
             && builder.0.len() == crate_input.modules.len()
         {

@@ -4162,3 +4162,74 @@ Archive byte counts matched per pair across all three sizes. The
 100K candidate AOT maximum of 1,113 ms included 672 ms production
 check and 204 ms test load. Aggregate cache reads took 55 ms. No major
 faults or store errors were recorded. The cause remains unresolved.
+
+### M26 — reuse resident source archive leaves
+
+Compare b0aea027d to v7. Put the target-dependent edges last. The test
+root still names its own directory and source revision. A same-position
+production page can supply bytes only after independent traversal of
+the test directory, matching the exact leaf digest and length. A probe
+of the production archive never loads a branch. Unit tests cover changed
+contents in the same slot, no read of a missing sibling branch, retained
+storage after release and fallback after sibling expiration.
+
+Use the preceding pinned archive command with the same prepared sysroot,
+separate projects and populated stores. Release runs on CPUs 0–3 with
+two jobs, warm OS caches and equal project path lengths. Cells show
+median / p95 ms. Exit is additional time after completion.
+
+| Functions | Runner | Run | Edits | Initialization | First result | Completion | Exit |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 100 | AOT | baseline | 8 | 14.38 / 16.04 | 76.44 / 150.95 | 77.88 / 159.77 | 7.98 / 128.37 |
+| 100 | AOT | candidate | 8 | 14.56 / 33.56 | 74.81 / 134.77 | 76.13 / 136.03 | 7.68 / 8.61 |
+| 100 | Jitter | baseline | 8 | 14.55 / 19.03 | 62.75 / 80.20 | 64.08 / 81.41 | 8.46 / 10.17 |
+| 100 | Jitter | candidate | 8 | 14.80 / 15.74 | 59.66 / 67.78 | 60.82 / 69.40 | 8.03 / 14.03 |
+| 10,000 | AOT | baseline | 100 | 15.17 / 25.90 | 80.82 / 132.64 | 82.39 / 134.02 | 8.16 / 30.23 |
+| 10,000 | AOT | candidate | 100 | 15.17 / 25.77 | 79.62 / 118.04 | 81.12 / 119.56 | 7.92 / 10.98 |
+| 10,000 | Jitter | baseline | 100 | 14.54 / 21.30 | 65.02 / 101.66 | 66.39 / 105.12 | 8.69 / 15.45 |
+| 10,000 | Jitter | candidate | 100 | 14.75 / 20.62 | 64.68 / 97.47 | 65.86 / 98.91 | 8.47 / 13.16 |
+| 100,000 | AOT | baseline | 8 | 15.09 / 19.02 | 89.88 / 161.01 | 91.21 / 166.25 | 7.61 / 87.28 |
+| 100,000 | AOT | candidate | 8 | 14.97 / 212.00 | 84.34 / 713.89 | 85.71 / 714.41 | 8.68 / 13.60 |
+| 100,000 | Jitter | baseline | 8 | 17.13 / 27.92 | 80.99 / 160.17 | 82.27 / 161.66 | 9.55 / 13.14 |
+| 100,000 | Jitter | candidate | 8 | 16.17 / 136.10 | 75.47 / 573.62 | 76.86 / 574.69 | 12.01 / 40.05 |
+| 100 | AOT | baseline warm | 30 | — | 33.22 / 148.87 | 34.49 / 161.06 | 15.09 |
+| 100 | AOT | candidate warm | 30 | — | 34.78 / 47.36 | 35.86 / 48.53 | 13.19 |
+| 100 | Jitter | baseline warm | 30 | — | 11.62 / 49.68 | 12.79 / 51.14 | 19.65 |
+| 100 | Jitter | candidate warm | 30 | — | 11.43 / 57.88 | 12.72 / 59.39 | 18.97 |
+| 10,000 | AOT | baseline warm | 30 | — | 38.50 / 60.70 | 40.43 / 62.02 | 161.74 |
+| 10,000 | AOT | candidate warm | 30 | — | 38.86 / 224.29 | 40.18 / 225.07 | 199.39 |
+| 10,000 | Jitter | baseline warm | 30 | — | 11.45 / 20.30 | 12.89 / 22.05 | 511.49 |
+| 10,000 | Jitter | candidate warm | 30 | — | 11.03 / 18.25 | 12.36 / 19.54 | 261.38 |
+
+Each 10K pair saved nine point reads. Seven leaves (57,344 bytes) came
+from the production archive. The changed offsets also reduced the pages
+needed in this fixture. Pinned response bytes fell from 166,714 to
+93,008. Aggregate read medians fell from 4.30 to 3.78 ms AOT and 5.33
+to 4.88 Jitter. Median paired first result improved by 1.75 ms AOT
+(59/100 wins) and 0.25 ms Jitter (54/100). Median through exit went
+from 90.62 to 90.29 ms AOT and 75.72 to 74.30 Jitter. Jitter through
+exit p95 rose from 113.51 to 115.88 ms. Process tree CPU medians
+went from 114.79 to 112.61 ms AOT and 114.02 to 114.41 Jitter.
+
+Cold 10K first result plus additional exit went from 1,701 + 160 to
+1,918 + 173 ms AOT and 1,558 + 166 to 2,026 + 242 Jitter. Repeat
+eight times with fresh stores and `--samples 1`, reversing binary order
+each time and measuring sample zero separately.
+
+In these eight controls AOT median through exit went from 1,891 to
+1,916 ms with a median paired change of −68 ms (five wins). Jitter
+went from 1,778 to 1,939 ms with a median paired increase of 104 ms
+(two wins) and 84 ms more paired CPU. Median paired store writes rose
+4 ms for Jitter. Individual paired first-result changes ranged from
+−414 to +315 ms, with large changes in both load and checking. Keep
+the cold regression open. Small xtask control only due to local disk
+space. Serial / parallel Core check went from 130.68 / 100.24 to
+123.16 / 104.36 ms and erase from 4.77 / 2.79 to 4.29 / 2.73 ms.
+
+At 100 functions both graphs fit in separate single pages and saved
+no reads. At 100K every pair saved eight or nine reads. Jitter read
+time still rose from 8.01 to 8.46 ms. The two highest first results
+on the candidate included 133 ms launch and 212 ms initialization AOT,
+150 and 136 ms Jitter, before opening either archive. Both 10K warm
+Jitter medians exceeded the 10 ms target in this run. Warm AOT p95
+also regressed. Neither case uses sibling page sharing.

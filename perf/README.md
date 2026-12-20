@@ -1182,8 +1182,12 @@ inside get_key or get_many. decode_ns covers envelope checks and
 conversion to owned bytes. Both are included in read_ns. payload_bytes
 counts verified value bytes delivered to the consumer, including
 duplicates. `pinned_bytes` counts the subset returned as retained slices
-of Gravel response buffers. On projected fresh edits this must cover at
-least the sum of both targets’ `checked-components.record_bytes`.
+of Gravel response buffers. Each `checked-components.record_bytes` counts
+logical bytes visited in that target's archive. On projected fresh edits,
+`pinned_bytes` must cover their sum less `shared_bytes`, the validated
+pages already resident in production and used again by the test target.
+Only explicit revisions can share leaves. The two-module range suites
+require reuse of at least two pages at 4K and four pages at 10K.
 The archive borrows ranges within one page. It still copies ranges
 spanning pages and text that needs an owned string. These counters
 exclude copies inside the storage engine and compiler deserialization

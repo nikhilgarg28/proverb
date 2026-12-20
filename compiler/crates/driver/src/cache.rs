@@ -194,7 +194,7 @@ impl TargetCache {
         {
             self.db?.gravel()?;
             let mut hash = blake3::Hasher::new();
-            hash.update(b"checked-components-v6");
+            hash.update(b"checked-components-v7");
             hash.update(&self.configuration_context);
             encode(
                 &mut hash,
@@ -213,6 +213,7 @@ impl TargetCache {
         &self,
         key: Digest,
         expected: Option<&str>,
+        sibling: Option<&std::sync::Arc<crate::restart::archive::Archive>>,
     ) -> Option<std::sync::Arc<crate::restart::archive::Archive>> {
         #[cfg(feature = "kv")]
         {
@@ -221,12 +222,13 @@ impl TargetCache {
                 key,
                 &db.read_pinned(key)?,
                 expected,
+                sibling,
                 move |id| db.read_pinned(id),
             )
         }
         #[cfg(not(feature = "kv"))]
         {
-            let _ = (key, expected);
+            let _ = (key, expected, sibling);
             None
         }
     }
