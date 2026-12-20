@@ -93,12 +93,20 @@ A declaration with a pending body cannot supply code.
 
 ```proverb
 fn read_held(n: &u32) -> u32 {
-    using r = n.lend();
-    let value = r.get();
-    prove(value === n);
-    value
+    using n.lend() as r {
+        let value = r.get();
+        prove(value === n);
+        value
+    }
 }
 ```
+
+Lending requires a written `using` block. For example,
+`using x.lend_mut() as mut r { r.deref_mut() = 42u32; }` holds the owner
+through the store. A missing method on the owner is an error. To iterate
+over a borrowed collection, open the block around the loop and call the
+handle's iterator method. A loop head never opens a loan or inserts an
+`into_iter()` call.
 
 Shared lending captures the held value's model. The checked read and
 accessor contracts relate the result to that model. The captured model
@@ -115,7 +123,7 @@ the capability and key. Use
 declarations used by the build. The [lifetime task](../issues/std-lifetime-build.md)
 tracks the rest of the library.
 
-`using mut r = place.lend_mut()` holds a mutable place exclusively.
+`using place.lend_mut() as mut r { … }` holds a mutable place exclusively.
 `r.deref_mut()` yields a mutable place, and `r.freeze()` consumes the
 exclusive reference and returns a shared one of the same lifetime.
 The updated referent stays in the owner's storage. The checker forgets

@@ -486,6 +486,7 @@ fn retain_implementations(into: &mut Vec<ImplId>, selected: impl IntoIterator<It
 
 #[derive(Clone, Copy, Debug)]
 pub struct Lending {
+    pub token: ItemId,
     pub place: u32,
     pub mode: Mode,
 }
@@ -536,8 +537,7 @@ pub(crate) struct Cx<'r> {
     pub foreign: &'r crate::foreign::Values<'r>,
     pub reader: Reader<'r>,
     pub sigs: &'r Sigs,
-    pub shared_reference: Option<(ItemId, ItemId)>,
-    pub mutable_reference: Option<(ItemId, ItemId)>,
+    pub protocols: [Option<crate::lending::Protocol>; 2],
     /// keep the types found: of each local, to be shown, and of each
     /// expression, for the stages after this one
     pub locals: bool,
@@ -4775,18 +4775,41 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 
     fn lending(&mut self, statement: Node<'r>) -> Option<()> {
-        let call = first_expr(statement).filter(|e| e.kind() == K::MethodCall)?;
-        let method = call
-            .children()
-            .skip_while(|n| n.kind() != K::Dot)
-            .find(|n| n.kind() == K::Ident)?;
-        let method = method.text(self.text);
-        let (mode, binding) = match method {
-            "lend" => (Mode::Shr, self.cx.shared_reference),
-            "lend_mut" => (Mode::Mut, self.cx.mutable_reference),
+        let call = first_expr(statement)?;
+        let args = Self::args_of(call);
+        let first = first_expr(call)?;
+        let (name, owner, place) = match (call.kind(), args.as_slice()) {
+            (K::MethodCall, []) if call.child(K::GenericArgs).is_none() => {
+                let name = call
+                    .children()
+                    .skip_while(|n| n.kind() != K::Dot)
+                    .find(|n| n.kind() == K::Ident)?;
+                (name, None, first)
+            }
+            (K::CallExpr, [arg]) if first.kind() == K::PathExpr && arg.kind() == K::RefExpr => {
+                if first.children().any(|s| s.child(K::GenericArgs).is_some()) {
+                    return None;
+                }
+                let names = segments(first);
+                let [.., qualifier, name] = names.as_slice() else {
+                    return None;
+                };
+                let Def::Item(owner) = self.cx.reader.def(self.file, qualifier.index())? else {
+                    return None;
+                };
+                (*name, Some(owner), first_expr(*arg)?)
+            }
             _ => return None,
         };
-        if !Self::args_of(call).is_empty() || call.child(K::GenericArgs).is_some() {
+        let method = name.text(self.text);
+        let protocol = self.cx.protocols.into_iter().flatten().find(|p| {
+            let f = &self.cx.sigs.fns[p.accessor.0 as usize];
+            f.name == method && owner.is_none_or(|id| f.trait_owner == Some(id))
+        })?;
+        let mode = protocol.mode;
+        if let [arg] = args.as_slice()
+            && arg.child(K::Mut).is_some() != (mode == Mode::Mut)
+        {
             return None;
         }
         // `using<k> p.lend() as r`: the key's name, if written, and the value's
@@ -4798,10 +4821,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if value_pattern.kind() != K::IdentPat {
             return None;
         }
-        let (reference, lifetime) = binding?;
-        let place = first_expr(call)?;
+        let lifetime = protocol.key;
         let pointee = self.check(place, None);
-        let has_lend = match self.kind(pointee) {
+        let has_lend = owner.is_none() && match self.kind(pointee) {
             Kind::Adt(id, _) => self.find_method_quiet(id, method) ||
                 self.cx.sigs.impls_of.get(&id).into_iter().flatten().any(|implementation| {
                     let owner = &self.cx.sigs.impls[implementation.0 as usize];
@@ -4810,7 +4832,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             .get(trait_id).is_some_and(|methods| methods.iter().any(|name| name == method)))
                     })
                 }),
-            Kind::Param(_) | Kind::Associated(..) => !self.bound_methods(pointee, method).is_empty(),
+            Kind::Param(_) | Kind::Associated(..) => self.bound_methods(pointee, method).iter().any(|(id,_)| *id != protocol.accessor),
             Kind::Unknown | Kind::Error | Kind::Var(_) => true,
             _ => false,
         };
@@ -4825,13 +4847,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 "this expression does not name a place",
             ));
         } else if mode == Mode::Mut {
-            self.require_mutable(place, "lent by `lend_mut`");
+            self.require_mutable(place, "lent to a mutable receiver");
         }
         let key = self.mk(Kind::ScopedIndex(statement.index(), lifetime));
-        let args = self.tys.mk_list(&[key, pointee]);
+        let reference = self.tys.subst(protocol.inside_ty, &[key, pointee]);
         self.lends.insert(
             statement.index(),
             Lending {
+                token: protocol.token,
                 place: place.index(),
                 mode,
             },
@@ -4849,7 +4872,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .insert(token.index(), (statement.index(), lifetime));
             self.pattern(key_pattern, key, Mode::Val);
         }
-        let reference = self.mk(Kind::Adt(reference, args));
         self.pattern(value_pattern, reference, Mode::Val);
         Some(())
     }
@@ -8686,19 +8708,24 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// the head is one, goes to `for_iterator` (`ops.for.iter`,
     /// `ops.for.place`).
     fn for_item(&mut self, head: Node<'r>) -> Option<Ty> {
-        // `for x in &mut it` steps the iterator `it` in place; any other
-        // borrowed head uses the lending protocol (`ops.for.lend`)
-        let place = head.kind() == K::RefExpr;
-        let receiver = if place {
-            let value = self.check(first_expr(head)?, None);
-            self.absorb(value);
-            head.child(K::Mut)?;
+        // Only a named iterator place may be stepped in place. Neither
+        // kind of head invokes a conversion or enters a lending scope.
+        let receiver = if head.kind() == K::RefExpr {
+            let inner = first_expr(head)?;
+            let value = self.check(inner, None);
+            if head.child(K::Mut).is_none() || !self.is_place(inner) {
+                self.report(Diagnostic::new(codes::GENERIC_REQUIREMENT,
+                    "a borrowed loop head must be a mutable iterator place",head.span(),
+                    "use an iterator value or `&mut` on an existing iterator")
+                    .help("to borrow a collection, open an explicit `using` block and iterate over the handle's iterator"));
+                return Some(self.error_ty());
+            }
+            self.require_mutable(inner, "stepped in place");
             value
         } else {
-            let value = self.check(head, None);
-            self.absorb(value);
-            value
+            self.check(head, None)
         };
+        self.absorb(receiver);
         // a range whose ends nothing has fixed yet steps by its ends' type
         // (`ops.range`: each integer type implements `Iterator` for a
         // `Range` of it), which the body's uses of the item or the default
@@ -8719,13 +8746,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             receiver,
         );
         match found {
-            Ok(Some((item, false))) => {
+            Ok(Some(item)) => {
                 self.for_iterator = Some(receiver);
                 return Some(item);
             }
-            Ok(Some(_)) | Err(_) if place => return None,
-            Ok(Some((item, true))) => return Some(item),
-            Ok(None) if place => return None,
             Err(_) => return None,
             Ok(None) => {}
         }
@@ -8735,9 +8759,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 codes::GENERIC_REQUIREMENT,
                 format!("cannot iterate over `{shown}`"),
                 head.span(),
-                "this loop needs an iterator or a value that converts into one",
+                "the loop head must implement `std::iter::Iterator`",
             )
-            .help("implement `std::iter::Iterator` or `std::iter::Consume` for the loop head"),
+            .help("pass an iterator directly or call `.into_iter()` explicitly on a convertible value"),
         );
         Some(self.error_ty())
     }
@@ -8884,40 +8908,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
         candidates
     }
 
-    // Record a candidate only on an ordinary lookup miss. Ambiguity,
-    // privacy errors, invalid arguments and missing evidence are terminal.
-    // The initial diagnostic stands until the driver expands the scope and
-    // checks it as an ordinary explicit using block.
-    fn shared_receiver(&mut self, call: Node<'r>, place: Node<'r>, name: Node<'r>, rty: Ty) {
-        if self.logic
-            || !self.is_place(place)
-            || !self
-                .diags
-                .last()
-                .is_some_and(|(_, d)| d.code == codes::NO_MEMBER && d.primary.span == name.span())
-        {
-            return;
-        }
-        let Some((inside, _)) = self.cx.shared_reference else {
-            return;
-        };
-        if matches!(self.kind(rty),Kind::Adt(id,_) if id==inside || self.find_method_quiet(id,"lend"))
-        {
-            return;
-        }
-        if crate::receiver_lending::shared_methods(self.cx.sigs, Some(inside))
-            .any(|m| m.name == name.text(self.text))
-        {
-            self.lends.insert(
-                call.index(),
-                Lending {
-                    place: place.index(),
-                    mode: Mode::Shr,
-                },
-            );
-        }
-    }
-
     fn method_call(&mut self, n: Node<'r>) -> Ty {
         let parts: Vec<Node<'r>> = n.children().collect();
         let Some(recv) = parts.iter().copied().find(|c| is_expr(c.kind())) else {
@@ -8955,7 +8945,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     Method::Member(fid) => (fid, None),
                     Method::Unknown => return self.unchecked_args(&args),
                     Method::Missing => {
-                        self.shared_receiver(n, recv, name_tok, rty);
                         self.unchecked_args(&args);
                         return self.error_ty();
                     }
@@ -9015,7 +9004,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
                 Method::Unknown => self.unchecked_args(&args),
                 Method::Missing => {
-                    self.shared_receiver(n, recv, name_tok, rty);
                     self.unchecked_args(&args);
                     self.error_ty()
                 }

@@ -1671,6 +1671,11 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             if let Some(written) = last_args(path) {
                 self.bindings(interface, receiver, &arguments, written);
             }
+            // The lending protocols are derived for every place type.
+            // They are discharged by scope entry, without a runtime table.
+            if arguments.is_empty() && crate::lending::derived(self.reader, interface) {
+                continue;
+            }
             out.push(TraitApplication {
                 interface,
                 receiver,

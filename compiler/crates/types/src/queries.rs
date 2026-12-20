@@ -1326,15 +1326,14 @@ pub(crate) fn comparison_arguments(
         .map(Some)
 }
 
-/// Only missing evidence permits trying the owning iteration protocol. The
-/// conversion and its iterator reuse the same checked declaration environment.
+/// Project the item of the written iterator. A loop never inserts a conversion.
 pub(crate) fn iteration_item(
     reader: &Reader<'_>,
     sigs: &Sigs,
     store: &mut impl Store,
     scope: &FnSig,
     receiver: Ty,
-) -> Result<Option<(Ty, bool)>> {
+) -> Result<Option<Ty>> {
     let world = &reader.resolved().world;
     let standard_trait = |lang: &str| -> Result<ItemId> {
         let id = world
@@ -1380,23 +1379,9 @@ pub(crate) fn iteration_item(
     builder.require(Dependency::Trait(iterator));
     builder.finish()?;
     let mut env = Environment::new(&builder.program);
-    let (item, consumed) =
-        if let Some(item) = project(&mut env, &context, iterator, receiver.clone(), "Item")? {
-            (item, false)
-        } else {
-            let consume = standard_trait("consume")?;
-            builder.require(Dependency::Trait(consume));
-            builder.finish()?;
-            let mut env = Environment::new(&builder.program);
-            let Some(iter) = project(&mut env, &context, consume, receiver, "IntoIter")? else {
-                return Ok(None);
-            };
-            let Some(item) = project(&mut env, &context, iterator, iter, "Item")? else {
-                return Ok(None);
-            };
-            (item, true)
-        };
-    Ok(Some((decode(store, sigs, &item, trait_scope)?, consumed)))
+    project(&mut env, &context, iterator, receiver, "Item")?
+        .map(|item| decode(store, sigs, &item, trait_scope))
+        .transpose()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

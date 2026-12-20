@@ -467,24 +467,14 @@ fn resolve_manifest_sources(
     edges: Vec<proverb_resolve::CrateEdges>,
     wrappers: &mut [Vec<crate::testing::ReportWrapper>],
 ) -> Result<proverb_resolve::Resolved> {
-    let requires_expansion =
-        |parsed: &[proverb_syntax::Parsed], sources: &[proverb_resolve::PackageSource]| {
-            use proverb_syntax::Kind as K;
-            parsed
-                .iter()
-                .zip(sources.iter().flat_map(|s| &s.files))
-                .any(|(p, (_, text))| {
-                    p.tree.all().any(|n| match n.kind() {
-                        K::Args => n.child(K::ClosureExpr).is_some(),
-                        K::MethodCall => n.child(K::Ident).is_some_and(|id| {
-                            prefix.is_none_or(|prefix| {
-                                prefix.types.shared_receivers.contains(id.text(text))
-                            })
-                        }),
-                        _ => false,
-                    })
-                })
-        };
+    let requires_expansion = |parsed: &[proverb_syntax::Parsed]| {
+        use proverb_syntax::Kind as K;
+        parsed.iter().any(|p| {
+            p.tree
+                .all()
+                .any(|n| n.kind() == K::Args && n.child(K::ClosureExpr).is_some())
+        })
+    };
     let clients = parsed.len();
     let packages = sources.len();
     if prefix.is_none() {
@@ -510,11 +500,10 @@ fn resolve_manifest_sources(
     // Infer contextual callback signatures from ordinary calls. This pass
     // never admits code. Resolve and check the expanded package as usual.
     // An earlier callback may determine the input of a later one through
-    // an associated output. Each expansion removes a literal or replaces
-    // a missing receiver with a scoped receiver ineligible for re-lending.
+    // an associated output. Each expansion removes a literal.
     let first = parsed.len() - clients;
     let first_package = sources.len() - packages;
-    while requires_expansion(&parsed[first..], &sources[first_package..]) {
+    while requires_expansion(&parsed[first..]) {
         let provisional = resolve(
             sources.clone(),
             parsed.clone(),

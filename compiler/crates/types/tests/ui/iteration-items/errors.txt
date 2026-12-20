@@ -47,20 +47,20 @@ error[P0200]: expected `bool`, found `<I as Iterator>::Item`
    |                                                                                ^^^^^ this is `<I as Iterator>::Item`
 
 warning[W0003]: `wrong` is never used
-  --> app/main.prvb:22:76
+  --> app/main.prvb:22:88
    |
-22 | fn wrong_converted<C: IntoIterator>(source: C) { for value in source { let wrong: bool = value; } }
-   |                                                                            ^^^^^ unused name
+22 | fn wrong_converted<C: IntoIterator>(source: C) { for value in source.into_iter() { let wrong: bool = value; } }
+   |                                                                                        ^^^^^ unused name
 help: begin the name with `_`, or remove it
    |
-22 | fn wrong_converted<C: IntoIterator>(source: C) { for value in source { let _wrong: bool = value; } }
+22 | fn wrong_converted<C: IntoIterator>(source: C) { for value in source.into_iter() { let _wrong: bool = value; } }
 
 error[P0200]: expected `bool`, found `<<C as Consume>::IntoIter as Iterator>::Item`
-  --> app/main.prvb:22:90
+  --> app/main.prvb:22:102
    |
-22 | fn wrong_converted<C: IntoIterator>(source: C) { for value in source { let wrong: bool = value; } }
-   |                                                                                   ---- annotated as `bool`
-   |                                                                                          ^^^^^ this is `<<C as Consume>::IntoIter as Iterator>::Item`
+22 | fn wrong_converted<C: IntoIterator>(source: C) { for value in source.into_iter() { let wrong: bool = value; } }
+   |                                                                                               ---- annotated as `bool`
+   |                                                                                                      ^^^^^ this is `<<C as Consume>::IntoIter as Iterator>::Item`
 
 warning[W0003]: `n` is never used
   --> app/main.prvb:23:58
@@ -72,29 +72,29 @@ help: begin the name with `_`, or remove it
 23 | fn concrete(source: Numbers) { for value in source { let _n: u32 = value; } }
 
 warning[W0003]: `n` is never used
-  --> app/main.prvb:24:58
+  --> app/main.prvb:24:70
    |
-24 | fn converted(source: Values) { for value in source { let n: u32 = value; } }
-   |                                                          ^ unused name
+24 | fn converted(source: Values) { for value in source.into_iter() { let n: u32 = value; } }
+   |                                                                      ^ unused name
 help: begin the name with `_`, or remove it
    |
-24 | fn converted(source: Values) { for value in source { let _n: u32 = value; } }
+24 | fn converted(source: Values) { for value in source.into_iter() { let _n: u32 = value; } }
 
 warning[W0003]: `wrong` is never used
-  --> app/main.prvb:25:63
+  --> app/main.prvb:25:75
    |
-25 | fn wrong_concrete(source: Values) { for value in source { let wrong: bool = value; } }
-   |                                                               ^^^^^ unused name
+25 | fn wrong_concrete(source: Values) { for value in source.into_iter() { let wrong: bool = value; } }
+   |                                                                           ^^^^^ unused name
 help: begin the name with `_`, or remove it
    |
-25 | fn wrong_concrete(source: Values) { for value in source { let _wrong: bool = value; } }
+25 | fn wrong_concrete(source: Values) { for value in source.into_iter() { let _wrong: bool = value; } }
 
 error[P0200]: expected `bool`, found `u32`
-  --> app/main.prvb:25:77
+  --> app/main.prvb:25:89
    |
-25 | fn wrong_concrete(source: Values) { for value in source { let wrong: bool = value; } }
-   |                                                                      ---- annotated as `bool`
-   |                                                                             ^^^^^ this is `u32`
+25 | fn wrong_concrete(source: Values) { for value in source.into_iter() { let wrong: bool = value; } }
+   |                                                                                  ---- annotated as `bool`
+   |                                                                                         ^^^^^ this is `u32`
 
 error[P0225]: this implementation of `Iterator` is missing `step`, `within`, `within_start`, `within_step`
   --> app/main.prvb:28:1
@@ -173,8 +173,8 @@ error[P0225]: cannot iterate over `NoIteration`
   --> app/main.prvb:42:48
    |
 42 | fn missing(source: NoIteration) { for value in source {} }
-   |                                                ^^^^^^ this loop needs an iterator or a value that converts into one
-help: implement `std::iter::Iterator` or `std::iter::Consume` for the loop head
+   |                                                ^^^^^^ the loop head must implement `std::iter::Iterator`
+help: pass an iterator directly or call `.into_iter()` explicitly on a convertible value
 
 warning[W0003]: `value` is never used
   --> app/main.prvb:44:44
@@ -189,8 +189,8 @@ error[P0225]: cannot iterate over `I`
   --> app/main.prvb:44:53
    |
 44 | fn unrelated<I: Iterator>(source: I) { for value in source {} }
-   |                                                     ^^^^^^ this loop needs an iterator or a value that converts into one
-help: implement `std::iter::Iterator` or `std::iter::Consume` for the loop head
+   |                                                     ^^^^^^ the loop head must implement `std::iter::Iterator`
+help: pass an iterator directly or call `.into_iter()` explicitly on a convertible value
 
 error[P0225]: this implementation of `Iterator` is missing `step`, `within`, `within_start`, `within_step`
   --> app/main.prvb:50:1
@@ -237,8 +237,8 @@ error[P0225]: cannot iterate over `Conditional<NoIteration>`
   --> app/main.prvb:56:59
    |
 56 | fn unmet(source: Conditional<NoIteration>) { for value in source {} }
-   |                                                           ^^^^^^ this loop needs an iterator or a value that converts into one
-help: implement `std::iter::Iterator` or `std::iter::Consume` for the loop head
+   |                                                           ^^^^^^ the loop head must implement `std::iter::Iterator`
+help: pass an iterator directly or call `.into_iter()` explicitly on a convertible value
 
 warning[W0003]: `wrong` is never used
   --> app/main.prvb:62:36
@@ -255,4 +255,52 @@ error[P0200]: expected `bool`, found `<I as Iterator>::Item`
 62 |     for source in { source } { let wrong: bool = source; }
    |                                           ---- annotated as `bool`
    |                                                  ^^^^^^ this is `<I as Iterator>::Item`
+
+warning[W0003]: `x` is never used
+  --> app/main.prvb:64:35
+   |
+64 | fn implicit(source: Values) { for x in source {} }
+   |                                   ^ unused name
+help: begin the name with `_`, or remove it
+   |
+64 | fn implicit(source: Values) { for _x in source {} }
+
+error[P0225]: cannot iterate over `Values`
+  --> app/main.prvb:64:40
+   |
+64 | fn implicit(source: Values) { for x in source {} }
+   |                                        ^^^^^^ the loop head must implement `std::iter::Iterator`
+help: pass an iterator directly or call `.into_iter()` explicitly on a convertible value
+
+warning[W0003]: `x` is never used
+  --> app/main.prvb:65:35
+   |
+65 | fn borrowed(source: Values) { for x in &source {} }
+   |                                   ^ unused name
+help: begin the name with `_`, or remove it
+   |
+65 | fn borrowed(source: Values) { for _x in &source {} }
+
+error[P0225]: a borrowed loop head must be a mutable iterator place
+  --> app/main.prvb:65:40
+   |
+65 | fn borrowed(source: Values) { for x in &source {} }
+   |                                        ^^^^^^^ use an iterator value or `&mut` on an existing iterator
+help: to borrow a collection, open an explicit `using` block and iterate over the handle's iterator
+
+warning[W0003]: `x` is never used
+  --> app/main.prvb:66:43
+   |
+66 | fn borrowed_mut(mut source: Values) { for x in &mut source {} }
+   |                                           ^ unused name
+help: begin the name with `_`, or remove it
+   |
+66 | fn borrowed_mut(mut source: Values) { for _x in &mut source {} }
+
+error[P0225]: cannot iterate over `Values`
+  --> app/main.prvb:66:48
+   |
+66 | fn borrowed_mut(mut source: Values) { for x in &mut source {} }
+   |                                                ^^^^^^^^^^^ the loop head must implement `std::iter::Iterator`
+help: pass an iterator directly or call `.into_iter()` explicitly on a convertible value
 

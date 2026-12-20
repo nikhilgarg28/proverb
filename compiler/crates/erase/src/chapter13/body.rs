@@ -1572,9 +1572,8 @@ impl Fx<'_, '_> {
                         return Err(unsupported("enter requires a runtime result"));
                     };
                     self.bind_local(v, ty)?;
-                    let arg = CArg::Shr {
-                        p: c::Place::Loc { x: x.clone() },
-                    };
+                    let p = c::Place::Loc { x: x.clone() };
+                    let arg = if matches!(sig.params.as_slice(), [(_, (CMode::Mut, _))]) { CArg::Mut {p} } else { CArg::Shr {p} };
                     let r = c::RVal::Call {
                         f: f.clone(),
                         args: vec![arg],
@@ -2242,7 +2241,7 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowere
     let result = fx.type_id(result_rt);
     let body = match cx.body(inst.name.as_str()) {
         Some(b) => Some(fx.block(b)?),
-        None => fx.shared_lifetime(&inst.name, &closed, &params, result)?,
+        None => fx.lifetime_binding(&inst.name, &closed, &params, result)?,
     };
     let linkage = if sig.c_abi {
         crate::Linkage::C
@@ -2256,7 +2255,7 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowere
 // in std/lifetime. Selection uses the declaration, never the caller's
 // syntax. Only the pointer survives erasure of Ref's captured model.
 impl Fx<'_, '_> {
-    fn shared_lifetime(
+    fn lifetime_binding(
         &mut self,
         name: &str,
         sig: &c::FnSig,
@@ -2267,16 +2266,25 @@ impl Fx<'_, '_> {
         const END: &str = "std::lifetime::end_shared";
         const READ: &str = "std::lifetime::read";
         const DEREF: &str = "$ref.deref";
-        if !matches!(name, BEGIN | END | READ | DEREF) {
+        const BEGIN_MUT: &str = "std::lifetime::begin_mutable";
+        const END_MUT: &str = "std::lifetime::end_mutable";
+        const DEREF_MUT: &str = "$ref_mut.deref_mut";
+        const FREEZE: &str = "$ref_mut.freeze";
+        let exclusive = matches!(name, BEGIN_MUT | END_MUT | DEREF_MUT | FREEZE);
+        let deref = matches!(name, DEREF | DEREF_MUT);
+        if !exclusive && !matches!(name, BEGIN | END | READ | DEREF) {
             return Ok(None);
         }
-        let invalid = || unsupported("invalid shared lifetime binding");
+        let invalid = || unsupported("invalid lifetime binding");
         let output = match &sig.ret {
-            FnResult::Owned { ty } if name != DEREF => ty,
-            FnResult::Places { components } if name == DEREF => {
-                let [(false, ty)] = components.as_slice() else {
+            FnResult::Owned { ty } if !deref => ty,
+            FnResult::Places { components } if deref => {
+                let [(mutable, ty)] = components.as_slice() else {
                     return Err(invalid());
                 };
+                if *mutable != exclusive {
+                    return Err(invalid());
+                }
                 ty
             }
             _ => return Err(invalid()),
@@ -2296,14 +2304,16 @@ impl Fx<'_, '_> {
         let ps: Vec<(CMode, &Ty)> = sig.params.iter().map(|q| (q.1.0, &q.1.1)).collect();
         let (reference, pointee, entered) = match (name, ps.as_slice()) {
             (END, [(CMode::Shr, _), (CMode::Val, a)])
+            | (END_MUT, [(CMode::Mut, _), (CMode::Val, a)])
                 if sig.scope_exit
                     && alive(a)
                     && matches!(output, Ty::Tuple { elems, .. } if elems.is_empty()) =>
             {
                 return Ok(Some(self.emit(Stmt::Return(Operand::Unit))));
             }
-            (BEGIN, [(CMode::Shr, input)])
-                if sig.scope_enter.as_deref() == Some(END) && sig.results == 1 =>
+            (BEGIN, [(CMode::Shr, input)]) | (BEGIN_MUT, [(CMode::Mut, input)])
+                if sig.scope_enter.as_deref() == Some(if exclusive { END_MUT } else { END })
+                    && sig.results == 1 =>
             {
                 let Ty::Tuple { elems, .. } = output else {
                     return Err(invalid());
@@ -2316,6 +2326,26 @@ impl Fx<'_, '_> {
                 }
                 (reference, *input, true)
             }
+            (DEREF_MUT, [(CMode::Mut, input), (CMode::Shr, a)]) if alive(a) => {
+                (*input, output, false)
+            }
+            (FREEZE, [(CMode::Val, input)]) => {
+                let Ty::Named {
+                    name,
+                    args,
+                    indices,
+                } = output
+                else {
+                    return Err(invalid());
+                };
+                if name != "std::lifetime::Ref"
+                    || args.len() != 1
+                    || !matches!(input, Ty::Named {indices:i,..} if i==indices)
+                {
+                    return Err(invalid());
+                }
+                (*input, &args[0], false)
+            }
             (READ | DEREF, [(CMode::Val, input), (CMode::Shr, a)])
                 if (name == DEREF || t.copy) && alive(a) =>
             {
@@ -2323,7 +2353,7 @@ impl Fx<'_, '_> {
             }
             _ => return Err(invalid()),
         };
-        if !matches!(reference, Ty::Named {name, args, ..} if name == "std::lifetime::Ref" && args.as_slice() == std::slice::from_ref(pointee))
+        if !matches!(reference, Ty::Named {name, args, ..} if name == (if exclusive {"std::lifetime::RefMut"} else {"std::lifetime::Ref"}) && args.as_slice() == std::slice::from_ref(pointee))
         {
             return Err(invalid());
         }
@@ -2341,7 +2371,14 @@ impl Fx<'_, '_> {
         let start = self.stmts.len();
         let arg = Place::local(param.local);
         let ptr = Place::local(self.temp(pointer));
-        let value = if name == DEREF {
+        let value = if name == FREEZE {
+            let r = Place::local(self.temp(self.rty(output)?));
+            self.emit(Stmt::Assign(
+                r.clone(),
+                Value::Struct(result.0, vec![Operand::Read(arg.field(0))]),
+            ));
+            Operand::Read(r)
+        } else if deref {
             // Yield the held address. Loading the referent here would
             // copy a possibly linear value and break place identity.
             Operand::Read(arg.field(0))

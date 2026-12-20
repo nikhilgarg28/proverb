@@ -2741,9 +2741,9 @@ partial def step : Stmt KTm KTy → LM Unit
   | .hold x _ p _ rest => do hold P x p; next rest
   | .holdCall x f as _ _ _ rest => do holdCall P x f as; next rest
   | .enter v f x _ _ _ rest => do
-    let some (_, _, _, .owned t, _) ← target P f | throwE (unsupported "enter requires a runtime result")
+    let some (_, _, params, .owned t, _) ← target P f | throwE (unsupported "enter requires a runtime result")
     let _ ← liftM (bindLocal P v t)
-    assign P (.loc v) (.call f [.shr (.loc x)] [] [] [])
+    assign P (.loc v) (.call f [if params.head?.any (fun p => p.2.1 == .mut) then .mut (.loc x) else .shr (.loc x)] [] [] [])
     next rest
   -- A checked empty case eliminates an uninhabited value (types.never).
   | .case o _ [] => emit .abort

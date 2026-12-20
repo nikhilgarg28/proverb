@@ -300,6 +300,25 @@ fn warm_lending_build_preserves_borrows_after_a_callee_body_edit() {
 }
 
 #[test]
+fn warm_lending_rebases_keys_when_an_earlier_body_grows() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"moved_scope\"\n");
+    for expr in ["41u32", "40u32.wrapping_add(2u32)"] {
+        w.write("src/main.prvb", format!(
+            "fn seed() -> u32 {{ {expr} }} fn main() -> u32 {{ let x = seed(); using x.lend() as r {{ r.get() }} }}"
+        ));
+        let out = w.run(&["run", "--backend", "c", "--timings"]);
+        assert_eq!(
+            out.status.code(),
+            Some(if expr == "41u32" { 41 } else { 42 }),
+            "{}",
+            text(&out)
+        );
+    }
+}
+
+#[test]
 fn build_run_statuses_profiles_and_stage_timings() {
     let w = Workspace::new();
     for backend in backends() {
@@ -2959,7 +2978,7 @@ impl IntoIterator for Values {
     fn into_iter(self) -> Cursor { Cursor {} }
 }
 fn convert(v: Values) -> Cursor { <Values as Consume>::into_iter(v) }
-fn visit(v: Values) { for n in v { let item: u32 = n; } }
+fn visit(v: Values) { for n in v.into_iter() { let item: u32 = n; } }
 fn main() -> u32 { 42 }
 "#;
     w.write("src/main.prvb", source);
@@ -7877,12 +7896,22 @@ fn chapter13_manifest_contracts_report_the_decided_source_and_reason() {
     }
 }
 
-/// RFC 0092's shared receiver cases. Exclusive fallback and chains
-/// carrying a fresh key beyond the first call are still pending.
+/// Keep the proposed accept and reject cases executable at the source
+/// boundary. A missing method must never count as an escape or conflict.
 #[test]
-fn shared_receiver_lending_litmus() {
+fn receiver_lending_litmus() {
     for (case, code) in [
+        ("implicit-shared.reject", Some("P0203")),
+        ("implicit-exclusive.reject", Some("P0203")),
+        ("borrowed-head.reject", Some("P0225")),
+        ("mutable-head.reject", Some("P0225")),
+        ("implicit-conversion.reject", Some("P0225")),
         ("shared.accept", None),
+        ("exclusive.accept", None),
+        ("chain.accept", None),
+        ("immutable.reject", Some("P0210")),
+        ("escape.reject", Some("P0234")),
+        ("later-conflict.reject", Some("P0307")),
         ("capture-free.accept", None),
         ("direct-wins.accept", None),
         ("earlier.accept", None),
@@ -7894,15 +7923,67 @@ fn shared_receiver_lending_litmus() {
     }
 }
 
-/// The same receiver adjustment must still check Ref::get's Copy bound.
 #[test]
-fn shared_receiver_lending_requires_copy_for_get() {
+fn exclusive_lending_restores_the_place_across_backends() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"loan\"\n");
+    w.write(
+        "src/main.prvb",
+        r#"
+use std::lifetime::{Lend, LendMut};
+fn read<T: Lend + Copy>(x: T) -> T { using x.lend() as r { r.get() } }
+fn set<T: LendMut + Copy>(x: &mut T, v: T) {
+    using x.lend_mut() as mut r { r.deref_mut() = v; }
+}
+fn main() -> u32 {
+    let mut x = 0u32;
+    set(&mut x, 21u32);
+    let n = using x.lend_mut() as r { r.freeze().get() };
+    n.wrapping_add(read(x))
+}
+"#,
+    );
+    for backend in backends() {
+        for profile in ["dev", "release"] {
+            let out = w.run(&["run", "--backend", backend, "--profile", profile]);
+            assert_eq!(
+                out.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&out)
+            );
+        }
+    }
+}
+
+#[test]
+fn exclusive_lending_invalidates_facts_about_the_owner() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"stale\"\n");
+    w.write(
+        "src/lib.prvb",
+        "fn stale() { let mut x = 1u32; using x.lend_mut() as mut r { r.deref_mut() = 42u32; } prove(x === 1u32); }",
+    );
+    let out = w.run(&["check"]);
+    let log = text(&out);
+    assert_eq!(out.status.code(), Some(1), "{log}");
+    assert!(
+        log.contains("P0312") && log.contains("cannot prove"),
+        "{log}"
+    );
+}
+
+/// Explicit entry still checks the handle method’s Copy bound.
+#[test]
+fn explicit_lending_requires_copy_for_get() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"shared_get\"\n");
     let source = r#"
 struct Item { n: u32 }
-fn read(item: Item) -> Item { item.get() }
+fn read(item: Item) -> Item { using item.lend() as r { r.get() } }
 "#;
     w.write("src/lib.prvb", format!("#[derive(Copy)]{source}"));
     success(w.run(&["check"]));
@@ -8526,7 +8607,7 @@ fn main() {{}}
 }
 
 #[test]
-fn shared_receiver_lending_follows_direct_lookup() {
+fn ordinary_methods_and_explicit_lending_are_independent() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"shared_receivers\"\n");
@@ -8537,7 +8618,7 @@ struct Owner { x: u32 }
 impl Owner { fn get(&self) -> u32 { self.x } }
 fn main() -> u32 {
     let owner = Owner { x: 21u32 };
-    owner.get().wrapping_add(owner.x.get())
+    owner.get().wrapping_add(using owner.x.lend() as r { r.get() })
 }
 "#,
     );
