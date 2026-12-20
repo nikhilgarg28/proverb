@@ -133,6 +133,14 @@ pub(super) fn serve(options: &Options, flags: &HarnessOptions, main_ns: Option<u
         }
         if options.timings {
             if options.standard.is_none() {
+                if i == 0 {
+                    let (rows, decoded) = proverb_sysroot::prefix(options.target)
+                        .resolved
+                        .use_image_work();
+                    timings.stages.push(
+                        serde_json::json!({"stage":"library-uses","rows":rows,"decoded":decoded}),
+                    );
+                }
                 let (rows, decoded) = proverb_core::chapter13::prelude().definitions.image_work();
                 timings.stages.push(
                     serde_json::json!({"stage":"library-prelude","rows":rows,"decoded":decoded}),

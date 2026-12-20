@@ -218,7 +218,7 @@ impl ResolutionSession {
             // Commit only after validating every input, including later files.
             if let Some((id, node, uses)) = rebound {
                 let end = old.world.file(id).parsed.tree.node(node).end_index();
-                let prior = &mut old.files[id.0 as usize].uses;
+                let prior = old.files[id.0 as usize].uses.edit();
                 let lo = prior.partition_point(|u| u.at < node);
                 let hi = prior.partition_point(|u| u.at < end);
                 prior.splice(lo..hi, uses);

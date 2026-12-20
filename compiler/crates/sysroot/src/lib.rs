@@ -708,11 +708,22 @@ mod tests {
             let image = packed(&bytes);
             let restored = Prefix::read(target, &image, &Startup::default())
                 .expect("restore shipped frontend");
+            let (rows, decoded) = restored.resolved.use_image_work();
+            assert!(rows > 0);
+            assert_eq!(decoded, 0);
+            let client = restored.resolved.resolved().files.clone();
+            assert_eq!(restored.resolved.use_image_work(), (rows, 0));
             let emit = |p: &Prefix| {
                 let (r, c) = check_beside(target, p).expect("check every library body");
                 proverb_types::typed_out::emit_std_named(&r, &c)
             };
             assert_eq!(emit(&clean), emit(&restored));
+            let original = &clean.resolved.resolved().files;
+            assert_eq!(original.len(), client.len());
+            for (a, b) in original.iter().zip(&client) {
+                assert_eq!(a.uses[..], b.uses[..]);
+            }
+            assert_eq!(restored.resolved.use_image_work(), (rows, rows));
             let mut bad = bytes;
             *bad.last_mut().unwrap() ^= 1;
             assert!(Prefix::read(target, &packed(&bad), &Startup::default()).is_none());

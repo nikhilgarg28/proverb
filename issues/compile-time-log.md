@@ -5578,3 +5578,88 @@ reads fell from 6.91 / 11.65 to 4.00 / 10.50 ms Jitter and
 from 52.46 to 64.77 ms. The two slowest pairs on both sides were
 edits 16 and 32. The next slowest candidate spent 19.2 ms in child
 execution. The sub-3 ms read target still needs work at 100K.
+
+### M25 — share resolved uses by file
+
+Compare ea366d4f4 with immutable per-file token references in the
+prepared resolver prefix. A temporary release probe decoded the complete
+prefix, then its individual fields using postcard. Removing 30,182 uses
+from the baseline's 25 files took the name tables from 808 to 27 µs.
+In three alternating runs of 51 decodes per binary on CPU 1, the median
+of the run medians went from 702 to 148 µs for the name tables and
+2117 to 1536 µs for the full prefix. The prefix grows from 3,855,308
+to 4,064,307 bytes. Validate all fixed-width rows on load and share
+one decoded vector per demanded file across client clones. Keep the
+existing stamp, digest and target checks. A writable client detaches.
+
+Use the [startup worker protocol](#m25--share-the-startup-workers)
+with separate prepared sysroots, populated Gravel stores and the
+packaged LLVM 19 ORC runtime for both binaries. Two jobs, CPUs 0–3,
+warm OS caches, alternating first runner. The 10K repeat includes
+the host probe on CPU 4. Median / nearest-rank p95 ms. Exit is extra
+time after completion, once per live series.
+
+| Functions | Runner | Run | Edits | Initialization | First result | Completion | Exit |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 100 | AOT | baseline | 8 | 16.62 / 31.68 | 75.12 / 104.29 | 76.62 / 105.73 | 8.61 / 10.18 |
+| 100 | AOT | candidate | 8 | 16.25 / 33.74 | 99.03 / 208.13 | 100.31 / 211.14 | 6.20 / 21.26 |
+| 100 | Jitter | baseline | 8 | 14.60 / 25.13 | 48.06 / 69.95 | 49.31 / 71.37 | 7.12 / 12.03 |
+| 100 | Jitter | candidate | 8 | 13.52 / 20.55 | 42.32 / 63.01 | 43.64 / 64.91 | 6.92 / 9.63 |
+| 10,000 | AOT | baseline | 100 | 14.58 / 21.76 | 66.99 / 100.88 | 69.03 / 103.57 | 6.62 / 13.60 |
+| 10,000 | AOT | candidate | 100 | 13.99 / 20.11 | 64.52 / 84.53 | 65.73 / 86.80 | 6.34 / 11.10 |
+| 10,000 | Jitter | baseline | 100 | 13.28 / 20.90 | 41.40 / 72.38 | 42.80 / 73.51 | 6.57 / 14.10 |
+| 10,000 | Jitter | candidate | 100 | 13.21 / 20.17 | 41.46 / 61.03 | 42.84 / 62.34 | 6.30 / 11.39 |
+| 10,000 | AOT | baseline repeat | 100 | 14.44 / 20.08 | 62.56 / 83.57 | 63.97 / 84.96 | 6.22 / 9.23 |
+| 10,000 | AOT | candidate repeat | 100 | 13.71 / 19.67 | 60.61 / 82.14 | 61.90 / 83.70 | 6.14 / 11.80 |
+| 10,000 | Jitter | baseline repeat | 100 | 13.64 / 17.44 | 41.00 / 52.93 | 42.22 / 54.11 | 5.78 / 8.47 |
+| 10,000 | Jitter | candidate repeat | 100 | 12.93 / 16.03 | 38.97 / 45.20 | 40.17 / 46.49 | 4.94 / 8.23 |
+| 100,000 | AOT | baseline | 8 | 14.00 / 19.33 | 58.93 / 70.67 | 60.37 / 71.96 | 5.75 / 7.00 |
+| 100,000 | AOT | candidate | 8 | 12.50 / 24.46 | 62.11 / 690.95 | 63.84 / 693.47 | 5.47 / 12.16 |
+| 100,000 | Jitter | baseline | 8 | 15.53 / 136.04 | 44.67 / 450.28 | 45.81 / 452.59 | 5.64 / 31.47 |
+| 100,000 | Jitter | candidate | 8 | 12.41 / 23.61 | 41.59 / 63.26 | 42.99 / 64.80 | 5.20 / 11.12 |
+| 100,000 | AOT | baseline repeat | 40 | 12.68 / 17.08 | 55.10 / 64.42 | 56.40 / 65.82 | 5.27 / 6.86 |
+| 100,000 | AOT | candidate repeat | 40 | 11.86 / 53.62 | 54.37 / 199.01 | 55.54 / 200.00 | 5.31 / 8.91 |
+| 100,000 | Jitter | baseline repeat | 40 | 12.07 / 16.40 | 37.04 / 71.10 | 38.30 / 72.17 | 5.91 / 7.59 |
+| 100,000 | Jitter | candidate repeat | 40 | 12.58 / 15.39 | 37.70 / 45.12 | 38.89 / 46.43 | 4.80 / 7.58 |
+| 100 | AOT | baseline warm | 30 | — | 31.37 / 52.99 | 32.45 / 53.61 | 10.20 |
+| 100 | AOT | candidate warm | 30 | — | 30.19 / 237.40 | 31.47 / 238.53 | 10.61 |
+| 100 | Jitter | baseline warm | 30 | — | 5.62 / 8.58 | 6.65 / 9.67 | 10.82 |
+| 100 | Jitter | candidate warm | 30 | — | 5.59 / 8.18 | 6.61 / 9.27 | 9.66 |
+| 10,000 | AOT | baseline warm | 30 | — | 36.17 / 59.04 | 37.50 / 60.50 | 297.30 |
+| 10,000 | AOT | candidate warm | 30 | — | 35.83 / 51.19 | 37.02 / 52.31 | 154.18 |
+| 10,000 | Jitter | baseline warm | 30 | — | 5.91 / 17.67 | 6.90 / 18.83 | 152.22 |
+| 10,000 | Jitter | candidate warm | 30 | — | 6.36 / 11.09 | 7.25 / 12.00 | 159.81 |
+
+All 200 fresh 10K candidate edits for each runner decoded 210 of
+30,182 uses. Median resolver restoration fell from 5.18 to 4.48 ms
+Jitter and 5.43 to 4.60 AOT. Preparation overlaps executable identity,
+which still took 11.73 and 12.70 ms respectively. Full initialization
+went from 13.46 to 12.99 ms Jitter and 14.51 to 13.84 AOT.
+
+Pooled 10K first result went from 41.19 / 66.61 to 39.81 / 53.84 ms
+Jitter and 64.32 / 95.70 to 62.26 / 84.53 AOT. Paired differences
+had medians of −1.28 and −0.72 ms, with 128 and 113 faster pairs.
+Through exit went from 49.08 / 78.27 to 47.18 / 65.30 and 72.38 /
+103.48 to 70.48 / 94.84. Process-tree CPU went from 78.92 / 112.93
+to 76.75 / 94.99 and 96.34 / 135.69 to 93.77 / 120.87. Compare
+within pairs. This host ran the baseline slower than in the previous
+section. Warm Jitter median rose from 5.91 to 6.36 ms, with 18 of
+30 pairs faster and p95 down from 17.67 to 11.09 ms.
+
+In six alternating cold pairs first result went from 1522 to 1532 ms
+Jitter and 1375 to 1501 AOT. CPU went from 2392 to 2455 and 2185 to
+2331 ms respectively. Keep cold throughput open.
+
+Repeat 100K because one candidate AOT sample took 691 ms with 172
+and 308 ms in the two checking phases. The 40-pair repeat gave
+similar medians on both revisions but AOT p95 went from 64 to
+199 ms. During the three slowest candidate AOT edits the separate
+CPU 4 probe cost 3.86–5.50 times its median CPU. Baseline Jitter
+also saw a 603 ms sample with a 14.39× probe. These correlations
+cannot attribute the delays. Keep the AOT tail and the 100-function
+AOT slowdown open.
+
+Storage limited the xtask control to `bench --record --only small`.
+Serial / parallel checking went from 102.98 / 92.86 to 101.73 /
+86.19 ms and erasure from 4.50 / 2.16 to 3.38 / 2.01 ms. The
+control does not restore a prepared resolver prefix.

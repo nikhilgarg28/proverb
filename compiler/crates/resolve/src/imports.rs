@@ -1156,7 +1156,7 @@ impl ImportIndex {
             let output = &mut files[leaf.file.0 as usize - done_files];
             match result.expect("every leaf is resolved") {
                 Ok(result) => {
-                    output.uses.extend(result.uses);
+                    output.uses.edit().extend(&result.uses);
                     for &read in result.reads.iter().flat_map(|r| &r.module) {
                         self.read[read] = true;
                     }
@@ -1525,7 +1525,7 @@ impl BlockImports {
                     continue;
                 }
             };
-            output.uses.extend(result.uses);
+            output.uses.edit().extend(&result.uses);
             if let Some(reads) = &result.reads {
                 output.used_imports.extend(&reads.module);
                 for &read in &reads.block {

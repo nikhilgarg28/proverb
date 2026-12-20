@@ -14,6 +14,8 @@ pub mod codes;
 mod comparison_derives;
 mod exposure;
 mod image;
+mod uses;
+pub use uses::Uses;
 mod imports;
 pub mod names;
 pub mod organization;
@@ -59,7 +61,7 @@ pub struct FileNames {
     public_impls: Vec<exposure::Implementation>,
     foreign_methods: Vec<u32>,
     /// each name used, in the order of the text
-    pub uses: Vec<Use>,
+    pub uses: Uses,
     /// the file's errors, syntax errors included, in the order of the text
     pub diags: Vec<Diagnostic>,
     /// the names a glob of the module would have supplied, by glob: they
@@ -272,6 +274,16 @@ impl StdPrefix {
         }
     }
 
+    /// Resolved token uses in the checked image and rows materialized
+    /// so far, including demand from client resolutions sharing the prefix.
+    pub fn use_image_work(&self) -> (usize, usize) {
+        self.resolved
+            .files
+            .iter()
+            .map(|f| f.uses.image_work())
+            .fold((0, 0), |(n, m), (rows, read)| (n + rows, m + read))
+    }
+
     pub fn resolved(&self) -> &Resolved {
         &self.resolved
     }
@@ -360,8 +372,9 @@ fn resolve_world(mut world: World, threads: usize, prefix: Option<&Resolved>) ->
         _ => resolve::file(&world, FileId(i as u32)),
     });
     for (output, imports) in files.iter_mut().skip(done_files).zip(import_files) {
-        output.uses.extend(imports.uses);
-        output.uses.sort_by_key(|use_| use_.at);
+        let uses = output.uses.edit();
+        uses.extend(&imports.uses);
+        uses.sort_by_key(|use_| use_.at);
         output.diags.extend(imports.diags);
     }
     for (file, d) in across {

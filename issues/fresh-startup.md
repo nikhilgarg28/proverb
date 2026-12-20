@@ -335,3 +335,9 @@ regression. New language features are outside these gates.
   2.35 ms AOT over 200 pairs. At 100K the repeat gave 4.00 and
   3.32 ms. Keep the larger size, Jitter tails and performance
   with nonresident storage open.
+- M25 now [shares resolved token uses by file](compile-time-log.md#m25--share-resolved-uses-by-file).
+  The prepared 10K method edit validates all 30,182 rows and decodes
+  210. Over 200 pairs, Jitter first result went from 41.19 to 39.81 ms.
+  Initialization still costs 12.99 ms, loading and checking the two
+  targets 14.19 ms and child execution 6.39 ms. Investigate the fixed
+  declaration work in checking. Keep cold throughput and AOT tails open.

@@ -68,7 +68,7 @@ def check_timeline(row):
                     raise RuntimeError(f"expected one {name} job inside prepared startup")
             if section("validate-program") != 40 + section("decode-program") + section("decode-bodies"):
                 raise RuntimeError("unaccounted Core program input")
-            for name in ("library-definitions", "library-elaboration", "library-prelude"):
+            for name in ("library-definitions", "library-elaboration", "library-prelude", "library-uses"):
                 table, = records(row, name, 1)
                 if not 0 <= table["decoded"] < table["rows"]:
                     raise RuntimeError(f"lost demand-driven loading {table}")
@@ -80,6 +80,7 @@ def check_timeline(row):
                 budget(row, "library-prelude", (0,), "decoded")
                 budget(row, "library-definitions", (24,), "decoded")
                 budget(row, "library-elaboration", (0,), "decoded")
+                budget(row, "library-uses", (512,), "decoded")
             if names.intersection(("resolve-prefix", "types-prefix")):
                 raise RuntimeError("recomputed bundled frontend with a prepared sysroot")
         if required - names or row["startup"]["covered_ms"] <= 0:

@@ -1292,6 +1292,12 @@ target, stamp and payload independently. Run them from compiler/ with
 The `library-prelude`, `library-definitions` and `library-elaboration` records
 count indexed rows and distinct rows decoded by the end of a request.
 Counts accumulate within one process and include the first request.
+The first request also reports `library-uses` for the standard library's
+resolved token references. Each file shares its decoded rows between
+clients. The prepared two-module method edit may materialize at most
+512 rows. All encoded rows still undergo format validation during
+`restore-resolved`. Fixed-width encoding costs about 204 KiB extra on
+the 64-bit little-endian target.
 The prelude counts the compiler’s embedded Lean definitions separately from
 the mapped target library. The two-module fresh method edit must read zero
 embedded definitions. The `growth-prefix` interval records the dependencies
