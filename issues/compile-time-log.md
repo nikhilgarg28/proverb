@@ -2810,3 +2810,45 @@ This measures today's compiler integration. LLVM emits a module and
 Cranelift reuses individual native objects. The test runner comparison
 above uses the ordinary C runner and optional Jitter independently of
 the build backend switch.
+
+### M23 · sparse page directory and saved dependency edges
+
+Compared 79ff309e5 with b2bd3c6bd using the same compiler profile,
+Gravel, two jobs on CPUs 0–3 and perf/session.py --edit-method --modules
+--fresh --ranges. Alternated the order of candidate and baseline across
+pairs. Each process received an edit against the original snapshot.
+Both targets still restored seven declarations and flattened zero files.
+
+At 10,000 functions the archive grew from 638,175 to 678,532 bytes.
+Saving edges alone reduced name probes from 33–35 to 6–7 but increased
+bytes read per target from 164,359 to 171,724. Range indexing reduced
+that to 122,892–139,276. With 8 KiB pages the final path read 75,052
+bytes and used two fewer store reads across the two targets. At 100
+functions the entire record fits on one page and grew from 6,495 to
+6,940 bytes including the page directory. The new directory tree caps
+the root at 128 hashes. Each additional level can load another 4 KiB
+of hashes per distinct branch. The module list and root declarations
+remain eager. Unchanged edges are conservative source candidates and
+still go through normal resolution and checking.
+
+The small Core control uses the same xtask binary throughout. Single
+thread and automatic timings were 101.89 / 82.86 ms before, 115.45 /
+104.26 ms during integration tests and 91.53 / 75.10 ms after tests.
+These driver changes do not run in that control.
+
+The first six pairs gave median AOT 190.56 → 197.57 ms at 100 functions
+and 198.99 → 189.89 ms at 10,000. Jitter gave 180.69 → 179.26 ms and
+183.51 → 178.02 ms respectively. AOT won two pairs at each size and
+Jitter won three. Repeated for another 14 pairs to check the spread.
+
+| Functions | Runner | Before ms | After ms | Median paired Δ ms | Wins |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 100 | AOT | 189.21 | 186.74 | −9.24 | 11/14 |
+| 100 | Jitter | 180.14 | 182.07 | −3.58 | 8/14 |
+| 10,000 | AOT | 188.47 | 191.05 | +0.84 | 7/14 |
+| 10,000 | Jitter | 198.32 | 201.57 | +0.28 | 7/14 |
+
+No consistent latency win at 10,000. Candidate p95 reached 405 ms for
+AOT and 332 ms for Jitter. The reproducible improvement is the reduction
+in bytes and name probes. The regression suite now caps both for this
+larger workload and compares omitted erasures to the matching full run.
