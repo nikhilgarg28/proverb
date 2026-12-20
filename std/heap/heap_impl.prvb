@@ -192,12 +192,12 @@ fn move_cells<T: ?Discard, a: Loc, b: Loc, n: Nat>(
 impl<T: ?Discard> Ptr<T> {
     // PENDING (RFC 0090): built in, like `via`.
     fn via_at<a: Loc, n: Nat, f: Frac>(self, g: &Grants<T, a, n, f>, i: usize) -> (e: &T)
-        needs(@(self.loc() === a && i < n), @(matches!(get(g.slots, i), Slot::Init(_))))
+        needs(@(self.loc() === a && i < len(g.slots)), @(matches!(get(g.slots, i), Slot::Init(_))))
         gives(@(get(g.slots, i) === Slot::Init(snap!(e))))
     { .. }
 
     fn via_at_mut<a: Loc, n: Nat>(self, g: &mut Grants<T, a, n, {full()}>, i: usize) -> (e: &mut T)
-        needs(@(self.loc() === a && i < n), @(matches!(get(g.slots, i), Slot::Init(_))))
+        needs(@(self.loc() === a && i < len(g.slots)), @(matches!(get(g.slots, i), Slot::Init(_))))
         gives(
             @(get(g.slots, i) === Slot::Init(snap!(e))),
             @(final!(g).slots === set(g.slots, i, Slot::Init(snap!(final!(e))))),

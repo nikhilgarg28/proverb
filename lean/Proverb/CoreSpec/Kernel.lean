@@ -2512,6 +2512,46 @@ def accepted : Except String Unit → Bool
   | .ok _ => true
   | .error _ => false
 
+/-- Two runtime types are equal up to conversion of the logical parts in
+them, under `L` (`Logic.convTy`, `core.check.call`): the same shape, with
+indices the same term. A logical component not written alike is compared
+through the types' snapshots, which bind each dependent tuple's earlier
+elements as the kernel does (`types.tuple.dependent`). Types already equal
+after `normTy` are not walked. -/
+partial def convTyIn (P : Program) (L : List (String × KTy)) (T U : Ty) : Bool :=
+  let T := normTy P T
+  let U := normTy P U
+  T == U ||
+    match skeleton false T U with
+    | none => false
+    | some false => true
+    | some true => accepted (convertible P L (snapOf T) (snapOf U))
+where
+  snapOf (T : Ty) : KTy :=
+    match shapeOfTy P fuel T with
+    | some s => .snap s
+    | none => .none
+  /-- `T` and `U` alike but for their logical components; `some true` when
+  those differ. An index is the same term under `L`; inside a tuple, where
+  it may name earlier elements, it is written alike. -/
+  skeleton (bound : Bool) : Ty → Ty → Option Bool
+    | .ptr T, .ptr U | .slice T, .slice U => skeleton bound T U
+    | .array T n, .array U m => if n == m then skeleton bound T U else none
+    | .tuple Ts ps, .tuple Us qs =>
+      if ps == qs && Ts.length == Us.length then all true (Ts.zip Us) else none
+    | .named n ts is, .named m us js =>
+      if n == m && ts.length == us.length && is.length == js.length &&
+          (is.zip js).all (fun e => e.1 == e.2 || (!bound && accepted (sameIn P L e.1 e.2)))
+      then all bound (ts.zip us) else none
+    | .logical A, .logical B => some (A != B)
+    | T, U => if T == U then some false else none
+  all (bound : Bool) : List (Ty × Ty) → Option Bool
+    | [] => some false
+    | (T, U) :: rest => do
+      let a ← skeleton bound T U
+      let b ← all bound rest
+      pure (a || b)
+
 /-! ## The logic, the declarations and their deciders -/
 
 def isFinal (x : String) : Bool := x.startsWith (finalName "")
@@ -2590,7 +2630,7 @@ def logic (P : Program) : Logic KTm KTy where
   typeVarContext v bounds := scopeContext { P with scope := [{ name := v, bounds }] }
   conv L _ A B := accepted (convertible P L A B) = true
   same L a b := accepted (sameIn P L a b) = true
-  convTy _ _ T U := normTy P T == normTy P U
+  convTy L _ T U := convTyIn P L T U
   const
     | .int v w s _ => intConst v w s
     | .bool b => c (if b then "Bool.true" else "Bool.false")
@@ -3076,7 +3116,7 @@ def oracle (P : Program) : Oracle KTm KTy where
   hasType L t A := accepted (check P L t A)
   conv L _ A B := accepted (convertible P L A B)
   same L a b := accepted (sameIn P L a b)
-  convTy _ _ T U := normTy P T == normTy P U
+  convTy L _ T U := convTyIn P L T U
   implements T b := meets P T b
   copy := isCopy P
   plain := isPlain P
@@ -3201,16 +3241,27 @@ def entriesConvert (P : Program) (sig other : FnSig KTm KTy)
     unless conv L g.2 (h.2.subst rename) do return false
     L := L ++ [g]
     rename := (h.1, .var g.1) :: rename
+  -- a parameter's type and the result's are compared up to conversion of
+  -- their logical parts, under the entries before them (`Logic.convTy`)
+  let ty (T : Ty) (rename : List (String × KTm)) : Ty := T.subst [] (·.subst rename) (·.subst rename)
   for (q, r) in sig.params.zip other.params do
+    unless q.2.1 == r.2.1 && convTyIn P L q.2.2 (ty r.2.2 rename) do return false
     L := L ++ [(q.1, K.snap q.2.2)]
     rename := (r.1, .var q.1) :: rename
   for (n, m) in sig.needs.zip other.needs do
     unless conv L n.ty (m.ty.subst rename) do return false
     L := L ++ [(n.name, n.ty)]
     rename := (m.name, .var n.name) :: rename
-  if let .owned T := sig.ret then
+  match sig.ret, other.ret with
+  | .owned T, .owned U =>
+    unless convTyIn P L T (ty U rename) do return false
     L := L ++ [(sig.result, K.snap T)]
     rename := (other.result, .var sig.result) :: rename
+  | .places cs, .places ds =>
+    unless cs.length == ds.length &&
+        (cs.zip ds).all (fun e => e.1.1 == e.2.1 && convTyIn P L e.1.2 (ty e.2.2 rename)) do
+      return false
+  | _, _ => return false
   for (q, r) in sig.params.zip other.params do
     if q.2.1 == .mut then
       L := L ++ [(finalName q.1, K.snap q.2.2)]
@@ -3459,11 +3510,9 @@ def Program.implsOk (P : Program) : Chk Unit := do
             (msig.typeParams.zip fs.typeParams).map fun e => (e.1.name, .param e.2.name)
           let exp := substSig Pi ((("Self", i.ty) :: t.params.zip i.args) ++ own)
             (t.lead ++ msig.typeParams) msig ((t.indices.map (·.1)).zip i.traitIndices)
-          let tys (sig : FnSig KTm KTy) := sig.params.map fun q => (q.2.1, normTy Pi q.2.2)
-          let ret (sig : FnSig KTm KTy) : List (Bool × Ty) := match sig.ret with
-            | .owned T => [(false, normTy Pi T)]
-            | .places cs => (true, .never) :: cs.map fun c => (c.1, normTy Pi c.2)
-          unless tys fs == tys exp && ret fs == ret exp &&
+          -- parameter and result types are compared, up to conversion, by
+          -- `entriesConvert`
+          unless fs.params.length == exp.params.length &&
               fs.typeParams.length == exp.typeParams.length &&
               entriesConvert { P with scope := i.typeParams ++ fs.typeParams } fs exp i.indices do
             throw (err "core.check.trait" s!"{f} does not have the signature of {i.trait}::{m}")
@@ -3699,7 +3748,7 @@ def Program.check (P : Program) : Chk Unit := do
       throw { decl := name, rule := "core.check.copy", detail := "a type parameter is both Copy and ?Discard" }
   for (name, sig) in P.fns do
     if let some i := sig.intrinsic then
-      unless intrinsicOk i sig do
+      unless intrinsicOk i sig (isPhantom { P with scope := sig.typeParams }) do
         throw { decl := name, rule := "core.check.prim", detail := "the signature is not the primitive operation's" }
       if (P.bodies.lookup name).isSome then
         throw { decl := name, rule := "core.check.prim", detail := "a primitive operation has a body" }

@@ -1857,7 +1857,24 @@ def intrinsic (i : Intrinsic) (ins : List Kernel.Ty) (ret : Result KTm KTy) (as 
   let os ← as.mapM fun
     | .value o => pure o
     | _ => throwE (unsupported "a primitive operation on a borrowed place")
-  if let .mem op := i then return ← memOp P op ins os
+  if let .mem op := i then
+    let value ← memOp P op ins os
+    -- A load or take through a Corp's Share gives the Share back beside
+    -- the value (`corp.trait`): a tuple whose other parts erase.
+    match op, ret with
+    | .load, .owned (.tuple (first :: rest) ..) | .take, .owned (.tuple (first :: rest) ..) =>
+      for e in rest do
+        if (← liftE (rty P e)).isRuntime then
+          throwE (unsupported "a load that gives back a run-time value")
+      let ft ← liftE (rty P first)
+      let ops ← if ft.isRuntime then do
+          let x ← liftM (temp ft)
+          emit (.assign ⟨x, []⟩ value)
+          pure [IOperand.read ⟨x, []⟩]
+        else pure []
+      let rt ← liftE (rty P (.tuple (first :: rest)))
+      return .struct rt.show ops
+    | _, _ => return value
   if i matches .bits _ | .bytes _ then
     let .owned r := ret | throwE (unsupported "a primitive operation that returns places")
     return ← bitsValue i ins r os

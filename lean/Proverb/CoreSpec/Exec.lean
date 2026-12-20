@@ -314,7 +314,7 @@ divisor has no wrapped result; `&`, `|`, `^` and `>>` only `wrapping`,
 since they never leave the type and their wrapped result is exact. It
 has no `gives`: what it gives is its result's definition (`Kernel.primValue`),
 not a statement taken on trust. -/
-def memOpOk (op : MemOp) (sig : FnSig Tm LT) : Bool :=
+def memOpOk (op : MemOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool) : Bool :=
   let ptr (T : String) : CTy Tm LT → Bool
     | .ptr (.param a) => a == T
     | _ => false
@@ -328,8 +328,30 @@ def memOpOk (op : MemOp) (sig : FnSig Tm LT) : Bool :=
     | .owned (.tuple [] ..) => true
     | _ => false
   let byVal := sig.params.all (·.2.1 == Mode.val)
+  let ps : List (Mode × CTy Tm LT) := sig.params.map (fun (_, m, t) => (m, t))
+  -- A load, take or store through a Corp's Share (`corp.trait`) takes the
+  -- Share by value after its run-time parameters and gives it back with
+  -- its result: Phantom parameters and results, which erase. Its other
+  -- type parameters (the Corp and its stake type) have no run-time part.
+  let target : Option String := match ps.head? with
+    | some (Mode.val, CTy.ptr (CTy.param a)) => if sig.typeParams.any (·.name == a) then some a else none
+    | _ => none
+  let runtime := if op == .store then 1 + 1 else 1
+  let sharesOk := ps.length ≥ runtime && (ps.drop runtime).all fun (m, t) => m == Mode.val && phantom t
+  let viaShare : Option Bool := match op, target with
+    | .store, some T =>
+      some (sharesOk && (match ps[1]? with | some (Mode.val, v) => isParam T v | _ => false) &&
+        (match sig.ret with | .owned r => unit sig.ret || phantom r | _ => false))
+    | .load, some T | .take, some T =>
+      some (sharesOk && match sig.ret with
+        | .owned r => isParam T r || (match r with
+            | .tuple (v :: rest) [] => rest.length ≥ 1 && isParam T v && rest.all phantom
+            | _ => false)
+        | _ => false)
+    | _, _ => none
   !sig.erased && !sig.cAbi &&
-  match op, sig.typeParams.map (·.name), sig.params.map (fun (_, m, t) => (m, t)) with
+  if let some ok := viaShare then ok else
+  match op, sig.typeParams.map (·.name), ps with
   | .load, [T], [(Mode.val, p)] | .take, [T], [(Mode.val, p)] =>
     ptr T p && (match sig.ret with | .owned r => isParam T r | _ => false)
   | .store, [T], [(Mode.val, p), (Mode.val, v)] => ptr T p && isParam T v && unit sig.ret
@@ -345,10 +367,11 @@ def memOpOk (op : MemOp) (sig : FnSig Tm LT) : Bool :=
     match sig.ret with | .owned r => usize r | _ => false
   | _, _, _ => false
 
-def intrinsicOk (i : Intrinsic) (sig : FnSig Tm LT) : Bool :=
+def intrinsicOk (i : Intrinsic) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool := fun _ => false) :
+    Bool :=
   -- A memory operation (`mach.model`) is checked for its runtime shape; its
   -- contract is its declaration's.
-  if let .mem op := i then memOpOk op sig else
+  if let .mem op := i then memOpOk op sig phantom else
   let proofs (m : OpMode) := if m == .proved then 1 else 0
   let result (m : OpMode) (a r : CTy Tm LT) : Bool :=
     if m == .overflowing then

@@ -6,11 +6,11 @@
 // its blocks and of the join of the stakes of its live Shares.
 
 use foundation::bytes::{Addr, Block, fresh_bytes, ne_decide, upd, upd_other, upd_same};
-use foundation::logical::Nat;
-use foundation::marker::{Copy, Logical};
+use foundation::logical::{Nat, Snap};
+use foundation::marker::{Copy, Logical, Store};
 use foundation::option::Option;
-use foundation::perm::Charter;
-use foundation::typed::{Loc, Mem, Rec};
+use foundation::perm::{Asset, Charter, Share};
+use foundation::typed::{Loc, Mem, Rec, copyable, store, take};
 
 // A Corp's view of memory: its own blocks and their records, nothing of
 // any other Corp's, so its books cannot depend on another Corp's blocks.
@@ -153,3 +153,92 @@ pub trait Corp where Self::Stake: Charter {
         h: @(Self::books(v, <Self::Stake as Charter>::join(x, Self::born(Addr { blk: i, off: 0 }, n, al)))))
         -> @(matches!((v.blocks)(i), Option::Some(_)));
 }
+
+// `c` is the asset at which `K`'s Shares are held (`corp.trait`): one per
+// Corp. PENDING: how foundation names it, and how `Share::update` is
+// refused there, waits on the owner's choice.
+pub logic fn is_corp_asset<K: Corp>(c: Asset<<K as Corp>::Stake>) -> Prop { .. }
+
+// A change of stake that every state of the books allows (the Lean model's
+// `exchange_step`): whatever the rest of the stakes out, books that hold
+// with `x` hold with `y`.
+pub logic fn exchanges<K: Corp>(x: <K as Corp>::Stake, y: <K as Corp>::Stake) -> Prop {
+    forall |v: View| forall |rest: <K as Corp>::Stake|
+        K::books(v, <<K as Corp>::Stake as Charter>::join(x, rest))
+            ==> K::books(v, <<K as Corp>::Stake as Charter>::join(y, rest))
+}
+
+// Changes a Share at a Corp's asset by a change its books allow
+// (`corp.trait`), in place of `Share::update`. `S` is the Corp's stake
+// type, named so that the stakes can be logical parameters.
+#[attr(Erase)]
+pub trusted "Exchange keeps the Corp's books for every rest of its stakes"
+fn exchange<S: Charter, K: Corp<Stake = S>, c: Asset<S>, x: S>(
+    share: Share<S, c, x>,
+    y: S,
+    at: @(is_corp_asset<K>(c)),
+    ok: @(exchanges<K>(x, y)),
+) -> Share<S, c, y>;
+
+// ---------------------------------------------------------------------
+// Access through a Corp's Shares (`corp.trait` access)
+// ---------------------------------------------------------------------
+
+// `K` lets a store of `v` at `a` change its stake `x` to `y`: in every
+// memory its books accept with `x` and any rest, `a` is in one of its
+// blocks, the store does not fault, and what it leaves the books accept
+// with `y` and the same rest. The store touches no other Corp's view.
+pub logic fn stores<K: Corp, T: Logical + Copy + Store>(
+    x: <K as Corp>::Stake,
+    a: Loc,
+    v: T,
+    cp: bool,
+    y: <K as Corp>::Stake,
+) -> Prop {
+    forall |m: Mem| forall |rest: <K as Corp>::Stake|
+        K::books(view(m, K::tag()), <<K as Corp>::Stake as Charter>::join(x, rest)) ==>
+            ((m.tags)(a.addr().blk) === K::tag()
+                && matches!(store(m, a, v, cp), Option::Some(_))
+                && forall |m2: Mem| store(m, a, v, cp) === Option::Some(m2) ==>
+                    K::books(view(m2, K::tag()), <<K as Corp>::Stake as Charter>::join(y, rest)))
+}
+
+// `K` lets a take of the value at `a` change its stake `x` to `y`, and the
+// value taken is `v`: in every memory its books accept with `x` and any
+// rest, `a` is in one of its blocks, the take does not fault, it gives
+// `v`, and what it leaves the books accept with `y` and the same rest.
+pub logic fn takes<K: Corp, T: Logical + Copy + Store>(
+    x: <K as Corp>::Stake,
+    a: Loc,
+    v: T,
+    y: <K as Corp>::Stake,
+) -> Prop {
+    forall |m: Mem| forall |rest: <K as Corp>::Stake|
+        K::books(view(m, K::tag()), <<K as Corp>::Stake as Charter>::join(x, rest)) ==>
+            ((m.tags)(a.addr().blk) === K::tag()
+                && matches!(take(m, a, v), Option::Some(_))
+                && forall |w: T| forall |m2: Mem| take(m, a, v) === Option::Some((w, m2)) ==>
+                    (w === v && K::books(view(m2, K::tag()), <<K as Corp>::Stake as Charter>::join(y, rest))))
+}
+
+// The machine's `store` through a Share at a Corp's asset: `v` moves into
+// the cell `p` points to, and the Share's stake becomes `y`, as the Corp's
+// access rule allows. Its contract is the machine's (`core.check.intrinsic`).
+#[attr(Lang { item: "mem.store" })]
+pub fn store_at<T: ?Discard + Store, S: Charter, K: Corp<Stake = S>, c: Asset<S>, x: S, y: S>(
+    p: Ptr<T>,
+    v: T,
+    share: Share<S, c, x>,
+) -> Share<S, c, y>
+    needs(@(is_corp_asset<K>(c)), @(stores<K, Snap<T>>(x, p.loc(), snap!(v), copyable<T>(), y)));
+
+// The machine's `take` through a Share at a Corp's asset: the value in the
+// cell `p` points to moves out, it is `v`, and the Share's stake becomes
+// `y`, as the Corp's access rule allows.
+#[attr(Lang { item: "mem.take" })]
+pub fn take_at<T: ?Discard + Store, S: Charter, K: Corp<Stake = S>, c: Asset<S>, x: S, v: Snap<T>, y: S>(
+    p: Ptr<T>,
+    share: Share<S, c, x>,
+) -> (w: T, s: Share<S, c, y>)
+    needs(@(is_corp_asset<K>(c)), @(takes<K, Snap<T>>(x, p.loc(), v, y)))
+    gives(@(snap!(w) === v));

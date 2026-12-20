@@ -4108,7 +4108,7 @@ fn intrinsic_sig(
         closed: vec![],
         module: None,
     };
-    c::check::intrinsic_ok(i, &sig).then_some((name, sig))
+    c::check::intrinsic_ok(i, &sig, &mut |_| false).then_some((name, sig))
 }
 
 /// The Core name of a function's `i`th local, as [`local_names`] names it,
@@ -5473,6 +5473,9 @@ fn prim_call_body(
 /// its language item.
 fn mem_intrinsic(item: &str) -> Option<c::MemOp> {
     Some(match item {
+        "mem.load" => c::MemOp::Load,
+        "mem.take" => c::MemOp::Take,
+        "mem.store" => c::MemOp::Store,
         "mem.size_of" => c::MemOp::SizeOf,
         "mem.align_of" => c::MemOp::AlignOf,
         _ => return None,

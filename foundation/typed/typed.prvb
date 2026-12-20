@@ -121,6 +121,11 @@ pub logic fn load<T: Logical + Copy + Store>(m: Mem, a: Loc, d: T) -> Option<T> 
     } else { Option::None }
 }
 
+// Whether a value of `T` may be copied or overwritten where it is stored:
+// it holds nothing linear and no Share (`mach.model`). The compiler knows
+// it of each type; the logic sees no more than its name.
+pub logic fn copyable<T: ?Discard>() -> bool { .. }
+
 // The memory before any block is born.
 pub logic fn empty() -> Mem {
     Mem {

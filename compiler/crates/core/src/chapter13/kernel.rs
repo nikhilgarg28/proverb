@@ -4006,8 +4006,101 @@ impl<'p> Kernel<'p> {
         a.any_var(st, &is_final)
     }
 
-    pub fn conv_ty(&self, st: &mut Store, t: &Ty, u: &Ty) -> bool {
-        self.norm_ty(st, t) == self.norm_ty(st, u)
+    /// Two runtime types equal up to conversion of the logical parts in
+    /// them, under `l` (`Kernel.convTyIn`): the same shape, with indices
+    /// the same term. A logical component that is not written alike is
+    /// compared through the types' snapshots, which bind each dependent
+    /// tuple's earlier elements as the kernel does
+    /// (`types.tuple.dependent`). Types already equal after
+    /// [`Kernel::norm_ty`] are not walked.
+    pub fn conv_ty(&self, st: &mut Store, l: &[(String, LogicalTy)], t: &Ty, u: &Ty) -> bool {
+        let t = self.norm_ty(st, t);
+        let u = self.norm_ty(st, u);
+        if t == u {
+            return true;
+        }
+        let mut logical = false;
+        if !self.same_skeleton(st, l, &t, &u, false, &mut logical) {
+            return false;
+        }
+        if !logical {
+            return true;
+        }
+        let a = self.snap(st, &t);
+        let b = self.snap(st, &u);
+        self.conv(st, l, &a, &b)
+    }
+
+    /// `t` and `u` alike but for their logical components, which set
+    /// `logical` where they differ. An index is the same term under `l`;
+    /// inside a tuple, where it may name earlier elements, it is written
+    /// alike.
+    fn same_skeleton(
+        &self,
+        st: &mut Store,
+        l: &[(String, LogicalTy)],
+        t: &Ty,
+        u: &Ty,
+        bound: bool,
+        logical: &mut bool,
+    ) -> bool {
+        match (t, u) {
+            (Ty::Ptr { target: t }, Ty::Ptr { target: u })
+            | (Ty::Slice { elem: t }, Ty::Slice { elem: u }) => {
+                self.same_skeleton(st, l, t, u, bound, logical)
+            }
+            (Ty::Array { elem: t, len: n }, Ty::Array { elem: u, len: m }) => {
+                n == m && self.same_skeleton(st, l, t, u, bound, logical)
+            }
+            (
+                Ty::Tuple {
+                    elems: ts,
+                    proofs: ps,
+                },
+                Ty::Tuple {
+                    elems: us,
+                    proofs: qs,
+                },
+            ) => {
+                ps == qs
+                    && ts.len() == us.len()
+                    && ts
+                        .iter()
+                        .zip(us)
+                        .all(|(t, u)| self.same_skeleton(st, l, t, u, true, logical))
+            }
+            (
+                Ty::Named {
+                    name: n,
+                    args: ts,
+                    indices: is,
+                },
+                Ty::Named {
+                    name: m,
+                    args: us,
+                    indices: js,
+                },
+            ) => {
+                n == m
+                    && ts.len() == us.len()
+                    && is.len() == js.len()
+                    && ts
+                        .iter()
+                        .zip(us)
+                        .all(|(t, u)| self.same_skeleton(st, l, t, u, bound, logical))
+                    && is
+                        .iter()
+                        .zip(js)
+                        .all(|(a, b)| a == b || (!bound && self.same(st, l, a, b)))
+            }
+            (Ty::Logical { ty: a }, Ty::Logical { ty: b }) => {
+                if a != b {
+                    *logical = true;
+                }
+                true
+            }
+            _ => t == u,
+        }
     }
 
     pub fn const_(&self, st: &mut Store, k: &Const) -> Tm {
@@ -5114,7 +5207,6 @@ impl Lo<'_> {
             .ok_or_else(|| "a shape written outside the term".to_string())
     }
 
-
     /// Field `f` of `inner`, a struct value.
     fn field(&self, bound: &[Option<Shape>], inner: Tm, f: &str) -> Result<Term, String> {
         let (s, k) = self.shape_of(bound, inner)?;
@@ -5449,9 +5541,7 @@ impl Lo<'_> {
         };
         let (ctors, args) = ctors_at(self.inds, r)?;
         let [(ctor, rs)] = &ctors[..] else {
-            return Err(
-                "the model of a struct at a type with other than one constructor".into(),
-            );
+            return Err("the model of a struct at a type with other than one constructor".into());
         };
         let types = self
             .field_types(&ctx, &fields)?
@@ -5483,7 +5573,14 @@ impl Lo<'_> {
                 under: k.under + i as u32,
                 ..k
             };
-            parts.push(self.struct_model(bound, at, Some(&named), fields[i].1, values[i].clone(), r)?);
+            parts.push(self.struct_model(
+                bound,
+                at,
+                Some(&named),
+                fields[i].1,
+                values[i].clone(),
+                r,
+            )?);
         }
         Ok(kapps(kc(ctor, &[]), parts))
     }
