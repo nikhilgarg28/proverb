@@ -3293,6 +3293,24 @@ impl Types<'_> {
                 Ok(f)
             }
             K::Final(x) => self.final_value(e, *x, s),
+            // a struct at a snapshot type (`Grant { slot: .., _seal: .. }`
+            // where a `Snap<Grant<..>>` is due): the snapshot's record, its
+            // fields the logical values given, in declaration order
+            // (`types.logical.snapshot`)
+            K::Struct { fields, base: None } if let t::Ty::Snap(u) = self.d.ty(e.ty) => {
+                let shape = self.snapshot_shape(e.node, *u, &mut vec![])?;
+                let c::ShapeTree::Record { fields: decl, .. } = &shape else {
+                    return unsupported(e.node, "this logical form");
+                };
+                let mut values = vec![];
+                for (f, _) in decl {
+                    let Some((_, v)) = fields.iter().find(|(g, _)| g == f) else {
+                        return unsupported(e.node, "a logical struct missing a field");
+                    };
+                    values.push(self.term(v, s)?);
+                }
+                Ok(c::TmTree::Record { s: shape, values })
+            }
             K::Struct { fields, base: None } => {
                 let (_, adt, _) = self.adt_at(e.node, e.ty)?;
                 let [(ctor, decl)] = &adt.ctors[..] else {
