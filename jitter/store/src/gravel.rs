@@ -16,9 +16,11 @@ use tokio::sync::RwLock;
 // small records per shard make WAL replay dominate subsequent fresh edits.
 // Checkpoint bulk builds once, without making a run per edit.
 const SHARDS: usize = 16;
-const BULK_ROWS: u64 = SHARDS as u64 * 2048;
+const COMPACT_SHARDS: usize = 4;
+const ROWS_PER_SHARD: u64 = 2048;
 
 pub struct Gravel {
+    shards: usize,
     read_mask: AtomicU64,
     prepared: AtomicU64,
     prepare_ns: AtomicU64,
@@ -63,18 +65,32 @@ impl Gravel {
     /// One owner process per private cache root. Logical shards persist
     /// across invocations, independently of the number of worker threads.
     pub async fn open(root: impl AsRef<Path>, workers: usize) -> Result<Self> {
-        let path = root.as_ref().join("gravel-v1");
+        Self::open_layout(&root.as_ref().join("gravel-v1"), workers, SHARDS).await
+    }
+
+    /// For short-lived clients using at most four workers. Keep the
+    /// physical layout separate so a previous wide cache can still be
+    /// opened with `open` without reinterpreting any keys.
+    pub async fn open_compact(root: impl AsRef<Path>, workers: usize) -> Result<Self> {
+        Self::open_layout(&root.as_ref().join("gravel-4-v1"), workers, COMPACT_SHARDS).await
+    }
+
+    async fn open_layout(path: &Path, workers: usize, shards: usize) -> Result<Self> {
         let mut dir = tokio::fs::DirBuilder::new();
         dir.recursive(true);
         #[cfg(unix)]
         dir.mode(0o700);
-        dir.create(&path).await?;
-        let mut options = ShardOptions::new(DBOptions::new(path, 3, 4 << 20, 8), workers);
-        options.shards = SHARDS;
+        dir.create(path).await?;
+        let mut options = ShardOptions::new(
+            DBOptions::new(path.to_owned(), 3, (64 << 20) / shards as u64, 8),
+            workers,
+        );
+        options.shards = shards;
         options.lazy_open = true;
         let db = ShardedDB::open(options).await?;
         Ok(Self {
             db: RwLock::new(Some(db)),
+            shards,
             read_mask: 0.into(),
             prepared: 0.into(),
             prepare_ns: 0.into(),
@@ -100,7 +116,7 @@ impl Gravel {
     pub async fn prepare(self: std::sync::Arc<Self>) {
         let start = Instant::now();
         let mut probes = tokio::task::JoinSet::new();
-        for shard in 0..SHARDS {
+        for shard in 0..self.shards {
             let cache = self.clone();
             probes.spawn(async move {
                 let guard = cache.db.read().await;
@@ -121,7 +137,7 @@ impl Gravel {
     fn demand(&self, db: &ShardedDB, keys: &[Key]) -> bool {
         // Once all shards have seen a read, skip diagnostic hashing even
         // for wide batches on the cold publication path.
-        if self.read_mask.load(Relaxed) == (1 << SHARDS) - 1 {
+        if self.read_mask.load(Relaxed) == (1 << self.shards) - 1 {
             return false;
         }
         let mask = keys.iter().fold(0u64, |m, k| m | (1 << db.shard_for(k)));
@@ -161,7 +177,7 @@ impl Gravel {
     /// Checkpoint bulk publications. For small edits only sync active WALs.
     pub async fn shutdown(&self) -> Result<()> {
         if let Some(db) = self.db.write().await.take() {
-            if self.published.load(Relaxed) >= BULK_ROWS {
+            if self.published.load(Relaxed) >= self.shards as u64 * ROWS_PER_SHARD {
                 db.close().await?;
             } else {
                 db.shutdown().await?;
@@ -351,37 +367,62 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn checkpoint_bulk_across_stats_resets_but_keep_edits_in_wal() -> Result<()> {
+    async fn compact_and_wide_roots_keep_distinct_routing_across_worker_changes() -> Result<()> {
         let dir = tempfile::tempdir()?;
-        let key = [42; 32];
-        let value = Bytes::from(&b"retained"[..]);
-        let first = Gravel::open(dir.path(), 1).await?;
-        first.put(key, value.clone()).await?;
-        first.shutdown().await?;
-        let bulk = Gravel::open(dir.path(), 2).await?;
-        async fn has_run(cache: &Gravel, key: &Key) -> bool {
-            let guard = cache.db.read().await;
-            let db = guard.as_ref().unwrap();
-            !db.run_stats(db.shard_for(key)).await.unwrap().is_empty()
+        let key = [41; 32];
+        let wide = Gravel::open(dir.path(), 2).await?;
+        wide.put(key, Bytes::from(&b"wide"[..])).await?;
+        wide.shutdown().await?;
+        let compact = Gravel::open_compact(dir.path(), 1).await?;
+        assert_eq!(compact.get(key).await?, None);
+        compact.put(key, Bytes::from(&b"small"[..])).await?;
+        compact.shutdown().await?;
+        let compact = std::sync::Arc::new(Gravel::open_compact(dir.path(), 2).await?);
+        compact.clone().prepare().await;
+        assert_eq!(compact.take_stats().prepared, COMPACT_SHARDS as u64);
+        assert_eq!(compact.get(key).await?.as_deref(), Some(&b"small"[..]));
+        compact.shutdown().await?;
+        let wide = Gravel::open(dir.path(), 1).await?;
+        assert_eq!(wide.get(key).await?.as_deref(), Some(&b"wide"[..]));
+        wide.shutdown().await
+    }
+
+    #[tokio::test]
+    async fn checkpoint_bulk_across_stats_resets_but_keep_edits_in_wal() -> Result<()> {
+        for shards in [SHARDS, COMPACT_SHARDS] {
+            let dir = tempfile::tempdir()?;
+            let key = [42; 32];
+            let value = Bytes::from(&b"retained"[..]);
+            let bulk_rows = shards as u64 * ROWS_PER_SHARD;
+            let first = Gravel::open_layout(dir.path(), 1, shards).await?;
+            first.put(key, value.clone()).await?;
+            first.shutdown().await?;
+            let bulk = Gravel::open_layout(dir.path(), 2, shards).await?;
+            async fn has_run(cache: &Gravel, key: &Key) -> bool {
+                let guard = cache.db.read().await;
+                let db = guard.as_ref().unwrap();
+                !db.run_stats(db.shard_for(key)).await.unwrap().is_empty()
+            }
+            assert!(!has_run(&bulk, &key).await);
+            for start in [0, bulk_rows / 2] {
+                let rows = (start..start + bulk_rows / 2)
+                    .map(|i| {
+                        let mut k = [0; 32];
+                        k[..8].copy_from_slice(&i.to_le_bytes());
+                        (k, value.clone())
+                    })
+                    .collect();
+                bulk.publish(rows).await?;
+                assert_eq!(bulk.take_stats().puts, bulk_rows / 2);
+            }
+            bulk.shutdown().await?;
+            let reopened = Gravel::open_layout(dir.path(), 1, shards).await?;
+            assert!(has_run(&reopened, &key).await);
+            assert_eq!(reopened.get(key).await?, Some(value.clone()));
+            assert_eq!(reopened.get([0; 32]).await?, Some(value));
+            reopened.shutdown().await?;
         }
-        assert!(!has_run(&bulk, &key).await);
-        for start in [0, BULK_ROWS / 2] {
-            let rows = (start..start + BULK_ROWS / 2)
-                .map(|i| {
-                    let mut k = [0; 32];
-                    k[..8].copy_from_slice(&i.to_le_bytes());
-                    (k, value.clone())
-                })
-                .collect();
-            bulk.publish(rows).await?;
-            assert_eq!(bulk.take_stats().puts, BULK_ROWS / 2);
-        }
-        bulk.shutdown().await?;
-        let reopened = Gravel::open(dir.path(), 1).await?;
-        assert!(has_run(&reopened, &key).await);
-        assert_eq!(reopened.get(key).await?, Some(value.clone()));
-        assert_eq!(reopened.get([0; 32]).await?, Some(value));
-        reopened.shutdown().await
+        Ok(())
     }
 
     #[tokio::test]

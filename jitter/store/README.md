@@ -39,10 +39,16 @@ as the lazy path. A native backend change leaves this slot reusable.
 
 Enable the `gravel` feature to use [Gravel](src/gravel.rs). See the
 [pinned source](../../third_party/README.md). Give `Gravel::open` a
-private local cache root and the number of owner threads. The driver
-uses two owners and 16 logical shards. Per-shard recovery is lazy. The
-physical layout is versioned under `gravel-v1`. A second process cannot
-open the same directory while the first owns it.
+private local cache root and the number of owner threads. It keeps 16
+logical shards under `gravel-v1`. The driver uses `Gravel::open_compact`
+with two owners and four logical shards under `gravel-4-v1`. The compact
+layout accepts one to four owners. Both layouts divide a 64 MiB active
+WAL rotation budget across their shards. A second process cannot open
+the same directory while the first owns it. Per-shard recovery is lazy.
+
+The compiler fills its new cache on first use. Existing `gravel-v1`
+directories remain available to earlier binaries. The two layouts share
+neither locks nor records. No files are migrated or deleted.
 
 A caller expecting a wide restore can run `Gravel::prepare` concurrently
 with its first reads. Each owner resolves its existing shards via metadata
@@ -70,8 +76,10 @@ A failed batch may leave successful rows in the cache. This is a
 still require a compatible `Kv` implementation.
 
 After draining services call `shutdown` to join owners. Small sessions sync
-the active write-ahead logs. After 32,768 successful row publications in
-one owner lifetime, shutdown also flushes open shards to immutable runs
+the active write-ahead logs. At an average of 2,048 successful row
+publications per logical shard in one owner lifetime (8,192 total for
+the driver, 32,768 for the wider layout), shutdown also flushes open
+shards to immutable runs
 so the next process can skip replaying a bulk build. Request statistics
 resets leave this counter intact. This is a throughput heuristic. It
 does not affect visibility, key validity or the durability contract.

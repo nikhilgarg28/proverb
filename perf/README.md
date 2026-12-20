@@ -1151,8 +1151,10 @@ conversion to owned bytes. Both are included in read_ns. payload_bytes
 counts verified value bytes delivered to the consumer, including
 duplicates. Compiler deserialization after delivery is separate.
 
-On a fresh explicit revision the driver queues one metadata probe per
-Gravel shard while the coordinator loads the package. `prepared` counts
+On a fresh explicit revision the driver queues one metadata probe for
+each of four Gravel shards while the coordinator loads the package.
+The [store layout](../jitter/store/README.md) uses a separate directory.
+Populate the correct layout with sample zero before measuring edits. `prepared` counts
 successful probes including absent shards. `prepare_ns` measures the
 overlapping probe group. The `cache-join` stage measures any residual wait
 before the summary. `read_shards` counts distinct shards with demand reads

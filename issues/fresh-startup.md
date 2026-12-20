@@ -176,3 +176,11 @@ regression. New language features are outside these gates.
   override](../perf/README.md#release-executable-identity) for release
   debugging and the [log](compile-time-log.md) for isolated controls.
   The frontend prefix and program decoders remain on the critical path.
+- M26 now uses the store's four-shard layout for the compiler, with
+  the same two owners and aggregate WAL rotation budget. Checkpoint at
+  the same average of 2,048 publications per logical shard. The [store
+  guide](../jitter/store/README.md) covers compatibility and the
+  [log](compile-time-log.md) separates the effects of layout and
+  checkpoint policy. Earlier checkpointing alone hurt fresh latency in
+  the wide layout. The read-time gate and long-running WAL growth across
+  short sessions remain open.

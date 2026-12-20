@@ -90,8 +90,8 @@ def check_timeline(row):
     if cache["backend"] == "gravel":
         prepare = row["fresh"] and row["sample"] and row.get("ranges")
         records(row, "cache-join", int(bool(prepare)))
-        if (cache["prepared"] != (16 if prepare else 0)
-                or not int(bool(cache["reads"])) <= cache["read_shards"] <= 16
+        if (cache["prepared"] != (4 if prepare else 0)
+                or not int(bool(cache["reads"])) <= cache["read_shards"] <= 4
                 or cache["first_response_ns"] > cache["response_ns"]):
             raise RuntimeError(f"unexpected shard recovery {cache}")
         if (cache["response_ns"] + cache["decode_ns"] > cache["read_ns"]

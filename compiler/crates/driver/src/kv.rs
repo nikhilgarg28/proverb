@@ -63,7 +63,7 @@ pub(crate) fn database() -> Option<&'static Database> {
         let choice = std::env::var_os("PROVERB_KV_BACKEND").unwrap_or_else(|| "gravel".into());
         let start_open=std::time::Instant::now();
         let opened = match choice.to_str() {
-            Some("gravel") => runtime.block_on(Gravel::open(root, 2))
+            Some("gravel") => runtime.block_on(Gravel::open_compact(root, 2))
                 .map(|store| Backend::Gravel(Arc::new(store))),
             // SAFETY: explicit opt-in to a private local cache. Open once
             // before Jitter. The template execs before any guest forks.

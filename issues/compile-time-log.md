@@ -3545,3 +3545,163 @@ older xtask used the same sysroot. The two stamps replaced each other.
 The isolated run passed all 35 workloads on both runners. Use distinct
 roots for every stamp, including concurrent repository checks. The
 Linux static symbol check rejected the previous binary as expected.
+
+### M26 — recovery policy controls
+
+Starting from d7d0a2e56, first change only the checkpoint threshold
+from 32,768 to 8,192 successful publications over the owner lifetime
+in `jitter/store/src/gravel.rs`. Use the prepared root, normal OS cache,
+release, two jobs, CPUs 0–3 and alternating independent databases with
+`perf/session.py --edit-method --modules --ranges --fresh --functions 10000 --samples 40`.
+Timing cells are median / nearest-rank p95 in ms.
+
+| Functions | Runner | Run | Edits | Initialization | First result | Completion | Exit |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 10,000 | AOT | baseline | 40 | 16.13 / 21.28 | 93.74 / 136.69 | 95.04 / 138.49 | 12.01 / 13.70 |
+| 10,000 | AOT | candidate | 40 | 15.56 / 19.23 | 101.88 / 389.94 | 103.23 / 391.03 | 10.19 / 12.48 |
+| 10,000 | Jitter | baseline | 40 | 16.37 / 21.21 | 80.91 / 114.11 | 82.29 / 115.89 | 13.68 / 18.14 |
+| 10,000 | Jitter | candidate | 40 | 16.57 / 25.78 | 91.38 / 217.62 | 92.72 / 243.04 | 12.05 / 16.71 |
+
+Reject the earlier checkpoint. Median CPU fell from 140.60 to
+128.70 ms for AOT and from 145.78 to 131.20 ms for Jitter. Median
+reads grew from 9.99 to 18.31 and 12.90 to 22.75 ms. The candidate
+won only 9/40 and 11/40 pairs respectively. Cold exit grew from
+150 to 218 and 153 to 262 ms (one sample each). Recovering immutable
+tables can cost more elapsed time than replaying a modest WAL.
+
+Next keep the original 32,768 threshold. Compare four logical shards
+at 16 MiB each with sixteen at 4 MiB each. Both configurations have
+two owners, eight partitions per shard and the same total active
+WAL rotation budget. This changes layout, so measure only independent
+databases populated by each executable.
+
+| Functions | Runner | Run | Edits | Initialization | First result | Completion | Exit |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 100 | AOT | baseline | 8 | 16.66 / 25.94 | 95.93 / 114.25 | 97.33 / 130.99 | 10.42 / 25.89 |
+| 100 | AOT | candidate | 8 | 18.09 / 30.53 | 90.28 / 406.97 | 91.71 / 407.56 | 8.42 / 9.32 |
+| 100 | Jitter | baseline | 8 | 16.34 / 29.74 | 79.17 / 336.03 | 81.30 / 336.86 | 13.08 / 21.51 |
+| 100 | Jitter | candidate | 8 | 16.51 / 20.54 | 73.29 / 82.76 | 75.34 / 84.03 | 9.68 / 14.38 |
+| 10,000 | AOT | baseline | 40 | 17.51 / 24.01 | 101.70 / 398.23 | 103.02 / 405.74 | 12.62 / 18.95 |
+| 10,000 | AOT | candidate | 40 | 16.94 / 22.86 | 99.10 / 113.06 | 100.34 / 114.52 | 10.78 / 13.97 |
+| 10,000 | Jitter | baseline | 40 | 16.63 / 21.43 | 79.71 / 333.95 | 81.00 / 342.86 | 13.33 / 32.55 |
+| 10,000 | Jitter | candidate | 40 | 15.97 / 19.91 | 78.46 / 87.33 | 79.63 / 88.62 | 10.95 / 14.53 |
+| 100,000 | AOT | baseline | 8 | 14.84 / 21.97 | 94.85 / 101.19 | 96.12 / 102.43 | 8.73 / 9.22 |
+| 100,000 | AOT | candidate | 8 | 15.00 / 28.21 | 78.65 / 93.12 | 80.07 / 94.36 | 7.77 / 8.45 |
+| 100,000 | Jitter | baseline | 8 | 14.53 / 15.55 | 84.97 / 95.96 | 86.16 / 97.17 | 10.15 / 12.98 |
+| 100,000 | Jitter | candidate | 8 | 14.56 / 19.47 | 71.30 / 696.98 | 72.62 / 713.73 | 9.21 / 42.55 |
+
+At 10K four shards won 27/40 AOT pairs and 30/40 Jitter pairs.
+Median reads fell from 10.68 to 9.60 ms and 13.56 to 11.31 ms. At
+100K the same change won 8/8 and 7/8 pairs. Median preparation fell
+from 14.89 to 1.27 ms and 18.39 to 1.88 ms, with aggregate reads
+falling from 18.37 to 4.18 ms and 22.62 to 7.03 ms. The 697 ms Jitter
+outlier spent 1.63 ms preparing shards, 225 ms preparing execution
+and 303 ms in children. The initial cold 100K builds took 18.74 versus
+20.81 s for AOT and 19.51 versus 17.92 s for Jitter to first result.
+
+With four shards, compare 32,768 versus 8,192 publications, keeping
+the same total active WAL rotation budget. The latter restores the
+previous ratio of 2,048 publications per logical shard.
+
+| Functions | Runner | Run | Edits | Initialization | First result | Completion | Exit |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 10,000 | AOT | baseline | 40 | 16.72 / 25.21 | 93.89 / 131.76 | 95.09 / 132.98 | 10.07 / 15.54 |
+| 10,000 | AOT | candidate | 40 | 14.45 / 17.76 | 82.51 / 103.45 | 84.74 / 105.12 | 8.66 / 13.85 |
+| 10,000 | Jitter | baseline | 40 | 14.27 / 20.51 | 73.23 / 238.53 | 74.44 / 240.35 | 10.71 / 16.50 |
+| 10,000 | Jitter | candidate | 40 | 14.80 / 18.42 | 67.71 / 88.73 | 68.92 / 89.91 | 8.33 / 11.37 |
+
+Earlier checkpointing now won 34/40 and 31/40 pairs. Median reads
+fell from 8.83 to 4.25 ms and 10.96 to 4.72 ms. Median CPU fell from
+135.45 to 115.81 ms and 131.48 to 113.08 ms respectively. Cold exit
+increased from 137 to 182 ms and 125 to 183 ms. One cold sample per
+arm, followed by 40 fresh edits. The initial checkpoint is a cost
+for projects with few subsequent edits.
+
+Finally compare the driver's separate four-shard directory and
+8,192-publication checkpoint against d7d0a2e56 with the same sysroot.
+The general-purpose Jitter store retains its existing directory, 16
+shards and threshold. The driver starts cold once on upgrade.
+
+| Functions | Runner | Run | Edits | Initialization | First result | Completion | Exit |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 100 | AOT | baseline | 10 | 18.48 / 25.09 | 98.74 / 140.87 | 100.21 / 142.51 | 11.71 / 15.31 |
+| 100 | AOT | candidate | 10 | 18.21 / 22.27 | 98.60 / 379.33 | 99.90 / 385.73 | 9.52 / 41.92 |
+| 100 | Jitter | baseline | 10 | 18.10 / 21.90 | 84.08 / 111.01 | 85.29 / 112.62 | 11.53 / 14.89 |
+| 100 | Jitter | candidate | 10 | 16.89 / 33.00 | 76.53 / 108.75 | 77.76 / 109.93 | 10.18 / 12.87 |
+| 10,000 | AOT | baseline | 40 | 15.92 / 26.62 | 95.48 / 167.68 | 96.94 / 174.31 | 12.65 / 42.02 |
+| 10,000 | AOT | candidate | 40 | 16.85 / 26.08 | 90.52 / 122.13 | 91.93 / 123.39 | 8.68 / 16.79 |
+| 10,000 | Jitter | baseline | 40 | 15.57 / 20.73 | 80.70 / 105.44 | 82.04 / 106.68 | 13.32 / 16.03 |
+| 10,000 | Jitter | candidate | 40 | 15.89 / 20.42 | 72.93 / 89.56 | 74.18 / 90.90 | 9.48 / 15.48 |
+| 100,000 | AOT | baseline | 10 | 15.20 / 21.95 | 93.98 / 735.29 | 95.21 / 740.40 | 9.47 / 50.48 |
+| 100,000 | AOT | candidate | 10 | 14.96 / 19.88 | 79.61 / 101.63 | 80.78 / 102.88 | 7.49 / 8.70 |
+| 100,000 | Jitter | baseline | 10 | 16.26 / 62.92 | 91.36 / 733.18 | 92.65 / 734.62 | 11.57 / 16.79 |
+| 100,000 | Jitter | candidate | 10 | 16.24 / 25.83 | 72.94 / 86.67 | 74.52 / 87.91 | 9.08 / 13.94 |
+| 10,000 | AOT | baseline warm | 20 | — | 42.92 / 50.31 | 44.18 / 51.56 | 140.23 |
+| 10,000 | AOT | candidate warm | 20 | — | 41.96 / 90.42 | 43.14 / 157.81 | 150.77 |
+| 10,000 | Jitter | baseline warm | 20 | — | 14.73 / 17.98 | 15.80 / 19.49 | 125.59 |
+| 10,000 | Jitter | candidate warm | 20 | — | 15.16 / 25.81 | 16.26 / 26.91 | 163.48 |
+
+At 10K the compact layout won 28/40 AOT and 32/40 Jitter pairs.
+Median aggregate read time fell from 10.16 to 4.33 ms and 12.91
+to 4.95 ms. Preparation now took 1.16 and 1.26 ms, overlapping
+other work. First reads took 0.91 and 0.94 ms. Median CPU fell from
+144.13 to 125.05 ms and 142.42 to 124.73 ms. The remaining cost
+includes 44 and 50 reads at the median. Unchanged payload sizes and
+sub-millisecond envelope conversion suggest prioritizing request
+round trips. The 3 ms aggregate read gate remains open.
+
+At 100K both runners won 10/10. Median aggregate reads fell from
+15.93 to 4.39 ms and 25.28 to 5.79 ms. Repeat with the executables
+in reverse order. The table below labels the versions by layout
+as above. The compact layout is still the candidate.
+
+| Functions | Runner | Run | Edits | Initialization | First result | Completion | Exit |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 100,000 | AOT | baseline repeat | 10 | 15.80 / 24.73 | 105.06 / 725.74 | 106.31 / 734.52 | 11.74 / 58.79 |
+| 100,000 | AOT | candidate repeat | 10 | 15.40 / 28.71 | 94.62 / 121.57 | 95.98 / 122.85 | 7.95 / 26.60 |
+| 100,000 | Jitter | baseline repeat | 10 | 18.24 / 98.89 | 97.84 / 224.76 | 99.16 / 225.70 | 12.30 / 17.38 |
+| 100,000 | Jitter | candidate repeat | 10 | 15.23 / 20.51 | 80.60 / 166.40 | 81.97 / 175.43 | 10.98 / 174.78 |
+
+Both won 9/10 in reverse order. For both orders combined, median
+cold completion plus exit at 100K fell from 23.92 to 23.11 s for AOT
+and 23.26 to 21.77 s for Jitter (two cold samples per version).
+
+At 10K repeat six additional cold builds per runner, swapping the
+executable order each time and following each with one fresh edit.
+The first seven pairs had median cold completion plus exit of
+1,699 versus 2,098 ms for AOT and 1,882 versus 1,912 ms for Jitter.
+An additional 12 AOT pairs with `--runner aot` measured 1,788 versus
+1,936 ms. Pooled over 19 AOT pairs the median paired change was
++111 ms through exit, including a +24 ms median paired exit change.
+Median paired CPU grew 109 ms. The compiler reached first result
+81 ms later at the paired median, before the checkpoint. The seven
+Jitter pairs had median paired changes of −90 ms through exit and
++48 ms at exit alone. The differences of marginal medians and the
+median of paired differences need not agree.
+
+This trades more cold work for faster subsequent edits at 10K.
+Retain the layout for now and keep the M31 cold throughput gate open.
+Measure cold publication, scheduling and shutdown independently before
+closing it. A cold-only project may never recover this cost. The
+threshold still cannot bound WAL replay over many short processes.
+
+The 20-pair warm series showed a higher p95. Repeat at two sizes.
+
+| Functions | Runner | Run | Edits | Initialization | First result | Completion | Exit |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 100 | AOT | baseline warm | 60 | — | 32.78 / 52.09 | 34.30 / 53.25 | 12.53 |
+| 100 | AOT | candidate warm | 60 | — | 33.81 / 71.47 | 35.13 / 72.96 | 10.65 |
+| 100 | Jitter | baseline warm | 60 | — | 8.20 / 13.57 | 9.36 / 14.70 | 18.01 |
+| 100 | Jitter | candidate warm | 60 | — | 8.22 / 18.25 | 9.38 / 19.36 | 17.34 |
+| 10,000 | AOT | baseline warm | 60 | — | 44.25 / 55.05 | 45.42 / 56.18 | 176.32 |
+| 10,000 | AOT | candidate warm | 60 | — | 44.80 / 60.61 | 46.21 / 61.76 | 176.12 |
+| 10,000 | Jitter | baseline warm | 60 | — | 16.32 / 20.83 | 17.51 / 22.41 | 165.83 |
+| 10,000 | Jitter | candidate warm | 60 | — | 16.68 / 22.83 | 17.78 / 24.01 | 198.29 |
+
+The warm 10K repeat had paired changes of +0.94 ms for AOT and
+−0.13 ms for Jitter. Both runners still pay for selecting and checking
+unchanged external module syntax in live filesystem discovery.
+
+All 35 workloads passed on both runners. The previous layout tripped
+the new four-shard limit for each. All 52 selected driver and 13 store
+tests passed, including reopens with a different owner count.
