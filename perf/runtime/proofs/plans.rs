@@ -48,8 +48,6 @@ fn main() {
     let mut candidates = 0;
     let mut selected = 0;
     let (mut copies, mut maps, mut dense) = (0, 0, 0);
-    let mut tables = 0;
-    let mut ranks = 0;
     let mut rewritten = ir.clone();
     let (mut dot, mut sad, mut product) = (0, 0, 0);
     for &id in &ids {
@@ -66,8 +64,6 @@ fn main() {
                     .is_some()
             }));
 
-            tables += usize::from(a.plan.table.is_some());
-            ranks += usize::from(a.plan.rank.is_some());
             if let Some(body) = a.plan.rewrite(true).body() {
                 rewritten.functions[id] = body.clone();
             }
@@ -88,8 +84,9 @@ fn main() {
         }
     }
     proverb_codegen::verify(&rewritten, 1).unwrap();
+    // Preserve the archived table and rank columns for existing readers.
     println!(
-        "{},{planned},{fills},{dot},{sad},{product},{threshold},{window},{diffusion},{candidates},{selected},{tables},{ranks},{copies},{maps},{dense},{},{}",
+        "{},{planned},{fills},{dot},{sad},{product},{threshold},{window},{diffusion},{candidates},{selected},0,0,{copies},{maps},{dense},{},{}",
         ids.len(),
         sample(&fresh, &ids),
         sample(&cached, &ids)

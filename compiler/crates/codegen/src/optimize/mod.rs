@@ -8,15 +8,12 @@ mod fuse;
 mod guards;
 mod orders;
 mod pipeline;
-mod progression;
 mod reduce;
 mod rolling;
-mod scan;
-pub use scan::{ByteRange, Predicate, Scan};
 
 use crate::Prepared;
 pub use affine::{Fill, Step};
-pub use bounded::{ByteMap, Table};
+pub use bounded::ByteMap;
 pub use byte_map::DenseMap;
 pub use facts::{Projection, wrapping_constant};
 pub use fuse::Fusion;
@@ -33,15 +30,11 @@ use std::sync::{Arc, Mutex, OnceLock};
 #[derive(Default)]
 pub struct Plan {
     pub(crate) packed: crate::packed::Slot,
-    pub table: Option<Table>,
     byte_maps: Vec<ByteMap>,
     dense: Option<DenseMap>,
-    scan: Option<Box<Scan>>,
-    dependencies: Vec<usize>,
     pub reduction: Option<Reduction>,
     pub scalar: Option<Fusion>,
     pub without_repeat: Option<Arc<Function>>,
-    pub rank: Option<Arc<Function>>,
     guards: Option<Arc<Function>>,
     fills: Vec<(StmtId, Fill)>,
 }
@@ -52,12 +45,10 @@ impl Plan {
         Rewrite {
             original: self,
             enabled,
-            table: if enabled { self.table.as_ref() } else { None },
             body: if enabled {
                 self.scalar
                     .as_ref()
                     .and_then(Fusion::selected)
-                    .or(self.rank.as_ref())
                     .or(self.without_repeat.as_ref())
                     .or(self.guards.as_ref())
             } else {
@@ -79,10 +70,6 @@ impl Plan {
         let Some(facts) = facts::Facts::new(f) else {
             return plan;
         };
-        plan.scan = scan::recognize(p, &facts).map(Box::new);
-        if bounded::candidate(f) {
-            plan.table = bounded::table(p, &facts, &mut plan.dependencies);
-        }
         if bounded::scan_candidate(p, f) {
             plan.dense = byte_map::recognize(p, &facts);
             if plan.dense.is_none() {
@@ -105,17 +92,13 @@ impl Plan {
                 && plan.reduction.is_none()
                 && plan.scalar.is_none()
             {
-                plan.rank = progression::rewrite(p, &facts).map(Arc::new);
-                if plan.rank.is_none() {
-                    plan.without_repeat = pipeline::remove_repeat(p, &facts).map(Arc::new);
-                }
+                plan.without_repeat = pipeline::remove_repeat(p, &facts).map(Arc::new);
             }
         }
         if plan.rewrite(true).body().is_none()
             && plan.scalar.is_none()
             && plan.fills.is_empty()
             && plan.reduction.is_none()
-            && plan.table.is_none()
             && plan.byte_maps.is_empty()
             && plan.dense.is_none()
             && guards::candidate(f)
@@ -132,16 +115,9 @@ impl Plan {
 pub struct Rewrite<'a> {
     original: &'a Plan,
     enabled: bool,
-    pub table: Option<&'a Table>,
     body: Option<&'a Arc<Function>>,
 }
 impl<'a> Rewrite<'a> {
-    pub fn scan(self) -> Option<&'a Scan> {
-        self.original
-            .scan
-            .as_deref()
-            .filter(|_| self.enabled && self.body.is_none())
-    }
     pub fn dense(self, site: StmtId) -> Option<&'a DenseMap> {
         self.original
             .dense
@@ -214,9 +190,11 @@ impl Prepared<'_> {
 
     pub fn table_candidate(&self, id: usize) -> bool {
         self.scalar_fusion
-            && self.program().functions.get(id).is_some_and(|f| {
-                bounded::candidate(f) || bounded::scan_candidate(self.program(), f)
-            })
+            && self
+                .program()
+                .functions
+                .get(id)
+                .is_some_and(|f| bounded::scan_candidate(self.program(), f))
     }
 
     pub fn scalar_body(&self, id: usize) -> Option<Arc<Function>> {
@@ -234,9 +212,7 @@ impl Prepared<'_> {
         if f.body.is_none()
             || f.statements.len() > 512
             || f.params.len() > 128
-            || (!bounded::candidate(f)
-                && !guards::candidate(f)
-                && !f.statements.iter().any(|s| matches!(s, Stmt::Loop(..))))
+            || (!guards::candidate(f) && !f.statements.iter().any(|s| matches!(s, Stmt::Loop(..))))
         {
             return None;
         }
@@ -293,20 +269,15 @@ impl Cache {
         }
     }
 
-    // Called only after type, import and publication identity checks. The
-    // evaluator records transitive reads even for failed candidates. A signature
-    // match alone cannot preserve that fact. Invalidate misses as well.
+    // Byte classification inspects only direct callees, including failed matches.
     pub(super) fn after_patch(&self, changed: &[usize]) -> Self {
         let changed: HashSet<_> = changed.iter().copied().collect();
         let mut snapshot = self.0.lock().expect("optimization index").clone();
         snapshot.retain(|id, slot| {
             !changed.contains(id)
-                && slot.get().is_some_and(|c| {
-                    !c.callees
-                        .iter()
-                        .chain(&c.plan.dependencies)
-                        .any(|i| changed.contains(i))
-                })
+                && slot
+                    .get()
+                    .is_some_and(|c| !c.callees.iter().any(|i| changed.contains(i)))
         });
         Self(Mutex::new(snapshot))
     }
@@ -315,22 +286,6 @@ impl Cache {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn invalidate_transitive_evaluation_even_on_failure() {
-        let cache = Cache::default();
-        let slot = Slot::default();
-        slot.get_or_init(|| Cached {
-            callees: vec![1],
-            plan: Arc::new(Plan {
-                dependencies: vec![1, 2],
-                ..Plan::default()
-            }),
-        });
-        cache.0.lock().unwrap().insert(0, slot);
-        assert!(cache.after_patch(&[2]).0.lock().unwrap().is_empty());
-        assert!(cache.after_patch(&[3]).0.lock().unwrap().contains_key(&0));
-    }
 
     #[test]
     fn a_rewritten_body_cannot_inherit_original_statement_ids() {
@@ -347,13 +302,9 @@ mod tests {
         let plan = Plan {
             packed: OnceLock::new(),
             without_repeat: None,
-            rank: None,
             guards: None,
-            table: None,
             byte_maps: vec![],
             dense: None,
-            scan: None,
-            dependencies: vec![],
             scalar: Some(Fusion {
                 body: Arc::new(body),
                 reads: 1,

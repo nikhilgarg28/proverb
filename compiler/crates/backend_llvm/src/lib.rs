@@ -334,7 +334,6 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
             ir.push_str("declare <16 x i32> @llvm.x86.avx512.vpdpbusd.512(<16 x i32>, <16 x i32>, <16 x i32>)\n");
         }
         if bytes {
-            ir.push_str("declare <64 x i8> @llvm.masked.load.v64i8.p0(ptr, i32 immarg, <64 x i1>, <64 x i8>)\n");
             ir.push_str(
                 "declare <16 x i32> @llvm.x86.avx512.pmaddw.d.512(<32 x i16>, <32 x i16>)\n",
             );
@@ -351,6 +350,7 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
             ir.push_str("!10 = !{!\"branch_weights\", i32 1000, i32 1}\n");
             // LLVM 19 takes an explicit alignment. LLVM 23 upgrades
             // these declarations and calls when parsing the module.
+            ir.push_str("declare <64 x i8> @llvm.masked.load.v64i8.p0(ptr, i32 immarg, <64 x i1>, <64 x i8>)\n");
             ir.push_str(
                 "declare void @llvm.masked.store.v64i8.p0(<64 x i8>, ptr, i32 immarg, <64 x i1>)\n",
             );

@@ -1,10 +1,12 @@
 # Checked byte scans
 
+Historical results at 896fed455. Use that revision for reproduction. The compiler no longer includes this whole-function specialization.
+
 A shared plan describes a count or first match over a bounded byte prefix.
 LLVM can lower that plan with a comparison mask and population count or
 trailing-zero count. The implementation lives in the
-[planner](../../../compiler/crates/codegen/src/optimize/scan.rs) and
-[backend](../../../compiler/crates/backend_llvm/src/lower/scan.rs).
+[planner](https://github.com/nikhilgarg28/proverb/blob/896fed455/compiler/crates/codegen/src/optimize/scan.rs) and
+[backend](https://github.com/nikhilgarg28/proverb/blob/896fed455/compiler/crates/backend_llvm/src/lower/scan.rs).
 Both are compiled into Proverb. The benchmark adapter toggles selection
 for measurement only.
 
@@ -151,7 +153,7 @@ python3 perf/runtime/streams/scan_study.py --cpu 2 --out /tmp/scans \
 python3 perf/runtime/streams/lanes_summary.py /tmp/scans
 ```
 
-The [study](scan_study.py) compiles a temporary copy of the actual
+The [study](https://github.com/nikhilgarg28/proverb/blob/896fed455/perf/runtime/streams/scan_study.py) compiles a temporary copy of the actual
 backend, exposes a typed entry for externally supplied inputs, and
 switches just the scan selection for the control. Both sides use the
 same release IR. The standalone earlier-binary analysis and interval

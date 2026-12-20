@@ -2,7 +2,7 @@
 
 See [bounded ranges, calls and application measurements](apps/README.md).
 
-See [checked byte scans and first-match extraction](SCANS.md).
+See [historical checked byte scans and first-match extraction](SCANS.md).
 
 See [handwritten scans, digit conversion and mixed-width indexing](LANES.md).
 

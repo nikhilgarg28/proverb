@@ -81,12 +81,6 @@ pub(super) struct Strategy<'a> {
     pub reduction: Option<Chosen<'a>>,
 }
 impl<'a> Strategy<'a> {
-    pub fn scan(&self) -> Option<&'a proverb_codegen::optimize::Scan> {
-        if !matches!(self.policy, LoopPolicy::Avx512 { bytes: true, .. }) {
-            return None;
-        }
-        self.rewrite?.scan()
-    }
     pub fn dense(&self, site: StmtId) -> Option<&'a proverb_codegen::optimize::DenseMap> {
         if !matches!(self.policy, LoopPolicy::Avx512 { vbmi: true, .. }) {
             return None;
@@ -95,9 +89,6 @@ impl<'a> Strategy<'a> {
     }
     pub fn byte_maps(&self) -> &'a [proverb_codegen::optimize::ByteMap] {
         self.rewrite.map_or(&[], Rewrite::byte_maps)
-    }
-    pub fn table(&self) -> Option<&'a proverb_codegen::optimize::Table> {
-        self.rewrite?.table
     }
     pub fn readable_bytes(&self, input: LocalId) -> Option<u64> {
         if self.reduction.is_some() {
