@@ -62,7 +62,7 @@ predate numbered RFCs without changing their status.
 | [35-proposed-consuming-arms](35-proposed-consuming-arms.md) | Consuming arms of a by-value `case` (RFC 0034, accepted, not built) |
 | [37-proposed-proof-slots](37-proposed-proof-slots.md) | Accepted by RFC 0036, not yet implemented: proof slots on proved operations, `e by p` |
 | [91-proposed-direct-captures](91-proposed-direct-captures.md) | Explicit runtime capture lists and environments (RFC 0091, draft revision of RFC 0024) |
-| [92-proposed-receiver-lending](92-proposed-receiver-lending.md) | Receiver lookup through canonical lending scopes (RFC 0092, draft) |
+| [92-proposed-receiver-lending](92-proposed-receiver-lending.md) | Explicit lending and iterator loop heads (RFC 0092) |
 | [93-proposed-iterator-combinators](93-proposed-iterator-combinators.md) | Adapters and consumers in std::iter (RFC 0093, draft) |
 
 ## Conventions

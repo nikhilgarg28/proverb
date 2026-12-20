@@ -16,7 +16,7 @@ The first callback has an empty environment. The second owns `rate`.
 The third borrows `allowed` for an immediate call. Read the list to find
 every enclosing runtime binding the closure acquires. No capture list
 means no captures. These are design examples. The iterator library and
-[receiver adjustment](0092-receiver-lending.md) can ship independently.
+[explicit lending](0092-receiver-lending.md) can ship independently.
 
 This is the direct-capture revision of [RFC 0024](https://github.com/nikhilgarg28/proverb/pull/128).
 It amends that accepted design and retains its tuple and Core

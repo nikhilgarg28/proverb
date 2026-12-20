@@ -1,5 +1,5 @@
 {
-  "question": "May a temporary frozen handle be consumed by the next dot?",
+  "question": "Can the next dot use a frozen handle inside its block?",
   "spec": [
     "elab.receiver.extent",
     "elab.receiver.exit"
@@ -7,7 +7,7 @@
   "rfc": "0092",
   "entry": "app",
   "files": {
-    "app/main.prvb": "fn test() -> u32 { let mut x = 0u32; x.freeze().get() }\n",
+    "app/main.prvb": "fn test() -> u32 { let mut x = 0u32; using x.lend_mut() as r { r.freeze().get() } }\n",
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n"
   }
 }

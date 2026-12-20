@@ -1,5 +1,5 @@
 {
-  "question": "Can a later argument mutate after an independent read?",
+  "question": "Are sibling arguments evaluated in written order around an explicit loan?",
   "spec": [
     "elab.receiver.order",
     "elab.receiver.extent"
@@ -7,7 +7,7 @@
   "rfc": "0092",
   "entry": "app",
   "files": {
-    "app/main.prvb": "fn bump(x: &mut u32) -> u32 { x = 1u32; x }\nfn pair(a: u32, b: u32) -> u32 { a.wrapping_add(b) }\nfn test() -> u32 { let mut x = 0u32; pair(x.get(), bump(&mut x)) }\n",
+    "app/main.prvb": "fn bump(x: &mut u32) -> u32 { x = 1u32; x }\nfn pair(a: u32, b: u32) -> u32 { a.wrapping_add(b) }\nfn test() -> u32 { let mut x = 0u32; pair(using x.lend() as r { r.get() }, bump(&mut x)) }\n",
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n"
   }
 }

@@ -1,12 +1,12 @@
 {
-  "question": "May an immutable owner be lent exclusively?",
+  "question": "Does exclusive entry permit writes with this binding mode?",
   "spec": [
     "ops.receiver.lend"
   ],
   "rfc": "0092",
   "entry": "app",
   "files": {
-    "app/main.prvb": "fn write() -> u32 { let x = 0u32; x.deref_mut() = 4u32; x }\n",
+    "app/main.prvb": "fn write() -> u32 { let x = 0u32; using x.lend_mut() as mut r { r.deref_mut() = 4u32; } x }\n",
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n"
   },
   "error": {
