@@ -117,3 +117,10 @@ regression. New language features are outside these gates.
   producer of project artifacts cannot supply lazy rows. Loading still
   hashes the sections and walks the directories. This is lazy allocation
   and decoding, with no guarantee that unreferenced pages stay untouched.
+- M25 in d0e529172 packs the closed definitions of the Lean export at
+  compile time. A differential test checks the full program and the
+  serialized term store against the original JSON. The method-edit gate
+  in 39605d6ba permits zero embedded definition decodes, separately from
+  the target library. In a8331d1d5 Linux hashes the running executable
+  with up to four scoped workers. The bytes covered and digest are the
+  same as in the serial fallback. No workers survive to test execution.

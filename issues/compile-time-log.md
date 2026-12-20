@@ -3073,3 +3073,57 @@ initialization fell from 44.54 to 21.98 ms, first result from 160.68 to
 varied from 399 to 706 ms across trials. The slowest candidate still took
 447 ms with 237 ms of startup and 28 ms linking. These trials support
 a median improvement and leave tail variability open.
+
+### M25 — Embedded prelude and executable identity
+
+Compare 82906c371 with 39605d6ba. Use release builds with Jitter,
+warm OS caches, prepared separate sysroots, Gravel, two jobs and CPUs
+0–3. Use the same two-module method range edit for all sizes. Alternate
+versions within each paired series. Times are median / nearest-rank p95
+in ms. Exit measures the interval after completion. Small samples are
+scaling checks. A p95 from five samples is the maximum.
+
+
+| Functions | Runner | Run | Edits | Initialization | First result | Completion | Exit |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 100 | AOT | baseline | 10 | 21.67 / 39.62 | 116.10 / 454.30 | 117.31 / 455.39 | 11.95 / 13.64 |
+| 100 | AOT | candidate | 10 | 15.42 / 18.25 | 110.66 / 295.08 | 112.00 / 301.56 | 11.96 / 44.78 |
+| 100 | Jitter | baseline | 10 | 22.25 / 31.04 | 117.97 / 147.18 | 119.10 / 148.33 | 13.70 / 16.45 |
+| 100 | Jitter | candidate | 10 | 15.69 / 21.58 | 114.77 / 455.44 | 116.05 / 458.73 | 13.54 / 25.50 |
+| 10,000 | AOT | baseline | 40 | 22.92 / 38.55 | 139.82 / 267.12 | 141.26 / 269.19 | 14.98 / 20.00 |
+| 10,000 | AOT | candidate | 40 | 17.96 / 34.89 | 132.86 / 316.23 | 134.15 / 317.50 | 14.36 / 21.00 |
+| 10,000 | AOT | baseline repeat | 40 | 22.33 / 46.99 | 140.17 / 778.66 | 141.51 / 779.70 | 15.56 / 25.72 |
+| 10,000 | AOT | candidate repeat | 40 | 16.42 / 19.61 | 127.63 / 146.45 | 129.07 / 147.78 | 13.83 / 18.61 |
+| 10,000 | Jitter | baseline | 20 | 22.60 / 29.98 | 137.08 / 423.09 | 138.45 / 426.80 | 17.78 / 39.59 |
+| 10,000 | Jitter | candidate | 20 | 16.18 / 19.11 | 127.87 / 145.02 | 129.16 / 146.39 | 15.48 / 18.42 |
+| 100,000 | AOT | candidate | 5 | 16.53 / 23.83 | 197.23 / 1107.87 | 198.78 / 1109.22 | 32.36 / 41.82 |
+| 100,000 | Jitter | candidate | 5 | 16.03 / 28.09 | 219.49 / 821.79 | 220.70 / 822.76 | 30.47 / 38.55 |
+| 100 | AOT | warm | 5 | — | 32.56 / 35.54 | 33.69 / 36.76 | 14.59 |
+| 100 | Jitter | warm | 5 | — | 7.93 / 16.21 | 8.95 / 17.23 | 18.39 |
+| 10,000 | AOT | warm | 5 | — | 47.09 / 59.52 | 48.50 / 60.75 | 285.90 |
+| 10,000 | Jitter | warm | 5 | — | 17.73 / 23.28 | 18.92 / 24.67 | 205.47 |
+
+The embedded Lean prelude took 0.43 ms in both 10K series, down from
+18.36 / 18.21 ms (AOT / Jitter). Its 334 definitions are indexed without
+decoding any. The header still establishes the exact term numbering of the
+original export. Executable identity took 15.02 / 15.33 ms, down from
+21.37 / 21.44 ms. Concurrent CPU demand matters here. The AOT frontend
+prefix took 13.15 ms and decoding the program took 9.77 ms. These intervals
+overlap and cannot be added. Of the remaining 501,015 program bytes,
+228,671 encode bodies and 178,602 encode signatures. Any new reader
+must preserve store-relative ID validation.
+
+The first 40 AOT pairs had 25 wins but a worse candidate p95. For samples
+18 and 24, time outside the session and request clocks was 165.85 and
+155.88 ms. Sample 11 took 209.95 ms in production checking. Linking took
+21–26 ms for those three edits. The 20 Jitter pairs had 18 wins. The
+unchanged small xtask control measured 104.04 / 79.79 ms before and
+101.96 / 89.13 ms after (serial / automatic). Those runs exclude startup
+and use the same executable. Do not infer a Core speedup from them.
+
+The second AOT series had 32/40 wins. Pooled over 80 pairs the baseline
+and candidate measured 139.82 / 438.10 and 129.67 / 171.74 ms to first
+result. Tail instability remains open. At 100K the same method still read
+18/1,039 library definitions, 0/3,093 elaboration rows and 0/334 embedded
+definitions. Median Gravel response grew to 89.87 / 94.25 ms for AOT /
+Jitter. The slowest 100K edits spent 957 / 639 ms in Gravel response.
