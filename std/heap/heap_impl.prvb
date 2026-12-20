@@ -21,6 +21,26 @@ impl<T: ?Discard, a: Loc, f: Frac> Place<T, a> for Grant<T, a, f> {
     }
 }
 
+impl<T: ?Discard, a: Loc, f: Frac> Grant<T, a, f> {
+    logic fn ready_of(self: Snap<Self>, h: @(matches!(self.slot, Slot::Init(_))))
+        -> @(<Self as Place<T, a>>::ready(self))
+    {
+        rewrite <Self as Place<T, a>>::ready(self) => unfold!(<Self as Place<T, a>>::ready(self));
+        h
+    }
+
+    logic fn slot_of(self: Snap<Self>, r: @(<Self as Place<T, a>>::ready(self)))
+        -> @(self.slot === Slot::Init(<Self as Place<T, a>>::value(self, r)))
+    {
+        rewrite <Self as Place<T, a>>::value(self, r) => unfold!(<Self as Place<T, a>>::value(self, r));
+        rewrite <Self as Place<T, a>>::ready(self) => unfold!(<Self as Place<T, a>>::ready(self));
+        match self.slot {
+            Slot::Init(v) => _,
+            Slot::Uninit => unreachable(_),
+        }
+    }
+}
+
 impl<T: ?Discard, a: Loc> PlaceMut<T, a> for Grant<T, a, {full()}> {
     logic fn set(self: Snap<Self>, v: Snap<T>) -> Snap<Self> {
         Grant { slot: Slot::Init(v), _seal: self._seal }

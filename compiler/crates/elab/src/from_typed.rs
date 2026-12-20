@@ -568,21 +568,42 @@ struct DeclarationIndex<'a> {
 }
 
 /// An implementation's logical index parameters that its self type fixes
-/// (`Env::member_indices`).
+/// and its trait does not name (`Env::member_indices`). Only a trait's
+/// witness is over the model types alone; an index the trait's arguments
+/// name is a parameter of the witness, and an inherent implementation's
+/// members are ordinary logic fns over all of its parameters.
 fn impl_indices(d: &t::TypedDecl, i: &t::ImplDecl) -> Vec<String> {
+    let Some(tr) = &i.r#trait else {
+        return vec![];
+    };
     let t::Ty::Adt { indices, .. } = d.ty(i.self_ty) else {
         return vec![];
     };
+    let is = |id: t::TermId, q: &t::LogicalParam| {
+        matches!(d.term(id).kind, t::ExprKind::Local(l)
+            if i.locals[l.0 as usize].name == q.name)
+    };
     i.indices
         .iter()
+        .filter(|q| indices.iter().any(|&id| is(id, q)))
         .filter(|q| {
-            indices.iter().any(|&id| {
-                matches!(d.term(id).kind, t::ExprKind::Local(l)
-                    if i.locals[l.0 as usize].name == q.name)
-            })
+            !tr.indices.iter().any(|&id| is(id, q))
+                && !tr.args.iter().any(|&a| ty_names_index(d, a, &|id| is(id, q)))
         })
         .map(|q| q.name.clone())
         .collect()
+}
+
+/// `ty` has an index, at any depth, that `is` holds of.
+fn ty_names_index(d: &t::TypedDecl, ty: t::TyId, is: &dyn Fn(t::TermId) -> bool) -> bool {
+    match d.ty(ty) {
+        t::Ty::Adt { args, indices, .. } => {
+            indices.iter().any(|&id| is(id)) || args.iter().any(|&a| ty_names_index(d, a, is))
+        }
+        t::Ty::Tuple(ts) => ts.iter().any(|&a| ty_names_index(d, a, is)),
+        t::Ty::Snap(a) => ty_names_index(d, *a, is),
+        _ => false,
+    }
 }
 
 /// What fixes the indices of a function's parameter's type, where it has
