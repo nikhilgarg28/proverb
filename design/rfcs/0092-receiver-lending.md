@@ -1,161 +1,122 @@
-# RFC 0092: Automatic receiver lending
+# RFC 0092: Explicit lending and iterator loop heads
 
-- **Status:** draft
+- **Status:** accepted
 - **Issue:** issues/receiver-lending.md
 - **Supersedes:** none
 
 ## Summary
 
+Open a loan with a written `using` block. Pass an iterator to `for`.
+Ordinary methods, including methods taking `&self`, still work directly.
+
 ```
-let total = xs.iter().map(|x| x.price).sum();
-for pair in xs.iter().zip(ys.iter()) { visit(pair); }
+let total = using xs.lend() as r {
+    r.iter().map(|x| x.price).sum()
+};
+
+for x in xs.into_iter() { consume(x); }
 ```
 
-A method may need a scoped receiver. If ordinary lookup finds no
-matching receiver, try a canonical shared loan, then an exclusive loan.
-The [chapter 92 proposal](../../spec/92-proposed-receiver-lending.md)
-inserts ordinary `using` blocks. No entry syntax, implicit argument
-conversion, field adjustment or capture conversion is introduced.
-The examples illustrate library APIs, without claiming that they ship.
+These examples assume a collection with the corresponding handle method
+and by-value conversion. A range already has an ordinary `iter` method.
+Its `numbers.iter().map(|x| x).sum()` requires no special lookup.
 
 ## Motivation
 
-A caller reducing an iterator to a number needs the collection held
-until the reduction finishes. A caller retaining the iterator across
-statements should be able to see its loan. Both cases already have
-a meaning in terms of [RFC 0030](0030-using-blocks.md).
-
-```
-using xs.lend() as r {
-    let mut it = r.iter();
-    consume_next(&mut it);
-    consume_next(&mut it);
-}
-```
+The caller can see which place is held, whether entry requires exclusive
+access and how long the capability lives. One block can cover several
+operations. The price is an extra binding even for a single reduction.
 
 ## Design
 
-### Which method wins?
+### Method lookup and cleanup
 
-| Priority | Search |
+Ordinary lookup, including dereferencing, finishes at the written
+receiver. If a method belongs to the inside of a scope, call it there.
+[Chapter 92](../../spec/92-proposed-receiver-lending.md) uses the existing
+`Lend`, `LendMut` and `Scope` protocols and [using blocks](0030-using-blocks.md).
+
+```
+let a = pair(using x.lend() as r { r.get() }, bump(&mut x));
+using x.lend_mut() as mut r {
+    r.deref_mut() = 42u32;
+    inspect(r.freeze());
+}
+```
+
+In the first call cleanup precedes the second argument. Moving the block
+around the whole call would hold `x` through the write and must fail.
+In the second example the write is visible after exit. A result carrying
+the fresh key cannot leave the block.
+
+### Loop heads
+
+| Written head | Behavior |
 |---|---|
-| 1 | Receiver's own ordinary candidates, then existing dereference lookup |
-| 2 | Ordinary lookup on the inside of the shared lending scope |
-| 3 | Ordinary lookup on the inside of the exclusive lending scope if writable |
+| `for x in it` | Step an iterator value directly. |
+| `for x in xs.into_iter()` | Evaluate the written conversion once, then step its result. |
+| `for x in &mut it` | Advance an existing writable iterator place. Its progress remains available after a break. |
+| `for x in &xs` | Reject. No loan is opened. |
+| `for x in &mut xs` for a collection without Iterator | Reject. No search for an exclusive lending accessor. |
 
-A wrong argument or unprovable contract on a selected method is its
-own error. Never use proof search as overload resolution. There is one
-lending adjustment per written dot. For example, `r.iter()` on an
-existing matching handle uses the original key. `xs.into_iter()` keeps
-its ordinary ownership transfer. `&p` in argument position keeps its mode.
-
-Use the canonical language protocols `Lend::lend`, `LendMut::lend_mut`
-and `Scope`. Following [D77](../decisions/scope-lend-via-trusted-accessors.md)
-and [PR 307](https://github.com/nikhilgarg28/proverb/pull/307), each
-accessor yields a scope place. Read its type S from the selected
-signature. The proposed compiler hook projects `S::Inside<k>` at the
-entry's key using the indexed associated type rules of
-[PR 321](https://github.com/nikhilgarg28/proverb/pull/321). No new
-associated type on Lend is needed. The compiler never tests for `Ref`,
-`Alive`, `Vec` or an iterator method's spelling. Preserve the standard
-derived implementations. This draft grants no new user-defined blanket
-implementation or automatic resource acquisition protocol.
-
-### Evaluation order
-
-```
-combine(prepare(), xs.iter().zip(ys.iter()).count(), finish())
-```
-
-For value operands the expansion is schematically
-
-```
-let a = prepare();
-let b = using xs.lend() as rx {
-    let left = rx.iter();
-    using ys.lend() as ry {
-        left.zip(ry.iter()).count()
-    }
-};
-combine(a, b, finish())
-```
-
-Evaluate `prepare` before either loan. Construct the left iterator before
-lending `ys`. Finish the zip and release both holds before `finish`.
-The compiler preserves original operand modes, drop order and temporary
-lifetimes when saving earlier evaluations. An untaken right operand of
-`&&` performs no entry. A failed `?` unwinds exactly the scopes it leaves.
-
-### Loop and pattern consumers
-
-```
-for x in xs.iter() { visit(x); }
-```
-
-becomes
+To borrow a collection, put the loop inside the scope.
 
 ```
 using xs.lend() as r {
     for x in r.iter() { visit(x); }
 }
+using xs.lend_mut() as mut r {
+    for x in r.iter_mut() { update(x); }
+}
 ```
 
-Then apply ordinary iterator selection, `next`, `step`, `within` and
-its laws. A `continue` keeps the iterator's scope. On `break` destroy
-the iterator before releasing the collection. Similarly, a `match`
-over `xs.iter().next()` can use a borrowed item inside the matching arm.
-Returning that item out of the fresh scope fails.
-
-A plain `let it = xs.iter();` cannot retain a fresh loan. Suggest the
-explicit block in the motivation. The existing `for x in &xs` shorthand,
-`&mut` collection head and named in-place iterator rules stay intact.
-This RFC does not reinterpret a place argument or require a blanket
-identity implementation of IntoIterator.
+The iterator is cleaned up before the surrounding block exits. The
+in-place rule retains the identity of the cursor for `step`, `within`
+and kept facts. It requires no fresh lending key. A type implementing
+both Iterator and IntoIterator is stepped directly unless the caller
+writes the conversion.
 
 ## Rules
 
 | Rule | Examples |
 |---|---|
-| `ops.receiver.lend` | `litmus-packages/receiver-lending/shared.accept.json`, `litmus-packages/receiver-lending/exclusive.accept.json`, `litmus-packages/receiver-lending/immutable.reject.json`, `litmus-packages/receiver-lending/direct-wins.accept.json`, `litmus-packages/receiver-lending/no-retry.reject.json` |
+| `ops.receiver.lend` | `litmus-packages/receiver-lending/shared.accept.json`, `litmus-packages/receiver-lending/exclusive.accept.json`, `litmus-packages/receiver-lending/immutable.reject.json`, `litmus-packages/receiver-lending/direct-wins.accept.json`, `litmus-packages/receiver-lending/no-retry.reject.json`, `litmus-packages/receiver-lending/implicit-shared.reject.json`, `litmus-packages/receiver-lending/implicit-exclusive.reject.json` |
 | `ops.receiver.only` | `litmus-packages/receiver-lending/shared.accept.json`, `litmus-packages/receiver-lending/argument.reject.json`, `litmus-packages/receiver-lending/capture-free.accept.json` |
 | `elab.receiver.order` | `litmus-packages/receiver-lending/siblings.accept.json`, `litmus-packages/receiver-lending/earlier.accept.json`, `litmus-packages/receiver-lending/later-conflict.reject.json` |
 | `elab.receiver.extent` | `litmus-packages/receiver-lending/siblings.accept.json`, `litmus-packages/receiver-lending/chain.accept.json`, `litmus-packages/receiver-lending/escape.reject.json` |
 | `elab.receiver.exit` | `litmus-packages/receiver-lending/chain.accept.json`, `litmus-packages/receiver-lending/escape.reject.json` |
+| `ops.for.consume` | `litmus/ops-for/for-consume.accept.prvb`, `litmus-packages/receiver-lending/implicit-conversion.reject.json` |
+| `ops.for.lend` | `litmus/ops-for/for-lend.accept.prvb`, `litmus/ops-for/for-lend-holds.reject.prvb`, `litmus-packages/receiver-lending/borrowed-head.reject.json`, `litmus-packages/receiver-lending/mutable-head.reject.json` |
 
 ## Interactions
 
-| Area | Effect |
-|---|---|
-| Types and interfaces | Candidate lookup uses the written receiver type, visible traits and indexed associated types. |
-| Contracts, logic and proofs | The generated block has ordinary entry facts, pinned permissions and exit checks. No invisible global evidence. |
-| Ownership and permissions | One hold per adjustment. No key escapes by result, capture, proof or assignment. |
-| Erasure and runtime behavior | Same operations as the explicit block, no runtime lookup. Do not assume a scope has no effects. |
-| Modules, compilation and caching | Record earlier negative lookup results and chosen accessor, scope and method evidence. One bounded pair of extra searches per unresolved dot. |
-| C interoperability | No adjustment at an extern boundary or in a function pointer. |
-| Diagnostics | Point at the original receiver and escaping use. Show a written using block for a longer loan. |
-| Trust model and Lean model | Reuse existing holds and Scope operations. Check the explicit expansion without adding trusted primitives. |
+The written scope provides the usual facts and permissions. Captures
+and argument modes remain explicit. The compiler checks ordinary calls
+and the existing scope operations, including cleanup on early exits.
+The lifetime key and capability erase as usual. There is no additional
+lookup dependency, runtime dispatch, C ABI change or new trusted function.
+A missing method should identify the written receiver. A bad loop head
+should explain the iterator requirement.
 
 ## Alternatives
 
-A general Into search would need to enumerate possible targets before
-method resolution. Per-method opt-in duplicates the explicit receiver
-type. A full-statement loan unnecessarily holds `xs` across later operands.
-Last-use analysis across statements obscures the scope of cleanup.
-General `.access` and automatic entry on arbitrary scope values are
-deferred. A lock or transaction still needs an explicit `using` block.
+The earlier draft tried a shared and then an exclusive scope on a
+lookup miss. That shortened a single reduction but required reconstructing
+evaluation order and inferring how far a fresh key must travel through
+nested calls. In `make(&mut x).add(x.freeze())` opening a loan around the
+call would incorrectly hold the owner during the earlier mutation.
+
+Borrowed loop shorthand had an obvious lexical boundary but gave `&xs`
+a special meaning only in loop heads. Explicit blocks also handle chains
+and multiple operations. A future proposal can revisit shorthand with
+evidence from real collection APIs.
 
 ## Prior art
 
-[Rust method lookup](https://doc.rust-lang.org/reference/expressions/method-call-expr.html)
-adjusts receivers through borrowing and dereferencing. Here a library
-scope defines the held value, key, facts and exit.
+[Rust for loops](https://doc.rust-lang.org/reference/expressions/loop-expr.html#iterator-loops)
+insert an IntoIterator conversion. Proverb leaves that library call visible.
 
 ## Unresolved questions
 
-[Lookup and boundary choices](../../issues/receiver-lending.md) identify
-what blocks acceptance. Verify both canonical accessors and indexed
-projections first. Compare explicit and expanded Core under Lean and
-the Rust checker, then exercise both compilation profiles. Include
-competing candidates, side-effect order, early exits, empty iterators
-and a mutation immediately after a reduction. Measure failed lookups
-and edit invalidation against explicit blocks before enabling the rule.
+None for this decision. A library replacement for in-place iteration
+would need to preserve both progress and facts about the named cursor.

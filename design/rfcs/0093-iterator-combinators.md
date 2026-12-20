@@ -29,9 +29,8 @@ or implicit collection conversion is needed.
 
 The examples describe APIs under review. This draft changes neither std
 nor existing example verdicts. It uses [RFC 0091](0091-direct-captures.md)
-for callbacks. Ranges can exercise the entire pull protocol before
-[receiver lending](0092-receiver-lending.md) and collection iterators
-are ready.
+for callbacks. Ranges have ordinary iterator methods. Borrowing a collection
+through a scoped handle follows [explicit lending](0092-receiver-lending.md).
 
 ## Motivation
 
@@ -80,8 +79,8 @@ There is no `.access` or capture conversion.
 
 All fifteen defaults take `self` by value and require `Self: Discard`.
 A linear iterator can still implement the stepping protocol. An explicit `into_iter()` is enough
-for a collection on the right of a binary adapter. Keep the existing
-`for` conversion, direct iterator precedence and named iterator behavior.
+for a collection on the right of a binary adapter. Loop heads likewise require an
+iterator, with explicit conversion or a surrounding loan where needed.
 No blanket implementation over all types is needed.
 
 ### One public name for by-value conversion
@@ -91,7 +90,7 @@ Use `std::iter::IntoIterator` in the prelude and re-export it at
 aliases `std::iter::Consume`. A rename changes imports and diagnostics.
 Keep one declaration and the internal `consume` lang item. Migrate the
 prelude table, explicit imports, examples and the wording of
-`gen.std.iter` and `ops.for.consume` together. A temporary compatibility
+`gen.std.iter` together. A temporary compatibility
 alias, if needed, must resolve to the same declaration.
 
 ### Option A — every iterator converts to itself

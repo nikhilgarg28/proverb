@@ -16,9 +16,8 @@ r[std.iter.into]
 Rename the by-value trait in `gen.std.iter` to `std::iter::IntoIterator`.
 The prelude name `IntoIterator` and `std::IntoIterator` denote that same
 trait. Its associated type and method are unchanged. An `Iterator` bound
-alone supplies no `IntoIterator` implementation. A by-value loop steps
-an iterator directly and otherwise calls `into_iter` once under
-`ops.for.consume`. The rules for places and borrowed heads are unchanged.
+alone supplies no `IntoIterator` implementation. A loop requires an iterator directly.
+Call `into_iter()` explicitly to convert a collection (`ops.for.consume`).
 
 ## Building an iterator
 

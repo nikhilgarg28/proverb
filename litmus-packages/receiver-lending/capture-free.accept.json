@@ -1,12 +1,12 @@
 {
-  "question": "Can a programmer choose the scope explicitly?",
+  "question": "Can a block bind a copied result before exit?",
   "spec": [
     "ops.receiver.only"
   ],
   "rfc": "0092",
   "entry": "app",
   "files": {
-    "app/main.prvb": "fn read(x: u32) -> u32 { using x.lend() as r { r.get() } }\n",
+    "app/main.prvb": "fn read(x: u32) -> u32 { using x.lend() as r { let n = r.get(); n } }\n",
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n"
   }
 }
